@@ -46,14 +46,14 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     setCreating(true);
     setError(null);
     try {
-      const { token, state } = await api.createCampaign({
+      const { token, seatCode, state } = await api.createCampaign({
         name: name.trim() || undefined,
         setting: setting.trim(),
         tone: tone.trim(),
         premise: premise.trim() || undefined,
         dmName: dmName.trim() || undefined,
       });
-      onCreated(toStoredSession(state, token));
+      onCreated(toStoredSession(state, token, seatCode));
     } catch (caught) {
       setError(errorMessage(caught));
       setCreating(false);

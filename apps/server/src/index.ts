@@ -9,12 +9,13 @@ import Fastify, {
   type FastifyReply,
   type FastifyRequest,
 } from "fastify";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import {
   JoinGameSchema,
   NewCampaignSchema,
   NewCharacterSchema,
   SendMessageSchema,
+  UpdatePlayerSchema,
   type Campaign,
   type Character,
   type ChatMessage,
@@ -27,11 +28,19 @@ import {
   type TurnInfo,
 } from "@dnd/shared";
 import {
+  MONSTER_KEYS,
   advanceTurn,
   createCharacterDraft,
+  currentCombatant,
+  removeCombatant,
+  resolveMonsterTurn,
+  startCombat,
+  type MonsterKey,
 } from "@dnd/rules-engine";
 import {
   deleteCampaign,
+  deleteCharacter,
+  deletePlayer,
   getCampaign,
   getCampaignByJoinCode,
   getCharacterById,
@@ -39,8 +48,11 @@ import {
   getCombat,
   getMessages,
   getPlayerById,
+  getPlayerBySeatCode,
   getPlayerByToken,
+  getPlayerSeatCode,
   getPlayers,
+  getSeats,
   insertCampaign,
   insertCharacter,
   insertMessage,
@@ -48,8 +60,12 @@ import {
   newId,
   saveCombat,
   setPlayerCharacter,
+  setPlayerName,
+  setPlayerSeatCode,
+  setPlayerToken,
   touchCampaign,
   uniqueJoinCode,
+  uniqueSeatCode,
   updateCharacter,
 } from "./db";
 import { runDmTurn } from "./dm";
@@ -95,6 +111,16 @@ app.setErrorHandler((error, request, reply) => {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+const MonsterGroupSchema = z.object({
+  kind: z.enum(MONSTER_KEYS as [MonsterKey, ...MonsterKey[]]),
+  count: z.number().int().min(1).max(6),
+});
+
+const StartCombatSchema = z.object({
+  monsters: z.array(MonsterGroupSchema).min(1).max(3),
+  reason: z.string().trim().max(200).optional(),
+});
 
 /* ------------------------------------------------------------------ */
 /* Auth                                                                */
@@ -230,19 +256,106 @@ function syncPartyHp(campaignId: string, combat: CombatState): void {
   }
 }
 
+function insertDmMessage(campaignId: string, content: string): ChatMessage {
+  const message: ChatMessage = {
+    id: newId(),
+    campaignId,
+    role: "assistant",
+    authorId: null,
+    authorName: "Dungeon Master",
+    content,
+    toolEvents: [],
+    createdAt: new Date().toISOString(),
+  };
+  insertMessage(message);
+  touchCampaign(campaignId);
+  broadcast(campaignId, { type: "message", message });
+  return message;
+}
+
+function persistCombat(campaignId: string, combat: CombatState): void {
+  syncPartyHp(campaignId, combat);
+  saveCombat(campaignId, combat.active ? combat : null);
+}
+
+/**
+ * Resolves every enemy turn until it reaches a living player character or the
+ * fight ends. Monster attacks never go through the language model.
+ */
+function runMonsterTurns(campaignId: string): void {
+  for (let step = 0; step < 32; step += 1) {
+    const combat = getCombat(campaignId);
+    if (!combat?.active) return;
+    const current = combat.combatants[combat.turnIndex] ?? null;
+    if (!current || current.kind !== "monster") return;
+
+    const result = resolveMonsterTurn(combat);
+    if (!result) return;
+
+    persistCombat(campaignId, result.state);
+    if (result.log) insertDmMessage(campaignId, result.log);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+
+    if (result.outcome !== "ongoing") {
+      insertDmMessage(
+        campaignId,
+        result.outcome === "victory"
+          ? "**Victory.** The last enemy falls, and combat ends."
+          : "**Defeat.** The party is down, and combat ends.",
+      );
+      return;
+    }
+  }
+}
+
+function removeCombatantById(
+  campaignId: string,
+  combatantId: string,
+): void {
+  const combat = getCombat(campaignId);
+  if (!combat?.active) return;
+  const result = removeCombatant(combat, combatantId);
+  if (!result.removed) return;
+  persistCombat(campaignId, result.state);
+  broadcastState(campaignId);
+  broadcastTurn(campaignId);
+}
+
+function disconnectPlayer(campaignId: string, playerId: string): void {
+  const set = connections.get(campaignId);
+  if (set) {
+    for (const client of [...set]) {
+      if (client.playerId !== playerId) continue;
+      set.delete(client);
+      try {
+        client.response.end();
+      } catch {
+        // The connection is already gone.
+      }
+    }
+    if (set.size === 0) connections.delete(campaignId);
+  }
+  broadcast(campaignId, {
+    type: "presence",
+    onlinePlayerIds: onlinePlayerIds(campaignId),
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* The DM turn chain                                                   */
 /* ------------------------------------------------------------------ */
 
 /**
- * Resolves one submitted action, then keeps going while it is a monster's
- * turn. The chain stops when it reaches a player character or combat ends,
- * so players only ever act on their own initiative slot.
+ * Resolves one submitted action with the DM, then hands every following enemy
+ * turn to the deterministic engine. The chain stops when it reaches a living
+ * player character or combat ends.
  */
 async function runTurnChain(
   campaignId: string,
   initialInstruction: string,
   initiatorId: string | null = null,
+  advanceAfterAction = false,
 ): Promise<void> {
   if (resolving.has(campaignId)) return;
   resolving.add(campaignId);
@@ -250,92 +363,88 @@ async function runTurnChain(
   broadcastState(campaignId);
 
   try {
-    let previousMonsterId: string | null = null;
+    const campaign = getCampaign(campaignId);
+    if (!campaign) return;
 
-    for (let step = 0; step < 8; step += 1) {
-      const campaign = getCampaign(campaignId);
-      if (!campaign) break;
-
-      const players = getPlayers(campaignId);
-      const party = getCharacters(campaignId);
-      const dm = players.find((player) => player.role === "dm");
-      // On the first step the acting player owns the action; later steps are
-      // enemy turns resolved on behalf of the host.
-      const initiator =
-        step === 0 && initiatorId
-          ? (players.find((player) => player.id === initiatorId) ?? null)
-          : null;
-      const actor = initiator ?? dm ?? players[0];
-      if (!actor) {
-        broadcast(campaignId, { type: "error", message: "No host is available." });
-        break;
-      }
-
-      const combat = getCombat(campaignId);
-      const current = combat?.active
-        ? (combat.combatants[combat.turnIndex] ?? null)
-        : null;
-      const actingCharacterId = combat?.active
-        ? current?.kind === "pc"
-          ? current.id
-          : null
-        : actor.characterId;
-
-      const context = createToolContext(
-        campaign,
-        players,
-        party,
-        actor,
-        actingCharacterId,
-      );
-
-      const instruction =
-        step === 0
-          ? initialInstruction
-          : current
-            ? `It is now ${current.name}'s turn (${current.id}). Resolve its action immediately, then call next_turn in the same response.`
-            : initialInstruction;
-
-      const result = await runDmTurn({
-        history: getMessages(campaignId),
-        context,
-        tools: buildTools(context),
-        instruction,
-        onEvent: (event: DmEvent) => broadcast(campaignId, event),
-      });
-
-      if (result.text || result.toolEvents.length > 0) {
-        const message: ChatMessage = {
-          id: newId(),
-          campaignId,
-          role: "assistant",
-          authorId: null,
-          authorName: "Dungeon Master",
-          content: result.text,
-          toolEvents: result.toolEvents,
-          createdAt: new Date().toISOString(),
-        };
-        insertMessage(message);
-        broadcast(campaignId, { type: "message", message });
-      }
-      touchCampaign(campaignId);
-      broadcastState(campaignId);
-
-      const after = getCombat(campaignId);
-      if (!after?.active) break;
-      const next = after.combatants[after.turnIndex] ?? null;
-      if (!next || next.kind !== "monster") break;
-
-      if (previousMonsterId === next.id) {
-        broadcast(campaignId, {
-          type: "error",
-          message:
-            "The Dungeon Master did not advance the enemy turn. The host can use Advance turn, or prompt the DM.",
-        });
-        break;
-      }
-      previousMonsterId = next.id;
+    const players = getPlayers(campaignId);
+    const party = getCharacters(campaignId);
+    const dm = players.find((player) => player.role === "dm");
+    const initiator = initiatorId
+      ? (players.find((player) => player.id === initiatorId) ?? null)
+      : null;
+    const actor = initiator ?? dm ?? players[0];
+    if (!actor) {
+      broadcast(campaignId, { type: "error", message: "No host is available." });
+      return;
     }
+
+    const before = getCombat(campaignId);
+    const beforeCurrent = before?.active
+      ? (before.combatants[before.turnIndex] ?? null)
+      : null;
+    const beforeCurrentId = beforeCurrent?.id ?? null;
+    const actingCharacterId =
+      beforeCurrent?.kind === "pc" ? beforeCurrent.id : actor.characterId;
+
+    const context = createToolContext(
+      campaign,
+      players,
+      party,
+      actor,
+      actingCharacterId,
+    );
+
+    const result = await runDmTurn({
+      history: getMessages(campaignId),
+      context,
+      tools: buildTools(context),
+      instruction: initialInstruction,
+      onEvent: (event: DmEvent) => broadcast(campaignId, event),
+    });
+
+    if (result.text || result.toolEvents.length > 0) {
+      const message: ChatMessage = {
+        id: newId(),
+        campaignId,
+        role: "assistant",
+        authorId: null,
+        authorName: "Dungeon Master",
+        content: result.text,
+        toolEvents: result.toolEvents,
+        createdAt: new Date().toISOString(),
+      };
+      insertMessage(message);
+      broadcast(campaignId, { type: "message", message });
+    }
+    touchCampaign(campaignId);
+    broadcastState(campaignId);
+
+    // A submitted player action consumes the hero's turn even if the model
+    // forgot to call next_turn. The engine, not the model, owns this clock.
+    const afterDm = getCombat(campaignId);
+    if (advanceAfterAction && beforeCurrentId && afterDm?.active) {
+      const current = afterDm.combatants[afterDm.turnIndex] ?? null;
+      if (
+        current?.id === beforeCurrentId &&
+        current.kind === "pc" &&
+        current.playerId === actor.id
+      ) {
+        const advanced = advanceTurn(afterDm);
+        persistCombat(campaignId, advanced.state);
+        broadcastState(campaignId);
+        broadcastTurn(campaignId);
+        if (advanced.outcome !== "ongoing") {
+          insertDmMessage(
+            campaignId,
+            advanced.outcome === "victory"
+              ? "**Victory.** The last enemy falls, and combat ends."
+              : "**Defeat.** The party is down, and combat ends.",
+          );
+        }
+      }
+    }
+
+    runMonsterTurns(campaignId);
   } catch (error) {
     app.log.error(error);
     broadcast(campaignId, { type: "error", message: errorMessage(error) });
@@ -389,7 +498,8 @@ app.post("/api/campaigns", async (request, reply) => {
     createdAt: now,
   };
   const token = randomUUID();
-  insertPlayer(dm, token);
+  const seatCode = uniqueSeatCode(campaign.id);
+  insertPlayer(dm, token, seatCode);
 
   insertMessage({
     id: newId(),
@@ -402,7 +512,7 @@ app.post("/api/campaigns", async (request, reply) => {
     createdAt: now,
   });
 
-  return { token, state: buildState(dm) };
+  return { token, seatCode, state: buildState(dm) };
 });
 
 app.post("/api/join", async (request, reply) => {
@@ -410,6 +520,36 @@ app.post("/api/join", async (request, reply) => {
   const campaign = getCampaignByJoinCode(input.code);
   if (!campaign) {
     return reply.code(404).send({ error: "No game found with that code." });
+  }
+
+  if (input.seatCode) {
+    const existing = getPlayerBySeatCode(campaign.id, input.seatCode);
+    if (!existing) {
+      return reply
+        .code(404)
+        .send({ error: "No seat matches that recovery code in this game." });
+    }
+
+    // Reclaiming rotates both credentials so the old device cannot keep
+    // acting with a stale token, and the shared recovery code cannot be reused.
+    const token = randomUUID();
+    const seatCode = uniqueSeatCode(campaign.id);
+    disconnectPlayer(campaign.id, existing.id);
+    setPlayerToken(existing.id, token);
+    setPlayerSeatCode(existing.id, seatCode);
+    if (input.name && input.name !== existing.name) {
+      setPlayerName(existing.id, input.name);
+    }
+    touchCampaign(campaign.id);
+    const player = getPlayerById(existing.id) ?? existing;
+
+    broadcast(campaign.id, {
+      type: "players",
+      players: getPlayers(campaign.id),
+    });
+    broadcastState(campaign.id);
+
+    return { token, seatCode, state: buildState(player) };
   }
 
   const now = new Date().toISOString();
@@ -422,20 +562,36 @@ app.post("/api/join", async (request, reply) => {
     createdAt: now,
   };
   const token = randomUUID();
-  insertPlayer(player, token);
+  const seatCode = uniqueSeatCode(campaign.id);
+  insertPlayer(player, token, seatCode);
 
   broadcast(campaign.id, {
     type: "players",
     players: getPlayers(campaign.id),
   });
 
-  return { token, state: buildState(player) };
+  return { token, seatCode, state: buildState(player) };
 });
 
 app.get("/api/table", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
   return buildState(auth.player);
+});
+
+app.get("/api/table/seat", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  return { seatCode: getPlayerSeatCode(auth.player.id) ?? "" };
+});
+
+app.get("/api/table/seats", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can inspect seats." });
+  }
+  return { seats: getSeats(auth.campaign.id) };
 });
 
 app.get("/api/table/events", async (request, reply) => {
@@ -527,6 +683,209 @@ app.post("/api/table/characters", async (request, reply) => {
   return character;
 });
 
+app.post("/api/table/characters/:id/claim", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role === "dm") {
+    return reply.code(403).send({ error: "The host does not play a character." });
+  }
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
+  if (auth.player.characterId) {
+    return reply.code(409).send({ error: "You already have a character." });
+  }
+  if (getCombat(auth.campaign.id)?.active) {
+    return reply
+      .code(409)
+      .send({ error: "Wait for combat to end before claiming a character." });
+  }
+
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== auth.campaign.id) {
+    return reply.code(404).send({ error: "Character not found." });
+  }
+  if (character.playerId) {
+    return reply.code(409).send({ error: "That character already has a player." });
+  }
+
+  const claimed: Character = { ...character, playerId: auth.player.id };
+  updateCharacter(claimed);
+  setPlayerCharacter(auth.player.id, claimed.id);
+  touchCampaign(auth.campaign.id);
+  broadcast(auth.campaign.id, {
+    type: "players",
+    players: getPlayers(auth.campaign.id),
+  });
+  broadcastState(auth.campaign.id);
+  return claimed;
+});
+
+app.delete("/api/table/characters/:id", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
+
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== auth.campaign.id) {
+    return reply.code(404).send({ error: "Character not found." });
+  }
+  const isHost = auth.player.role === "dm";
+  const isOwner = character.playerId === auth.player.id;
+  if (!isHost && !isOwner) {
+    return reply.code(403).send({ error: "You can only remove your own character." });
+  }
+  if (!isHost && getCombat(auth.campaign.id)?.active) {
+    return reply
+      .code(409)
+      .send({ error: "You cannot retire a character during combat." });
+  }
+
+  removeCombatantById(auth.campaign.id, character.id);
+  if (character.playerId) {
+    setPlayerCharacter(character.playerId, null);
+  }
+  deleteCharacter(character.id);
+  touchCampaign(auth.campaign.id);
+  broadcast(auth.campaign.id, {
+    type: "players",
+    players: getPlayers(auth.campaign.id),
+  });
+  broadcastState(auth.campaign.id);
+  broadcastTurn(auth.campaign.id);
+  return { ok: true };
+});
+
+app.patch("/api/table/players/:id", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can rename seats." });
+  }
+
+  const { id } = request.params as { id: string };
+  const target = getPlayerById(id);
+  if (!target || target.campaignId !== auth.campaign.id) {
+    return reply.code(404).send({ error: "Seat not found." });
+  }
+  const input = UpdatePlayerSchema.parse(request.body);
+  setPlayerName(target.id, input.name);
+  touchCampaign(auth.campaign.id);
+  broadcast(auth.campaign.id, {
+    type: "players",
+    players: getPlayers(auth.campaign.id),
+  });
+  broadcastState(auth.campaign.id);
+  return { ok: true, player: { ...target, name: input.name } };
+});
+
+app.post("/api/table/players/:id/seat-code", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply
+      .code(403)
+      .send({ error: "Only the host can issue recovery codes." });
+  }
+
+  const { id } = request.params as { id: string };
+  const target = getPlayerById(id);
+  if (!target || target.campaignId !== auth.campaign.id) {
+    return reply.code(404).send({ error: "Seat not found." });
+  }
+  const seatCode = uniqueSeatCode(auth.campaign.id);
+  setPlayerSeatCode(target.id, seatCode);
+  touchCampaign(auth.campaign.id);
+  return { ok: true, seatCode };
+});
+
+app.delete("/api/table/players/:id", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can remove seats." });
+  }
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
+
+  const { id } = request.params as { id: string };
+  const target = getPlayerById(id);
+  if (!target || target.campaignId !== auth.campaign.id) {
+    return reply.code(404).send({ error: "Seat not found." });
+  }
+  if (target.role === "dm") {
+    return reply.code(403).send({ error: "The host cannot remove their own seat." });
+  }
+
+  for (const character of getCharacters(auth.campaign.id)) {
+    if (character.playerId !== target.id) continue;
+    removeCombatantById(auth.campaign.id, character.id);
+    updateCharacter({ ...character, playerId: null });
+  }
+  disconnectPlayer(auth.campaign.id, target.id);
+  deletePlayer(target.id);
+  touchCampaign(auth.campaign.id);
+  broadcast(auth.campaign.id, {
+    type: "players",
+    players: getPlayers(auth.campaign.id),
+  });
+  broadcastState(auth.campaign.id);
+  broadcastTurn(auth.campaign.id);
+  return { ok: true };
+});
+
+app.post("/api/table/combat/start", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can start combat." });
+  }
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
+  if (getCombat(auth.campaign.id)?.active) {
+    return reply.code(409).send({ error: "Combat is already active." });
+  }
+
+  const input = StartCombatSchema.parse(request.body);
+  const party = getCharacters(auth.campaign.id);
+  if (party.length === 0) {
+    return reply.code(400).send({ error: "No player characters exist yet." });
+  }
+  if (!party.some((character) => character.hp > 0)) {
+    return reply
+      .code(400)
+      .send({ error: "Every player character is down; combat cannot start." });
+  }
+
+  const combat = startCombat({
+    characters: party,
+    monsters: input.monsters.map((group) => ({
+      kind: group.kind,
+      count: group.count,
+    })),
+  });
+  persistCombat(auth.campaign.id, combat);
+  const order = combat.combatants
+    .map((combatant) => `${combatant.name} (${combatant.initiative})`)
+    .join(", ");
+  insertDmMessage(
+    auth.campaign.id,
+    `**Combat begins${input.reason ? ` — ${input.reason}` : ""}.** Initiative: ${order}.`,
+  );
+  broadcastState(auth.campaign.id);
+  broadcastTurn(auth.campaign.id);
+
+  // If the enemies won initiative, resolve their opening turns immediately.
+  runMonsterTurns(auth.campaign.id);
+  return { ok: true, turn: computeTurn(auth.campaign.id) };
+});
+
 app.post("/api/table/actions", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -577,7 +936,12 @@ app.post("/api/table/actions", async (request, reply) => {
       ? `The host (${auth.player.name}) has sent a direction to the table: "${content}". Follow it while staying consistent with the fiction; resolve any required rolls with tools.`
       : `The action below was submitted by ${auth.player.name}${character ? ` playing ${character.name}` : ""}: "${content}". Resolve it faithfully using the rules, narrate the outcome, and advance the turn if combat is active.`;
 
-  void runTurnChain(campaignId, instruction, auth.player.id);
+  void runTurnChain(
+    campaignId,
+    instruction,
+    auth.player.id,
+    auth.player.role === "player",
+  );
   return reply.code(202).send({ ok: true, turn: computeTurn(campaignId) });
 });
 
@@ -594,13 +958,36 @@ app.post("/api/table/advance", async (request, reply) => {
   if (!combat?.active) {
     return reply.code(409).send({ error: "There is no active combat." });
   }
-  const { state, outcome } = advanceTurn(combat);
-  syncPartyHp(auth.campaign.id, state);
-  if (outcome === "ongoing") saveCombat(auth.campaign.id, state);
-  else saveCombat(auth.campaign.id, null);
+
+  const current = currentCombatant(combat);
+  if (current?.kind === "monster") {
+    const result = resolveMonsterTurn(combat);
+    if (result) {
+      persistCombat(auth.campaign.id, result.state);
+      if (result.log) insertDmMessage(auth.campaign.id, result.log);
+    }
+  } else {
+    const { state, outcome } = advanceTurn(combat);
+    persistCombat(auth.campaign.id, state);
+    if (outcome !== "ongoing") {
+      insertDmMessage(
+        auth.campaign.id,
+        outcome === "victory"
+          ? "**Victory.** The last enemy falls, and combat ends."
+          : "**Defeat.** The party is down, and combat ends.",
+      );
+    }
+  }
+
+  // Keep handing enemy turns to the engine until a hero is up again.
+  runMonsterTurns(auth.campaign.id);
   broadcastState(auth.campaign.id);
   broadcastTurn(auth.campaign.id);
-  return { ok: true, outcome, turn: computeTurn(auth.campaign.id) };
+  return {
+    ok: true,
+    outcome: getCombat(auth.campaign.id)?.active ? "ongoing" : "ended",
+    turn: computeTurn(auth.campaign.id),
+  };
 });
 
 app.post("/api/table/end-combat", async (request, reply) => {

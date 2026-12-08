@@ -103,6 +103,7 @@ export default function TableView({ session, onLeave }: Props) {
         case "snapshot": {
           setState(event.state);
           setLoadError(null);
+          // Sync stored session including the new seatCode field.
           syncStoredSession(event.state);
           break;
         }

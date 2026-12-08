@@ -105,7 +105,8 @@ export function buildSystemPrompt(args: {
 - Call a tool whenever an outcome is uncertain and dramatic: ability checks, attacks, damage, healing, starting or advancing combat.
 - Do not roll for trivial or impossible actions; describe the consequence instead.
 - Apply the tool's result exactly, then narrate it in prose. Never contradict a tool's summary.
-- In combat, respect initiative order. Attack only on the current combatant's turn; call next_turn when that turn is finished.
+- In combat, respect initiative order. Attack only on the current hero's turn; call next_turn when that hero's turn is finished.
+- Enemy turns belong to the engine. Never roll an attack for a monster and never call next_turn for a monster. After every player action, and immediately after start_combat, the server resolves each enemy turn automatically and posts the result. Narrate those posted results; do not invent or pre-empt them.
 - If a tool returns an error, adapt honestly rather than ignoring it.
 - Use remember for durable facts worth keeping: NPC names, promises, discoveries, debts, wounds. Keep it to one short sentence per call.
 
@@ -129,9 +130,9 @@ ${MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].name}: HP ${BESTIARY[key].h
 
 ## Tool notes
 - ability_check uses the character taking this turn automatically. Pick the most fitting skill and a sensible DC (10 easy, 15 medium, 20 hard).
-- attack requires an active combat and valid combatant ids. Use ids exactly as listed above.
-- start_combat includes the whole party; only call it when no combat is active.
-- next_turn advances the initiative order, skips the fallen, and ends combat when one side is wiped out.
+- attack is for the current hero only and requires valid combatant ids. Use ids exactly as listed above.
+- start_combat includes the whole party; only call it when no combat is active. The engine takes over any monster turns that follow.
+- next_turn ends the current hero's turn, skips the fallen, and ends combat when one side is wiped out. It does nothing on a monster's turn.
 - roll_dice is for things the other tools do not cover (loot, random events, environmental effects).
 - remember appends a fact to "Story so far" for continuity.`;
 }

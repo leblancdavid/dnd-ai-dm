@@ -5,6 +5,8 @@ export interface StoredSession {
   campaignName: string;
   joinCode: string;
   token: string;
+  /** Recovery code for reclaiming this seat on another device. */
+  seatCode?: string;
   role: PlayerRole;
   playerName: string;
   playerId: string;
@@ -101,12 +103,13 @@ export function getCurrentSession(): StoredSession | null {
 export function toStoredSession(state: {
   campaign: { id: string; name: string; joinCode: string };
   me: { role: PlayerRole; name: string; id: string };
-}, token: string): StoredSession {
+}, token: string, seatCode?: string): StoredSession {
   return {
     campaignId: state.campaign.id,
     campaignName: state.campaign.name,
     joinCode: state.campaign.joinCode,
     token,
+    seatCode,
     role: state.me.role,
     playerName: state.me.name,
     playerId: state.me.id,

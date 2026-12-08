@@ -3,7 +3,9 @@ import type {
   JoinGameInput,
   NewCampaignInput,
   NewCharacterInput,
+  SeatInfo,
   SessionResponse,
+  StartCombatInput,
   TableState,
   TurnInfo,
 } from "@dnd/shared";
@@ -43,16 +45,22 @@ export const api = {
     request<{ ok: boolean; mode: string; model: string | null }>("/api/health"),
 
   createCampaign: (input: NewCampaignInput) =>
-    request<SessionResponse>("/api/campaigns", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+    request<{ token: string; seatCode: string; state: TableState }>(
+      "/api/campaigns",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
 
   joinGame: (input: JoinGameInput) =>
-    request<SessionResponse>("/api/join", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+    request<{ token: string; seatCode: string; state: TableState }>(
+      "/api/join",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    ),
 
   table: (token: string) => request<TableState>("/api/table", {}, token),
 

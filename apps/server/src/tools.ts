@@ -298,9 +298,16 @@ export function buildTools(ctx: ToolContext) {
         const additions = Array.from({ length: count }, () =>
           createMonsterCombatant(kind),
         );
+        const currentId = currentCombatant(combat)?.id ?? null;
+        const combatants = sortByInitiative([...combat.combatants, ...additions]);
+        const currentIndex = currentId
+          ? combatants.findIndex((combatant) => combatant.id === currentId)
+          : -1;
         const next: CombatState = {
           ...combat,
-          combatants: sortByInitiative([...combat.combatants, ...additions]),
+          combatants,
+          // Re-sorting initiative must not hand the turn to a different creature.
+          turnIndex: currentIndex >= 0 ? currentIndex : 0,
         };
         ctx.saveCombat(next);
         return ok(
@@ -346,6 +353,11 @@ export function buildTools(ctx: ToolContext) {
         if (current && current.id !== attacker.id) {
           return fail(
             `It is ${current.name}'s turn (${current.id}), not ${attacker.name}'s. Continue the current turn or call next_turn.`,
+          );
+        }
+        if (attacker.kind === "monster") {
+          return fail(
+            "Enemy attacks are resolved automatically by the rules engine. Do not roll for monsters; narrate the engine's result instead.",
           );
         }
 
@@ -508,6 +520,13 @@ export function buildTools(ctx: ToolContext) {
         const combat = ctx.combat;
         if (!combat?.active) return fail("There is no active combat.");
 
+        const currentCombatantResult = currentCombatant(combat);
+        if (currentCombatantResult?.kind === "monster") {
+          return ok(
+            `${currentCombatantResult.name}'s turn is resolved automatically by the rules engine. Continue narrating the party's action.`,
+          );
+        }
+
         const { state: next, outcome } = advanceTurn(combat);
         for (const combatant of next.combatants) {
           if (combatant.kind !== "pc") continue;
@@ -528,13 +547,15 @@ export function buildTools(ctx: ToolContext) {
         }
 
         ctx.saveCombat(next);
-        const current = currentCombatant(next);
-        const ownerId = current?.kind === "pc" ? current.playerId ?? null : null;
+        const currentCombatantNext = currentCombatant(next);
+        const ownerId = currentCombatantNext?.kind === "pc"
+          ? currentCombatantNext.playerId ?? null
+          : null;
         const owner = ownerId
           ? ctx.players.find((player) => player.id === ownerId)?.name
           : null;
         return ok(
-          `Round ${next.round}. It is now ${current?.name}'s turn (${current?.id})${owner ? `, played by ${owner}` : ""}.`,
+          `Round ${next.round}. It is now ${currentCombatantNext?.name}'s turn (${currentCombatantNext?.id})${owner ? `, played by ${owner}` : ""}.`,
           { combat: next, outcome },
         );
       },

@@ -1,6 +1,12 @@
 import type { Character, Combatant, CombatState } from "@dnd/shared";
-import { abilityModifier, rollD20, type Rng, defaultRng } from "./dice";
-import { BESTIARY, type MonsterKey } from "./bestiary";
+import {
+  abilityModifier,
+  rollAttack,
+  rollD20,
+  type Rng,
+  defaultRng,
+} from "./dice";
+import { BESTIARY, isMonsterKey, type MonsterKey } from "./bestiary";
 
 export function randomId(): string {
   const cryptoObj = globalThis.crypto as Crypto | undefined;
@@ -106,6 +112,178 @@ export function advanceTurn(state: CombatState): {
   }
 
   return { state: { ...state, turnIndex: index, round }, outcome: "ongoing" };
+}
+
+function firstLivingIndex(combatants: Combatant[], start: number): number {
+  if (combatants.length === 0) return 0;
+  for (let step = 0; step < combatants.length; step += 1) {
+    const index = (start + step) % combatants.length;
+    if ((combatants[index]?.hp ?? 0) > 0) return index;
+  }
+  return Math.min(start, combatants.length - 1);
+}
+
+export interface CombatRemovalResult {
+  state: CombatState;
+  outcome: CombatOutcome;
+  removed: Combatant | null;
+}
+
+/**
+ * Removes a combatant from an encounter without disturbing the rest of the
+ * initiative order. If the current turn disappears, the next living combatant
+ * inherits it; the round only advances when initiative wraps normally.
+ */
+export function removeCombatant(
+  state: CombatState,
+  combatantId: string,
+): CombatRemovalResult {
+  const index = state.combatants.findIndex(
+    (combatant) => combatant.id === combatantId,
+  );
+  if (index < 0) return { state, outcome: "ongoing", removed: null };
+
+  const removed = state.combatants[index] ?? null;
+  const wasCurrent = state.active && index === state.turnIndex;
+  const combatants = state.combatants.filter(
+    (combatant) => combatant.id !== combatantId,
+  );
+
+  if (!state.active) {
+    return { state: { ...state, combatants }, outcome: "ongoing", removed };
+  }
+
+  const partyAlive = combatants.some(
+    (combatant) => combatant.kind === "pc" && combatant.hp > 0,
+  );
+  const monstersAlive = combatants.some(
+    (combatant) => combatant.kind === "monster" && combatant.hp > 0,
+  );
+  if (!partyAlive) {
+    return {
+      state: { ...state, combatants, active: false },
+      outcome: "defeat",
+      removed,
+    };
+  }
+  if (!monstersAlive) {
+    return {
+      state: { ...state, combatants, active: false },
+      outcome: "victory",
+      removed,
+    };
+  }
+
+  let start = state.turnIndex;
+  if (wasCurrent) start = index;
+  else if (index < state.turnIndex) start = state.turnIndex - 1;
+  if (start >= combatants.length) start = 0;
+
+  return {
+    state: {
+      ...state,
+      combatants,
+      turnIndex: firstLivingIndex(combatants, start),
+    },
+    outcome: "ongoing",
+    removed,
+  };
+}
+
+export interface MonsterTurnAction {
+  monsterId: string;
+  monsterName: string;
+  targetId: string;
+  targetName: string;
+  attack: ReturnType<typeof rollAttack>;
+  damage: number;
+  targetHp: number;
+  targetMaxHp: number;
+  downed: boolean;
+}
+
+export interface MonsterTurnResult {
+  state: CombatState;
+  outcome: CombatOutcome;
+  action: MonsterTurnAction | null;
+  log: string | null;
+}
+
+/**
+ * Resolves a monster's whole turn: pick a living hero, roll one attack, apply
+ * damage, then advance initiative. This is deterministic engine territory; the
+ * language model only narrates the resulting log.
+ */
+export function resolveMonsterTurn(
+  state: CombatState,
+  rng: Rng = defaultRng,
+): MonsterTurnResult | null {
+  if (!state.active) return null;
+  const current = currentCombatant(state);
+  if (!current || current.kind !== "monster") return null;
+
+  if (current.hp <= 0) {
+    const advanced = advanceTurn(state);
+    return { ...advanced, action: null, log: null };
+  }
+
+  if (!current.monsterKind || !isMonsterKey(current.monsterKind)) {
+    const advanced = advanceTurn(state);
+    return {
+      ...advanced,
+      action: null,
+      log: `${current.name} has no stat block and cannot act.`,
+    };
+  }
+
+  const targets = state.combatants.filter(
+    (combatant) => combatant.kind === "pc" && combatant.hp > 0,
+  );
+  if (targets.length === 0) {
+    const advanced = advanceTurn(state);
+    return { ...advanced, action: null, log: null };
+  }
+
+  const monster = BESTIARY[current.monsterKind];
+  const pick = Math.min(
+    targets.length - 1,
+    Math.max(0, Math.floor(rng() * targets.length)),
+  );
+  const target = targets[pick] as Combatant;
+  const attack = rollAttack({
+    attackBonus: monster.attackBonus,
+    targetAc: target.ac,
+    damage: monster.damage,
+    rng,
+  });
+  const damage = attack.hit ? (attack.damage?.total ?? 0) : 0;
+  const wounded = attack.hit ? applyDamage(target, damage) : target;
+  const combatants = state.combatants.map((combatant) =>
+    combatant.id === target.id ? wounded : combatant,
+  );
+  const advanced = advanceTurn({ ...state, combatants });
+
+  const result = attack.hit
+    ? `HIT${attack.critical ? " (CRITICAL)" : ""} for ${damage} damage; ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.hp === 0 ? " and falls" : ""}`
+    : "MISS";
+  const log = `${current.name} attacks ${target.name}: ${attack.attack.total} vs AC ${target.ac} — ${result}.`;
+
+  return {
+    state: advanced.state,
+    outcome: advanced.outcome,
+    action: {
+      monsterId: current.id,
+      monsterName: current.name,
+      targetId: target.id,
+      targetName: target.name,
+      attack,
+      damage,
+      targetHp: wounded.hp,
+      targetMaxHp: wounded.maxHp,
+      downed: wounded.hp === 0,
+    },
+    log,
+  };
 }
 
 export function downCondition(kind: Combatant["kind"]): string {

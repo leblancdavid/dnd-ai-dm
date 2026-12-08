@@ -250,8 +250,28 @@ export type NewCampaignInput = z.input<typeof NewCampaignSchema>;
 export const JoinGameSchema = z.object({
   code: z.string().trim().min(3).max(12),
   name: z.string().trim().min(1).max(40),
+  /** Optional recovery code that reclaims an existing seat on a new device. */
+  seatCode: z.string().trim().min(4).max(16).optional(),
 });
 export type JoinGameInput = z.infer<typeof JoinGameSchema>;
+
+export const UpdatePlayerSchema = z.object({
+  name: z.string().trim().min(1).max(40),
+});
+export type UpdatePlayerInput = z.infer<typeof UpdatePlayerSchema>;
+
+/** Host-only view of a seat, including its recovery code. */
+export interface SeatInfo {
+  playerId: string;
+  name: string;
+  role: PlayerRole;
+  seatCode: string;
+}
+
+export interface StartCombatInput {
+  monsters: { kind: string; count: number }[];
+  reason?: string;
+}
 
 export const NewCharacterSchema = z.object({
   name: z.string().trim().min(1).max(60),
@@ -267,9 +287,11 @@ export const SendMessageSchema = z.object({
 });
 export type SendMessageInput = z.infer<typeof SendMessageSchema>;
 
-/** Returned once when a host creates or a player joins a campaign. */
+/** Returned when a host creates or a player joins/reclaims a campaign. */
 export interface SessionResponse {
   token: string;
+  /** Short recovery code for reclaiming this seat on another device. */
+  seatCode: string;
   state: TableState;
 }
 

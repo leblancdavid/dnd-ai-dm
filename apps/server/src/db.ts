@@ -12,6 +12,7 @@ import type {
   CombatState,
   Player,
   PlayerRole,
+  SeatInfo,
   Skill,
   ToolEvent,
 } from "@dnd/shared";
@@ -52,6 +53,7 @@ db.exec(`
     name TEXT NOT NULL,
     role TEXT NOT NULL,
     token TEXT NOT NULL UNIQUE,
+    seat_code TEXT NOT NULL DEFAULT '',
     character_id TEXT,
     created_at TEXT NOT NULL
   );
@@ -107,6 +109,13 @@ ensureColumn("campaigns", "join_code", "join_code TEXT NOT NULL DEFAULT ''");
 ensureColumn("characters", "player_id", "player_id TEXT");
 ensureColumn("messages", "author_id", "author_id TEXT");
 ensureColumn("messages", "author_name", "author_name TEXT");
+ensureColumn("players", "seat_code", "seat_code TEXT NOT NULL DEFAULT ''");
+
+db.exec(
+  "CREATE INDEX IF NOT EXISTS idx_players_seat ON players(campaign_id, seat_code);",
+);
+
+backfillSeatCodes();
 
 function str(row: Row, key: string): string {
   const value = row[key];
@@ -205,15 +214,29 @@ function rowToMessage(row: Row): ChatMessage {
 
 const JOIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+function randomCode(length: number): string {
+  let code = "";
+  for (let index = 0; index < length; index += 1) {
+    code += JOIN_ALPHABET[randomInt(JOIN_ALPHABET.length)];
+  }
+  return code;
+}
+
 export function uniqueJoinCode(): string {
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    let code = "";
-    for (let index = 0; index < 5; index += 1) {
-      code += JOIN_ALPHABET[randomInt(JOIN_ALPHABET.length)];
-    }
+    const code = randomCode(5);
     if (!getCampaignByJoinCode(code)) return code;
   }
   throw new Error("Could not allocate a join code. Try again.");
+}
+
+/** Seat codes are unique within a campaign and used to reclaim a lost seat. */
+export function uniqueSeatCode(campaignId: string): string {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const code = randomCode(6);
+    if (!getPlayerBySeatCode(campaignId, code)) return code;
+  }
+  throw new Error("Could not allocate a seat recovery code. Try again.");
 }
 
 export function listCampaigns(): Campaign[] {
@@ -306,27 +329,99 @@ export function getPlayerByToken(token: string): Player | null {
   return row ? rowToPlayer(row) : null;
 }
 
-export function insertPlayer(player: Player, token: string): void {
+export function getPlayerBySeatCode(
+  campaignId: string,
+  seatCode: string,
+): Player | null {
+  const row = db
+    .prepare("SELECT * FROM players WHERE campaign_id = ? AND seat_code = ?")
+    .get(campaignId, seatCode.trim().toUpperCase()) as unknown as
+    | Row
+    | undefined;
+  return row ? rowToPlayer(row) : null;
+}
+
+export function getPlayerSeatCode(playerId: string): string | null {
+  const row = db
+    .prepare("SELECT seat_code FROM players WHERE id = ?")
+    .get(playerId) as unknown as { seat_code?: unknown } | undefined;
+  return row ? nullableStr(row, "seat_code") : null;
+}
+
+export function getSeats(campaignId: string): SeatInfo[] {
+  const rows = db
+    .prepare(
+      `SELECT id, name, role, seat_code FROM players WHERE campaign_id = ?
+       ORDER BY CASE role WHEN 'dm' THEN 0 ELSE 1 END, created_at ASC`,
+    )
+    .all(campaignId) as unknown as Row[];
+  return rows.map((row) => ({
+    playerId: str(row, "id"),
+    name: str(row, "name"),
+    role: (str(row, "role") === "dm" ? "dm" : "player") as PlayerRole,
+    seatCode: str(row, "seat_code"),
+  }));
+}
+
+export function insertPlayer(
+  player: Player,
+  token: string,
+  seatCode: string,
+): void {
   db.prepare(
     `INSERT INTO players
-      (id, campaign_id, name, role, token, character_id, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      (id, campaign_id, name, role, token, seat_code, character_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     player.id,
     player.campaignId,
     player.name,
     player.role,
     token,
+    seatCode,
     player.characterId,
     player.createdAt,
   );
 }
 
-export function setPlayerCharacter(playerId: string, characterId: string): void {
+export function setPlayerCharacter(
+  playerId: string,
+  characterId: string | null,
+): void {
   db.prepare("UPDATE players SET character_id = ? WHERE id = ?").run(
     characterId,
     playerId,
   );
+}
+
+export function setPlayerName(playerId: string, name: string): void {
+  db.prepare("UPDATE players SET name = ? WHERE id = ?").run(name, playerId);
+}
+
+export function setPlayerToken(playerId: string, token: string): void {
+  db.prepare("UPDATE players SET token = ? WHERE id = ?").run(token, playerId);
+}
+
+export function setPlayerSeatCode(playerId: string, seatCode: string): void {
+  db.prepare("UPDATE players SET seat_code = ? WHERE id = ?").run(
+    seatCode,
+    playerId,
+  );
+}
+
+export function deletePlayer(playerId: string): void {
+  db.prepare("DELETE FROM players WHERE id = ?").run(playerId);
+}
+
+function backfillSeatCodes(): void {
+  const rows = db
+    .prepare("SELECT id, campaign_id FROM players WHERE seat_code = ''")
+    .all() as unknown as Row[];
+  for (const row of rows) {
+    const id = str(row, "id");
+    const campaignId = str(row, "campaign_id");
+    setPlayerSeatCode(id, uniqueSeatCode(campaignId));
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -393,6 +488,10 @@ export function insertCharacter(character: Character): void {
     character.backstory,
     character.createdAt,
   );
+}
+
+export function deleteCharacter(characterId: string): void {
+  db.prepare("DELETE FROM characters WHERE id = ?").run(characterId);
 }
 
 export function updateCharacter(character: Character): void {
