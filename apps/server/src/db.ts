@@ -1,0 +1,455 @@
+import { randomInt, randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import type {
+  AbilityScores,
+  Campaign,
+  Character,
+  ChatMessage,
+  ClassName,
+  CombatState,
+  Player,
+  PlayerRole,
+  Skill,
+  ToolEvent,
+} from "@dnd/shared";
+import { env } from "./env";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const dbFile = env.dbPath
+  ? path.resolve(process.cwd(), env.dbPath)
+  : path.resolve(here, "../../../data/lorekeeper.db");
+
+mkdirSync(path.dirname(dbFile), { recursive: true });
+
+const db = new DatabaseSync(dbFile);
+
+try {
+  db.exec("PRAGMA journal_mode = WAL;");
+} catch {
+  // WAL is an optimisation; ignore filesystems that do not support it.
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS campaigns (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    setting TEXT NOT NULL DEFAULT '',
+    tone TEXT NOT NULL DEFAULT '',
+    premise TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    join_code TEXT NOT NULL DEFAULT '',
+    combat_json TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS players (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    character_id TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS characters (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL,
+    player_id TEXT,
+    name TEXT NOT NULL,
+    ancestry TEXT NOT NULL DEFAULT '',
+    class_name TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 1,
+    abilities_json TEXT NOT NULL,
+    max_hp INTEGER NOT NULL,
+    hp INTEGER NOT NULL,
+    ac INTEGER NOT NULL,
+    proficiency_bonus INTEGER NOT NULL,
+    skills_json TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    backstory TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    author_id TEXT,
+    author_name TEXT,
+    content TEXT NOT NULL,
+    tool_events_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_characters_campaign ON characters(campaign_id);
+  CREATE INDEX IF NOT EXISTS idx_players_campaign ON players(campaign_id);
+  CREATE INDEX IF NOT EXISTS idx_messages_campaign ON messages(campaign_id, created_at);
+`);
+
+type Row = Record<string, unknown>;
+
+/** Adds a column if an older database from the solo prototype is present. */
+function ensureColumn(table: string, column: string, definition: string): void {
+  const columns = db
+    .prepare(`PRAGMA table_info(${table})`)
+    .all() as unknown as Row[];
+  if (!columns.some((row) => str(row, "name") === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
+  }
+}
+
+ensureColumn("campaigns", "join_code", "join_code TEXT NOT NULL DEFAULT ''");
+ensureColumn("characters", "player_id", "player_id TEXT");
+ensureColumn("messages", "author_id", "author_id TEXT");
+ensureColumn("messages", "author_name", "author_name TEXT");
+
+function str(row: Row, key: string): string {
+  const value = row[key];
+  if (value == null) return "";
+  return typeof value === "string" ? value : String(value);
+}
+
+function nullableStr(row: Row, key: string): string | null {
+  const value = row[key];
+  return typeof value === "string" && value ? value : null;
+}
+
+function num(row: Row, key: string): number {
+  const value = row[key];
+  return typeof value === "number" ? value : Number(value ?? 0);
+}
+
+function parseJson<T>(value: unknown, fallback: T): T {
+  if (typeof value !== "string" || !value) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function rowToCampaign(row: Row): Campaign {
+  return {
+    id: str(row, "id"),
+    name: str(row, "name"),
+    setting: str(row, "setting"),
+    tone: str(row, "tone"),
+    premise: str(row, "premise"),
+    summary: str(row, "summary"),
+    joinCode: str(row, "join_code"),
+    createdAt: str(row, "created_at"),
+    updatedAt: str(row, "updated_at"),
+  };
+}
+
+function rowToPlayer(row: Row): Player {
+  return {
+    id: str(row, "id"),
+    campaignId: str(row, "campaign_id"),
+    name: str(row, "name"),
+    role: (str(row, "role") === "dm" ? "dm" : "player") as PlayerRole,
+    characterId: nullableStr(row, "character_id"),
+    createdAt: str(row, "created_at"),
+  };
+}
+
+function rowToCharacter(row: Row): Character {
+  return {
+    id: str(row, "id"),
+    campaignId: str(row, "campaign_id"),
+    playerId: nullableStr(row, "player_id"),
+    name: str(row, "name"),
+    ancestry: str(row, "ancestry"),
+    className: str(row, "class_name") as ClassName,
+    level: num(row, "level"),
+    abilities: parseJson<AbilityScores>(row.abilities_json, {
+      str: 10,
+      dex: 10,
+      con: 10,
+      int: 10,
+      wis: 10,
+      cha: 10,
+    }),
+    maxHp: num(row, "max_hp"),
+    hp: num(row, "hp"),
+    ac: num(row, "ac"),
+    proficiencyBonus: num(row, "proficiency_bonus"),
+    skills: parseJson<Skill[]>(row.skills_json, []),
+    notes: str(row, "notes"),
+    backstory: str(row, "backstory"),
+    createdAt: str(row, "created_at"),
+  };
+}
+
+function rowToMessage(row: Row): ChatMessage {
+  return {
+    id: str(row, "id"),
+    campaignId: str(row, "campaign_id"),
+    role: str(row, "role") === "user" ? "user" : "assistant",
+    authorId: nullableStr(row, "author_id"),
+    authorName: nullableStr(row, "author_name"),
+    content: str(row, "content"),
+    toolEvents: parseJson<ToolEvent[]>(row.tool_events_json, []),
+    createdAt: str(row, "created_at"),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Campaigns                                                           */
+/* ------------------------------------------------------------------ */
+
+const JOIN_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export function uniqueJoinCode(): string {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    let code = "";
+    for (let index = 0; index < 5; index += 1) {
+      code += JOIN_ALPHABET[randomInt(JOIN_ALPHABET.length)];
+    }
+    if (!getCampaignByJoinCode(code)) return code;
+  }
+  throw new Error("Could not allocate a join code. Try again.");
+}
+
+export function listCampaigns(): Campaign[] {
+  const rows = db
+    .prepare("SELECT * FROM campaigns ORDER BY updated_at DESC")
+    .all() as unknown as Row[];
+  return rows.map(rowToCampaign);
+}
+
+export function getCampaign(id: string): Campaign | null {
+  const row = db
+    .prepare("SELECT * FROM campaigns WHERE id = ?")
+    .get(id) as unknown as Row | undefined;
+  return row ? rowToCampaign(row) : null;
+}
+
+export function getCampaignByJoinCode(code: string): Campaign | null {
+  const row = db
+    .prepare("SELECT * FROM campaigns WHERE join_code = ?")
+    .get(code.trim().toUpperCase()) as unknown as Row | undefined;
+  return row ? rowToCampaign(row) : null;
+}
+
+export function insertCampaign(campaign: Campaign, combat: CombatState | null): void {
+  db.prepare(
+    `INSERT INTO campaigns
+      (id, name, setting, tone, premise, summary, join_code, combat_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    campaign.id,
+    campaign.name,
+    campaign.setting,
+    campaign.tone,
+    campaign.premise,
+    campaign.summary,
+    campaign.joinCode,
+    combat ? JSON.stringify(combat) : null,
+    campaign.createdAt,
+    campaign.updatedAt,
+  );
+}
+
+export function touchCampaign(id: string): void {
+  db.prepare("UPDATE campaigns SET updated_at = ? WHERE id = ?").run(
+    new Date().toISOString(),
+    id,
+  );
+}
+
+export function updateCampaignSummary(id: string, summary: string): void {
+  db.prepare("UPDATE campaigns SET summary = ?, updated_at = ? WHERE id = ?").run(
+    summary,
+    new Date().toISOString(),
+    id,
+  );
+}
+
+export function deleteCampaign(id: string): void {
+  db.prepare("DELETE FROM messages WHERE campaign_id = ?").run(id);
+  db.prepare("DELETE FROM characters WHERE campaign_id = ?").run(id);
+  db.prepare("DELETE FROM players WHERE campaign_id = ?").run(id);
+  db.prepare("DELETE FROM campaigns WHERE id = ?").run(id);
+}
+
+/* ------------------------------------------------------------------ */
+/* Players                                                             */
+/* ------------------------------------------------------------------ */
+
+export function getPlayers(campaignId: string): Player[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM players WHERE campaign_id = ?
+       ORDER BY CASE role WHEN 'dm' THEN 0 ELSE 1 END, created_at ASC`,
+    )
+    .all(campaignId) as unknown as Row[];
+  return rows.map(rowToPlayer);
+}
+
+export function getPlayerById(id: string): Player | null {
+  const row = db
+    .prepare("SELECT * FROM players WHERE id = ?")
+    .get(id) as unknown as Row | undefined;
+  return row ? rowToPlayer(row) : null;
+}
+
+export function getPlayerByToken(token: string): Player | null {
+  const row = db
+    .prepare("SELECT * FROM players WHERE token = ?")
+    .get(token) as unknown as Row | undefined;
+  return row ? rowToPlayer(row) : null;
+}
+
+export function insertPlayer(player: Player, token: string): void {
+  db.prepare(
+    `INSERT INTO players
+      (id, campaign_id, name, role, token, character_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    player.id,
+    player.campaignId,
+    player.name,
+    player.role,
+    token,
+    player.characterId,
+    player.createdAt,
+  );
+}
+
+export function setPlayerCharacter(playerId: string, characterId: string): void {
+  db.prepare("UPDATE players SET character_id = ? WHERE id = ?").run(
+    characterId,
+    playerId,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Combat                                                              */
+/* ------------------------------------------------------------------ */
+
+export function getCombat(campaignId: string): CombatState | null {
+  const row = db
+    .prepare("SELECT combat_json FROM campaigns WHERE id = ?")
+    .get(campaignId) as unknown as { combat_json?: unknown } | undefined;
+  if (!row) return null;
+  return parseJson<CombatState | null>(row.combat_json, null);
+}
+
+export function saveCombat(campaignId: string, combat: CombatState | null): void {
+  db.prepare(
+    "UPDATE campaigns SET combat_json = ?, updated_at = ? WHERE id = ?",
+  ).run(
+    combat ? JSON.stringify(combat) : null,
+    new Date().toISOString(),
+    campaignId,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Characters                                                          */
+/* ------------------------------------------------------------------ */
+
+export function getCharacters(campaignId: string): Character[] {
+  const rows = db
+    .prepare("SELECT * FROM characters WHERE campaign_id = ? ORDER BY created_at ASC")
+    .all(campaignId) as unknown as Row[];
+  return rows.map(rowToCharacter);
+}
+
+export function getCharacterById(id: string): Character | null {
+  const row = db
+    .prepare("SELECT * FROM characters WHERE id = ?")
+    .get(id) as unknown as Row | undefined;
+  return row ? rowToCharacter(row) : null;
+}
+
+export function insertCharacter(character: Character): void {
+  db.prepare(
+    `INSERT INTO characters
+      (id, campaign_id, player_id, name, ancestry, class_name, level, abilities_json,
+       max_hp, hp, ac, proficiency_bonus, skills_json, notes, backstory, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    character.id,
+    character.campaignId,
+    character.playerId,
+    character.name,
+    character.ancestry,
+    character.className,
+    character.level,
+    JSON.stringify(character.abilities),
+    character.maxHp,
+    character.hp,
+    character.ac,
+    character.proficiencyBonus,
+    JSON.stringify(character.skills),
+    character.notes,
+    character.backstory,
+    character.createdAt,
+  );
+}
+
+export function updateCharacter(character: Character): void {
+  db.prepare(
+    `UPDATE characters SET
+      player_id = ?, name = ?, ancestry = ?, class_name = ?, level = ?, abilities_json = ?,
+      max_hp = ?, hp = ?, ac = ?, proficiency_bonus = ?, skills_json = ?,
+      notes = ?, backstory = ?
+     WHERE id = ?`,
+  ).run(
+    character.playerId,
+    character.name,
+    character.ancestry,
+    character.className,
+    character.level,
+    JSON.stringify(character.abilities),
+    character.maxHp,
+    character.hp,
+    character.ac,
+    character.proficiencyBonus,
+    JSON.stringify(character.skills),
+    character.notes,
+    character.backstory,
+    character.id,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Messages                                                            */
+/* ------------------------------------------------------------------ */
+
+export function getMessages(campaignId: string): ChatMessage[] {
+  const rows = db
+    .prepare(
+      "SELECT * FROM messages WHERE campaign_id = ? ORDER BY created_at ASC, rowid ASC",
+    )
+    .all(campaignId) as unknown as Row[];
+  return rows.map(rowToMessage);
+}
+
+export function insertMessage(message: ChatMessage): void {
+  db.prepare(
+    `INSERT INTO messages
+      (id, campaign_id, role, author_id, author_name, content, tool_events_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    message.id,
+    message.campaignId,
+    message.role,
+    message.authorId,
+    message.authorName,
+    message.content,
+    JSON.stringify(message.toolEvents),
+    message.createdAt,
+  );
+}
+
+export function newId(): string {
+  return randomUUID();
+}

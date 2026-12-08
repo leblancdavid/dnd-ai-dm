@@ -1,0 +1,108 @@
+import { useEffect, useRef } from "react";
+import type { ChatMessage, ToolEvent } from "@dnd/shared";
+import { formatClock } from "../format";
+import RichText from "./RichText";
+import ToolChip from "./ToolChip";
+
+export interface DraftTurn {
+  text: string;
+  tools: ToolEvent[];
+}
+
+interface Props {
+  messages: ChatMessage[];
+  draft: DraftTurn | null;
+  myPlayerId: string;
+}
+
+export default function StoryStream({ messages, draft, myPlayerId }: Props) {
+  const feed = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+
+  const onScroll = () => {
+    const element = feed.current;
+    if (!element) return;
+    pinned.current =
+      element.scrollHeight - element.scrollTop - element.clientHeight < 200;
+  };
+
+  useEffect(() => {
+    const element = feed.current;
+    if (!element) return;
+    if (pinned.current) element.scrollTop = element.scrollHeight;
+  }, [messages.length, draft?.text, draft?.tools.length]);
+
+  useEffect(() => {
+    const element = feed.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, []);
+
+  return (
+    <div className="story-feed" ref={feed} onScroll={onScroll}>
+      {messages.map((message) => {
+        if (message.role === "assistant") {
+          return (
+            <article key={message.id} className="message message-dm">
+              <header className="message-meta">
+                <span className="dm-sigil" aria-hidden="true">
+                  20
+                </span>
+                <span className="message-author">Dungeon Master</span>
+                <time>{formatClock(message.createdAt)}</time>
+              </header>
+              {message.toolEvents.length > 0 && (
+                <div className="tool-row">
+                  {message.toolEvents.map((event, index) => (
+                    <ToolChip key={`${message.id}-${index}`} event={event} />
+                  ))}
+                </div>
+              )}
+              {message.content && <RichText text={message.content} />}
+            </article>
+          );
+        }
+
+        const mine = message.authorId === myPlayerId;
+        return (
+          <article key={message.id} className={`message message-user${mine ? " message-mine" : ""}`}>
+            <header className="message-meta">
+              <span className="message-author">
+                {mine ? "You" : message.authorName ?? "Player"}
+              </span>
+              <time>{formatClock(message.createdAt)}</time>
+            </header>
+            <p className="message-line">{message.content}</p>
+          </article>
+        );
+      })}
+
+      {draft && (draft.text || draft.tools.length > 0) && (
+        <article className="message message-dm message-draft">
+          <header className="message-meta">
+            <span className="dm-sigil" aria-hidden="true">
+              20
+            </span>
+            <span className="message-author">Dungeon Master</span>
+            <span className="writing">writing…</span>
+          </header>
+          {draft.tools.length > 0 && (
+            <div className="tool-row">
+              {draft.tools.map((event, index) => (
+                <ToolChip key={`draft-${index}`} event={event} />
+              ))}
+            </div>
+          )}
+          {draft.text ? (
+            <RichText text={draft.text} />
+          ) : (
+            <span className="typing-dots" aria-label="The Dungeon Master is thinking">
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
+        </article>
+      )}
+    </div>
+  );
+}

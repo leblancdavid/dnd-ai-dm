@@ -1,0 +1,626 @@
+import { useEffect, useRef, useState } from "react";
+import type {
+  ChatMessage,
+  TableEvent,
+  TableState,
+  ToolEvent,
+} from "@dnd/shared";
+import { api } from "../api";
+import { removeSession, saveSession, type StoredSession } from "../session";
+import { speechSupported, speak, stopSpeaking } from "../voice";
+import Brand from "./Brand";
+import CharacterCreator from "./CharacterCreator";
+import CharacterSheet from "./CharacterSheet";
+import CombatTracker from "./CombatTracker";
+import Composer from "./Composer";
+import PartyPanel from "./PartyPanel";
+import StoryStream, { type DraftTurn } from "./StoryStream";
+
+interface Props {
+  session: StoredSession;
+  onLeave: () => void;
+}
+
+type Connection = "connecting" | "live" | "reconnecting";
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function upsertMessage(messages: ChatMessage[], next: ChatMessage): ChatMessage[] {
+  const index = messages.findIndex((message) => message.id === next.id);
+  if (index < 0) return [...messages, next];
+  const copy = [...messages];
+  copy[index] = next;
+  return copy;
+}
+
+function upsertTool(tools: ToolEvent[], name: string, result: unknown): ToolEvent[] {
+  const copy = [...tools];
+  for (let index = copy.length - 1; index >= 0; index -= 1) {
+    if (copy[index].name === name && copy[index].result == null) {
+      copy[index] = { ...copy[index], result };
+      return copy;
+    }
+  }
+  copy.push({ name, input: null, result });
+  return copy;
+}
+
+export default function TableView({ session, onLeave }: Props) {
+  const [state, setState] = useState<TableState | null>(null);
+  const [connection, setConnection] = useState<Connection>("connecting");
+  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<DraftTurn | null>(null);
+  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [readAloud, setReadAloud] = useState(false);
+  const [copied, setCopied] = useState<"code" | "link" | null>(null);
+
+  const readAloudRef = useRef(false);
+  const spokenRef = useRef<Set<string>>(new Set());
+  const sessionRef = useRef(session);
+
+  useEffect(() => {
+    readAloudRef.current = readAloud;
+    if (!readAloud) stopSpeaking();
+  }, [readAloud]);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    let active = true;
+
+    const syncStoredSession = (snapshot: TableState) => {
+      const current = sessionRef.current;
+      if (
+        current.campaignName === snapshot.campaign.name &&
+        current.joinCode === snapshot.campaign.joinCode &&
+        current.playerName === snapshot.me.name &&
+        current.playerId === snapshot.me.id &&
+        current.role === snapshot.me.role
+      ) {
+        return;
+      }
+      const updated: StoredSession = {
+        ...current,
+        campaignName: snapshot.campaign.name,
+        joinCode: snapshot.campaign.joinCode,
+        playerName: snapshot.me.name,
+        playerId: snapshot.me.id,
+        role: snapshot.me.role,
+        updatedAt: new Date().toISOString(),
+      };
+      sessionRef.current = updated;
+      saveSession(updated);
+    };
+
+    const handle = (event: TableEvent) => {
+      switch (event.type) {
+        case "snapshot": {
+          setState(event.state);
+          setLoadError(null);
+          syncStoredSession(event.state);
+          break;
+        }
+        case "message": {
+          setState((previous) =>
+            previous
+              ? {
+                  ...previous,
+                  messages: upsertMessage(previous.messages, event.message),
+                }
+              : previous,
+          );
+          if (event.message.role === "assistant") {
+            setDraft(null);
+            const content = event.message.content.trim();
+            if (
+              content &&
+              readAloudRef.current &&
+              !spokenRef.current.has(event.message.id)
+            ) {
+              spokenRef.current.add(event.message.id);
+              speak(content);
+            }
+          }
+          break;
+        }
+        case "turn": {
+          setState((previous) =>
+            previous ? { ...previous, turn: event.turn } : previous,
+          );
+          if (event.turn.mode !== "resolving") setDraft(null);
+          break;
+        }
+        case "presence": {
+          setState((previous) =>
+            previous
+              ? { ...previous, onlinePlayerIds: event.onlinePlayerIds }
+              : previous,
+          );
+          break;
+        }
+        case "players": {
+          setState((previous) =>
+            previous ? { ...previous, players: event.players } : previous,
+          );
+          break;
+        }
+        case "state": {
+          setState((previous) =>
+            previous
+              ? { ...previous, characters: event.characters, combat: event.combat }
+              : previous,
+          );
+          break;
+        }
+        case "text": {
+          setDraft((previous) => ({
+            text: (previous?.text ?? "") + event.value,
+            tools: previous?.tools ?? [],
+          }));
+          break;
+        }
+        case "tool-call": {
+          setDraft((previous) => ({
+            text: previous?.text ?? "",
+            tools: [
+              ...(previous?.tools ?? []),
+              { name: event.name, input: event.input, result: null },
+            ],
+          }));
+          break;
+        }
+        case "tool-result": {
+          setDraft((previous) => ({
+            text: previous?.text ?? "",
+            tools: upsertTool(previous?.tools ?? [], event.name, event.result),
+          }));
+          break;
+        }
+        case "error": {
+          setError(event.message);
+          setDraft(null);
+          break;
+        }
+        default:
+          break;
+      }
+    };
+
+    void api
+      .table(session.token)
+      .then((next) => {
+        if (!active) return;
+        setState((previous) => previous ?? next);
+        setLoadError(null);
+      })
+      .catch((caught) => {
+        if (!active) return;
+        setLoadError(errorMessage(caught));
+      });
+
+    const source = new EventSource(
+      `/api/table/events?token=${encodeURIComponent(session.token)}`,
+    );
+
+    source.onopen = () => {
+      if (active) setConnection("live");
+    };
+    source.onerror = () => {
+      if (active) setConnection("reconnecting");
+    };
+    source.onmessage = (message) => {
+      if (!message.data) return;
+      try {
+        handle(JSON.parse(message.data) as TableEvent);
+      } catch {
+        // Ignore malformed frames; the server retries on its own.
+      }
+    };
+
+    return () => {
+      active = false;
+      source.close();
+      stopSpeaking();
+    };
+  }, [session.token]);
+
+  const copy = async (value: string, kind: "code" | "link") => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(kind);
+      window.setTimeout(() => setCopied(null), 1600);
+    } catch {
+      // Clipboard permissions may be denied; the value is still visible.
+    }
+  };
+
+  if (!state) {
+    return (
+      <div className="page loading-page">
+        <header className="topbar">
+          <Brand compact />
+          <button type="button" className="ghost-button" onClick={onLeave}>
+            ← Leave
+          </button>
+        </header>
+        <main className="loading-main">
+          <span className="loading-sigil">20</span>
+          <h1>Opening the table…</h1>
+          {loadError ? (
+            <>
+              <p className="form-error">{loadError}</p>
+              <p className="muted small">
+                The server may still be starting. If this persists, leave and join
+                again.
+              </p>
+            </>
+          ) : (
+            <p className="muted small">Connecting to the campaign feed.</p>
+          )}
+          <div className="loading-actions">
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => window.location.reload()}
+            >
+              Retry
+            </button>
+            <button type="button" className="ghost-button" onClick={onLeave}>
+              Back to the lobby
+            </button>
+            {loadError && (
+              <button
+                type="button"
+                className="ghost-button danger"
+                onClick={() => {
+                  removeSession(session.token);
+                  onLeave();
+                }}
+              >
+                Forget this table
+              </button>
+            )}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const isDm = state.me.role === "dm";
+  const combat = state.combat?.active ? state.combat : null;
+  const current = combat
+    ? (combat.combatants[combat.turnIndex] ?? null)
+    : null;
+  const myCharacter =
+    state.characters.find((character) => character.id === state.me.characterId) ??
+    state.characters.find((character) => character.playerId === state.me.id) ??
+    null;
+  const isMyTurn =
+    !isDm && state.turn.activePlayerId !== null && state.turn.activePlayerId === state.me.id;
+  const canAct =
+    state.turn.mode !== "resolving" &&
+    (isDm || !combat || state.turn.activePlayerId === state.me.id);
+  const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
+
+  const activePlayer = state.turn.activePlayerId
+    ? state.players.find((player) => player.id === state.turn.activePlayerId) ?? null
+    : null;
+
+  let turnClass = "turn-free";
+  let turnKicker = "Free play";
+  let turnText = isDm
+    ? "Direct the scene, voice an NPC, or let the players drive."
+    : "Describe what you do. The Dungeon Master will call for rolls when it matters.";
+
+  if (state.turn.mode === "resolving") {
+    turnClass = "turn-resolving";
+    turnKicker = "Resolving";
+    turnText = "The Dungeon Master is rolling dice and narrating…";
+  } else if (combat && current) {
+    if (isDm) {
+      turnClass = "turn-dm";
+      turnKicker = `Round ${combat.round}`;
+      turnText = `${current.name} acts. Advance the turn when the scene is resolved.`;
+    } else if (isMyTurn) {
+      turnClass = "turn-your";
+      turnKicker = "Your turn";
+      turnText = myCharacter
+        ? `Declare what ${myCharacter.name} does.`
+        : "Declare your action.";
+    } else {
+      turnClass = "turn-wait";
+      turnKicker = "Combat";
+      turnText = activePlayer
+        ? `Waiting on ${activePlayer.name}…`
+        : `${current.name} is acting…`;
+    }
+  }
+
+  const placeholder =
+    state.turn.mode === "resolving"
+      ? "The table is resolving…"
+      : !canAct
+        ? "Waiting for your turn…"
+        : isDm
+          ? "Direct the scene, voice an NPC, or narrate a consequence…"
+          : myCharacter
+            ? `What does ${myCharacter.name} do?`
+            : "What do you do?";
+
+  const hint = combat
+    ? isDm
+      ? "You can also advance the turn from the initiative panel."
+      : canAct
+        ? "Your turn — describe your action."
+        : "Only the active hero acts during combat."
+    : undefined;
+
+  const send = async (content: string): Promise<boolean> => {
+    setSending(true);
+    setError(null);
+    try {
+      await api.sendAction(session.token, content);
+      return true;
+    } catch (caught) {
+      setError(errorMessage(caught));
+      return false;
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const runControl = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await action();
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onCharacterCreated = (character: TableState["characters"][number]) => {
+    setState((previous) =>
+      previous
+        ? {
+            ...previous,
+            me: { ...previous.me, characterId: character.id },
+            characters: previous.characters.some(
+              (existing) => existing.id === character.id,
+            )
+              ? previous.characters.map((existing) =>
+                  existing.id === character.id ? character : existing,
+                )
+              : [...previous.characters, character],
+          }
+        : previous,
+    );
+  };
+
+  return (
+    <div className="page table-page">
+      <header className="app-header">
+        <div className="header-left">
+          <Brand compact />
+          <div className="campaign-heading">
+            <h1>{state.campaign.name}</h1>
+            <p>
+              {state.campaign.setting} · {state.campaign.tone}
+            </p>
+          </div>
+        </div>
+        <div className="header-actions">
+          <span className={`conn conn-${connection}`}>
+            <i aria-hidden="true" />
+            {connection === "live"
+              ? "Live"
+              : connection === "connecting"
+                ? "Connecting"
+                : "Reconnecting"}
+          </span>
+          {speechSupported() && (
+            <button
+              type="button"
+              className={`ghost-button${readAloud ? " active" : ""}`}
+              onClick={() => setReadAloud((current) => !current)}
+            >
+              {readAloud ? "Reading aloud" : "Read aloud"}
+            </button>
+          )}
+          <span className="role-badge">{isDm ? "DM console" : "Player"}</span>
+          <button type="button" className="ghost-button" onClick={onLeave}>
+            Leave
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <div className="banner banner-error" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
+
+      <main className="table-layout">
+        <section className="story-column">
+          <div className={`turn-banner ${turnClass}`}>
+            <span className="turn-kicker">{turnKicker}</span>
+            <span className="turn-text">{turnText}</span>
+          </div>
+
+          <StoryStream
+            messages={state.messages}
+            draft={draft}
+            myPlayerId={state.me.id}
+          />
+
+          <Composer
+            disabled={!canAct}
+            sending={sending}
+            placeholder={placeholder}
+            hint={hint}
+            onSend={send}
+          />
+        </section>
+
+        <aside className="sidebar">
+          {isDm && (
+            <section className="panel join-panel">
+              <header className="panel-head">
+                <h2>Invite the table</h2>
+              </header>
+              <button
+                type="button"
+                className="join-code"
+                onClick={() => void copy(state.campaign.joinCode, "code")}
+                title="Copy the join code"
+              >
+                {state.campaign.joinCode}
+              </button>
+              <p className="muted small">
+                {copied === "code"
+                  ? "Code copied."
+                  : "Players enter this code at the join screen."}
+              </p>
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() => void copy(joinUrl, "link")}
+              >
+                {copied === "link" ? "Link copied" : "Copy player link"}
+              </button>
+            </section>
+          )}
+
+          {combat && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>Initiative</h2>
+              </header>
+              <CombatTracker
+                combat={combat}
+                players={state.players}
+                isDm={isDm}
+                busy={busy}
+                onAdvance={() => void runControl(() => api.advanceTurn(session.token))}
+                onEndCombat={() =>
+                  void runControl(() => api.endCombat(session.token))
+                }
+              />
+            </section>
+          )}
+
+          {!isDm && myCharacter && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>Your character</h2>
+              </header>
+              <CharacterSheet character={myCharacter} ownerName={state.me.name} />
+            </section>
+          )}
+
+          {!isDm && !myCharacter && combat && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>Your character</h2>
+              </header>
+              <p className="empty">
+                You can join the party once the current combat ends. Watch the
+                initiative order until then.
+              </p>
+            </section>
+          )}
+
+          {!isDm && !myCharacter && !combat && (
+            <section className="panel creator-panel">
+              <CharacterCreator
+                token={session.token}
+                playerName={state.me.name}
+                onCreated={onCharacterCreated}
+              />
+            </section>
+          )}
+
+          <section className="panel">
+            <header className="panel-head">
+              <h2>The party</h2>
+            </header>
+            <PartyPanel
+              characters={state.characters}
+              players={state.players}
+              activeCombatantId={current?.id ?? null}
+              myPlayerId={state.me.id}
+            />
+          </section>
+
+          <section className="panel">
+            <header className="panel-head">
+              <h2>At the table</h2>
+              <span className="panel-count">
+                {state.onlinePlayerIds.length}/{state.players.length} online
+              </span>
+            </header>
+            <ul className="roster">
+              {state.players.map((player) => {
+                const character = state.characters.find(
+                  (candidate) => candidate.playerId === player.id,
+                );
+                const online = state.onlinePlayerIds.includes(player.id);
+                return (
+                  <li key={player.id} className="roster-item">
+                    <span
+                      className={`online-dot${online ? " online" : ""}`}
+                      title={online ? "Online" : "Offline"}
+                    />
+                    <div className="roster-main">
+                      <strong>
+                        {player.name}
+                        {player.id === state.me.id && (
+                          <span className="you-tag">you</span>
+                        )}
+                      </strong>
+                      <p>
+                        {player.role === "dm"
+                          ? "Dungeon Master"
+                          : character
+                            ? `${character.name} · ${character.hp}/${character.maxHp} HP`
+                            : "No character yet"}
+                      </p>
+                    </div>
+                    <span className={`role-tag ${player.role}`}>
+                      {player.role === "dm" ? "DM" : "PC"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section className="panel">
+            <details className="summary-details">
+              <summary>
+                <h2>Campaign notes</h2>
+              </summary>
+              {state.campaign.premise && (
+                <p className="summary-premise">{state.campaign.premise}</p>
+              )}
+              <pre className="summary-text">
+                {state.campaign.summary || "Nothing has happened yet."}
+              </pre>
+            </details>
+          </section>
+        </aside>
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,22 @@
+export default function Brand({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={`brand ${compact ? "brand-compact" : ""}`}>
+      <svg
+        className="brand-mark"
+        viewBox="0 0 40 44"
+        role="img"
+        aria-label="Lorekeeper"
+      >
+        <polygon points="20,2 37,12 37,32 20,42 3,32 3,12" />
+        <polygon className="brand-mark-inner" points="20,9 31,15 31,29 20,36 9,29 9,15" />
+        <text x="20" y="27" textAnchor="middle">
+          20
+        </text>
+      </svg>
+      <div className="brand-copy">
+        <span className="brand-name">Lorekeeper</span>
+        {!compact && <span className="brand-tag">AI Dungeon Master</span>}
+      </div>
+    </div>
+  );
+}

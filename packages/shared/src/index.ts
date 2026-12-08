@@ -1,0 +1,299 @@
+import { z } from "zod";
+
+/* ------------------------------------------------------------------ */
+/* Abilities & skills                                                  */
+/* ------------------------------------------------------------------ */
+
+export const ABILITIES = ["str", "dex", "con", "int", "wis", "cha"] as const;
+export type Ability = (typeof ABILITIES)[number];
+export const AbilitySchema = z.enum([...ABILITIES] as [Ability, ...Ability[]]);
+
+export type AbilityScores = Record<Ability, number>;
+
+export const AbilityScoresSchema = z.object({
+  str: z.number().int().min(1).max(30),
+  dex: z.number().int().min(1).max(30),
+  con: z.number().int().min(1).max(30),
+  int: z.number().int().min(1).max(30),
+  wis: z.number().int().min(1).max(30),
+  cha: z.number().int().min(1).max(30),
+});
+
+export const ABILITY_LABELS: Record<Ability, string> = {
+  str: "Strength",
+  dex: "Dexterity",
+  con: "Constitution",
+  int: "Intelligence",
+  wis: "Wisdom",
+  cha: "Charisma",
+};
+
+export const SKILLS = [
+  "acrobatics",
+  "animalHandling",
+  "arcana",
+  "athletics",
+  "deception",
+  "history",
+  "insight",
+  "intimidation",
+  "investigation",
+  "medicine",
+  "nature",
+  "perception",
+  "performance",
+  "persuasion",
+  "religion",
+  "sleightOfHand",
+  "stealth",
+  "survival",
+] as const;
+export type Skill = (typeof SKILLS)[number];
+export const SkillSchema = z.enum([...SKILLS] as [Skill, ...Skill[]]);
+
+export const SKILL_LABELS: Record<Skill, string> = {
+  acrobatics: "Acrobatics",
+  animalHandling: "Animal Handling",
+  arcana: "Arcana",
+  athletics: "Athletics",
+  deception: "Deception",
+  history: "History",
+  insight: "Insight",
+  intimidation: "Intimidation",
+  investigation: "Investigation",
+  medicine: "Medicine",
+  nature: "Nature",
+  perception: "Perception",
+  performance: "Performance",
+  persuasion: "Persuasion",
+  religion: "Religion",
+  sleightOfHand: "Sleight of Hand",
+  stealth: "Stealth",
+  survival: "Survival",
+};
+
+/* ------------------------------------------------------------------ */
+/* Characters & players                                                */
+/* ------------------------------------------------------------------ */
+
+export const CLASS_NAMES = [
+  "fighter",
+  "rogue",
+  "wizard",
+  "cleric",
+  "ranger",
+  "barbarian",
+] as const;
+export type ClassName = (typeof CLASS_NAMES)[number];
+export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassName[]]);
+
+export interface Character {
+  id: string;
+  campaignId: string;
+  /** The owning player, or null for an unclaimed character. */
+  playerId: string | null;
+  name: string;
+  ancestry: string;
+  className: ClassName;
+  level: number;
+  abilities: AbilityScores;
+  maxHp: number;
+  hp: number;
+  ac: number;
+  proficiencyBonus: number;
+  skills: Skill[];
+  notes: string;
+  backstory: string;
+  createdAt: string;
+}
+
+export type PlayerRole = "dm" | "player";
+
+export interface Player {
+  id: string;
+  campaignId: string;
+  name: string;
+  role: PlayerRole;
+  characterId: string | null;
+  createdAt: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Combat                                                              */
+/* ------------------------------------------------------------------ */
+
+export type CombatantKind = "pc" | "monster";
+
+export interface Combatant {
+  id: string;
+  name: string;
+  kind: CombatantKind;
+  /** Owning player id for player characters. */
+  playerId?: string | null;
+  /** Bestiary key for monsters. */
+  monsterKind?: string;
+  hp: number;
+  maxHp: number;
+  ac: number;
+  initiative: number;
+  conditions: string[];
+}
+
+export interface CombatState {
+  active: boolean;
+  round: number;
+  turnIndex: number;
+  combatants: Combatant[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Campaign & chat                                                     */
+/* ------------------------------------------------------------------ */
+
+export interface Campaign {
+  id: string;
+  name: string;
+  setting: string;
+  tone: string;
+  premise: string;
+  summary: string;
+  /** Short code players type to join from their own devices. */
+  joinCode: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ChatRole = "user" | "assistant";
+
+export interface ToolEvent {
+  name: string;
+  input: unknown;
+  result: unknown;
+}
+
+export interface ChatMessage {
+  id: string;
+  campaignId: string;
+  role: ChatRole;
+  /** Set for messages typed by a real person (player or host). */
+  authorId: string | null;
+  authorName: string | null;
+  content: string;
+  toolEvents: ToolEvent[];
+  createdAt: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Turn ownership & table state                                        */
+/* ------------------------------------------------------------------ */
+
+export type TurnMode = "exploration" | "combat" | "resolving";
+
+export interface TurnInfo {
+  mode: TurnMode;
+  /** Player allowed to act, or null when anyone may act. */
+  activePlayerId: string | null;
+  activeCombatantId: string | null;
+}
+
+export interface TableState {
+  /** The player whose token produced this snapshot. */
+  me: Player;
+  campaign: Campaign;
+  players: Player[];
+  characters: Character[];
+  combat: CombatState | null;
+  messages: ChatMessage[];
+  turn: TurnInfo;
+  onlinePlayerIds: string[];
+}
+
+/* ------------------------------------------------------------------ */
+/* Scenario generation                                                 */
+/* ------------------------------------------------------------------ */
+
+export const ScenarioSchema = z.object({
+  title: z.string().describe("Evocative campaign title"),
+  premise: z.string().describe("Two or three sentences describing the central conflict"),
+  setting: z.string().describe("Where and when the story takes place"),
+  tone: z.string().describe("The emotional register, e.g. grim, heroic, whimsical"),
+  openingScene: z
+    .string()
+    .describe("Second-person opening narration, 2-4 paragraphs, ending on a player prompt"),
+  quest: z.string().describe("The immediate objective that starts the adventure"),
+  hooks: z.array(z.string()).describe("Three plot hooks or rumours"),
+  npcs: z
+    .array(
+      z.object({
+        name: z.string(),
+        role: z.string(),
+        description: z.string(),
+      }),
+    )
+    .describe("Two or three starting NPCs"),
+});
+export type Scenario = z.infer<typeof ScenarioSchema>;
+
+/* ------------------------------------------------------------------ */
+/* API inputs                                                          */
+/* ------------------------------------------------------------------ */
+
+export const NewCampaignSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  setting: z.string().trim().min(1).max(80),
+  tone: z.string().trim().min(1).max(80),
+  premise: z.string().trim().max(500).optional(),
+  dmName: z.string().trim().min(1).max(40).optional(),
+});
+export type NewCampaignInput = z.input<typeof NewCampaignSchema>;
+
+export const JoinGameSchema = z.object({
+  code: z.string().trim().min(3).max(12),
+  name: z.string().trim().min(1).max(40),
+});
+export type JoinGameInput = z.infer<typeof JoinGameSchema>;
+
+export const NewCharacterSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  ancestry: z.string().trim().min(1).max(60),
+  className: ClassNameSchema,
+  abilities: AbilityScoresSchema.optional(),
+  backstory: z.string().trim().max(2000).optional(),
+});
+export type NewCharacterInput = z.infer<typeof NewCharacterSchema>;
+
+export const SendMessageSchema = z.object({
+  content: z.string().trim().min(1).max(2000),
+});
+export type SendMessageInput = z.infer<typeof SendMessageSchema>;
+
+/** Returned once when a host creates or a player joins a campaign. */
+export interface SessionResponse {
+  token: string;
+  state: TableState;
+}
+
+/* ------------------------------------------------------------------ */
+/* Streaming events (server -> clients over SSE)                       */
+/* ------------------------------------------------------------------ */
+
+export type DmEvent =
+  | { type: "text"; value: string }
+  | { type: "tool-call"; name: string; input: unknown }
+  | { type: "tool-result"; name: string; result: unknown }
+  | {
+      type: "state";
+      characters: Character[];
+      combat: CombatState | null;
+    }
+  | { type: "error"; message: string }
+  | { type: "done"; messageId: string };
+
+/** Everything a connected client can receive on the campaign event stream. */
+export type TableEvent =
+  | { type: "snapshot"; state: TableState }
+  | { type: "message"; message: ChatMessage }
+  | { type: "turn"; turn: TurnInfo }
+  | { type: "presence"; onlinePlayerIds: string[] }
+  | { type: "players"; players: Player[] }
+  | DmEvent;

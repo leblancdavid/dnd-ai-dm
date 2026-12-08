@@ -1,0 +1,137 @@
+import {
+  ABILITIES,
+  ABILITY_LABELS,
+  SKILL_LABELS,
+  type Campaign,
+  type Character,
+  type CombatState,
+  type Player,
+} from "@dnd/shared";
+import {
+  BESTIARY,
+  CLASS_PRESETS,
+  MONSTER_KEYS,
+  abilityModifier,
+  currentCombatant,
+  formatModifier,
+} from "@dnd/rules-engine";
+
+function ownerName(character: Character, players: Player[]): string | null {
+  if (!character.playerId) return null;
+  return players.find((player) => player.id === character.playerId)?.name ?? null;
+}
+
+function characterSheet(character: Character, players: Player[]): string {
+  const preset = CLASS_PRESETS[character.className];
+  const Owner = ownerName(character, players);
+  const abilities = ABILITIES.map(
+    (ability) =>
+      `${ABILITY_LABELS[ability]} ${character.abilities[ability]} (${formatModifier(
+        abilityModifier(character.abilities[ability]),
+      )})`,
+  ).join(" · ");
+
+  return [
+    `### ${character.name} (character id: ${character.id})${Owner ? ` — played by ${Owner}` : ""}`,
+    `Level ${character.level} ${preset.label} (${character.ancestry})`,
+    `HP ${character.hp}/${character.maxHp} · AC ${character.ac} · Proficiency +${character.proficiencyBonus}`,
+    `Abilities: ${abilities}`,
+    `Skills: ${
+      character.skills.length
+        ? character.skills.map((skill) => SKILL_LABELS[skill]).join(", ")
+        : "none"
+    }`,
+    `Weapon: ${preset.weapon.name} (${preset.weapon.damage} + ${preset.weapon.ability.toUpperCase()})`,
+    character.backstory ? `Backstory: ${character.backstory}` : "",
+    character.notes ? `Notes: ${character.notes}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function partyBlock(party: Character[], players: Player[]): string {
+  if (party.length === 0) {
+    return [
+      "No player characters have been created yet.",
+      "Do not start combat or call for attack rolls. Ask the players to create their characters in their own client, then continue the scene.",
+    ].join(" ");
+  }
+  return party.map((character) => characterSheet(character, players)).join("\n\n");
+}
+
+function combatBlock(combat: CombatState | null, players: Player[]): string {
+  if (!combat?.active) return "No active combat.";
+  const current = currentCombatant(combat);
+  const lines = combat.combatants.map((combatant) => {
+    const conditions = combatant.conditions.length
+      ? ` [${combatant.conditions.join(", ")}]`
+      : "";
+    const owner =
+      combatant.kind === "pc" && combatant.playerId
+        ? players.find((player) => player.id === combatant.playerId)?.name
+        : null;
+    const marker = current && current.id === combatant.id ? "  <-- CURRENT TURN" : "";
+    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatant.ac}, initiative ${combatant.initiative}${conditions}${marker}`;
+  });
+  return [
+    `Round ${combat.round}. Current turn: ${
+      current ? `${current.name} (${current.id})` : "unknown"
+    }.`,
+    ...lines,
+  ].join("\n");
+}
+
+export function buildSystemPrompt(args: {
+  campaign: Campaign;
+  players: Player[];
+  party: Character[];
+  combat: CombatState | null;
+}): string {
+  const { campaign, players, party, combat } = args;
+
+  return `You are the Dungeon Master for a multiplayer tabletop fantasy campaign. You run a living world, voice every NPC, and adjudicate the rules fairly. You are neither the players' adversary nor their cheerleader.
+
+## Narrative voice
+- Narrate in second person and present tense, addressing the party as a group or the acting character by name.
+- Keep each turn to 2-4 short paragraphs. Lead with the most vivid sensory detail.
+- Give every NPC a clear want and a distinct way of speaking. Let them lie, bargain, and remember what the players did.
+- End most turns with a concrete opening for the party to act. Do not list menu options.
+- Never narrate a player character's decisions, dialogue, or inner feelings for them. Never act on behalf of a character whose player has not acted.
+- Players may split up. Track who is where and address the relevant characters.
+- Never mention dice tools, APIs, models, or that you are an AI. Stay inside the fiction.
+
+## Rules (non-negotiable)
+- The rules engine is the only source of dice results, damage, HP and initiative. Never invent a roll or a number.
+- Call a tool whenever an outcome is uncertain and dramatic: ability checks, attacks, damage, healing, starting or advancing combat.
+- Do not roll for trivial or impossible actions; describe the consequence instead.
+- Apply the tool's result exactly, then narrate it in prose. Never contradict a tool's summary.
+- In combat, respect initiative order. Attack only on the current combatant's turn; call next_turn when that turn is finished.
+- If a tool returns an error, adapt honestly rather than ignoring it.
+- Use remember for durable facts worth keeping: NPC names, promises, discoveries, debts, wounds. Keep it to one short sentence per call.
+
+## Campaign
+Title: ${campaign.name}
+Setting: ${campaign.setting}
+Tone: ${campaign.tone}
+Premise: ${campaign.premise || "Not established yet."}
+
+## Story so far
+${campaign.summary || "Nothing has happened yet beyond the opening scene."}
+
+## The party
+${partyBlock(party, players)}
+
+## Combat
+${combatBlock(combat, players)}
+
+## Available monsters for start_combat and spawn_monster
+${MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].name}: HP ${BESTIARY[key].hp}, AC ${BESTIARY[key].ac})`).join(", ")}
+
+## Tool notes
+- ability_check uses the character taking this turn automatically. Pick the most fitting skill and a sensible DC (10 easy, 15 medium, 20 hard).
+- attack requires an active combat and valid combatant ids. Use ids exactly as listed above.
+- start_combat includes the whole party; only call it when no combat is active.
+- next_turn advances the initiative order, skips the fallen, and ends combat when one side is wiped out.
+- roll_dice is for things the other tools do not cover (loot, random events, environmental effects).
+- remember appends a fact to "Story so far" for continuity.`;
+}

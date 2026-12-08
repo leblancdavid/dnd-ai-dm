@@ -1,0 +1,171 @@
+/**
+ * Dice and d20 resolution. Every function accepts an optional RNG so the
+ * whole engine is deterministic in tests.
+ */
+
+export type Rng = () => number;
+
+export const defaultRng: Rng = () => Math.random();
+
+export type RollMode = "normal" | "advantage" | "disadvantage";
+
+export interface Roll {
+  count: number;
+  sides: number;
+  modifier: number;
+  rolls: number[];
+  total: number;
+  expression: string;
+}
+
+export function rollDie(sides: number, rng: Rng = defaultRng): number {
+  if (!Number.isInteger(sides) || sides < 1) {
+    throw new Error(`Invalid die size: ${sides}`);
+  }
+  return Math.floor(rng() * sides) + 1;
+}
+
+export function formatModifier(modifier: number): string {
+  if (modifier === 0) return "";
+  return modifier > 0 ? `+${modifier}` : `${modifier}`;
+}
+
+export function rollDice(
+  count: number,
+  sides: number,
+  modifier = 0,
+  rng: Rng = defaultRng,
+): Roll {
+  if (!Number.isInteger(count) || count < 1 || count > 100) {
+    throw new Error(`Invalid number of dice: ${count}`);
+  }
+  if (!Number.isInteger(sides) || sides < 1 || sides > 1000) {
+    throw new Error(`Invalid die size: ${sides}`);
+  }
+  const rolls = Array.from({ length: count }, () => rollDie(sides, rng));
+  const total = rolls.reduce((sum, value) => sum + value, 0) + modifier;
+  return {
+    count,
+    sides,
+    modifier,
+    rolls,
+    total,
+    expression: `${count}d${sides}${formatModifier(modifier)}`,
+  };
+}
+
+const DICE_RE = /^\s*(\d{1,2})\s*d\s*(\d{1,3})\s*([+-]\s*\d{1,3})?\s*$/i;
+
+export interface DiceExpression {
+  count: number;
+  sides: number;
+  modifier: number;
+}
+
+export function parseDice(expression: string): DiceExpression | null {
+  const match = DICE_RE.exec(expression);
+  if (!match) return null;
+  return {
+    count: Number(match[1]),
+    sides: Number(match[2]),
+    modifier: match[3] ? Number(match[3].replace(/\s+/g, "")) : 0,
+  };
+}
+
+export function rollExpression(expression: string, rng: Rng = defaultRng): Roll {
+  const parsed = parseDice(expression);
+  if (!parsed) {
+    throw new Error(`Invalid dice expression "${expression}". Use NdM+L, e.g. 2d6+3.`);
+  }
+  return rollDice(parsed.count, parsed.sides, parsed.modifier, rng);
+}
+
+export interface D20Result {
+  natural: number;
+  discarded: number | null;
+  modifier: number;
+  total: number;
+  mode: RollMode;
+}
+
+export function rollD20(
+  modifier = 0,
+  mode: RollMode = "normal",
+  rng: Rng = defaultRng,
+): D20Result {
+  if (mode === "normal") {
+    const natural = rollDie(20, rng);
+    return { natural, discarded: null, modifier, total: natural + modifier, mode };
+  }
+  const a = rollDie(20, rng);
+  const b = rollDie(20, rng);
+  const natural = mode === "advantage" ? Math.max(a, b) : Math.min(a, b);
+  const discarded = mode === "advantage" ? Math.min(a, b) : Math.max(a, b);
+  return { natural, discarded, modifier, total: natural + modifier, mode };
+}
+
+export interface CheckResult extends D20Result {
+  dc: number;
+  success: boolean;
+  criticalSuccess: boolean;
+  criticalFailure: boolean;
+}
+
+export function abilityCheck(args: {
+  modifier: number;
+  dc: number;
+  mode?: RollMode;
+  rng?: Rng;
+}): CheckResult {
+  const { modifier, dc, mode = "normal", rng = defaultRng } = args;
+  const roll = rollD20(modifier, mode, rng);
+  const criticalSuccess = roll.natural === 20;
+  const criticalFailure = roll.natural === 1;
+  const success = criticalSuccess || (!criticalFailure && roll.total >= dc);
+  return { ...roll, dc, success, criticalSuccess, criticalFailure };
+}
+
+export interface AttackRollResult {
+  attack: D20Result;
+  targetAc: number;
+  hit: boolean;
+  critical: boolean;
+  criticalMiss: boolean;
+  damage: Roll | null;
+}
+
+export function rollAttack(args: {
+  attackBonus: number;
+  targetAc: number;
+  /** Damage dice plus flat modifier, e.g. "1d8+3". */
+  damage: string;
+  mode?: RollMode;
+  rng?: Rng;
+}): AttackRollResult {
+  const { attackBonus, targetAc, damage, mode = "normal", rng = defaultRng } = args;
+  const attack = rollD20(attackBonus, mode, rng);
+  const critical = attack.natural === 20;
+  const criticalMiss = attack.natural === 1;
+  const hit = critical || (!criticalMiss && attack.total >= targetAc);
+
+  let damageRoll: Roll | null = null;
+  if (hit) {
+    const parsed = parseDice(damage);
+    if (!parsed) {
+      throw new Error(`Invalid damage expression "${damage}". Use NdM+L, e.g. 1d8+3.`);
+    }
+    // A critical hit doubles the dice, not the flat modifier.
+    const diceCount = critical ? parsed.count * 2 : parsed.count;
+    damageRoll = rollDice(diceCount, parsed.sides, parsed.modifier, rng);
+  }
+
+  return { attack, targetAc, hit, critical, criticalMiss, damage: damageRoll };
+}
+
+export function abilityModifier(score: number): number {
+  return Math.floor((score - 10) / 2);
+}
+
+export function proficiencyBonus(level: number): number {
+  return 2 + Math.floor((Math.max(1, level) - 1) / 4);
+}

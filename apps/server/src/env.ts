@@ -1,0 +1,27 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { config } from "dotenv";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+// Root .env is the documented location; allow an override next to the server.
+config({ path: path.resolve(here, "../../../.env") });
+config({ path: path.resolve(here, "../.env") });
+
+export type DmMode = "auto" | "openai" | "mock";
+
+const requestedMode = (process.env.DM_MODE ?? "auto").toLowerCase();
+const dmMode: DmMode =
+  requestedMode === "openai" || requestedMode === "mock" ? requestedMode : "auto";
+
+const openaiKey = process.env.OPENAI_API_KEY?.trim() ?? "";
+
+export const env = {
+  port: Number(process.env.PORT ?? 8787),
+  openaiKey,
+  model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+  dmMode,
+  /** True when the server should use canned narration instead of OpenAI. */
+  mock: dmMode === "mock" || (dmMode === "auto" && !openaiKey),
+  dbPath: process.env.DB_PATH?.trim() ?? "",
+};
