@@ -13,6 +13,7 @@ import {
   standardArrayFor,
 } from "@dnd/rules-engine";
 import { api } from "../api";
+import { ANCESTRIES } from "../ancestries";
 import { mod, signed } from "../format";
 
 interface Props {
@@ -20,19 +21,6 @@ interface Props {
   playerName: string;
   onCreated: (character: Character) => void;
 }
-
-const ANCESTRIES = [
-  "Human",
-  "Elf",
-  "Half-elf",
-  "Dwarf",
-  "Halfling",
-  "Gnome",
-  "Half-orc",
-  "Tiefling",
-  "Dragonborn",
-  "Aasimar",
-];
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

@@ -9,6 +9,7 @@ interface Props {
   combatActive?: boolean;
   busy?: boolean;
   onClaim?: (characterId: string) => void;
+  onEdit?: (characterId: string) => void;
   onRemove?: (characterId: string) => void;
 }
 
@@ -26,6 +27,7 @@ export default function PartyPanel({
   combatActive = false,
   busy = false,
   onClaim,
+  onEdit,
   onRemove,
 }: Props) {
   if (characters.length === 0) {
@@ -43,6 +45,7 @@ export default function PartyPanel({
         const owner = ownerOf(character, players);
         const active = activeCombatantId === character.id;
         const canClaim = !character.playerId && Boolean(onClaim);
+        const canEdit = isDm && Boolean(onEdit);
         const canRemove =
           Boolean(onRemove) &&
           (isDm || (character.playerId === myPlayerId && !combatActive));
@@ -71,7 +74,7 @@ export default function PartyPanel({
               {active ? " · acting now" : ""}
               {character.hp === 0 ? " · down" : ""}
             </p>
-            {(canClaim || canRemove) && (
+            {(canClaim || canEdit || canRemove) && (
               <div className="party-actions">
                 {canClaim && (
                   <button
@@ -81,6 +84,16 @@ export default function PartyPanel({
                     disabled={busy}
                   >
                     Claim
+                  </button>
+                )}
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="ghost-button small-button"
+                    onClick={() => onEdit?.(character.id)}
+                    disabled={busy}
+                  >
+                    Edit
                   </button>
                 )}
                 {canRemove && (

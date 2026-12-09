@@ -11,10 +11,12 @@ import Fastify, {
 } from "fastify";
 import { z, ZodError } from "zod";
 import {
+  AwardXpSchema,
   JoinGameSchema,
   NewCampaignSchema,
   NewCharacterSchema,
   SendMessageSchema,
+  UpdateCharacterSchema,
   UpdatePlayerSchema,
   type Campaign,
   type Character,
@@ -30,6 +32,7 @@ import {
 import {
   MONSTER_KEYS,
   advanceTurn,
+  awardXp,
   createCharacterDraft,
   currentCombatant,
   removeCombatant,
@@ -78,9 +81,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // The SSE endpoint carries its bearer token in the query string because
 // EventSource cannot set headers. Strip query strings from request logs so
 // session tokens never land in them.
-const app = Fastify({
+export const app = Fastify({
   logger: {
-    level: "info",
+    level: process.env.LOG_LEVEL ?? "info",
     serializers: {
       req(request: FastifyRequest) {
         return {
@@ -760,6 +763,91 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
   return { ok: true };
 });
 
+app.patch("/api/table/characters/:id", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
+
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== auth.campaign.id) {
+    return reply.code(404).send({ error: "Character not found." });
+  }
+  const isHost = auth.player.role === "dm";
+  const isOwner = character.playerId === auth.player.id;
+  if (!isHost && !isOwner) {
+    return reply.code(403).send({ error: "You can only edit your own character." });
+  }
+
+  const input = UpdateCharacterSchema.parse(request.body);
+  const updated: Character = {
+    ...character,
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.ancestry !== undefined ? { ancestry: input.ancestry } : {}),
+    ...(input.backstory !== undefined ? { backstory: input.backstory } : {}),
+    ...(input.notes !== undefined ? { notes: input.notes } : {}),
+  };
+  updateCharacter(updated);
+
+  // Keep the initiative roster in sync if the name changed mid-fight.
+  const combat = getCombat(auth.campaign.id);
+  if (combat?.active && updated.name !== character.name) {
+    persistCombat(auth.campaign.id, {
+      ...combat,
+      combatants: combat.combatants.map((combatant) =>
+        combatant.id === updated.id
+          ? { ...combatant, name: updated.name }
+          : combatant,
+      ),
+    });
+  }
+
+  touchCampaign(auth.campaign.id);
+  broadcastState(auth.campaign.id);
+  return updated;
+});
+
+app.post("/api/table/characters/:id/xp", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can award experience." });
+  }
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
+  if (getCombat(auth.campaign.id)?.active) {
+    return reply
+      .code(409)
+      .send({ error: "Award experience after the current combat ends." });
+  }
+
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== auth.campaign.id) {
+    return reply.code(404).send({ error: "Character not found." });
+  }
+
+  const input = AwardXpSchema.parse(request.body);
+  const { character: updated, levelsGained } = awardXp(character, input.amount);
+  updateCharacter(updated);
+  touchCampaign(auth.campaign.id);
+
+  if (levelsGained > 0) {
+    insertDmMessage(
+      auth.campaign.id,
+      `**Level up.** ${updated.name} reaches level ${updated.level}${
+        input.reason ? ` — ${input.reason}` : ""
+      }.`,
+    );
+  }
+  broadcastState(auth.campaign.id);
+
+  return { character: updated, levelsGained };
+});
+
 app.patch("/api/table/players/:id", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -1044,25 +1132,29 @@ if (existsSync(webDist)) {
   );
 }
 
-const heartbeat = setInterval(() => {
-  for (const set of connections.values()) {
-    for (const client of set) {
-      try {
-        client.response.write(": ping\n\n");
-      } catch {
-        // Ignore; the connection will be cleaned up.
+// Tests import the app and drive it with app.inject, so they skip the listener,
+// the SSE heartbeat and the startup banner.
+if (process.env.LOREKEEPER_NO_LISTEN !== "1") {
+  const heartbeat = setInterval(() => {
+    for (const set of connections.values()) {
+      for (const client of set) {
+        try {
+          client.response.write(": ping\n\n");
+        } catch {
+          // Ignore; the connection will be cleaned up.
+        }
       }
     }
+  }, 20_000);
+  heartbeat.unref();
+
+  await app.listen({ port: env.port, host: "0.0.0.0" });
+
+  if (env.mock) {
+    app.log.warn(
+      "Running in MOCK mode: narration is canned. Set OPENAI_API_KEY in .env for the real DM.",
+    );
+  } else {
+    app.log.info(`Dungeon Master ready on model ${env.model}.`);
   }
-}, 20_000);
-heartbeat.unref();
-
-await app.listen({ port: env.port, host: "0.0.0.0" });
-
-if (env.mock) {
-  app.log.warn(
-    "Running in MOCK mode: narration is canned. Set OPENAI_API_KEY in .env for the real DM.",
-  );
-} else {
-  app.log.info(`Dungeon Master ready on model ${env.model}.`);
 }

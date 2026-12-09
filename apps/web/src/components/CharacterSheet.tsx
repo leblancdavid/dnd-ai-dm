@@ -4,15 +4,16 @@ import {
   SKILL_LABELS,
   type Character,
 } from "@dnd/shared";
-import { CLASS_PRESETS } from "@dnd/rules-engine";
+import { CLASS_PRESETS, xpForLevel, xpToNextLevel } from "@dnd/rules-engine";
 import { mod, signed } from "../format";
 
 interface Props {
   character: Character;
   ownerName?: string | null;
+  onEdit?: () => void;
 }
 
-export default function CharacterSheet({ character, ownerName }: Props) {
+export default function CharacterSheet({ character, ownerName, onEdit }: Props) {
   const preset = CLASS_PRESETS[character.className];
   const hpPercent = Math.max(
     0,
@@ -20,6 +21,23 @@ export default function CharacterSheet({ character, ownerName }: Props) {
   );
   const weaponMod = mod(character.abilities[preset.weapon.ability]);
   const attackBonus = character.proficiencyBonus + weaponMod;
+
+  const level = character.level;
+  const nextThreshold = xpToNextLevel(character.xp);
+  const levelFloor = xpForLevel(level);
+  const xpPercent =
+    nextThreshold === null
+      ? 100
+      : Math.max(
+          0,
+          Math.min(
+            100,
+            Math.round(
+              ((character.xp - levelFloor) / Math.max(1, nextThreshold - levelFloor)) *
+                100,
+            ),
+          ),
+        );
 
   return (
     <section className="sheet">
@@ -31,9 +49,20 @@ export default function CharacterSheet({ character, ownerName }: Props) {
             {ownerName ? ` · played by ${ownerName}` : ""}
           </p>
         </div>
-        <span className={`sheet-hp${hpPercent <= 25 ? " sheet-hp-low" : ""}`}>
-          {character.hp}/{character.maxHp}
-        </span>
+        <div className="sheet-head-side">
+          <span className={`sheet-hp${hpPercent <= 25 ? " sheet-hp-low" : ""}`}>
+            {character.hp}/{character.maxHp}
+          </span>
+          {onEdit && (
+            <button
+              type="button"
+              className="ghost-button small-button"
+              onClick={onEdit}
+            >
+              Edit
+            </button>
+          )}
+        </div>
       </header>
 
       <div className="hp-track" aria-hidden="true">
@@ -53,6 +82,21 @@ export default function CharacterSheet({ character, ownerName }: Props) {
           <span>Level</span>
           <strong>{character.level}</strong>
         </div>
+      </div>
+
+      <div className="sheet-xp">
+        <div className="sheet-xp-head">
+          <span>Experience</span>
+          <span className="sheet-xp-value">{character.xp} XP</span>
+        </div>
+        <div className="xp-track" aria-hidden="true">
+          <span style={{ width: `${xpPercent}%` }} />
+        </div>
+        <p className="muted small">
+          {nextThreshold === null
+            ? "Maximum level reached."
+            : `${nextThreshold - character.xp} XP to level ${character.level + 1}.`}
+        </p>
       </div>
 
       <div className="ability-grid">
@@ -83,6 +127,13 @@ export default function CharacterSheet({ character, ownerName }: Props) {
             : "None"}
         </p>
       </div>
+
+      {character.notes && (
+        <div className="sheet-line">
+          <span>Notes</span>
+          <p>{character.notes}</p>
+        </div>
+      )}
 
       {character.backstory && (
         <details className="sheet-backstory">

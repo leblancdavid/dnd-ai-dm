@@ -17,6 +17,12 @@ invent a roll or quietly heal a character.
   short code or shared invite link. The server owns players, turns and combat.
 - **Characters** — six SRD-style classes, standard array or 4d6-drop-lowest,
   derived AC/HP/attack, skills and backstory. Sheet and party update live.
+  Players can edit their hero's name, ancestry, notes and backstory; the host
+  can edit any hero.
+- **Experience and leveling** — the DM awards XP after fights and milestones
+  (host panel or `award_xp` tool). The rules engine derives level from the SRD
+  XP table, rolls in average hit-die gains, raises proficiency at tier
+  boundaries and caps at level 20.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
@@ -35,6 +41,9 @@ invent a roll or quietly heal a character.
   stays on their own machine.
 - **Mock mode** — no API key needed. Canned narration lets you exercise the
   whole flow offline.
+- **Integration suite** — the multiplayer loop (join, characters, narration,
+  combat, turn ownership, seat recovery, host controls) runs against the real
+  Fastify routes in mock mode with a throwaway database.
 
 ## Requirements
 
@@ -126,7 +135,7 @@ rather than trusting the model.
 | `DB_PATH` | `data/lorekeeper.db` | SQLite file, resolved from the working directory. |
 
 Campaigns, players, characters, messages and combat state live in that single
-SQLite file. Delete it (or the campaign from the DM home) to reset.
+SQLite file. Delete it to reset.
 
 ## Scripts
 
@@ -137,7 +146,7 @@ SQLite file. Delete it (or the campaign from the DM home) to reset.
 | `npm run dev:web` | Client only. |
 | `npm run build` | Typecheck all workspaces, build the client. |
 | `npm start` | Serve the built client and API. |
-| `npm test` | Rules-engine unit tests (deterministic RNG). |
+| `npm test` | Rules-engine unit tests plus the server integration suite. |
 | `npm run typecheck` | TypeScript across all workspaces. |
 
 ## API surface
@@ -150,7 +159,11 @@ SQLite file. Delete it (or the campaign from the DM home) to reset.
 - `GET /api/table/seat` — your recovery code.
 - `GET /api/table/seats` — host-only list of seats and recovery codes.
 - `POST /api/table/characters` — create a hero (blocked during combat).
+- `PATCH /api/table/characters/:id` — edit name, ancestry, notes or backstory
+  (owner or host).
 - `POST /api/table/characters/:id/claim` — claim an unclaimed hero.
+- `POST /api/table/characters/:id/xp` — host awards XP; returns the updated hero
+  and levels gained.
 - `DELETE /api/table/characters/:id` — retire a hero (owner or host).
 - `PATCH /api/table/players/:id` — host renames a seat.
 - `POST /api/table/players/:id/seat-code` — host rotates a recovery code.
@@ -183,11 +196,12 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 ## Roadmap
 
-- Character leveling, spells and saving throws.
+- Spells, saving throws and level-up choices (feats, ability increases).
 - Monster stat blocks surfaced in the initiative panel.
 - Campaign export/import and optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.
-- Automated end-to-end tests for the multiplayer turn loop.
+- Browser-driven end-to-end tests (Playwright) on top of the server integration
+  suite.
 
 ## License and attribution
 

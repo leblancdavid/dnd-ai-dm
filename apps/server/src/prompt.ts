@@ -34,7 +34,7 @@ function characterSheet(character: Character, players: Player[]): string {
   return [
     `### ${character.name} (character id: ${character.id})${Owner ? ` — played by ${Owner}` : ""}`,
     `Level ${character.level} ${preset.label} (${character.ancestry})`,
-    `HP ${character.hp}/${character.maxHp} · AC ${character.ac} · Proficiency +${character.proficiencyBonus}`,
+    `HP ${character.hp}/${character.maxHp} · AC ${character.ac} · Proficiency +${character.proficiencyBonus} · XP ${character.xp}`,
     `Abilities: ${abilities}`,
     `Skills: ${
       character.skills.length
@@ -133,6 +133,7 @@ ${MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].name}: HP ${BESTIARY[key].h
 - attack is for the current hero only and requires valid combatant ids. Use ids exactly as listed above.
 - start_combat includes the whole party; only call it when no combat is active. The engine takes over any monster turns that follow.
 - next_turn ends the current hero's turn, skips the fallen, and ends combat when one side is wiped out. It does nothing on a monster's turn.
+- award_xp grants experience to one hero or the whole party and recomputes levels automatically. Use it after a fight or milestone, never during combat.
 - roll_dice is for things the other tools do not cover (loot, random events, environmental effects).
 - remember appends a fact to "Story so far" for continuity.`;
 }

@@ -96,6 +96,8 @@ export interface Character {
   ancestry: string;
   className: ClassName;
   level: number;
+  /** Experience points earned; level is derived from this total. */
+  xp: number;
   abilities: AbilityScores;
   maxHp: number;
   hp: number;
@@ -281,6 +283,26 @@ export const NewCharacterSchema = z.object({
   backstory: z.string().trim().max(2000).optional(),
 });
 export type NewCharacterInput = z.infer<typeof NewCharacterSchema>;
+
+export const UpdateCharacterSchema = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  ancestry: z.string().trim().min(1).max(60).optional(),
+  backstory: z.string().trim().max(2000).optional(),
+  notes: z.string().trim().max(2000).optional(),
+});
+export type UpdateCharacterInput = z.infer<typeof UpdateCharacterSchema>;
+
+export const AwardXpSchema = z.object({
+  amount: z.number().int().min(1).max(100_000),
+  reason: z.string().trim().max(200).optional(),
+});
+export type AwardXpInput = z.infer<typeof AwardXpSchema>;
+
+/** Returned after experience is awarded to one character. */
+export interface AwardXpResponse {
+  character: Character;
+  levelsGained: number;
+}
 
 export const SendMessageSchema = z.object({
   content: z.string().trim().min(1).max(2000),

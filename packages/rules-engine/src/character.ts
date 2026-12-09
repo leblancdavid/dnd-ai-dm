@@ -110,6 +110,7 @@ export interface CharacterDraft {
   ancestry: string;
   className: ClassName;
   level: number;
+  xp: number;
   abilities: Record<Ability, number>;
   maxHp: number;
   hp: number;
@@ -118,6 +119,97 @@ export interface CharacterDraft {
   skills: Skill[];
   notes: string;
   backstory: string;
+}
+
+/** SRD experience thresholds, index 0 is level 1. */
+export const XP_THRESHOLDS = [
+  0, 300, 900, 2_700, 6_500, 14_000, 23_000, 34_000, 48_000, 64_000, 85_000,
+  100_000, 120_000, 140_000, 165_000, 195_000, 225_000, 265_000, 305_000,
+  355_000,
+] as const;
+
+export const MAX_LEVEL = XP_THRESHOLDS.length;
+
+/** The level reached by a lifetime XP total (capped at 20). */
+export function levelForXp(xp: number): number {
+  const total = Math.max(0, Math.floor(xp));
+  let level = 1;
+  for (let index = 1; index < XP_THRESHOLDS.length; index += 1) {
+    if (total < XP_THRESHOLDS[index]) break;
+    level = index + 1;
+  }
+  return level;
+}
+
+/** XP needed to reach a level. Levels below 1 clamp to 1. */
+export function xpForLevel(level: number): number {
+  const index = Math.min(Math.max(1, Math.floor(level)), MAX_LEVEL) - 1;
+  return XP_THRESHOLDS[index] ?? 0;
+}
+
+/** XP total required for the next level, or null at level 20. */
+export function xpToNextLevel(xp: number): number | null {
+  const level = levelForXp(xp);
+  if (level >= MAX_LEVEL) return null;
+  return XP_THRESHOLDS[level] ?? null;
+}
+
+/** Max HP for a class/ability spread at a given level (average hit die gains). */
+export function maxHpFor(
+  preset: ClassPreset,
+  abilities: Record<Ability, number>,
+  level: number,
+): number {
+  const conMod = abilityModifier(abilities.con);
+  const safeLevel = Math.max(1, Math.floor(level));
+  const gainPerLevel = Math.max(1, Math.floor(preset.hitDie / 2) + 1 + conMod);
+  return Math.max(1, preset.hitDie + conMod + (safeLevel - 1) * gainPerLevel);
+}
+
+/** Everything leveling needs to read and write on a character record. */
+export interface LevelableCharacter {
+  className: ClassName;
+  abilities: Record<Ability, number>;
+  level: number;
+  xp: number;
+  maxHp: number;
+  hp: number;
+  proficiencyBonus: number;
+}
+
+/**
+ * Re-derives level and the stats it drives from the character's XP total.
+ * Level never decreases, and the HP gained from a level-up is added to the
+ * current total (capped at the new maximum).
+ */
+export function applyLevel<T extends LevelableCharacter>(
+  character: T,
+): { character: T; levelsGained: number } {
+  const targetLevel = levelForXp(character.xp);
+  if (targetLevel <= character.level) {
+    return { character, levelsGained: 0 };
+  }
+
+  const preset = CLASS_PRESETS[character.className];
+  const maxHp = maxHpFor(preset, character.abilities, targetLevel);
+  const gained = Math.max(0, maxHp - character.maxHp);
+  const next = {
+    ...character,
+    level: targetLevel,
+    proficiencyBonus: proficiencyBonus(targetLevel),
+    maxHp,
+    hp: Math.min(maxHp, character.hp + gained),
+  };
+  return { character: next, levelsGained: targetLevel - character.level };
+}
+
+/** Adds XP and applies any level-ups it unlocks. */
+export function awardXp<T extends LevelableCharacter>(
+  character: T,
+  amount: number,
+): { character: T; levelsGained: number } {
+  const xp = Math.max(0, Math.floor(character.xp + Math.max(0, amount)));
+  return applyLevel({ ...character, xp });
 }
 
 export function standardArrayFor(preset: ClassPreset): Record<Ability, number> {
@@ -160,9 +252,9 @@ export function createCharacterDraft(input: {
     ? { ...input.abilities }
     : standardArrayFor(preset);
 
-  const conMod = abilityModifier(abilities.con);
+  const maxHp = maxHpFor(preset, abilities, 1);
   const dexMod = abilityModifier(abilities.dex);
-  const maxHp = Math.max(1, preset.hitDie + conMod);
+  const conMod = abilityModifier(abilities.con);
   const ac =
     preset.armor.base +
     (preset.armor.addDex ? dexMod : 0) +
@@ -173,6 +265,7 @@ export function createCharacterDraft(input: {
     ancestry: input.ancestry,
     className: input.className,
     level: 1,
+    xp: 0,
     abilities,
     maxHp,
     hp: maxHp,

@@ -18,6 +18,7 @@ import {
   abilityModifier,
   advanceTurn,
   applyDamage,
+  awardXp,
   createMonsterCombatant,
   currentCombatant,
   formatModifier,
@@ -579,6 +580,61 @@ export function buildTools(ctx: ToolContext) {
         }
         ctx.saveCombat(null);
         return ok(`Combat ends: ${reason}.`, { combat: null });
+      },
+    }),
+
+    award_xp: tool({
+      description:
+        "Award experience points to heroes after a fight, a discovery or a milestone. Levels, proficiency and maximum hit points are recomputed by the rules engine. Do not award experience during combat.",
+      parameters: z.object({
+        amount: z
+          .number()
+          .int()
+          .min(1)
+          .max(100_000)
+          .describe("Experience points to award to each chosen character."),
+        characterIds: z
+          .array(z.string())
+          .min(1)
+          .optional()
+          .describe(
+            "Character ids to reward. Omit to award the whole party equally.",
+          ),
+        reason: z.string().describe("Why the experience was earned."),
+      }),
+      execute: async ({ amount, characterIds, reason }) => {
+        if (ctx.combat?.active) {
+          return fail("Award experience after the current combat ends.");
+        }
+        if (ctx.party.length === 0) {
+          return fail("No player characters exist yet.");
+        }
+
+        const targets = characterIds
+          ? ctx.party.filter((character) => characterIds.includes(character.id))
+          : ctx.party;
+        if (targets.length === 0) {
+          return fail(
+            `None of those character ids are in the party. Valid ids: ${ctx.party
+              .map((character) => character.id)
+              .join(", ")}.`,
+          );
+        }
+
+        const lines: string[] = [];
+        for (const target of targets) {
+          const { character, levelsGained } = awardXp(target, amount);
+          ctx.saveCharacter(character);
+          lines.push(
+            `${character.name}: +${amount} XP (${character.xp} total${
+              levelsGained > 0 ? `, now level ${character.level}` : ""
+            })`,
+          );
+        }
+        return ok(`${reason} ${lines.join("; ")}.`, {
+          amount,
+          characterIds: targets.map((character) => character.id),
+        });
       },
     }),
 

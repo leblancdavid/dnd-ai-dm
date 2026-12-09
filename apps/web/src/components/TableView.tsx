@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type {
+  AwardXpResponse,
+  Character,
   ChatMessage,
   TableEvent,
   TableState,
@@ -8,8 +10,10 @@ import type {
 import { api } from "../api";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { speechSupported, speak, stopSpeaking } from "../voice";
+import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
 import CharacterCreator from "./CharacterCreator";
+import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
@@ -61,6 +65,9 @@ export default function TableView({ session, onLeave }: Props) {
   const [copied, setCopied] = useState<"code" | "link" | "seat" | null>(null);
   const [seatCode, setSeatCode] = useState<string | null>(
     session.seatCode ?? null,
+  );
+  const [editingCharacterId, setEditingCharacterId] = useState<string | null>(
+    null,
   );
 
   const readAloudRef = useRef(false);
@@ -326,6 +333,11 @@ export default function TableView({ session, onLeave }: Props) {
     state.characters.find((character) => character.id === state.me.characterId) ??
     state.characters.find((character) => character.playerId === state.me.id) ??
     null;
+  const editingCharacter = editingCharacterId
+    ? (state.characters.find(
+        (character) => character.id === editingCharacterId,
+      ) ?? null)
+    : null;
   const isMyTurn =
     !isDm && state.turn.activePlayerId !== null && state.turn.activePlayerId === state.me.id;
   const canAct =
@@ -476,6 +488,29 @@ export default function TableView({ session, onLeave }: Props) {
           : previous,
       );
     });
+  };
+
+  const replaceCharacter = (character: Character) => {
+    setState((previous) =>
+      previous
+        ? {
+            ...previous,
+            characters: previous.characters.map((existing) =>
+              existing.id === character.id ? character : existing,
+            ),
+          }
+        : previous,
+    );
+  };
+
+  const onCharacterSaved = (character: Character) => {
+    replaceCharacter(character);
+    setEditingCharacterId(null);
+    setError(null);
+  };
+
+  const onXpAwarded = (result: AwardXpResponse) => {
+    replaceCharacter(result.character);
   };
 
   return (
@@ -630,6 +665,20 @@ export default function TableView({ session, onLeave }: Props) {
             </section>
           )}
 
+          {isDm && !combat && state.characters.length > 0 && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>Award experience</h2>
+              </header>
+              <AwardXpPanel
+                token={session.token}
+                characters={state.characters}
+                onAwarded={onXpAwarded}
+                onError={setError}
+              />
+            </section>
+          )}
+
           {combat && (
             <section className="panel">
               <header className="panel-head">
@@ -653,7 +702,15 @@ export default function TableView({ session, onLeave }: Props) {
               <header className="panel-head">
                 <h2>Your character</h2>
               </header>
-              <CharacterSheet character={myCharacter} ownerName={state.me.name} />
+              <CharacterSheet
+                character={myCharacter}
+                ownerName={state.me.name}
+                onEdit={
+                  editingCharacterId === myCharacter.id
+                    ? undefined
+                    : () => setEditingCharacterId(myCharacter.id)
+                }
+              />
             </section>
           )}
 
@@ -679,6 +736,22 @@ export default function TableView({ session, onLeave }: Props) {
             </section>
           )}
 
+          {editingCharacter && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>Edit character</h2>
+                <span className="panel-count">{editingCharacter.name}</span>
+              </header>
+              <CharacterEditor
+                token={session.token}
+                character={editingCharacter}
+                onSaved={onCharacterSaved}
+                onCancel={() => setEditingCharacterId(null)}
+                onError={setError}
+              />
+            </section>
+          )}
+
           <section className="panel">
             <header className="panel-head">
               <h2>The party</h2>
@@ -694,6 +767,7 @@ export default function TableView({ session, onLeave }: Props) {
               onClaim={
                 !isDm && !myCharacter && !combat ? claimCharacter : undefined
               }
+              onEdit={isDm ? setEditingCharacterId : undefined}
               onRemove={removeCharacter}
             />
           </section>

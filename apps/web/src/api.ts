@@ -1,4 +1,5 @@
 import type {
+  AwardXpResponse,
   Character,
   JoinGameInput,
   NewCampaignInput,
@@ -7,6 +8,7 @@ import type {
   StartCombatInput,
   TableState,
   TurnInfo,
+  UpdateCharacterInput,
 } from "@dnd/shared";
 
 function authHeaders(token: string): Record<string, string> {
@@ -111,9 +113,31 @@ export const api = {
       token,
     ),
 
+  updateCharacter: (
+    token: string,
+    characterId: string,
+    input: UpdateCharacterInput,
+  ) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(characterId)}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+      token,
+    ),
+
   createCharacter: (token: string, input: NewCharacterInput) =>
     request<Character>(
       "/api/table/characters",
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  awardXp: (
+    token: string,
+    characterId: string,
+    input: { amount: number; reason?: string },
+  ) =>
+    request<AwardXpResponse>(
+      `/api/table/characters/${encodeURIComponent(characterId)}/xp`,
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),

@@ -5,9 +5,13 @@ import {
   abilityModifier,
   advanceTurn,
   applyDamage,
+  applyLevel,
+  awardXp,
   CLASS_PRESETS,
   createCharacterDraft,
   heal,
+  levelForXp,
+  maxHpFor,
   parseDice,
   proficiencyBonus,
   removeCombatant,
@@ -17,6 +21,8 @@ import {
   rollDice,
   rollExpression,
   startCombat,
+  xpForLevel,
+  xpToNextLevel,
   type Rng,
   type MonsterKey,
 } from "../src";
@@ -39,6 +45,7 @@ const character: Character = {
   ancestry: "Human",
   className: "fighter",
   level: 1,
+  xp: 0,
   abilities: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
   maxHp: 12,
   hp: 12,
@@ -169,6 +176,68 @@ describe("characters", () => {
     });
     expect(Object.values(draft.abilities)).toEqual([12, 12, 12, 12, 12, 12]);
     expect(draft.maxHp).toBe(9);
+  });
+});
+
+describe("leveling", () => {
+  it("maps experience totals to levels and thresholds", () => {
+    expect(levelForXp(0)).toBe(1);
+    expect(levelForXp(299)).toBe(1);
+    expect(levelForXp(300)).toBe(2);
+    expect(levelForXp(2_699)).toBe(3);
+    expect(levelForXp(2_700)).toBe(4);
+    expect(levelForXp(355_000)).toBe(20);
+    expect(levelForXp(1_000_000)).toBe(20);
+
+    expect(xpForLevel(1)).toBe(0);
+    expect(xpForLevel(5)).toBe(6_500);
+    expect(xpToNextLevel(0)).toBe(300);
+    expect(xpToNextLevel(355_000)).toBeNull();
+  });
+
+  it("computes HP from the class hit die, constitution and level", () => {
+    const preset = CLASS_PRESETS.fighter;
+    const abilities = { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 };
+    // d10 + CON 2 at level 1, then average 8 per level.
+    expect(maxHpFor(preset, abilities, 1)).toBe(12);
+    expect(maxHpFor(preset, abilities, 2)).toBe(20);
+    expect(maxHpFor(preset, abilities, 5)).toBe(44);
+  });
+
+  it("levels a character and adds the new hit points", () => {
+    const { character: leveled, levelsGained } = awardXp(
+      { ...character, hp: 5 },
+      300,
+    );
+    expect(levelsGained).toBe(1);
+    expect(leveled.level).toBe(2);
+    expect(leveled.xp).toBe(300);
+    expect(leveled.maxHp).toBe(20);
+    // 5 current + 8 from the new hit die, capped at the new maximum.
+    expect(leveled.hp).toBe(13);
+    expect(leveled.proficiencyBonus).toBe(2);
+  });
+
+  it("raises proficiency at tier boundaries", () => {
+    const { character: leveled, levelsGained } = awardXp(character, 6_500);
+    expect(levelsGained).toBe(4);
+    expect(leveled.level).toBe(5);
+    expect(leveled.proficiencyBonus).toBe(3);
+    expect(leveled.maxHp).toBe(44);
+  });
+
+  it("never downgrades a character below their current level", () => {
+    const veteran = { ...character, level: 5, xp: 0 };
+    const result = applyLevel(veteran);
+    expect(result.levelsGained).toBe(0);
+    expect(result.character.level).toBe(5);
+  });
+
+  it("caps at level 20", () => {
+    const { character: leveled } = awardXp(character, 1_000_000);
+    expect(leveled.level).toBe(20);
+    expect(leveled.maxHp).toBe(164);
+    expect(xpToNextLevel(leveled.xp)).toBeNull();
   });
 });
 
