@@ -2444,3 +2444,173 @@ button:disabled {
     scroll-behavior: auto !important;
   }
 }
+
+/* Seat management, party actions & host combat controls */
+
+.seat-own-code {
+  font-size: 22px;
+  letter-spacing: 0.24em;
+}
+
+.seat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.seat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  background: rgba(8, 7, 6, 0.35);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.seat-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.seat-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.seat-line strong {
+  font-size: 13px;
+}
+
+.seat-name-input {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 3px 6px;
+  background: rgba(8, 7, 6, 0.6);
+  border: 1px solid var(--line-bright);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12px;
+}
+
+.seat-code {
+  align-self: flex-start;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+}
+
+.seat-code:hover {
+  color: var(--gold-bright);
+}
+
+.seat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.seat-actions .small-button {
+  padding: 4px 8px;
+  font-size: 10px;
+}
+
+.party-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.party-actions .small-button {
+  padding: 3px 7px;
+  font-size: 9.5px;
+}
+
+.start-combat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.monster-picker {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.monster-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  padding: 6px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: rgba(8, 7, 6, 0.25);
+}
+
+.monster-row.chosen {
+  border-color: rgba(201, 162, 90, 0.5);
+  background: rgba(201, 162, 90, 0.07);
+}
+
+.monster-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.monster-info strong {
+  font-size: 11.5px;
+}
+
+.monster-stats {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.monster-blurb {
+  font-family: var(--sans);
+  font-size: 9px;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+.monster-count {
+  width: 52px;
+  flex: 0 0 auto;
+  padding: 5px 6px;
+  background: rgba(8, 7, 6, 0.6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: center;
+}
+
+.start-combat .primary-button {
+  width: 100%;
+}
+

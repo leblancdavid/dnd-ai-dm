@@ -5,6 +5,11 @@ interface Props {
   players: Player[];
   activeCombatantId?: string | null;
   myPlayerId?: string;
+  isDm?: boolean;
+  combatActive?: boolean;
+  busy?: boolean;
+  onClaim?: (characterId: string) => void;
+  onRemove?: (characterId: string) => void;
 }
 
 function ownerOf(character: Character, players: Player[]): Player | null {
@@ -17,6 +22,11 @@ export default function PartyPanel({
   players,
   activeCombatantId,
   myPlayerId,
+  isDm = false,
+  combatActive = false,
+  busy = false,
+  onClaim,
+  onRemove,
 }: Props) {
   if (characters.length === 0) {
     return (
@@ -32,6 +42,10 @@ export default function PartyPanel({
       {characters.map((character) => {
         const owner = ownerOf(character, players);
         const active = activeCombatantId === character.id;
+        const canClaim = !character.playerId && Boolean(onClaim);
+        const canRemove =
+          Boolean(onRemove) &&
+          (isDm || (character.playerId === myPlayerId && !combatActive));
         const hpPercent = Math.max(
           0,
           Math.min(100, Math.round((character.hp / Math.max(1, character.maxHp)) * 100)),
@@ -57,6 +71,30 @@ export default function PartyPanel({
               {active ? " · acting now" : ""}
               {character.hp === 0 ? " · down" : ""}
             </p>
+            {(canClaim || canRemove) && (
+              <div className="party-actions">
+                {canClaim && (
+                  <button
+                    type="button"
+                    className="ghost-button small-button"
+                    onClick={() => onClaim?.(character.id)}
+                    disabled={busy}
+                  >
+                    Claim
+                  </button>
+                )}
+                {canRemove && (
+                  <button
+                    type="button"
+                    className="ghost-button small-button danger"
+                    onClick={() => onRemove?.(character.id)}
+                    disabled={busy}
+                  >
+                    {isDm ? "Remove" : "Retire"}
+                  </button>
+                )}
+              </div>
+            )}
           </li>
         );
       })}

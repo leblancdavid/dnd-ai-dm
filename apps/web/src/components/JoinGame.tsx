@@ -1,4 +1,4 @@
-import { useState, useRef, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import {
   loadSessions,
@@ -34,8 +34,7 @@ export default function JoinGame({ onJoined, onBack }: Props) {
   const [name, setName] = useState("");
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const seatCodeInput = useRef<HTMLInputElement>(null);
-  const seatCodeRef = useRef<string>("");
+  const [seatCode, setSeatCode] = useState("");
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -44,17 +43,17 @@ export default function JoinGame({ onJoined, onBack }: Props) {
     setJoining(true);
     setError(null);
     try {
-      const { token, seatCode, state } = await api.joinGame({
+      const { token, seatCode: issuedSeatCode, state } = await api.joinGame({
         code: trimmedCode,
         name: name.trim(),
-        seatCode: seatCodeInput.current?.value || undefined,
+        seatCode: seatCode.trim().toUpperCase() || undefined,
       });
       onJoined({
         campaignId: state.campaign.id,
         campaignName: state.campaign.name,
         joinCode: state.campaign.joinCode,
         token,
-        seatCode,
+        seatCode: issuedSeatCode,
         role: state.me.role,
         playerName: state.me.name,
         playerId: state.me.id,
@@ -116,16 +115,9 @@ export default function JoinGame({ onJoined, onBack }: Props) {
               maxLength={16}
               autoCapitalize="characters"
               autoComplete="off"
-              value={seatCodeRef.current}
-              onChange={(event) =>
-                seatCodeRef.current = event.target.value.toUpperCase()
-              }
+              value={seatCode}
+              onChange={(event) => setSeatCode(event.target.value.toUpperCase())}
             />
-            <div
-              ref={seatCodeInput}
-              className="code-input"
-              style={{ display: "none" }}
-            ></div>
           </label>
 
           <label className="field">
@@ -167,6 +159,9 @@ export default function JoinGame({ onJoined, onBack }: Props) {
                     <p className="session-meta">
                       {session.playerName} · code {session.joinCode} ·{" "}
                       {timeAgo(session.updatedAt)}
+                      {session.seatCode ? (
+                        <> · recovery {session.seatCode}</>
+                      ) : null}
                     </p>
                   </div>
                   <div className="session-actions">

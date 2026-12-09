@@ -14,6 +14,8 @@ import CharacterSheet from "./CharacterSheet";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
 import PartyPanel from "./PartyPanel";
+import SeatManager from "./SeatManager";
+import StartCombatPanel from "./StartCombatPanel";
 import StoryStream, { type DraftTurn } from "./StoryStream";
 
 interface Props {
@@ -56,7 +58,10 @@ export default function TableView({ session, onLeave }: Props) {
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [readAloud, setReadAloud] = useState(false);
-  const [copied, setCopied] = useState<"code" | "link" | null>(null);
+  const [copied, setCopied] = useState<"code" | "link" | "seat" | null>(null);
+  const [seatCode, setSeatCode] = useState<string | null>(
+    session.seatCode ?? null,
+  );
 
   const readAloudRef = useRef(false);
   const spokenRef = useRef<Set<string>>(new Set());
@@ -205,6 +210,25 @@ export default function TableView({ session, onLeave }: Props) {
         setLoadError(errorMessage(caught));
       });
 
+    void api
+      .seat(session.token)
+      .then(({ seatCode: fresh }) => {
+        if (!active) return;
+        setSeatCode(fresh || null);
+        if (fresh && fresh !== sessionRef.current.seatCode) {
+          const updated: StoredSession = {
+            ...sessionRef.current,
+            seatCode: fresh,
+            updatedAt: new Date().toISOString(),
+          };
+          sessionRef.current = updated;
+          saveSession(updated);
+        }
+      })
+      .catch(() => {
+        // Recovery codes are optional; ignore if the endpoint is unavailable.
+      });
+
     const source = new EventSource(
       `/api/table/events?token=${encodeURIComponent(session.token)}`,
     );
@@ -231,7 +255,7 @@ export default function TableView({ session, onLeave }: Props) {
     };
   }, [session.token]);
 
-  const copy = async (value: string, kind: "code" | "link") => {
+  const copy = async (value: string, kind: "code" | "link" | "seat") => {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(kind);
@@ -406,6 +430,54 @@ export default function TableView({ session, onLeave }: Props) {
     );
   };
 
+  const claimCharacter = (characterId: string) => {
+    void runControl(async () => {
+      const character = await api.claimCharacter(session.token, characterId);
+      setState((previous) =>
+        previous
+          ? {
+              ...previous,
+              me: { ...previous.me, characterId: character.id },
+              characters: previous.characters.map((existing) =>
+                existing.id === character.id ? character : existing,
+              ),
+            }
+          : previous,
+      );
+    });
+  };
+
+  const removeCharacter = (characterId: string) => {
+    const character = state.characters.find(
+      (candidate) => candidate.id === characterId,
+    );
+    if (!character) return;
+    if (
+      !window.confirm(
+        `Remove ${character.name} from the party? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    void runControl(async () => {
+      await api.deleteCharacter(session.token, characterId);
+      setState((previous) =>
+        previous
+          ? {
+              ...previous,
+              me:
+                previous.me.characterId === characterId
+                  ? { ...previous.me, characterId: null }
+                  : previous.me,
+              characters: previous.characters.filter(
+                (existing) => existing.id !== characterId,
+              ),
+            }
+          : previous,
+      );
+    });
+  };
+
   return (
     <div className="page table-page">
       <header className="app-header">
@@ -503,6 +575,61 @@ export default function TableView({ session, onLeave }: Props) {
             </section>
           )}
 
+          {!isDm && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>Your seat</h2>
+              </header>
+              {seatCode ? (
+                <>
+                  <button
+                    type="button"
+                    className="join-code seat-own-code"
+                    onClick={() => void copy(seatCode, "seat")}
+                    title="Copy your recovery code"
+                  >
+                    {seatCode}
+                  </button>
+                  <p className="muted small">
+                    {copied === "seat"
+                      ? "Recovery code copied."
+                      : "Save this code. On another device, enter it at the join screen to reclaim this seat and your character."}
+                  </p>
+                </>
+              ) : (
+                <p className="muted small">No recovery code available.</p>
+              )}
+            </section>
+          )}
+
+          {isDm && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>Seats &amp; recovery</h2>
+              </header>
+              <SeatManager
+                token={session.token}
+                myPlayerId={state.me.id}
+                onlinePlayerIds={state.onlinePlayerIds}
+                onError={setError}
+              />
+            </section>
+          )}
+
+          {isDm && !combat && (
+            <section className="panel">
+              <header className="panel-head">
+                <h2>Start combat</h2>
+              </header>
+              <StartCombatPanel
+                token={session.token}
+                disabled={state.turn.mode === "resolving"}
+                onStarted={() => setError(null)}
+                onError={setError}
+              />
+            </section>
+          )}
+
           {combat && (
             <section className="panel">
               <header className="panel-head">
@@ -561,6 +688,13 @@ export default function TableView({ session, onLeave }: Props) {
               players={state.players}
               activeCombatantId={current?.id ?? null}
               myPlayerId={state.me.id}
+              isDm={isDm}
+              combatActive={Boolean(combat)}
+              busy={busy}
+              onClaim={
+                !isDm && !myCharacter && !combat ? claimCharacter : undefined
+              }
+              onRemove={removeCharacter}
             />
           </section>
 

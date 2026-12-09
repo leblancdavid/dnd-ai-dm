@@ -4,7 +4,6 @@ import type {
   NewCampaignInput,
   NewCharacterInput,
   SeatInfo,
-  SessionResponse,
   StartCombatInput,
   TableState,
   TurnInfo,
@@ -63,6 +62,54 @@ export const api = {
     ),
 
   table: (token: string) => request<TableState>("/api/table", {}, token),
+
+  seat: (token: string) =>
+    request<{ seatCode: string }>("/api/table/seat", {}, token),
+
+  seats: (token: string) =>
+    request<{ seats: SeatInfo[] }>("/api/table/seats", {}, token),
+
+  renamePlayer: (token: string, playerId: string, name: string) =>
+    request<{ ok: boolean }>(
+      `/api/table/players/${encodeURIComponent(playerId)}`,
+      { method: "PATCH", body: JSON.stringify({ name }) },
+      token,
+    ),
+
+  rotateSeatCode: (token: string, playerId: string) =>
+    request<{ ok: boolean; seatCode: string }>(
+      `/api/table/players/${encodeURIComponent(playerId)}/seat-code`,
+      { method: "POST" },
+      token,
+    ),
+
+  kickPlayer: (token: string, playerId: string) =>
+    request<{ ok: boolean }>(
+      `/api/table/players/${encodeURIComponent(playerId)}`,
+      { method: "DELETE" },
+      token,
+    ),
+
+  claimCharacter: (token: string, characterId: string) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(characterId)}/claim`,
+      { method: "POST" },
+      token,
+    ),
+
+  deleteCharacter: (token: string, characterId: string) =>
+    request<{ ok: boolean }>(
+      `/api/table/characters/${encodeURIComponent(characterId)}`,
+      { method: "DELETE" },
+      token,
+    ),
+
+  startCombat: (token: string, input: StartCombatInput) =>
+    request<{ ok: boolean; turn: TurnInfo }>(
+      "/api/table/combat/start",
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
 
   createCharacter: (token: string, input: NewCharacterInput) =>
     request<Character>(

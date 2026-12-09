@@ -19,8 +19,16 @@ invent a roll or quietly heal a character.
   derived AC/HP/attack, skills and backstory. Sheet and party update live.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call.
-- **Combat** — server-rolled initiative, rounds, monster turns, damage/heal,
-  conditions, downed characters, victory/defeat and manual end-combat.
+- **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
+  characters, victory/defeat and manual end-combat. **Enemy turns are resolved
+  deterministically by the engine**, never by the model: the server rolls each
+  monster attack, applies it, and advances initiative automatically.
+- **Host combat controls** — the DM can start a fight from the sidebar by
+  picking monsters, without waiting for the model to call a tool.
+- **Seat recovery** — every device receives a short recovery code. Lost a
+  connection or switched phones? Enter the code at the join screen to reclaim
+  the same seat and character. The host can rename seats, rotate recovery codes
+  and remove players from the DM console.
 - **Turn ownership** — free play is open to the party; during combat only the
   active hero's owner may act, and the server rejects out-of-turn actions.
 - **Per-device voice** — browser dictation and read-aloud; each player's audio
@@ -65,12 +73,17 @@ It listens on all interfaces, so other devices on the LAN can open
 2. The DM console shows a five-character **join code**. Share the code or the
    **Copy player link** button (`#/play?code=…`, code prefilled).
 3. Each player opens the link on their device, enters a name, and builds a hero.
+   The table also shows that player a **seat recovery code**; it is saved with
+   their session and can be entered on another device to reclaim the seat.
 4. In free play anyone can describe an action; the DM calls for rolls and
    narrates. The host can also direct scenes and voice NPCs.
-5. When the DM starts combat, the initiative panel appears. Only the active
-   hero's owner can submit an action; the host advances enemy turns or ends the
-   fight.
-6. Sessions are remembered per browser tab, so one device can hold both a host
+5. When the host starts combat (sidebar **Start combat** panel, or the model's
+   combat tool), the initiative panel appears. Only the active hero's owner can
+   submit an action. Enemy turns resolve automatically; the host can still
+   advance turns or end the fight.
+6. If a player changes devices, they join with the table code plus their recovery
+   code. The old device is disconnected and a fresh token/code pair is issued.
+7. Sessions are remembered per browser tab, so one device can hold both a host
    and a player session without overwriting either.
 
 ## Architecture
@@ -92,6 +105,9 @@ Request flow for an action:
    `next_turn`, `end_combat`, `remember`.
 4. Text deltas and tool results stream over SSE; the finished message and fresh
    state are persisted and broadcast to every device.
+5. After a player action, the server advances the hero's turn if the model did
+   not, then resolves every following monster turn in the engine until a living
+   hero is up or combat ends. Those attack logs are broadcast as DM messages.
 
 The AI proposes; the engine disposes. HP changes are written back to the
 character record, and the server recomputes whose turn it is from combat state
@@ -127,12 +143,23 @@ SQLite file. Delete it (or the campaign from the DM home) to reset.
 ## API surface
 
 - `GET /api/health`
-- `POST /api/campaigns` — create a campaign, returns host token and state.
-- `POST /api/join` — join by code.
+- `POST /api/campaigns` — create a campaign, returns host token, seat code and
+  state.
+- `POST /api/join` — join by code; pass `seatCode` to reclaim an existing seat.
 - `GET /api/table` and `GET /api/table/events?token=…` — snapshot and SSE feed.
+- `GET /api/table/seat` — your recovery code.
+- `GET /api/table/seats` — host-only list of seats and recovery codes.
 - `POST /api/table/characters` — create a hero (blocked during combat).
+- `POST /api/table/characters/:id/claim` — claim an unclaimed hero.
+- `DELETE /api/table/characters/:id` — retire a hero (owner or host).
+- `PATCH /api/table/players/:id` — host renames a seat.
+- `POST /api/table/players/:id/seat-code` — host rotates a recovery code.
+- `DELETE /api/table/players/:id` — host removes a seat and unclaims its hero.
+- `POST /api/table/combat/start` — host starts a fight from chosen monsters.
 - `POST /api/table/actions` — submit a turn action (202; result arrives via SSE).
-- `POST /api/table/advance` / `POST /api/table/end-combat` — host combat controls.
+- `POST /api/table/advance` — host advances the turn (monsters resolve in the
+  engine).
+- `POST /api/table/end-combat` — host ends combat.
 - `DELETE /api/campaigns/:id` — host cleanup.
 
 Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
@@ -146,8 +173,9 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 - The rules engine is a compact 5e-style subset, not a full SRD implementation
   (no spells, saves, conditions beyond the basics, or multiclassing).
 - One campaign per DM session; no accounts, cloud sync or spectator mode.
-- Mock mode never starts combat; use a real key to exercise the DM's combat
-  tools, or drive combat through the host controls.
+- In mock mode the DM's narration is canned and it does not call combat tools;
+  use the host **Start combat** panel to exercise the engine, including automatic
+  enemy turns, without an API key.
 - The DM sends campaign text and character details to OpenAI when enabled.
 - Dependencies are pinned to the AI SDK v4 / Zod v3 generation; `npm audit`
   reports advisories whose fixes require a breaking migration. Treat this as a

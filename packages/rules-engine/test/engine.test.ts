@@ -10,6 +10,8 @@ import {
   heal,
   parseDice,
   proficiencyBonus,
+  removeCombatant,
+  resolveMonsterTurn,
   rollAbilitiesFor,
   rollAttack,
   rollDice,
@@ -237,6 +239,128 @@ describe("combat", () => {
     );
     expect(revived.hp).toBe(5);
     expect(revived.conditions).not.toContain("unconscious");
+  });
+});
+
+describe("deterministic monster turns", () => {
+  const encounter: CombatState = {
+    active: true,
+    round: 1,
+    turnIndex: 0,
+    combatants: [
+      { ...monsterCombatant, initiative: 15 },
+      { ...pcCombatant, initiative: 12 },
+    ],
+  };
+
+  it("rolls the attack, applies damage, and hands the turn back", () => {
+    // Target pick, attack d20 16 + 4 = 20 vs AC 16 (hit), damage 1d6+2 = 6.
+    const result = resolveMonsterTurn(encounter, seq(0.5, 0.75, 0.5));
+    expect(result).not.toBeNull();
+    const turn = result as NonNullable<typeof result>;
+    expect(turn.action?.damage).toBe(6);
+    expect(turn.action?.targetHp).toBe(6);
+    expect(turn.state.combatants.find((c) => c.kind === "pc")?.hp).toBe(6);
+    expect(turn.state.turnIndex).toBe(1);
+    expect(turn.state.round).toBe(1);
+    expect(turn.outcome).toBe("ongoing");
+    expect(turn.log).toContain("HIT");
+  });
+
+  it("logs a miss without changing hit points", () => {
+    // Attack d20 11 + 4 = 15 vs AC 16 (miss).
+    const result = resolveMonsterTurn(encounter, seq(0.5, 0.5));
+    const turn = result as NonNullable<typeof result>;
+    expect(turn.action?.damage).toBe(0);
+    expect(turn.action?.targetHp).toBe(12);
+    expect(turn.log).toContain("MISS");
+    expect(turn.state.turnIndex).toBe(1);
+    expect(turn.outcome).toBe("ongoing");
+  });
+
+  it("ends combat in defeat when the last hero falls", () => {
+    const desperate: CombatState = {
+      ...encounter,
+      combatants: [
+        { ...monsterCombatant, initiative: 15 },
+        { ...pcCombatant, hp: 5, initiative: 12 },
+      ],
+    };
+    const result = resolveMonsterTurn(desperate, seq(0.5, 0.75, 0.5));
+    const turn = result as NonNullable<typeof result>;
+    expect(turn.action?.downed).toBe(true);
+    expect(turn.outcome).toBe("defeat");
+    expect(turn.state.active).toBe(false);
+    expect(turn.log).toContain("falls");
+  });
+
+  it("only acts for monsters", () => {
+    expect(resolveMonsterTurn({ ...encounter, turnIndex: 1 })).toBeNull();
+    expect(resolveMonsterTurn({ ...encounter, active: false })).toBeNull();
+  });
+});
+
+describe("removeCombatant", () => {
+  it("drops a combatant without moving an earlier active turn", () => {
+    const state: CombatState = {
+      active: true,
+      round: 1,
+      turnIndex: 0,
+      combatants: [
+        { ...pcCombatant, initiative: 15 },
+        { ...monsterCombatant, initiative: 10 },
+        { ...monsterCombatant, id: "mon-2", name: "Goblin Two", initiative: 8 },
+      ],
+    };
+    const result = removeCombatant(state, "mon-2");
+    expect(result.removed?.id).toBe("mon-2");
+    expect(result.state.combatants.map((c) => c.id)).toEqual(["pc-1", "mon-1"]);
+    expect(result.state.turnIndex).toBe(0);
+    expect(result.outcome).toBe("ongoing");
+  });
+
+  it("passes the turn to the next living combatant when the current one leaves", () => {
+    const state: CombatState = {
+      active: true,
+      round: 1,
+      turnIndex: 0,
+      combatants: [
+        { ...monsterCombatant, initiative: 15 },
+        { ...pcCombatant, id: "pc-down", name: "Dying", hp: 0, initiative: 14 },
+        { ...pcCombatant, id: "pc-2", name: "Bri", initiative: 13 },
+        { ...monsterCombatant, id: "mon-2", name: "Goblin Two", initiative: 8 },
+      ],
+    };
+    const result = removeCombatant(state, "mon-1");
+    expect(result.removed?.id).toBe("mon-1");
+    expect(result.state.turnIndex).toBe(1);
+    expect(result.state.combatants[result.state.turnIndex]?.id).toBe("pc-2");
+    expect(result.outcome).toBe("ongoing");
+  });
+
+  it("ends combat with victory when the last enemy is removed", () => {
+    const state: CombatState = {
+      active: true,
+      round: 1,
+      turnIndex: 0,
+      combatants: [pcCombatant, monsterCombatant],
+    };
+    const result = removeCombatant(state, "mon-1");
+    expect(result.outcome).toBe("victory");
+    expect(result.state.active).toBe(false);
+    expect(result.state.combatants).toHaveLength(1);
+  });
+
+  it("ignores unknown combatants", () => {
+    const state: CombatState = {
+      active: true,
+      round: 1,
+      turnIndex: 0,
+      combatants: [pcCombatant, monsterCombatant],
+    };
+    const result = removeCombatant(state, "nope");
+    expect(result.removed).toBeNull();
+    expect(result.state).toBe(state);
   });
 });
 
