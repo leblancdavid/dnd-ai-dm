@@ -1,10 +1,14 @@
 import { tool } from "ai";
 import { z } from "zod";
 import {
+  ABILITIES,
+  ABILITY_LABELS,
   SKILLS,
   SKILL_LABELS,
+  type Ability,
   type Campaign,
   type Character,
+  type Combatant,
   type CombatState,
   type Player,
   type Skill,
@@ -14,6 +18,8 @@ import {
   CLASS_PRESETS,
   MONSTER_KEYS,
   SKILL_ABILITY,
+  SPELLS,
+  SPELL_KEYS,
   abilityCheck,
   abilityModifier,
   advanceTurn,
@@ -24,12 +30,23 @@ import {
   formatModifier,
   heal,
   isMonsterKey,
+  knownSpellsFor,
   parseDice,
   rollAttack,
   rollExpression,
+  savingThrow,
+  savingThrowModifier,
   sortByInitiative,
+  spellAttackBonus,
+  spellDamageExpression,
+  spellDamageRoll,
+  spellHealingRoll,
+  spellSaveDC,
+  spellcastingModifier,
+  spendSpellSlot,
   startCombat,
   type MonsterKey,
+  type SpellKey,
 } from "@dnd/rules-engine";
 import {
   getCombat,
@@ -154,6 +171,8 @@ const MonsterKeySchema = z.enum(
   MONSTER_KEYS as [MonsterKey, ...MonsterKey[]],
 );
 const SkillEnum = z.enum([...SKILLS] as [Skill, ...Skill[]]);
+const AbilityEnum = z.enum([...ABILITIES] as [Ability, ...Ability[]]);
+const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
 
 /* ------------------------------------------------------------------ */
 /* Tools                                                               */
@@ -165,6 +184,18 @@ export function buildTools(ctx: ToolContext) {
 
   const findCharacter = (id: string) =>
     ctx.party.find((character) => character.id === id) ?? null;
+
+  /** Saving throw modifier for any combatant, hero or monster. */
+  const saveModifierFor = (combatant: Combatant, ability: Ability): number => {
+    if (combatant.kind === "pc") {
+      const character = findCharacter(combatant.id);
+      return character ? savingThrowModifier(character, ability) : 0;
+    }
+    if (combatant.monsterKind && isMonsterKey(combatant.monsterKind)) {
+      return BESTIARY[combatant.monsterKind].saves?.[ability] ?? 0;
+    }
+    return 0;
+  };
 
   return {
     roll_dice: tool({
@@ -226,6 +257,41 @@ export function buildTools(ctx: ToolContext) {
         return ok(
           `${character.name} — ${SKILL_LABELS[skill]} check for "${reason}": d20 ${check.natural}${style} + ${modifier} = ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
           { check, modifier, proficient },
+        );
+      },
+    }),
+
+    saving_throw: tool({
+      description:
+        "Roll a d20 saving throw for the character taking this turn against a DC. Use when a trap, hazard, spell or monster effect calls for a save. Class save proficiency is applied automatically.",
+      parameters: z.object({
+        ability: AbilityEnum.describe("The ability the save uses."),
+        dc: z
+          .number()
+          .int()
+          .min(1)
+          .max(30)
+          .describe("Difficulty class: 10 easy, 15 medium, 20 hard, 25 very hard."),
+        reason: z.string().describe("What is forcing the save, in one short phrase."),
+        advantage: z.boolean().optional().describe("True to roll with advantage."),
+      }),
+      execute: async ({ ability, dc, reason, advantage }) => {
+        const character = ctx.actingCharacter;
+        if (!character) {
+          return fail("No player character is taking this turn, so no save can be rolled.");
+        }
+
+        const modifier = savingThrowModifier(character, ability);
+        const proficient =
+          CLASS_PRESETS[character.className].saveProficiencies.includes(ability);
+        const save = savingThrow({
+          modifier,
+          dc,
+          mode: advantage ? "advantage" : "normal",
+        });
+        return ok(
+          `${character.name} — ${ABILITY_LABELS[ability]} save for "${reason}": d20 ${save.natural} + ${modifier} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}${proficient ? " (proficient)" : ""}`,
+          { save, modifier, proficient },
         );
       },
     }),

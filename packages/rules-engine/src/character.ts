@@ -25,6 +25,8 @@ export interface ClassPreset {
   skills: Skill[];
   armor: ArmorPreset;
   weapon: WeaponPreset;
+  /** Ability used for spell save DC and spell attacks, if the class casts. */
+  spellcasting?: Ability;
   blurb: string;
 }
 
@@ -65,6 +67,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     skills: ["arcana", "history", "investigation"],
     armor: { base: 10, addDex: true },
     weapon: { name: "Fire Bolt", damage: "1d10", ability: "int" },
+    spellcasting: "int",
     blurb: "A scholar of the arcane with a fragile body and a devastating mind.",
   },
   cleric: {
@@ -77,6 +80,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     skills: ["medicine", "religion", "insight"],
     armor: { base: 14, addDex: false },
     weapon: { name: "Mace", damage: "1d6", ability: "str" },
+    spellcasting: "wis",
     blurb: "A divine agent in scale mail. Heals wounds and channels radiant power.",
   },
   ranger: {
@@ -89,6 +93,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     skills: ["survival", "nature", "perception"],
     armor: { base: 12, addDex: true },
     weapon: { name: "Longbow", damage: "1d8", ability: "dex" },
+    spellcasting: "wis",
     blurb: "A wilderness hunter who reads tracks, terrain and the moods of beasts.",
   },
   barbarian: {
@@ -111,6 +116,7 @@ export interface CharacterDraft {
   className: ClassName;
   level: number;
   xp: number;
+  slotsUsed: number[];
   abilities: Record<Ability, number>;
   maxHp: number;
   hp: number;
@@ -266,6 +272,7 @@ export function createCharacterDraft(input: {
     className: input.className,
     level: 1,
     xp: 0,
+    slotsUsed: [],
     abilities,
     maxHp,
     hp: maxHp,
@@ -275,4 +282,25 @@ export function createCharacterDraft(input: {
     notes: "",
     backstory: input.backstory ?? "",
   };
+}
+
+/** The fields a saving throw needs from a character sheet. */
+export interface SaveProficient {
+  className: ClassName;
+  abilities: Record<Ability, number>;
+  proficiencyBonus: number;
+}
+
+/** d20 modifier for an ability save, including class proficiency. */
+export function savingThrowModifier(
+  character: SaveProficient,
+  ability: Ability,
+): number {
+  const proficient = CLASS_PRESETS[character.className].saveProficiencies.includes(
+    ability,
+  );
+  return (
+    abilityModifier(character.abilities[ability]) +
+    (proficient ? character.proficiencyBonus : 0)
+  );
 }

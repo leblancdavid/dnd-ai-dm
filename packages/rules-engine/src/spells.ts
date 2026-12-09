@@ -1,0 +1,467 @@
+/**
+ * A compact, SRD-compatible spell list. Cantrips are unlimited; leveled spells
+ * spend spell slots that a long rest restores. Resolution is deliberately
+ * narrow: attacks, saves, automatic damage and healing are rolled here, while
+ * utility spells are left to the DM's narration.
+ */
+
+import type { Ability, ClassName } from "@dnd/shared";
+import {
+  abilityModifier,
+  defaultRng,
+  formatModifier,
+  parseDice,
+  rollExpression,
+  type Rng,
+  type Roll,
+} from "./dice";
+import { CLASS_PRESETS } from "./character";
+
+export const SPELL_KEYS = [
+  "fire_bolt",
+  "ray_of_frost",
+  "shocking_grasp",
+  "sacred_flame",
+  "toll_the_dead",
+  "magic_missile",
+  "burning_hands",
+  "thunderwave",
+  "cure_wounds",
+  "healing_word",
+  "guiding_bolt",
+  "inflict_wounds",
+] as const;
+
+export type SpellKey = (typeof SPELL_KEYS)[number];
+
+export type SpellResolution = "attack" | "save" | "auto" | "heal" | "utility";
+
+export interface Spell {
+  key: SpellKey;
+  name: string;
+  /** 0 for cantrips, 1-9 for leveled spells. */
+  level: number;
+  school: string;
+  classes: ClassName[];
+  castingTime: "action" | "bonus action" | "reaction";
+  range: string;
+  duration: string;
+  concentration?: boolean;
+  resolution: SpellResolution;
+  attackType?: "melee" | "ranged";
+  saveAbility?: Ability;
+  /** Damage dice at the spell's base level, e.g. "1d10". */
+  damage?: string;
+  damageType?: string;
+  /** A successful save halves the damage instead of negating it. */
+  halfOnSave?: boolean;
+  /** Healing dice at the spell's base level. */
+  heal?: string;
+  /** Extra damage or healing dice per slot level above the spell's level. */
+  upcastDice?: number;
+  description: string;
+}
+
+export const SPELLS: Record<SpellKey, Spell> = {
+  fire_bolt: {
+    key: "fire_bolt",
+    name: "Fire Bolt",
+    level: 0,
+    school: "evocation",
+    classes: ["wizard"],
+    castingTime: "action",
+    range: "120 feet",
+    duration: "instantaneous",
+    resolution: "attack",
+    attackType: "ranged",
+    damage: "1d10",
+    damageType: "fire",
+    description: "Hurl a mote of fire at one creature or object.",
+  },
+  ray_of_frost: {
+    key: "ray_of_frost",
+    name: "Ray of Frost",
+    level: 0,
+    school: "evocation",
+    classes: ["wizard"],
+    castingTime: "action",
+    range: "60 feet",
+    duration: "instantaneous",
+    resolution: "attack",
+    attackType: "ranged",
+    damage: "1d8",
+    damageType: "cold",
+    description: "A freezing beam that slows the target's movement.",
+  },
+  shocking_grasp: {
+    key: "shocking_grasp",
+    name: "Shocking Grasp",
+    level: 0,
+    school: "evocation",
+    classes: ["wizard"],
+    castingTime: "action",
+    range: "touch",
+    duration: "instantaneous",
+    resolution: "attack",
+    attackType: "melee",
+    damage: "1d8",
+    damageType: "lightning",
+    description: "Lightning springs from a touch to jolt one creature.",
+  },
+  sacred_flame: {
+    key: "sacred_flame",
+    name: "Sacred Flame",
+    level: 0,
+    school: "evocation",
+    classes: ["cleric"],
+    castingTime: "action",
+    range: "60 feet",
+    duration: "instantaneous",
+    resolution: "save",
+    saveAbility: "dex",
+    damage: "1d8",
+    damageType: "radiant",
+    description: "Flame-like radiance descends, avoiding the protection of cover.",
+  },
+  toll_the_dead: {
+    key: "toll_the_dead",
+    name: "Toll the Dead",
+    level: 0,
+    school: "necromancy",
+    classes: ["cleric"],
+    castingTime: "action",
+    range: "60 feet",
+    duration: "instantaneous",
+    resolution: "save",
+    saveAbility: "wis",
+    damage: "1d8",
+    damageType: "necrotic",
+    description: "A mournful bell tolls, and the target withers.",
+  },
+  magic_missile: {
+    key: "magic_missile",
+    name: "Magic Missile",
+    level: 1,
+    school: "evocation",
+    classes: ["wizard"],
+    castingTime: "action",
+    range: "120 feet",
+    duration: "instantaneous",
+    resolution: "auto",
+    damage: "3d4+3",
+    damageType: "force",
+    description: "Three glowing darts strike unerringly, each dealing 1d4+1 force damage.",
+  },
+  burning_hands: {
+    key: "burning_hands",
+    name: "Burning Hands",
+    level: 1,
+    school: "evocation",
+    classes: ["wizard"],
+    castingTime: "action",
+    range: "self (15-foot cone)",
+    duration: "instantaneous",
+    resolution: "save",
+    saveAbility: "dex",
+    damage: "3d6",
+    damageType: "fire",
+    halfOnSave: true,
+    upcastDice: 1,
+    description: "A cone of flame erupts from the caster's hands.",
+  },
+  thunderwave: {
+    key: "thunderwave",
+    name: "Thunderwave",
+    level: 1,
+    school: "evocation",
+    classes: ["wizard"],
+    castingTime: "action",
+    range: "self (15-foot cube)",
+    duration: "instantaneous",
+    resolution: "save",
+    saveAbility: "con",
+    damage: "2d8",
+    damageType: "thunder",
+    halfOnSave: true,
+    upcastDice: 1,
+    description: "A wave of thunderous force pushes nearby creatures away.",
+  },
+  cure_wounds: {
+    key: "cure_wounds",
+    name: "Cure Wounds",
+    level: 1,
+    school: "evocation",
+    classes: ["cleric", "ranger"],
+    castingTime: "action",
+    range: "touch",
+    duration: "instantaneous",
+    resolution: "heal",
+    heal: "1d8",
+    upcastDice: 1,
+    description: "A creature touched regains hit points.",
+  },
+  healing_word: {
+    key: "healing_word",
+    name: "Healing Word",
+    level: 1,
+    school: "evocation",
+    classes: ["cleric"],
+    castingTime: "bonus action",
+    range: "60 feet",
+    duration: "instantaneous",
+    resolution: "heal",
+    heal: "1d4",
+    upcastDice: 1,
+    description: "A word of power restores hit points at a distance.",
+  },
+  guiding_bolt: {
+    key: "guiding_bolt",
+    name: "Guiding Bolt",
+    level: 1,
+    school: "evocation",
+    classes: ["cleric"],
+    castingTime: "action",
+    range: "120 feet",
+    duration: "1 round",
+    resolution: "attack",
+    attackType: "ranged",
+    damage: "4d6",
+    damageType: "radiant",
+    description: "A flash of light sears one creature and leaves it exposed.",
+  },
+  inflict_wounds: {
+    key: "inflict_wounds",
+    name: "Inflict Wounds",
+    level: 1,
+    school: "necromancy",
+    classes: ["cleric"],
+    castingTime: "action",
+    range: "touch",
+    duration: "instantaneous",
+    resolution: "attack",
+    attackType: "melee",
+    damage: "3d10",
+    damageType: "necrotic",
+    description: "Necrotic energy withers a creature at the caster's touch.",
+  },
+};
+
+/** SRD spell slots for full casters (wizard, cleric), indexed by level - 1. */
+const FULL_CASTER_SLOTS: readonly number[][] = [
+  [2],
+  [3],
+  [4, 2],
+  [4, 3],
+  [4, 3, 2],
+  [4, 3, 3],
+  [4, 3, 3, 1],
+  [4, 3, 3, 2],
+  [4, 3, 3, 3, 1],
+  [4, 3, 3, 3, 2],
+  [4, 3, 3, 3, 2, 1],
+  [4, 3, 3, 3, 2, 1],
+  [4, 3, 3, 3, 2, 1, 1],
+  [4, 3, 3, 3, 2, 1, 1],
+  [4, 3, 3, 3, 2, 1, 1, 1],
+  [4, 3, 3, 3, 2, 1, 1, 1],
+  [4, 3, 3, 3, 2, 1, 1, 1, 1],
+  [4, 3, 3, 3, 3, 1, 1, 1, 1],
+  [4, 3, 3, 3, 3, 2, 1, 1, 1],
+  [4, 3, 3, 3, 3, 2, 2, 1, 1],
+];
+
+/** SRD spell slots for half casters (ranger), indexed by level - 1. */
+const HALF_CASTER_SLOTS: readonly number[][] = [
+  [],
+  [2],
+  [3],
+  [3],
+  [4, 2],
+  [4, 2],
+  [4, 3],
+  [4, 3],
+  [4, 3, 2],
+  [4, 3, 2],
+  [4, 3, 3],
+  [4, 3, 3],
+  [4, 3, 3, 1],
+  [4, 3, 3, 1],
+  [4, 3, 3, 2],
+  [4, 3, 3, 2],
+  [4, 3, 3, 3, 1],
+  [4, 3, 3, 3, 1],
+  [4, 3, 3, 3, 2],
+  [4, 3, 3, 3, 2],
+];
+
+function clampLevel(level: number): number {
+  return Math.min(20, Math.max(1, Math.floor(level) || 1));
+}
+
+/** Which ability powers a class's spells, or null for non-casters. */
+export function castingAbilityFor(className: ClassName): Ability | null {
+  return CLASS_PRESETS[className].spellcasting ?? null;
+}
+
+/** Maximum spell slots per spell level for a class at a level. */
+export function spellSlotsFor(className: ClassName, level: number): number[] {
+  if (!castingAbilityFor(className)) return [];
+  const table = className === "ranger" ? HALF_CASTER_SLOTS : FULL_CASTER_SLOTS;
+  return [...(table[clampLevel(level) - 1] ?? [])];
+}
+
+/** Highest spell level the class can currently cast (0 when none). */
+export function maxSpellLevelFor(className: ClassName, level: number): number {
+  return spellSlotsFor(className, level).length;
+}
+
+/** Spells this class knows at a level, granted automatically for now. */
+export function knownSpellsFor(className: ClassName, level: number): Spell[] {
+  const highest = maxSpellLevelFor(className, level);
+  return SPELL_KEYS.map((key) => SPELLS[key]).filter(
+    (spell) => spell.classes.includes(className) && spell.level <= highest,
+  );
+}
+
+/** Everything spellcasting needs from a character sheet. */
+export interface SpellCaster {
+  className: ClassName;
+  level: number;
+  abilities: Record<Ability, number>;
+  proficiencyBonus: number;
+  slotsUsed: number[];
+}
+
+/** The ability modifier used for this character's spells. */
+export function spellcastingModifier(character: SpellCaster): number | null {
+  const ability = castingAbilityFor(character.className);
+  if (!ability) return null;
+  return abilityModifier(character.abilities[ability]);
+}
+
+export function spellSaveDC(character: SpellCaster): number | null {
+  const modifier = spellcastingModifier(character);
+  if (modifier === null) return null;
+  return 8 + character.proficiencyBonus + modifier;
+}
+
+export function spellAttackBonus(character: SpellCaster): number | null {
+  const modifier = spellcastingModifier(character);
+  if (modifier === null) return null;
+  return character.proficiencyBonus + modifier;
+}
+
+/** Cantrip damage dice multiply at levels 5, 11 and 17. */
+export function cantripDiceMultiplier(characterLevel: number): number {
+  const level = clampLevel(characterLevel);
+  return 1 + (level >= 5 ? 1 : 0) + (level >= 11 ? 1 : 0) + (level >= 17 ? 1 : 0);
+}
+
+function diceExpression(
+  base: string,
+  extraDice: number,
+  flatModifier: number,
+): string {
+  const parsed = parseDice(base);
+  if (!parsed) {
+    throw new Error(`Invalid spell dice expression "${base}".`);
+  }
+  const count = Math.max(1, parsed.count + extraDice);
+  return `${count}d${parsed.sides}${formatModifier(
+    parsed.modifier + flatModifier,
+  )}`;
+}
+
+/**
+ * Damage dice for a cast, accounting for cantrip scaling and upcasting.
+ * Returns null for spells that do not deal damage.
+ */
+export function spellDamageExpression(
+  spell: Spell,
+  casterLevel: number,
+  slotLevel: number,
+): string | null {
+  if (!spell.damage) return null;
+  const extra =
+    spell.level === 0
+      ? ((parseDice(spell.damage)?.count ?? 1) *
+          (cantripDiceMultiplier(casterLevel) - 1))
+      : Math.max(0, slotLevel - spell.level) * (spell.upcastDice ?? 0);
+  return diceExpression(spell.damage, extra, 0);
+}
+
+export function spellDamageRoll(
+  spell: Spell,
+  casterLevel: number,
+  slotLevel: number,
+  rng: Rng = defaultRng,
+): Roll | null {
+  const expression = spellDamageExpression(spell, casterLevel, slotLevel);
+  if (!expression) return null;
+  return rollExpression(expression, rng);
+}
+
+/** Healing dice for a cast, adding the caster's spellcasting modifier. */
+export function spellHealingRoll(
+  spell: Spell,
+  slotLevel: number,
+  castingModifier: number,
+  rng: Rng = defaultRng,
+): Roll | null {
+  if (!spell.heal) return null;
+  const extra = Math.max(0, slotLevel - spell.level) * (spell.upcastDice ?? 0);
+  return rollExpression(diceExpression(spell.heal, extra, castingModifier), rng);
+}
+
+/** Slots still available at a spell level. */
+export function remainingSlots(
+  character: SpellCaster,
+  spellLevel: number,
+): number {
+  const max = spellSlotsFor(character.className, character.level)[spellLevel - 1] ?? 0;
+  return Math.max(0, max - (character.slotsUsed[spellLevel - 1] ?? 0));
+}
+
+export type SpendSlotResult<T> =
+  | { ok: true; character: T; remaining: number }
+  | { ok: false; error: string };
+
+/** Marks one slot of the given level as spent. */
+export function spendSpellSlot<T extends SpellCaster>(
+  character: T,
+  spellLevel: number,
+): SpendSlotResult<T> {
+  const max = spellSlotsFor(character.className, character.level)[spellLevel - 1] ?? 0;
+  if (max <= 0) {
+    return {
+      ok: false,
+      error: `${character.className} has no level ${spellLevel} spell slots yet.`,
+    };
+  }
+  const used = character.slotsUsed[spellLevel - 1] ?? 0;
+  if (used >= max) {
+    return {
+      ok: false,
+      error: `No level ${spellLevel} spell slots remain. Take a long rest to recover them.`,
+    };
+  }
+
+  const slotsUsed = Array.from(
+    { length: Math.max(character.slotsUsed.length, spellLevel) },
+    (_, index) => character.slotsUsed[index] ?? 0,
+  );
+  slotsUsed[spellLevel - 1] = used + 1;
+
+  return {
+    ok: true,
+    character: { ...character, slotsUsed },
+    remaining: max - used - 1,
+  };
+}
+
+/** A long rest clears every expended slot. */
+export function restoreSpellSlots<T extends { slotsUsed: number[] }>(
+  character: T,
+): T {
+  return { ...character, slotsUsed: [] };
+}

@@ -3,3 +3,4 @@ export * from "./skills";
 export * from "./character";
 export * from "./bestiary";
 export * from "./combat";
+export * from "./spells";

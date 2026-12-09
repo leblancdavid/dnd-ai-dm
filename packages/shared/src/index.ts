@@ -98,6 +98,11 @@ export interface Character {
   level: number;
   /** Experience points earned; level is derived from this total. */
   xp: number;
+  /**
+   * Spell slots expended per spell level; index 0 is level 1. Cantrips are
+   * free, and a long rest clears the whole array.
+   */
+  slotsUsed: number[];
   abilities: AbilityScores;
   maxHp: number;
   hp: number;

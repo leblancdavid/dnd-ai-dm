@@ -3,6 +3,8 @@
  * a first session; swap in the full SRD 5.1 dataset later.
  */
 
+import type { Ability } from "@dnd/shared";
+
 export interface Monster {
   key: string;
   name: string;
@@ -12,6 +14,8 @@ export interface Monster {
   attackBonus: number;
   /** Damage dice including the flat modifier, e.g. "1d6+2". */
   damage: string;
+  /** Saving throw modifiers for the abilities that spells commonly target. */
+  saves?: Partial<Record<Ability, number>>;
   xp: number;
   blurb: string;
 }
@@ -27,6 +31,7 @@ export const BESTIARY = {
     damage: "1d6+2",
     xp: 50,
     blurb: "Small, cunning, and dangerous in numbers.",
+    saves: { dex: 2 },
   },
   wolf: {
     key: "wolf",
@@ -38,6 +43,7 @@ export const BESTIARY = {
     damage: "2d4+2",
     xp: 50,
     blurb: "A pack hunter that knocks its prey prone.",
+    saves: { dex: 2, wis: 1 },
   },
   bandit: {
     key: "bandit",
@@ -49,6 +55,7 @@ export const BESTIARY = {
     damage: "1d6+1",
     xp: 25,
     blurb: "A desperate opportunist with a blade.",
+    saves: { dex: 1 },
   },
   skeleton: {
     key: "skeleton",
@@ -60,6 +67,7 @@ export const BESTIARY = {
     damage: "1d6+2",
     xp: 50,
     blurb: "Restless bones driven by old magic.",
+    saves: { dex: 2, con: 2 },
   },
   zombie: {
     key: "zombie",
@@ -71,6 +79,7 @@ export const BESTIARY = {
     damage: "1d6+1",
     xp: 50,
     blurb: "Slow, relentless, and hard to put down.",
+    saves: { con: 3, wis: -1 },
   },
   giant_rat: {
     key: "giant_rat",
@@ -82,6 +91,7 @@ export const BESTIARY = {
     damage: "1d4+2",
     xp: 25,
     blurb: "A sewer-dweller with a nasty bite.",
+    saves: { dex: 2 },
   },
   cultist: {
     key: "cultist",
@@ -93,6 +103,7 @@ export const BESTIARY = {
     damage: "1d6+1",
     xp: 25,
     blurb: "A true believer with a curved dagger.",
+    saves: { dex: 1, wis: 1 },
   },
   dire_wolf: {
     key: "dire_wolf",
@@ -104,6 +115,7 @@ export const BESTIARY = {
     damage: "2d6+3",
     xp: 200,
     blurb: "A horse-sized predator with a lethal bite.",
+    saves: { dex: 2, wis: 1 },
   },
   ogre: {
     key: "ogre",
@@ -115,6 +127,7 @@ export const BESTIARY = {
     damage: "2d8+4",
     xp: 450,
     blurb: "A brute that hits like a falling tree.",
+    saves: { con: 3, wis: -1 },
   },
   dragon_wyrmling: {
     key: "dragon_wyrmling",
@@ -126,6 +139,7 @@ export const BESTIARY = {
     damage: "1d10+2",
     xp: 450,
     blurb: "Young, proud, and already breathing fire.",
+    saves: { dex: 2, con: 3, wis: 1 },
   },
 } as const satisfies Record<string, Monster>;
 

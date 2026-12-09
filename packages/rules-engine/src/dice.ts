@@ -125,6 +125,26 @@ export function abilityCheck(args: {
   return { ...roll, dc, success, criticalSuccess, criticalFailure };
 }
 
+export interface SavingThrowResult extends D20Result {
+  dc: number;
+  success: boolean;
+}
+
+/**
+ * A d20 saving throw against a DC. Saves have no automatic critical success or
+ * failure: only the total matters, unlike ability checks.
+ */
+export function savingThrow(args: {
+  modifier: number;
+  dc: number;
+  mode?: RollMode;
+  rng?: Rng;
+}): SavingThrowResult {
+  const { modifier, dc, mode = "normal", rng = defaultRng } = args;
+  const roll = rollD20(modifier, mode, rng);
+  return { ...roll, dc, success: roll.total >= dc };
+}
+
 export interface AttackRollResult {
   attack: D20Result;
   targetAc: number;
