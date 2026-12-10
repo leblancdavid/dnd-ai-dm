@@ -372,7 +372,7 @@ export function buildTools(
     }) }),
     ask_player: tool({
       description: "In free play, ask a question with up to four suggestions. Target one seat or a group in the same scene. Use after resolving the current action, then wait.",
-      parameters: RequestDecisionSchema,
+      parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }),
       execute: async (input) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
         if (!stageDecision) return fail("No decision can be opened right now.");

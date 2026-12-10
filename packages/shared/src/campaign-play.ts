@@ -187,6 +187,8 @@ export function encounterMonsters(encounter: CampaignPlan["encounters"][number],
 
 export const MIN_DECISION_SECONDS = 5;
 export const MAX_DECISION_SECONDS = 300;
+export const DEFAULT_DECISION_SECONDS = 30;
+export const DecisionTimeSecondsSchema = z.number().int().min(MIN_DECISION_SECONDS).max(MAX_DECISION_SECONDS);
 
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),
@@ -196,8 +198,10 @@ export const RequestDecisionSchema = z.object({
     .describe("With playerId null, limit the question to these seats in the same scene. Omit for everyone in the scene."),
   question: z.string().trim().min(1).max(500),
   suggestions: z.array(z.string().trim().min(1).max(160)).max(4),
-  timeLimitSeconds: z.number().int().min(MIN_DECISION_SECONDS).max(MAX_DECISION_SECONDS).optional()
-    .describe("Use only for rare, immediately urgent decisions. Seconds the players have to respond before the scene advances without missing answers."),
+  timed: z.boolean().optional()
+    .describe("Use the campaign's response timer for this rare, immediately urgent decision."),
+  timeLimitSeconds: DecisionTimeSecondsSchema.optional()
+    .describe("Override the campaign's response time for this prompt in seconds."),
 });
 export type RequestDecisionInput = z.infer<typeof RequestDecisionSchema>;
 
@@ -214,7 +218,7 @@ const DecisionTimerSchema = z.union([
   z.object({ remainingMs: z.number().int().min(0).max(MAX_DECISION_SECONDS * 1000) }),
 ]);
 
-const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timeLimitSeconds: true }).extend({
+const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
   id: key,
   automatic: z.literal(true).optional(),
   targeted: z.literal(true).optional(),
@@ -284,6 +288,7 @@ export const CampaignSessionSchema = z.object({
   decision: DecisionSchema.nullable(),
   recaps: z.array(SessionRecapSchema).max(30).optional(),
   streamMode: z.boolean().optional(),
+  decisionTimeSeconds: DecisionTimeSecondsSchema.optional(),
   /** Split scenes in spotlight order, with the current scene first. */
   partyScenes: PartyScenesSchema.optional(),
 });

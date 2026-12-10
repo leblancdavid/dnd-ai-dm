@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { MAX_DECISION_SECONDS, MIN_DECISION_SECONDS } from "@dnd/shared";
+import { DEFAULT_DECISION_SECONDS, MAX_DECISION_SECONDS, MIN_DECISION_SECONDS } from "@dnd/shared";
 import type { CampaignPlayView, PartyScenes, Player, RequestDecisionInput } from "@dnd/shared";
 
 interface Props {
@@ -13,10 +13,11 @@ interface Props {
   onWithdraw: (id: string) => void;
   onPass: (id: string, playerId: string) => void;
   onSetScenes: (scenes: PartyScenes) => Promise<boolean>;
+  onSetDecisionTime: (seconds: number) => Promise<boolean>;
 }
 
 export default function CampaignSessionPanel({
-  session, players, onlinePlayerIds, busy, canPrompt, onPause, onPrompt, onWithdraw, onPass, onSetScenes,
+  session, players, onlinePlayerIds, busy, canPrompt, onPause, onPrompt, onWithdraw, onPass, onSetScenes, onSetDecisionTime,
 }: Props) {
   const [playerId, setPlayerId] = useState("");
   const [question, setQuestion] = useState("");
@@ -24,7 +25,9 @@ export default function CampaignSessionPanel({
   const [locations, setLocations] = useState<Record<string, string>>({});
   const [responders, setResponders] = useState<string[]>([]);
   const [timed, setTimed] = useState(false);
-  const [seconds, setSeconds] = useState("30");
+  const [seconds, setSeconds] = useState<string | null>(null);
+  const [defaultSecondsDraft, setDefaultSecondsDraft] = useState<string | null>(null);
+  const defaultSeconds = session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS;
   const waiting = session.status !== "active";
   const prompt = session.decision;
   const scenes = session.partyScenes ?? [];
@@ -43,12 +46,19 @@ export default function CampaignSessionPanel({
       playerId: playerId === "party" || scene ? null : playerId,
       scene, question: question.trim(), suggestions,
       ...(scene && responders.length > 0 && { responders }),
-      ...(timed && { timeLimitSeconds: Number(seconds) }),
+      ...(timed && { timed: true, timeLimitSeconds: seconds === null ? undefined : Number(seconds) }),
     })) {
       setQuestion("");
       setOptions("");
       setTimed(false);
+      setSeconds(null);
     }
+  };
+
+  const saveDecisionTime = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || defaultSecondsDraft === null) return;
+    if (await onSetDecisionTime(Number(defaultSecondsDraft))) setDefaultSecondsDraft(null);
   };
 
   const saveScenes = async (event: FormEvent) => {
@@ -109,6 +119,22 @@ export default function CampaignSessionPanel({
           )}
         </div>
       )}
+      <details className="campaign-plan">
+        <summary>Response timer ({defaultSeconds}s)</summary>
+        <form onSubmit={(event) => void saveDecisionTime(event)}>
+          <label className="field">
+            <span>Default seconds for timed prompts</span>
+            <input type="number" min={MIN_DECISION_SECONDS} max={MAX_DECISION_SECONDS} step={1} required
+              value={defaultSecondsDraft ?? String(defaultSeconds)} disabled={busy}
+              onChange={(event) => setDefaultSecondsDraft(event.target.value)} />
+          </label>
+          <p className="muted small">More time makes urgent choices easier. New timed prompts use this default; the host can override it for a single prompt.</p>
+          <button className="primary-button" type="submit"
+            disabled={busy || defaultSecondsDraft === null || Number(defaultSecondsDraft) === defaultSeconds}>
+            Save response time
+          </button>
+        </form>
+      </details>
       {canPrompt && players.length > 0 && (
         <details className="campaign-plan">
           <summary>Ask for a decision</summary>
@@ -155,7 +181,7 @@ export default function CampaignSessionPanel({
               <label className="field">
                 <span>Seconds to respond</span>
                 <input type="number" min={MIN_DECISION_SECONDS} max={MAX_DECISION_SECONDS} step={1} required
-                  value={seconds} onChange={(event) => setSeconds(event.target.value)} />
+                  value={seconds ?? String(defaultSeconds)} onChange={(event) => setSeconds(event.target.value)} />
                 <span className="muted small">Use for rare, urgent choices. The scene advances without missing answers when time runs out.</span>
               </label>
             )}

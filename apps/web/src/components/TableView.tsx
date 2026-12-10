@@ -1074,6 +1074,7 @@ export default function TableView({ session, onLeave }: Props) {
               onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
               onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
               onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
+              onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
             />
             {state.plan && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
             {!combat && (

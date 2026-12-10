@@ -201,6 +201,11 @@ export const api = {
       "/api/table/party-scenes", { method: "PATCH", body: JSON.stringify(scenes) }, token,
     ),
 
+  setDecisionTime: (token: string, seconds: number) =>
+    request<CampaignPlayView>(
+      "/api/table/decision-settings", { method: "PATCH", body: JSON.stringify({ seconds }) }, token,
+    ),
+
   requestDecision: (token: string, input: RequestDecisionInput) =>
     request<CampaignPlayView>(
       "/api/table/decisions",

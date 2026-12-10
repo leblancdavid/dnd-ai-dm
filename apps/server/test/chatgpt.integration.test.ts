@@ -147,7 +147,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
                 type: "function_call", name: "ask_player", call_id: "test-scene-prompt",
                 arguments: JSON.stringify({
                   playerId: null, scene: "the wharf", question: "What do you do by the mooring post?",
-                  suggestions: [], timeLimitSeconds: 30,
+                   suggestions: [], timed: true,
                 }),
               },
             ] } });
@@ -309,6 +309,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { location: "the ferry", playerIds: [player.state.me.id] },
     { location: "the wharf", playerIds: [secondPlayer.state.me.id] },
   ];
+  assert.equal((await app.inject({
+    method: "PATCH", url: "/api/table/decision-settings", headers: hostHeaders, payload: { seconds: 60 },
+  })).statusCode, 200);
   const direction = await app.inject({
     method: "POST", url: "/api/table/actions", headers: hostHeaders, payload: { content: "Let the party choose what to do." },
   });
@@ -319,6 +322,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.ok(prompt);
   assert.equal(prompt.playerId, null);
   assert.equal(prompt.waitingPlayerIds.length, 2);
+  assert.equal(prompt.timer, undefined);
   assert.equal(waiting.messages.at(-1)?.content, "The ferry begins to drift.");
   assert.deepEqual(waiting.messages.at(-1)?.toolEvents, []);
   const answer = (token: string, content: string) => app.inject({
@@ -334,6 +338,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(outcome.play.session.decision?.question, "What do you do by the mooring post?");
   assert.deepEqual(outcome.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
   assert.ok(outcome.play.session.decision?.timer && "endsAt" in outcome.play.session.decision.timer);
+  const { endsAt, serverTime } = outcome.play.session.decision.timer;
+  assert.ok(endsAt - serverTime > 59_000 && endsAt - serverTime <= 60_000);
   const ferry = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
   assert.equal(ferry.play.session.decision?.question, null);
   assert.equal(ferry.play.session.decision?.timer, undefined);

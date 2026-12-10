@@ -18,6 +18,8 @@ import {
   CAMPAIGN_CREATION_STREAM,
   CampaignProgressCommandSchema,
   CombatActionSchema,
+  DEFAULT_DECISION_SECONDS,
+  DecisionTimeSecondsSchema,
   EndConcentrationSchema,
   EncounterPresetSchema,
   JoinGameSchema,
@@ -443,7 +445,8 @@ function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessa
 }
 
 function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: Player[], automatic = false): boolean {
-  const { responders, timeLimitSeconds, ...prompt } = input;
+  const { responders, timed, timeLimitSeconds, ...prompt } = input;
+  const seconds = timeLimitSeconds ?? (timed ? play.session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS : undefined);
   const requested = new Set(responders);
   const eligible = players.filter(({ role }) => role === "player");
   const needsCharacter = automatic || (!responders && eligible.some(({ characterId }) => characterId));
@@ -465,7 +468,7 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
     ...(automatic && { automatic: true }),
     ...(responders && { targeted: true }),
     ...(scene && { scene: scene.location }),
-    ...(timeLimitSeconds !== undefined && { timer: { endsAt: Date.now() + timeLimitSeconds * 1000 } }),
+    ...(seconds !== undefined && { timer: { endsAt: Date.now() + seconds * 1000 } }),
   };
   if (scene && scenes[0] !== scene) play.session.partyScenes = [scene, ...scenes.filter((group) => group !== scene)];
   return true;
@@ -1217,6 +1220,19 @@ app.patch("/api/table/session", async (request, reply) => {
       }
     }
   }
+  return playView(play, auth.player.id, auth.player.role);
+});
+
+app.patch("/api/table/decision-settings", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can change the response timer settings." });
+  }
+  const { seconds } = z.object({ seconds: DecisionTimeSecondsSchema }).parse(request.body);
+  const play = getCampaignPlay(auth.campaign.id);
+  play.session.decisionTimeSeconds = seconds;
+  commitPlayUpdate(auth.campaign.id, play, []);
   return playView(play, auth.player.id, auth.player.role);
 });
 

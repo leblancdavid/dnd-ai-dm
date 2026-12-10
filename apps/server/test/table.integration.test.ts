@@ -825,6 +825,11 @@ describe("campaign plans and session decisions", () => {
       body: { code: host.state.campaign.joinCode, name },
     })).body as SessionResponse));
     await startSession(host.token);
+    const settings = (token: string, seconds: number) =>
+      api("PATCH", "/api/table/decision-settings", { token, body: { seconds } });
+    assert.equal((await settings(bri.token, 10)).status, 403);
+    assert.equal((await settings(host.token, 301)).status, 400);
+    assert.equal((await settings(host.token, 10)).status, 200);
     const ask = (timeLimitSeconds: number) => api("POST", "/api/table/decisions", {
       token: host.token,
       body: { playerId: null, question: "The last plank is giving way. What do you do?", suggestions: [], timeLimitSeconds },
@@ -833,6 +838,9 @@ describe("campaign plans and session decisions", () => {
     const opened = await ask(5);
     assert.equal(opened.status, 201);
     const decision = (opened.body as CampaignPlayView).session.decision!;
+    assert.ok(decision.timer && "endsAt" in decision.timer);
+    assert.ok(decision.timer.endsAt - decision.timer.serverTime <= 5_000);
+    assert.equal((await settings(host.token, 60)).status, 200);
     const answerUrl = `/api/table/decisions/${decision.id}/answer`;
     const answer = (token: string, content: string) => api("POST", answerUrl, {
       token, body: { kind: "custom", content },
@@ -841,6 +849,7 @@ describe("campaign plans and session decisions", () => {
     const waiting = (await table(bri.token)).play.session.decision!;
     assert.deepEqual(waiting.waitingPlayerIds, [bri.state.me.id]);
     assert.ok(waiting.timer && "endsAt" in waiting.timer && waiting.timer.endsAt > waiting.timer.serverTime);
+    assert.equal(waiting.timer.endsAt, decision.timer.endsAt);
     const pause = await api("PATCH", "/api/table/session", { token: host.token, body: { status: "paused" } });
     assert.equal(pause.status, 200);
     const pausedTimer = (await table(bri.token)).play.session.decision?.timer;
@@ -851,6 +860,7 @@ describe("campaign plans and session decisions", () => {
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(imported.status, 201);
     const restored = imported.body as SessionResponse;
+    assert.equal(restored.state.play.session.decisionTimeSeconds, 60);
     const restoredTimer = restored.state.play.session.decision?.timer;
     assert.ok(restoredTimer && "remainingMs" in restoredTimer);
     assert.equal(restoredTimer.remainingMs, pausedTimer.remainingMs);
