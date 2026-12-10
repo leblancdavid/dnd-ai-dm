@@ -385,6 +385,8 @@ export interface ToolEvent {
   result: unknown;
 }
 
+export * from "./narration";
+
 export interface ChatMessage {
   id: string;
   campaignId: string;
@@ -393,6 +395,8 @@ export interface ChatMessage {
   authorId: string | null;
   authorName: string | null;
   content: string;
+  /** Spoken story excerpts in playback order. Empty for table announcements and rules logs. */
+  narration?: string[];
   toolEvents: ToolEvent[];
   createdAt: string;
 }

@@ -1784,6 +1784,8 @@ it("waits for the host and delivers the opening and resume to connected players"
     assert.equal(play.openingArea?.name, "Drowned Lantern");
     const { message } = await nextEvent(reader, "message");
     assert.match(message.content, /^\*\*The world\*\*[\s\S]*\*\*Opening scene\*\*/);
+    assert.ok(message.narration?.length);
+    assert.doesNotMatch(message.narration.join("\n"), /(^|\n)(The world|Opening scene)(\n|$)/i);
   }));
   assert.equal((await table(playerToken)).messages.length, 1);
 
@@ -1792,10 +1794,22 @@ it("waits for the host and delivers the opening and resume to connected players"
   assert.equal((await setStatus("active")).status, 200);
   await Promise.all(readers.map(async (reader) => {
     assert.equal((await nextEvent(reader, "campaign-play")).play.session.status, "paused");
-    await nextEvent(reader, "message");
+    const paused = (await nextEvent(reader, "message")).message;
+    assert.deepEqual(paused.narration, []);
     const { play } = await nextEvent(reader, "campaign-play");
     assert.equal(play.session.number, 2);
     assert.equal(play.session.status, "active");
-    assert.match((await nextEvent(reader, "message")).message.content, /\*\*Previously · Session 1\*\*/);
+    const resumed = (await nextEvent(reader, "message")).message;
+    assert.match(resumed.content, /\*\*Previously · Session 1\*\*/);
+    assert.deepEqual(resumed.narration, []);
   }));
+  const messages = (await table(playerToken)).messages;
+  const source = { messageId: messages.at(-1)?.id, part: 0 };
+  const request = { body: { voice: "bm_fable", source } };
+  assert.equal((await api("POST", "/api/table/narration", request)).status, 401);
+  assert.equal((await api("POST", "/api/table/narration", { ...request, token: playerToken })).status, 404);
+  assert.equal((await api("POST", "/api/table/narration", {
+    token: restored.token,
+    body: { voice: "bm_fable", source: { messageId: messages[0].id, part: 0 } },
+  })).status, 404);
 });

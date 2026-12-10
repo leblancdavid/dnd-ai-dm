@@ -23,6 +23,7 @@ import type {
   ToolEvent,
 } from "@dnd/shared";
 import { env } from "./env";
+import { legacyNarration } from "./story-narration";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = env.dbPath
@@ -95,6 +96,7 @@ db.exec(`
     author_id TEXT,
     author_name TEXT,
     content TEXT NOT NULL,
+    narration_json TEXT,
     tool_events_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
   );
@@ -144,6 +146,7 @@ ensureColumn(
 );
 ensureColumn("messages", "author_id", "author_id TEXT");
 ensureColumn("messages", "author_name", "author_name TEXT");
+ensureColumn("messages", "narration_json", "narration_json TEXT");
 ensureColumn("players", "seat_code", "seat_code TEXT NOT NULL DEFAULT ''");
 
 db.exec(
@@ -240,14 +243,20 @@ function rowToCharacter(row: Row): Character {
 }
 
 function rowToMessage(row: Row): ChatMessage {
+  const role = str(row, "role") === "user" ? "user" : "assistant";
+  const content = str(row, "content");
+  const toolEvents = parseJson<ToolEvent[]>(row.tool_events_json, []);
   return {
     id: str(row, "id"),
     campaignId: str(row, "campaign_id"),
-    role: str(row, "role") === "user" ? "user" : "assistant",
+    role,
     authorId: nullableStr(row, "author_id"),
     authorName: nullableStr(row, "author_name"),
-    content: str(row, "content"),
-    toolEvents: parseJson<ToolEvent[]>(row.tool_events_json, []),
+    content,
+    ...(role === "assistant" && {
+      narration: row.narration_json === null ? legacyNarration(content, toolEvents) : parseJson<string[]>(row.narration_json, []),
+    }),
+    toolEvents,
     createdAt: str(row, "created_at"),
   };
 }
@@ -611,11 +620,16 @@ export function getMessages(campaignId: string): ChatMessage[] {
   return rows.map(rowToMessage);
 }
 
+export function getMessage(campaignId: string, id: string): ChatMessage | null {
+  const row = db.prepare("SELECT * FROM messages WHERE id = ? AND campaign_id = ?").get(id, campaignId) as Row | undefined;
+  return row ? rowToMessage(row) : null;
+}
+
 export function insertMessage(message: ChatMessage): void {
   db.prepare(
     `INSERT INTO messages
-      (id, campaign_id, role, author_id, author_name, content, tool_events_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, campaign_id, role, author_id, author_name, content, narration_json, tool_events_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.campaignId,
@@ -623,6 +637,7 @@ export function insertMessage(message: ChatMessage): void {
     message.authorId,
     message.authorName,
     message.content,
+    message.narration ? JSON.stringify(message.narration) : null,
     JSON.stringify(message.toolEvents),
     message.createdAt,
   );

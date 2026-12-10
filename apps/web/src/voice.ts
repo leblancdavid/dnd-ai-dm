@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { NarrationSource, NarratorVoice } from "@dnd/shared";
+import { api } from "./api";
 
 type RecognitionLike = {
   lang: string;
@@ -73,7 +75,7 @@ export function useDictation(onText: (text: string) => void) {
       setListening(false);
     };
 
-    stopSpeaking();
+    stopNarration();
     try {
       recognition.start();
       recognitionRef.current = recognition;
@@ -86,128 +88,89 @@ export function useDictation(onText: (text: string) => void) {
   return { listening, supported, toggle, stop };
 }
 
-export function speechSupported(): boolean {
-  return typeof window !== "undefined"
-    && "speechSynthesis" in window
-    && typeof SpeechSynthesisUtterance === "function";
+export function narrationSupported(): boolean {
+  return typeof AudioContext === "function";
 }
 
-export function useNarratorVoices(): SpeechSynthesisVoice[] {
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-
-  useEffect(() => {
-    if (!speechSupported()) return;
-    const synthesis = window.speechSynthesis;
-    const refresh = () => setVoices(synthesis.getVoices().filter(isEnglishVoice));
-    synthesis.addEventListener("voiceschanged", refresh);
-    refresh();
-    return () => synthesis.removeEventListener("voiceschanged", refresh);
-  }, []);
-
-  return voices;
-}
-
-function isEnglishVoice(voice: SpeechSynthesisVoice): boolean {
-  return /^en(?:[-_]|$)/i.test(voice.lang);
-}
-
-export function recommendedNarratorVoice(voices: SpeechSynthesisVoice[]) {
-  const qualityVoices = voices.filter((voice) => /\b(natural|neural|premium|enhanced)\b/i.test(voice.name));
-  return qualityVoices.find((voice) => voice.default) ?? qualityVoices[0]
-    ?? voices.find((voice) => voice.default) ?? voices[0];
-}
-
-function narrationChunks(text: string): string[] {
-  const chunks: string[] = [];
-  const maxLength = 240;
-  const segmenter = typeof Intl.Segmenter === "function"
-    ? new Intl.Segmenter("en", { granularity: "sentence" })
-    : null;
-
-  for (const block of text.split(/\r?\n/)) {
-    let remaining = block
-      .replace(/^\s*(?:(?:>\s*)+|#{1,6}\s+|[-+*]\s+|\d+[.)]\s+)/, "")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/[*_`]/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    while (remaining.length > maxLength) {
-      const prefix = remaining.slice(0, maxLength);
-      let sentenceEnd = 0;
-      for (const { index, segment } of segmenter?.segment(remaining) ?? []) {
-        const end = index + segment.trimEnd().length;
-        if (end > maxLength) break;
-        sentenceEnd = end;
-      }
-      const wordEnd = prefix.lastIndexOf(" ");
-      const splitAt = sentenceEnd || (wordEnd > 0 ? wordEnd : maxLength);
-      chunks.push(remaining.slice(0, splitAt).trimEnd());
-      remaining = remaining.slice(splitAt).trimStart();
-    }
-    if (remaining) chunks.push(remaining);
-  }
-  return chunks;
-}
-
-let activeUtterance: SpeechSynthesisUtterance | null = null;
+let audioContext: AudioContext | undefined;
+let activePlayback: { controller: AbortController; onPreparing: (preparing: boolean) => void } | undefined;
 const pendingNarration: Array<() => void> = [];
 
-export function speak(
-  text: string,
-  voiceURI = "",
-  { queue = false, onError }: { queue?: boolean; onError?: (error: string) => void } = {},
-): void {
-  if (!speechSupported()) {
-    onError?.("Speech playback is unavailable in this browser.");
-    return;
-  }
-  const synthesis = window.speechSynthesis;
-  const voices = synthesis.getVoices().filter(isEnglishVoice);
-  const voice = voices.find((candidate) => candidate.voiceURI === voiceURI) ?? recommendedNarratorVoice(voices);
-  const chunks = narrationChunks(text);
-  if (!chunks.length) return;
-
-  if (!queue) stopSpeaking();
-  const fail = (utterance: SpeechSynthesisUtterance, error: string) => {
-    if (activeUtterance !== utterance) return;
-    activeUtterance = null;
-    pendingNarration.length = 0;
-    onError?.(error === "not-allowed"
-      ? "The browser blocked speech playback. Click Read aloud or Preview voice to try again."
-      : "The browser couldn’t play the narrator voice. Try a different voice in Settings.");
-  };
-
-  const speakChunk = (index: number) => {
-    const utterance = new SpeechSynthesisUtterance(chunks[index]);
-    if (voice) {
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-    }
-    utterance.rate = 0.96;
-    utterance.onend = () => {
-      if (activeUtterance !== utterance) return;
-      activeUtterance = null;
-      if (index + 1 < chunks.length) speakChunk(index + 1);
-      else pendingNarration.shift()?.();
-    };
-    utterance.onerror = (event) => fail(utterance, event.error);
-    activeUtterance = utterance;
-    try {
-      if (synthesis.paused) synthesis.resume();
-      synthesis.speak(utterance);
-    } catch {
-      fail(utterance, "synthesis-failed");
-    }
-  };
-
-  if (activeUtterance) pendingNarration.push(() => speakChunk(0));
-  else speakChunk(0);
+export async function prepareNarration(): Promise<AudioContext> {
+  audioContext ??= new AudioContext();
+  if (audioContext.state !== "running") await audioContext.resume();
+  return audioContext;
 }
 
-export function stopSpeaking(): void {
-  const wasSpeaking = activeUtterance !== null;
-  activeUtterance = null;
+function playClip(context: AudioContext, buffer: AudioBuffer, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  return new Promise((resolve) => {
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    const stop = () => source.stop();
+    source.onended = () => {
+      source.disconnect();
+      signal.removeEventListener("abort", stop);
+      resolve();
+    };
+    source.start();
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+export function playNarration(
+  token: string,
+  voice: NarratorVoice,
+  sources: NarrationSource[],
+  options: {
+    queue?: boolean;
+    onPreparing: (preparing: boolean) => void;
+    onError: (message: string) => void;
+  },
+): void {
+  if (!sources.length) return;
+  if (!options.queue) stopNarration();
+  const start = async () => {
+    const playback = { controller: new AbortController(), onPreparing: options.onPreparing };
+    activePlayback = playback;
+    const { signal } = playback.controller;
+    try {
+      options.onPreparing(true);
+      const context = await prepareNarration();
+      const loadClip = async (source: NarrationSource) => {
+        signal.throwIfAborted();
+        const bytes = await api.narration(token, voice, source, signal);
+        return context.decodeAudioData(bytes);
+      };
+      let clip = await loadClip(sources[0]);
+      options.onPreparing(false);
+      for (const next of sources.slice(1)) {
+        [, clip] = await Promise.all([playClip(context, clip, signal), loadClip(next)]);
+      }
+      await playClip(context, clip, signal);
+    } catch (error) {
+      if (!signal.aborted) {
+        pendingNarration.length = 0;
+        playback.controller.abort();
+        options.onError(error instanceof Error ? error.message : "The narrator couldn’t play this passage.");
+      }
+    } finally {
+      if (activePlayback === playback) {
+        activePlayback = undefined;
+        options.onPreparing(false);
+        pendingNarration.shift()?.();
+      }
+    }
+  };
+  if (activePlayback) pendingNarration.push(() => void start());
+  else void start();
+}
+
+export function stopNarration(): void {
+  const playback = activePlayback;
+  activePlayback = undefined;
   pendingNarration.length = 0;
-  if (wasSpeaking) window.speechSynthesis.cancel();
+  playback?.controller.abort();
+  playback?.onPreparing(false);
 }

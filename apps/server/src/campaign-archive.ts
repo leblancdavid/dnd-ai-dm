@@ -124,6 +124,7 @@ const ArchiveSchema = z.object({
     authorId: id.nullable(),
     authorName: z.string().nullable(),
     content: z.string(),
+    narration: z.array(z.string().min(1).max(280)).optional(),
     toolEvents: z.array(z.object({
       name: z.string(),
       input: z.unknown(),

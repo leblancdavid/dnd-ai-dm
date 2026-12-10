@@ -201,6 +201,16 @@ It listens on all interfaces, so other devices on the LAN can open
 7. Sessions are remembered per browser tab, so one device can hold both a host
    and a player session without overwriting either.
 
+### Local narrator
+
+Open **Settings → Narrator** at the table to choose and preview a Kokoro voice,
+then select **Read aloud** on the Story tab. Audio is generated on the host
+computer and played in your browser, including on phones connected to the table.
+Kokoro needs an internet connection on first use to download its model. After
+that, synthesis uses the cached model and has no API key or per-use fees.
+Only story prose and dialogue are spoken; session announcements, recaps, and
+rules logs remain in the written feed.
+
 ## Architecture
 
 ```

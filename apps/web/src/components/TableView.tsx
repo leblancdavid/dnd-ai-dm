@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { defaultNarratorVoice, isNarratorVoice, narratorVoiceGroups } from "@dnd/shared";
 import type {
   AwardXpResponse,
   Character,
   ChatMessage,
   CombatActionInput,
+  NarratorVoice,
   TableEvent,
   TableState,
   ToolEvent,
@@ -12,7 +14,7 @@ import { combatTurn, isDying, lifeAtZero, pendingAbilityIncreases, prepareCapFor
 import { api } from "../api";
 import { lifeLabel } from "../format";
 import { removeSession, saveSession, type StoredSession } from "../session";
-import { recommendedNarratorVoice, speechSupported, speak, stopSpeaking, useNarratorVoices } from "../voice";
+import { narrationSupported, playNarration, prepareNarration, stopNarration } from "../voice";
 import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
 import CampaignPlanPanel from "./CampaignPlanPanel";
@@ -46,14 +48,19 @@ interface Props {
 type Connection = "connecting" | "live" | "reconnecting";
 const tableTabs = ["Story", "Character", "Journal", "Host", "Settings"] as const;
 const narratorVoiceKey = "lorekeeper.narratorVoice";
-const narratorSample = "The lantern flickers. Beyond the ruined archway, someone whispers, “You came back.”";
 
-function loadNarratorVoice(): string {
+function loadNarratorVoice(): NarratorVoice {
   try {
-    return localStorage.getItem(narratorVoiceKey) ?? "";
+    const saved = localStorage.getItem(narratorVoiceKey);
+    if (isNarratorVoice(saved)) return saved;
   } catch {
-    return "";
+    // The default works when storage is unavailable.
   }
+  return defaultNarratorVoice;
+}
+
+function narrationSources(message: ChatMessage) {
+  return (message.narration ?? []).map((_, part) => ({ messageId: message.id, part }));
 }
 
 function errorMessage(error: unknown): string {
@@ -93,8 +100,8 @@ export default function TableView({ session, onLeave }: Props) {
   const [minimizedDecision, setMinimizedDecision] = useState<string | null>(null);
   const [readAloud, setReadAloud] = useState(false);
   const [narrationError, setNarrationError] = useState<string | null>(null);
+  const [preparingNarration, setPreparingNarration] = useState(false);
   const [narratorVoice, setNarratorVoice] = useState(loadNarratorVoice);
-  const narratorVoices = useNarratorVoices();
   const [copied, setCopied] = useState<"code" | "link" | "seat" | null>(null);
   const [seatCode, setSeatCode] = useState<string | null>(
     session.seatCode ?? null,
@@ -179,14 +186,15 @@ export default function TableView({ session, onLeave }: Props) {
           );
           if (event.message.role === "assistant") {
             setDraft(null);
-            const content = event.message.content.trim();
             if (
-              content &&
+              event.message.narration?.length &&
               readAloudRef.current &&
               !spokenRef.current.has(event.message.id)
             ) {
               spokenRef.current.add(event.message.id);
-              speak(content, narratorVoiceRef.current, { queue: true, onError: onNarrationError });
+              playNarration(session.token, narratorVoiceRef.current, narrationSources(event.message), {
+                queue: true, onPreparing: setPreparingNarration, onError: onNarrationError,
+              });
             }
           }
           break;
@@ -313,7 +321,7 @@ export default function TableView({ session, onLeave }: Props) {
     return () => {
       active = false;
       source.close();
-      stopSpeaking();
+      stopNarration();
     };
   }, [session.token, onNarrationError]);
 
@@ -604,12 +612,8 @@ export default function TableView({ session, onLeave }: Props) {
     replaceCharacter(result.character);
   };
 
-  const automaticVoice = recommendedNarratorVoice(narratorVoices);
-  const availableVoice = narratorVoices.some((voice) => voice.voiceURI === narratorVoice)
-    ? narratorVoice
-    : "";
-
   const changeNarratorVoice = (voiceURI: string) => {
+    if (!isNarratorVoice(voiceURI)) return;
     narratorVoiceRef.current = voiceURI;
     setNarratorVoice(voiceURI);
     setNarrationError(null);
@@ -626,21 +630,31 @@ export default function TableView({ session, onLeave }: Props) {
     setReadAloud(enabled);
     setNarrationError(null);
     if (!enabled) {
-      stopSpeaking();
+      stopNarration();
       return;
     }
 
     const latest = state.messages.slice().reverse().find((message) =>
-      message.role === "assistant" && message.content.trim(),
+      message.role === "assistant" && message.narration?.length,
     );
-    if (latest) spokenRef.current.add(latest.id);
-    speak(latest?.content ?? "Read aloud is on.", narratorVoice, { onError: onNarrationError });
+    if (!latest) {
+      void prepareNarration().catch((error) => onNarrationError(errorMessage(error)));
+      return;
+    }
+    spokenRef.current.add(latest.id);
+    playNarration(session.token, narratorVoice, narrationSources(latest), {
+      onPreparing: setPreparingNarration, onError: onNarrationError,
+    });
   };
 
   const previewNarrator = () => {
     setNarrationError(null);
-    speak(narratorSample, narratorVoice, { onError: onNarrationError });
+    playNarration(session.token, narratorVoice, [{ preview: true }], {
+      onPreparing: setPreparingNarration, onError: setNarrationError,
+    });
   };
+
+  const narrationStatus = narrationError ?? (preparingNarration ? "Preparing audio on the host…" : null);
 
   return (
     <div className="page table-page">
@@ -765,7 +779,7 @@ export default function TableView({ session, onLeave }: Props) {
         <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
           className={`table-layout${combat ? " table-layout-combat" : ""}`}>
           <div className="story-column">
-            {speechSupported() && (
+            {narrationSupported() && (
               <div className="story-narration">
                 <button
                   type="button"
@@ -774,7 +788,7 @@ export default function TableView({ session, onLeave }: Props) {
                 >
                   {readAloud ? "Stop reading aloud" : "Read aloud"}
                 </button>
-                <p role="status">{narrationError ?? (readAloud ? "New DM passages will be read aloud." : "")}</p>
+                <p role="status">{narrationStatus ?? (readAloud ? "New DM passages will be read aloud." : "")}</p>
               </div>
             )}
             <StoryStream
@@ -854,18 +868,19 @@ export default function TableView({ session, onLeave }: Props) {
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
           <section className="panel">
             <header className="panel-head"><h2>Narrator</h2></header>
-            {speechSupported() ? (
+            {narrationSupported() ? (
               <>
-                <p className="muted">Choose the voice used on this device. Read aloud on the Story tab plays the latest DM passage and continues with new passages.</p>
+                <p className="muted">Kokoro runs on the host computer. Choose a voice for this browser; the first preview may take longer while the host downloads the model.</p>
                 <div className="narrator-settings">
                   <label className="field">
                     <span>Narrator voice</span>
-                    <select value={availableVoice} onChange={(event) => changeNarratorVoice(event.target.value)}>
-                      <option value="">Automatic{automaticVoice ? ` — ${automaticVoice.name}` : ""}</option>
-                      {narratorVoices.map((voice) => (
-                        <option key={voice.voiceURI} value={voice.voiceURI}>
-                          {voice.name} ({voice.lang})
-                        </option>
+                    <select value={narratorVoice} onChange={(event) => changeNarratorVoice(event.target.value)}>
+                      {Object.entries(narratorVoiceGroups).map(([group, voices]) => (
+                        <optgroup key={group} label={group}>
+                          {Object.entries(voices).map(([id, name]) => (
+                            <option key={id} value={id}>{name}</option>
+                          ))}
+                        </optgroup>
                       ))}
                     </select>
                   </label>
@@ -873,7 +888,7 @@ export default function TableView({ session, onLeave }: Props) {
                     Preview voice
                   </button>
                 </div>
-                <p role="status" className="muted">{narrationError ?? "English voices and accents depend on your browser and device."}</p>
+                <p role="status" className="muted">{narrationStatus ?? "Read aloud on the Story tab plays story and dialogue only."}</p>
               </>
             ) : (
               <p className="muted">Speech playback is unavailable in this browser.</p>

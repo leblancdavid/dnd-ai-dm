@@ -11,6 +11,8 @@ import type {
   CombatActionInput,
   EndConcentrationInput,
   JoinGameInput,
+  NarrationSource,
+  NarratorVoice,
   NewCampaignInput,
   NewCharacterInput,
   PrepareSpellsInput,
@@ -132,6 +134,17 @@ export const api = {
     ),
 
   table: (token: string) => request<TableState>("/api/table", {}, token),
+
+  narration: async (token: string, voice: NarratorVoice, source: NarrationSource, signal: AbortSignal) => {
+    const response = await fetch("/api/table/narration", {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ voice, source }),
+      signal,
+    });
+    await checkResponse(response);
+    return response.arrayBuffer();
+  },
 
   updateProgress: (token: string, command: CampaignProgressCommand) =>
     request<CampaignPlayView>(

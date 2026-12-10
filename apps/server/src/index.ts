@@ -36,6 +36,7 @@ import {
   campaignProgress,
   characterSupplies,
   decisionPlayerIds,
+  isNarratorVoice,
   type AnswerDecisionInput,
   type Campaign,
   type CampaignCreationEvent,
@@ -46,6 +47,7 @@ import {
   type ChatMessage,
   type CombatState,
   type DmEvent,
+  type NarratorVoice,
   type Player,
   type PlayerDecision,
   type RequestDecisionInput,
@@ -104,6 +106,7 @@ import {
   getCharacterById,
   getCharacters,
   getCombat,
+  getMessage,
   getMessages,
   getPlayerById,
   getPlayerBySeatCode,
@@ -136,8 +139,10 @@ import {
 import { applyProgressCommand } from "./campaign-progress";
 import { runDmTurn } from "./dm";
 import { env } from "./env";
+import { narratorPreview, renderNarration } from "./narrator";
 import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
+import { storyNarration } from "./story-narration";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { buildTools, createToolContext } from "./tools";
 
@@ -379,7 +384,7 @@ function insertDmMessage(campaignId: string, content: string): ChatMessage {
   return message;
 }
 
-function dmMessage(campaignId: string, content: string): ChatMessage {
+function dmMessage(campaignId: string, content: string, narration: string[] = []): ChatMessage {
   return {
     id: newId(),
     campaignId,
@@ -387,6 +392,7 @@ function dmMessage(campaignId: string, content: string): ChatMessage {
     authorId: null,
     authorName: "Dungeon Master",
     content,
+    narration,
     toolEvents: [],
     createdAt: new Date().toISOString(),
   };
@@ -619,14 +625,8 @@ async function runTurnChain(
 
     if (result.text || result.toolEvents.length > 0) {
       const message: ChatMessage = {
-        id: newId(),
-        campaignId,
-        role: "assistant",
-        authorId: null,
-        authorName: "Dungeon Master",
-        content: result.text,
+        ...dmMessage(campaignId, result.text, storyNarration(result.text)),
         toolEvents: result.toolEvents,
-        createdAt: new Date().toISOString(),
       };
       insertMessage(message);
       broadcast(campaignId, { type: "message", message });
@@ -839,6 +839,35 @@ app.get("/api/table", async (request, reply) => {
   return buildState(auth.player);
 });
 
+const NarrationRequestSchema = z.object({
+  voice: z.custom<NarratorVoice>(isNarratorVoice, "Choose a Kokoro narrator voice."),
+  source: z.union([
+    z.object({ preview: z.literal(true) }).strict(),
+    z.object({ messageId: z.string().min(1).max(128), part: z.number().int().nonnegative() }).strict(),
+  ]),
+});
+
+app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const { voice, source } = NarrationRequestSchema.parse(request.body);
+  const text = "preview" in source
+    ? narratorPreview
+    : getMessage(auth.campaign.id, source.messageId)?.narration?.[source.part];
+  if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
+
+  const audio = renderNarration(text, voice);
+  if (!audio) return reply.code(503).send({ error: "The host’s narrator is busy. Try again in a moment." });
+  try {
+    return reply.type("audio/wav").header("Cache-Control", "no-store").send(await audio);
+  } catch (error) {
+    request.log.error(error, "Kokoro narration failed");
+    return reply.code(503).send({
+      error: "Kokoro couldn’t generate audio on the host. The first use requires an internet connection to download the model.",
+    });
+  }
+});
+
 app.patch("/api/table/progress", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -879,7 +908,7 @@ app.patch("/api/table/session", async (request, reply) => {
       if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
       play.session.status = status;
       delete play.pendingOpening;
-      commitPlayUpdate(campaignId, play, dmMessage(campaignId, pendingOpening));
+      commitPlayUpdate(campaignId, play, dmMessage(campaignId, pendingOpening, storyNarration(pendingOpening)));
     }
     return playView(play, auth.player.id, auth.player.role);
   }
