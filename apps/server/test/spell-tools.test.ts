@@ -174,6 +174,22 @@ function harness(
 }
 
 describe("cast_spell tool", () => {
+  it("checks Shield of Faith concentration when the caster takes direct damage", async (t) => {
+    const cleric = makeCharacter("cleric", "pc-cleric", { preparedSpells: ["shield_of_faith"] });
+    const freePlay = harness([cleric], { actingId: cleric.id });
+    const outside = await run(freePlay.tools, "cast_spell", { spell: "shield_of_faith" });
+    assert.equal(outside.ok, false);
+    assert.deepEqual(freePlay.party()[0].slotsUsed, []);
+    const h = harness([cleric], { actingId: cleric.id, combat: combatWith(cleric) });
+    const cast = await run(h.tools, "cast_spell", { spell: "shield_of_faith" });
+    assert.equal(cast.ok, true);
+    t.mock.method(Math, "random", () => 0);
+    const damage = await run(h.tools, "apply_damage", { targetId: cleric.id, amount: 1, reason: "Falling stone" });
+    assert.equal(damage.ok, true);
+    assert.match(damage.summary ?? "", /loses concentration on Shield of Faith .*DC 10/);
+    assert.equal(h.combat()?.combatants[0].concentration, undefined);
+  });
+
   it("marks a Guiding Bolt target until an attack consumes the effect or the caster's next turn ends", async (t) => {
     t.mock.method(Math, "random", () => 0.6);
     const cleric = makeCharacter("cleric", "pc-cleric", { preparedSpells: ["guiding_bolt"] });

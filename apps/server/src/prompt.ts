@@ -13,7 +13,9 @@ import {
   CLASS_PRESETS,
   FEATS,
   MONSTER_KEYS,
+  SPELLS,
   abilityModifier,
+  combatArmorClass,
   currentCombatant,
   formatModifier,
   formatMonsterSaves,
@@ -147,7 +149,9 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
         )}`
       : "";
     const zone = combatant.withdrawn ? ", retreated and out of combat" : combatant.zoneId ? `, zone ${combatant.zoneId}` : "";
-    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatant.ac}, initiative ${combatant.initiative}${zone}${statBlock}${conditions}${marker}`;
+    const concentration = combatant.concentration;
+    const effect = concentration ? `, concentrating on ${SPELLS[concentration.spell].name} (target id: ${concentration.targetId})` : "";
+    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatArmorClass(combat, combatant)}, initiative ${combatant.initiative}${zone}${statBlock}${conditions}${effect}${marker}`;
   });
   return [
     `Round ${combat.round}. Current turn: ${

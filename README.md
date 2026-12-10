@@ -53,6 +53,11 @@ invent a roll or quietly heal a character.
 - **Saving throws** — class save proficiencies are applied automatically, both
   by the `saving_throw` tool and by spells that force a save (with half damage
   on a success where the spell says so).
+- **Concentration in combat** — clerics can prepare Shield of Faith. Its target
+  gains +2 AC until the duration expires, the caster ends or loses
+  concentration, or the encounter ends. Damage to the caster triggers a
+  Constitution save if they are still conscious. The initiative panel shows
+  the effect, and backups preserve it in active encounters.
 - **Supplies and equipment** — prepared rewards can give a usable healing potion
   or equipment from a small catalog. Heroes can change equipped gear in free
   play and spend Hit Dice on a short rest. Fighters can use Second Wind once per
@@ -262,6 +267,8 @@ SQLite file. Delete it to reset.
   spell, moves, Dashes, Disengages, Dodges, retreats, stabilizes an ally, rolls a
   death save, drinks a potion, uses Second Wind, or ends their turn using the
   current turn ID.
+- `POST /api/table/combat/concentration/end` — the caster's owner or the host
+  ends the named concentration effect without spending an action.
 - `POST /api/table/characters/:id/supplies` — owner or host equips gear, drinks
   a potion, uses Second Wind, or spends Hit Dice outside combat.
 - `POST /api/table/characters/:id/recovery` — host resolves a death save or

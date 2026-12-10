@@ -3,6 +3,7 @@ import {
   CampaignPlaySchema,
   CharacterSuppliesSchema,
   ClassNameSchema,
+  CombatConcentrationSchema,
   CombatTurnSchema,
   EncounterLayoutSchema,
   GuidingLightSchema,
@@ -45,7 +46,7 @@ const health = {
 };
 
 const ArchiveSchema = z.object({
-  version: z.number().int().min(1).max(6),
+  version: z.number().int().min(1).max(7),
   play: CampaignPlaySchema.optional(),
   campaign: z.object({
     id,
@@ -108,6 +109,7 @@ const ArchiveSchema = z.object({
       withdrawn: z.boolean().optional(),
       reactionSpent: z.boolean().optional(),
       guidingLight: GuidingLightSchema.optional(),
+      concentration: CombatConcentrationSchema.optional(),
     })),
   }).nullable(),
   messages: z.array(z.object({
@@ -182,6 +184,8 @@ function hasValidLinks(archive: Archive): boolean {
     ) &&
     combat.combatants.every(({ guidingLight }) => !guidingLight ||
       combat.combatants.some(({ id }) => id === guidingLight.sourceId)) &&
+    combat.combatants.every(({ concentration, kind, hp, withdrawn }) => !concentration ||
+      (kind === "pc" && hp > 0 && !withdrawn && combat.combatants.some(({ id }) => id === concentration.targetId))) &&
     (!combat.active || (
       // Finished encounters may still mention heroes who have since retired.
       combat.turnIndex < combat.combatants.length &&
@@ -196,7 +200,7 @@ function hasValidLinks(archive: Archive): boolean {
 export function exportCampaign(campaign: Campaign): Archive {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
-    version: 6,
+    version: 7,
     play: getCampaignPlay(campaign.id),
     campaign: metadata,
     players: getPlayers(campaign.id),
@@ -240,6 +244,9 @@ export function importCampaign(input: unknown) {
         id: combatantIds.get(combatant.id)!,
         guidingLight: combatant.guidingLight && combatantIds.has(combatant.guidingLight.sourceId)
           ? { ...combatant.guidingLight, sourceId: combatantIds.get(combatant.guidingLight.sourceId)! }
+          : undefined,
+        concentration: combatant.concentration
+          ? { ...combatant.concentration, id: newId(), targetId: combatantIds.get(combatant.concentration.targetId)! }
           : undefined,
         ...(combatant.playerId !== undefined && {
           playerId: playerIds.get(combatant.playerId ?? "") ?? null,

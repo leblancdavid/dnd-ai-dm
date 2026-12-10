@@ -78,6 +78,7 @@ export const SPELL_KEYS = [
   "healing_word",
   "guiding_bolt",
   "inflict_wounds",
+  "shield_of_faith",
 ] as const;
 export type SpellKey = (typeof SPELL_KEYS)[number];
 export const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -225,11 +226,26 @@ export const GuidingLightSchema = z.object({
   expiresRound: z.number().int().positive(),
 });
 
+export const CombatConcentrationSchema = z.object({
+  id: z.string().min(1).max(200),
+  spell: z.literal("shield_of_faith"),
+  targetId: z.string().min(1).max(200),
+  expiresRound: z.number().int().positive().safe(),
+  saveModifier: z.number().int(),
+});
+export type CombatConcentration = z.infer<typeof CombatConcentrationSchema>;
+
+export const EndConcentrationSchema = CombatConcentrationSchema.pick({ id: true }).extend({
+  characterId: z.string().min(1).max(200),
+});
+export type EndConcentrationInput = z.infer<typeof EndConcentrationSchema>;
+
 export interface Combatant {
   id: string;
   name: string;
   kind: CombatantKind;
   guidingLight?: z.infer<typeof GuidingLightSchema>;
+  concentration?: CombatConcentration;
   /** Owning player id for player characters. */
   playerId?: string | null;
   /** Bestiary key for monsters. */

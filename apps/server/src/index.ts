@@ -16,6 +16,7 @@ import {
   AwardXpSchema,
   CampaignProgressCommandSchema,
   CombatActionSchema,
+  EndConcentrationSchema,
   EncounterPresetSchema,
   JoinGameSchema,
   NewCampaignSchema,
@@ -1482,6 +1483,40 @@ app.post("/api/table/actions", async (request, reply) => {
     auth.player.id,
   );
   return reply.code(202).send({ ok: true, turn: computeTurn(campaignId) });
+});
+
+app.post("/api/table/combat/concentration/end", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  const { characterId, id } = EndConcentrationSchema.parse(request.body);
+  const character = getCharacterById(characterId);
+  if (!character || character.campaignId !== campaignId) {
+    return reply.code(404).send({ error: "Hero not found." });
+  }
+  if (auth.player.role !== "dm" && character.playerId !== auth.player.id) {
+    return reply.code(403).send({ error: "Only the caster's owner or the host can end their concentration." });
+  }
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  if (resolving.has(campaignId)) return reply.code(409).send({ error: "Wait for the current action to resolve." });
+  const combat = getCombat(campaignId);
+  const caster = combat?.combatants.find(({ id }) => id === characterId);
+  if (!combat?.active || caster?.concentration?.id !== id) {
+    return reply.code(409).send({ error: "That spell is no longer active." });
+  }
+  const message = dmMessage(campaignId, `${caster.name} ends concentration on ${SPELLS[caster.concentration.spell].name}.`);
+  inTransaction(() => {
+    saveCombat(campaignId, {
+      ...combat,
+      combatants: combat.combatants.map((candidate) =>
+        candidate.id === characterId ? { ...candidate, concentration: undefined } : candidate),
+    });
+    insertMessage(message);
+  });
+  broadcast(campaignId, { type: "message", message });
+  broadcastState(campaignId);
+  return { ok: true };
 });
 
 app.post("/api/table/combat/actions", async (request, reply) => {

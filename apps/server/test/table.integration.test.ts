@@ -21,7 +21,7 @@ import {
   plannedPartySize,
   RULESET,
 } from "@dnd/shared";
-import { combatTurn, encounterLayout, pendingAbilityIncreases, startCombat } from "@dnd/rules-engine";
+import { combatArmorClass, combatTurn, encounterLayout, pendingAbilityIncreases, startCombat } from "@dnd/rules-engine";
 
 // Configure the server before importing it: it opens SQLite and reads mode
 // flags at module load. The test run uses a throwaway database and mock
@@ -918,6 +918,70 @@ describe("campaign plans and session decisions", () => {
 });
 
 describe("structured combat", () => {
+  it("saves Shield of Faith and lets its owner end it outside their turn", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A mountain shrine", tone: "heroic" },
+    })).body as SessionResponse;
+    const join = async (name: string, className: "cleric" | "fighter") => {
+      const { token } = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token, body: { name, className, ancestry: "Human" },
+      });
+      assert.equal(created.status, 200);
+      return { token, hero: created.body as Character };
+    };
+    const priest = await join("Ada", "cleric");
+    const defender = await join("Bri", "fighter");
+    assert.equal((await api("POST", `/api/table/characters/${priest.hero.id}/prepared-spells`, {
+      token: priest.token, body: { spells: ["shield_of_faith"] },
+    })).status, 200);
+
+    const rolls = [0.99, 0.5, 0];
+    const combat = startCombat({
+      characters: [priest.hero, defender.hero], monsters: [{ kind: "goblin", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => rolls.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (body: object) => api("POST", "/api/table/combat/actions", {
+      token: priest.token, body: { ...body, turnId: combatTurn(combat).id },
+    });
+    const cast = { kind: "spell", spell: "shield_of_faith", targetId: defender.hero.id, slotLevel: 1 };
+    assert.equal((await act(cast)).status, 200);
+    assert.equal((await act(cast)).status, 409);
+    const live = await table(priest.token);
+    assert.deepEqual(live.characters.find(({ id }) => id === priest.hero.id)?.slotsUsed, [1]);
+    assert.equal(live.combat?.turn?.bonusSpell, true);
+    const warded = live.combat!.combatants.find(({ id }) => id === defender.hero.id)!;
+    const concentration = live.combat!.combatants.find(({ id }) => id === priest.hero.id)!.concentration!;
+    assert.equal(combatArmorClass(live.combat!, warded), defender.hero.ac + 2);
+    assert.equal(live.characters.find(({ id }) => id === defender.hero.id)?.ac, defender.hero.ac);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const restored = (imported.body as SessionResponse).state.combat!;
+    const copiedWard = restored.combatants.find(({ name }) => name === defender.hero.name)!;
+    const copiedCaster = restored.combatants.find(({ name }) => name === priest.hero.name)!;
+    assert.equal(copiedCaster.concentration?.targetId, copiedWard.id);
+    assert.notEqual(copiedCaster.concentration?.id, concentration.id);
+    assert.equal(combatArmorClass(restored, copiedWard), defender.hero.ac + 2);
+
+    assert.equal((await act({ kind: "end-turn" })).status, 200);
+    assert.equal((await table(priest.token)).turn.activeCombatantId, defender.hero.id);
+    const dismiss = (token: string, id = concentration.id) => api("POST", "/api/table/combat/concentration/end", {
+      token, body: { characterId: priest.hero.id, id },
+    });
+    assert.equal((await dismiss(defender.token)).status, 403);
+    assert.equal((await dismiss(priest.token, "stale")).status, 409);
+    assert.equal((await dismiss(priest.token)).status, 200);
+    assert.equal((await dismiss(priest.token)).status, 409);
+    const ended = await table(priest.token);
+    assert.equal(combatArmorClass(ended.combat!, warded), defender.hero.ac);
+  });
+
   it("lets a fighter use Second Wind and Dodge on the same turn without spending either twice", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A roadside camp", tone: "heroic" },

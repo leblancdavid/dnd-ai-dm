@@ -842,8 +842,10 @@ export default function TableView({ session, onLeave }: Props) {
                 combat={combat}
                 players={state.players}
                 isDm={isDm}
+                viewerId={state.me.id}
                 busy={busy || paused || resolving}
                 onAdvance={() => void runControl(() => api.advanceTurn(session.token))}
+                onEndConcentration={(input) => void runControl(() => api.endConcentration(session.token, input))}
                 onEndCombat={() =>
                   void runControl(() => api.endCombat(session.token))
                 }

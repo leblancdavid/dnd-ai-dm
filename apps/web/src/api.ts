@@ -6,6 +6,7 @@ import type {
   CampaignProgressCommand,
   Character,
   CombatActionInput,
+  EndConcentrationInput,
   JoinGameInput,
   NewCampaignInput,
   NewCharacterInput,
@@ -241,6 +242,13 @@ export const api = {
   combatAction: (token: string, input: CombatActionInput) =>
     request<{ ok: boolean; turn: TurnInfo }>(
       "/api/table/combat/actions",
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  endConcentration: (token: string, input: EndConcentrationInput) =>
+    request<{ ok: boolean }>(
+      "/api/table/combat/concentration/end",
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),

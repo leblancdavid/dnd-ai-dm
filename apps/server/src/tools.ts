@@ -27,12 +27,12 @@ import {
   abilityCheck,
   abilityModifier,
   advanceTurn,
-  applyDamage,
   awardXp,
   createMonsterCombatant,
   currentCombatant,
   damageHero,
   describeDeathSave,
+  describeConcentration,
   equalLife,
   formatModifier,
   heal,
@@ -43,6 +43,8 @@ import {
   characterSpells,
   characterWeapon,
   clearGuidingLight,
+  canConcentrate,
+  combatArmorClass,
   combatAttackMode,
   combatSaveMode,
   combatTurn,
@@ -52,6 +54,8 @@ import {
   parseDice,
   rollAttack,
   rollExpression,
+  randomId,
+  resolveCombatDamage,
   resolveCombatDeathSave,
   savingThrow,
   savingThrowModifier,
@@ -70,6 +74,7 @@ import {
   startCombat,
   tryStabilize,
   type MonsterKey,
+  type ConcentrationCheck,
   type SpellKey,
 } from "@dnd/rules-engine";
 import {
@@ -248,6 +253,7 @@ export function buildTools(
     maxHp: number;
     downed: boolean;
     life?: Character["life"];
+    concentration?: ConcentrationCheck;
   }
 
   /** Applies damage to a combatant in combat, or a hero outside it. */
@@ -258,7 +264,7 @@ export function buildTools(
     if (combat?.active) {
       const target = findCombatant(targetId);
       if (!target) return null;
-      const damaged = applyDamage(target, amount, critical);
+      const { target: damaged, concentration } = resolveCombatDamage(target, amount, critical);
       const wounded = afterDamage ? afterDamage(damaged) : damaged;
       ctx.saveCombat({
         ...combat,
@@ -272,6 +278,7 @@ export function buildTools(
         maxHp: wounded.maxHp,
         downed: wounded.hp === 0,
         life: wounded.life,
+        concentration,
       };
     }
     const character = findCharacter(targetId);
@@ -604,7 +611,7 @@ export function buildTools(
 
         const outcome = rollAttack({
           attackBonus: weapon.attackBonus,
-          targetAc: target.ac + encounterCoverBonus(combat, attacker, target),
+          targetAc: combatArmorClass(combat, target, attacker),
           damage,
           mode,
           criticalOnHit: downedHero && (distance ?? range) <= 5,
@@ -625,7 +632,7 @@ export function buildTools(
         }
 
         const dealt = outcome.damage?.total ?? 0;
-        const wounded = applyDamage(afterAttack, dealt, outcome.critical);
+        const { target: wounded, concentration } = resolveCombatDamage(afterAttack, dealt, outcome.critical);
         const nextCombat: CombatState = {
           ...combat,
           turn: spent.turn,
@@ -636,13 +643,14 @@ export function buildTools(
         ctx.saveCombat(nextCombat);
 
         return ok(
-          `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${outcome.targetAc} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} damage. ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.life ? ` and is ${wounded.life.status}` : wounded.hp === 0 ? " and is down" : ""}.`,
+          `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${outcome.targetAc} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} damage. ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.life ? ` and is ${wounded.life.status}` : wounded.hp === 0 ? " and is down" : ""}.${describeConcentration(target.name, concentration)}`,
           {
             attack: outcome,
             targetHp: wounded.hp,
             targetMaxHp: wounded.maxHp,
             downed: wounded.hp === 0,
             life: wounded.life,
+            concentration,
           },
         );
       },
@@ -663,8 +671,8 @@ export function buildTools(
         if (!wounded) return fail(`Unknown target "${targetId}". Valid ids: ${validTargetIds()}.`);
         const status = wounded.life ? ` (${wounded.life.status})` : wounded.downed ? " (down)" : "";
         return ok(
-          `${reason}: ${wounded.name} takes ${amount} damage and is at ${wounded.hp}/${wounded.maxHp}${status}.`,
-          { targetHp: wounded.hp, targetMaxHp: wounded.maxHp, life: wounded.life },
+          `${reason}: ${wounded.name} takes ${amount} damage and is at ${wounded.hp}/${wounded.maxHp}${status}.${describeConcentration(wounded.name, wounded.concentration)}`,
+          { targetHp: wounded.hp, targetMaxHp: wounded.maxHp, life: wounded.life, concentration: wounded.concentration },
         );
       },
     }),
@@ -733,6 +741,7 @@ export function buildTools(
         }
 
         const combat = ctx.combat?.active ? ctx.combat : null;
+        if (spell.concentration && !combat) return fail(`${spell.name} is tracked during combat only.`);
         let spentTurn: CombatTurn | undefined;
         if (combat) {
           const current = currentCombatant(combat);
@@ -741,14 +750,14 @@ export function buildTools(
               `It is ${current.name}'s turn (${current.id}), not ${character.name}'s.`,
             );
           }
-          if (!current || current.hp <= 0) return fail("The caster cannot act on this turn.");
+          if (!current || !canConcentrate(current)) return fail("The caster cannot act on this turn.");
           const spent = spendCombatAction(combatTurn(combat), spell);
           if (!spent.ok) return fail(spent.error);
           spentTurn = spent.turn;
         }
 
         const needsTarget = spell.resolution !== "utility";
-        const target = targetId ?? (spell.resolution === "heal" ? character.id : null);
+        const target = targetId ?? (spell.resolution === "heal" || spell.resolution === "ward" ? character.id : null);
         if (needsTarget && !target) {
           return fail(
             `Choose a target for ${spell.name}. Available ids: ${validTargetIds()}.`,
@@ -813,6 +822,29 @@ export function buildTools(
             ? ` Spent a level ${slotUsed} slot (${slotsRemaining} remaining).`
             : "";
 
+        if (spell.key === "shield_of_faith" && combat && target) {
+          const warded = findCombatant(target);
+          if (!warded) return fail("Choose a target in this encounter.");
+          const concentration = {
+            id: randomId(),
+            spell: spell.key,
+            targetId: warded.id,
+            expiresRound: combat.round + 100,
+            saveModifier: savingThrowModifier(caster, "con"),
+          };
+          const previous = currentCombatant(combat)?.concentration;
+          const nextCombat = {
+            ...combat,
+            combatants: combat.combatants.map((candidate) => candidate.id === caster.id ? { ...candidate, concentration } : candidate),
+          };
+          ctx.saveCombat(nextCombat);
+          const replaced = previous ? ` ${caster.name}'s previous concentration ends.` : "";
+          return finish(
+            `${caster.name} casts ${spell.name} on ${warded.name}, granting +2 AC while concentrating.${replaced}${slotNote}`,
+            { spell: spell.key, slotLevel: slotUsed, concentration, targetAc: combatArmorClass(nextCombat, warded) },
+          );
+        }
+
         if (spell.resolution === "heal") {
           const modifier = spellcastingModifier(caster) ?? 0;
           const healing = spellHealingRoll(spell, castLevel, modifier);
@@ -841,7 +873,7 @@ export function buildTools(
           }
           const defender = combat ? findCombatant(target) : null;
           const current = combat ? currentCombatant(combat) : null;
-          const ac = baseAc + (combat && current && defender ? encounterCoverBonus(combat, current, defender) : 0);
+          const ac = combat && defender ? combatArmorClass(combat, defender, current ?? undefined) : baseAc;
           const downedHero = defender?.kind === "pc" && defender.hp === 0;
           const distance = current && defender && combat ? encounterDistance(combat, current, defender) : null;
           const outcome = rollAttack({
@@ -884,7 +916,7 @@ export function buildTools(
           });
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
           return finish(
-            `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total} vs AC ${ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} ${spell.damageType ?? ""} damage. ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${effect}${slotNote}`,
+            `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total} vs AC ${ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} ${spell.damageType ?? ""} damage. ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${effect}${describeConcentration(hit.name, hit.concentration)}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -893,6 +925,7 @@ export function buildTools(
               targetMaxHp: hit.maxHp,
               downed: hit.downed,
               life: hit.life,
+              concentration: hit.concentration,
             },
           );
         }
@@ -928,7 +961,7 @@ export function buildTools(
              ? ` ${targetName} takes ${dealt} ${spell.damageType ?? ""} damage and is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.`
             : ` ${targetName} takes no damage.`;
           return finish(
-            `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${slotNote}`,
+            `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${describeConcentration(targetName, hit?.concentration)}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -937,6 +970,7 @@ export function buildTools(
               targetHp: hit?.hp ?? null,
               targetMaxHp: hit?.maxHp ?? null,
               life: hit?.life,
+              concentration: hit?.concentration,
             },
           );
         }
@@ -949,7 +983,7 @@ export function buildTools(
           const hit = damageTarget(target, damage.total);
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
           return finish(
-            `${caster.name} casts ${spell.name} at ${hit.name} for ${damage.total} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${slotNote}`,
+            `${caster.name} casts ${spell.name} at ${hit.name} for ${damage.total} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${describeConcentration(hit.name, hit.concentration)}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -958,6 +992,7 @@ export function buildTools(
               targetMaxHp: hit.maxHp,
               downed: hit.downed,
               life: hit.life,
+              concentration: hit.concentration,
             },
           );
         }

@@ -1,23 +1,27 @@
-import type { CombatState, Player } from "@dnd/shared";
-import { BESTIARY, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero } from "@dnd/rules-engine";
+import type { CombatState, EndConcentrationInput, Player } from "@dnd/shared";
+import { BESTIARY, SPELLS, combatArmorClass, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 interface Props {
   combat: CombatState;
   players: Player[];
   isDm: boolean;
+  viewerId: string;
   busy?: boolean;
   onAdvance: () => void;
   onEndCombat: () => void;
+  onEndConcentration: (input: EndConcentrationInput) => void;
 }
 
 export default function CombatTracker({
   combat,
   players,
   isDm,
+  viewerId,
   busy = false,
   onAdvance,
   onEndCombat,
+  onEndConcentration,
 }: Props) {
   const current = combat.combatants[combat.turnIndex] ?? null;
 
@@ -53,6 +57,9 @@ export default function CombatTracker({
               Math.round((combatant.hp / Math.max(1, combatant.maxHp)) * 100),
             ),
           );
+          const concentration = combatant.concentration;
+          const ac = combatArmorClass(combat, combatant);
+          const warded = ac > combatant.ac;
 
           return (
             <li
@@ -76,7 +83,7 @@ export default function CombatTracker({
                   <span>
                     {combatant.hp}/{combatant.maxHp} HP
                   </span>
-                  <span>AC {combatant.ac}</span>
+                  <span>AC {ac}{warded ? " (Shield of Faith)" : ""}</span>
                   {combatant.conditions.length > 0 && (
                     <span className="conditions">
                       {combatant.conditions.join(", ")}
@@ -86,7 +93,18 @@ export default function CombatTracker({
                     <span className="downed">{combatant.kind === "pc" ? lifeLabel(lifeAtZero(combatant)) : "down"}</span>
                   )}
                   {combatant.withdrawn && <span className="conditions">retreated</span>}
+                  {concentration && <span className="conditions">Concentrating: {SPELLS[concentration.spell].name}</span>}
                 </div>
+                {concentration && (isDm || combatant.playerId === viewerId) && (
+                  <button
+                    className="ghost-button"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onEndConcentration({ id: concentration.id, characterId: combatant.id })}
+                  >
+                    End concentration
+                  </button>
+                )}
                 {monster && (
                   <div className="combatant-stats">
                     <span>

@@ -1,8 +1,9 @@
-import type { Ability, Character, Combatant, CombatState, CombatTurn, EncounterLayout } from "@dnd/shared";
+import type { Ability, Character, Combatant, CombatConcentration, CombatState, CombatTurn, EncounterLayout } from "@dnd/shared";
 import {
   abilityModifier,
   rollAttack,
   rollD20,
+  savingThrow,
   type RollMode,
   type Rng,
   defaultRng,
@@ -19,7 +20,7 @@ import {
   RETREAT_MOVEMENT_FEET,
   zoneDistance,
 } from "./encounter-layout";
-import type { Spell } from "./spells";
+import { SPELLS, type Spell } from "./spells";
 import { damageHero, healHero, isDying, lifeAtZero, rollDeathSave } from "./vitality";
 
 export function randomId(): string {
@@ -183,7 +184,7 @@ export function combatActionTargets(state: CombatState, spell?: Spell): Combatan
   return state.combatants.filter((target) => {
     const targetable = !target.withdrawn &&
       (target.hp > 0 || (target.kind === "pc" && lifeAtZero(target)?.status !== "dead"));
-    return targetable && (spell?.resolution === "heal" || target.id !== actor.id);
+    return targetable && (spell?.resolution === "heal" || spell?.resolution === "ward" || target.id !== actor.id);
   });
 }
 
@@ -210,10 +211,16 @@ export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng
 
 function beginTurn(state: CombatState, turnIndex: number, round = state.round): CombatState {
   const actor = state.combatants[turnIndex];
-  const combatants = actor && (actor.reactionSpent || actor.conditions.includes("dodging"))
+  const expires = actor?.concentration && actor.concentration.expiresRound <= round;
+  const combatants = actor && (actor.reactionSpent || actor.conditions.includes("dodging") || expires)
     ? state.combatants.map((candidate) =>
       candidate.id === actor.id
-        ? { ...candidate, reactionSpent: false, conditions: candidate.conditions.filter((condition) => condition !== "dodging") }
+        ? {
+          ...candidate,
+          reactionSpent: false,
+          conditions: candidate.conditions.filter((condition) => condition !== "dodging"),
+          ...(expires && { concentration: undefined }),
+        }
         : candidate)
     : state.combatants;
   return { ...state, round, turnIndex, turn: newCombatTurn(), combatants };
@@ -287,7 +294,10 @@ export function removeCombatant(
   const wasCurrent = state.active && index === state.turnIndex;
   const combatants = state.combatants.filter(
     (combatant) => combatant.id !== combatantId,
-  ).map((combatant) => combatant.guidingLight?.sourceId === combatantId ? clearGuidingLight(combatant) : combatant);
+  ).map((combatant) => {
+    const remaining = combatant.guidingLight?.sourceId === combatantId ? clearGuidingLight(combatant) : combatant;
+    return remaining.concentration?.targetId === combatantId ? { ...remaining, concentration: undefined } : remaining;
+  });
 
   if (!state.active) {
     return { state: { ...state, combatants }, outcome: "ongoing", removed };
@@ -328,6 +338,7 @@ export interface MonsterTurnAction {
   targetHp: number;
   targetMaxHp: number;
   downed: boolean;
+  concentration?: ConcentrationCheck;
 }
 
 export interface MonsterTurnResult {
@@ -341,6 +352,43 @@ const MELEE_REACH = 5;
 
 const incapacitatingConditions = new Set(["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"]);
 const stopsDodging = new Set([...incapacitatingConditions, "grappled", "restrained"]);
+
+export function canConcentrate(actor: Combatant): boolean {
+  return canTakeTurn(actor) && !actor.conditions.some((condition) => incapacitatingConditions.has(condition));
+}
+
+export function combatArmorClass(state: CombatState, target: Combatant, attacker?: Combatant): number {
+  const warded = state.active && state.combatants.some((caster) =>
+    caster.concentration?.spell === "shield_of_faith" && caster.concentration.targetId === target.id && canConcentrate(caster),
+  );
+  return target.ac + (warded ? 2 : 0) + (attacker ? encounterCoverBonus(state, attacker, target) : 0);
+}
+
+export type ConcentrationCheck = {
+  spell: CombatConcentration["spell"];
+  save: ReturnType<typeof savingThrow> | null;
+  ended: boolean;
+};
+
+/** Resolve the damage and its concentration check together at the point of impact. */
+export function resolveCombatDamage(target: Combatant, amount: number, critical = false, rng: Rng = defaultRng) {
+  const wounded = applyDamage(target, amount, critical);
+  if (!target.concentration || amount <= 0 || wounded === target) return { target: wounded };
+
+  const save = canConcentrate(wounded)
+    ? savingThrow({ modifier: target.concentration.saveModifier, dc: Math.max(10, Math.floor(amount / 2)), rng })
+    : null;
+  const ended = !save?.success;
+  const concentration: ConcentrationCheck = { spell: target.concentration.spell, save, ended };
+  return { target: ended ? { ...wounded, concentration: undefined } : wounded, concentration };
+}
+
+export function describeConcentration(name: string, check?: ConcentrationCheck): string {
+  if (!check) return "";
+  const spell = SPELLS[check.spell].name;
+  const roll = check.save ? ` (Constitution ${check.save.total} vs DC ${check.save.dc})` : "";
+  return ` ${name} ${check.ended ? "loses" : "maintains"} concentration on ${spell}${roll}.`;
+}
 
 function isDodging(target: Combatant): boolean {
   return canTakeTurn(target) && target.conditions.includes("dodging") &&
@@ -382,14 +430,14 @@ function rollMonsterAttack(state: CombatState, monster: Combatant, kind: Monster
   );
   const attack = rollAttack({
     attackBonus: stats.attackBonus,
-    targetAc: target.ac + encounterCoverBonus(state, monster, target),
+    targetAc: combatArmorClass(state, target, monster),
     damage: stats.damage,
     mode: combatAttackMode(monster, target, packTactics),
     rng,
   });
   const damage = attack.hit ? (attack.damage?.total ?? 0) : 0;
   const afterAttack = clearGuidingLight(target);
-  const wounded = attack.hit ? applyDamage(afterAttack, damage, attack.critical) : afterAttack;
+  const { target: wounded, concentration } = resolveCombatDamage(afterAttack, damage, attack.critical, rng);
   const summary = attack.hit
     ? `HIT${attack.critical ? " (CRITICAL)" : ""} for ${damage} damage; ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.hp === 0 ? " and falls" : ""}`
     : "MISS";
@@ -403,8 +451,9 @@ function rollMonsterAttack(state: CombatState, monster: Combatant, kind: Monster
     targetHp: wounded.hp,
     targetMaxHp: wounded.maxHp,
     downed: wounded.hp === 0,
+    ...(concentration && { concentration }),
   };
-  return { wounded, action, summary: `${attack.attack.total} vs AC ${attack.targetAc} — ${summary}.` };
+  return { wounded, action, summary: `${attack.attack.total} vs AC ${attack.targetAc} — ${summary}.${describeConcentration(target.name, concentration)}` };
 }
 
 const unableToReact = new Set(["blinded", "incapacitated", "paralyzed", "petrified", "stunned", "unconscious"]);
@@ -501,7 +550,7 @@ export function resolveRetreat(state: CombatState, actor: Combatant, rng = defau
   const after = escaped ? {
     ...reacted.state,
     combatants: reacted.state.combatants.map((combatant) =>
-      combatant.id === actor.id ? { ...combatant, withdrawn: true } : combatant),
+      combatant.id === actor.id ? { ...combatant, withdrawn: true, concentration: undefined } : combatant),
   } : reacted.state;
   return {
     ok: true,

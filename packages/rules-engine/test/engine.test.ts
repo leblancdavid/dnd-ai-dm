@@ -15,6 +15,7 @@ import {
   BESTIARY,
   CLASS_PRESETS,
   combatAttackMode,
+  combatArmorClass,
   combatSaveMode,
   combatTurn,
   FEATS,
@@ -37,6 +38,7 @@ import {
   proficiencyBonus,
   removeCombatant,
   resolveMonsterTurn,
+  resolveCombatDamage,
   resolveCombatDeathSave,
   resolvePlayerMove,
   resolveRetreat,
@@ -113,6 +115,31 @@ const character: Character = {
 };
 
 describe("supplies and tactical effects", () => {
+  it("checks concentration against the damage taken and drops it without a roll when the caster is downed", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "goblin", count: 1 }], rng: seq(0.99, 0),
+    });
+    const caster: Combatant = {
+      ...combat.combatants[0], hp: 30, maxHp: 30,
+      concentration: { id: "spell-1", spell: "shield_of_faith", targetId: character.id, expiresRound: 101, saveModifier: 2 },
+    };
+    const warded = { ...combat, combatants: [caster, combat.combatants[1]] };
+    expect(combatArmorClass(warded, caster)).toBe(caster.ac + 2);
+    const maintained = resolveCombatDamage(caster, 25, false, seq(0.46));
+    expect(maintained.concentration?.save).toMatchObject({ dc: 12, total: 12, success: true });
+    expect(maintained.target.concentration).toEqual(caster.concentration);
+    const broken = resolveCombatDamage(caster, 25, false, seq(0));
+    expect(broken.concentration?.ended).toBe(true);
+    expect(broken.target.concentration).toBeUndefined();
+    const noRoll = () => { throw new Error("Constitution save was not needed"); };
+    expect(resolveCombatDamage(caster, 0, false, noRoll).target).toEqual(caster);
+    expect(resolveCombatDamage(caster, 30, false, noRoll).concentration).toMatchObject({ save: null, ended: true });
+    const expired = advanceTurn({ ...warded, turnIndex: 1, round: 100 }).state;
+    expect(expired.round).toBe(101);
+    expect(expired.combatants[0].concentration).toBeUndefined();
+    expect(combatArmorClass(expired, expired.combatants[0])).toBe(caster.ac);
+  });
+
   it("uses Second Wind once per rest and restores only the eligible Hit Dice on a long rest", () => {
     const fighter = { ...character, hp: 3, level: 5, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 5 } };
     const wind = useSupplies(fighter, { kind: "second-wind", revision: 0 }, seq(0));

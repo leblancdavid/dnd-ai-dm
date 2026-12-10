@@ -20,7 +20,7 @@ import { CLASS_PRESETS } from "./character";
 
 export { SPELL_KEYS, type SpellKey };
 
-export type SpellResolution = "attack" | "save" | "auto" | "heal" | "utility";
+export type SpellResolution = "attack" | "save" | "auto" | "heal" | "ward" | "utility";
 
 export interface Spell {
   key: SpellKey;
@@ -48,10 +48,10 @@ export interface Spell {
   description: string;
 }
 
-/** The combat picker needs explicit targets; area and ongoing effects still need DM adjudication. */
+/** The combat picker needs an explicit target and an implemented resolution. */
 export function supportsCombatSpell(spell: Spell): boolean {
   return spell.castingTime !== "reaction" && spell.resolution !== "utility" &&
-    !spell.concentration && !spell.range.startsWith("self");
+    (!spell.concentration || spell.resolution === "ward") && !spell.range.startsWith("self");
 }
 
 export function spellRangeFeet(spell: Spell): number | null {
@@ -242,6 +242,19 @@ export const SPELLS: Record<SpellKey, Spell> = {
     damage: "3d10",
     damageType: "necrotic",
     description: "Necrotic energy withers a creature at the caster's touch.",
+  },
+  shield_of_faith: {
+    key: "shield_of_faith",
+    name: "Shield of Faith",
+    level: 1,
+    school: "abjuration",
+    classes: ["cleric"],
+    castingTime: "bonus action",
+    range: "60 feet",
+    duration: "Up to 10 minutes",
+    concentration: true,
+    resolution: "ward",
+    description: "A creature gains +2 AC while you concentrate, for up to 10 minutes in combat.",
   },
 };
 
