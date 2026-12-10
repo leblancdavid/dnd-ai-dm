@@ -153,6 +153,7 @@ function hasValidLinks(archive: Archive): boolean {
 
   if ((archive.version > 1) !== Boolean(archive.play)) return false;
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
+  if (archive.play?.session.status === "lobby" && (combat || messages.length > 0)) return false;
   const decision = archive.play?.session.decision;
   if (decision && (combat?.active
     || decisionPlayerIds(decision).some((id) => playersById.get(id)?.role !== "player"))) {

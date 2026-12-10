@@ -1024,6 +1024,11 @@ button:disabled {
   color: #e9b4ac;
 }
 
+.banner-session {
+  background: rgba(201, 162, 90, 0.12);
+  color: var(--gold-bright);
+}
+
 .table-workspace {
   flex: 1 1 auto;
   min-height: 0;
@@ -1038,6 +1043,7 @@ button:disabled {
 
 .table-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 1px solid var(--line-bright);
 }
@@ -1097,6 +1103,36 @@ button:disabled {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
+}
+
+.story-narration,
+.narrator-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.story-narration {
+  align-items: center;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font: 12px var(--sans);
+}
+
+.story-narration p:empty {
+  display: none;
+}
+
+.narrator-settings {
+  align-items: flex-end;
+  margin-block: 12px;
+}
+
+.narrator-settings .field {
+  width: min(100%, 320px);
+  min-width: 0;
+  margin-bottom: 0;
 }
 
 .sidebar {

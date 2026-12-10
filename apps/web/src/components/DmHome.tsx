@@ -4,6 +4,7 @@ import { timeAgo } from "../format";
 import {
   loadSessions,
   removeSession,
+  saveSession,
   toStoredSession,
   type StoredSession,
 } from "../session";
@@ -32,7 +33,8 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
   const backupInput = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const [exportingId, setExportingId] = useState<string | null>(null);
-  const [backupError, setBackupError] = useState<string | null>(null);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [campaignError, setCampaignError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,20 +68,37 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
 
   const importBackup = async (backup: File) => {
     setImporting(true);
-    setBackupError(null);
+    setCampaignError(null);
     try {
       const { token, seatCode, state } = await api.importCampaign(backup);
-      onOpen(toStoredSession(state, token, seatCode));
+      const imported = toStoredSession(state, token, seatCode);
+      saveSession(imported);
+      setSessions(loadSessions().filter((session) => session.role === "dm"));
+      await api.setSessionStatus(token, "paused");
+      onOpen(imported);
     } catch (error) {
-      setBackupError(error instanceof Error ? error.message : String(error));
+      setCampaignError(error instanceof Error ? error.message : String(error));
     } finally {
       setImporting(false);
     }
   };
 
+  const prepareSession = async (session: StoredSession) => {
+    setOpeningId(session.campaignId);
+    setCampaignError(null);
+    try {
+      await api.setSessionStatus(session.token, "paused");
+      onOpen(session);
+    } catch (error) {
+      setCampaignError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
   const exportBackup = async (session: StoredSession) => {
     setExportingId(session.campaignId);
-    setBackupError(null);
+    setCampaignError(null);
     try {
       const backup = await api.exportCampaign(session.token);
       const url = URL.createObjectURL(
@@ -91,7 +110,7 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      setBackupError(error instanceof Error ? error.message : String(error));
+      setCampaignError(error instanceof Error ? error.message : String(error));
     } finally {
       setExportingId(null);
     }
@@ -129,15 +148,15 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
             <p className="eyebrow">Host console</p>
             <h1>Your campaigns</h1>
             <p className="lede small">
-              The server runs on this device. Open a console to get the join code,
-              watch the table, and steer the story.
+              The server runs on this device. Open a campaign to gather your players
+              before you start or resume the session.
             </p>
           </div>
           <div className="topbar-actions">
             <button
               type="button"
               className="ghost-button"
-              disabled={importing || exportingId !== null}
+              disabled={importing || exportingId !== null || openingId !== null}
               onClick={() => backupInput.current?.click()}
             >
               {importing ? "Importing…" : "Import backup"}
@@ -160,7 +179,7 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
           </div>
         </section>
         {health?.mode === "chatgpt" && <ChatGptConnection />}
-        {backupError && <p className="form-error" role="alert">{backupError}</p>}
+        {campaignError && <p className="form-error" role="alert">{campaignError}</p>}
 
         {sessions.length === 0 ? (
           <section className="empty-card">
@@ -204,9 +223,10 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
                   <button
                     type="button"
                     className="primary-button"
-                    onClick={() => onOpen(session)}
+                    disabled={importing || openingId !== null}
+                    onClick={() => void prepareSession(session)}
                   >
-                    Open console →
+                    {openingId === session.campaignId ? "Opening…" : "Prepare session →"}
                   </button>
                   <button
                     type="button"

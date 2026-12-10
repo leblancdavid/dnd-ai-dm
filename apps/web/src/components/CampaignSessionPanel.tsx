@@ -1,24 +1,25 @@
 import { useState, type FormEvent } from "react";
-import type { CampaignPlayView, Player, RequestDecisionInput, SessionStatus } from "@dnd/shared";
+import type { CampaignPlayView, Player, RequestDecisionInput } from "@dnd/shared";
 
 interface Props {
   session: CampaignPlayView["session"];
   players: Player[];
+  onlinePlayerIds: string[];
   busy: boolean;
   canPrompt: boolean;
-  onStatus: (status: SessionStatus) => void;
+  onPause: () => void;
   onPrompt: (input: RequestDecisionInput) => Promise<boolean>;
   onWithdraw: (id: string) => void;
   onPass: (id: string, playerId: string) => void;
 }
 
 export default function CampaignSessionPanel({
-  session, players, busy, canPrompt, onStatus, onPrompt, onWithdraw, onPass,
+  session, players, onlinePlayerIds, busy, canPrompt, onPause, onPrompt, onWithdraw, onPass,
 }: Props) {
   const [playerId, setPlayerId] = useState("");
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState("");
-  const paused = session.status === "paused";
+  const waiting = session.status !== "active";
   const prompt = session.decision;
   const suggestions = options.split("\n").map((text) => text.trim()).filter(Boolean);
   const invalidSuggestions = suggestions.length > 4 || suggestions.some((text) => text.length > 160);
@@ -35,10 +36,20 @@ export default function CampaignSessionPanel({
   return (
     <section className="panel">
       <header className="panel-head"><h2>Session {session.number}</h2></header>
-      <p className="muted small">{paused ? "Paused. The table will resume from this point." : "In progress"}</p>
-      <button className="ghost-button" type="button" disabled={busy} onClick={() => onStatus(paused ? "active" : "paused")}>
-        {paused ? "Resume session" : "Pause session"}
-      </button>
+      <p className="muted small">
+        {session.status === "lobby" ? "Waiting for the first session." : waiting ? "Paused at the current scene." : "In progress"}
+      </p>
+      {waiting ? (
+        <ul className="roster" aria-label="Player attendance">
+          {players.map(({ id, name }) => (
+            <li key={id} className="roster-item">
+              <span className="roster-main"><strong>{name}</strong> · {onlinePlayerIds.includes(id) ? "Connected" : "Offline"}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <button className="ghost-button" type="button" disabled={busy} onClick={onPause}>Pause session</button>
+      )}
       {prompt && (
         <div className="decision-progress">
           <h3>{prompt.playerId === null ? "Party decision" : "Individual decision"}</h3>
@@ -51,7 +62,7 @@ export default function CampaignSessionPanel({
                 <li key={id} className="roster-item">
                   <span className="roster-main"><strong>{name}</strong> · {waiting ? "Waiting" : "Responded"}</span>
                   {waiting && (
-                    <button className="ghost-button" type="button" disabled={busy || paused} onClick={() => onPass(prompt.id, id)}>
+                    <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onPass(prompt.id, id)}>
                       Pass for {name}
                     </button>
                   )}
@@ -59,7 +70,7 @@ export default function CampaignSessionPanel({
               );
             })}
           </ul>
-          <button className="ghost-button" type="button" disabled={busy || paused} onClick={() => onWithdraw(prompt.id)}>
+          <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onWithdraw(prompt.id)}>
             Withdraw decision
           </button>
         </div>

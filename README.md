@@ -15,7 +15,8 @@ invent a roll or quietly heal a character.
   prepares the full story through its possible endings, with connected areas,
   history, NPCs, side quests, encounters, puzzles, traps, and loot. The host gets
   the saved private plan; players see the opening and discover the world in play.
-- **Session continuity** — the host can pause or resume a session. Directed
+- **Session continuity** — new campaigns wait for the host to start. The host
+  can also pause or resume a session, and connected players are notified when play begins. Directed
   free-play decisions stay pending while paused. The host or AI can ask one
   player or the whole party; a party decision resolves after every eligible
   player answers. Players can choose a suggestion, type or dictate their own
@@ -180,6 +181,9 @@ It listens on all interfaces, so other devices on the LAN can open
 3. Each player opens the link on their device, enters a name, and builds a hero.
    The table also shows that player a **seat recovery code**; it is saved with
    their session and can be entered on another device to reclaim the seat.
+   Once everyone is connected, the DM clicks **Start session** to share the
+   opening. When returning to a saved campaign, use **Prepare session**, then
+   **Resume session** once the group is ready.
 4. Use **Story** for narration and actions, **Character** for sheets and
    equipment, and **Journal** for quests and discoveries. In open free play anyone
    can describe an action. For a directed choice, the AI or **Host → Ask for a

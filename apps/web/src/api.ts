@@ -147,7 +147,7 @@ export const api = {
       token,
     ),
 
-  setSessionStatus: (token: string, status: SessionStatus) =>
+  setSessionStatus: (token: string, status: Exclude<SessionStatus, "lobby">) =>
     request<CampaignPlayView>(
       "/api/table/session",
       { method: "PATCH", body: JSON.stringify({ status }) },

@@ -28,7 +28,6 @@ import {
   RecoveryInputSchema,
   RULESET,
   SendMessageSchema,
-  SessionStatusSchema,
   ShieldReactionInputSchema,
   TakeFeatSchema,
   UpdateCharacterSchema,
@@ -319,6 +318,7 @@ function buildState(player: Player): TableState {
 function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): CampaignPlayView {
   const area = play.plan?.areas.find(({ id }) => id === play.plan?.openingAreaId);
   const progress = campaignProgress(play);
+  const hideOpening = play.session.status === "lobby" && role !== "dm";
   const visited = new Set(progress.visitedAreaIds);
   const { decision, recaps } = play.session;
   const playerIds = decision ? decisionPlayerIds(decision) : [];
@@ -327,7 +327,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
   return {
     ruleset: RULESET,
     length: play.plan?.length ?? null,
-    openingArea: area ? { name: area.name, description: area.description } : null,
+    openingArea: area && !hideOpening ? { name: area.name, description: area.description } : null,
     session: {
       ...play.session,
       recaps: role === "dm" ? recaps : recaps?.map((recap) =>
@@ -343,10 +343,10 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
     },
     progress: {
       revision: progress.revision,
-      currentAreaId: progress.currentAreaId,
-      areas: (play.plan?.areas ?? []).filter(({ id }) => visited.has(id)).map(({ id, name }) => ({ id, name })),
+      currentAreaId: hideOpening ? null : progress.currentAreaId,
+      areas: hideOpening ? [] : (play.plan?.areas ?? []).filter(({ id }) => visited.has(id)).map(({ id, name }) => ({ id, name })),
       paths: progress.travelledPaths,
-      quests: progress.quests,
+      quests: hideOpening ? [] : progress.quests,
       elapsedMinutes: progress.elapsedMinutes,
       exploration: progress.exploration,
     },
@@ -355,6 +355,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
 
 function playBlocked(campaignId: string): string | null {
   const { session } = getCampaignPlay(campaignId);
+  if (session.status === "lobby") return "Wait for the host to start the session.";
   if (session.status === "paused") return "The host has paused the session.";
   if (session.decision) return "Resolve or withdraw the pending player decision first.";
   return null;
@@ -740,7 +741,8 @@ async function createCampaign(
     insertCampaign(campaign, null);
     saveCampaignPlay(campaign.id, {
       plan,
-      session: { number: 1, status: "active", decision: null },
+      session: { number: 1, status: "lobby", decision: null },
+      pendingOpening: `**The world**\n\n${scenario.worldIntroduction}\n\n**Opening scene**\n\n${scenario.openingScene}`,
       progress: {
         revision: 0,
         currentAreaId: plan.openingAreaId,
@@ -753,8 +755,6 @@ async function createCampaign(
     });
     const code = uniqueSeatCode(campaign.id);
     insertPlayer(dm, token, code);
-    insertMessage(dmMessage(campaign.id, `**The world**\n\n${scenario.worldIntroduction}`));
-    insertMessage(dmMessage(campaign.id, scenario.openingScene));
     return code;
   });
 
@@ -865,14 +865,24 @@ app.patch("/api/table/session", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
   if (auth.player.role !== "dm") {
-    return reply.code(403).send({ error: "Only the host can pause or resume a session." });
+    return reply.code(403).send({ error: "Only the host can start, pause, or resume a session." });
   }
   const campaignId = auth.campaign.id;
   if (resolving.has(campaignId)) {
     return reply.code(409).send({ error: "Wait for the current action to resolve." });
   }
-  const { status } = z.object({ status: SessionStatusSchema }).parse(request.body);
+  const { status } = z.object({ status: z.enum(["active", "paused"]) }).parse(request.body);
   const play = getCampaignPlay(campaignId);
+  if (play.session.status === "lobby") {
+    if (status === "active") {
+      const { pendingOpening } = play;
+      if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
+      play.session.status = status;
+      delete play.pendingOpening;
+      commitPlayUpdate(campaignId, play, dmMessage(campaignId, pendingOpening));
+    }
+    return playView(play, auth.player.id, auth.player.role);
+  }
   if (status !== play.session.status) {
     const { number, recaps } = play.session;
     const progress = campaignProgress(play);
@@ -916,7 +926,7 @@ app.post("/api/table/decisions", async (request, reply) => {
   }
   const campaignId = auth.campaign.id;
   const play = getCampaignPlay(campaignId);
-  if (play.session.status === "paused" || resolving.has(campaignId) || getCombat(campaignId)?.active) {
+  if (play.session.status !== "active" || resolving.has(campaignId) || getCombat(campaignId)?.active) {
     return reply.code(409).send({ error: "Ask for decisions during active free play." });
   }
   if (play.session.decision) {
@@ -944,7 +954,7 @@ app.delete("/api/table/decisions/:id", async (request, reply) => {
   if (play.session.decision?.id !== id) {
     return reply.code(409).send({ error: "This decision is no longer pending." });
   }
-  if (play.session.status === "paused" || resolving.has(campaignId)) {
+  if (play.session.status !== "active" || resolving.has(campaignId)) {
     return reply.code(409).send({ error: "Withdraw the decision during active free play." });
   }
   play.session.decision = null;
@@ -979,7 +989,7 @@ function submitDecisionAnswer(request: FastifyRequest, reply: FastifyReply, host
   if (!playerIds.includes(playerId)) {
     return reply.code(403).send({ error: "This decision belongs to another player." });
   }
-  if (play.session.status === "paused" || resolving.has(campaignId) || getCombat(campaignId)?.active) {
+  if (play.session.status !== "active" || resolving.has(campaignId) || getCombat(campaignId)?.active) {
     return reply.code(409).send({ error: "Answer decisions during active free play." });
   }
   if (decision.answers.some((answer) => answer.playerId === playerId)) {
@@ -1301,6 +1311,9 @@ app.post("/api/table/characters/:id/xp", async (request, reply) => {
   if (!auth) return unauthorized(reply);
   if (auth.player.role !== "dm") {
     return reply.code(403).send({ error: "Only the host can award experience." });
+  }
+  if (getCampaignPlay(auth.campaign.id).session.status === "lobby") {
+    return reply.code(409).send({ error: "Start the session before awarding experience." });
   }
   if (resolving.has(auth.campaign.id)) {
     return reply.code(409).send({ error: "The turn is still resolving." });

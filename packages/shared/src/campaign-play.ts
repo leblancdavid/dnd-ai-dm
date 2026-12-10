@@ -234,7 +234,7 @@ export type PlayerDecisionView = {
   suggestions: string[];
 };
 
-export const SessionStatusSchema = z.enum(["active", "paused"]);
+export const SessionStatusSchema = z.enum(["lobby", "active", "paused"]);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
 const SessionRecapSchema = z.object({
@@ -350,7 +350,13 @@ export const CampaignPlaySchema = z.object({
   plan: CampaignPlanSchema.nullable(),
   session: CampaignSessionSchema,
   progress: CampaignProgressSchema.optional(),
-}).superRefine(({ plan, progress }, ctx) => {
+  pendingOpening: z.string().trim().min(1).optional(),
+}).superRefine(({ plan, session, progress, pendingOpening }, ctx) => {
+  if (session.status === "lobby"
+    ? !plan || !pendingOpening || session.number !== 1 || session.decision || session.recaps?.length
+    : pendingOpening !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["pendingOpening"], message: "Only a new campaign in the lobby may have a pending opening." });
+  }
   if (!progress) return;
   const seen = new Set(progress.visitedAreaIds);
   const known = new Set(plan?.areas.map(({ id }) => id));

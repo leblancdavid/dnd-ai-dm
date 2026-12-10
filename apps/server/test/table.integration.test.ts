@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { EventSourceParserStream } from "eventsource-parser/stream";
 import type {
   CampaignPlayView,
   Character,
@@ -10,6 +11,7 @@ import type {
   Player,
   SeatInfo,
   SessionResponse,
+  TableEvent,
   TableState,
 } from "@dnd/shared";
 import {
@@ -79,6 +81,11 @@ async function table(token: string): Promise<TableState> {
   return response.body as TableState;
 }
 
+async function startSession(token: string) {
+  const response = await api("PATCH", "/api/table/session", { token, body: { status: "active" } });
+  assert.equal(response.status, 200);
+}
+
 /** Waits until the server finishes a DM turn and the table is no longer resolving. */
 async function settled(token: string): Promise<TableState> {
   const deadline = Date.now() + 12_000;
@@ -114,7 +121,7 @@ describe("multiplayer turn loop", () => {
   let p3Id = "";
   let p3Token = "";
 
-  it("creates a campaign with a join code, world introduction and opening scene", async () => {
+  it("creates a campaign in the waiting room with a join code", async () => {
     const created = await api("POST", "/api/campaigns", {
       body: {
         name: "The Drowned Bell",
@@ -138,12 +145,8 @@ describe("multiplayer turn loop", () => {
     assert.match(session.state.campaign.joinCode, /^[A-Z2-9]{5}$/);
     joinCode = session.state.campaign.joinCode;
 
-    const [world, opening] = session.state.messages;
-    assert.equal(world?.role, "assistant");
-    assert.match(world.content, /^\*\*The world\*\*\n\n.*Reedwater Marsh/);
-    assert.equal(opening?.role, "assistant");
-    assert.match(opening.content, /Drowned Lantern/);
-    assert.match(opening.content, /What do you do first\?$/);
+    assert.equal(session.state.play.session.status, "lobby");
+    assert.deepEqual(session.state.messages, []);
   });
 
   it("joins two heroes and one spectator by code", async () => {
@@ -189,6 +192,7 @@ describe("multiplayer turn loop", () => {
   });
 
   it("builds characters and derives their combat stats", async () => {
+    await startSession(hostToken);
     const fighter = await api("POST", "/api/table/characters", {
       token: p1Token,
       body: { name: "Ada Vell", ancestry: "Human", className: "fighter" },
@@ -826,6 +830,7 @@ describe("campaign plans and session decisions", () => {
     });
     assert.equal(created.status, 200);
     const host = created.body as SessionResponse;
+    await startSession(host.token);
     const code = host.state.campaign.joinCode;
     const join = async (name: string, seatCode?: string) => {
       const result = await api("POST", "/api/join", { body: { code, name, seatCode } });
@@ -933,6 +938,7 @@ describe("campaign plans and session decisions", () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A river crossing", tone: "tense" },
     })).body as SessionResponse;
+    await startSession(host.token);
     const code = host.state.campaign.joinCode;
     const join = async (name: string, seatCode?: string) => {
       const result = await api("POST", "/api/join", { body: { code, name, seatCode } });
@@ -942,6 +948,7 @@ describe("campaign plans and session decisions", () => {
     const ada = await join("Ada");
     const bri = await join("Bri");
     const cal = await join("Cal");
+    const opening = (await table(host.token)).messages;
     const question = "What do you do about the crossing?";
     const option = "Take the bridge.";
     const custom = "Tie a rope to the tree.";
@@ -967,7 +974,7 @@ describe("campaign plans and session decisions", () => {
     const waiting = await table(host.token);
     assert.equal(waiting.turn.mode, "exploration");
     assert.deepEqual(waiting.play.session.decision?.waitingPlayerIds, [cal.state.me.id]);
-    assert.deepEqual(waiting.messages, host.state.messages);
+    assert.deepEqual(waiting.messages, opening);
 
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
@@ -1017,6 +1024,7 @@ describe("session introductions", () => {
     })).body as SessionResponse;
     const status = (status: "paused" | "active", token = host.token) =>
       api("PATCH", "/api/table/session", { token, body: { status } });
+    await startSession(host.token);
     const firstSessionEvent = "Warn the ferrymen";
     assert.equal((await api("PATCH", "/api/table/progress", {
       token: host.token, body: { kind: "add-quest", revision: 0, title: firstSessionEvent },
@@ -1054,6 +1062,7 @@ describe("structured combat", () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A ruined study", tone: "heroic" },
     })).body as SessionResponse;
+    await startSession(host.token);
     const join = async (name: string) => (await api("POST", "/api/join", {
       body: { code: host.state.campaign.joinCode, name },
     })).body as SessionResponse;
@@ -1139,6 +1148,7 @@ describe("structured combat", () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A rock quarry", tone: "heroic" },
     })).body as SessionResponse;
+    await startSession(host.token);
     const join = async (name: string, className: "wizard" | "fighter") => {
       const { token } = (await api("POST", "/api/join", {
         body: { code: host.state.campaign.joinCode, name },
@@ -1215,6 +1225,7 @@ describe("structured combat", () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A mountain shrine", tone: "heroic" },
     })).body as SessionResponse;
+    await startSession(host.token);
     const join = async (name: string, className: "cleric" | "fighter") => {
       const { token } = (await api("POST", "/api/join", {
         body: { code: host.state.campaign.joinCode, name },
@@ -1279,6 +1290,7 @@ describe("structured combat", () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A roadside camp", tone: "heroic" },
     })).body as SessionResponse;
+    await startSession(host.token);
     const player = (await api("POST", "/api/join", {
       body: { code: host.state.campaign.joinCode, name: "Ada" },
     })).body as SessionResponse;
@@ -1313,6 +1325,7 @@ describe("structured combat", () => {
     });
     assert.equal(hostResult.status, 200);
     const host = hostResult.body as SessionResponse;
+    await startSession(host.token);
     const campaign = host.state.campaign;
     const join = async (name: string, className: "cleric" | "fighter") => {
       const joined = await api("POST", "/api/join", {
@@ -1395,6 +1408,7 @@ describe("structured combat", () => {
       body: { setting: "A ruined tower", tone: "heroic" },
     });
     const host = created.body as SessionResponse;
+    await startSession(host.token);
     const joined = await api("POST", "/api/join", {
       body: { code: host.state.campaign.joinCode, name: "Ada" },
     });
@@ -1457,6 +1471,7 @@ describe("structured combat", () => {
     });
     assert.equal(created.status, 200);
     const host = created.body as SessionResponse;
+    await startSession(host.token);
     const join = async (name: string) => {
       const joined = await api("POST", "/api/join", {
         body: { code: host.state.campaign.joinCode, name },
@@ -1525,6 +1540,7 @@ describe("campaign journal", () => {
       body: { setting: "A flooded village", tone: "hopeful", length: "short" },
     });
     const host = created.body as SessionResponse;
+    await startSession(host.token);
     const joined = await api("POST", "/api/join", {
       body: { code: host.state.campaign.joinCode, name: "Ada" },
     });
@@ -1594,6 +1610,7 @@ describe("campaign journal", () => {
       body: { setting: "A flooded village", tone: "hopeful" },
     });
     const host = created.body as SessionResponse;
+    await startSession(host.token);
     const joined = await api("POST", "/api/join", {
       body: { code: host.state.campaign.joinCode, name: "Ada" },
     });
@@ -1634,6 +1651,7 @@ describe("dying heroes", () => {
     });
     assert.equal(created.status, 200);
     const host = created.body as SessionResponse;
+    await startSession(host.token);
     const join = async (name: string, className: "fighter" | "cleric") => {
       const joined = await api("POST", "/api/join", {
         body: { code: host.state.campaign.joinCode, name },
@@ -1699,4 +1717,85 @@ describe("dying heroes", () => {
     assert.equal((recovery.body as Character).life, undefined);
     assert.match((await table(host.token)).messages.at(-1)?.content ?? "", /regains 1 HP after 3 hours/);
   });
+});
+
+it("waits for the host and delivers the opening and resume to connected players", async (t) => {
+  const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+  const disconnect = new AbortController();
+  t.after(async () => {
+    disconnect.abort();
+    await app.close();
+  });
+
+  const { body } = await api("POST", "/api/campaigns", { body: { setting: "A marsh", tone: "hopeful" } });
+  const host = body as SessionResponse;
+  const playerTokens = await Promise.all(["Ada", "Bri"].map(async (name) => {
+    const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
+    assert.equal(joined.status, 200);
+    const { token, state } = joined.body as SessionResponse;
+    assert.equal(state.play.session.status, "lobby");
+    assert.equal(state.play.openingArea, null);
+    assert.deepEqual(state.play.progress.quests, []);
+    assert.deepEqual(state.messages, []);
+    return token;
+  }));
+  const [playerToken] = playerTokens;
+  const setStatus = (status: "active" | "paused", token = host.token) =>
+    api("PATCH", "/api/table/session", { token, body: { status } });
+  assert.equal((await setStatus("active", playerToken)).status, 403);
+  assert.equal((await setStatus("paused")).status, 200);
+  assert.equal((await api("POST", "/api/table/actions", {
+    token: playerToken, body: { content: "I look around." },
+  })).status, 409);
+  const backup = await api("GET", "/api/table/export", { token: host.token });
+  const copied = await api("POST", "/api/campaigns/import", { body: backup.body });
+  assert.equal(copied.status, 201);
+  const restored = copied.body as SessionResponse;
+  assert.equal(restored.state.play.session.status, "lobby");
+  assert.deepEqual(restored.state.messages, []);
+  await startSession(restored.token);
+  assert.match((await table(restored.token)).messages[0].content, /\*\*Opening scene\*\*/);
+
+  const readers = await Promise.all(playerTokens.map(async (token) => {
+    const response = await fetch(`${origin}/api/table/events?token=${encodeURIComponent(token)}`, {
+      signal: AbortSignal.any([disconnect.signal, AbortSignal.timeout(10_000)]),
+    });
+    assert.equal(response.status, 200);
+    return response.body!.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream()).getReader();
+  }));
+  const nextEvent = async <T extends TableEvent["type"]>(reader: typeof readers[number], type: T) => {
+    for (;;) {
+      const frame = await reader.read();
+      assert.ok(!frame.done, `Stream closed before ${type}`);
+      const event: TableEvent = JSON.parse(frame.value.data);
+      if (event.type === type) return event as Extract<TableEvent, { type: T }>;
+    }
+  };
+  await Promise.all(readers.map(async (reader) => {
+    assert.equal((await nextEvent(reader, "snapshot")).state.play.session.status, "lobby");
+  }));
+  assert.equal((await table(host.token)).onlinePlayerIds.length, 2);
+
+  await Promise.all([startSession(host.token), startSession(host.token)]);
+  await Promise.all(readers.map(async (reader) => {
+    const { play } = await nextEvent(reader, "campaign-play");
+    assert.equal(play.session.status, "active");
+    assert.equal(play.session.number, 1);
+    assert.equal(play.openingArea?.name, "Drowned Lantern");
+    const { message } = await nextEvent(reader, "message");
+    assert.match(message.content, /^\*\*The world\*\*[\s\S]*\*\*Opening scene\*\*/);
+  }));
+  assert.equal((await table(playerToken)).messages.length, 1);
+
+  assert.equal((await setStatus("paused")).status, 200);
+  assert.equal((await table(playerToken)).play.session.status, "paused");
+  assert.equal((await setStatus("active")).status, 200);
+  await Promise.all(readers.map(async (reader) => {
+    assert.equal((await nextEvent(reader, "campaign-play")).play.session.status, "paused");
+    await nextEvent(reader, "message");
+    const { play } = await nextEvent(reader, "campaign-play");
+    assert.equal(play.session.number, 2);
+    assert.equal(play.session.status, "active");
+    assert.match((await nextEvent(reader, "message")).message.content, /\*\*Previously · Session 1\*\*/);
+  }));
 });

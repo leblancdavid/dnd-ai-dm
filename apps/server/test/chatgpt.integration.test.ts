@@ -186,8 +186,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const complete = creationEvents.at(-1);
   assert.ok(complete?.type === "complete");
   const host = complete.session;
-  assert.match(host.state.messages[0].content, /^\*\*The world\*\*/);
-  assert.match(host.state.messages[1].content, /woman in a blue apron[\s\S]*“I'm Mara Vell/);
+  assert.equal(host.state.play.session.status, "lobby");
+  assert.deepEqual(host.state.messages, []);
   assert.doesNotMatch(host.state.campaign.summary, /Brother Ansel/);
   const joined = await app.inject({
     method: "POST", url: "/api/join", remoteAddress: "192.168.1.2",
@@ -195,6 +195,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   });
   assert.equal(joined.statusCode, 200, joined.body);
   const player = joined.json<SessionResponse>();
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const started = await app.inject({
+    method: "PATCH", url: "/api/table/session", headers: hostHeaders, payload: { status: "active" },
+  });
+  assert.equal(started.statusCode, 200, started.body);
+  const opening = (await app.inject({ url: "/api/table", headers: hostHeaders })).json<TableState>().messages[0];
+  assert.match(opening.content, /^\*\*The world\*\*/);
+  assert.match(opening.content, /woman in a blue apron[\s\S]*“I'm Mara Vell/);
   for (const content of [
     "The ferryman calls that raised path the Marsh Causeway.",
     ...Array<string>(40).fill("Rain patters against the window."),
@@ -211,7 +219,6 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     payload: { content: "I search the ferry. Could that stranger be Brother Ansel?" },
   });
   assert.equal(action.statusCode, 202, action.body);
-  const hostHeaders = { authorization: `Bearer ${host.token}` };
   const settled = async () => {
     for (let attempt = 0; attempt < 50; attempt++) {
       const table = (await app.inject({ url: "/api/table", headers: hostHeaders })).json<TableState>();

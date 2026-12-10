@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AwardXpResponse,
   Character,
@@ -12,7 +12,7 @@ import { combatTurn, isDying, lifeAtZero, pendingAbilityIncreases, prepareCapFor
 import { api } from "../api";
 import { lifeLabel } from "../format";
 import { removeSession, saveSession, type StoredSession } from "../session";
-import { speechSupported, speak, stopSpeaking } from "../voice";
+import { recommendedNarratorVoice, speechSupported, speak, stopSpeaking, useNarratorVoices } from "../voice";
 import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
 import CampaignPlanPanel from "./CampaignPlanPanel";
@@ -44,7 +44,17 @@ interface Props {
 }
 
 type Connection = "connecting" | "live" | "reconnecting";
-const tableTabs = ["Story", "Character", "Journal", "Host"] as const;
+const tableTabs = ["Story", "Character", "Journal", "Host", "Settings"] as const;
+const narratorVoiceKey = "lorekeeper.narratorVoice";
+const narratorSample = "The lantern flickers. Beyond the ruined archway, someone whispers, “You came back.”";
+
+function loadNarratorVoice(): string {
+  try {
+    return localStorage.getItem(narratorVoiceKey) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -78,9 +88,13 @@ export default function TableView({ session, onLeave }: Props) {
   const [draft, setDraft] = useState<DraftTurn | null>(null);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
   const [minimizedDecision, setMinimizedDecision] = useState<string | null>(null);
   const [readAloud, setReadAloud] = useState(false);
+  const [narrationError, setNarrationError] = useState<string | null>(null);
+  const [narratorVoice, setNarratorVoice] = useState(loadNarratorVoice);
+  const narratorVoices = useNarratorVoices();
   const [copied, setCopied] = useState<"code" | "link" | "seat" | null>(null);
   const [seatCode, setSeatCode] = useState<string | null>(
     session.seatCode ?? null,
@@ -90,13 +104,29 @@ export default function TableView({ session, onLeave }: Props) {
   );
 
   const readAloudRef = useRef(false);
+  const narratorVoiceRef = useRef(narratorVoice);
   const spokenRef = useRef<Set<string>>(new Set());
   const sessionRef = useRef(session);
+  const previousSession = useRef<{ status: TableState["play"]["session"]["status"]; number: number } | null>(null);
+  const sessionStatus = state?.play.session.status;
+  const sessionNumber = state?.play.session.number;
 
   useEffect(() => {
-    readAloudRef.current = readAloud;
-    if (!readAloud) stopSpeaking();
-  }, [readAloud]);
+    if (!sessionStatus || sessionNumber === undefined) return;
+    const before = previousSession.current;
+    previousSession.current = { status: sessionStatus, number: sessionNumber };
+    if (sessionStatus !== "active") {
+      setSessionNotice(null);
+    } else if (before && (before.status !== "active" || before.number < sessionNumber)) {
+      setSessionNotice(before.status === "lobby" ? "The session has started." : `Session ${sessionNumber} has resumed.`);
+    }
+  }, [sessionStatus, sessionNumber]);
+
+  const onNarrationError = useCallback((message: string) => {
+    readAloudRef.current = false;
+    setReadAloud(false);
+    setNarrationError(message);
+  }, []);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -156,7 +186,7 @@ export default function TableView({ session, onLeave }: Props) {
               !spokenRef.current.has(event.message.id)
             ) {
               spokenRef.current.add(event.message.id);
-              speak(content);
+              speak(content, narratorVoiceRef.current, { queue: true, onError: onNarrationError });
             }
           }
           break;
@@ -285,7 +315,7 @@ export default function TableView({ session, onLeave }: Props) {
       source.close();
       stopSpeaking();
     };
-  }, [session.token]);
+  }, [session.token, onNarrationError]);
 
   const copy = async (value: string, kind: "code" | "link" | "seat") => {
     try {
@@ -375,9 +405,12 @@ export default function TableView({ session, onLeave }: Props) {
   const isMyDecision = decision?.waitingPlayerIds.includes(state.me.id);
   const answeredDecision = decision?.playerIds.includes(state.me.id) && !isMyDecision;
   const waitingCount = decision?.waitingPlayerIds.length ?? 0;
-  const paused = campaignSession.status === "paused";
+  const inLobby = campaignSession.status === "lobby";
+  const paused = campaignSession.status !== "active";
+  const tablePlayers = state.players.filter(({ role }) => role === "player");
+  const connectedPlayers = tablePlayers.filter(({ id }) => state.onlinePlayerIds.includes(id)).length;
   const resolving = state.turn.mode === "resolving";
-  const visibleTabs = isDm ? tableTabs : tableTabs.slice(0, -1);
+  const visibleTabs = isDm ? tableTabs : tableTabs.filter((name) => name !== "Host");
   const canAct =
     !paused && !resolving && !pendingShield && !decision &&
     (isDm || !combat || (isMyTurn && !needsDeathSave));
@@ -396,10 +429,11 @@ export default function TableView({ session, onLeave }: Props) {
 
   if (paused) {
     turnClass = "turn-wait";
-    turnKicker = "Session paused";
-    turnText = decision
-      ? "The pending decision and any answers are saved."
-      : "The host can resume when the table is ready.";
+    turnKicker = inLobby ? "Waiting room" : "Session paused";
+    turnText = isDm
+      ? `${connectedPlayers} of ${tablePlayers.length} joined players connected. ${inLobby ? "Start" : "Resume"} when everyone you’re expecting is here.`
+      : inLobby ? "You’re in. The story will appear when the host starts the session."
+      : "The host will resume when the table is ready.";
   } else if (decision) {
     turnClass = isMyDecision ? "turn-your" : "turn-wait";
     turnKicker = isMyDecision ? "Your decision" : answeredDecision ? "Answer submitted" : "Decision pending";
@@ -439,7 +473,7 @@ export default function TableView({ session, onLeave }: Props) {
   }
 
   let placeholder = myCharacter ? `What does ${myCharacter.name} do?` : "What do you do?";
-  if (paused) placeholder = "The session is paused.";
+  if (paused) placeholder = inLobby ? "Waiting for the host to start." : "The session is paused.";
   else if (resolving) placeholder = "The table is resolving…";
   else if (!canAct) placeholder = "Waiting for your turn…";
   else if (isDm) placeholder = "Direct the scene, voice an NPC, or narrate a consequence…";
@@ -570,6 +604,44 @@ export default function TableView({ session, onLeave }: Props) {
     replaceCharacter(result.character);
   };
 
+  const automaticVoice = recommendedNarratorVoice(narratorVoices);
+  const availableVoice = narratorVoices.some((voice) => voice.voiceURI === narratorVoice)
+    ? narratorVoice
+    : "";
+
+  const changeNarratorVoice = (voiceURI: string) => {
+    narratorVoiceRef.current = voiceURI;
+    setNarratorVoice(voiceURI);
+    setNarrationError(null);
+    try {
+      localStorage.setItem(narratorVoiceKey, voiceURI);
+    } catch {
+      // The selection still applies at this table if storage is unavailable.
+    }
+  };
+
+  const toggleReadAloud = () => {
+    const enabled = !readAloudRef.current;
+    readAloudRef.current = enabled;
+    setReadAloud(enabled);
+    setNarrationError(null);
+    if (!enabled) {
+      stopSpeaking();
+      return;
+    }
+
+    const latest = state.messages.slice().reverse().find((message) =>
+      message.role === "assistant" && message.content.trim(),
+    );
+    if (latest) spokenRef.current.add(latest.id);
+    speak(latest?.content ?? "Read aloud is on.", narratorVoice, { onError: onNarrationError });
+  };
+
+  const previewNarrator = () => {
+    setNarrationError(null);
+    speak(narratorSample, narratorVoice, { onError: onNarrationError });
+  };
+
   return (
     <div className="page table-page">
       <header className="app-header">
@@ -591,15 +663,6 @@ export default function TableView({ session, onLeave }: Props) {
                 ? "Connecting"
                 : "Reconnecting"}
           </span>
-          {speechSupported() && (
-            <button
-              type="button"
-              className={`ghost-button${readAloud ? " active" : ""}`}
-              onClick={() => setReadAloud((current) => !current)}
-            >
-              {readAloud ? "Reading aloud" : "Read aloud"}
-            </button>
-          )}
           <span className="role-badge">{isDm ? "DM console" : "Player"}</span>
           <button type="button" className="ghost-button" onClick={onLeave}>
             Leave
@@ -615,6 +678,15 @@ export default function TableView({ session, onLeave }: Props) {
           </button>
         </div>
       )}
+
+      <div role="status">
+        {sessionNotice && (
+          <div className="banner banner-session">
+            <span>{sessionNotice}{tab !== "Story" && " Open the Story tab to follow along."}</span>
+            <button type="button" onClick={() => setSessionNotice(null)} aria-label="Dismiss session announcement">×</button>
+          </div>
+        )}
+      </div>
 
       <main className="table-workspace">
         <div className="table-tabs" role="tablist" aria-label="Game table">
@@ -652,6 +724,23 @@ export default function TableView({ session, onLeave }: Props) {
             <span className="turn-kicker">{turnKicker}</span>
             <span className="turn-text">{turnText}</span>
           </div>
+          {isDm && paused && (
+            <div className="topbar-actions">
+              {inLobby && (
+                <button type="button" className="ghost-button" onClick={() => void copy(joinUrl, "link")}>
+                  {copied === "link" ? "Link copied" : "Copy player link"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary-button"
+                disabled={busy || resolving || connection !== "live"}
+                onClick={() => void runControl(() => api.setSessionStatus(session.token, "active"))}
+              >
+                {busy || resolving ? "Please wait…" : inLobby ? "Start session" : "Resume session"}
+              </button>
+            </div>
+          )}
           {decision && isMyDecision && !paused && !resolving && (
             <button type="button" className="ghost-button" onClick={() => setMinimizedDecision(null)}>Open decision</button>
           )}
@@ -676,6 +765,18 @@ export default function TableView({ session, onLeave }: Props) {
         <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
           className={`table-layout${combat ? " table-layout-combat" : ""}`}>
           <div className="story-column">
+            {speechSupported() && (
+              <div className="story-narration">
+                <button
+                  type="button"
+                  className={`ghost-button${readAloud ? " active" : ""}`}
+                  onClick={toggleReadAloud}
+                >
+                  {readAloud ? "Stop reading aloud" : "Read aloud"}
+                </button>
+                <p role="status">{narrationError ?? (readAloud ? "New DM passages will be read aloud." : "")}</p>
+              </div>
+            )}
             <StoryStream
               messages={state.messages}
               draft={draft}
@@ -750,6 +851,36 @@ export default function TableView({ session, onLeave }: Props) {
           )}
         </section>
 
+        <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
+          <section className="panel">
+            <header className="panel-head"><h2>Narrator</h2></header>
+            {speechSupported() ? (
+              <>
+                <p className="muted">Choose the voice used on this device. Read aloud on the Story tab plays the latest DM passage and continues with new passages.</p>
+                <div className="narrator-settings">
+                  <label className="field">
+                    <span>Narrator voice</span>
+                    <select value={availableVoice} onChange={(event) => changeNarratorVoice(event.target.value)}>
+                      <option value="">Automatic{automaticVoice ? ` — ${automaticVoice.name}` : ""}</option>
+                      {narratorVoices.map((voice) => (
+                        <option key={voice.voiceURI} value={voice.voiceURI}>
+                          {voice.name} ({voice.lang})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="button" className="ghost-button" onClick={previewNarrator}>
+                    Preview voice
+                  </button>
+                </div>
+                <p role="status" className="muted">{narrationError ?? "English voices and accents depend on your browser and device."}</p>
+              </>
+            ) : (
+              <p className="muted">Speech playback is unavailable in this browser.</p>
+            )}
+          </section>
+        </section>
+
         <section id="view-Journal" role="tabpanel" aria-labelledby="tab-Journal" hidden={tab !== "Journal"} className="table-panels">
           <CampaignJournal
             progress={state.play.progress}
@@ -772,10 +903,11 @@ export default function TableView({ session, onLeave }: Props) {
           <section id="view-Host" role="tabpanel" aria-labelledby="tab-Host" hidden={tab !== "Host"} className="table-panels">
             <CampaignSessionPanel
               session={campaignSession}
-              players={state.players.filter((player) => player.role === "player")}
+              players={tablePlayers}
+              onlinePlayerIds={state.onlinePlayerIds}
               busy={busy || resolving}
               canPrompt={!paused && !combat && !decision}
-              onStatus={(status) => void runControl(() => api.setSessionStatus(session.token, status))}
+              onPause={() => void runControl(() => api.setSessionStatus(session.token, "paused"))}
               onPrompt={(input) => runControl(() => api.requestDecision(session.token, input))}
               onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
               onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
