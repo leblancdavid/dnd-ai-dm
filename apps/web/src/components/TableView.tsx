@@ -7,7 +7,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { pendingAbilityIncreases } from "@dnd/rules-engine";
+import { pendingAbilityIncreases, prepareCapFor } from "@dnd/rules-engine";
 import { api } from "../api";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { speechSupported, speak, stopSpeaking } from "../voice";
@@ -21,7 +21,9 @@ import Composer from "./Composer";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
+import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import SeatManager from "./SeatManager";
+import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
 import StoryStream, { type DraftTurn } from "./StoryStream";
 
@@ -691,6 +693,24 @@ export default function TableView({ session, onLeave }: Props) {
             />
           )}
 
+          {isDm &&
+            !combat &&
+            state.characters.some(
+              (character) => prepareCapFor(character) > 0,
+            ) && (
+              <section className="panel">
+                <header className="panel-head">
+                  <h2>Prepare spells</h2>
+                </header>
+                <SpellPreparationPanel
+                  token={session.token}
+                  characters={state.characters}
+                  onPrepared={replaceCharacter}
+                  onError={setError}
+                />
+              </section>
+            )}
+
           {combat && (
             <section className="panel">
               <header className="panel-head">
@@ -725,6 +745,27 @@ export default function TableView({ session, onLeave }: Props) {
               />
             </section>
           )}
+
+          {!isDm &&
+            myCharacter &&
+            !combat &&
+            prepareCapFor(myCharacter) > 0 && (
+              <section className="panel">
+                <header className="panel-head">
+                  <h2>Prepare spells</h2>
+                  <span className="panel-count">
+                    {myCharacter.preparedSpells.length}/{prepareCapFor(myCharacter)}
+                  </span>
+                </header>
+                <PreparedSpellsPanel
+                  key={`${myCharacter.id}-${myCharacter.level}`}
+                  token={session.token}
+                  character={myCharacter}
+                  onPrepared={replaceCharacter}
+                  onError={setError}
+                />
+              </section>
+            )}
 
           {!isDm &&
             myCharacter &&

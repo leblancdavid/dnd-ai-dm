@@ -1,6 +1,7 @@
-import type { Ability, ClassName, FeatKey, Skill } from "@dnd/shared";
+import type { Ability, ClassName, FeatKey, Skill, SpellKey } from "@dnd/shared";
 import { abilityModifier, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus } from "./feats";
+import { normalizePreparedSpells } from "./spells";
 
 export interface WeaponPreset {
   name: string;
@@ -126,6 +127,8 @@ export interface CharacterDraft {
   level: number;
   xp: number;
   slotsUsed: number[];
+  /** Leveled spells prepared; cantrips are always available. */
+  preparedSpells: SpellKey[];
   /** Ability Score Improvements already spent. */
   asiTaken: number;
   /** Feats chosen instead of Ability Score Improvements. */
@@ -202,6 +205,7 @@ export interface LevelableCharacter {
   hp: number;
   proficiencyBonus: number;
   feats?: FeatKey[];
+  preparedSpells?: SpellKey[];
 }
 
 /**
@@ -232,7 +236,10 @@ export function applyLevel<T extends LevelableCharacter>(
     maxHp,
     hp: Math.min(maxHp, character.hp + gained),
   };
-  return { character: next, levelsGained: targetLevel - character.level };
+  return {
+    character: normalizePreparedSpells(next),
+    levelsGained: targetLevel - character.level,
+  };
 }
 
 /** Adds XP and applies any level-ups it unlocks. */
@@ -301,13 +308,14 @@ export function createCharacterDraft(input: {
   const maxHp = maxHpFor(preset, abilities, 1);
   const ac = armorClassFor(preset, abilities);
 
-  return {
+  return normalizePreparedSpells({
     name: input.name,
     ancestry: input.ancestry,
     className: input.className,
     level: 1,
     xp: 0,
     slotsUsed: [],
+    preparedSpells: [],
     asiTaken: 0,
     feats: [],
     abilities,
@@ -318,7 +326,7 @@ export function createCharacterDraft(input: {
     skills: [...preset.skills],
     notes: "",
     backstory: input.backstory ?? "",
-  };
+  });
 }
 
 /** The fields a saving throw needs from a character sheet. */
@@ -387,6 +395,7 @@ export interface AbilityIncreasable extends AsiState {
   hp: number;
   ac: number;
   feats?: FeatKey[];
+  preparedSpells?: SpellKey[];
 }
 
 export type AbilityIncreaseResult<T> =
@@ -446,14 +455,14 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
 
   return {
     ok: true,
-    character: {
+    character: normalizePreparedSpells({
       ...character,
       abilities,
       maxHp,
       hp: Math.min(maxHp, character.hp + gained),
       ac: armorClassFor(preset, abilities),
       asiTaken: character.asiTaken + 1,
-    },
+    }),
   };
 }
 

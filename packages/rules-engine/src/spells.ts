@@ -6,6 +6,7 @@
  */
 
 import type { Ability, ClassName } from "@dnd/shared";
+import { SPELL_KEYS, type SpellKey } from "@dnd/shared";
 import {
   abilityModifier,
   defaultRng,
@@ -17,22 +18,7 @@ import {
 } from "./dice";
 import { CLASS_PRESETS } from "./character";
 
-export const SPELL_KEYS = [
-  "fire_bolt",
-  "ray_of_frost",
-  "shocking_grasp",
-  "sacred_flame",
-  "toll_the_dead",
-  "magic_missile",
-  "burning_hands",
-  "thunderwave",
-  "cure_wounds",
-  "healing_word",
-  "guiding_bolt",
-  "inflict_wounds",
-] as const;
-
-export type SpellKey = (typeof SPELL_KEYS)[number];
+export { SPELL_KEYS, type SpellKey };
 
 export type SpellResolution = "attack" | "save" | "auto" | "heal" | "utility";
 
@@ -321,6 +307,145 @@ export function knownSpellsFor(className: ClassName, level: number): Spell[] {
   return SPELL_KEYS.map((key) => SPELLS[key]).filter(
     (spell) => spell.classes.includes(className) && spell.level <= highest,
   );
+}
+
+/** Cantrips a class can cast at a level. These are always available. */
+export function cantripsFor(className: ClassName, level: number): Spell[] {
+  if (maxSpellLevelFor(className, level) <= 0) return [];
+  return SPELL_KEYS.map((key) => SPELLS[key]).filter(
+    (spell) => spell.classes.includes(className) && spell.level === 0,
+  );
+}
+
+/** Leveled spells of the class a character could prepare right now. */
+export function preparableSpellsFor(
+  className: ClassName,
+  level: number,
+): Spell[] {
+  const highest = maxSpellLevelFor(className, level);
+  if (highest <= 0) return [];
+  return SPELL_KEYS.map((key) => SPELLS[key]).filter(
+    (spell) =>
+      spell.classes.includes(className) &&
+      spell.level > 0 &&
+      spell.level <= highest,
+  );
+}
+
+/** Everything preparing and casting spells needs from a character sheet. */
+export interface SpellPreparer {
+  className: ClassName;
+  level: number;
+  abilities: Record<Ability, number>;
+  preparedSpells?: SpellKey[];
+}
+
+/**
+ * Max leveled spells a character can prepare. Full casters prepare level +
+ * spellcasting modifier (at least one); rangers learn fewer spells.
+ */
+export function maxPreparedSpells(character: SpellPreparer): number {
+  const ability = castingAbilityFor(character.className);
+  if (!ability) return 0;
+  const level = clampLevel(character.level);
+  if (character.className === "ranger") {
+    return Math.max(0, Math.floor(level / 2));
+  }
+  return Math.max(
+    1,
+    level + abilityModifier(character.abilities[ability]),
+  );
+}
+
+/** The practical preparation cap, limited by the class's current spell list. */
+export function prepareCapFor(character: SpellPreparer): number {
+  return Math.min(
+    maxPreparedSpells(character),
+    preparableSpellsFor(character.className, character.level).length,
+  );
+}
+
+/**
+ * Keeps a prepared list legal: unknown or too-high-level spells are dropped,
+ * duplicates collapse, and an empty list is filled with defaults. Existing
+ * choices are never replaced, so a player's selection survives level-ups.
+ */
+export function normalizePreparedSpells<T extends SpellPreparer>(
+  character: T,
+): T {
+  const options = preparableSpellsFor(
+    character.className,
+    character.level,
+  ).map((spell) => spell.key);
+  const cap = prepareCapFor(character);
+  const chosen = [
+    ...new Set(
+      (character.preparedSpells ?? []).filter((key) => options.includes(key)),
+    ),
+  ].slice(0, cap);
+  if (chosen.length === 0) {
+    chosen.push(...options.slice(0, cap));
+  }
+  return { ...character, preparedSpells: chosen };
+}
+
+/** Cantrips plus the prepared leveled spells, ready to display or cast. */
+export function characterSpells(character: SpellPreparer): Spell[] {
+  if (castingAbilityFor(character.className) === null) return [];
+  const prepared = new Set(normalizePreparedSpells(character).preparedSpells);
+  const leveled = preparableSpellsFor(
+    character.className,
+    character.level,
+  ).filter((spell) => prepared.has(spell.key));
+  return [...cantripsFor(character.className, character.level), ...leveled];
+}
+
+export type PrepareSpellsResult<T> =
+  | { ok: true; character: T }
+  | { ok: false; error: string };
+
+/**
+ * Replaces a caster's prepared leveled spells. Unknown, too-high-level and
+ * duplicate picks are rejected, as is preparing more than the class allows.
+ */
+export function prepareSpells<T extends SpellPreparer>(
+  character: T,
+  spells: SpellKey[],
+): PrepareSpellsResult<T> {
+  if (castingAbilityFor(character.className) === null) {
+    return {
+      ok: false,
+      error: `${character.className} does not prepare spells.`,
+    };
+  }
+  const options = preparableSpellsFor(
+    character.className,
+    character.level,
+  ).map((spell) => spell.key);
+  if (new Set(spells).size !== spells.length) {
+    return { ok: false, error: "Choose each spell only once." };
+  }
+  for (const key of spells) {
+    if (!options.includes(key)) {
+      const spell = SPELLS[key];
+      return {
+        ok: false,
+        error: `${spell?.name ?? key} cannot be prepared at this level.`,
+      };
+    }
+  }
+  const cap = prepareCapFor(character);
+  if (spells.length > cap) {
+    return {
+      ok: false,
+      error: `This character can prepare at most ${cap} spell${cap === 1 ? "" : "s"}.`,
+    };
+  }
+  if (spells.length === 0 && cap > 0) {
+    return { ok: false, error: "Prepare at least one spell." };
+  }
+  const ordered = SPELL_KEYS.filter((key) => spells.includes(key));
+  return { ok: true, character: { ...character, preparedSpells: ordered } };
 }
 
 /** Everything spellcasting needs from a character sheet. */

@@ -2940,3 +2940,77 @@ button:disabled {
   width: 100%;
 }
 
+.prepared-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.spell-prep {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.prepared-cantrips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.prepared-label {
+  font-family: var(--sans);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.prepared-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.prepared-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: rgba(8, 7, 6, 0.3);
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  color: var(--text-soft);
+}
+
+.prepared-option:hover {
+  border-color: var(--line-bright);
+}
+
+.prepared-option.chosen {
+  border-color: var(--gold);
+  background: var(--gold-dim);
+}
+
+.prepared-option input {
+  accent-color: var(--gold);
+}
+
+.prepared-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.prepared-level {
+  color: var(--muted);
+  font-size: 9.5px;
+}
+
+.prepared-panel .primary-button {
+  width: 100%;
+}
+

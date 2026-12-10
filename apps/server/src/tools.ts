@@ -30,7 +30,7 @@ import {
   formatModifier,
   heal,
   isMonsterKey,
-  knownSpellsFor,
+  characterSpells,
   parseDice,
   rollAttack,
   rollExpression,
@@ -705,11 +705,11 @@ export function buildTools(ctx: ToolContext) {
           );
         }
         const spell = SPELLS[spellKey];
-        const known = knownSpellsFor(character.className, character.level);
+        const known = characterSpells(character);
         if (!known.some((candidate) => candidate.key === spellKey)) {
           return fail(
             known.length
-              ? `${character.name} does not know ${spell.name}. Known spells: ${known.map((knownSpell) => knownSpell.name).join(", ")}.`
+              ? `${character.name} does not have ${spell.name} prepared. Available spells: ${known.map((knownSpell) => knownSpell.name).join(", ")}.`
               : `${character.name} (${character.className}) cannot cast spells.`,
           );
         }

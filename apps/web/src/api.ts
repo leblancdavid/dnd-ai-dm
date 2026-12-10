@@ -5,6 +5,7 @@ import type {
   JoinGameInput,
   NewCampaignInput,
   NewCharacterInput,
+  PrepareSpellsInput,
   SeatInfo,
   StartCombatInput,
   TableState,
@@ -158,6 +159,17 @@ export const api = {
   takeFeat: (token: string, characterId: string, input: TakeFeatInput) =>
     request<Character>(
       `/api/table/characters/${encodeURIComponent(characterId)}/feat`,
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  prepareSpells: (
+    token: string,
+    characterId: string,
+    input: PrepareSpellsInput,
+  ) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(characterId)}/prepared-spells`,
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),

@@ -51,6 +51,23 @@ export const SKILLS = [
 export type Skill = (typeof SKILLS)[number];
 export const SkillSchema = z.enum([...SKILLS] as [Skill, ...Skill[]]);
 
+export const SPELL_KEYS = [
+  "fire_bolt",
+  "ray_of_frost",
+  "shocking_grasp",
+  "sacred_flame",
+  "toll_the_dead",
+  "magic_missile",
+  "burning_hands",
+  "thunderwave",
+  "cure_wounds",
+  "healing_word",
+  "guiding_bolt",
+  "inflict_wounds",
+] as const;
+export type SpellKey = (typeof SPELL_KEYS)[number];
+export const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
+
 export const SKILL_LABELS: Record<Skill, string> = {
   acrobatics: "Acrobatics",
   animalHandling: "Animal Handling",
@@ -108,6 +125,11 @@ export interface Character {
    * free, and a long rest clears the whole array.
    */
   slotsUsed: number[];
+  /**
+   * Leveled spells the character has prepared, in any order. Cantrips are
+   * always available. Casting a leveled spell requires it to be prepared.
+   */
+  preparedSpells: SpellKey[];
   /** Ability Score Improvements already spent (feats consume the same slots). */
   asiTaken: number;
   /** Feats chosen instead of Ability Score Improvements. */
@@ -327,6 +349,12 @@ export const TakeFeatSchema = z.object({
   skills: z.array(SkillSchema).max(3).optional(),
 });
 export type TakeFeatInput = z.infer<typeof TakeFeatSchema>;
+
+export const PrepareSpellsSchema = z.object({
+  /** Leveled spells to prepare; cantrips are always available. */
+  spells: z.array(SpellKeySchema).max(30),
+});
+export type PrepareSpellsInput = z.infer<typeof PrepareSpellsSchema>;
 
 /** Returned after experience is awarded to one character. */
 export interface AwardXpResponse {

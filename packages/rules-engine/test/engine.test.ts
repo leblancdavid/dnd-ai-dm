@@ -38,8 +38,15 @@ import {
   xpToNextLevel,
   SPELLS,
   cantripDiceMultiplier,
+  cantripsFor,
+  characterSpells,
   knownSpellsFor,
+  maxPreparedSpells,
   maxSpellLevelFor,
+  normalizePreparedSpells,
+  prepareCapFor,
+  prepareSpells,
+  preparableSpellsFor,
   restoreSpellSlots,
   savingThrow,
   savingThrowModifier,
@@ -74,6 +81,7 @@ const character: Character = {
   level: 1,
   xp: 0,
   slotsUsed: [],
+  preparedSpells: [],
   asiTaken: 0,
   feats: [],
   abilities: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
@@ -738,6 +746,85 @@ describe("spells", () => {
     expect(maxSpellLevelFor("wizard", 3)).toBe(2);
     expect(maxSpellLevelFor("wizard", 5)).toBe(3);
     expect(maxSpellLevelFor("fighter", 10)).toBe(0);
+  });
+
+  it("prepares leveled spells separately from always-on cantrips", () => {
+    expect(cantripsFor("wizard", 1).map((spell) => spell.key)).toEqual([
+      "fire_bolt",
+      "ray_of_frost",
+      "shocking_grasp",
+    ]);
+    const options = preparableSpellsFor("wizard", 1).map((spell) => spell.key);
+    expect(options).toContain("magic_missile");
+    expect(options).not.toContain("fire_bolt");
+    expect(maxPreparedSpells(wizard)).toBe(4);
+    // Only three level-1 wizard spells exist in the compact list.
+    expect(prepareCapFor(wizard)).toBe(3);
+
+    const spells = characterSpells({
+      ...wizard,
+      preparedSpells: ["magic_missile"],
+    });
+    expect(spells.map((spell) => spell.key)).toEqual([
+      "fire_bolt",
+      "ray_of_frost",
+      "shocking_grasp",
+      "magic_missile",
+    ]);
+  });
+
+  it("normalizes a prepared list, dropping illegals and filling defaults", () => {
+    expect(normalizePreparedSpells(wizard).preparedSpells).toEqual([
+      "magic_missile",
+      "burning_hands",
+      "thunderwave",
+    ]);
+
+    const pruned = normalizePreparedSpells({
+      ...wizard,
+      preparedSpells: ["cure_wounds", "magic_missile"],
+    });
+    expect(pruned.preparedSpells).toEqual(["magic_missile"]);
+
+    const weak = {
+      ...wizard,
+      abilities: { ...wizard.abilities, int: 8 },
+    };
+    expect(prepareCapFor(weak)).toBe(1);
+    expect(
+      normalizePreparedSpells({
+        ...weak,
+        preparedSpells: ["magic_missile", "burning_hands"],
+      }).preparedSpells,
+    ).toEqual(["magic_missile"]);
+    expect(
+      normalizePreparedSpells({ ...weak, preparedSpells: [] }).preparedSpells,
+    ).toEqual(["magic_missile"]);
+  });
+
+  it("validates and saves a prepared spell list", () => {
+    const result = prepareSpells(wizard, ["thunderwave", "magic_missile"]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // Saves in canonical spell order.
+    expect(result.character.preparedSpells).toEqual([
+      "magic_missile",
+      "thunderwave",
+    ]);
+
+    expect(prepareSpells(wizard, ["cure_wounds"]).ok).toBe(false);
+    expect(prepareSpells(wizard, ["magic_missile", "magic_missile"]).ok).toBe(
+      false,
+    );
+    expect(prepareSpells(wizard, []).ok).toBe(false);
+    expect(prepareSpells({ ...wizard, className: "fighter" }, []).ok).toBe(false);
+
+    const weak = {
+      ...wizard,
+      abilities: { ...wizard.abilities, int: 8 },
+    };
+    const tooMany = prepareSpells(weak, ["magic_missile", "burning_hands"]);
+    expect(tooMany.ok).toBe(false);
   });
 
   it("uses the SRD slot progression for full and half casters", () => {

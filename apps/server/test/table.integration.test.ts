@@ -519,6 +519,51 @@ describe("multiplayer turn loop", () => {
     assert.equal(persisted?.maxHp, updated.maxHp);
   });
 
+  it("prepares leveled spells for a caster and blocks other players", async () => {
+    const created = await api("POST", "/api/table/characters", {
+      token: p3Token,
+      body: { name: "Mira Quill", ancestry: "Elf", className: "wizard" },
+    });
+    assert.equal(created.status, 200);
+    const wizard = created.body as Character;
+    assert.ok(wizard.preparedSpells.length > 0);
+
+    const foreign = await api(
+      "POST",
+      `/api/table/characters/${wizard.id}/prepared-spells`,
+      { token: p1Token, body: { spells: ["magic_missile"] } },
+    );
+    assert.equal(foreign.status, 403);
+
+    const prepared = await api(
+      "POST",
+      `/api/table/characters/${wizard.id}/prepared-spells`,
+      {
+        token: p3Token,
+        body: { spells: ["thunderwave", "magic_missile"] },
+      },
+    );
+    assert.equal(prepared.status, 200);
+    const updated = prepared.body as Character;
+    assert.deepEqual(updated.preparedSpells, ["magic_missile", "thunderwave"]);
+
+    const invalid = await api(
+      "POST",
+      `/api/table/characters/${wizard.id}/prepared-spells`,
+      { token: p3Token, body: { spells: ["cure_wounds"] } },
+    );
+    assert.equal(invalid.status, 409);
+
+    const after = await table(hostToken);
+    const persisted = after.characters.find(
+      (character) => character.id === wizard.id,
+    );
+    assert.deepEqual(persisted?.preparedSpells, [
+      "magic_missile",
+      "thunderwave",
+    ]);
+  });
+
   it("reclaims a seat with a recovery code and retires the old token", async () => {
     const reclaimed = await api("POST", "/api/join", {
       body: { code: joinCode, name: "Bri Stone", seatCode: p2SeatCode },

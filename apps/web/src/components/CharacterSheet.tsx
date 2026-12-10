@@ -7,9 +7,10 @@ import {
 import {
   CLASS_PRESETS,
   FEATS,
-  knownSpellsFor,
+  characterSpells,
   passiveSkillScore,
   pendingAbilityIncreases,
+  prepareCapFor,
   spellAttackBonus,
   spellSaveDC,
   spellSlotsFor,
@@ -33,8 +34,9 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
   const weaponMod = mod(character.abilities[preset.weapon.ability]);
   const attackBonus = character.proficiencyBonus + weaponMod;
 
-  const spells = knownSpellsFor(character.className, character.level);
+  const spells = characterSpells(character);
   const slots = spellSlotsFor(character.className, character.level);
+  const preparedCap = prepareCapFor(character);
   const spellDc = spellSaveDC(character);
   const spellAttack = spellAttackBonus(character);
   const pendingAsis = pendingAbilityIncreases(character);
@@ -188,6 +190,9 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
           <p>
             Spell save DC {spellDc}
             {spellAttack !== null ? ` · ${signed(spellAttack)} to hit` : ""}
+            {preparedCap > 0
+              ? ` · prepared ${spells.filter((spell) => spell.level > 0).length}/${preparedCap}`
+              : ""}
           </p>
         </div>
       )}

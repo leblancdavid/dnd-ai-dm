@@ -17,9 +17,10 @@ import {
   formatModifier,
   formatMonsterSaves,
   isMonsterKey,
-  knownSpellsFor,
+  characterSpells,
   passiveSkillScore,
   pendingAbilityIncreases,
+  prepareCapFor,
   remainingSlots,
   spellAttackBonus,
   spellSaveDC,
@@ -41,7 +42,8 @@ function characterSheet(character: Character, players: Player[]): string {
       )})`,
   ).join(" · ");
 
-  const spells = knownSpellsFor(character.className, character.level);
+  const spells = characterSpells(character);
+  const preparedCap = prepareCapFor(character);
   const slots = spellSlotsFor(character.className, character.level);
   const spellcasting =
     spells.length > 0
@@ -57,12 +59,17 @@ function characterSheet(character: Character, players: Player[]): string {
                 )
                 .join(", ")}`
             : "no slots",
-          `known ${spells
+          preparedCap > 0
+            ? `prepared ${spells.filter((spell) => spell.level > 0).length}/${preparedCap}`
+            : "",
+          `spells ${spells
             .map((spell) =>
               spell.level === 0 ? `${spell.name} (cantrip)` : `${spell.name} (L${spell.level})`,
             )
             .join(", ")}`,
-        ].join(" · ")
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : "";
 
   const pendingAsis = pendingAbilityIncreases(character);
