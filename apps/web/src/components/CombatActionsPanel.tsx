@@ -13,6 +13,8 @@ import {
   remainingMovement,
   remainingSlots,
   RETREAT_MOVEMENT_FEET,
+  spellAreaOrigins,
+  spellAreaTargets,
   spellRangeFeet,
   spellSlotsFor,
   spendCombatAction,
@@ -29,7 +31,7 @@ interface Props {
 
 export default function CombatActionsPanel({ character, combat, disabled, onAction }: Props) {
   const [choice, setChoice] = useState("attack");
-  const [targetId, setTargetId] = useState("");
+  const [selectionId, setSelectionId] = useState("");
   const [chosenSlot, setChosenSlot] = useState(0);
   const [destination, setDestination] = useState("");
   const turn = combatTurn(combat);
@@ -41,6 +43,10 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const stabilize = choice === "stabilize";
   const allies = actor ? stabilizationTargets(combat, actor) : [];
   const spell = spells.find(({ key }) => key === choice);
+  const areaSpell = spell?.areaRadiusFeet ? spell : undefined;
+  const origins = actor && areaSpell ? spellAreaOrigins(combat, actor, areaSpell) : [];
+  const origin = origins.find(({ id }) => id === selectionId);
+  const areaTargets = origin && areaSpell ? spellAreaTargets(combat, origin.id, areaSpell) : [];
   const budget = spendCombatAction(turn, spell);
   const targets = stabilize ? allies : combatActionTargets(combat, spell);
   const weapon = characterWeapon(character);
@@ -49,7 +55,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     const distance = actor ? encounterDistance(combat, actor, candidate) : null;
     return { candidate, distance, inRange: distance === null || (range !== null && distance <= range) };
   });
-  const target = targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === targetId)?.candidate;
+  const target = targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === selectionId)?.candidate;
   const destinations = actor ? encounterDestinations(combat, actor) : [];
   const movement = actor ? remainingMovement(combat, actor) : 0;
   const path = destinations.find(({ zoneId, moveCost }) => zoneId === destination && moveCost <= movement);
@@ -67,7 +73,12 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!target || disabled || !budget.ok || noSlot) return;
+    if (disabled || !budget.ok || noSlot) return;
+    if (areaSpell && origin) {
+      onAction({ kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel });
+      return;
+    }
+    if (!target) return;
     onAction(stabilize
       ? { kind: "stabilize", turnId: turn.id, targetId: target.id }
       : spell
@@ -165,31 +176,41 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           <span>Action</span>
           <select disabled={disabled} value={choice} onChange={(event) => {
             setChoice(event.target.value);
-            setTargetId("");
+            setSelectionId("");
             setChosenSlot(0);
           }}>
             <option value="attack">Attack · {weapon.name}</option>
             {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
             {spells.map((candidate) => (
-              <option key={candidate.key} value={candidate.key}>
-                {candidate.name} · {candidate.castingTime}
+              <option key={candidate.key} value={candidate.key} disabled={Boolean(candidate.areaRadiusFeet && !combat.layout)}>
+                {candidate.name} · {candidate.areaRadiusFeet && !combat.layout ? "requires positioned combat" : candidate.castingTime}
               </option>
             ))}
           </select>
         </label>
-        <label className="field">
-          <span>Target</span>
-          <select disabled={disabled || !targets.length} value={target?.id ?? ""} onChange={(event) => setTargetId(event.target.value)} required>
-            <option value="">{targets.length ? "Choose a target" : "No eligible targets"}</option>
-            {targetOptions.map(({ candidate, distance, inRange }) => (
-              <option key={candidate.id} value={candidate.id} disabled={!inRange}>
-                {candidate.name}{candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · {candidate.hp}/{candidate.maxHp} HP
-                {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
-                {!inRange ? " (out of range)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+        {areaSpell ? (
+          <label className="field">
+            <span>Center zone</span>
+            <select disabled={disabled || !origins.length} value={origin?.id ?? ""} onChange={(event) => setSelectionId(event.target.value)} required>
+              <option value="">{origins.length ? "Choose a center" : "No reachable centers"}</option>
+              {origins.map(({ id, name, distance }) => <option key={id} value={id}>{name} · {distance} ft</option>)}
+            </select>
+          </label>
+        ) : (
+          <label className="field">
+            <span>Target</span>
+            <select disabled={disabled || !targets.length} value={target?.id ?? ""} onChange={(event) => setSelectionId(event.target.value)} required>
+              <option value="">{targets.length ? "Choose a target" : "No eligible targets"}</option>
+              {targetOptions.map(({ candidate, distance, inRange }) => (
+                <option key={candidate.id} value={candidate.id} disabled={!inRange}>
+                  {candidate.name}{candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · {candidate.hp}/{candidate.maxHp} HP
+                  {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
+                  {!inRange ? " (out of range)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {spell && spell.level > 0 && (
           <label className="field">
             <span>Spell slot</span>
@@ -202,9 +223,17 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           </label>
         )}
       </div>
+      {origin && areaSpell && (
+        <p className="small" aria-live="polite">
+          <strong>{areaSpell.areaRadiusFeet} ft radius:</strong>{" "}
+          {areaTargets.length
+            ? areaTargets.map(({ name, id, kind }) => `${name}${id === character.id ? " (self)" : kind === "pc" ? " (ally)" : ""}`).join(", ")
+            : "No creatures in the area."}
+        </p>
+      )}
       {!budget.ok && <p className="muted small">{budget.error}</p>}
       <div className="decision-actions combat-action-buttons">
-        <button className="primary-button" type="submit" disabled={disabled || !budget.ok || !target || noSlot}>
+        <button className="primary-button" type="submit" disabled={disabled || !budget.ok || (!target && !origin) || noSlot}>
           {stabilize ? "Stabilize" : spell ? "Cast spell" : "Attack"}
         </button>
         <button className="ghost-button" type="button" disabled={disabled} onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>

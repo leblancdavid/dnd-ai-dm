@@ -79,6 +79,8 @@ export const SPELL_KEYS = [
   "guiding_bolt",
   "inflict_wounds",
   "shield_of_faith",
+  "shatter",
+  "fireball",
 ] as const;
 export type SpellKey = (typeof SPELL_KEYS)[number];
 export const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -292,6 +294,13 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     turnId: z.string().min(1),
     targetId: combatTargetId,
     spell: SpellKeySchema,
+    slotLevel: z.number().int().min(1).max(9).optional(),
+  }),
+  z.object({
+    kind: z.literal("area-spell"),
+    turnId: z.string().min(1),
+    spell: SpellKeySchema,
+    zoneId: z.string().min(1).max(80),
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({ kind: z.literal("end-turn"), turnId: z.string().min(1) }),

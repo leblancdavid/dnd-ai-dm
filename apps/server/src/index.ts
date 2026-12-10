@@ -1649,11 +1649,14 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ? `${actor.name} uses Dash, gaining additional movement this turn.`
         : `${actor.name} Disengages; their movement will not provoke opportunity attacks this turn.`);
     } else {
-      const spell = input.kind === "spell" ? SPELLS[input.spell] : undefined;
+      const spell = input.kind === "spell" || input.kind === "area-spell" ? SPELLS[input.spell] : undefined;
       if (spell && !supportsCombatSpell(spell)) {
         return { error: `${spell.name} needs DM adjudication. Describe your intent to the host.` };
       }
-      if (!combatActionTargets(combat, spell).some(({ id }) => id === input.targetId)) {
+      if (Boolean(spell?.areaRadiusFeet) !== (input.kind === "area-spell")) {
+        return { error: spell?.areaRadiusFeet ? "Choose a center zone for this spell." : "This spell does not target a zone." };
+      }
+      if (input.kind !== "area-spell" && !combatActionTargets(combat, spell).some(({ id }) => id === input.targetId)) {
         return { error: "Choose a valid target for this action." };
       }
       const context = createToolContext(
@@ -1663,7 +1666,11 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const name = input.kind === "attack" ? "attack" : "cast_spell";
       const result = input.kind === "attack"
         ? tools.attack.resolve({ attackerId: actor.id, targetId: input.targetId })
-        : tools.cast_spell.resolve({ spell: input.spell, targetId: input.targetId, slotLevel: input.slotLevel });
+        : tools.cast_spell.resolve({
+          spell: input.spell,
+          slotLevel: input.slotLevel,
+          ...(input.kind === "area-spell" ? { zoneId: input.zoneId } : { targetId: input.targetId }),
+        });
       if (!result.ok) return { error: result.error };
       const updated = context.combat ?? combat;
       outcome = combatOutcome(updated);

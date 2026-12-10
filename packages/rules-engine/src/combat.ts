@@ -20,7 +20,7 @@ import {
   RETREAT_MOVEMENT_FEET,
   zoneDistance,
 } from "./encounter-layout";
-import { SPELLS, type Spell } from "./spells";
+import { SPELLS, spellDamageRoll, spellRangeFeet, spellSaveDC, type Spell } from "./spells";
 import { damageHero, healHero, isDying, lifeAtZero, rollDeathSave } from "./vitality";
 
 export function randomId(): string {
@@ -178,14 +178,35 @@ function hasInitiative(combatant: Combatant): boolean {
   return canTakeTurn(combatant) || (!combatant.withdrawn && combatant.kind === "pc" && isDying(combatant));
 }
 
+function isCombatTarget(target: Combatant): boolean {
+  return !target.withdrawn &&
+    (target.hp > 0 || (target.kind === "pc" && lifeAtZero(target)?.status !== "dead"));
+}
+
 export function combatActionTargets(state: CombatState, spell?: Spell): Combatant[] {
   const actor = currentCombatant(state);
-  if (!actor) return [];
-  return state.combatants.filter((target) => {
-    const targetable = !target.withdrawn &&
-      (target.hp > 0 || (target.kind === "pc" && lifeAtZero(target)?.status !== "dead"));
-    return targetable && (spell?.resolution === "heal" || spell?.resolution === "ward" || target.id !== actor.id);
-  });
+  if (!actor || spell?.areaRadiusFeet) return [];
+  return state.combatants.filter((target) =>
+    isCombatTarget(target) && (spell?.resolution === "heal" || spell?.resolution === "ward" || target.id !== actor.id),
+  );
+}
+
+export function spellAreaOrigins(state: CombatState, caster: Combatant, spell: Spell) {
+  const { layout } = state;
+  const range = spellRangeFeet(spell);
+  if (!layout || !caster.zoneId || !spell.areaRadiusFeet || range === null) return [];
+  const start = caster.zoneId;
+  return layout.zones.map((zone) => ({ ...zone, distance: zoneDistance(layout, start, zone.id) }))
+    .filter(({ distance }) => distance <= range);
+}
+
+/** Positions are indivisible in this model: everyone in a zone in radius is affected. */
+export function spellAreaTargets(state: CombatState, originId: string, spell: Spell): Combatant[] {
+  const { layout } = state;
+  const radius = spell.areaRadiusFeet;
+  if (!layout || !radius) return [];
+  const zonesInArea = new Set(layout.zones.filter(({ id }) => zoneDistance(layout, originId, id) <= radius).map(({ id }) => id));
+  return state.combatants.filter((target) => isCombatTarget(target) && target.zoneId && zonesInArea.has(target.zoneId));
 }
 
 export function stabilizationTargets(state: CombatState, actor: Combatant): Combatant[] {
@@ -352,6 +373,7 @@ const MELEE_REACH = 5;
 
 const incapacitatingConditions = new Set(["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"]);
 const stopsDodging = new Set([...incapacitatingConditions, "grappled", "restrained"]);
+const failsPhysicalSaves = new Set(["paralyzed", "petrified", "stunned", "unconscious"]);
 
 export function canConcentrate(actor: Combatant): boolean {
   return canTakeTurn(actor) && !actor.conditions.some((condition) => incapacitatingConditions.has(condition));
@@ -388,6 +410,57 @@ export function describeConcentration(name: string, check?: ConcentrationCheck):
   const spell = SPELLS[check.spell].name;
   const roll = check.save ? ` (Constitution ${check.save.total} vs DC ${check.save.dc})` : "";
   return ` ${name} ${check.ended ? "loses" : "maintains"} concentration on ${spell}${roll}.`;
+}
+
+export function resolveSpellBurst(
+  state: CombatState,
+  caster: Character,
+  spell: Spell,
+  originId: string,
+  castLevel: number,
+  saveModifier: (target: Combatant, ability: Ability) => number,
+  rng: Rng = defaultRng,
+) {
+  const actor = currentCombatant(state);
+  const ability = spell.saveAbility;
+  const dc = spellSaveDC(caster);
+  if (!state.active || actor?.id !== caster.id || !ability || dc === null) return null;
+  const origin = spellAreaOrigins(state, actor, spell).find(({ id }) => id === originId);
+  if (!origin) return null;
+  const damage = spellDamageRoll(spell, caster.level, castLevel, rng);
+  if (!damage) return null;
+  const saves = spellAreaTargets(state, originId, spell).map((target) => {
+    const autoFails = (ability === "dex" || ability === "str") &&
+      (target.hp === 0 || target.conditions.some((condition) => failsPhysicalSaves.has(condition)));
+    return {
+      target,
+      save: autoFails ? null : savingThrow({ modifier: saveModifier(target, ability), dc, mode: combatSaveMode(target, ability), rng }),
+    };
+  });
+  const updated = new Map<string, Combatant>();
+  const results = saves.map(({ target, save }) => {
+    const dealt = save?.success ? (spell.halfOnSave ? Math.floor(damage.total / 2) : 0) : damage.total;
+    const aftermath = resolveCombatDamage(target, dealt, false, rng);
+    updated.set(target.id, aftermath.target);
+    return {
+      targetId: target.id,
+      name: target.name,
+      save,
+      damage: dealt,
+      hp: aftermath.target.hp,
+      maxHp: aftermath.target.maxHp,
+      life: aftermath.target.life,
+      concentration: aftermath.concentration,
+    };
+  });
+  return {
+    origin,
+    damage,
+    ability,
+    dc,
+    results,
+    state: { ...state, combatants: state.combatants.map((target) => updated.get(target.id) ?? target) },
+  };
 }
 
 function isDodging(target: Combatant): boolean {

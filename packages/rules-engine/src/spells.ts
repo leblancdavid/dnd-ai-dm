@@ -33,6 +33,8 @@ export interface Spell {
   range: string;
   duration: string;
   concentration?: boolean;
+  /** Radius about a chosen position in a positioned encounter. */
+  areaRadiusFeet?: number;
   resolution: SpellResolution;
   attackType?: "melee" | "ranged";
   saveAbility?: Ability;
@@ -255,6 +257,42 @@ export const SPELLS: Record<SpellKey, Spell> = {
     concentration: true,
     resolution: "ward",
     description: "A creature gains +2 AC while you concentrate, for up to 10 minutes in combat.",
+  },
+  shatter: {
+    key: "shatter",
+    name: "Shatter",
+    level: 2,
+    school: "evocation",
+    classes: ["wizard"],
+    castingTime: "action",
+    range: "60 feet",
+    duration: "Instantaneous",
+    resolution: "save",
+    areaRadiusFeet: 10,
+    saveAbility: "con",
+    damage: "3d8",
+    damageType: "thunder",
+    halfOnSave: true,
+    upcastDice: 1,
+    description: "Creatures within 10 feet of the chosen point make a Constitution save, taking half damage on a success.",
+  },
+  fireball: {
+    key: "fireball",
+    name: "Fireball",
+    level: 3,
+    school: "evocation",
+    classes: ["wizard"],
+    castingTime: "action",
+    range: "150 feet",
+    duration: "Instantaneous",
+    resolution: "save",
+    areaRadiusFeet: 20,
+    saveAbility: "dex",
+    damage: "8d6",
+    damageType: "fire",
+    halfOnSave: true,
+    upcastDice: 1,
+    description: "Creatures within 20 feet of the chosen point make a Dexterity save, taking half damage on a success.",
   },
 };
 

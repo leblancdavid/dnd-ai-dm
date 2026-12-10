@@ -918,6 +918,82 @@ describe("campaign plans and session decisions", () => {
 });
 
 describe("structured combat", () => {
+  it("resolves a zone spell against enemies and allies with one damage roll and individual saves", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A rock quarry", tone: "heroic" },
+    })).body as SessionResponse;
+    const join = async (name: string, className: "wizard" | "fighter") => {
+      const { token } = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token, body: { name, className, ancestry: "Human" },
+      });
+      assert.equal(created.status, 200);
+      return { token, hero: created.body as Character };
+    };
+    const mage = await join("Ada", "wizard");
+    const fighter = await join("Bri", "fighter");
+    const awarded = await api("POST", `/api/table/characters/${mage.hero.id}/xp`, {
+      token: host.token, body: { amount: 900 },
+    });
+    assert.equal(awarded.status, 200);
+    const wizard = (awarded.body as { character: Character }).character;
+    assert.equal((await api("POST", `/api/table/characters/${wizard.id}/prepared-spells`, {
+      token: mage.token, body: { spells: ["shatter"] },
+    })).status, 200);
+    const layout = encounterLayout("barricaded-approach");
+    layout.zones.push({ id: "ridge", name: "Far ridge" });
+    layout.paths.push({ from: "enemy", to: "ridge", feet: 50 });
+    const dice = [0.99, 0.5, 0.2, 0];
+    const combat = startCombat({
+      characters: [wizard, fighter.hero], monsters: [{ kind: "goblin", count: 2 }],
+      layout, rng: () => dice.shift() ?? 0,
+    });
+    const [near, far] = combat.combatants.filter(({ kind }) => kind === "monster");
+    combat.combatants = combat.combatants.map((combatant) => {
+      if (combatant.id === wizard.id) return { ...combatant, zoneId: "exit" };
+      if (combatant.id === near.id) return { ...combatant, zoneId: "middle" };
+      return combatant;
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const cast = (body: object, token = mage.token) => api("POST", "/api/table/combat/actions", {
+      token, body: { ...body, spell: "shatter", slotLevel: 2, turnId: combatTurn(combat).id },
+    });
+    const area = { kind: "area-spell", zoneId: "middle" };
+    assert.equal((await cast(area, fighter.token)).status, 403);
+    assert.equal((await cast({ kind: "spell", targetId: near.id })).status, 409);
+    assert.equal((await cast({ ...area, zoneId: "ridge" })).status, 409);
+    assert.equal((await cast({ ...area, zoneId: "unknown" })).status, 409);
+    assert.ok((await table(mage.token)).characters.find(({ id }) => id === wizard.id)?.slotsUsed.every((used) => used === 0));
+
+    const rolls = [0.38, 0.38, 0.38, 0.99, 0];
+    t.mock.method(Math, "random", () => {
+      assert.ok(rolls.length, "No reroll of the shared damage or individual saves");
+      return rolls.shift()!;
+    });
+    assert.equal((await cast(area)).status, 200);
+    assert.equal((await cast(area)).status, 409);
+    assert.deepEqual(rolls, []);
+    const resolved = await table(mage.token);
+    assert.equal(resolved.combat?.turn?.action, "leveled-spell");
+    assert.equal(resolved.characters.find(({ id }) => id === wizard.id)?.slotsUsed[1], 1);
+    assert.equal(resolved.characters.find(({ id }) => id === wizard.id)?.hp, wizard.hp);
+    assert.equal(resolved.characters.find(({ id }) => id === fighter.hero.id)?.hp, fighter.hero.hp - 6);
+    assert.equal(resolved.combat?.combatants.find(({ id }) => id === near.id)?.hp, 0);
+    assert.equal(resolved.combat?.combatants.find(({ id }) => id === far.id)?.hp, far.hp);
+    const result = resolved.messages.at(-1)?.toolEvents[0]?.result as {
+      damage: { total: number };
+      targets: { targetId: string; save: { success: boolean }; damage: number }[];
+    };
+    assert.equal(result.damage.total, 12);
+    assert.deepEqual(result.targets.map(({ targetId, save, damage }) => [targetId, save.success, damage]), [
+      [fighter.hero.id, true, 6],
+      [near.id, false, 12],
+    ]);
+  });
+
   it("saves Shield of Faith and lets its owner end it outside their turn", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A mountain shrine", tone: "heroic" },

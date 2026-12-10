@@ -11,7 +11,7 @@ import type {
   CombatState,
   Player,
 } from "@dnd/shared";
-import { advanceTurn, BESTIARY, createCharacterDraft } from "@dnd/rules-engine";
+import { advanceTurn, BESTIARY, createCharacterDraft, encounterLayout } from "@dnd/rules-engine";
 
 // Tools open the same SQLite module as the server, so point it at a throwaway
 // database before importing them. No listener or real narration is involved.
@@ -174,6 +174,36 @@ function harness(
 }
 
 describe("cast_spell tool", () => {
+  it("advances initiative if a wizard is downed by their own Fireball", async (t) => {
+    const wizard = makeCharacter("wizard", "pc-wizard", { level: 5, hp: 1, preparedSpells: ["fireball"] });
+    const combat = combatWith(wizard);
+    const noPositions = harness([wizard], { actingId: wizard.id, combat });
+    const rejected = await run(noPositions.tools, "cast_spell", { spell: "fireball", zoneId: "party" });
+    assert.equal(rejected.ok, false);
+    assert.deepEqual(noPositions.party()[0].slotsUsed, []);
+
+    combat.layout = encounterLayout("open-approach");
+    combat.combatants[0].zoneId = "party";
+    combat.combatants[1].zoneId = "enemy";
+    const fallen = makeCharacter("cleric", "pc-cleric", { hp: 0, life: { status: "stable" } });
+    combat.combatants.push({ ...combatWith(fallen).combatants[0], life: fallen.life, zoneId: "middle" });
+    const positioned = harness([wizard, fallen], { actingId: wizard.id, combat });
+    const rolls = Array<number>(9).fill(0);
+    t.mock.method(Math, "random", () => {
+      assert.ok(rolls.length, "The unconscious cleric must not roll a Dexterity save");
+      return rolls.shift()!;
+    });
+    const cast = await run(positioned.tools, "cast_spell", { spell: "fireball", zoneId: "party" });
+    assert.equal(cast.ok, true);
+    const next = positioned.combat()!;
+    assert.deepEqual(rolls, []);
+    assert.equal(next.turnIndex, 1);
+    assert.equal(next.combatants[1].hp, BESTIARY.goblin.hp);
+    assert.deepEqual(next.combatants[0].life, { status: "dying", successes: 0, failures: 0 });
+    assert.deepEqual(next.combatants[2].life, { status: "dying", successes: 0, failures: 1 });
+    assert.equal(positioned.party()[0].slotsUsed[2], 1);
+  });
+
   it("checks Shield of Faith concentration when the caster takes direct damage", async (t) => {
     const cleric = makeCharacter("cleric", "pc-cleric", { preparedSpells: ["shield_of_faith"] });
     const freePlay = harness([cleric], { actingId: cleric.id });

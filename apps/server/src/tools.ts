@@ -56,6 +56,7 @@ import {
   rollExpression,
   randomId,
   resolveCombatDamage,
+  resolveSpellBurst,
   resolveCombatDeathSave,
   savingThrow,
   savingThrowModifier,
@@ -700,7 +701,7 @@ export function buildTools(
 
     cast_spell: combatTool({
       description:
-        "Resolve a spell cast by the character taking this turn: consumes a spell slot, rolls spell attacks, saving throws or damage/healing with the rules engine, and applies the result. Use for known spells only.",
+        "Resolve a spell cast by the character taking this turn: consumes a spell slot, rolls spell attacks, saving throws or damage/healing with the rules engine, and applies the result. Use for known spells only. Shatter and Fireball take a zoneId instead of a targetId in positioned combat.",
       parameters: z.object({
         spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
         targetId: z
@@ -709,6 +710,7 @@ export function buildTools(
           .describe(
             "Combatant id in combat, or character id outside it. Defaults to the caster for healing spells.",
           ),
+        zoneId: z.string().min(1).max(80).optional().describe("Center zone for Shatter or Fireball. Affects allies and enemies in range of the center."),
         slotLevel: z
           .number()
           .int()
@@ -723,7 +725,7 @@ export function buildTools(
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-      resolve: ({ spell: spellKey, targetId, slotLevel, advantage }) => {
+      resolve: ({ spell: spellKey, targetId, zoneId, slotLevel, advantage }) => {
         const character = ctx.actingCharacter;
         if (!character || character.hp <= 0) {
           return fail(
@@ -742,6 +744,12 @@ export function buildTools(
 
         const combat = ctx.combat?.active ? ctx.combat : null;
         if (spell.concentration && !combat) return fail(`${spell.name} is tracked during combat only.`);
+        if (spell.areaRadiusFeet) {
+          if (!combat?.layout) return fail(`${spell.name} needs a positioned encounter.`);
+          if (!zoneId || targetId !== undefined) return fail(`Choose a center zone for ${spell.name}, without an individual target.`);
+        } else if (zoneId !== undefined) {
+          return fail(`${spell.name} does not target a zone.`);
+        }
         let spentTurn: CombatTurn | undefined;
         if (combat) {
           const current = currentCombatant(combat);
@@ -756,7 +764,7 @@ export function buildTools(
           spentTurn = spent.turn;
         }
 
-        const needsTarget = spell.resolution !== "utility";
+        const needsTarget = spell.resolution !== "utility" && !spell.areaRadiusFeet;
         const target = targetId ?? (spell.resolution === "heal" || spell.resolution === "ward" ? character.id : null);
         if (needsTarget && !target) {
           return fail(
@@ -810,9 +818,12 @@ export function buildTools(
           slotsRemaining = spent.remaining;
         }
 
-        const finish = (summary: string, extra: Record<string, unknown>) => {
+        const finish = (summary: string, extra: Record<string, unknown>, updatedCombat = ctx.combat) => {
+          if (spentTurn && updatedCombat?.active) {
+            const next = { ...updatedCombat, turn: spentTurn };
+            ctx.saveCombat(currentCombatant(next)?.hp === 0 ? advanceTurn(next).state : next);
+          }
           if (slotsUsed) ctx.saveCharacter({ ...(ctx.actingCharacter ?? character), slotsUsed });
-          if (spentTurn && ctx.combat?.active) ctx.saveCombat({ ...ctx.combat, turn: spentTurn });
           return ok(summary, extra);
         };
         const caster = character;
@@ -821,6 +832,24 @@ export function buildTools(
           slotUsed > 0
             ? ` Spent a level ${slotUsed} slot (${slotsRemaining} remaining).`
             : "";
+
+        if (spell.areaRadiusFeet && combat && zoneId) {
+          const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor);
+          if (!burst) return fail(`Choose a center zone within ${spell.range} for ${spell.name}.`);
+          const affected = burst.results.map(({ name, save, damage, hp, maxHp, life, concentration }) => {
+            const saveLine = save
+              ? `${save.total} vs DC ${save.dc} (${save.success ? "success" : "failure"})`
+              : `automatic failure vs DC ${burst.dc}`;
+            const status = life ? `, ${life.status}` : hp === 0 ? ", down" : "";
+            return `${name}: ${ABILITY_LABELS[burst.ability]} ${saveLine}, ${damage} damage, ${hp}/${maxHp} HP${status}.${describeConcentration(name, concentration)}`;
+          });
+          const outcomes = affected.length ? affected.join(" ") : "No creatures are in the area.";
+          return finish(
+            `${caster.name} casts ${spell.name} centered on ${burst.origin.name}: ${burst.damage.total} ${spell.damageType} damage (${burst.damage.expression}). ${outcomes}${slotNote}`,
+            { spell: spell.key, slotLevel: slotUsed, zoneId, dc: burst.dc, damage: burst.damage, targets: burst.results },
+            burst.state,
+          );
+        }
 
         if (spell.key === "shield_of_faith" && combat && target) {
           const warded = findCombatant(target);

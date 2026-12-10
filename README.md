@@ -58,6 +58,10 @@ invent a roll or quietly heal a character.
   concentration, or the encounter ends. Damage to the caster triggers a
   Constitution save if they are still conscious. The initiative panel shows
   the effect, and backups preserve it in active encounters.
+- **Area spells in positioned combat** — wizards can center Shatter or Fireball
+  on an in-range zone and preview the creatures affected, including allies and
+  themselves. The engine rolls damage once and resolves a separate save for
+  each affected creature. Distances are measured between zones.
 - **Supplies and equipment** — prepared rewards can give a usable healing potion
   or equipment from a small catalog. Heroes can change equipped gear in free
   play and spend Hit Dice on a short rest. Fighters can use Second Wind once per
@@ -264,7 +268,7 @@ SQLite file. Delete it to reset.
 - `POST /api/table/combat/start` — host starts a fight from chosen monsters.
 - `POST /api/table/actions` — submit a turn action (202; result arrives via SSE).
 - `POST /api/table/combat/actions` — active player attacks, casts a supported
-  spell, moves, Dashes, Disengages, Dodges, retreats, stabilizes an ally, rolls a
+  spell at a creature or zone, moves, Dashes, Disengages, Dodges, retreats, stabilizes an ally, rolls a
   death save, drinks a potion, uses Second Wind, or ends their turn using the
   current turn ID.
 - `POST /api/table/combat/concentration/end` — the caster's owner or the host
