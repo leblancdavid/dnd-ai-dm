@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { EncounterPresetSchema, type EncounterPreset } from "@dnd/shared";
+import {
+  EncounterPresetSchema,
+  encounterMonsters,
+  plannedPartySize,
+  type CampaignPlan,
+  type EncounterPreset,
+} from "@dnd/shared";
 import {
   BESTIARY,
   MONSTER_KEYS,
@@ -10,6 +16,8 @@ import { api } from "../api";
 interface Props {
   token: string;
   disabled?: boolean;
+  plan?: CampaignPlan;
+  partySize: number;
   onStarted: () => void;
   onError: (message: string) => void;
 }
@@ -26,6 +34,8 @@ function errorMessage(error: unknown): string {
 export default function StartCombatPanel({
   token,
   disabled = false,
+  plan,
+  partySize,
   onStarted,
   onError,
 }: Props) {
@@ -33,8 +43,21 @@ export default function StartCombatPanel({
   const [reason, setReason] = useState("");
   const [layout, setLayout] = useState<EncounterPreset | "">("close-quarters");
   const [starting, setStarting] = useState(false);
+  const [selectedEncounter, setSelectedEncounter] = useState("");
 
   const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
+  const range = plan?.partyRange;
+  const rosterSize = range && plannedPartySize(range, partySize);
+  const selected = selectedEncounter !== "" ? plan?.encounters[Number(selectedEncounter)] : undefined;
+
+  const loadRoster = () => {
+    if (!selected || !rosterSize) return;
+    const nextCounts: Record<string, number> = {};
+    for (const monster of encounterMonsters(selected, rosterSize)) {
+      nextCounts[monster] = (nextCounts[monster] ?? 0) + 1;
+    }
+    setCounts(nextCounts);
+  };
 
   const setCount = (kind: string, value: number) => {
     const clamped = Math.max(0, Math.min(12, Math.floor(value) || 0));
@@ -69,6 +92,25 @@ export default function StartCombatPanel({
         Choose enemies to throw at the party. Initiative is rolled by the engine
         and enemy turns are resolved automatically.
       </p>
+
+      {plan && rosterSize && (
+        <>
+          <label className="field">
+            <span>Prepared encounter</span>
+            <select value={selectedEncounter} onChange={(event) => setSelectedEncounter(event.target.value)}>
+              <option value="">Choose an encounter</option>
+              {plan.encounters.map(({ kind, areaId, prep, setup }, index) => kind === "combat" && (
+                <option key={index} value={index}>
+                  Act {prep?.act} · {plan.areas.find(({ id }) => id === areaId)?.name} · {setup}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="ghost-button" onClick={loadRoster} disabled={!selected || !partySize}>
+            Load {rosterSize}-hero roster
+          </button>
+        </>
+      )}
 
       <ul className="monster-picker">
         {MONSTER_KEYS.map((kind) => {

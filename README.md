@@ -11,9 +11,10 @@ invent a roll or quietly heal a character.
 
 ## What works today
 
-- **Campaign generation** — choose a one-off, short, medium, or long campaign.
-  The host sees a private plan with the main story, side stories, connected
-  areas, NPCs, encounters, and detour guidance. Players see the opening area.
+- **Pre-game campaign generation** — choose a length and player range. The AI
+  prepares the full story through its possible endings, with connected areas,
+  history, NPCs, side quests, encounters, puzzles, traps, and loot. The host gets
+  the saved private plan; players see the opening and discover the world in play.
 - **Session continuity** — the host can pause or resume a session. Directed
   free-play decisions stay pending while paused, and players can choose a
   suggestion, type or dictate their own answer, pass, or do nothing.
@@ -93,7 +94,7 @@ invent a roll or quietly heal a character.
 
 - **Node 22.5+** (uses the built-in `node:sqlite` module; developed on Node 22).
 - A modern browser. Chrome or Edge for dictation.
-- Optional: an OpenAI API key for the real Dungeon Master.
+- Optional: an OpenAI API key for AI campaign generation and live narration.
 
 ## Quick start
 
@@ -122,7 +123,10 @@ It listens on all interfaces, so other devices on the LAN can open
 
 ## Playing with a group
 
-1. On the host machine open `#/dm` → **New campaign**.
+1. On the host machine open `#/dm` → **New campaign**. Pick a length and the
+   minimum and maximum number of players (1–8; defaults to 3–5). Use the same
+   number for a fixed-size party. Once generation completes, review
+   **Campaign plan · Host only** before sharing the join code.
 2. The DM console shows a five-character **join code**. Share the code or the
    **Copy player link** button (`#/play?code=…`, code prefilled).
 3. Each player opens the link on their device, enters a name, and builds a hero.
@@ -131,7 +135,10 @@ It listens on all interfaces, so other devices on the LAN can open
 4. In free play anyone can describe an action; the DM calls for rolls and
    narrates. The host can also direct scenes and voice NPCs.
 5. When the host starts combat (sidebar **Start combat** panel, or the model's
-   combat tool), the initiative panel appears. Only the active hero's owner can
+   combat tool), the initiative panel appears. The host can load a prepared
+   encounter roster and adjust it before starting combat. Rosters are selected
+   for the current number of adventuring heroes, using the closest prepared
+   size if the group is outside the configured range. Only the active hero's owner can
    submit an action. Enemy turns resolve automatically; the host can still
    advance turns or end the fight.
 6. If a player changes devices, they join with the table code plus their recovery
@@ -174,7 +181,7 @@ rather than trusting the model.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | — | Enables real narration. |
+| `OPENAI_API_KEY` | — | Enables AI campaign generation and live narration. |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Any chat model that supports tool calls. |
 | `DM_MODE` | `auto` | `auto` = OpenAI when a key exists, else mock; `openai` = require a key; `mock` = always canned. |
 | `PORT` | `8787` | API and production client port. |
@@ -198,8 +205,9 @@ SQLite file. Delete it to reset.
 ## API surface
 
 - `GET /api/health`
-- `POST /api/campaigns` — create a campaign, returns host token, seat code and
-  state.
+- `POST /api/campaigns` — generate and save a complete plan before opening the
+  table. Accepts `length` and `partyRange: { min, max }` and returns the host
+  token, seat code and state after validation.
 - `POST /api/campaigns/import` — restore a JSON backup as a new campaign and
   return a new host session.
 - `POST /api/join` — join by code; pass `seatCode` to reclaim an existing seat.

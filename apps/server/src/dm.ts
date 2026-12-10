@@ -1,6 +1,14 @@
 import { openai } from "@ai-sdk/openai";
 import { streamText } from "ai";
-import type { CampaignPlan, CampaignPlayView, ChatMessage, DmEvent, ToolEvent } from "@dnd/shared";
+import {
+  encounterMonsters,
+  plannedPartySize,
+  type CampaignPlan,
+  type CampaignPlayView,
+  type ChatMessage,
+  type DmEvent,
+  type ToolEvent,
+} from "@dnd/shared";
 import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
@@ -45,9 +53,7 @@ export async function runDmTurn(args: {
       party: context.party,
       combat: context.combat,
     }),
-    args.plan
-      ? `## Private campaign blueprint\n${JSON.stringify(args.plan)}\nUse the blueprint as guidance. Reveal secrets only when earned in play, respect established outcomes, and use the detour guidance if the party leaves the planned route.`
-      : "",
+    args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
     args.progress
       ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the current location and quest statuses as established. Do not claim travel or quest changes have been recorded until the host records them in the campaign journal.`
       : "",
@@ -140,6 +146,34 @@ export async function runDmTurn(args: {
   }
 
   return { text: text.trim(), toolEvents };
+}
+
+function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
+  const range = plan.partyRange;
+  const size = range && plannedPartySize(range, partySize);
+  const blueprint = size
+    ? {
+        ...plan,
+        encounters: plan.encounters.map((encounter) => ({
+          ...encounter,
+          monsterKeys: encounterMonsters(encounter, size),
+          prep: encounter.prep && {
+            act: encounter.prep.act,
+            trigger: encounter.prep.trigger,
+            aftermath: encounter.prep.aftermath,
+          },
+        })),
+      }
+    : plan;
+
+  return [
+    "## Private campaign blueprint",
+    JSON.stringify(blueprint),
+    "This campaign was prepared before play. Treat its history, NPC motives, clues, encounters, rewards, and possible endings as established. Improvise reactions to player choices within the plan and use its detour guidance. Do not rewrite the plot or add new major arcs. Reveal secrets only when earned and respect outcomes already established in play.",
+    size
+      ? `The adventuring roster has ${partySize} heroes. Combat monsterKeys are already selected for ${size}, the closest prepared party size. Use that roster for planned combat unless established events changed it; count duplicate keys as separate creatures. Use actual hero count for per-hero rewards and the noncombat party guidance.`
+      : "",
+  ].filter(Boolean).join("\n");
 }
 
 /* ------------------------------------------------------------------ */

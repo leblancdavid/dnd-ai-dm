@@ -659,7 +659,7 @@ export default function TableView({ session, onLeave }: Props) {
               onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
             />
           )}
-          {state.plan && isDm && <CampaignPlanPanel plan={state.plan} />}
+          {state.plan && isDm && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
           <CampaignJournal
             progress={state.play.progress}
             plan={isDm ? state.plan : undefined}
@@ -750,7 +750,9 @@ export default function TableView({ session, onLeave }: Props) {
               </header>
               <StartCombatPanel
                 token={session.token}
-                 disabled={resolving || paused || Boolean(decision)}
+                disabled={resolving || paused || Boolean(decision)}
+                plan={state.plan}
+                partySize={state.characters.length}
                 onStarted={() => setError(null)}
                 onError={setError}
               />

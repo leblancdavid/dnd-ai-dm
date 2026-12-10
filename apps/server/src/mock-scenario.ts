@@ -1,0 +1,194 @@
+import { CAMPAIGN_SCOPE, type Scenario } from "@dnd/shared";
+
+type Blueprint = Scenario["blueprint"];
+type Encounter = Blueprint["encounters"][number];
+type Scene = Omit<Encounter, "prep" | "monsterKeys"> & Pick<Encounter["prep"], "trigger" | "aftermath">;
+
+const openingAreas = [
+  { id: "inn", name: "Drowned Lantern", description: "A warm inn with rain hammering the shutters." },
+  { id: "marsh", name: "Marsh Causeway", description: "A narrow path through standing water." },
+  { id: "bell", name: "Bell Chamber", description: "A flooded vault beneath the marsh." },
+];
+
+const chapters = [
+  {
+    area: { id: "watch", name: "Flood Watch", description: "An abandoned hut overlooking a bank of reed beds." },
+    route: { from: "marsh", to: "watch", description: "Wade along the line of red marker poles." },
+    npc: { name: "Tern", role: "Flood watcher", motive: "Prove that the tide markers have been moved.", areaId: "watch" },
+    milestone: {
+      areaId: "watch", objective: "Find a safe route across the marsh before high water.",
+      clue: {
+        revelation: "Two red poles mark a raised path to the sluice.",
+        discovery: "Reconstruct the route from Tern's chart.",
+        fallback: "Watch on driftwood from the causeway: it grounds on the raised path.",
+      },
+    },
+    sideStory: { title: "The false markers", areaId: "watch", hook: "Tern needs witnesses to check the marker poles.", outcome: "Expose the false route or Tern posts a warning alone." },
+    history: { event: "The flood watch was abandoned after a disputed warning.", presentDayImpact: "The old charts are useful but the town no longer follows them." },
+    reward: { areaId: "watch", title: "Watcher’s cache", condition: "Help Tern mark the raised path.", loot: "Two lanterns and a vial of lamp oil." },
+    scenes: [
+      { areaId: "watch", kind: "exploration", trigger: "The party inspects the hut.", setup: "Tern's tide chart has torn in two.", objective: "Identify a safe route.", alternatives: "Ask Tern to redraw it from memory.", aftermath: "The party finds the raised path or must wait for it to emerge." },
+      { areaId: "marsh", kind: "hazard", trigger: "The party follows the red poles.", setup: "A surge washes over the raised path.", objective: "Reach a stable bank.", alternatives: "Take shelter on a marker platform until the surge passes.", aftermath: "A delay brings the next flood closer." },
+    ] satisfies Scene[],
+  },
+  {
+    area: { id: "hall", name: "Council Hall", description: "A stone hall with high windows and a waterline across the doors." },
+    route: { from: "inn", to: "hall", description: "Follow the uphill lane past the public well." },
+    npc: { name: "Ivo Pell", role: "Council clerk", motive: "Convince the council to protect the lower streets.", areaId: "hall" },
+    milestone: {
+      areaId: "hall", objective: "Secure help for the threatened streets.",
+      clue: {
+        revelation: "The original relief channel can divert water away from town.",
+        discovery: "Ivo reads the old sluice charter aloud.",
+        fallback: "Ansel kept a copy of the charter in the inn.",
+      },
+    },
+    sideStory: { title: "The locked stores", areaId: "hall", hook: "Ivo asks for help releasing winter stores to displaced families.", outcome: "Secure rations or leave Ivo to organize a smaller pantry." },
+    history: { event: "The council diverted the relief channel to supply the mill.", presentDayImpact: "Opening the old channel saves streets but floods the mill yard." },
+    reward: { areaId: "hall", title: "Council stores", condition: "Secure approval to open the stores.", loot: "One day's rations per hero and one healer's kit for the party." },
+    scenes: [
+      { areaId: "hall", kind: "social", trigger: "The party asks the council for help.", setup: "Mill owners call the threat exaggerated.", objective: "Get labor for the relief channel.", alternatives: "Recruit volunteers in the inn.", aftermath: "Help arrives quickly or the party must work with a small volunteer crew." },
+      { areaId: "hall", kind: "exploration", trigger: "The party searches the archive.", setup: "Old charters lie in an overflowing cabinet.", objective: "Find the channel instructions.", alternatives: "Ask Ansel for his copy.", aftermath: "The party can choose whether and when to divert the flood." },
+      { areaId: "inn", kind: "social", trigger: "Residents learn the relief channel may open.", setup: "The mill hands seek a promise that they will be compensated.", objective: "Keep them working alongside the volunteers.", alternatives: "Help them move tools to higher ground.", aftermath: "They pitch in or leave to protect their livelihoods." },
+    ] satisfies Scene[],
+  },
+  {
+    area: { id: "ferry", name: "Old Ferry Landing", description: "A high wooden landing overlooking the flooded fields." },
+    route: { from: "marsh", to: "ferry", description: "Follow the mooring posts along the flood bank." },
+    npc: { name: "Sella Reed", role: "Ferrier", motive: "Get stranded households across before dark.", areaId: "ferry" },
+    milestone: {
+      areaId: "ferry", objective: "Open an evacuation route before the final surge.",
+      clue: {
+        revelation: "The old towpath stays above the surge and reaches the bell stair.",
+        discovery: "Sella points it out from the landing.",
+        fallback: "The path appears on the reverse of the relief-channel charter.",
+      },
+    },
+    sideStory: { title: "The ferrier’s log", areaId: "ferry", hook: "Sella wants a passenger ledger recovered from a half-sunk boat.", outcome: "Account for the households or leave Sella to ask at each shelter." },
+    history: { event: "The ferry replaced a towpath cut into the old embankment.", presentDayImpact: "The path survives even when the ferry cannot cross." },
+    reward: { areaId: "ferry", title: "Ferrier’s thanks", condition: "Recover the ledger.", loot: "12 silver pieces and a length of silk rope." },
+    scenes: [
+      { areaId: "ferry", kind: "social", trigger: "The first evacuees arrive.", setup: "Two families argue over space on the ferry.", objective: "Agree on who should board first.", alternatives: "Take able walkers to the towpath.", aftermath: "The ferry departs once families have a viable route." },
+      { areaId: "ferry", kind: "hazard", trigger: "A boat pulls against its mooring.", setup: "The mooring line has nearly chafed through.", objective: "Keep the boat from drifting into the flooded fields.", alternatives: "Abandon the crossing and use the towpath.", aftermath: "The party preserves the ferry or evacuates in slower groups." },
+      { areaId: "ferry", kind: "exploration", trigger: "The party follows the old towpath.", setup: "Willows hide the higher landing.", objective: "Mark a safe path for later arrivals.", alternatives: "Ask Sella to send a guide.", aftermath: "Evacuees have a marked route or depend on their guide." },
+      { areaId: "marsh", kind: "social", trigger: "The rear group reaches the causeway.", setup: "A resident refuses to abandon a stranded mule.", objective: "Get the rear group to safety.", alternatives: "Lead the mule via the marked path or leave feed on a dry bank.", aftermath: "The group clears the causeway, with or without the mule." },
+    ] satisfies Scene[],
+  },
+];
+
+export function mockScenario(input: Pick<Scenario, "setting" | "tone"> & {
+  name?: string;
+  length: keyof typeof CAMPAIGN_SCOPE;
+  partyRange: { min: number; max: number };
+}): Scenario {
+  const { setting, tone, length, partyRange: { min, max } } = input;
+  const scope = CAMPAIGN_SCOPE[length];
+  const activeChapters = chapters.slice(0, scope.acts - 1);
+  const goblins = (players: number) => Array.from({ length: Math.ceil(players / 2) }, () => "goblin");
+  const encounters: Encounter[] = [
+    {
+      areaId: "marsh", kind: "combat", setup: "Goblins guard a dry crossing above the flood.", objective: "Reach the sluice stair.",
+      monsterKeys: goblins(min), alternatives: "Trade supplies for passage or wait for the next low tide.",
+      prep: {
+        act: 1, trigger: "The party approaches the crossing.", aftermath: "If driven off, the goblins abandon the crossing and seek shelter upriver.",
+        partyVariants: Array.from({ length: max - min }, (_, index) => {
+          const players = min + index + 1;
+          return { players, monsterKeys: goblins(players) };
+        }),
+      },
+    },
+    ...activeChapters.flatMap(({ scenes }, index) => scenes.map(({ trigger, aftermath, ...scene }) => ({
+      ...scene, monsterKeys: [], prep: { act: index + 1, trigger, aftermath, partyVariants: [] },
+    }))),
+    {
+      areaId: "bell", kind: "hazard", setup: "Brown water forces open cracks in the bell chamber.", objective: "Keep a way out of the chamber.",
+      monsterKeys: [], alternatives: "Operate the relief wheel from the top landing.",
+      prep: { act: scope.acts, trigger: "The next surge reaches the chamber.", aftermath: "The stair becomes unsafe until the pressure drops.", partyVariants: [] },
+    },
+    {
+      areaId: "bell", kind: "exploration", setup: "The bell's bronze fittings tremble loose.", objective: "Repair the seal or open the relief wheel.",
+      monsterKeys: [], alternatives: "Retreat and warn the town before the final surge.",
+      prep: { act: scope.acts, trigger: "The party reaches the landing.", aftermath: "The chamber holds, the old channel opens, or the vault floods.", partyVariants: [] },
+    },
+  ];
+
+  return {
+    title: input.name || "The Bell Beneath the Marsh",
+    premise: "A drowned bell has begun ringing under the marsh. The town elders will pay someone to find out why before the next flood.",
+    setting,
+    tone,
+    openingScene: "Rain needles the shutters of the Drowned Lantern. When the bell rings it comes up through the floorboards, and every cup on the bar shivers.\n\nThe innkeeper slides a wet brass key across the bar. “My brother took the old road to look for the bell. That door was the only thing he talked about.” Do you ask her for directions, look for someone else who heard it, or head straight for the marsh?",
+    quest: "Follow the ringing beneath the marsh and learn why the bell will not stay silent.",
+    hooks: [
+      "The innkeeper's brother went to silence the bell and has not come back.",
+      "A priest begs you not to touch the bell.",
+      "A scavenger offers a tunnel map for a share of whatever you find.",
+    ],
+    npcs: [
+      { name: "Mara Vell", role: "Innkeeper", description: "A tired innkeeper looking for her brother." },
+      { name: "Brother Ansel", role: "Marsh priest", description: "A soft-spoken priest who knows the marsh paths." },
+    ],
+    blueprint: {
+      environment: `The adventure begins in ${setting}. Floodwater limits travel and muffles sounds; landmarks on the raised paths remain visible above the reeds.`,
+      openingAreaId: "inn",
+      areas: [...openingAreas, ...activeChapters.map(({ area }) => area)],
+      routes: [
+        { from: "inn", to: "marsh", description: "Follow the old road out of town." },
+        { from: "marsh", to: "bell", description: "A sluice stair is exposed when the water falls." },
+        ...activeChapters.map(({ route }) => route),
+      ],
+      mainStory: {
+        conflict: "The drowned bell is both a warning and a seal on the vault; the failing seal sends water toward the town.",
+        stakes: "The next major surge threatens the lower streets and could collapse the bell chamber.",
+        milestones: [
+          ...activeChapters.map(({ milestone }) => milestone),
+          {
+            areaId: "bell", objective: "Decide what to do with the bell and its failing seal.",
+            clue: {
+              revelation: "The bell must ring freely to hold the seal; the relief wheel is an alternative.",
+              discovery: "Read the diagram beside the sluice controls.",
+              fallback: "Ansel explains the seal when asked, or the party can see the cracks close each time the bell rings.",
+            },
+          },
+        ],
+        endings: [
+          "If the party frees the bell before the surge, its seal holds and the town keeps its warning.",
+          "If the party opens the relief wheel, the mill yard floods but the lower streets are spared.",
+          "If neither succeeds, the vault collapses; whoever the party warned can escape to higher ground.",
+        ],
+      },
+      sideStories: [
+        { title: "The missing brother", areaId: "marsh", hook: "Mara asks you to look for her brother.", outcome: "Bring him back from a reed island or let him find his own way to shelter after the surge." },
+        ...activeChapters.map(({ sideStory }) => sideStory),
+      ],
+      npcs: [
+        { name: "Mara Vell", role: "Innkeeper", motive: "Find her brother and protect the town.", areaId: "inn" },
+        { name: "Brother Ansel", role: "Priest", motive: "Keep the bell's seal intact.", areaId: "inn" },
+        ...activeChapters.map(({ npc }) => npc),
+      ],
+      encounters,
+      detourGuidance: "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
+      preparation: {
+        history: [
+          { event: "A prior flood buried the town's bronze warning bell beneath the marsh.", presentDayImpact: "Its builders turned the buried bell into a seal, and Ansel's order still maintains it." },
+          ...activeChapters.map(({ history }) => history),
+        ],
+        puzzles: [
+          { areaId: "bell", title: "Three water marks", setup: "Three symbols hang over the relief wheel.", clues: "The diagram shows drizzle, rain, then flood.", solution: "Press the symbols in rising water order.", fallback: "The emergency lever opens the relief channel slowly while the party gets clear." },
+          { areaId: "hall", title: "The sluice charter", setup: "The archive index uses old street names.", clues: "A painted map links the old names to current ones.", solution: "Look for the lower streets under their old name, Reed Row.", fallback: "Ask Ivo to find the charter or borrow Ansel's copy." },
+          { areaId: "ferry", title: "The towpath signs", setup: "Three mooring signs point in different directions.", clues: "Only the uphill post bears the ferrier's carved heron.", solution: "Follow the heron post to the higher landing.", fallback: "Sella can guide the party or they can follow the high bank." },
+        ].slice(0, scope.puzzles),
+        traps: [
+          { areaId: "bell", title: "Counterweight step", warning: "A dry tread sits proud of the others, with chain marks overhead.", trigger: "The raised tread is pressed.", bypass: "Step over it or brace the descending gate.", consequence: "The gate cuts off the short exit; use the upper landing until it can be reset." },
+          { areaId: "hall", title: "Archive alarm", warning: "A cord runs from the cabinet door to a brass chime.", trigger: "The cabinet opens with the cord still attached.", bypass: "Ask Ivo for access or hold the chime steady.", consequence: "A steward arrives and asks the party to explain their search." },
+          { areaId: "ferry", title: "Loose landing plank", warning: "Fresh rope and a chalk cross mark the loose board.", trigger: "Someone crosses the marked plank.", bypass: "Stick to the bank or ask Sella to rope off the board.", consequence: "The board tips, soaking dropped gear and delaying the crossing." },
+        ].slice(0, scope.traps),
+        rewards: [
+          { areaId: "inn", title: "The elders' purse", condition: "Return with news of the seal or help evacuate the lower streets.", loot: "10 gold pieces per hero." },
+          ...activeChapters.map(({ reward }) => reward),
+        ],
+        partyGuidance: "Give every hero time to react to the water. For a smaller group, let an ally manage ropes and have the flood rise in stages. For a larger group, offer parallel rescue tasks without requiring them. Count per-hero loot using the actual party size.",
+      },
+    },
+  };
+}

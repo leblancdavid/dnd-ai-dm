@@ -1,147 +1,107 @@
 import { openai } from "@ai-sdk/openai";
-import { generateObject } from "ai";
+import { generateObject, NoObjectGeneratedError } from "ai";
 import {
   CAMPAIGN_LENGTH_LABELS,
+  CAMPAIGN_SCOPE,
   CampaignPlanSchema,
   RULESET,
   ScenarioSchema,
   type CampaignPlan,
-  type NewCampaignInput,
+  type NewCampaignSchema,
   type Scenario,
 } from "@dnd/shared";
-import { MONSTER_KEYS, isMonsterKey } from "@dnd/rules-engine";
+import { BESTIARY, MONSTER_KEYS, isMonsterKey } from "@dnd/rules-engine";
+import { z } from "zod";
 import { env } from "./env";
+import { mockScenario } from "./mock-scenario";
+
+type CampaignBrief = z.output<typeof NewCampaignSchema>;
 
 export async function generateScenario(
-  input: NewCampaignInput,
+  input: CampaignBrief,
 ): Promise<{ scenario: Scenario; plan: CampaignPlan }> {
-  const length = input.length ?? "one-off";
-  const scenario = env.mock ? mockScenario(input) : await generateWithOpenAI(input);
-  const plan = CampaignPlanSchema.parse({ ...scenario.blueprint, ruleset: RULESET, length });
+  if (env.mock) return preparePlan(input, mockScenario(input));
+  return generateWithOpenAI(input);
+}
+
+function preparePlan(input: CampaignBrief, scenario: Scenario) {
+  const plan = CampaignPlanSchema.parse({
+    ...scenario.blueprint,
+    ruleset: RULESET,
+    length: input.length,
+    partyRange: input.partyRange,
+  });
   if (!usesSupportedMonsters(plan)) {
-    throw new Error("Campaign generation returned an encounter with an unsupported monster.");
+    throw new Error("Combat rosters must use supported monsters (at most three distinct kinds per roster).");
   }
   return { scenario, plan };
 }
 
 export function usesSupportedMonsters(plan: CampaignPlan): boolean {
-  return plan.encounters.every(({ kind, monsterKeys }) =>
-    kind === "combat"
-      ? monsterKeys.length > 0 && monsterKeys.every(isMonsterKey)
-      : monsterKeys.length === 0,
-  );
+  return plan.encounters.every(({ kind, monsterKeys, prep }) => {
+    if (kind !== "combat") return monsterKeys.length === 0 && !prep?.partyVariants.length;
+    const rosters = [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)];
+    return rosters.every((roster) =>
+      roster.length > 0 && roster.every(isMonsterKey) && (!prep || new Set(roster).size <= 3),
+    );
+  });
 }
 
-async function generateWithOpenAI(input: NewCampaignInput): Promise<Scenario> {
+async function generateWithOpenAI(input: CampaignBrief) {
   if (!env.openaiKey) {
     throw new Error(
       "OPENAI_API_KEY is missing. Add it to .env or set DM_MODE=mock.",
     );
   }
 
-  try {
-    const { object } = await generateObject({
-      model: openai(env.model),
-      schema: ScenarioSchema,
-      temperature: 0.9,
-      system: [
-        "You are a tabletop RPG game master designing a playable adventure for a small party.",
-        "Be original: do not reuse named characters, factions or places from published settings.",
-        "Keep the plan lean for the requested length. For a long campaign outline later acts, but detail the opening act.",
-        "Use unique area IDs and connected two-way routes. Every NPC, encounter, milestone and side story area ID must match a map area.",
-        `For combat, use one or more of these exact monster keys: ${MONSTER_KEYS.join(", ")}. Leave monsterKeys empty on other encounters.`,
-        "Write multiple ways for the main story to conclude, optional side stories, and plausible detours that respect choices.",
-        "The opening scene must end on a decision point without assuming what players do. Use spoiler-free names for places, and keep secrets out of the public opening: the premise, opening scene, quest, initial hooks and opening area's description.",
-      ].join(" "),
-      prompt: [
-        input.name ? `Campaign name: ${input.name}` : "",
-        `Setting: ${input.setting}`,
-        `Tone: ${input.tone}`,
-        `Length: ${CAMPAIGN_LENGTH_LABELS[input.length ?? "one-off"]}`,
-        input.premise ? `Player's premise: ${input.premise}` : "",
-        "Generate the public opening and private campaign blueprint. Use consistent NPC names across both.",
-      ]
-        .filter(Boolean)
-        .join("\n"),
-    });
-    return object;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Scenario generation failed: ${message}`);
+  const { acts, ...minimums } = CAMPAIGN_SCOPE[input.length];
+  const { min, max } = input.partyRange;
+  const monsters = MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].xp} XP, ${BESTIARY[key].hp} HP)`);
+  const system = [
+    "You are a tabletop RPG game master preparing a complete, original SRD 5.1 campaign before the first session.",
+    "Prepare every act through the finale at the same level of detail. An ordered milestone represents an act; assign each encounter to its one-based act number. Cover every act with playable scenes, not placeholders. Write succinct entries.",
+    "Link history to present stakes. Give each act an essential revelation, its ordinary discovery path, and an independent fallback. Make endings distinct, conditional on choices, and reachable without completing side quests or solving optional puzzles.",
+    "Use stable, unique area IDs and connected two-way routes. All area references must exist. Establish environmental constraints, NPC motives, optional side quests and their outcomes, and triggers and aftermath for encounters.",
+    "Prepare puzzles with clues, solutions and ways forward if missed; telegraph traps and give bypasses and consequences. Specify where treasure is found or earned and exactly what is awarded. Keep rewards and noncombat challenges usable across the requested range; avoid requiring a particular class or number of simultaneous actions.",
+    `Include combat using only these exact monster keys: ${monsters.join(", ")}. A roster lists one key per creature, up to six creatures and at most three different kinds. Assume new heroes start at level 1 and keep early fights survivable. Tune the minimum roster for the smallest party. Give one full replacement roster per larger supported party size, scaling the threat for that size. Leave both monsterKeys and partyVariants empty for noncombat.`,
+    "The public opening must end on a decision point without assuming what anyone does. Keep secrets out of the premise, opening scene, quest, hooks, public NPC descriptions and opening area's description. Use consistent NPC names.",
+  ].join("\n");
+  const brief = [
+    `Creative brief: ${JSON.stringify({ name: input.name, setting: input.setting, tone: input.tone, premise: input.premise })}`,
+    `Length: ${CAMPAIGN_LENGTH_LABELS[input.length]}. Scope: exactly ${acts} acts and minimum counts ${JSON.stringify(minimums)}.`,
+    `Player range: ${min}–${max}. Use ${min} players for monsterKeys and exactly these player sizes for partyVariants on every combat: ${Array.from({ length: max - min }, (_, index) => min + index + 1).join(", ") || "none"}.`,
+    "Return the public opening and the complete private campaign blueprint.",
+  ].join("\n");
+
+  let feedback = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let scenario: Scenario;
+    try {
+      const { object } = await generateObject({
+        model: openai(env.model),
+        schema: ScenarioSchema,
+        temperature: 0.7,
+        maxTokens: 12_000,
+        system,
+        prompt: feedback ? `${brief}\nThe previous draft was invalid. Return a fresh complete draft and fix: ${feedback}` : brief,
+      });
+      scenario = object;
+    } catch (error) {
+      if (!NoObjectGeneratedError.isInstance(error)) throw error;
+      feedback = error.cause instanceof z.ZodError
+        ? describeIssues(error.cause)
+        : "The response was incomplete or did not match the required structure.";
+      continue;
+    }
+    try {
+      return preparePlan(input, scenario);
+    } catch (error) {
+      feedback = error instanceof z.ZodError ? describeIssues(error) : String(error);
+    }
   }
+  throw new Error(`Campaign generation did not produce a valid plan: ${feedback}`);
 }
 
-function mockScenario(input: NewCampaignInput): Scenario {
-  const setting = input.setting || "a rain-soaked frontier town";
-  const tone = input.tone || "grim";
-  const length = input.length ?? "one-off";
-  const laterBeats = [
-    { areaId: "marsh", objective: "Trace the first flood warnings across the causeway." },
-    { areaId: "inn", objective: "Win help from the divided town council." },
-    { areaId: "marsh", objective: "Organize the evacuation before the final flood." },
-  ];
-  const extraBeats = { "one-off": 0, short: 1, medium: 2, long: 3 }[length];
-  return {
-    title: input.name || "The Bell Beneath the Marsh",
-    premise:
-      "A drowned bell has begun ringing under the marsh, and everyone who hears it dreams of the same locked door. The town elders will pay well for someone to silence it before the next flood.",
-    setting,
-    tone,
-    openingScene:
-      "Rain needles the shutters of the Drowned Lantern. Inside, the fire is losing its argument with the damp, and the few patrons keep glancing at the door as if expecting someone they would rather not see.\n\nWhen the bell rings, it is not a sound from the tower. It comes up through the floorboards, low and patient, and every cup on the bar shivers in time. The innkeeper sets down a chipped tankard and looks at you. \"You hear it too, then. Good. Maybe you're the one who can follow it down.\"\n\nShe slides a tarnished brass key across the bar. It is wet, and it smells of the marsh.\n\n(You are running in mock mode. Add OPENAI_API_KEY to .env for a fully generated adventure and real DM narration.)",
-    quest:
-      "Follow the ringing beneath the marsh, find the drowned bell, and learn why it will not stay silent.",
-    hooks: [
-      "The innkeeper's brother went to silence the bell a week ago and has not come back.",
-      "A priest insists the bell is a warning, not a curse, and begs you not to touch it.",
-      "A scavenger offers a map of the marsh tunnels for a share of whatever you find.",
-    ],
-    npcs: [
-      {
-        name: "Mara Vell",
-        role: "Innkeeper of the Drowned Lantern",
-        description:
-          "Practical, tired, and hiding how much she needs this resolved before the town turns on her.",
-      },
-      {
-        name: "Brother Ansel",
-        role: "Marsh priest",
-        description:
-          "Soft-spoken and frightened, convinced the bell is holding something worse at bay.",
-      },
-    ],
-    blueprint: {
-      environment: `The adventure begins in ${setting}. Floodwater limits travel and muffles sounds.`,
-      openingAreaId: "inn",
-      areas: [
-        { id: "inn", name: "Drowned Lantern", description: "A warm inn with rain hammering the shutters." },
-        { id: "marsh", name: "Marsh Causeway", description: "A narrow path through standing water." },
-        { id: "bell", name: "Bell Chamber", description: "A flooded vault beneath the marsh." },
-      ],
-      routes: [
-        { from: "inn", to: "marsh", description: "Follow the old road out of town." },
-        { from: "marsh", to: "bell", description: "A sluice stair is exposed when the water falls." },
-      ],
-      mainStory: {
-        conflict: "The drowned bell is both a warning and a seal on the vault.",
-        stakes: "The next flood threatens the town and the bell chamber.",
-        milestones: [
-          ...laterBeats.slice(0, extraBeats),
-          { areaId: "bell", objective: "Decide what to do with the bell and its failing seal." },
-        ],
-        endings: ["Repair the seal and preserve the warning.", "Evacuate the town and let the vault flood."],
-      },
-      sideStories: [
-        { title: "The missing brother", areaId: "marsh", hook: "Mara asks you to look for her brother.", outcome: "Rescue him or recover his message about the water gate." },
-      ],
-      npcs: [
-        { name: "Mara Vell", role: "Innkeeper", motive: "Find her brother and protect the town.", areaId: "inn" },
-        { name: "Brother Ansel", role: "Priest", motive: "Keep the bell's seal intact.", areaId: "inn" },
-      ],
-      encounters: [
-        { areaId: "marsh", kind: "combat", setup: "Goblins are guarding a dry crossing.", objective: "Get the party to the sluice stair.", monsterKeys: ["goblin"], alternatives: "Trade supplies for passage or wait for the other path to emerge." },
-      ],
-      detourGuidance: "If the party leaves town, let the flood advance. Travelers or river debris can carry clues to the same sluice without forcing the party to return.",
-    },
-  };
+function describeIssues(error: z.ZodError): string {
+  return error.issues.slice(0, 8).map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ");
 }

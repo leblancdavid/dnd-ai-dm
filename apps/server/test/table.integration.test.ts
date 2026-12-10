@@ -12,7 +12,15 @@ import type {
   SessionResponse,
   TableState,
 } from "@dnd/shared";
-import { CAMPAIGN_LENGTHS, CampaignPlanSchema, RULESET } from "@dnd/shared";
+import {
+  CAMPAIGN_LENGTHS,
+  CAMPAIGN_SCOPE,
+  CampaignPlanSchema,
+  DEFAULT_PARTY_RANGE,
+  encounterMonsters,
+  plannedPartySize,
+  RULESET,
+} from "@dnd/shared";
 import { combatTurn, encounterLayout, pendingAbilityIncreases, startCombat } from "@dnd/rules-engine";
 
 // Configure the server before importing it: it opens SQLite and reads mode
@@ -762,11 +770,47 @@ describe("campaign plans and session decisions", () => {
       const plan = CampaignPlanSchema.parse(state.plan);
       assert.equal(plan.length, length);
       assert.equal(plan.ruleset, RULESET);
+      assert.deepEqual(plan.partyRange, DEFAULT_PARTY_RANGE);
       assert.equal(state.play.length, length);
       assert.ok(state.play.openingArea);
+      assert.ok(plan.mainStory.milestones.every(({ clue }) => clue?.discovery && clue.fallback));
+      assert.ok(plan.preparation);
+      assert.ok(plan.preparation.history.length >= CAMPAIGN_SCOPE[length].history);
+      assert.ok(plan.preparation.puzzles.length >= CAMPAIGN_SCOPE[length].puzzles);
+      assert.ok(plan.preparation.traps.length >= CAMPAIGN_SCOPE[length].traps);
+      assert.ok(plan.preparation.rewards.length >= CAMPAIGN_SCOPE[length].rewards);
       counts.push(plan.mainStory.milestones.length);
     }
     assert.deepEqual(counts, [1, 2, 3, 4]);
+  });
+
+  it("validates player ranges and saves one encounter roster per supported size", async () => {
+    const brief = { setting: "A flooded village", tone: "hopeful" };
+    for (const partyRange of [{ min: 5, max: 2 }, { min: 0, max: 2 }, { min: 5, max: 9 }]) {
+      const rejected = await api("POST", "/api/campaigns", { body: { ...brief, partyRange } });
+      assert.equal(rejected.status, 400);
+    }
+
+    for (const partyRange of [{ min: 1, max: 8 }, { min: 4, max: 4 }]) {
+      const created = await api("POST", "/api/campaigns", { body: { ...brief, partyRange } });
+      assert.equal(created.status, 200);
+      const { state, token } = created.body as SessionResponse;
+      const plan = CampaignPlanSchema.parse((await table(token)).plan);
+      assert.deepEqual(plan, state.plan);
+      assert.deepEqual(plan.partyRange, partyRange);
+      const combat = plan.encounters.find(({ kind }) => kind === "combat");
+      assert.ok(combat?.prep);
+      assert.equal(combat.prep.partyVariants.length, partyRange.max - partyRange.min);
+      for (let size = partyRange.min; size <= partyRange.max; size++) {
+        assert.equal(encounterMonsters(combat, size).length, Math.ceil(size / 2));
+      }
+      assert.equal(plannedPartySize(partyRange, 0), partyRange.min);
+      assert.equal(plannedPartySize(partyRange, 9), partyRange.max);
+      if (partyRange.min < partyRange.max) {
+        combat.prep.partyVariants.pop();
+        assert.equal(CampaignPlanSchema.safeParse(plan).success, false);
+      }
+    }
   });
 
   it("keeps player decisions through pause, seat recovery and backup restore", async () => {
@@ -823,6 +867,27 @@ describe("campaign plans and session decisions", () => {
     assert.equal(copy.play.session.decision?.question, question);
     assert.notEqual(copy.play.session.decision?.id, decision.id);
     assert.equal(copy.play.session.decision?.playerId, copy.players.find(({ name }) => name === "Ada")?.id);
+
+    const previousBackup = backup.body as { play: { plan: typeof host.state.plan } };
+    const { preparation: _preparation, partyRange: _partyRange, ...previousPlan } = host.state.plan;
+    const previous = await api("POST", "/api/campaigns/import", {
+      body: {
+        ...previousBackup,
+        play: {
+          ...previousBackup.play,
+          plan: {
+            ...previousPlan,
+            mainStory: {
+              ...previousPlan.mainStory,
+              milestones: previousPlan.mainStory.milestones.map(({ areaId, objective }) => ({ areaId, objective })),
+            },
+            encounters: previousPlan.encounters.map(({ prep: _prep, ...encounter }) => encounter),
+          },
+        },
+      },
+    });
+    assert.equal(previous.status, 201);
+    assert.equal((previous.body as SessionResponse).state.plan?.preparation, undefined);
 
     const resumed = await status("active");
     assert.equal(resumed.status, 200);

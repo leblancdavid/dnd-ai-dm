@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
-  CampaignBlueprintSchema,
   CampaignLengthSchema,
+  DEFAULT_PARTY_RANGE,
+  GeneratedBlueprintSchema,
+  PartyRangeSchema,
   type CampaignPlan,
   type CampaignPlayView,
 } from "./campaign-play";
@@ -316,7 +318,7 @@ export const ScenarioSchema = z.object({
       }),
     )
     .describe("Two or three starting NPCs"),
-  blueprint: CampaignBlueprintSchema,
+  blueprint: GeneratedBlueprintSchema,
 });
 export type Scenario = z.infer<typeof ScenarioSchema>;
 
@@ -331,6 +333,7 @@ export const NewCampaignSchema = z.object({
   premise: z.string().trim().max(500).optional(),
   dmName: z.string().trim().min(1).max(40).optional(),
   length: CampaignLengthSchema.default("one-off"),
+  partyRange: PartyRangeSchema.default(DEFAULT_PARTY_RANGE),
 });
 export type NewCampaignInput = z.input<typeof NewCampaignSchema>;
 

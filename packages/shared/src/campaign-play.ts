@@ -14,6 +14,51 @@ export const CampaignLengthSchema = z.enum(CAMPAIGN_LENGTHS);
 const key = z.string().min(1).max(80);
 const detail = z.string().trim().min(1).max(1000);
 
+export const MIN_CAMPAIGN_PLAYERS = 1;
+export const MAX_CAMPAIGN_PLAYERS = 8;
+export const DEFAULT_PARTY_RANGE = { min: 3, max: 5 };
+const partySize = z.number().int().min(MIN_CAMPAIGN_PLAYERS).max(MAX_CAMPAIGN_PLAYERS);
+export const PartyRangeSchema = z.object({ min: partySize, max: partySize })
+  .refine(({ min, max }) => min <= max, { path: ["max"], message: "Maximum players must be at least the minimum." });
+
+export const CAMPAIGN_SCOPE = {
+  "one-off": { acts: 1, areas: 3, npcs: 2, encounters: 2, sideStories: 1, history: 1, puzzles: 1, traps: 1, rewards: 1 },
+  short: { acts: 2, areas: 4, npcs: 3, encounters: 4, sideStories: 2, history: 2, puzzles: 1, traps: 1, rewards: 2 },
+  medium: { acts: 3, areas: 5, npcs: 4, encounters: 7, sideStories: 3, history: 3, puzzles: 2, traps: 2, rewards: 3 },
+  long: { acts: 4, areas: 6, npcs: 5, encounters: 12, sideStories: 4, history: 4, puzzles: 3, traps: 3, rewards: 4 },
+} as const;
+
+const monsterRoster = z.array(key).max(6);
+const milestone = z.object({ areaId: key, objective: detail });
+const clue = z.object({ revelation: detail, discovery: detail, fallback: detail });
+const encounter = z.object({
+  areaId: key,
+  kind: z.enum(["combat", "social", "exploration", "hazard"]),
+  setup: detail,
+  objective: detail,
+  monsterKeys: monsterRoster,
+  alternatives: detail,
+});
+const encounterPrep = z.object({
+  act: z.number().int().min(1).max(12),
+  trigger: detail,
+  aftermath: detail,
+  partyVariants: z.array(z.object({ players: partySize, monsterKeys: monsterRoster.min(1) })).max(MAX_CAMPAIGN_PLAYERS - 1),
+});
+const preparation = z.object({
+  history: z.array(z.object({ event: detail, presentDayImpact: detail })).min(1).max(8),
+  puzzles: z.array(z.object({
+    areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
+  })).min(1).max(8),
+  traps: z.array(z.object({
+    areaId: key, title: detail, warning: detail, trigger: detail, bypass: detail, consequence: detail,
+  })).min(1).max(8),
+  rewards: z.array(z.object({
+    areaId: key, title: detail, condition: detail, loot: detail,
+  })).min(1).max(12),
+  partyGuidance: detail,
+});
+
 export const CampaignBlueprintSchema = z.object({
   environment: detail,
   openingAreaId: key,
@@ -26,7 +71,7 @@ export const CampaignBlueprintSchema = z.object({
   mainStory: z.object({
     conflict: detail,
     stakes: detail,
-    milestones: z.array(z.object({ areaId: key, objective: detail })).min(1).max(12),
+    milestones: z.array(milestone.extend({ clue: clue.optional() })).min(1).max(12),
     endings: z.array(detail).min(2).max(5),
   }),
   sideStories: z.array(z.object({
@@ -41,24 +86,28 @@ export const CampaignBlueprintSchema = z.object({
     motive: detail,
     areaId: key,
   })).min(1).max(16),
-  encounters: z.array(z.object({
-    areaId: key,
-    kind: z.enum(["combat", "social", "exploration", "hazard"]),
-    setup: detail,
-    objective: detail,
-    monsterKeys: z.array(key).max(6),
-    alternatives: detail,
-  })).min(1).max(16),
+  encounters: z.array(encounter.extend({ prep: encounterPrep.optional() })).min(1).max(16),
   detourGuidance: detail,
+  preparation: preparation.optional(),
+});
+
+// Existing plans and backups may omit the new fields; generation must supply them.
+export const GeneratedBlueprintSchema = CampaignBlueprintSchema.extend({
+  mainStory: CampaignBlueprintSchema.shape.mainStory.extend({
+    milestones: z.array(milestone.extend({ clue })).min(1).max(12),
+  }),
+  encounters: z.array(encounter.extend({ prep: encounterPrep })).min(1).max(16),
+  preparation,
 });
 
 export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   ruleset: z.literal(RULESET),
   length: CampaignLengthSchema,
+  partyRange: PartyRangeSchema.optional(),
 }).superRefine((plan, ctx) => {
   const areaIds = new Set(plan.areas.map((area) => area.id));
-  const issue = (path: string, message: string) =>
-    ctx.addIssue({ code: "custom", path: [path], message });
+  const issue = (path: string | (string | number)[], message: string) =>
+    ctx.addIssue({ code: "custom", path: typeof path === "string" ? [path] : path, message });
   if (areaIds.size !== plan.areas.length) issue("areas", "Area IDs must be unique.");
   if (!areaIds.has(plan.openingAreaId)) issue("openingAreaId", "Opening area is missing.");
   for (const [path, locations] of [
@@ -66,6 +115,9 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
     ["sideStories", plan.sideStories],
     ["npcs", plan.npcs],
     ["encounters", plan.encounters],
+    ["puzzles", plan.preparation?.puzzles ?? []],
+    ["traps", plan.preparation?.traps ?? []],
+    ["rewards", plan.preparation?.rewards ?? []],
   ] as const) {
     if (locations.some(({ areaId }) => !areaIds.has(areaId))) {
       issue(path, "Every location must reference an area on the map.");
@@ -85,8 +137,52 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   if (plan.areas.some(({ id }) => !reachable.has(id))) {
     issue("routes", "Every area must be reachable from the opening area.");
   }
+
+  const { partyRange, preparation } = plan;
+  if (!partyRange && !preparation) return;
+  if (!partyRange || !preparation) {
+    issue("preparation", "Prepared campaigns require both campaign material and a player range.");
+    return;
+  }
+  const scope = CAMPAIGN_SCOPE[plan.length];
+  const { milestones } = plan.mainStory;
+  if (milestones.length !== scope.acts || milestones.some(({ clue }) => !clue)) {
+    issue(["mainStory", "milestones"], `Prepare exactly ${scope.acts} acts with a revelation and two ways to discover it in each.`);
+  }
+  for (const [path, entries] of [
+    ["areas", plan.areas], ["npcs", plan.npcs], ["encounters", plan.encounters],
+    ["sideStories", plan.sideStories], ["history", preparation.history],
+    ["puzzles", preparation.puzzles], ["traps", preparation.traps], ["rewards", preparation.rewards],
+  ] as const) {
+    if (entries.length < scope[path]) issue(path, `Prepare at least ${scope[path]} ${path}.`);
+  }
+  const coveredActs = new Set<number>();
+  for (const [index, { kind, prep }] of plan.encounters.entries()) {
+    const path = ["encounters", index, "prep"];
+    if (!prep || prep.act > scope.acts) {
+      issue(path, "Assign the encounter to an existing act and prepare its trigger and aftermath.");
+      continue;
+    }
+    coveredActs.add(prep.act);
+    const sizes = new Set(prep.partyVariants.map(({ players }) => players));
+    const expected = kind === "combat" ? partyRange.max - partyRange.min : 0;
+    if (prep.partyVariants.length !== expected || sizes.size !== expected ||
+      [...sizes].some((size) => size <= partyRange.min || size > partyRange.max)) {
+      issue([...path, "partyVariants"], "Provide one combat roster for each configured size above the minimum, and none for noncombat.");
+    }
+  }
+  if (coveredActs.size !== scope.acts) issue("encounters", "Every act needs a prepared encounter.");
+  if (!plan.encounters.some(({ kind }) => kind === "combat")) issue("encounters", "Prepare at least one combat encounter.");
 });
 export type CampaignPlan = z.infer<typeof CampaignPlanSchema>;
+
+export function plannedPartySize(range: { min: number; max: number }, rosterSize: number): number {
+  return Math.min(range.max, Math.max(range.min, rosterSize));
+}
+
+export function encounterMonsters(encounter: CampaignPlan["encounters"][number], size: number): string[] {
+  return encounter.prep?.partyVariants.find(({ players }) => players === size)?.monsterKeys ?? encounter.monsterKeys;
+}
 
 export const RequestDecisionSchema = z.object({
   playerId: key,

@@ -1,5 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { CAMPAIGN_LENGTHS, CAMPAIGN_LENGTH_LABELS, CampaignLengthSchema } from "@dnd/shared";
+import {
+  CAMPAIGN_LENGTHS,
+  CAMPAIGN_LENGTH_LABELS,
+  CampaignLengthSchema,
+  DEFAULT_PARTY_RANGE,
+  MAX_CAMPAIGN_PLAYERS,
+  MIN_CAMPAIGN_PLAYERS,
+} from "@dnd/shared";
 import type { StoredSession } from "../session";
 import { toStoredSession } from "../session";
 import { api } from "../api";
@@ -39,12 +46,19 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [premise, setPremise] = useState("");
   const [dmName, setDmName] = useState("");
   const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
+  const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
+  const [maxPlayers, setMaxPlayers] = useState(String(DEFAULT_PARTY_RANGE.max));
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (creating) return;
+    const partyRange = { min: Number(minPlayers), max: Number(maxPlayers) };
+    if (partyRange.min > partyRange.max) {
+      setError("Maximum players must be at least the minimum.");
+      return;
+    }
     setCreating(true);
     setError(null);
     try {
@@ -55,6 +69,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         premise: premise.trim() || undefined,
         dmName: dmName.trim() || undefined,
         length,
+        partyRange,
       });
       onCreated(toStoredSession(state, token, seatCode));
     } catch (caught) {
@@ -77,8 +92,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           <p className="eyebrow">New campaign</p>
           <h1>Forge a world</h1>
           <p className="lede small">
-            The Dungeon Master will write an opening scene and a private
-            campaign plan. You can review the plan from the host console.
+            Prepare the whole campaign before play. Review the private plan
+            from the host console before sharing the join code.
           </p>
 
           <label className="field">
@@ -89,6 +104,20 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               ))}
             </select>
           </label>
+
+          <div className="campaign-party-range">
+            <label className="field">
+              <span>Minimum players</span>
+              <input type="number" min={MIN_CAMPAIGN_PLAYERS} max={MAX_CAMPAIGN_PLAYERS} required
+                value={minPlayers} onChange={(event) => setMinPlayers(event.target.value)} />
+            </label>
+            <label className="field">
+              <span>Maximum players</span>
+              <input type="number" min={MIN_CAMPAIGN_PLAYERS} max={MAX_CAMPAIGN_PLAYERS} required
+                value={maxPlayers} onChange={(event) => setMaxPlayers(event.target.value)} />
+            </label>
+          </div>
+          <p className="muted small">Use the same number for a fixed-size party. The host is excluded.</p>
 
           <label className="field">
             <span>Campaign name (optional)</span>
@@ -153,14 +182,14 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             />
           </label>
 
-          {error && <p className="form-error">{error}</p>}
+          {error && <p className="form-error" role="alert">{error}</p>}
 
           <button type="submit" className="primary-button" disabled={creating}>
-            {creating ? "Weaving the world…" : "Create campaign"}
+            {creating ? "Preparing campaign…" : "Generate campaign"}
           </button>
           {creating && (
-            <p className="muted small center">
-              The Dungeon Master is writing your campaign plan and opening scene.
+            <p className="muted small center" role="status">
+              Writing the opening and full campaign plan. Longer campaigns can take a few minutes.
             </p>
           )}
         </form>

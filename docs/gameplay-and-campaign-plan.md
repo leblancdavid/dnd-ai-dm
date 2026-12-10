@@ -26,16 +26,16 @@ The model can suggest a check, target, DC, or fictional consequence. The server 
 
 ## 2. Campaign generation
 
-At creation, the host chooses a length, setting, tone, premise, party size or range, and starting level. Offer optional content boundaries and a target session duration. These length bands are starting defaults for planning, not deadlines:
+At creation, the host chooses a length, setting, tone, optional premise, and a party size or range. These length bands are planning targets:
 
 | Length | Initial shape |
 | --- | --- |
 | One-off | One session; one central problem, a short route to a finale, and at most one substantial optional thread. |
 | Short | 2–4 sessions; one main arc, a few connected areas, and optional threads that can be skipped. |
 | Medium | 5–10 sessions; several linked acts with recurring NPCs or factions, and milestones where the party can change course. |
-| Long | 11+ sessions; a full arc outline with an ending, a detailed opening act, and later acts developed as play approaches them. |
+| Long | 11+ sessions; multiple developed acts with connected encounters and a prepared finale. |
 
-Generate a structured plan and validate it before play. The host can preview, edit, or regenerate a draft. Once play starts, regenerate future material selectively; played events and accepted outcomes stay fixed. The planned ending must be reachable without completing optional content. Longer plans define an ending and pacing milestones even when future areas or scenes have yet to be detailed.
+Generate and validate the complete structured plan before issuing a join code. The host can review the saved plan in the host console. During play, the DM narrates from this plan and the campaign journal. The planned ending must be reachable without completing optional content. Prepare the encounters and key revelations of every act, including the finale.
 
 Each plan includes:
 
@@ -44,6 +44,8 @@ Each plan includes:
 - **Environment and map:** a connected area map with stable location IDs, links, travel constraints, landmarks, hazards, and revealed versus hidden regions. Start with a region/area graph. For early tactical play, use encounter layouts with explicit distances, movement paths, terrain, and cover; a visual grid can follow.
 - **NPCs and factions:** identities, roles, motives, relationships, what each knows, what they want from the party, and how they respond to changes. When mechanics matter, reference catalog stats or explicitly validated custom stats supported by the engine.
 - **Encounters:** combat, social, exploration, and hazards placed in areas or tied to triggers. Include objectives, participants, terrain, alternatives to fighting, reinforcements or retreat conditions, and what follows from different outcomes.
+- **History, puzzles, traps, and treasure:** past events that bear on current stakes, puzzles with clues and fallback paths, telegraphed traps with triggers and bypasses, and loot tied to a place and an earning condition.
+- **Player count:** one prepared combat roster per supported size. Use the number of adventuring heroes to pick a roster, with the closest prepared size as the fallback. Include guidance for noncombat challenges and rewards across the range.
 - **Opening scene and pacing:** an immediate decision, a few useful leads, and fallback routes to the next milestone. Validate that links and references resolve and that the planned encounters use mechanics the campaign supports.
 
 ### Handling unexpected actions
