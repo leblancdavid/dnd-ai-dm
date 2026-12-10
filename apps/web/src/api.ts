@@ -8,6 +8,7 @@ import type {
   SeatInfo,
   StartCombatInput,
   TableState,
+  TakeFeatInput,
   TurnInfo,
   UpdateCharacterInput,
 } from "@dnd/shared";
@@ -150,6 +151,13 @@ export const api = {
   ) =>
     request<Character>(
       `/api/table/characters/${encodeURIComponent(characterId)}/ability-increase`,
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  takeFeat: (token: string, characterId: string, input: TakeFeatInput) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(characterId)}/feat`,
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),

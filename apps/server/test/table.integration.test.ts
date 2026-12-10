@@ -471,6 +471,54 @@ describe("multiplayer turn loop", () => {
     assert.equal(persisted?.asiTaken, 1);
   });
 
+  it("takes a feat instead of an ability score increase", async () => {
+    const awarded = await api(
+      "POST",
+      `/api/table/characters/${p1CharacterId}/xp`,
+      {
+        token: hostToken,
+        body: { amount: 7_500, reason: "Feat training" },
+      },
+    );
+    assert.equal(awarded.status, 200);
+    const leveled = (awarded.body as { character: Character }).character;
+    assert.equal(leveled.level, 6);
+    assert.equal(pendingAbilityIncreases(leveled), 1);
+
+    const foreign = await api(
+      "POST",
+      `/api/table/characters/${p1CharacterId}/feat`,
+      { token: p2Token, body: { feat: "tough" } },
+    );
+    assert.equal(foreign.status, 403);
+
+    const taken = await api(
+      "POST",
+      `/api/table/characters/${p1CharacterId}/feat`,
+      { token: p1Token, body: { feat: "tough" } },
+    );
+    assert.equal(taken.status, 200);
+    const updated = taken.body as Character;
+    assert.deepEqual(updated.feats, ["tough"]);
+    assert.equal(updated.asiTaken, 2);
+    assert.equal(updated.maxHp, leveled.maxHp + 12);
+    assert.equal(pendingAbilityIncreases(updated), 0);
+
+    const again = await api(
+      "POST",
+      `/api/table/characters/${p1CharacterId}/feat`,
+      { token: p1Token, body: { feat: "alert" } },
+    );
+    assert.equal(again.status, 409);
+
+    const after = await table(hostToken);
+    const persisted = after.characters.find(
+      (character) => character.id === p1CharacterId,
+    );
+    assert.deepEqual(persisted?.feats, ["tough"]);
+    assert.equal(persisted?.maxHp, updated.maxHp);
+  });
+
   it("reclaims a seat with a recovery code and retires the old token", async () => {
     const reclaimed = await api("POST", "/api/join", {
       body: { code: joinCode, name: "Bri Stone", seatCode: p2SeatCode },

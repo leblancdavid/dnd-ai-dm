@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Character } from "@dnd/shared";
 import { pendingAbilityIncreases } from "@dnd/rules-engine";
-import AbilityIncreasePanel from "./AbilityIncreasePanel";
+import LevelUpChoicePanel from "./LevelUpChoicePanel";
 
 interface Props {
   token: string;
@@ -11,8 +11,8 @@ interface Props {
 }
 
 /**
- * Host view for spending unspent Ability Score Improvements on any hero,
- * including unclaimed ones.
+ * Host view for spending unspent level-up choices on any hero, including
+ * unclaimed ones. Each choice can be an Ability Score Improvement or a feat.
  */
 export default function LevelUpPanel({
   token,
@@ -39,7 +39,7 @@ export default function LevelUpPanel({
   return (
     <section className="panel level-up-panel">
       <header className="panel-head">
-        <h2>Ability score increases</h2>
+        <h2>Level-up choices</h2>
         <span className="panel-count">
           {pending.length} hero{pending.length === 1 ? "" : "es"}
         </span>
@@ -61,7 +61,7 @@ export default function LevelUpPanel({
         </label>
       )}
 
-      <AbilityIncreasePanel
+      <LevelUpChoicePanel
         key={selected.id}
         token={token}
         character={selected}

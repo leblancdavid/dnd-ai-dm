@@ -2839,3 +2839,104 @@ button:disabled {
   color: var(--gold);
 }
 
+.level-up-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.feat-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.feat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.feat-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+  background: rgba(8, 7, 6, 0.3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-soft);
+}
+
+.feat-option:hover {
+  border-color: var(--line-bright);
+}
+
+.feat-option.chosen {
+  border-color: var(--gold);
+  background: var(--gold-dim);
+}
+
+.feat-option strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.feat-option span {
+  font-family: var(--sans);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.feat-skills {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.feat-skills legend {
+  padding: 0 4px;
+  font-family: var(--sans);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.feat-skill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+
+.feat-skill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  color: var(--text-soft);
+}
+
+.feat-skill input {
+  accent-color: var(--gold);
+}
+
+.feat-list-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.feat-panel .primary-button {
+  width: 100%;
+}
+

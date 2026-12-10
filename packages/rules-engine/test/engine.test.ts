@@ -7,19 +7,24 @@ import {
   advanceTurn,
   applyAbilityIncrease,
   applyDamage,
+  applyFeat,
   applyLevel,
   armorClassFor,
   asiSlotsFor,
   awardXp,
   BESTIARY,
   CLASS_PRESETS,
+  FEATS,
   createCharacterDraft,
+  featHpBonus,
   formatMonsterSaves,
   heal,
+  initiativeBonusFor,
   isMonsterKey,
   levelForXp,
   maxHpFor,
   parseDice,
+  passiveSkillScore,
   pendingAbilityIncreases,
   proficiencyBonus,
   removeCombatant,
@@ -70,6 +75,7 @@ const character: Character = {
   xp: 0,
   slotsUsed: [],
   asiTaken: 0,
+  feats: [],
   abilities: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
   maxHp: 12,
   hp: 12,
@@ -360,6 +366,105 @@ describe("ability score improvements", () => {
       applyAbilityIncrease({ ...wizard, asiTaken: 1 }, [
         { ability: "int", amount: 2 },
       ]).ok,
+    ).toBe(false);
+  });
+});
+
+describe("feats", () => {
+  const mage: Character = {
+    ...character,
+    id: "pc-feat",
+    className: "wizard",
+    level: 4,
+    xp: 2_700,
+    abilities: { str: 8, dex: 13, con: 15, int: 16, wis: 12, cha: 10 },
+    maxHp: 26,
+    hp: 20,
+    ac: 11,
+    skills: ["arcana"],
+    feats: [],
+  };
+
+  it("defines feat effects the engine can apply", () => {
+    expect(FEATS.tough.hpPerLevel).toBe(2);
+    expect(FEATS.alert.initiativeBonus).toBe(5);
+    expect(FEATS.skilled.skillChoices).toBe(3);
+    expect(featHpBonus([], 5)).toBe(0);
+    expect(featHpBonus(["tough"], 5)).toBe(10);
+    expect(initiativeBonusFor([])).toBe(0);
+    expect(initiativeBonusFor(["alert"])).toBe(5);
+  });
+
+  it("reports passive scores with and without Observant", () => {
+    expect(passiveSkillScore(mage, "perception")).toBe(11);
+    const observant = {
+      ...mage,
+      feats: ["observant"] as Character["feats"],
+    };
+    expect(passiveSkillScore(observant, "perception")).toBe(16);
+    expect(passiveSkillScore(observant, "investigation")).toBe(18);
+    // Observant only boosts Perception and Investigation.
+    expect(passiveSkillScore(observant, "stealth")).toBe(11);
+  });
+
+  it("takes Tough and re-derives max and current HP", () => {
+    const result = applyFeat(mage, "tough");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.character.feats).toEqual(["tough"]);
+    expect(result.character.asiTaken).toBe(1);
+    expect(result.character.maxHp).toBe(mage.maxHp + 8);
+    expect(result.character.hp).toBe(28);
+    expect(pendingAbilityIncreases(result.character)).toBe(0);
+  });
+
+  it("takes Alert and adds its bonus to initiative", () => {
+    const alerted = {
+      ...mage,
+      feats: ["alert"] as Character["feats"],
+    };
+    const state = startCombat({
+      characters: [alerted],
+      monsters: [],
+      rng: seq(0.5),
+    });
+    // d20 11 + DEX 1 + Alert 5.
+    expect(state.combatants[0]?.initiative).toBe(17);
+  });
+
+  it("takes Skilled with three new proficiencies", () => {
+    const result = applyFeat(mage, "skilled", {
+      skills: ["stealth", "perception", "nature"],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.character.skills).toEqual([
+      "arcana",
+      "stealth",
+      "perception",
+      "nature",
+    ]);
+    expect(result.character.asiTaken).toBe(1);
+  });
+
+  it("rejects illegal feat choices", () => {
+    expect(applyFeat({ ...mage, level: 3 }, "tough").ok).toBe(false);
+    expect(
+      applyFeat(
+        { ...mage, feats: ["tough"] as Character["feats"] },
+        "tough",
+      ).ok,
+    ).toBe(false);
+    expect(applyFeat(mage, "skilled", { skills: ["stealth"] }).ok).toBe(false);
+    expect(
+      applyFeat(mage, "skilled", {
+        skills: ["stealth", "stealth", "perception"],
+      }).ok,
+    ).toBe(false);
+    expect(
+      applyFeat(mage, "skilled", {
+        skills: ["arcana", "stealth", "perception"],
+      }).ok,
     ).toBe(false);
   });
 });

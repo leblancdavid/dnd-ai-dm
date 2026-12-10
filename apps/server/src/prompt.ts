@@ -10,6 +10,7 @@ import {
 import {
   BESTIARY,
   CLASS_PRESETS,
+  FEATS,
   MONSTER_KEYS,
   abilityModifier,
   currentCombatant,
@@ -17,6 +18,7 @@ import {
   formatMonsterSaves,
   isMonsterKey,
   knownSpellsFor,
+  passiveSkillScore,
   pendingAbilityIncreases,
   remainingSlots,
   spellAttackBonus,
@@ -66,10 +68,16 @@ function characterSheet(character: Character, players: Player[]): string {
   const pendingAsis = pendingAbilityIncreases(character);
   const levelUp =
     pendingAsis > 0
-      ? `Level-up choice pending: ${pendingAsis} ability score increase${
-          pendingAsis === 1 ? "" : "s"
-        } unspent — remind ${character.name}'s player to spend it between scenes.`
+      ? `Level-up choice pending: ${pendingAsis} unspent — the player can take an Ability Score Improvement (+2 to one ability or +1 to two) or a feat. Remind ${character.name}'s player between scenes.`
       : "";
+  const feats = character.feats ?? [];
+  const featLine = feats.length
+    ? `Feats: ${feats.map((key) => FEATS[key]?.name ?? key).join(", ")}`
+    : "";
+  const passives = `Passive Perception ${passiveSkillScore(
+    character,
+    "perception",
+  )} · Passive Investigation ${passiveSkillScore(character, "investigation")}`;
 
   return [
     `### ${character.name} (character id: ${character.id})${Owner ? ` — played by ${Owner}` : ""}`,
@@ -81,6 +89,8 @@ function characterSheet(character: Character, players: Player[]): string {
         ? character.skills.map((skill) => SKILL_LABELS[skill]).join(", ")
         : "none"
     }`,
+    passives,
+    featLine,
     `Weapon: ${preset.weapon.name} (${preset.weapon.damage} + ${preset.weapon.ability.toUpperCase()})`,
     spellcasting,
     levelUp,

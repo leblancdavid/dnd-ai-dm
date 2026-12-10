@@ -1,5 +1,6 @@
-import type { Ability, ClassName, Skill } from "@dnd/shared";
+import type { Ability, ClassName, FeatKey, Skill } from "@dnd/shared";
 import { abilityModifier, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
+import { FEATS, featHpBonus } from "./feats";
 
 export interface WeaponPreset {
   name: string;
@@ -127,6 +128,8 @@ export interface CharacterDraft {
   slotsUsed: number[];
   /** Ability Score Improvements already spent. */
   asiTaken: number;
+  /** Feats chosen instead of Ability Score Improvements. */
+  feats: FeatKey[];
   abilities: Record<Ability, number>;
   maxHp: number;
   hp: number;
@@ -175,11 +178,18 @@ export function maxHpFor(
   preset: ClassPreset,
   abilities: Record<Ability, number>,
   level: number,
+  feats: FeatKey[] = [],
 ): number {
   const conMod = abilityModifier(abilities.con);
   const safeLevel = Math.max(1, Math.floor(level));
   const gainPerLevel = Math.max(1, Math.floor(preset.hitDie / 2) + 1 + conMod);
-  return Math.max(1, preset.hitDie + conMod + (safeLevel - 1) * gainPerLevel);
+  return Math.max(
+    1,
+    preset.hitDie +
+      conMod +
+      (safeLevel - 1) * gainPerLevel +
+      featHpBonus(feats, safeLevel),
+  );
 }
 
 /** Everything leveling needs to read and write on a character record. */
@@ -191,6 +201,7 @@ export interface LevelableCharacter {
   maxHp: number;
   hp: number;
   proficiencyBonus: number;
+  feats?: FeatKey[];
 }
 
 /**
@@ -207,7 +218,12 @@ export function applyLevel<T extends LevelableCharacter>(
   }
 
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, character.abilities, targetLevel);
+  const maxHp = maxHpFor(
+    preset,
+    character.abilities,
+    targetLevel,
+    character.feats ?? [],
+  );
   const gained = Math.max(0, maxHp - character.maxHp);
   const next = {
     ...character,
@@ -293,6 +309,7 @@ export function createCharacterDraft(input: {
     xp: 0,
     slotsUsed: [],
     asiTaken: 0,
+    feats: [],
     abilities,
     maxHp,
     hp: maxHp,
@@ -369,6 +386,7 @@ export interface AbilityIncreasable extends AsiState {
   maxHp: number;
   hp: number;
   ac: number;
+  feats?: FeatKey[];
 }
 
 export type AbilityIncreaseResult<T> =
@@ -423,7 +441,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
   }
 
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, abilities, character.level);
+  const maxHp = maxHpFor(preset, abilities, character.level, character.feats ?? []);
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {
@@ -434,6 +452,92 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
       maxHp,
       hp: Math.min(maxHp, character.hp + gained),
       ac: armorClassFor(preset, abilities),
+      asiTaken: character.asiTaken + 1,
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Feats                                                                */
+/* ------------------------------------------------------------------ */
+
+/** The fields a feat needs to read and rewrite on a character. */
+export interface FeatTaker extends AsiState {
+  feats: FeatKey[];
+  skills: Skill[];
+  abilities: Record<Ability, number>;
+  maxHp: number;
+  hp: number;
+  ac: number;
+}
+
+export type FeatResult<T> =
+  | { ok: true; character: T }
+  | { ok: false; error: string };
+
+/**
+ * Spends one pending level-up choice on a feat instead of an Ability Score
+ * Improvement. Feats are non-repeatable; Skilled also needs exactly three new
+ * skill proficiencies. Tough and other HP feats re-derive max and current HP.
+ */
+export function applyFeat<T extends FeatTaker>(
+  character: T,
+  featKey: FeatKey,
+  options: { skills?: Skill[] } = {},
+): FeatResult<T> {
+  const feat = FEATS[featKey];
+  if (!feat) {
+    return { ok: false, error: "Unknown feat." };
+  }
+  if (pendingAbilityIncreases(character) <= 0) {
+    return {
+      ok: false,
+      error: `${character.className} has no level-up choice pending.`,
+    };
+  }
+
+  const ownedFeats = character.feats ?? [];
+  if (ownedFeats.includes(featKey)) {
+    return { ok: false, error: `This character already has ${feat.name}.` };
+  }
+
+  let skills = [...character.skills];
+  if (feat.skillChoices) {
+    const picks = options.skills ?? [];
+    if (picks.length !== feat.skillChoices) {
+      return {
+        ok: false,
+        error: `${feat.name} requires exactly ${feat.skillChoices} skill choices.`,
+      };
+    }
+    if (new Set(picks).size !== picks.length) {
+      return { ok: false, error: "Choose three different skills." };
+    }
+    for (const skill of picks) {
+      if (character.skills.includes(skill)) {
+        return {
+          ok: false,
+          error: `This character is already proficient in ${skill}.`,
+        };
+      }
+    }
+    skills = [...skills, ...picks];
+  }
+
+  const feats = [...ownedFeats, featKey];
+  const preset = CLASS_PRESETS[character.className];
+  const maxHp = maxHpFor(preset, character.abilities, character.level, feats);
+  const gained = Math.max(0, maxHp - character.maxHp);
+
+  return {
+    ok: true,
+    character: {
+      ...character,
+      feats,
+      skills,
+      maxHp,
+      hp: Math.min(maxHp, character.hp + gained),
+      ac: armorClassFor(preset, character.abilities),
       asiTaken: character.asiTaken + 1,
     },
   };

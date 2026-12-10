@@ -10,6 +10,7 @@ import type {
   ChatMessage,
   ClassName,
   CombatState,
+  FeatKey,
   Player,
   PlayerRole,
   SeatInfo,
@@ -69,6 +70,7 @@ db.exec(`
     xp INTEGER NOT NULL DEFAULT 0,
     slots_used_json TEXT NOT NULL DEFAULT '[]',
     asi_taken INTEGER NOT NULL DEFAULT 0,
+    feats_json TEXT NOT NULL DEFAULT '[]',
     abilities_json TEXT NOT NULL,
     max_hp INTEGER NOT NULL,
     hp INTEGER NOT NULL,
@@ -120,6 +122,11 @@ ensureColumn(
   "characters",
   "asi_taken",
   "asi_taken INTEGER NOT NULL DEFAULT 0",
+);
+ensureColumn(
+  "characters",
+  "feats_json",
+  "feats_json TEXT NOT NULL DEFAULT '[]'",
 );
 ensureColumn("messages", "author_id", "author_id TEXT");
 ensureColumn("messages", "author_name", "author_name TEXT");
@@ -193,6 +200,7 @@ function rowToCharacter(row: Row): Character {
     xp: num(row, "xp"),
     slotsUsed: parseJson<number[]>(row.slots_used_json, []),
     asiTaken: num(row, "asi_taken"),
+    feats: parseJson<FeatKey[]>(row.feats_json, []),
     abilities: parseJson<AbilityScores>(row.abilities_json, {
       str: 10,
       dex: 10,
@@ -484,9 +492,9 @@ export function getCharacterById(id: string): Character | null {
 export function insertCharacter(character: Character): void {
   db.prepare(
     `INSERT INTO characters
-      (id, campaign_id, player_id, name, ancestry, class_name, level, xp, slots_used_json, asi_taken, abilities_json,
+      (id, campaign_id, player_id, name, ancestry, class_name, level, xp, slots_used_json, asi_taken, feats_json, abilities_json,
        max_hp, hp, ac, proficiency_bonus, skills_json, notes, backstory, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     character.id,
     character.campaignId,
@@ -498,6 +506,7 @@ export function insertCharacter(character: Character): void {
     character.xp,
     JSON.stringify(character.slotsUsed),
     character.asiTaken,
+    JSON.stringify(character.feats),
     JSON.stringify(character.abilities),
     character.maxHp,
     character.hp,
@@ -517,7 +526,7 @@ export function deleteCharacter(characterId: string): void {
 export function updateCharacter(character: Character): void {
   db.prepare(
     `UPDATE characters SET
-      player_id = ?, name = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, asi_taken = ?, abilities_json = ?,
+      player_id = ?, name = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, asi_taken = ?, feats_json = ?, abilities_json = ?,
       max_hp = ?, hp = ?, ac = ?, proficiency_bonus = ?, skills_json = ?,
       notes = ?, backstory = ?
      WHERE id = ?`,
@@ -530,6 +539,7 @@ export function updateCharacter(character: Character): void {
     character.xp,
     JSON.stringify(character.slotsUsed),
     character.asiTaken,
+    JSON.stringify(character.feats),
     JSON.stringify(character.abilities),
     character.maxHp,
     character.hp,

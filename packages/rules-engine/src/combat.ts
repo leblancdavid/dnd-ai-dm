@@ -7,6 +7,7 @@ import {
   defaultRng,
 } from "./dice";
 import { BESTIARY, isMonsterKey, type MonsterKey } from "./bestiary";
+import { initiativeBonusFor } from "./feats";
 
 export function randomId(): string {
   const cryptoObj = globalThis.crypto as Crypto | undefined;
@@ -59,7 +60,9 @@ export function startCombat(args: {
     hp: character.hp,
     maxHp: character.maxHp,
     ac: character.ac,
-    initiative: rollInitiative(abilityModifier(character.abilities.dex), rng),
+    initiative:
+      rollInitiative(abilityModifier(character.abilities.dex), rng) +
+      initiativeBonusFor(character.feats),
     conditions: character.hp === 0 ? ["unconscious"] : [],
   }));
 

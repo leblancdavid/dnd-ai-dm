@@ -94,7 +94,12 @@ export default function AbilityIncreasePanel({
   for (const increase of increases) {
     previewAbilities[increase.ability] += increase.amount;
   }
-  const previewMaxHp = maxHpFor(preset, previewAbilities, character.level);
+  const previewMaxHp = maxHpFor(
+    preset,
+    previewAbilities,
+    character.level,
+    character.feats,
+  );
   const previewAc = armorClassFor(preset, previewAbilities);
   const hpDelta = previewMaxHp - character.maxHp;
   const acDelta = previewAc - character.ac;
@@ -118,8 +123,8 @@ export default function AbilityIncreasePanel({
   return (
     <form className="asi-panel" onSubmit={(event) => void submit(event)}>
       <p className="muted small">
-        {pending} unspent increase{pending === 1 ? "" : "s"}. Raise one ability
-        by 2, or two abilities by 1, up to {ABILITY_SCORE_MAX}.
+        {pending} level-up choice{pending === 1 ? "" : "s"} available. Raise one
+        ability by 2, or two abilities by 1, up to {ABILITY_SCORE_MAX}.
       </p>
 
       <div className="asi-modes">

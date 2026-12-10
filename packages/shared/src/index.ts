@@ -87,6 +87,11 @@ export const CLASS_NAMES = [
 export type ClassName = (typeof CLASS_NAMES)[number];
 export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassName[]]);
 
+/** Feats a character can take instead of an Ability Score Improvement. */
+export const FEAT_KEYS = ["tough", "alert", "observant", "skilled"] as const;
+export type FeatKey = (typeof FEAT_KEYS)[number];
+export const FeatKeySchema = z.enum([...FEAT_KEYS] as [FeatKey, ...FeatKey[]]);
+
 export interface Character {
   id: string;
   campaignId: string;
@@ -103,8 +108,10 @@ export interface Character {
    * free, and a long rest clears the whole array.
    */
   slotsUsed: number[];
-  /** Ability Score Improvements already spent. */
+  /** Ability Score Improvements already spent (feats consume the same slots). */
   asiTaken: number;
+  /** Feats chosen instead of Ability Score Improvements. */
+  feats: FeatKey[];
   abilities: AbilityScores;
   maxHp: number;
   hp: number;
@@ -313,6 +320,13 @@ export const AbilityIncreaseSchema = z.object({
   increases: z.array(AbilityIncreaseChoiceSchema).min(1).max(2),
 });
 export type AbilityIncreaseInput = z.infer<typeof AbilityIncreaseSchema>;
+
+export const TakeFeatSchema = z.object({
+  feat: FeatKeySchema,
+  /** Required (and only used) for feats that grant new skill proficiencies. */
+  skills: z.array(SkillSchema).max(3).optional(),
+});
+export type TakeFeatInput = z.infer<typeof TakeFeatSchema>;
 
 /** Returned after experience is awarded to one character. */
 export interface AwardXpResponse {

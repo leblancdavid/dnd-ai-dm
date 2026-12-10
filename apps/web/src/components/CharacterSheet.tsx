@@ -6,7 +6,9 @@ import {
 } from "@dnd/shared";
 import {
   CLASS_PRESETS,
+  FEATS,
   knownSpellsFor,
+  passiveSkillScore,
   pendingAbilityIncreases,
   spellAttackBonus,
   spellSaveDC,
@@ -36,6 +38,9 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
   const spellDc = spellSaveDC(character);
   const spellAttack = spellAttackBonus(character);
   const pendingAsis = pendingAbilityIncreases(character);
+  const feats = character.feats ?? [];
+  const passivePerception = passiveSkillScore(character, "perception");
+  const passiveInvestigation = passiveSkillScore(character, "investigation");
 
   const level = character.level;
   const nextThreshold = xpToNextLevel(character.xp);
@@ -143,13 +148,36 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
         </p>
       </div>
 
+      <div className="sheet-line">
+        <span>Passive</span>
+        <p>
+          Perception {passivePerception} · Investigation {passiveInvestigation}
+        </p>
+      </div>
+
+      {feats.length > 0 && (
+        <div className="sheet-line">
+          <span>Feats</span>
+          <p className="feat-list-inline">
+            {feats.map((feat) => (
+              <span
+                key={feat}
+                className="spell-chip"
+                title={FEATS[feat]?.description}
+              >
+                {FEATS[feat]?.name ?? feat}
+              </span>
+            ))}
+          </p>
+        </div>
+      )}
+
       {pendingAsis > 0 && (
         <div className="sheet-line">
           <span>Level up</span>
           <p className="sheet-levelup">
-            {pendingAsis} ability score increase
-            {pendingAsis === 1 ? "" : "s"} available — spend{" "}
-            {pendingAsis === 1 ? "it" : "them"} below.
+            {pendingAsis} level-up choice{pendingAsis === 1 ? "" : "s"} available
+            — raise abilities or take a feat below.
           </p>
         </div>
       )}

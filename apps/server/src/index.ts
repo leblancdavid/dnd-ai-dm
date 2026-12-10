@@ -17,6 +17,7 @@ import {
   NewCampaignSchema,
   NewCharacterSchema,
   SendMessageSchema,
+  TakeFeatSchema,
   UpdateCharacterSchema,
   UpdatePlayerSchema,
   type Campaign,
@@ -34,6 +35,7 @@ import {
   MONSTER_KEYS,
   advanceTurn,
   applyAbilityIncrease,
+  applyFeat,
   awardXp,
   createCharacterDraft,
   currentCombatant,
@@ -877,6 +879,43 @@ app.post("/api/table/characters/:id/ability-increase", async (request, reply) =>
 
   const input = AbilityIncreaseSchema.parse(request.body);
   const result = applyAbilityIncrease(character, input.increases);
+  if (!result.ok) {
+    return reply.code(409).send({ error: result.error });
+  }
+
+  updateCharacter(result.character);
+  touchCampaign(auth.campaign.id);
+  broadcastState(auth.campaign.id);
+  return result.character;
+});
+
+app.post("/api/table/characters/:id/feat", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
+  if (getCombat(auth.campaign.id)?.active) {
+    return reply
+      .code(409)
+      .send({ error: "Take feats after the current combat ends." });
+  }
+
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== auth.campaign.id) {
+    return reply.code(404).send({ error: "Character not found." });
+  }
+  const isHost = auth.player.role === "dm";
+  const isOwner = character.playerId === auth.player.id;
+  if (!isHost && !isOwner) {
+    return reply
+      .code(403)
+      .send({ error: "You can only choose feats for your own character." });
+  }
+
+  const input = TakeFeatSchema.parse(request.body);
+  const result = applyFeat(character, input.feat, { skills: input.skills });
   if (!result.ok) {
     return reply.code(409).send({ error: result.error });
   }
