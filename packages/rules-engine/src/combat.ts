@@ -1,4 +1,4 @@
-import type { Character, Combatant, CombatState, CombatTurn } from "@dnd/shared";
+import type { Character, Combatant, CombatState, CombatTurn, EncounterLayout } from "@dnd/shared";
 import {
   abilityModifier,
   rollAttack,
@@ -8,6 +8,13 @@ import {
 } from "./dice";
 import { BESTIARY, isMonsterKey, type MonsterKey } from "./bestiary";
 import { initiativeBonusFor } from "./feats";
+import {
+  encounterDestinations,
+  encounterDistance,
+  placeCombatant,
+  remainingMovement,
+  zoneDistance,
+} from "./encounter-layout";
 import type { Spell } from "./spells";
 
 export function randomId(): string {
@@ -50,8 +57,9 @@ export function startCombat(args: {
   characters: Character[];
   monsters: { kind: MonsterKey; count: number }[];
   rng?: Rng;
+  layout?: EncounterLayout;
 }): CombatState {
-  const { characters, monsters, rng = defaultRng } = args;
+  const { characters, monsters, rng = defaultRng, layout } = args;
 
   const combatants: Combatant[] = characters.map((character) => ({
     id: character.id,
@@ -65,11 +73,13 @@ export function startCombat(args: {
       rollInitiative(abilityModifier(character.abilities.dex), rng) +
       initiativeBonusFor(character.feats),
     conditions: character.hp === 0 ? ["unconscious"] : [],
+    ...(layout && { zoneId: layout.partyStart }),
   }));
 
   for (const group of monsters) {
     for (let index = 0; index < group.count; index += 1) {
-      combatants.push(createMonsterCombatant(group.kind, rng));
+      const monster = createMonsterCombatant(group.kind, rng);
+      combatants.push(layout ? { ...monster, zoneId: layout.enemyStart } : monster);
     }
   }
 
@@ -79,6 +89,7 @@ export function startCombat(args: {
     turnIndex: 0,
     combatants: sortByInitiative(combatants),
     turn: newCombatTurn(),
+    ...(layout && { layout }),
   };
 }
 
@@ -98,6 +109,26 @@ export function combatTurn(state: CombatState): CombatTurn {
     id: `legacy:${state.round}:${currentCombatant(state)?.id}:${state.combatants.find(({ kind }) => kind === "monster")?.id}`,
     action: null,
     bonusSpell: false,
+  };
+}
+
+export function moveCombatant(state: CombatState, actor: Combatant, zoneId: string):
+  { ok: true; state: CombatState; feet: number; destination: string } |
+  { ok: false; error: string } {
+  const path = encounterDestinations(state, actor).find((option) => option.zoneId === zoneId);
+  if (!path) return { ok: false, error: "Choose a destination on a path from your current position." };
+  if (path.feet > remainingMovement(state, actor)) {
+    return { ok: false, error: "There is not enough movement left to take that path." };
+  }
+  const turn = combatTurn(state);
+  return {
+    ok: true,
+    state: {
+      ...placeCombatant(state, actor, zoneId),
+      turn: { ...turn, movementSpent: (turn.movementSpent ?? 0) + path.feet },
+    },
+    feet: path.feet,
+    destination: path.name,
   };
 }
 
@@ -265,6 +296,34 @@ export interface MonsterTurnResult {
   log: string | null;
 }
 
+function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[]) {
+  const { layout } = state;
+  if (!layout || !monster.zoneId) return { state, monster, moved: 0 };
+  const nearest = heroes.reduce((best, candidate) =>
+    (encounterDistance(state, monster, candidate) ?? Infinity) <
+      (encounterDistance(state, monster, best) ?? Infinity) ? candidate : best,
+  );
+  if (!nearest.zoneId) return { state, monster, moved: 0 };
+  const targetZone = nearest.zoneId;
+  let nextState = state;
+  let actor = monster;
+  let moved = 0;
+  while (actor.zoneId) {
+    const distance = zoneDistance(layout, actor.zoneId, targetZone);
+    if (distance <= 5 || !Number.isFinite(distance)) break;
+    const path = encounterDestinations(nextState, actor)
+      .filter(({ feet }) => feet <= remainingMovement(nextState, actor))
+      .find(({ feet, zoneId }) => feet + zoneDistance(layout, zoneId, targetZone) === distance);
+    if (!path) break;
+    const move = moveCombatant(nextState, actor, path.zoneId);
+    if (!move.ok) break;
+    nextState = move.state;
+    actor = { ...actor, zoneId: path.zoneId };
+    moved += move.feet;
+  }
+  return { state: nextState, monster: actor, moved };
+}
+
 /**
  * Resolves a monster's whole turn: pick a living hero, roll one attack, apply
  * damage, then advance initiative. This is deterministic engine territory; the
@@ -300,12 +359,24 @@ export function resolveMonsterTurn(
     return { ...advanced, action: null, log: null };
   }
 
+  const approach = approachHero(state, current, targets);
+  const inReach = targets.filter((target) =>
+    (encounterDistance(approach.state, approach.monster, target) ?? 0) <= 5,
+  );
+  const moved = approach.moved ? `${current.name} moves ${approach.moved} ft. ` : "";
+  if (!inReach.length) {
+    return {
+      ...advanceTurn(approach.state),
+      action: null,
+      log: `${moved}${current.name} has no target in reach.`,
+    };
+  }
   const monster = BESTIARY[current.monsterKind];
   const pick = Math.min(
-    targets.length - 1,
-    Math.max(0, Math.floor(rng() * targets.length)),
+    inReach.length - 1,
+    Math.max(0, Math.floor(rng() * inReach.length)),
   );
-  const target = targets[pick] as Combatant;
+  const target = inReach[pick] as Combatant;
   const attack = rollAttack({
     attackBonus: monster.attackBonus,
     targetAc: target.ac,
@@ -314,15 +385,15 @@ export function resolveMonsterTurn(
   });
   const damage = attack.hit ? (attack.damage?.total ?? 0) : 0;
   const wounded = attack.hit ? applyDamage(target, damage) : target;
-  const combatants = state.combatants.map((combatant) =>
+  const combatants = approach.state.combatants.map((combatant) =>
     combatant.id === target.id ? wounded : combatant,
   );
-  const advanced = advanceTurn({ ...state, combatants });
+  const advanced = advanceTurn({ ...approach.state, combatants });
 
   const result = attack.hit
     ? `HIT${attack.critical ? " (CRITICAL)" : ""} for ${damage} damage; ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.hp === 0 ? " and falls" : ""}`
     : "MISS";
-  const log = `${current.name} attacks ${target.name}: ${attack.attack.total} vs AC ${target.ac} — ${result}.`;
+  const log = `${moved}${current.name} attacks ${target.name}: ${attack.attack.total} vs AC ${target.ac} — ${result}.`;
 
   return {
     state: advanced.state,

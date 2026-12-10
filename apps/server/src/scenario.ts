@@ -51,7 +51,7 @@ async function generateWithOpenAI(input: NewCampaignInput): Promise<Scenario> {
         "Use unique area IDs and connected two-way routes. Every NPC, encounter, milestone and side story area ID must match a map area.",
         `For combat, use one or more of these exact monster keys: ${MONSTER_KEYS.join(", ")}. Leave monsterKeys empty on other encounters.`,
         "Write multiple ways for the main story to conclude, optional side stories, and plausible detours that respect choices.",
-        "The opening scene must end on a decision point without assuming what players do. Keep secrets out of the premise, opening scene, quest, initial hooks and opening area's description: those may be shown to players.",
+        "The opening scene must end on a decision point without assuming what players do. Use spoiler-free names for places, and keep secrets out of the public opening: the premise, opening scene, quest, initial hooks and opening area's description.",
       ].join(" "),
       prompt: [
         input.name ? `Campaign name: ${input.name}` : "",

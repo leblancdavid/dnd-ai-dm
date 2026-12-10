@@ -118,15 +118,83 @@ export const CampaignSessionSchema = z.object({
 });
 export type CampaignSession = z.infer<typeof CampaignSessionSchema>;
 
+export const QuestStatusSchema = z.enum(["active", "completed", "failed", "abandoned"]);
+export type QuestStatus = z.infer<typeof QuestStatusSchema>;
+const questTitle = z.string().trim().min(1).max(300);
+const QuestSchema = z.object({ id: key, title: questTitle, status: QuestStatusSchema });
+export type CampaignQuest = z.infer<typeof QuestSchema>;
+
+const progressRevision = z.number().int().nonnegative().safe();
+const AreaLinkSchema = z.object({ from: key, to: key });
+export const MAX_CAMPAIGN_QUESTS = 100;
+export const CampaignProgressSchema = z.object({
+  revision: progressRevision,
+  currentAreaId: key.nullable(),
+  visitedAreaIds: z.array(key).max(16),
+  travelledPaths: z.array(AreaLinkSchema).max(40),
+  quests: z.array(QuestSchema).max(MAX_CAMPAIGN_QUESTS),
+});
+export type CampaignProgress = z.infer<typeof CampaignProgressSchema>;
+
+export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("travel"), revision: progressRevision, areaId: key }),
+  z.object({ kind: z.literal("add-quest"), revision: progressRevision, title: questTitle }),
+  z.object({ kind: z.literal("quest-status"), revision: progressRevision, questId: key, status: QuestStatusSchema }),
+]);
+export type CampaignProgressCommand = z.infer<typeof CampaignProgressCommandSchema>;
+
 export const CampaignPlaySchema = z.object({
   plan: CampaignPlanSchema.nullable(),
   session: CampaignSessionSchema,
+  progress: CampaignProgressSchema.optional(),
+}).superRefine(({ plan, progress }, ctx) => {
+  if (!progress) return;
+  const seen = new Set(progress.visitedAreaIds);
+  const known = new Set(plan?.areas.map(({ id }) => id));
+  const validCurrent = plan
+    ? progress.currentAreaId !== null && seen.has(progress.currentAreaId) && seen.has(plan.openingAreaId)
+    : progress.currentAreaId === null;
+  if (!validCurrent || seen.size !== progress.visitedAreaIds.length ||
+    progress.visitedAreaIds.some((id) => !known.has(id))) {
+    ctx.addIssue({ code: "custom", path: ["progress"], message: "Campaign progress references invalid areas." });
+  }
+  const routes = new Set(plan?.routes.map(({ from, to }) => routeKey(from, to)));
+  const traversed = new Set(progress.travelledPaths.map(({ from, to }) => routeKey(from, to)));
+  if (traversed.size !== progress.travelledPaths.length ||
+    progress.travelledPaths.some(({ from, to }) => !seen.has(from) || !seen.has(to) || !routes.has(routeKey(from, to)))) {
+    ctx.addIssue({ code: "custom", path: ["progress", "travelledPaths"], message: "Travel history references invalid or duplicate routes." });
+  }
+  if (new Set(progress.quests.map(({ id }) => id)).size !== progress.quests.length) {
+    ctx.addIssue({ code: "custom", path: ["progress", "quests"], message: "Quest IDs must be unique." });
+  }
 });
 export type CampaignPlay = z.infer<typeof CampaignPlaySchema>;
+
+function routeKey(from: string, to: string): string {
+  return JSON.stringify([from, to].sort());
+}
+
+export function campaignProgress(play: CampaignPlay): CampaignProgress {
+  const openingAreaId = play.plan?.openingAreaId ?? null;
+  return play.progress ?? {
+    revision: 0,
+    currentAreaId: openingAreaId,
+    visitedAreaIds: openingAreaId ? [openingAreaId] : [],
+    travelledPaths: [],
+    quests: [],
+  };
+}
 
 export type CampaignPlayView = {
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;
   openingArea: { name: string; description: string } | null;
   session: CampaignSession;
+  progress: {
+    revision: number;
+    currentAreaId: string | null;
+    areas: { id: string; name: string }[];
+    paths: { from: string; to: string }[];
+    quests: CampaignQuest[];
+  };
 };

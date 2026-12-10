@@ -1,0 +1,98 @@
+import type {
+  Combatant,
+  CombatState,
+  EncounterLayout,
+  EncounterPreset,
+} from "@dnd/shared";
+import { isMonsterKey, type MonsterKey } from "./bestiary";
+
+const groundSpeeds: Partial<Record<MonsterKey, number>> = {
+  wolf: 40,
+  zombie: 20,
+  dire_wolf: 50,
+  ogre: 40,
+};
+
+export function encounterLayout(preset: EncounterPreset): EncounterLayout {
+  const spacing = preset === "close-quarters" ? 5 : 20;
+  return {
+    zones: [
+      { id: "exit", name: "Exit", exit: true },
+      { id: "party", name: "Party approach" },
+      { id: "middle", name: "Midfield" },
+      { id: "enemy", name: "Enemy line" },
+    ],
+    paths: [
+      { from: "exit", to: "party", feet: 10 },
+      { from: "party", to: "middle", feet: spacing },
+      { from: "middle", to: "enemy", feet: spacing },
+    ],
+    partyStart: "party",
+    enemyStart: "enemy",
+  };
+}
+
+function adjacentPaths(layout: EncounterLayout, zoneId: string) {
+  return layout.paths.flatMap(({ from, to, feet }) => {
+    if (from === zoneId) return [{ zoneId: to, feet }];
+    if (to === zoneId) return [{ zoneId: from, feet }];
+    return [];
+  });
+}
+
+/** Shortest combined path length; zones have no internal distances. */
+export function zoneDistance(layout: EncounterLayout, from: string, to: string): number {
+  const remaining = new Set(layout.zones.map(({ id }) => id));
+  if (!remaining.has(from) || !remaining.has(to)) return Infinity;
+  const distances = new Map([[from, 0]]);
+  while (remaining.size > 0) {
+    let nearest: string | undefined;
+    let distance = Infinity;
+    for (const zone of remaining) {
+      const candidate = distances.get(zone) ?? Infinity;
+      if (candidate >= distance) continue;
+      nearest = zone;
+      distance = candidate;
+    }
+    if (nearest === undefined || nearest === to) return distance;
+    remaining.delete(nearest);
+    for (const path of adjacentPaths(layout, nearest)) {
+      const next = distance + path.feet;
+      if (next < (distances.get(path.zoneId) ?? Infinity)) distances.set(path.zoneId, next);
+    }
+  }
+  return Infinity;
+}
+
+export function encounterDistance(state: CombatState, from: Combatant, to: Combatant): number | null {
+  if (!state.layout) return null;
+  return from.zoneId && to.zoneId ? zoneDistance(state.layout, from.zoneId, to.zoneId) : Infinity;
+}
+
+export function encounterSpeed(actor: Combatant): number {
+  const key = actor.monsterKind;
+  return (key && isMonsterKey(key) ? groundSpeeds[key] : undefined) ?? 30;
+}
+
+export function remainingMovement(state: CombatState, actor: Combatant): number {
+  const speed = encounterSpeed(actor);
+  return Math.max(0, speed * (state.turn?.dashed ? 2 : 1) - (state.turn?.movementSpent ?? 0));
+}
+
+export function encounterDestinations(state: CombatState, actor: Combatant) {
+  const { layout } = state;
+  if (!layout || !actor.zoneId) return [];
+  return adjacentPaths(layout, actor.zoneId).map((path) => {
+    const zone = layout.zones.find(({ id }) => id === path.zoneId);
+    return { ...path, name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false };
+  });
+}
+
+export function placeCombatant(state: CombatState, actor: Combatant, zoneId: string): CombatState {
+  return {
+    ...state,
+    combatants: state.combatants.map((candidate) =>
+      candidate.id === actor.id ? { ...candidate, zoneId } : candidate,
+    ),
+  };
+}

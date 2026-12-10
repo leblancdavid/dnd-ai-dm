@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { EncounterPresetSchema, type EncounterPreset } from "@dnd/shared";
 import {
   BESTIARY,
   MONSTER_KEYS,
@@ -30,6 +31,7 @@ export default function StartCombatPanel({
 }: Props) {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [reason, setReason] = useState("");
+  const [layout, setLayout] = useState<EncounterPreset | "">("close-quarters");
   const [starting, setStarting] = useState(false);
 
   const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
@@ -49,6 +51,7 @@ export default function StartCombatPanel({
       await api.startCombat(token, {
         monsters,
         reason: reason.trim() || undefined,
+        layout: layout || undefined,
       });
       setCounts({});
       setReason("");
@@ -98,6 +101,16 @@ export default function StartCombatPanel({
         })}
       </ul>
 
+      <label className="field">
+        <span>Encounter layout</span>
+        <select value={layout} onChange={(event) => {
+          setLayout(event.target.value ? EncounterPresetSchema.parse(event.target.value) : "");
+        }}>
+          <option value="close-quarters">Close quarters · 10 ft between sides</option>
+          <option value="open-approach">Open approach · 40 ft between sides</option>
+          <option value="">Theater of the mind · no measured positions</option>
+        </select>
+      </label>
       <label className="field">
         <span>Battle cry (optional)</span>
         <input

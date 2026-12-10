@@ -1,0 +1,42 @@
+import { z } from "zod";
+
+export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach"]);
+export type EncounterPreset = z.infer<typeof EncounterPresetSchema>;
+
+const zoneId = z.string().min(1).max(80);
+export const EncounterLayoutSchema = z.object({
+  zones: z.array(z.object({
+    id: zoneId,
+    name: z.string().min(1).max(80),
+    exit: z.boolean().optional(),
+  })).min(2).max(20),
+  paths: z.array(z.object({
+    from: zoneId,
+    to: zoneId,
+    feet: z.number().int().min(5).max(600).multipleOf(5),
+  })).min(1).max(60),
+  partyStart: zoneId,
+  enemyStart: zoneId,
+}).superRefine((layout, ctx) => {
+  const ids = new Set(layout.zones.map(({ id }) => id));
+  const paths = new Set(layout.paths.map(({ from, to }) => JSON.stringify([from, to].sort())));
+  const invalid = ids.size !== layout.zones.length ||
+    paths.size !== layout.paths.length ||
+    !ids.has(layout.partyStart) || !ids.has(layout.enemyStart) ||
+    layout.paths.some(({ from, to }) => from === to || !ids.has(from) || !ids.has(to));
+  if (invalid) {
+    ctx.addIssue({ code: "custom", message: "Encounter paths and starts must reference distinct, defined zones." });
+    return;
+  }
+  const connected = new Set([layout.partyStart]);
+  for (const _zone of layout.zones) {
+    for (const { from, to } of layout.paths) {
+      if (connected.has(from)) connected.add(to);
+      if (connected.has(to)) connected.add(from);
+    }
+  }
+  if (connected.size !== ids.size) {
+    ctx.addIssue({ code: "custom", path: ["paths"], message: "Encounter zones must be connected." });
+  }
+});
+export type EncounterLayout = z.infer<typeof EncounterLayoutSchema>;

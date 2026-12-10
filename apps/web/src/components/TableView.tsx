@@ -17,12 +17,14 @@ import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
 import CampaignPlanPanel from "./CampaignPlanPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
+import CampaignJournal from "./CampaignJournal";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
 import CombatActionsPanel from "./CombatActionsPanel";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
+import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
@@ -658,6 +660,13 @@ export default function TableView({ session, onLeave }: Props) {
             />
           )}
           {state.plan && isDm && <CampaignPlanPanel plan={state.plan} />}
+          <CampaignJournal
+            progress={state.play.progress}
+            plan={isDm ? state.plan : undefined}
+            disabled={busy || paused || resolving || Boolean(combat) || Boolean(decision)}
+            onUpdate={isDm ? (command) => runControl(() => api.updateProgress(session.token, command)) : undefined}
+          />
+          {combat?.layout && <EncounterLayoutPanel combat={combat} />}
           {openingArea && !isDm && (
             <section className="panel">
               <header className="panel-head"><h2>Opening area</h2></header>

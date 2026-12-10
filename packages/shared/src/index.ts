@@ -5,8 +5,10 @@ import {
   type CampaignPlan,
   type CampaignPlayView,
 } from "./campaign-play";
+import type { EncounterLayout, EncounterPreset } from "./encounter-layout";
 
 export * from "./campaign-play";
+export * from "./encounter-layout";
 
 /* ------------------------------------------------------------------ */
 /* Abilities & skills                                                  */
@@ -183,6 +185,7 @@ export interface Combatant {
   ac: number;
   initiative: number;
   conditions: string[];
+  zoneId?: string;
 }
 
 export interface CombatState {
@@ -192,12 +195,15 @@ export interface CombatState {
   combatants: Combatant[];
   /** Missing on encounters saved before action tracking was added. */
   turn?: CombatTurn;
+  layout?: EncounterLayout;
 }
 
 export const CombatTurnSchema = z.object({
   id: z.string().min(1),
   action: z.enum(["other", "cantrip", "leveled-spell"]).nullable(),
   bonusSpell: z.boolean(),
+  movementSpent: z.number().int().nonnegative().optional(),
+  dashed: z.boolean().optional(),
 });
 export type CombatTurn = z.infer<typeof CombatTurnSchema>;
 
@@ -212,6 +218,13 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({ kind: z.literal("end-turn"), turnId: z.string().min(1) }),
+  z.object({
+    kind: z.literal("move"),
+    turnId: z.string().min(1),
+    zoneId: z.string().min(1).max(80),
+    expectedMovementSpent: z.number().int().nonnegative(),
+  }),
+  z.object({ kind: z.literal("dash"), turnId: z.string().min(1) }),
 ]);
 export type CombatActionInput = z.infer<typeof CombatActionSchema>;
 
@@ -292,7 +305,7 @@ export const ScenarioSchema = z.object({
   openingScene: z
     .string()
     .describe("Second-person opening narration, 2-4 paragraphs, ending on a player prompt"),
-  quest: z.string().describe("The immediate objective that starts the adventure"),
+  quest: z.string().trim().min(1).max(300).describe("The immediate objective that starts the adventure"),
   hooks: z.array(z.string()).describe("Three plot hooks or rumours"),
   npcs: z
     .array(
@@ -345,6 +358,7 @@ export interface SeatInfo {
 export interface StartCombatInput {
   monsters: { kind: string; count: number }[];
   reason?: string;
+  layout?: EncounterPreset;
 }
 
 export const NewCharacterSchema = z.object({

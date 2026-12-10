@@ -54,6 +54,12 @@ export function supportsCombatSpell(spell: Spell): boolean {
     !spell.concentration && !spell.range.startsWith("self");
 }
 
+export function spellRangeFeet(spell: Spell): number | null {
+  if (spell.range === "touch") return 5;
+  const feet = /^(\d+) feet$/.exec(spell.range);
+  return feet ? Number(feet[1]) : null;
+}
+
 export const SPELLS: Record<SpellKey, Spell> = {
   fire_bolt: {
     key: "fire_bolt",

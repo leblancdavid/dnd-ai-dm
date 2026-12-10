@@ -3,6 +3,7 @@ import type {
   AnswerDecisionInput,
   AwardXpResponse,
   CampaignPlayView,
+  CampaignProgressCommand,
   Character,
   CombatActionInput,
   JoinGameInput,
@@ -79,6 +80,13 @@ export const api = {
     ),
 
   table: (token: string) => request<TableState>("/api/table", {}, token),
+
+  updateProgress: (token: string, command: CampaignProgressCommand) =>
+    request<CampaignPlayView>(
+      "/api/table/progress",
+      { method: "PATCH", body: JSON.stringify(command) },
+      token,
+    ),
 
   setSessionStatus: (token: string, status: SessionStatus) =>
     request<CampaignPlayView>(

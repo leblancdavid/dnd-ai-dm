@@ -5,7 +5,12 @@ import {
   characterSpells,
   combatActionTargets,
   combatTurn,
+  currentCombatant,
+  encounterDestinations,
+  encounterDistance,
+  remainingMovement,
   remainingSlots,
+  spellRangeFeet,
   spellSlotsFor,
   spendCombatAction,
   supportsCombatSpell,
@@ -22,12 +27,24 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const [choice, setChoice] = useState("attack");
   const [targetId, setTargetId] = useState("");
   const [chosenSlot, setChosenSlot] = useState(0);
+  const [destination, setDestination] = useState("");
   const turn = combatTurn(combat);
+  const actor = currentCombatant(combat);
   const spells = characterSpells(character).filter(supportsCombatSpell);
   const spell = spells.find(({ key }) => key === choice);
   const budget = spendCombatAction(turn, spell);
   const targets = combatActionTargets(combat, spell);
-  const target = targets.find(({ id }) => id === targetId);
+  const weapon = CLASS_PRESETS[character.className].weapon;
+  const range = spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
+  const targetOptions = targets.map((candidate) => {
+    const distance = actor ? encounterDistance(combat, actor, candidate) : null;
+    return { candidate, distance, inRange: distance === null || (range !== null && distance <= range) };
+  });
+  const target = targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === targetId)?.candidate;
+  const destinations = actor ? encounterDestinations(combat, actor) : [];
+  const movement = actor ? remainingMovement(combat, actor) : 0;
+  const path = destinations.find(({ zoneId, feet }) => zoneId === destination && feet <= movement);
+  const zone = combat.layout?.zones.find(({ id }) => id === actor?.zoneId);
   const slots = spell && spell.level > 0
     ? spellSlotsFor(character.className, character.level)
       .map((_, index) => index + 1)
@@ -50,6 +67,37 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         <strong>Combat actions</strong>
         <span>Action {turn.action ? "used" : "available"} · Bonus action {turn.bonusSpell ? "used" : "available"}</span>
       </div>
+      {zone && (
+        <div className="combat-movement">
+          <p className="muted small">{zone.name} · {movement} ft of movement left</p>
+          <label className="field">
+            <span>Move along a path</span>
+            <select value={path?.zoneId ?? ""} disabled={disabled} onChange={(event) => setDestination(event.target.value)}>
+              <option value="">Choose a destination</option>
+              {destinations.map((option) => (
+                <option key={option.zoneId} value={option.zoneId} disabled={option.feet > movement}>
+                  {option.name} · {option.feet} ft{option.feet > movement ? " (too far)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="combat-action-buttons">
+            <button className="ghost-button" type="button" disabled={disabled || !path} onClick={() => {
+              if (!path) return;
+              setDestination("");
+              onAction({
+                kind: "move",
+                turnId: turn.id,
+                zoneId: path.zoneId,
+                expectedMovementSpent: turn.movementSpent ?? 0,
+              });
+            }}>Move</button>
+            <button className="ghost-button" type="button" disabled={disabled || Boolean(turn.action)} onClick={() => onAction({ kind: "dash", turnId: turn.id })}>
+              Dash (action)
+            </button>
+          </div>
+        </div>
+      )}
       <div className="combat-action-fields">
         <label className="field">
           <span>Action</span>
@@ -58,7 +106,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             setTargetId("");
             setChosenSlot(0);
           }}>
-            <option value="attack">Attack · {CLASS_PRESETS[character.className].weapon.name}</option>
+            <option value="attack">Attack · {weapon.name}</option>
             {spells.map((candidate) => (
               <option key={candidate.key} value={candidate.key}>
                 {candidate.name} · {candidate.castingTime}
@@ -70,9 +118,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           <span>Target</span>
           <select disabled={disabled || !targets.length} value={target?.id ?? ""} onChange={(event) => setTargetId(event.target.value)} required>
             <option value="">{targets.length ? "Choose a target" : "No eligible targets"}</option>
-            {targets.map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
+            {targetOptions.map(({ candidate, distance, inRange }) => (
+              <option key={candidate.id} value={candidate.id} disabled={!inRange}>
                 {candidate.name}{candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · {candidate.hp}/{candidate.maxHp} HP
+                {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
+                {!inRange ? " (out of range)" : ""}
               </option>
             ))}
           </select>

@@ -3,6 +3,7 @@ import {
   CampaignPlaySchema,
   ClassNameSchema,
   CombatTurnSchema,
+  EncounterLayoutSchema,
   FeatKeySchema,
   SkillSchema,
   SpellKeySchema,
@@ -41,7 +42,7 @@ const health = {
 };
 
 const ArchiveSchema = z.object({
-  version: z.union([z.literal(1), z.literal(2)]),
+  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   play: CampaignPlaySchema.optional(),
   campaign: z.object({
     id,
@@ -87,6 +88,7 @@ const ArchiveSchema = z.object({
     round: nonnegative,
     turnIndex: nonnegative,
     turn: CombatTurnSchema.optional(),
+    layout: EncounterLayoutSchema.optional(),
     combatants: z.array(z.object({
       id,
       name: z.string(),
@@ -96,6 +98,7 @@ const ArchiveSchema = z.object({
       ...health,
       initiative: z.number().int(),
       conditions: z.array(z.string()),
+      zoneId: id.optional(),
     })),
   }).nullable(),
   messages: z.array(z.object({
@@ -132,7 +135,7 @@ function hasValidLinks(archive: Archive): boolean {
   );
   const hosts = players.filter((player) => player.role === "dm");
 
-  if ((archive.version === 2) !== Boolean(archive.play)) return false;
+  if ((archive.version > 1) !== Boolean(archive.play)) return false;
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
   const decision = archive.play?.session.decision;
   if (decision && (combat?.active || playersById.get(decision.playerId)?.role !== "player")) {
@@ -148,6 +151,11 @@ function hasValidLinks(archive: Archive): boolean {
   if (!characters.every(({ id, playerId, hp, maxHp }) =>
     hp <= maxHp && (!playerId || playersById.get(playerId)?.characterId === id),
   )) return false;
+
+  if (combat?.layout) {
+    const zones = new Set(combat.layout.zones.map(({ id }) => id));
+    if (combat.combatants.some(({ zoneId }) => !zoneId || !zones.has(zoneId))) return false;
+  }
 
   return !combat || (
     uniqueIds(combat.combatants) &&
@@ -165,7 +173,7 @@ function hasValidLinks(archive: Archive): boolean {
 export function exportCampaign(campaign: Campaign): Archive {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
-    version: 2,
+    version: 3,
     play: getCampaignPlay(campaign.id),
     campaign: metadata,
     players: getPlayers(campaign.id),

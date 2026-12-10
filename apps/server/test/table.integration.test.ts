@@ -13,7 +13,7 @@ import type {
   TableState,
 } from "@dnd/shared";
 import { CAMPAIGN_LENGTHS, CampaignPlanSchema, RULESET } from "@dnd/shared";
-import { combatTurn, pendingAbilityIncreases, startCombat } from "@dnd/rules-engine";
+import { combatTurn, encounterLayout, pendingAbilityIncreases, startCombat } from "@dnd/rules-engine";
 
 // Configure the server before importing it: it opens SQLite and reads mode
 // flags at module load. The test run uses a throwaway database and mock
@@ -926,5 +926,105 @@ describe("structured combat", () => {
     assert.equal(combatTurn(afterAttack.combat).id, nextTurn.id);
     assert.equal(combatTurn(afterAttack.combat).action, "other");
     assert.equal(afterAttack.messages.flatMap(({ toolEvents }) => toolEvents).filter(({ name }) => name === "attack").length, 1);
+  });
+
+  it("enforces positioned ranges, path movement, Dash, and backup round-trips", async () => {
+    const created = await api("POST", "/api/campaigns", {
+      body: { setting: "A ruined tower", tone: "heroic" },
+    });
+    const host = created.body as SessionResponse;
+    const joined = await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    });
+    const player = joined.body as SessionResponse;
+    const heroResult = await api("POST", "/api/table/characters", {
+      token: player.token, body: { name: "Ada", ancestry: "Human", className: "cleric" },
+    });
+    assert.equal(heroResult.status, 200);
+    const hero = heroResult.body as Character;
+    const prepared = await api("POST", `/api/table/characters/${hero.id}/prepared-spells`, {
+      token: player.token, body: { spells: ["inflict_wounds"] },
+    });
+    assert.equal(prepared.status, 200);
+    const rolls = [0.99, 0];
+    const layout = encounterLayout("open-approach");
+    const combat = startCombat({
+      characters: [hero],
+      monsters: [{ kind: "goblin", count: 1 }],
+      layout,
+      rng: () => rolls.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const turnId = combatTurn(combat).id;
+    const goblin = combat.combatants.find(({ kind }) => kind === "monster");
+    assert.ok(goblin);
+    const act = (body: object) => api("POST", "/api/table/combat/actions", {
+      token: player.token, body: { turnId, ...body },
+    });
+    const rejected = await act({ kind: "attack", targetId: goblin.id });
+    assert.equal(rejected.status, 409);
+    assert.match((rejected.body as { error: string }).error, /out of range/);
+    const touch = await act({ kind: "spell", spell: "inflict_wounds", targetId: goblin.id });
+    assert.equal(touch.status, 409);
+    assert.match((touch.body as { error: string }).error, /out of range/);
+    assert.deepEqual((await table(player.token)).characters[0].slotsUsed, []);
+    assert.equal((await act({ kind: "move", zoneId: "enemy", expectedMovementSpent: 0 })).status, 409);
+    const move = { kind: "move", zoneId: "middle", expectedMovementSpent: 0 };
+    assert.deepEqual((await Promise.all([act(move), act(move)])).map(({ status }) => status).sort(), [200, 409]);
+    assert.equal((await act({ kind: "move", zoneId: "enemy", expectedMovementSpent: 20 })).status, 409);
+    assert.equal((await act({ kind: "dash" })).status, 200);
+    assert.equal((await act({ kind: "dash" })).status, 409);
+    assert.equal((await act({ kind: "move", zoneId: "enemy", expectedMovementSpent: 20 })).status, 200);
+    assert.equal((await act({ kind: "attack", targetId: goblin.id })).status, 409);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const restored = (imported.body as SessionResponse).state.combat;
+    assert.ok(restored);
+    assert.deepEqual(restored.layout, layout);
+    assert.equal(restored.combatants.find(({ kind }) => kind === "pc")?.zoneId, "enemy");
+    assert.equal(combatTurn(restored).movementSpent, 40);
+    assert.equal(combatTurn(restored).dashed, true);
+  });
+});
+
+describe("campaign journal", () => {
+  it("reveals only travelled areas and records quest progress across restores", async () => {
+    const created = await api("POST", "/api/campaigns", {
+      body: { setting: "A flooded village", tone: "hopeful" },
+    });
+    const host = created.body as SessionResponse;
+    const joined = await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    });
+    const player = joined.body as SessionResponse;
+    assert.deepEqual(player.state.play.progress.areas.map(({ id }) => id), ["inn"]);
+    assert.equal(player.state.play.progress.quests[0].status, "active");
+    const update = (body: unknown, token = host.token) =>
+      api("PATCH", "/api/table/progress", { token, body });
+    const travel = { kind: "travel", revision: 0, areaId: "marsh" };
+    assert.equal((await update(travel, player.token)).status, 403);
+    assert.equal((await update({ ...travel, areaId: "bell" })).status, 409);
+    assert.equal((await update(travel)).status, 200);
+    assert.equal((await update(travel)).status, 409);
+    const travelled = (await table(player.token)).play.progress;
+    assert.equal(travelled.currentAreaId, "marsh");
+    assert.deepEqual(travelled.areas.map(({ id }) => id), ["inn", "marsh"]);
+    assert.deepEqual(travelled.paths, [{ from: "inn", to: "marsh" }]);
+
+    const questId = travelled.quests[0].id;
+    assert.equal((await update({ kind: "quest-status", revision: 1, questId, status: "completed" })).status, 200);
+    assert.equal((await update({ kind: "add-quest", revision: 2, title: "Check the flood markers" })).status, 200);
+    assert.equal((await update({ kind: "travel", revision: 3, areaId: "inn" })).status, 200);
+    const live = (await table(player.token)).play.progress;
+    assert.deepEqual(live.paths, [{ from: "inn", to: "marsh" }]);
+    assert.deepEqual(live.quests.map(({ status }) => status), ["completed", "active"]);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    assert.deepEqual((imported.body as SessionResponse).state.play.progress, live);
   });
 });

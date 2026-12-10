@@ -8,6 +8,8 @@ export interface WeaponPreset {
   /** Base damage dice without the ability modifier, e.g. "1d8". */
   damage: string;
   ability: Ability;
+  range?: number;
+  longRange?: number;
 }
 
 export interface ArmorPreset {
@@ -72,7 +74,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["int", "wis"],
     skills: ["arcana", "history", "investigation"],
     armor: { base: 10, addDex: true },
-    weapon: { name: "Fire Bolt", damage: "1d10", ability: "int" },
+    weapon: { name: "Fire Bolt", damage: "1d10", ability: "int", range: 120 },
     spellcasting: "int",
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "A scholar of the arcane with a fragile body and a devastating mind.",
@@ -100,7 +102,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["str", "dex"],
     skills: ["survival", "nature", "perception"],
     armor: { base: 12, addDex: true },
-    weapon: { name: "Longbow", damage: "1d8", ability: "dex" },
+    weapon: { name: "Longbow", damage: "1d8", ability: "dex", range: 150, longRange: 600 },
     spellcasting: "wis",
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "A wilderness hunter who reads tracks, terrain and the moods of beasts.",

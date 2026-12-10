@@ -17,6 +17,9 @@ invent a roll or quietly heal a character.
 - **Session continuity** — the host can pause or resume a session. Directed
   free-play decisions stay pending while paused, and players can choose a
   suggestion, type or dictate their own answer, pass, or do nothing.
+- **Campaign journal** — the host records travel along connected routes and
+  adds or updates public quests. Players see the current location, visited
+  areas and travelled routes. The DM uses the saved journal when narrating.
 - **Multi-device tables** — host console at `#/dm`, players at `#/play`; join by
   short code or shared invite link. The server owns players, turns and combat.
 - **Characters** — six SRD-style classes, standard array or 4d6-drop-lowest,
@@ -60,6 +63,10 @@ invent a roll or quietly heal a character.
   numbers, so the table and the model agree on what each creature can do.
 - **Host combat controls** — the DM can start a fight from the sidebar by
   picking monsters, without waiting for the model to call a tool.
+- **Positioned encounters** — choose a close-quarters or open-approach layout
+  for named positions, paths, and an exit. Players spend movement along paths,
+  can Dash, and see which targets are in range. Theater of the mind is still
+  available. Exits give the host a place to adjudicate retreat.
 - **Seat recovery** — every device receives a short recovery code. Lost a
   connection or switched phones? Enter the code at the join screen to reclaim
   the same seat and character. The host can rename seats, rotate recovery codes
@@ -198,6 +205,8 @@ SQLite file. Delete it to reset.
 - `POST /api/join` — join by code; pass `seatCode` to reclaim an existing seat.
 - `GET /api/table` and `GET /api/table/events?token=…` — snapshot and SSE feed.
 - `PATCH /api/table/session` — host pauses or resumes the session.
+- `PATCH /api/table/progress` — host records travel or quest changes using the
+  current journal revision.
 - `POST /api/table/decisions` — host requests a directed free-play decision.
 - `POST /api/table/decisions/:id/answer` — the requested player answers or passes.
 - `DELETE /api/table/decisions/:id` — host withdraws a pending decision.
@@ -224,7 +233,7 @@ SQLite file. Delete it to reset.
 - `POST /api/table/combat/start` — host starts a fight from chosen monsters.
 - `POST /api/table/actions` — submit a turn action (202; result arrives via SSE).
 - `POST /api/table/combat/actions` — active player attacks, casts a supported
-  spell, or ends their turn using the current turn ID.
+  spell, moves, Dashes, or ends their turn using the current turn ID.
 - `POST /api/table/advance` — host advances the turn (monsters resolve in the
   engine).
 - `POST /api/table/end-combat` — host ends combat.

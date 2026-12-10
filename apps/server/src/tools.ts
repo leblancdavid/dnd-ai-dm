@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   ABILITIES,
   ABILITY_LABELS,
+  EncounterPresetSchema,
   RequestDecisionSchema,
   SKILLS,
   SKILL_LABELS,
@@ -35,6 +36,8 @@ import {
   isMonsterKey,
   characterSpells,
   combatTurn,
+  encounterDistance,
+  encounterLayout,
   parseDice,
   rollAttack,
   rollExpression,
@@ -46,6 +49,7 @@ import {
   spellDamageRoll,
   spellHealingRoll,
   spellSaveDC,
+  spellRangeFeet,
   spellcastingModifier,
   spendSpellSlot,
   spendCombatAction,
@@ -438,8 +442,9 @@ export function buildTools(
           .min(1)
           .max(3)
           .describe("Monster groups that join the fight."),
+        layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
       }),
-      execute: async ({ reason, monsters }) => {
+      execute: async ({ reason, monsters, layout }) => {
         if (ctx.party.length === 0) {
           return fail(
             "No player characters exist yet. Ask the players to create their characters first.",
@@ -460,6 +465,7 @@ export function buildTools(
             kind: monster.kind,
             count: monster.count,
           })),
+          layout: layout ? encounterLayout(layout) : undefined,
         });
         ctx.saveCombat(combat);
 
@@ -489,9 +495,10 @@ export function buildTools(
         if (!combat?.active) {
           return fail("There is no active combat. Call start_combat first.");
         }
-        const additions = Array.from({ length: count }, () =>
-          createMonsterCombatant(kind),
-        );
+        const additions = Array.from({ length: count }, () => {
+          const monster = createMonsterCombatant(kind);
+          return combat.layout ? { ...monster, zoneId: combat.layout.enemyStart } : monster;
+        });
         const currentId = currentCombatant(combat)?.id ?? null;
         const combatants = sortByInitiative([...combat.combatants, ...additions]);
         const currentIndex = currentId
@@ -559,6 +566,13 @@ export function buildTools(
         const character = findCharacter(attacker.id);
         if (!character) return fail("No character sheet found for that combatant.");
         const preset = CLASS_PRESETS[character.className];
+        const distance = encounterDistance(combat, attacker, target);
+        const range = preset.weapon.range ?? 5;
+        if (distance !== null && distance > (preset.weapon.longRange ?? range)) {
+          return fail(`${target.name} is out of range for ${preset.weapon.name}.`);
+        }
+        const longRange = distance !== null && distance > range;
+        const mode = longRange ? (advantage ? "normal" : "disadvantage") : (advantage ? "advantage" : "normal");
         const modifier = abilityModifier(character.abilities[preset.weapon.ability]);
         const parsed = parseDice(preset.weapon.damage);
         if (!parsed) return fail("The weapon has an invalid damage expression.");
@@ -570,7 +584,7 @@ export function buildTools(
           attackBonus,
           targetAc: target.ac,
           damage,
-          mode: advantage ? "advantage" : "normal",
+          mode,
         });
         const label = reason ? ` (${reason})` : "";
 
@@ -767,6 +781,18 @@ export function buildTools(
             return fail(
               `Unknown target "${target}". Available ids: ${validTargetIds()}.`,
             );
+          }
+        }
+
+        if (combat?.layout && target) {
+          const caster = currentCombatant(combat);
+          const defender = findCombatant(target);
+          const range = spellRangeFeet(spell);
+          if (range === null) {
+            return fail(`${spell.name} needs area adjudication on a positioned encounter.`);
+          }
+          if (!caster || !defender || (encounterDistance(combat, caster, defender) ?? Infinity) > range) {
+            return fail(`${spell.name}'s target is out of range.`);
           }
         }
 

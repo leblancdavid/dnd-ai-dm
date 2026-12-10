@@ -1070,6 +1070,35 @@ button:disabled {
   padding: 8px 0 0;
 }
 
+.combat-movement {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+}
+
+.combat-movement .field {
+  flex: 1 1 145px;
+  min-width: 0;
+}
+
+.combat-movement .combat-action-buttons {
+  display: flex;
+  gap: 6px;
+  padding: 0;
+}
+
+.campaign-journal h3,
+.journal-controls {
+  margin-top: 12px;
+}
+
+.campaign-journal ul,
+.encounter-layout ul {
+  padding-left: 1.25rem;
+}
+
 .campaign-plan > summary {
   cursor: pointer;
   font-weight: 600;

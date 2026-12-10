@@ -141,13 +141,17 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
           monster,
         )}`
       : "";
-    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatant.ac}, initiative ${combatant.initiative}${statBlock}${conditions}${marker}`;
+    const zone = combatant.zoneId ? `, zone ${combatant.zoneId}` : "";
+    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatant.ac}, initiative ${combatant.initiative}${zone}${statBlock}${conditions}${marker}`;
   });
   return [
     `Round ${combat.round}. Current turn: ${
       current ? `${current.name} (${current.id})` : "unknown"
     }.`,
     ...lines,
+    ...(combat.layout
+      ? [`Positioned paths: ${combat.layout.paths.map(({ from, to, feet }) => `${from} ↔ ${to} (${feet} ft)`).join(", ")}. Players move with their combat controls.`]
+      : []),
   ].join("\n");
 }
 

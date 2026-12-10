@@ -14,7 +14,9 @@ import {
   AbilityIncreaseSchema,
   AnswerDecisionSchema,
   AwardXpSchema,
+  CampaignProgressCommandSchema,
   CombatActionSchema,
+  EncounterPresetSchema,
   JoinGameSchema,
   NewCampaignSchema,
   NewCharacterSchema,
@@ -26,6 +28,7 @@ import {
   TakeFeatSchema,
   UpdateCharacterSchema,
   UpdatePlayerSchema,
+  campaignProgress,
   type Campaign,
   type CampaignPlay,
   type CampaignPlayView,
@@ -52,9 +55,12 @@ import {
   combatTurn,
   createCharacterDraft,
   currentCombatant,
+  encounterLayout,
+  moveCombatant,
   prepareSpells,
   removeCombatant,
   resolveMonsterTurn,
+  spendCombatAction,
   startCombat,
   supportsCombatSpell,
   type MonsterKey,
@@ -99,6 +105,7 @@ import {
   exportCampaign,
   importCampaign,
 } from "./campaign-archive";
+import { applyProgressCommand } from "./campaign-progress";
 import { runDmTurn } from "./dm";
 import { env } from "./env";
 import { generateScenario } from "./scenario";
@@ -158,6 +165,7 @@ const MonsterGroupSchema = z.object({
 const StartCombatSchema = z.object({
   monsters: z.array(MonsterGroupSchema).min(1).max(3),
   reason: z.string().trim().max(200).optional(),
+  layout: EncounterPresetSchema.optional(),
 });
 
 /* ------------------------------------------------------------------ */
@@ -277,11 +285,20 @@ function buildState(player: Player): TableState {
 
 function playView(play: CampaignPlay): CampaignPlayView {
   const area = play.plan?.areas.find(({ id }) => id === play.plan?.openingAreaId);
+  const progress = campaignProgress(play);
+  const visited = new Set(progress.visitedAreaIds);
   return {
     ruleset: RULESET,
     length: play.plan?.length ?? null,
     openingArea: area ? { name: area.name, description: area.description } : null,
     session: play.session,
+    progress: {
+      revision: progress.revision,
+      currentAreaId: progress.currentAreaId,
+      areas: (play.plan?.areas ?? []).filter(({ id }) => visited.has(id)).map(({ id, name }) => ({ id, name })),
+      paths: progress.travelledPaths,
+      quests: progress.quests,
+    },
   };
 }
 
@@ -490,9 +507,11 @@ async function runTurnChain(
     );
     const staged: { decision?: { input: RequestDecisionInput; player: Player } } = {};
 
+    const play = getCampaignPlay(campaignId);
     const result = await runDmTurn({
       history: getMessages(campaignId),
-      plan: getCampaignPlay(campaignId).plan,
+      plan: play.plan,
+      progress: playView(play).progress,
       context,
       tools: buildTools(context, (input) => {
         if (staged.decision) return "A decision is already queued.";
@@ -586,6 +605,13 @@ app.post("/api/campaigns", async (request, reply) => {
     saveCampaignPlay(campaign.id, {
       plan,
       session: { number: 1, status: "active", decision: null },
+      progress: {
+        revision: 0,
+        currentAreaId: plan.openingAreaId,
+        visitedAreaIds: [plan.openingAreaId],
+        travelledPaths: [],
+        quests: [{ id: newId(), title: scenario.quest, status: "active" }],
+      },
     });
     const code = uniqueSeatCode(campaign.id);
     insertPlayer(dm, token, code);
@@ -669,6 +695,26 @@ app.get("/api/table", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
   return buildState(auth.player);
+});
+
+app.patch("/api/table/progress", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can update campaign progress." });
+  }
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
+    return reply.code(409).send({ error: "Update the journal during free play." });
+  }
+  const play = getCampaignPlay(campaignId);
+  const result = applyProgressCommand(play, CampaignProgressCommandSchema.parse(request.body));
+  if (!result.ok) return reply.code(409).send({ error: result.error });
+  play.progress = result.progress;
+  commitPlayUpdate(campaignId, play, dmMessage(campaignId, result.log));
+  return playView(play);
 });
 
 app.patch("/api/table/session", async (request, reply) => {
@@ -1300,6 +1346,7 @@ app.post("/api/table/combat/start", async (request, reply) => {
       kind: group.kind,
       count: group.count,
     })),
+    layout: input.layout ? encounterLayout(input.layout) : undefined,
   });
   persistCombat(auth.campaign.id, combat);
   const order = combat.combatants
@@ -1420,6 +1467,20 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       outcome = advanced.outcome;
       persistCombat(campaignId, advanced.state);
       message = dmMessage(campaignId, `${actor.name} ends their turn.`);
+    } else if (input.kind === "move") {
+      if (input.expectedMovementSpent !== (combat.turn?.movementSpent ?? 0)) {
+        return { error: "Your position already changed. Choose a path from your current position." };
+      }
+      const move = moveCombatant(combat, actor, input.zoneId);
+      if (!move.ok) return { error: move.error };
+      persistCombat(campaignId, move.state);
+      message = dmMessage(campaignId, `${actor.name} moves ${move.feet} ft to ${move.destination}.`);
+    } else if (input.kind === "dash") {
+      if (!combat.layout) return { error: "Dash is only available on a positioned encounter." };
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      persistCombat(campaignId, { ...combat, turn: { ...spent.turn, dashed: true } });
+      message = dmMessage(campaignId, `${actor.name} uses Dash, gaining additional movement this turn.`);
     } else {
       const spell = input.kind === "spell" ? SPELLS[input.spell] : undefined;
       if (spell && !supportsCombatSpell(spell)) {

@@ -16,6 +16,7 @@ import {
   CLASS_PRESETS,
   FEATS,
   createCharacterDraft,
+  encounterLayout,
   featHpBonus,
   formatMonsterSaves,
   heal,
@@ -36,6 +37,7 @@ import {
   startCombat,
   xpForLevel,
   xpToNextLevel,
+  zoneDistance,
   SPELLS,
   cantripDiceMultiplier,
   cantripsFor,
@@ -94,6 +96,33 @@ const character: Character = {
   backstory: "",
   createdAt: new Date(0).toISOString(),
 };
+
+describe("positioned encounters", () => {
+  it("uses the shortest measured path even when there is a longer direct connection", () => {
+    const layout = encounterLayout("open-approach");
+    layout.paths.push({ from: "party", to: "enemy", feet: 80 });
+    expect(zoneDistance(layout, "party", "enemy")).toBe(40);
+    expect(zoneDistance(layout, "enemy", "exit")).toBe(50);
+    expect(zoneDistance(layout, "party", "party")).toBe(0);
+  });
+
+  it("moves a monster within its speed and only attacks once it is in reach", () => {
+    const combat = startCombat({
+      characters: [character],
+      monsters: [{ kind: "goblin", count: 1 }],
+      layout: encounterLayout("open-approach"),
+      rng: seq(0.1, 0.99),
+    });
+    const first = resolveMonsterTurn(combat, seq(0.5));
+    expect(first?.action).toBeNull();
+    expect(first?.state.combatants.find(({ kind }) => kind === "monster")?.zoneId).toBe("middle");
+    expect(first?.state.combatants.find(({ kind }) => kind === "pc")?.hp).toBe(character.hp);
+    if (!first) throw new Error("Expected a monster turn");
+    const second = resolveMonsterTurn(advanceTurn(first.state).state, seq(0, 0.5));
+    expect(second?.action?.targetId).toBe(character.id);
+    expect(second?.state.combatants.find(({ kind }) => kind === "monster")?.zoneId).toBe("party");
+  });
+});
 
 describe("dice", () => {
   it("parses dice expressions", () => {
