@@ -7,6 +7,7 @@ import type {
   NewCharacterInput,
   PrepareSpellsInput,
   SeatInfo,
+  SessionResponse,
   StartCombatInput,
   TableState,
   TakeFeatInput,
@@ -56,6 +57,12 @@ export const api = {
         body: JSON.stringify(input),
       },
     ),
+
+  importCampaign: (backup: File) =>
+    request<SessionResponse>("/api/campaigns/import", { method: "POST", body: backup }),
+
+  exportCampaign: (token: string) =>
+    request<unknown>("/api/table/export", {}, token),
 
   joinGame: (input: JoinGameInput) =>
     request<{ token: string; seatCode: string; state: TableState }>(

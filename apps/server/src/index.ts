@@ -77,6 +77,11 @@ import {
   uniqueSeatCode,
   updateCharacter,
 } from "./db";
+import {
+  CAMPAIGN_ARCHIVE_LIMIT,
+  exportCampaign,
+  importCampaign,
+} from "./campaign-archive";
 import { runDmTurn } from "./dm";
 import { env } from "./env";
 import { generateScenario } from "./scenario";
@@ -112,6 +117,13 @@ app.setErrorHandler((error, request, reply) => {
         .map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
         .join("; "),
     });
+  }
+  if (
+    error instanceof Error && "statusCode" in error &&
+    typeof error.statusCode === "number" &&
+    error.statusCode >= 400 && error.statusCode < 500
+  ) {
+    return reply.code(error.statusCode).send({ error: error.message });
   }
   app.log.error(error);
   return reply.code(500).send({ error: errorMessage(error) });
@@ -524,6 +536,17 @@ app.post("/api/campaigns", async (request, reply) => {
   return { token, seatCode, state: buildState(dm) };
 });
 
+app.post(
+  "/api/campaigns/import",
+  { bodyLimit: CAMPAIGN_ARCHIVE_LIMIT },
+  async (request, reply) => {
+    const result = importCampaign(request.body);
+    if (!result.ok) return reply.code(400).send({ error: result.error });
+    const { token, seatCode, player } = result;
+    return reply.code(201).send({ token, seatCode, state: buildState(player) });
+  },
+);
+
 app.post("/api/join", async (request, reply) => {
   const input = JoinGameSchema.parse(request.body);
   const campaign = getCampaignByJoinCode(input.code);
@@ -586,6 +609,27 @@ app.get("/api/table", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
   return buildState(auth.player);
+});
+
+app.get("/api/table/export", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can export a campaign." });
+  }
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
+
+  const backup = JSON.stringify(exportCampaign(auth.campaign));
+  if (Buffer.byteLength(backup) > CAMPAIGN_ARCHIVE_LIMIT) {
+    return reply.code(413).send({ error: "The campaign exceeds the 20 MiB backup limit." });
+  }
+  return reply
+    .header("Cache-Control", "no-store")
+    .header("Content-Disposition", `attachment; filename="lorekeeper-${auth.campaign.joinCode}.json"`)
+    .type("application/json")
+    .send(backup);
 });
 
 app.get("/api/table/seat", async (request, reply) => {

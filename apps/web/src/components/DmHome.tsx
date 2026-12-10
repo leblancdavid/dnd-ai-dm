@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { timeAgo } from "../format";
 import {
   loadSessions,
   removeSession,
+  toStoredSession,
   type StoredSession,
 } from "../session";
 import Brand from "./Brand";
@@ -27,6 +28,10 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
   const [health, setHealth] = useState<Health | null>(null);
   const [offline, setOffline] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const backupInput = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+  const [exportingId, setExportingId] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,6 +60,39 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
       window.setTimeout(() => setCopiedId(null), 1600);
     } catch {
       // Clipboard access can be denied; the code is visible either way.
+    }
+  };
+
+  const importBackup = async (backup: File) => {
+    setImporting(true);
+    setBackupError(null);
+    try {
+      const { token, seatCode, state } = await api.importCampaign(backup);
+      onOpen(toStoredSession(state, token, seatCode));
+    } catch (error) {
+      setBackupError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const exportBackup = async (session: StoredSession) => {
+    setExportingId(session.campaignId);
+    setBackupError(null);
+    try {
+      const backup = await api.exportCampaign(session.token);
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(backup)], { type: "application/json" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `lorekeeper-${session.joinCode}.json`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setBackupError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setExportingId(null);
     }
   };
 
@@ -92,10 +130,33 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
               watch the table, and steer the story.
             </p>
           </div>
-          <button type="button" className="primary-button" onClick={onNew}>
-            + New campaign
-          </button>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="ghost-button"
+              disabled={importing || exportingId !== null}
+              onClick={() => backupInput.current?.click()}
+            >
+              {importing ? "Importing…" : "Import backup"}
+            </button>
+            <input
+              ref={backupInput}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Campaign backup file"
+              hidden
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void importBackup(file);
+              }}
+            />
+            <button type="button" className="primary-button" onClick={onNew}>
+              + New campaign
+            </button>
+          </div>
         </section>
+        {backupError && <p className="form-error" role="alert">{backupError}</p>}
 
         {sessions.length === 0 ? (
           <section className="empty-card">
@@ -142,6 +203,14 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
                     onClick={() => onOpen(session)}
                   >
                     Open console →
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    disabled={importing || exportingId !== null}
+                    onClick={() => void exportBackup(session)}
+                  >
+                    {exportingId === session.campaignId ? "Exporting…" : "Export backup"}
                   </button>
                   <button
                     type="button"

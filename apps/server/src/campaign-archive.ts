@@ -1,0 +1,237 @@
+import {
+  AbilityScoresSchema,
+  ClassNameSchema,
+  FeatKeySchema,
+  SkillSchema,
+  SpellKeySchema,
+  type Campaign,
+  type Player,
+  type ToolEvent,
+} from "@dnd/shared";
+import { z } from "zod";
+import {
+  getCharacters,
+  getCombat,
+  getMessages,
+  getPlayers,
+  inTransaction,
+  insertCampaign,
+  insertCharacter,
+  insertMessage,
+  insertPlayer,
+  newId,
+  uniqueJoinCode,
+  uniqueSeatCode,
+} from "./db";
+
+export const CAMPAIGN_ARCHIVE_LIMIT = 20 * 1024 * 1024;
+
+const id = z.string().min(1);
+const timestamp = z.string().datetime();
+const nonnegative = z.number().int().nonnegative();
+const health = {
+  hp: nonnegative,
+  maxHp: z.number().int().positive(),
+  ac: z.number().int(),
+};
+
+const ArchiveSchema = z.object({
+  version: z.literal(1),
+  campaign: z.object({
+    id,
+    name: z.string(),
+    setting: z.string(),
+    tone: z.string(),
+    premise: z.string(),
+    summary: z.string(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  players: z.array(z.object({
+    id,
+    campaignId: id,
+    name: z.string(),
+    role: z.enum(["dm", "player"]),
+    characterId: id.nullable(),
+    createdAt: timestamp,
+  })),
+  characters: z.array(z.object({
+    id,
+    campaignId: id,
+    playerId: id.nullable(),
+    name: z.string(),
+    ancestry: z.string(),
+    className: ClassNameSchema,
+    level: z.number().int().min(1).max(20),
+    xp: nonnegative,
+    slotsUsed: z.array(nonnegative),
+    preparedSpells: z.array(SpellKeySchema),
+    asiTaken: nonnegative,
+    feats: z.array(FeatKeySchema),
+    abilities: AbilityScoresSchema,
+    ...health,
+    proficiencyBonus: nonnegative,
+    skills: z.array(SkillSchema),
+    notes: z.string(),
+    backstory: z.string(),
+    createdAt: timestamp,
+  })),
+  combat: z.object({
+    active: z.boolean(),
+    round: nonnegative,
+    turnIndex: nonnegative,
+    combatants: z.array(z.object({
+      id,
+      name: z.string(),
+      kind: z.enum(["pc", "monster"]),
+      playerId: id.nullable().optional(),
+      monsterKind: z.string().optional(),
+      ...health,
+      initiative: z.number().int(),
+      conditions: z.array(z.string()),
+    })),
+  }).nullable(),
+  messages: z.array(z.object({
+    id,
+    campaignId: id,
+    role: z.enum(["user", "assistant"]),
+    authorId: id.nullable(),
+    authorName: z.string().nullable(),
+    content: z.string(),
+    toolEvents: z.array(z.object({
+      name: z.string(),
+      input: z.unknown(),
+      result: z.unknown(),
+    }).transform(({ name, input, result }): ToolEvent => ({
+      name,
+      input: input ?? null,
+      result: result ?? null,
+    }))),
+    createdAt: timestamp,
+  })),
+});
+
+type Archive = z.output<typeof ArchiveSchema>;
+
+function uniqueIds(records: { id: string }[]): boolean {
+  return new Set(records.map((record) => record.id)).size === records.length;
+}
+
+function hasValidLinks(archive: Archive): boolean {
+  const { campaign, players, characters, messages, combat } = archive;
+  const playersById = new Map(players.map((player) => [player.id, player]));
+  const charactersById = new Map(
+    characters.map((character) => [character.id, character]),
+  );
+  const hosts = players.filter((player) => player.role === "dm");
+
+  if (hosts.length !== 1 || hosts[0]?.characterId !== null) return false;
+  if (![players, characters, messages].every((records) =>
+    uniqueIds(records) && records.every((record) => record.campaignId === campaign.id),
+  )) return false;
+  if (!players.every((player) =>
+    !player.characterId || charactersById.get(player.characterId)?.playerId === player.id,
+  )) return false;
+  if (!characters.every(({ id, playerId, hp, maxHp }) =>
+    hp <= maxHp && (!playerId || playersById.get(playerId)?.characterId === id),
+  )) return false;
+
+  return !combat || (
+    uniqueIds(combat.combatants) &&
+    combat.combatants.every((combatant) => combatant.hp <= combatant.maxHp) &&
+    (!combat.active || (
+      // Finished encounters may still mention heroes who have since retired.
+      combat.turnIndex < combat.combatants.length &&
+      combat.combatants.every((combatant) =>
+        combatant.kind === "monster" || charactersById.has(combatant.id),
+      )
+    ))
+  );
+}
+
+export function exportCampaign(campaign: Campaign): Archive {
+  const { joinCode: _joinCode, ...metadata } = campaign;
+  return {
+    version: 1,
+    campaign: metadata,
+    players: getPlayers(campaign.id),
+    characters: getCharacters(campaign.id),
+    combat: getCombat(campaign.id),
+    messages: getMessages(campaign.id),
+  };
+}
+
+export function importCampaign(input: unknown) {
+  const parsed = ArchiveSchema.safeParse(input);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    return {
+      ok: false,
+      error: `Invalid campaign backup: ${issue.path.join(".") || "file"} — ${issue.message}`,
+    } as const;
+  }
+  const archive = parsed.data;
+  if (!hasValidLinks(archive)) {
+    return {
+      ok: false,
+      error: "Invalid campaign backup: inconsistent campaign records.",
+    } as const;
+  }
+
+  return inTransaction(() => {
+    const campaignId = newId();
+    const playerIds = new Map(archive.players.map((player) => [player.id, newId()]));
+    const characterIds = new Map(
+      archive.characters.map((character) => [character.id, newId()]),
+    );
+    const combat = archive.combat && {
+      ...archive.combat,
+      combatants: archive.combat.combatants.map((combatant) => ({
+        ...combatant,
+        id: (combatant.kind === "pc" ? characterIds.get(combatant.id) : undefined) ?? newId(),
+        ...(combatant.playerId !== undefined && {
+          playerId: playerIds.get(combatant.playerId ?? "") ?? null,
+        }),
+      })),
+    };
+
+    insertCampaign({
+      ...archive.campaign,
+      id: campaignId,
+      joinCode: uniqueJoinCode(),
+      updatedAt: new Date().toISOString(),
+    }, combat);
+
+    let host: { player: Player; token: string; seatCode: string } | undefined;
+    for (const player of archive.players) {
+      const restored: Player = {
+        ...player,
+        id: playerIds.get(player.id)!,
+        campaignId,
+        characterId: characterIds.get(player.characterId ?? "") ?? null,
+      };
+      const token = newId();
+      const seatCode = uniqueSeatCode(campaignId);
+      insertPlayer(restored, token, seatCode);
+      if (restored.role === "dm") host = { player: restored, token, seatCode };
+    }
+    for (const character of archive.characters) {
+      insertCharacter({
+        ...character,
+        id: characterIds.get(character.id)!,
+        campaignId,
+        playerId: playerIds.get(character.playerId ?? "") ?? null,
+      });
+    }
+    for (const message of archive.messages) {
+      insertMessage({
+        ...message,
+        id: newId(),
+        campaignId,
+        authorId: playerIds.get(message.authorId ?? "") ?? null,
+      });
+    }
+    if (!host) throw new Error("Campaign backup is missing its host.");
+    return { ok: true, ...host } as const;
+  });
+}

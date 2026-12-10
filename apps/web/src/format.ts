@@ -51,7 +51,9 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 export function toolLabel(name: string): string {
-  return TOOL_LABELS[name] ?? name.replace(/_/g, " ");
+  return Object.hasOwn(TOOL_LABELS, name)
+    ? TOOL_LABELS[name]
+    : name.replace(/_/g, " ");
 }
 
 export function toolSummary(result: unknown): string | null {

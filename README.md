@@ -38,7 +38,9 @@ invent a roll or quietly heal a character.
   level-appropriate spell list. The `cast_spell` tool spends the slot and rolls
   spell attacks, saving throws, damage and healing in the engine; cantrips
   scale at levels 5, 11 and 17, leveled spells upcast, and a long rest restores
-  slots. Sheets show known spells, save DC and remaining slot pips.
+  slots. Sheets show prepared spells, cantrips, save DC and remaining slot pips.
+  Owners and the host can change a caster's prepared leveled spells outside
+  combat; the engine enforces the class's preparation limit.
 - **Saving throws** — class save proficiencies are applied automatically, both
   by the `saving_throw` tool and by spells that force a save (with half damage
   on a success where the spell says so).
@@ -58,6 +60,11 @@ invent a roll or quietly heal a character.
   connection or switched phones? Enter the code at the join screen to reclaim
   the same seat and character. The host can rename seats, rotate recovery codes
   and remove players from the DM console.
+- **Campaign backups** — export a JSON backup from a campaign card in the host
+  console. **Import backup** opens a separate table with the saved story, heroes,
+  seats and encounter. Share the new join code and use the seat manager to give
+  returning players their new recovery codes. Backups contain campaign data and
+  support files up to 20 MiB.
 - **Turn ownership** — free play is open to the party; during combat only the
   active hero's owner may act, and the server rejects out-of-turn actions.
 - **Per-device voice** — browser dictation and read-aloud; each player's audio
@@ -178,8 +185,12 @@ SQLite file. Delete it to reset.
 - `GET /api/health`
 - `POST /api/campaigns` — create a campaign, returns host token, seat code and
   state.
+- `POST /api/campaigns/import` — restore a JSON backup as a new campaign and
+  return a new host session.
 - `POST /api/join` — join by code; pass `seatCode` to reclaim an existing seat.
 - `GET /api/table` and `GET /api/table/events?token=…` — snapshot and SSE feed.
+- `GET /api/table/export` — host-only JSON backup of the current campaign,
+  without session tokens, join codes or seat recovery codes.
 - `GET /api/table/seat` — your recovery code.
 - `GET /api/table/seats` — host-only list of seats and recovery codes.
 - `POST /api/table/characters` — create a hero (blocked during combat).
@@ -192,6 +203,8 @@ SQLite file. Delete it to reset.
   score increase (+2 to one ability or +1 to two); owner or host, outside combat.
 - `POST /api/table/characters/:id/feat` — spend one pending level-up choice on a
   feat instead; owner or host, outside combat.
+- `POST /api/table/characters/:id/prepared-spells` — set the caster's prepared
+  leveled spells; owner or host, outside combat.
 - `DELETE /api/table/characters/:id` — retire a hero (owner or host).
 - `PATCH /api/table/players/:id` — host renames a seat.
 - `POST /api/table/players/:id/seat-code` — host rotates a recovery code.
@@ -212,7 +225,7 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
   block the microphone. Put the host behind HTTPS (reverse proxy or tunnel) for
   LAN voice.
 - The rules engine is a compact 5e-style subset, not a full SRD implementation
-  (a short spell list, no prepared spells, a small feat list, and no conditions
+  (a short spell list, a small feat list, and no conditions
   beyond the basics or multiclassing).
 - One campaign per DM session; no accounts, cloud sync or spectator mode.
 - In mock mode the DM's narration is canned and it does not call combat tools;
@@ -225,9 +238,7 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 ## Roadmap
 
-- Prepared/choice spell lists (feats are in; the current list is a compact
-  subset rather than the whole SRD).
-- Campaign export/import and optional Postgres persistence.
+- Optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.
 - Browser-driven end-to-end tests (Playwright) on top of the server integration
   suite.

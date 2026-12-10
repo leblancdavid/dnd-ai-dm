@@ -8,6 +8,7 @@ import type {
   ChatMessage,
   Player,
   SeatInfo,
+  SessionResponse,
   TableState,
 } from "@dnd/shared";
 import { pendingAbilityIncreases } from "@dnd/rules-engine";
@@ -646,5 +647,92 @@ describe("multiplayer turn loop", () => {
         (character) => character.id === p1CharacterId,
       ),
     );
+  });
+
+  it("exports a host-only backup and restores combat into a separate table", async () => {
+    const url = "/api/table/export";
+    assert.equal((await api("GET", url)).status, 401);
+    assert.equal((await api("GET", url, { token: p1Token })).status, 403);
+
+    const started = await api("POST", "/api/table/combat/start", {
+      token: hostToken,
+      body: { monsters: [{ kind: "goblin", count: 1 }] },
+    });
+    assert.equal(started.status, 200);
+    const original = await table(hostToken);
+    assert.ok(original.combat?.active);
+
+    const exported = await api("GET", url, { token: hostToken });
+    assert.equal(exported.status, 200);
+    const serialized = JSON.stringify(exported.body);
+    for (const credential of [joinCode, hostToken, hostSeatCode, p1Token, p1SeatCode]) {
+      assert.ok(!serialized.includes(`"${credential}"`));
+    }
+
+    const backup = exported.body as { version: number; players: Player[] };
+    const importUrl = "/api/campaigns/import";
+    assert.equal((await api("POST", importUrl, {
+      body: { ...backup, version: 2 },
+    })).status, 400);
+    assert.equal((await api("POST", importUrl, {
+      body: { ...backup, players: backup.players.filter((player) => player.role !== "dm") },
+    })).status, 400);
+
+    const restored = await api("POST", importUrl, { body: backup });
+    assert.equal(restored.status, 201);
+    const session = restored.body as SessionResponse;
+    const copy = session.state;
+    assert.notEqual(session.token, hostToken);
+    assert.notEqual(copy.campaign.id, original.campaign.id);
+    assert.notEqual(copy.campaign.joinCode, joinCode);
+    assert.equal(copy.campaign.summary, original.campaign.summary);
+    assert.equal(copy.me.role, "dm");
+
+    const ada = findPlayer(original.players, p1Id);
+    const restoredAda = copy.players.find((player) => player.name === ada.name);
+    assert.ok(restoredAda);
+    assert.notEqual(restoredAda.id, ada.id);
+    const originalHero = original.characters.find((hero) => hero.id === p1CharacterId);
+    const restoredHero = copy.characters.find((hero) => hero.id === restoredAda.characterId);
+    assert.ok(originalHero && restoredHero);
+    assert.notEqual(restoredHero.id, originalHero.id);
+    assert.deepEqual(restoredHero, {
+      ...originalHero,
+      id: restoredHero.id,
+      campaignId: copy.campaign.id,
+      playerId: restoredAda.id,
+    });
+
+    assert.ok(copy.combat?.active);
+    assert.equal(copy.combat.round, original.combat.round);
+    assert.equal(copy.combat.turnIndex, original.combat.turnIndex);
+    assert.deepEqual(
+      copy.combat.combatants.map(({ name, hp, initiative }) => ({ name, hp, initiative })),
+      original.combat.combatants.map(({ name, hp, initiative }) => ({ name, hp, initiative })),
+    );
+    assert.ok(copy.combat.combatants.some(
+      (combatant) => combatant.id === restoredHero.id && combatant.playerId === restoredAda.id,
+    ));
+    assert.deepEqual(
+      copy.messages.map(({ content, toolEvents }) => ({ content, toolEvents })),
+      original.messages.map(({ content, toolEvents }) => ({ content, toolEvents })),
+    );
+    assert.ok(copy.messages.some((message) => message.authorId === restoredAda.id));
+
+    const listed = await api("GET", "/api/table/seats", { token: session.token });
+    assert.equal(listed.status, 200);
+    const { seats } = listed.body as { seats: SeatInfo[] };
+    const restoredSeat = seats.find((seat) => seat.playerId === restoredAda.id);
+    assert.ok(restoredSeat);
+    const reclaimed = await api("POST", "/api/join", {
+      body: {
+        code: copy.campaign.joinCode,
+        name: restoredAda.name,
+        seatCode: restoredSeat.seatCode,
+      },
+    });
+    assert.equal(reclaimed.status, 200);
+    assert.equal((reclaimed.body as SessionResponse).state.me.characterId, restoredHero.id);
+    assert.equal((await table(p1Token)).campaign.id, original.campaign.id);
   });
 });
