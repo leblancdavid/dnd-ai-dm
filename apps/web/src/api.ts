@@ -1,7 +1,10 @@
+import { CAMPAIGN_CREATION_STREAM } from "@dnd/shared";
 import type {
   AbilityIncreaseInput,
   AnswerDecisionInput,
   AwardXpResponse,
+  CampaignCreationEvent,
+  CampaignCreationStage,
   CampaignPlayView,
   CampaignProgressCommand,
   Character,
@@ -42,6 +45,11 @@ async function request<T>(
       ...init.headers,
     },
   });
+  await checkResponse(response);
+  return (await response.json()) as T;
+}
+
+async function checkResponse(response: Response): Promise<void> {
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
     try {
@@ -52,7 +60,41 @@ async function request<T>(
     }
     throw new Error(message);
   }
-  return (await response.json()) as T;
+}
+
+async function createCampaign(
+  input: NewCampaignInput,
+  onProgress: (stage: CampaignCreationStage) => void,
+): Promise<SessionResponse> {
+  const response = await fetch("/api/campaigns", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: CAMPAIGN_CREATION_STREAM },
+    body: JSON.stringify(input),
+  });
+  await checkResponse(response);
+  if (!response.body || !response.headers.get("content-type")?.startsWith(CAMPAIGN_CREATION_STREAM)) {
+    throw new Error("The server did not return a campaign progress stream.");
+  }
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("The connection closed before campaign creation could be confirmed.");
+      const lines = (pending + value).split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line) continue; // Keep-alive.
+        const event = JSON.parse(line) as CampaignCreationEvent;
+        if (event.type === "complete") return event.session;
+        if (event.type === "error") throw new Error(event.message);
+        if (event.type === "progress") onProgress(event.stage);
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
 }
 
 export const api = {
@@ -72,14 +114,7 @@ export const api = {
 
   disconnectChatGpt: () => request<{ revoked: boolean }>("/api/chatgpt/disconnect", { method: "POST" }),
 
-  createCampaign: (input: NewCampaignInput) =>
-    request<{ token: string; seatCode: string; state: TableState }>(
-      "/api/campaigns",
-      {
-        method: "POST",
-        body: JSON.stringify(input),
-      },
-    ),
+  createCampaign,
 
   importCampaign: (backup: File) =>
     request<SessionResponse>("/api/campaigns/import", { method: "POST", body: backup }),

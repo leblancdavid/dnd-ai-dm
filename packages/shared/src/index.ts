@@ -558,6 +558,15 @@ export interface SessionResponse {
   state: TableState;
 }
 
+export const CAMPAIGN_CREATION_STREAM = "application/x-ndjson";
+
+export type CampaignCreationStage = "drafting" | "retrying" | "checking" | "saving";
+
+export type CampaignCreationEvent =
+  | { type: "progress"; stage: CampaignCreationStage }
+  | { type: "complete"; session: SessionResponse }
+  | { type: "error"; message: string };
+
 /* ------------------------------------------------------------------ */
 /* Streaming events (server -> clients over SSE)                       */
 /* ------------------------------------------------------------------ */

@@ -3,8 +3,10 @@ import {
   getCurrentSession,
   saveSession,
   setCurrentSession,
+  watchTabSession,
   type StoredSession,
 } from "./session";
+import Brand from "./components/Brand";
 import DmHome from "./components/DmHome";
 import JoinGame from "./components/JoinGame";
 import Landing from "./components/Landing";
@@ -24,9 +26,21 @@ function parseRoute(hash: string): Route {
 
 export default function App() {
   const [hash, setHash] = useState(() => window.location.hash || "#/");
+  const [session, setSession] = useState<StoredSession | null | undefined>(
+    () => getCurrentSession() ? undefined : null,
+  );
+
+  useEffect(
+    () => watchTabSession(() => setSession(getCurrentSession())),
+    [],
+  );
 
   useEffect(() => {
-    const onHashChange = () => setHash(window.location.hash || "#/");
+    const onHashChange = () => {
+      const stored = getCurrentSession();
+      setHash(window.location.hash || "#/");
+      setSession((previous) => previous === undefined ? previous : stored);
+    };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
@@ -36,17 +50,29 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
 
-  const openSession = (session: StoredSession) => {
-    const opened = { ...session, updatedAt: new Date().toISOString() };
+  const openSession = (selected: StoredSession) => {
+    const opened = { ...selected, updatedAt: new Date().toISOString() };
     saveSession(opened);
     setCurrentSession(opened.token);
+    setSession(opened);
     navigate("#/table");
   };
 
-  const route = parseRoute(hash);
+  if (session === undefined) {
+    return (
+      <div className="page loading-page">
+        <header className="topbar">
+          <Brand compact />
+        </header>
+        <main className="loading-main">
+          <h1>Restoring your seat…</h1>
+        </main>
+      </div>
+    );
+  }
 
+  const route = parseRoute(hash);
   if (route === "table") {
-    const session = getCurrentSession();
     if (!session) {
       return <JoinGame onJoined={openSession} onBack={() => navigate("#/")} />;
     }
@@ -79,7 +105,7 @@ export default function App() {
   }
 
   if (route === "play") {
-    return <JoinGame onJoined={openSession} onBack={() => navigate("#/")} />;
+    return <JoinGame key={hash} onJoined={openSession} onBack={() => navigate("#/")} />;
   }
 
   return (

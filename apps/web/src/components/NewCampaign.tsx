@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   CAMPAIGN_LENGTHS,
   CAMPAIGN_LENGTH_LABELS,
@@ -6,6 +6,7 @@ import {
   DEFAULT_PARTY_RANGE,
   MAX_CAMPAIGN_PLAYERS,
   MIN_CAMPAIGN_PLAYERS,
+  type CampaignCreationStage,
 } from "@dnd/shared";
 import type { StoredSession } from "../session";
 import { toStoredSession } from "../session";
@@ -35,6 +36,14 @@ const TONE_IDEAS = [
   "Quietly haunting",
 ];
 
+const CREATION_PROGRESS = {
+  starting: { percent: 5, message: "Sending your campaign brief…" },
+  drafting: { percent: 15, message: "Writing the opening scene and full campaign plan…" },
+  retrying: { percent: 85, message: "Rewriting the draft so it meets the campaign requirements…" },
+  checking: { percent: 85, message: "Checking the campaign plan and encounter rosters…" },
+  saving: { percent: 95, message: "Saving your campaign and setting up the host seat…" },
+} satisfies Record<CampaignCreationStage | "starting", { percent: number; message: string }>;
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -48,8 +57,22 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
   const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
   const [maxPlayers, setMaxPlayers] = useState(String(DEFAULT_PARTY_RANGE.max));
-  const [creating, setCreating] = useState(false);
+  const [stage, setStage] = useState<CampaignCreationStage | "starting" | null>(null);
+  const [draftTime, setDraftTime] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const creating = stage !== null;
+  const progress = stage ? CREATION_PROGRESS[stage] : null;
+  const percent = stage === "drafting"
+    ? Math.min(75, CREATION_PROGRESS.drafting.percent + draftTime)
+    : progress?.percent;
+
+  useEffect(() => {
+    if (stage !== "drafting") return;
+    // The model returns the whole draft at once. Reserve the later steps
+    // for server milestones even if drafting takes longer than estimated.
+    const timer = window.setInterval(() => setDraftTime((time) => Math.min(60, time + 1)), 3000);
+    return () => window.clearInterval(timer);
+  }, [stage]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -59,7 +82,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
       setError("Maximum players must be at least the minimum.");
       return;
     }
-    setCreating(true);
+    setDraftTime(0);
+    setStage("starting");
     setError(null);
     try {
       const { token, seatCode, state } = await api.createCampaign({
@@ -70,11 +94,11 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         dmName: dmName.trim() || undefined,
         length,
         partyRange,
-      });
+      }, setStage);
       onCreated(toStoredSession(state, token, seatCode));
     } catch (caught) {
       setError(errorMessage(caught));
-      setCreating(false);
+      setStage(null);
     }
   };
 
@@ -82,7 +106,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     <div className="page form-page">
       <header className="topbar">
         <Brand compact />
-        <button type="button" className="ghost-button" onClick={onCancel}>
+        <button type="button" className="ghost-button" onClick={onCancel} disabled={creating}>
           ← Back
         </button>
       </header>
@@ -187,10 +211,15 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           <button type="submit" className="primary-button" disabled={creating}>
             {creating ? "Preparing campaign…" : "Generate campaign"}
           </button>
-          {creating && (
-            <p className="muted small center" role="status">
-              Writing the opening and full campaign plan. Longer campaigns can take a few minutes.
-            </p>
+          {progress && (
+            <div className="campaign-creation-progress">
+              <div className="campaign-creation-status">
+                <span role="status">{progress.message}</span>
+                <span aria-hidden="true">~{percent}%</span>
+              </div>
+              <progress max={100} value={percent} aria-label="Estimated campaign creation progress" />
+              <p className="muted small">Longer campaigns can take a few minutes.</p>
+            </div>
           )}
         </form>
       </main>

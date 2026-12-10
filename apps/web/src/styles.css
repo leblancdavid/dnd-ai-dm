@@ -233,6 +233,26 @@ button:disabled {
   gap: 16px;
 }
 
+.campaign-creation-progress {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.campaign-creation-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-soft);
+  font-size: 14px;
+}
+
+.campaign-creation-progress progress {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--gold);
+}
+
 .split-main {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);

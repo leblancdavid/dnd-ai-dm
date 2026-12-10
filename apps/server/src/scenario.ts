@@ -6,6 +6,7 @@ import {
   CampaignPlanSchema,
   RULESET,
   ScenarioSchema,
+  type CampaignCreationStage,
   type CampaignPlan,
   type NewCampaignSchema,
   type Scenario,
@@ -17,12 +18,19 @@ import { mockScenario } from "./mock-scenario";
 import { generateWithChatGpt } from "./chatgpt-responses";
 
 type CampaignBrief = z.output<typeof NewCampaignSchema>;
+type ReportProgress = (stage: CampaignCreationStage) => void;
 
 export async function generateScenario(
   input: CampaignBrief,
+  reportProgress?: ReportProgress,
 ): Promise<{ scenario: Scenario; plan: CampaignPlan }> {
-  if (env.mock) return preparePlan(input, mockScenario(input));
-  return generateLiveScenario(input);
+  if (env.mock) {
+    reportProgress?.("drafting");
+    const scenario = mockScenario(input);
+    reportProgress?.("checking");
+    return preparePlan(input, scenario);
+  }
+  return generateLiveScenario(input, reportProgress);
 }
 
 function preparePlan(input: CampaignBrief, scenario: Scenario) {
@@ -48,7 +56,7 @@ export function usesSupportedMonsters(plan: CampaignPlan): boolean {
   });
 }
 
-async function generateLiveScenario(input: CampaignBrief) {
+async function generateLiveScenario(input: CampaignBrief, reportProgress?: ReportProgress) {
   const useChatGpt = env.dmMode === "chatgpt";
   if (!useChatGpt && !env.openaiKey) {
     throw new Error(
@@ -77,6 +85,7 @@ async function generateLiveScenario(input: CampaignBrief) {
 
   let feedback = "";
   for (let attempt = 0; attempt < 2; attempt++) {
+    reportProgress?.(attempt === 0 ? "drafting" : "retrying");
     let scenario: Scenario;
     try {
       const prompt = feedback ? `${brief}\nThe previous draft was invalid. Return a fresh complete draft and fix: ${feedback}` : brief;
@@ -101,6 +110,7 @@ async function generateLiveScenario(input: CampaignBrief) {
         : "The response was incomplete or did not match the required structure.";
       continue;
     }
+    reportProgress?.("checking");
     try {
       return preparePlan(input, scenario);
     } catch (error) {

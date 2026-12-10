@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import cors from "@fastify/cors";
 import fastifyStatic from "@fastify/static";
@@ -14,6 +15,7 @@ import {
   AbilityIncreaseSchema,
   AnswerDecisionSchema,
   AwardXpSchema,
+  CAMPAIGN_CREATION_STREAM,
   CampaignProgressCommandSchema,
   CombatActionSchema,
   EndConcentrationSchema,
@@ -35,6 +37,8 @@ import {
   campaignProgress,
   characterSupplies,
   type Campaign,
+  type CampaignCreationEvent,
+  type CampaignCreationStage,
   type CampaignPlay,
   type CampaignPlayView,
   type Character,
@@ -44,6 +48,7 @@ import {
   type Player,
   type RequestDecisionInput,
   type Scenario,
+  type SessionResponse,
   type ShieldReactionInput,
   type TableEvent,
   type TableState,
@@ -646,12 +651,50 @@ app.post("/api/campaigns", async (request, reply) => {
   }
   const input = NewCampaignSchema.parse(request.body);
 
+  if (request.headers.accept !== CAMPAIGN_CREATION_STREAM) {
+    const result = await createCampaign(input);
+    if (!result.ok) return reply.code(502).send({ error: result.message });
+    return result.session;
+  }
+
+  const stream = new PassThrough();
+  const send = (event: CampaignCreationEvent) => {
+    if (!stream.destroyed) stream.write(`${JSON.stringify(event)}\n`);
+  };
+  // Keep idle connections open while the model works on a long draft.
+  const heartbeat = setInterval(() => stream.write("\n"), 15_000);
+  stream.once("close", () => clearInterval(heartbeat));
+  reply.raw.once("close", () => stream.destroy());
+
+  void createCampaign(input, (stage) => send({ type: "progress", stage }))
+    .then((result) => {
+      if (result.ok) send({ type: "complete", session: result.session });
+      else send({ type: "error", message: result.message });
+    })
+    .catch((error) => {
+      request.log.error(error);
+      send({ type: "error", message: errorMessage(error) });
+    })
+    .finally(() => stream.end());
+
+  return reply
+    .type(CAMPAIGN_CREATION_STREAM)
+    .header("Cache-Control", "no-store, no-transform")
+    .header("X-Accel-Buffering", "no")
+    .send(stream);
+});
+
+async function createCampaign(
+  input: z.output<typeof NewCampaignSchema>,
+  reportProgress?: (stage: CampaignCreationStage) => void,
+): Promise<{ ok: true; session: SessionResponse } | { ok: false; message: string }> {
   let generated: Awaited<ReturnType<typeof generateScenario>>;
   try {
-    generated = await generateScenario(input);
+    generated = await generateScenario(input, reportProgress);
   } catch (error) {
-    return reply.code(502).send({ error: errorMessage(error) });
+    return { ok: false, message: errorMessage(error) };
   }
+  reportProgress?.("saving");
   const { scenario, plan } = generated;
 
   const now = new Date().toISOString();
@@ -696,8 +739,8 @@ app.post("/api/campaigns", async (request, reply) => {
     return code;
   });
 
-  return { token, seatCode, state: buildState(dm) };
-});
+  return { ok: true, session: { token, seatCode, state: buildState(dm) } };
+}
 
 app.post(
   "/api/campaigns/import",

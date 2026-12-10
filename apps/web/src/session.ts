@@ -15,6 +15,13 @@ export interface StoredSession {
 
 const SESSIONS_KEY = "lorekeeper.sessions.v1";
 const CURRENT_KEY = "lorekeeper.current.v1";
+const TAB_CHANNEL = "lorekeeper.tabs.v1";
+
+type TabSessionMessage = {
+  type: "checking" | "in-use";
+  token: string;
+  requestId: string;
+};
 
 function isSession(value: unknown): value is StoredSession {
   if (!value || typeof value !== "object") return false;
@@ -56,35 +63,21 @@ export function saveSession(session: StoredSession): void {
   );
   sessions.unshift(session);
   writeSessions(sessions);
-  setCurrentSession(session.token);
 }
 
 export function removeSession(token: string): void {
   writeSessions(loadSessions().filter((session) => session.token !== token));
-  if (currentToken() === token) {
+  if (sessionStorage.getItem(CURRENT_KEY) === token) {
     sessionStorage.removeItem(CURRENT_KEY);
-    localStorage.removeItem(CURRENT_KEY);
   }
 }
 
-/**
- * The current session is remembered per tab (sessionStorage) and mirrored to
- * localStorage so a new tab can resume the last table.
- */
 export function setCurrentSession(token: string): void {
   sessionStorage.setItem(CURRENT_KEY, token);
-  localStorage.setItem(CURRENT_KEY, token);
-}
-
-function currentToken(): string | null {
-  return (
-    sessionStorage.getItem(CURRENT_KEY) ??
-    localStorage.getItem(CURRENT_KEY)
-  );
 }
 
 export function getCurrentSession(): StoredSession | null {
-  const token = currentToken();
+  const token = sessionStorage.getItem(CURRENT_KEY);
   if (!token) return null;
   const sessions = loadSessions();
   const direct = sessions.find((session) => session.token === token);
@@ -98,6 +91,57 @@ export function getCurrentSession(): StoredSession | null {
     return legacy;
   }
   return null;
+}
+
+/** A duplicated tab can inherit sessionStorage. Check before opening its seat. */
+export function watchTabSession(onReady: () => void): () => void {
+  if (typeof BroadcastChannel === "undefined") {
+    onReady();
+    return () => {};
+  }
+
+  const channel = new BroadcastChannel(TAB_CHANNEL);
+  const inheritedToken = getCurrentSession()?.token;
+  const requestId = crypto.getRandomValues(new Uint32Array(4)).join("-");
+  let checking = Boolean(inheritedToken);
+  let timer: number | undefined;
+
+  const finish = () => {
+    window.clearTimeout(timer);
+    checking = false;
+    onReady();
+  };
+
+  channel.onmessage = ({ data }: MessageEvent<TabSessionMessage>) => {
+    const currentToken = sessionStorage.getItem(CURRENT_KEY);
+    if (!data || data.token !== currentToken) return;
+
+    if (data.type === "checking") {
+      // An open tab takes priority. If both tabs are restoring, break the tie.
+      if (!checking || requestId < data.requestId) {
+        channel.postMessage({ ...data, type: "in-use" } satisfies TabSessionMessage);
+      }
+    } else if (checking && data.type === "in-use" && data.requestId === requestId) {
+      sessionStorage.removeItem(CURRENT_KEY);
+      finish();
+    }
+  };
+
+  if (inheritedToken) {
+    channel.postMessage({
+      type: "checking",
+      token: inheritedToken,
+      requestId,
+    } satisfies TabSessionMessage);
+    timer = window.setTimeout(finish, 200);
+  } else {
+    finish();
+  }
+
+  return () => {
+    window.clearTimeout(timer);
+    channel.close();
+  };
 }
 
 export function toStoredSession(state: {

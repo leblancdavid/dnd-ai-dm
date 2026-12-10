@@ -85,7 +85,7 @@ export default function JoinGame({ onJoined, onBack }: Props) {
           <p className="eyebrow">Player device</p>
           <h1>Join a table</h1>
           <p className="lede small">
-            Ask the host for the five-letter code shown in their DM console.
+            Enter the host’s five-letter table code and your name to join as a new player.
           </p>
 
           <label className="field">
@@ -103,11 +103,10 @@ export default function JoinGame({ onJoined, onBack }: Props) {
           </label>
 
           <label className="field">
-            <span>Seat recovery</span>
+            <span>Seat recovery (optional)</span>
             <p className="muted small">
-              If you played before from another device, enter the 6-character recovery
-              code that was shown in the original session to reclaim your seat on this
-              device.
+              Use your 6-character recovery code to reclaim an existing seat if
+              you can’t resume it from your saved seats.
             </p>
             <input
               className="code-input"
@@ -144,16 +143,16 @@ export default function JoinGame({ onJoined, onBack }: Props) {
 
         <section className="form-card resume-card">
           <p className="eyebrow">On this device</p>
-          <h2>Your tables</h2>
+          <h2>Saved seats</h2>
           {sessions.length === 0 ? (
             <p className="muted">
-              No saved tables yet. Once you join a game, it appears here so you can
-              return without the code.
+              No saved seats yet. After joining, you can resume your seat here
+              without entering a code.
             </p>
           ) : (
             <ul className="session-list">
               {sessions.map((session) => (
-                <li key={session.campaignId} className="session-item">
+                <li key={session.token} className="session-item">
                   <div>
                     <strong>{session.campaignName}</strong>
                     <p className="session-meta">

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import type { SessionResponse, TableState } from "@dnd/shared";
+import { CAMPAIGN_CREATION_STREAM, type CampaignCreationEvent, type SessionResponse, type TableState } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 
 const directory = mkdtempSync(path.join(tmpdir(), "lorekeeper-chatgpt-"));
@@ -43,6 +43,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let nonce = "";
   let challenge = "";
   let refreshes = 0;
+  let draftRequests = 0;
   let narrationRequests = 0;
   let revoked = false;
   t.mock.method(globalThis, "fetch", async (url: URL | string, init?: RequestInit) => {
@@ -86,7 +87,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.temperature, undefined);
         if (body.text) {
           assert.equal(body.text.format.name, "campaign_plan");
-          const draft = JSON.stringify(mockScenario(brief));
+          const draft = ++draftRequests === 1 ? "{}" : JSON.stringify(mockScenario(brief));
           return events({ type: "response.output_text.delta", delta: draft },
             { type: "response.completed", response: { output: [] } });
         }
@@ -138,9 +139,23 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.deepEqual(status, { activeClientId: clientId, connected: true, needsConsent: false,
     accounts: [{ clientId, email: "host@example.test" }] });
 
-  const created = await app.inject({ method: "POST", url: "/api/campaigns", headers: local, payload: brief });
+  const created = await app.inject({
+    method: "POST", url: "/api/campaigns",
+    headers: { ...local, accept: CAMPAIGN_CREATION_STREAM },
+    payload: brief,
+  });
   assert.equal(created.statusCode, 200, created.body);
-  const host = created.json<SessionResponse>();
+  assert.match(String(created.headers["content-type"]), /^application\/x-ndjson/);
+  const creationEvents = created.body.trim().split("\n").map((line) => JSON.parse(line) as CampaignCreationEvent);
+  assert.deepEqual(creationEvents.slice(0, -1), [
+    { type: "progress", stage: "drafting" },
+    { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "checking" },
+    { type: "progress", stage: "saving" },
+  ]);
+  const complete = creationEvents.at(-1);
+  assert.ok(complete?.type === "complete");
+  const host = complete.session;
   const joined = await app.inject({
     method: "POST", url: "/api/join", remoteAddress: "192.168.1.2",
     payload: { code: host.state.campaign.joinCode, name: "Scout" },
