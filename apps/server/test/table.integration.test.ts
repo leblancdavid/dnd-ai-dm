@@ -785,6 +785,60 @@ describe("multiplayer turn loop", () => {
 });
 
 describe("campaign plans and session decisions", () => {
+  it("pauses a timed prompt, restores the remaining time, and resolves without waiting for missed answers", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A collapsing bridge", tone: "tense" },
+    })).body as SessionResponse;
+    const [ada, bri] = await Promise.all(["Ada", "Bri"].map(async (name) => (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name },
+    })).body as SessionResponse));
+    await startSession(host.token);
+    const ask = (timeLimitSeconds: number) => api("POST", "/api/table/decisions", {
+      token: host.token,
+      body: { playerId: null, question: "The last plank is giving way. What do you do?", suggestions: [], timeLimitSeconds },
+    });
+    assert.equal((await ask(4)).status, 400);
+    const opened = await ask(5);
+    assert.equal(opened.status, 201);
+    const decision = (opened.body as CampaignPlayView).session.decision!;
+    const answerUrl = `/api/table/decisions/${decision.id}/answer`;
+    const answer = (token: string, content: string) => api("POST", answerUrl, {
+      token, body: { kind: "custom", content },
+    });
+    assert.equal((await answer(ada.token, "I grab the rail.")).status, 202);
+    const waiting = (await table(bri.token)).play.session.decision!;
+    assert.deepEqual(waiting.waitingPlayerIds, [bri.state.me.id]);
+    assert.ok(waiting.timer && "endsAt" in waiting.timer && waiting.timer.endsAt > waiting.timer.serverTime);
+    const pause = await api("PATCH", "/api/table/session", { token: host.token, body: { status: "paused" } });
+    assert.equal(pause.status, 200);
+    const pausedTimer = (await table(bri.token)).play.session.decision?.timer;
+    assert.ok(pausedTimer && "remainingMs" in pausedTimer && pausedTimer.remainingMs > 0);
+    assert.equal((await answer(bri.token, "I run.")).status, 409);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const restored = imported.body as SessionResponse;
+    const restoredTimer = restored.state.play.session.decision?.timer;
+    assert.ok(restoredTimer && "remainingMs" in restoredTimer);
+    assert.equal(restoredTimer.remainingMs, pausedTimer.remainingMs);
+    assert.equal(restored.state.play.session.decision?.waitingPlayerIds.length, 1);
+
+    await startSession(host.token);
+    const deadline = Date.now() + 8000;
+    let state = await table(host.token);
+    while (state.play.session.decision?.id === decision.id && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      state = await table(host.token);
+    }
+    const outcome = await settled(host.token);
+    assert.notEqual(outcome.play.session.decision?.id, decision.id);
+    assert.equal(outcome.messages.filter(({ content }) => /Time’s up.*Bri/.test(content)).length, 1);
+    assert.equal(outcome.messages.filter(({ content }) => content === "I grab the rail.").length, 1);
+    assert.ok(!outcome.messages.some(({ authorId }) => authorId === bri.state.me.id));
+    assert.equal((await answer(bri.token, "I run.")).status, 409);
+  });
+
   it("targets split scenes and specific responders, rotates the spotlight, and reunites the party", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A riverside market", tone: "mysterious" },

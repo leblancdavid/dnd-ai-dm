@@ -145,7 +145,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               },
               {
                 type: "function_call", name: "ask_player", call_id: "test-scene-prompt",
-                arguments: JSON.stringify({ playerId: null, scene: "the wharf", question: "What do you do by the mooring post?", suggestions: [] }),
+                arguments: JSON.stringify({
+                  playerId: null, scene: "the wharf", question: "What do you do by the mooring post?",
+                  suggestions: [], timeLimitSeconds: 30,
+                }),
               },
             ] } });
         }
@@ -330,8 +333,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(outcome.play.session.partyScenes?.[0].location, "the wharf");
   assert.equal(outcome.play.session.decision?.question, "What do you do by the mooring post?");
   assert.deepEqual(outcome.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
+  assert.ok(outcome.play.session.decision?.timer && "endsAt" in outcome.play.session.decision.timer);
   const ferry = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
   assert.equal(ferry.play.session.decision?.question, null);
+  assert.equal(ferry.play.session.decision?.timer, undefined);
   assert.equal(outcome.messages.at(-1)?.content, "The ferryman hears the warning and helps secure the rope.");
 
   const signedOut = await app.inject({ method: "POST", url: "/api/chatgpt/disconnect", headers: local });

@@ -395,6 +395,8 @@ export interface ChatMessage {
   authorId: string | null;
   authorName: string | null;
   content: string;
+  /** Restricted to these seats and the host. An empty list is host-only. */
+  privateTo?: string[];
   /** Spoken story excerpts in playback order. Empty for table announcements and rules logs. */
   narration?: string[];
   toolEvents: ToolEvent[];
@@ -428,8 +430,6 @@ export interface TableState {
   /** Present only in the host's own snapshot. */
   plan?: CampaignPlan;
 }
-  /** Restricted to these seats and the host. An empty list is host-only. */
-  privateTo?: string[];
 
 /* ------------------------------------------------------------------ */
 /* Scenario generation                                                 */

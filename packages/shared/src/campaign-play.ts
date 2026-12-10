@@ -185,6 +185,9 @@ export function encounterMonsters(encounter: CampaignPlan["encounters"][number],
   return encounter.prep?.partyVariants.find(({ players }) => players === size)?.monsterKeys ?? encounter.monsterKeys;
 }
 
+export const MIN_DECISION_SECONDS = 5;
+export const MAX_DECISION_SECONDS = 300;
+
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),
   scene: z.string().trim().min(1).max(120).optional()
@@ -193,6 +196,8 @@ export const RequestDecisionSchema = z.object({
     .describe("With playerId null, limit the question to these seats in the same scene. Omit for everyone in the scene."),
   question: z.string().trim().min(1).max(500),
   suggestions: z.array(z.string().trim().min(1).max(160)).max(4),
+  timeLimitSeconds: z.number().int().min(MIN_DECISION_SECONDS).max(MAX_DECISION_SECONDS).optional()
+    .describe("Use only for rare, immediately urgent decisions. Seconds the players have to respond before the scene advances without missing answers."),
 });
 export type RequestDecisionInput = z.infer<typeof RequestDecisionSchema>;
 
@@ -204,10 +209,16 @@ export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
 ]);
 export type AnswerDecisionInput = z.infer<typeof AnswerDecisionSchema>;
 
-const DecisionSchema = RequestDecisionSchema.omit({ responders: true }).extend({
+const DecisionTimerSchema = z.union([
+  z.object({ endsAt: z.number().int().nonnegative().safe() }),
+  z.object({ remainingMs: z.number().int().min(0).max(MAX_DECISION_SECONDS * 1000) }),
+]);
+
+const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timeLimitSeconds: true }).extend({
   id: key,
   automatic: z.literal(true).optional(),
   targeted: z.literal(true).optional(),
+  timer: DecisionTimerSchema.optional(),
   partyPlayerIds: z.array(key).default([]),
   answers: z.array(z.object({
     playerId: key,
@@ -240,6 +251,7 @@ export type PlayerDecisionView = {
   suggestions: string[];
   automatic?: true;
   scene?: string;
+  timer?: z.infer<typeof DecisionTimerSchema> & { serverTime: number };
 };
 
 export const PartyScenesSchema = z.array(z.object({

@@ -30,6 +30,7 @@ import CombatActionsPanel from "./CombatActionsPanel";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
 import DecisionDialog from "./DecisionDialog";
+import DecisionCountdown, { useDecisionCountdown } from "./DecisionCountdown";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import LevelUpPanel from "./LevelUpPanel";
@@ -121,6 +122,7 @@ export default function TableView({ session, onLeave }: Props) {
   const previousSession = useRef<{ status: TableState["play"]["session"]["status"]; number: number } | null>(null);
   const sessionStatus = state?.play.session.status;
   const sessionNumber = state?.play.session.number;
+  const secondsLeft = useDecisionCountdown(state?.play.session.decision?.timer);
 
   useEffect(() => {
     if (!sessionStatus || sessionNumber === undefined) return;
@@ -433,6 +435,8 @@ export default function TableView({ session, onLeave }: Props) {
   const streamMode = isDm && Boolean(campaignSession.streamMode);
   const sharedAudio = !isDm && Boolean(campaignSession.streamMode);
   const decision = campaignSession.decision;
+  const countdown = secondsLeft === null ? null :
+    <DecisionCountdown seconds={secondsLeft} paused={campaignSession.status === "paused"} />;
   const decisionBlocksHost = Boolean(decision &&
     (!decision.automatic || decision.waitingPlayerIds.length !== decision.playerIds.length));
   const isMyDecision = decision?.waitingPlayerIds.includes(state.me.id);
@@ -788,6 +792,7 @@ export default function TableView({ session, onLeave }: Props) {
                   : "Follow along here and play on your own device."}
               </span>
             </div>
+            {countdown}
             {paused && (
               <button type="button" className="primary-button" disabled={busy || resolving || connection !== "live"}
                 onClick={() => void runControl(() => api.setSessionStatus(session.token, "active"))}>
@@ -871,6 +876,7 @@ export default function TableView({ session, onLeave }: Props) {
             <span className="turn-kicker">{turnKicker}</span>
             <span className="turn-text">{turnText}</span>
           </div>
+          {countdown}
           {isDm && paused && (
             <div className="topbar-actions">
               {inLobby && (
@@ -906,8 +912,9 @@ export default function TableView({ session, onLeave }: Props) {
           <DecisionDialog
             key={decision.id}
             decision={decision}
-            open={!paused && !resolving && minimizedDecision !== decision.id}
             status={decisionStatus}
+            secondsLeft={secondsLeft}
+            open={!paused && !resolving && minimizedDecision !== decision.id}
             onMinimize={() => setMinimizedDecision(decision.id)}
             onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
           />
@@ -1065,8 +1072,8 @@ export default function TableView({ session, onLeave }: Props) {
               onPrompt={(input) => runControl(() => api.requestDecision(session.token, input))}
               onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
               onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
-            />
               onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
+            />
             {state.plan && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
             {!combat && (
               <RecoveryPanel

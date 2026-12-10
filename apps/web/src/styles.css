@@ -1183,6 +1183,18 @@ button:disabled {
   white-space: pre-wrap;
 }
 
+.decision-countdown {
+  display: inline-block;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--gold);
+  border-radius: var(--radius-sm);
+  background: var(--gold-dim);
+  color: var(--gold-bright);
+  font: 600 0.9rem var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .decision-options {
   display: grid;
   gap: 8px;

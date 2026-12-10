@@ -230,11 +230,11 @@ export function buildTools(
   ctx: ToolContext,
   stageDecision?: (input: RequestDecisionInput) => string | null,
   resolvingPartyDecision = false,
-) {
   options?: {
     combatParty: () => Character[];
     stageScenes: (scenes: PartyScenes) => string | null;
   },
+) {
   const findCombatant = (id: string) =>
     ctx.combat?.combatants.find((combatant) => combatant.id === id && !combatant.withdrawn) ?? null;
 
@@ -360,7 +360,6 @@ export function buildTools(
   };
 
   return {
-    ask_player: tool({
     ...(options && { set_party_scenes: tool({
       description: "Record the complete roster of separate locations after heroes actually split or regroup. Use player seat IDs. Pass an empty list when the party comes back together.",
       parameters: z.object({ scenes: PartyScenesSchema }),
@@ -370,6 +369,7 @@ export function buildTools(
         return error ? fail(error) : ok("Party scenes recorded.");
       },
     }) }),
+    ask_player: tool({
       description: "In free play, ask a question with up to four suggestions. Target one seat or a group in the same scene. Use after resolving the current action, then wait.",
       parameters: RequestDecisionSchema,
       execute: async (input) => {

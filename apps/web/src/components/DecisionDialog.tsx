@@ -1,22 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import type { AnswerDecisionInput, PlayerDecisionView } from "@dnd/shared";
 import Composer from "./Composer";
+import DecisionCountdown from "./DecisionCountdown";
 
 interface Props {
   decision: PlayerDecisionView;
   open: boolean;
   status: string;
+  secondsLeft?: number | null;
   onMinimize: () => void;
   onAnswer: (input: AnswerDecisionInput) => Promise<unknown>;
 }
 
-export default function DecisionDialog({ decision, open, status, onMinimize, onAnswer }: Props) {
+export default function DecisionDialog({ decision, open, status, secondsLeft, onMinimize, onAnswer }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [custom, setCustom] = useState(false);
   const [sending, setSending] = useState(false);
   const [secret, setSecret] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const canAnswer = open && secondsLeft !== 0;
 
   useEffect(() => {
     const element = dialog.current;
@@ -30,6 +33,7 @@ export default function DecisionDialog({ decision, open, status, onMinimize, onA
   }, [open]);
 
   const submit = async (input: AnswerDecisionInput): Promise<boolean> => {
+    if (!canAnswer || sending) return false;
     setSending(true);
     setError(null);
     try {
@@ -45,14 +49,17 @@ export default function DecisionDialog({ decision, open, status, onMinimize, onA
   const answerForm = (
     <>
       <p id="decision-question" className="decision-question">{decision.question}</p>
+      {secondsLeft != null && (
+        <p><DecisionCountdown seconds={secondsLeft} paused={Boolean(decision.timer && "remainingMs" in decision.timer)} /></p>
+      )}
       {!decision.automatic && <p className="muted small" role="status">{status}</p>}
       <label className="small">
-        <input type="checkbox" checked={secret} disabled={sending || !open} onChange={(event) => setSecret(event.target.checked)} />
+        <input type="checkbox" checked={secret} disabled={sending || !canAnswer} onChange={(event) => setSecret(event.target.checked)} />
         {" "}Send action privately to the DM
       </label>
       <div className="decision-options">
         {decision.suggestions.map((suggestion, index) => (
-          <button key={index} type="button" className="ghost-button" disabled={sending || !open}
+          <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}
             onClick={() => void submit({ kind: "suggestion", index })}>
             {suggestion}
           </button>
@@ -60,15 +67,15 @@ export default function DecisionDialog({ decision, open, status, onMinimize, onA
       </div>
       <div className="decision-actions">
         {!decision.automatic && !custom && (
-          <button type="button" className="primary-button" disabled={sending || !open} onClick={() => setCustom(true)}>Something else…</button>
+          <button type="button" className="primary-button" disabled={sending || !canAnswer} onClick={() => setCustom(true)}>Something else…</button>
         )}
-        <button type="button" className="ghost-button" disabled={sending || !open} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
-        <button type="button" className="ghost-button" disabled={sending || !open} onClick={() => void submit({ kind: "pass" })}>Pass</button>
+        <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
+        <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "pass" })}>Pass</button>
       </div>
       {(custom || decision.automatic) && (
         <Composer
           autoFocus={!decision.automatic}
-          disabled={!open}
+          disabled={!canAnswer}
           sending={sending}
           placeholder="Type or dictate what you want to do…"
           submitLabel={secret ? "Send secret action" : "Submit answer"}

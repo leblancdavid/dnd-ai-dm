@@ -9,6 +9,7 @@ import {
   GuidingLightSchema,
   PendingShieldReactionSchema,
   LifeStateSchema,
+  MAX_DECISION_SECONDS,
   FeatKeySchema,
   SkillSchema,
   SpellKeySchema,
@@ -49,7 +50,8 @@ const health = {
 };
 
 const ArchiveSchema = z.object({
-  version: z.number().int().min(1).max(9),
+  version: z.number().int().min(1).max(10),
+  exportedAt: z.number().int().nonnegative().safe().optional(),
   play: CampaignPlaySchema.optional(),
   campaign: z.object({
     id,
@@ -124,10 +126,10 @@ const ArchiveSchema = z.object({
     authorId: id.nullable(),
     authorName: z.string().nullable(),
     content: z.string(),
+    privateTo: z.array(id).optional(),
     narration: z.array(z.string().min(1).max(280)).optional(),
     toolEvents: z.array(z.object({
       name: z.string(),
-    privateTo: z.array(id).optional(),
       input: z.unknown(),
       result: z.unknown(),
     }).transform(({ name, input, result }): ToolEvent => ({
@@ -161,11 +163,11 @@ function hasValidLinks(archive: Archive): boolean {
     || decisionPlayerIds(decision).some((id) => playersById.get(id)?.role !== "player"))) {
     return false;
   }
+  if (archive.play?.session.partyScenes?.some(({ playerIds }) =>
+    playerIds.some((id) => playersById.get(id)?.role !== "player"))) return false;
   if (hosts.length !== 1 || hosts[0]?.characterId !== null) return false;
   if (![players, characters, messages].every((records) =>
     uniqueIds(records) && records.every((record) => record.campaignId === campaign.id),
-  if (archive.play?.session.partyScenes?.some(({ playerIds }) =>
-    playerIds.some((id) => playersById.get(id)?.role !== "player"))) return false;
   )) return false;
   if (!players.every((player) =>
     !player.characterId || charactersById.get(player.characterId)?.playerId === player.id,
@@ -220,7 +222,8 @@ function hasValidLinks(archive: Archive): boolean {
 export function exportCampaign(campaign: Campaign): Archive {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
-    version: 9,
+    version: 10,
+    exportedAt: Date.now(),
     play: getCampaignPlay(campaign.id),
     campaign: metadata,
     players: getPlayers(campaign.id),
@@ -290,21 +293,27 @@ export function importCampaign(input: unknown) {
     }, combat);
     if (archive.play) {
       const decision = archive.play.session.decision;
+      const timer = decision?.timer;
+      const remainingMs = timer && ("remainingMs" in timer ? timer.remainingMs :
+        Math.min(MAX_DECISION_SECONDS * 1000, Math.max(0, timer.endsAt - (archive.exportedAt ?? Date.now()))));
       saveCampaignPlay(campaignId, {
         ...archive.play,
         session: {
           ...archive.play.session,
-          decision: decision
-            ? {
-                ...decision,
           partyScenes: archive.play.session.partyScenes?.map((scene) => ({
             ...scene,
             playerIds: scene.playerIds.map((id) => playerIds.get(id)!),
           })),
+          decision: decision
+            ? {
+                ...decision,
                 id: newId(),
                 playerId: decision.playerId === null ? null : playerIds.get(decision.playerId)!,
                 partyPlayerIds: decision.partyPlayerIds.map((id) => playerIds.get(id)!),
                 answers: decision.answers.map((answer) => ({ ...answer, playerId: playerIds.get(answer.playerId)! })),
+                timer: remainingMs === undefined ? undefined : archive.play.session.status === "paused"
+                  ? { remainingMs }
+                  : { endsAt: Date.now() + remainingMs },
               }
             : null,
         },
@@ -338,13 +347,13 @@ export function importCampaign(input: unknown) {
         id: newId(),
         campaignId,
         authorId: playerIds.get(message.authorId ?? "") ?? null,
-      });
-    }
-    if (!host) throw new Error("Campaign backup is missing its host.");
         privateTo: message.privateTo?.flatMap((id) => {
           const restored = playerIds.get(id);
           return restored ? [restored] : [];
         }),
+      });
+    }
+    if (!host) throw new Error("Campaign backup is missing its host.");
     return { ok: true, ...host } as const;
   });
 }

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { MAX_DECISION_SECONDS, MIN_DECISION_SECONDS } from "@dnd/shared";
 import type { CampaignPlayView, PartyScenes, Player, RequestDecisionInput } from "@dnd/shared";
 
 interface Props {
@@ -22,6 +23,8 @@ export default function CampaignSessionPanel({
   const [options, setOptions] = useState("");
   const [locations, setLocations] = useState<Record<string, string>>({});
   const [responders, setResponders] = useState<string[]>([]);
+  const [timed, setTimed] = useState(false);
+  const [seconds, setSeconds] = useState("30");
   const waiting = session.status !== "active";
   const prompt = session.decision;
   const scenes = session.partyScenes ?? [];
@@ -40,9 +43,11 @@ export default function CampaignSessionPanel({
       playerId: playerId === "party" || scene ? null : playerId,
       scene, question: question.trim(), suggestions,
       ...(scene && responders.length > 0 && { responders }),
+      ...(timed && { timeLimitSeconds: Number(seconds) }),
     })) {
       setQuestion("");
       setOptions("");
+      setTimed(false);
     }
   };
 
@@ -142,6 +147,18 @@ export default function CampaignSessionPanel({
               <textarea value={options} onChange={(event) => setOptions(event.target.value)} rows={3} maxLength={644} />
             </label>
             {invalidSuggestions && <p className="form-error">Use at most four suggestions of up to 160 characters each.</p>}
+            <label className="small">
+              <input type="checkbox" checked={timed} onChange={(event) => setTimed(event.target.checked)} />
+              {" "}Set a response timer
+            </label>
+            {timed && (
+              <label className="field">
+                <span>Seconds to respond</span>
+                <input type="number" min={MIN_DECISION_SECONDS} max={MAX_DECISION_SECONDS} step={1} required
+                  value={seconds} onChange={(event) => setSeconds(event.target.value)} />
+                <span className="muted small">Use for rare, urgent choices. The scene advances without missing answers when time runs out.</span>
+              </label>
+            )}
             <button className="primary-button" type="submit" disabled={busy || invalidSuggestions}>Request decision</button>
           </form>
         </details>

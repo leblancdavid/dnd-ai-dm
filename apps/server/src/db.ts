@@ -147,8 +147,8 @@ ensureColumn(
 ensureColumn("messages", "author_id", "author_id TEXT");
 ensureColumn("messages", "author_name", "author_name TEXT");
 ensureColumn("messages", "narration_json", "narration_json TEXT");
-ensureColumn("players", "seat_code", "seat_code TEXT NOT NULL DEFAULT ''");
 ensureColumn("messages", "private_to_json", "private_to_json TEXT");
+ensureColumn("players", "seat_code", "seat_code TEXT NOT NULL DEFAULT ''");
 
 db.exec(
   "CREATE INDEX IF NOT EXISTS idx_players_seat ON players(campaign_id, seat_code);",
@@ -254,10 +254,10 @@ function rowToMessage(row: Row): ChatMessage {
     authorId: nullableStr(row, "author_id"),
     authorName: nullableStr(row, "author_name"),
     content,
+    ...(row.private_to_json !== null && { privateTo: parseJson<string[]>(row.private_to_json, []) }),
     ...(role === "assistant" && {
       narration: row.narration_json === null ? legacyNarration(content, toolEvents) : parseJson<string[]>(row.narration_json, []),
     }),
-    ...(row.private_to_json !== null && { privateTo: parseJson<string[]>(row.private_to_json, []) }),
     toolEvents,
     createdAt: str(row, "created_at"),
   };
@@ -642,11 +642,11 @@ export function insertMessage(message: ChatMessage): void {
     message.narration ? JSON.stringify(message.narration) : null,
     JSON.stringify(message.toolEvents),
     message.createdAt,
+    message.privateTo ? JSON.stringify(message.privateTo) : null,
   );
 }
 
 export function newId(): string {
-    message.privateTo ? JSON.stringify(message.privateTo) : null,
   return randomUUID();
 }
 
