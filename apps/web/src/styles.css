@@ -2769,3 +2769,54 @@ button:disabled {
   width: 100%;
 }
 
+/* Ability score increases */
+
+.asi-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.asi-panel .field {
+  margin-bottom: 0;
+}
+
+.asi-modes {
+  display: flex;
+  gap: 6px;
+}
+
+.asi-modes .chip {
+  flex: 1 1 0;
+  padding: 6px 9px;
+  font-size: 10.5px;
+}
+
+.asi-preview {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-soft);
+  background: rgba(8, 7, 6, 0.45);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
+.asi-preview strong {
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+
+.asi-panel .primary-button {
+  width: 100%;
+}
+
+.level-up-panel {
+  border-color: rgba(201, 162, 90, 0.4);
+}
+
+.sheet-levelup {
+  color: var(--gold);
+}
+

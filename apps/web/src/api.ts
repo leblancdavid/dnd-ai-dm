@@ -1,4 +1,5 @@
 import type {
+  AbilityIncreaseInput,
   AwardXpResponse,
   Character,
   JoinGameInput,
@@ -138,6 +139,17 @@ export const api = {
   ) =>
     request<AwardXpResponse>(
       `/api/table/characters/${encodeURIComponent(characterId)}/xp`,
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  improveAbility: (
+    token: string,
+    characterId: string,
+    input: AbilityIncreaseInput,
+  ) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(characterId)}/ability-increase`,
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),

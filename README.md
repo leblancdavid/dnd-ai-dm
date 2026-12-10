@@ -23,6 +23,12 @@ invent a roll or quietly heal a character.
   (host panel or `award_xp` tool). The rules engine derives level from the SRD
   XP table, rolls in average hit-die gains, raises proficiency at tier
   boundaries and caps at level 20.
+- **Ability score improvements** — reaching a class ASI level (typically 4, 8,
+  12, 16 and 19, with the fighter and rogue getting extras) unlocks a choice of
+  +2 to one ability or +1 to two. The engine caps scores at 20 and immediately
+  re-derives max HP, current HP and AC, so CON and DEX choices matter on the
+  sheet. Players spend their own increases; the host can spend them for any
+  hero, including unclaimed ones.
 - **Spellcasting** — wizards, clerics and rangers get SRD spell slots and a
   level-appropriate spell list. The `cast_spell` tool spends the slot and rolls
   spell attacks, saving throws, damage and healing in the engine; cantrips
@@ -173,6 +179,8 @@ SQLite file. Delete it to reset.
 - `POST /api/table/characters/:id/claim` — claim an unclaimed hero.
 - `POST /api/table/characters/:id/xp` — host awards XP; returns the updated hero
   and levels gained.
+- `POST /api/table/characters/:id/ability-increase` — spend one pending ability
+  score increase (+2 to one ability or +1 to two); owner or host, outside combat.
 - `DELETE /api/table/characters/:id` — retire a hero (owner or host).
 - `PATCH /api/table/players/:id` — host renames a seat.
 - `POST /api/table/players/:id/seat-code` — host rotates a recovery code.
@@ -193,8 +201,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
   block the microphone. Put the host behind HTTPS (reverse proxy or tunnel) for
   LAN voice.
 - The rules engine is a compact 5e-style subset, not a full SRD implementation
-  (a short spell list, no prepared spells, and no conditions beyond the basics
-  or multiclassing).
+  (a short spell list, no prepared spells, no feats, and no conditions beyond the
+  basics or multiclassing).
 - One campaign per DM session; no accounts, cloud sync or spectator mode.
 - In mock mode the DM's narration is canned and it does not call combat tools;
   use the host **Start combat** panel to exercise the engine, including automatic
@@ -206,7 +214,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 ## Roadmap
 
-- Level-up choices (feats, ability increases) and prepared/choice spell lists.
+- Feats (the alternative to an ability score increase) and prepared/choice spell
+  lists.
 - Monster stat blocks surfaced in the initiative panel.
 - Campaign export/import and optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.

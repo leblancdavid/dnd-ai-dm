@@ -106,7 +106,8 @@ export default function CharacterEditor({
       </label>
 
       <p className="muted small">
-        Class, abilities and level are set by the rules engine and the host.
+        Class and level are set by the rules engine. Ability score increases are
+        chosen through the level-up panel when one is available.
       </p>
 
       <div className="editor-actions">

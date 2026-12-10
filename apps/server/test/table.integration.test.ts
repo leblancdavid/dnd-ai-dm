@@ -10,6 +10,7 @@ import type {
   SeatInfo,
   TableState,
 } from "@dnd/shared";
+import { pendingAbilityIncreases } from "@dnd/rules-engine";
 
 // Configure the server before importing it: it opens SQLite and reads mode
 // flags at module load. The test run uses a throwaway database and mock
@@ -414,6 +415,60 @@ describe("multiplayer turn loop", () => {
     assert.equal(persisted?.level, 5);
     assert.equal(persisted?.xp, 6_500);
     assert.equal(persisted?.maxHp, result.character.maxHp);
+  });
+
+  it("spends a pending ability score increase and re-derives stats", async () => {
+    const before = await table(hostToken);
+    const hero = before.characters.find(
+      (character) => character.id === p1CharacterId,
+    );
+    assert.ok(hero);
+    assert.equal(hero.level, 5);
+    assert.equal(pendingAbilityIncreases(hero), 1);
+    const conBefore = hero.abilities.con;
+    const maxHpBefore = hero.maxHp;
+
+    const foreign = await api(
+      "POST",
+      `/api/table/characters/${p1CharacterId}/ability-increase`,
+      {
+        token: p2Token,
+        body: { increases: [{ ability: "con", amount: 2 }] },
+      },
+    );
+    assert.equal(foreign.status, 403);
+
+    const raised = await api(
+      "POST",
+      `/api/table/characters/${p1CharacterId}/ability-increase`,
+      {
+        token: p1Token,
+        body: { increases: [{ ability: "con", amount: 2 }] },
+      },
+    );
+    assert.equal(raised.status, 200);
+    const updated = raised.body as Character;
+    assert.equal(updated.abilities.con, conBefore + 2);
+    assert.ok(updated.maxHp > maxHpBefore);
+    assert.equal(updated.asiTaken, 1);
+    assert.equal(pendingAbilityIncreases(updated), 0);
+
+    const spent = await api(
+      "POST",
+      `/api/table/characters/${p1CharacterId}/ability-increase`,
+      {
+        token: p1Token,
+        body: { increases: [{ ability: "str", amount: 2 }] },
+      },
+    );
+    assert.equal(spent.status, 409);
+
+    const after = await table(hostToken);
+    const persisted = after.characters.find(
+      (character) => character.id === p1CharacterId,
+    );
+    assert.equal(persisted?.abilities.con, conBefore + 2);
+    assert.equal(persisted?.asiTaken, 1);
   });
 
   it("reclaims a seat with a recovery code and retires the old token", async () => {

@@ -7,9 +7,11 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
+import { pendingAbilityIncreases } from "@dnd/rules-engine";
 import { api } from "../api";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { speechSupported, speak, stopSpeaking } from "../voice";
+import AbilityIncreasePanel from "./AbilityIncreasePanel";
 import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
 import CharacterCreator from "./CharacterCreator";
@@ -17,6 +19,7 @@ import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
+import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
 import SeatManager from "./SeatManager";
 import StartCombatPanel from "./StartCombatPanel";
@@ -679,6 +682,15 @@ export default function TableView({ session, onLeave }: Props) {
             </section>
           )}
 
+          {isDm && !combat && (
+            <LevelUpPanel
+              token={session.token}
+              characters={state.characters}
+              onImproved={replaceCharacter}
+              onError={setError}
+            />
+          )}
+
           {combat && (
             <section className="panel">
               <header className="panel-head">
@@ -713,6 +725,26 @@ export default function TableView({ session, onLeave }: Props) {
               />
             </section>
           )}
+
+          {!isDm &&
+            myCharacter &&
+            !combat &&
+            pendingAbilityIncreases(myCharacter) > 0 && (
+              <section className="panel level-up-panel">
+                <header className="panel-head">
+                  <h2>Ability score increase</h2>
+                  <span className="panel-count">
+                    {pendingAbilityIncreases(myCharacter)} available
+                  </span>
+                </header>
+                <AbilityIncreasePanel
+                  token={session.token}
+                  character={myCharacter}
+                  onImproved={replaceCharacter}
+                  onError={setError}
+                />
+              </section>
+            )}
 
           {!isDm && !myCharacter && combat && (
             <section className="panel">

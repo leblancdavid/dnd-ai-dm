@@ -27,6 +27,8 @@ export interface ClassPreset {
   weapon: WeaponPreset;
   /** Ability used for spell save DC and spell attacks, if the class casts. */
   spellcasting?: Ability;
+  /** Levels that grant an Ability Score Improvement (SRD progression). */
+  asiLevels: number[];
   blurb: string;
 }
 
@@ -43,6 +45,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     skills: ["athletics", "intimidation"],
     armor: { base: 16, addDex: false },
     weapon: { name: "Longsword", damage: "1d8", ability: "str" },
+    asiLevels: [4, 6, 8, 12, 14, 16, 19],
     blurb: "A disciplined warrior in chain mail. Durable and dependable in a fight.",
   },
   rogue: {
@@ -55,6 +58,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     skills: ["stealth", "sleightOfHand", "perception"],
     armor: { base: 11, addDex: true },
     weapon: { name: "Shortsword", damage: "1d6", ability: "dex" },
+    asiLevels: [4, 8, 10, 12, 16, 19],
     blurb: "Quick hands and quicker exits. Excels at stealth, locks and precision.",
   },
   wizard: {
@@ -68,6 +72,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     armor: { base: 10, addDex: true },
     weapon: { name: "Fire Bolt", damage: "1d10", ability: "int" },
     spellcasting: "int",
+    asiLevels: [4, 8, 12, 16, 19],
     blurb: "A scholar of the arcane with a fragile body and a devastating mind.",
   },
   cleric: {
@@ -81,6 +86,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     armor: { base: 14, addDex: false },
     weapon: { name: "Mace", damage: "1d6", ability: "str" },
     spellcasting: "wis",
+    asiLevels: [4, 8, 12, 16, 19],
     blurb: "A divine agent in scale mail. Heals wounds and channels radiant power.",
   },
   ranger: {
@@ -94,6 +100,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     armor: { base: 12, addDex: true },
     weapon: { name: "Longbow", damage: "1d8", ability: "dex" },
     spellcasting: "wis",
+    asiLevels: [4, 8, 12, 16, 19],
     blurb: "A wilderness hunter who reads tracks, terrain and the moods of beasts.",
   },
   barbarian: {
@@ -106,6 +113,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     skills: ["athletics", "survival", "intimidation"],
     armor: { base: 10, addDex: true, addCon: true },
     weapon: { name: "Greataxe", damage: "1d12", ability: "str" },
+    asiLevels: [4, 8, 12, 16, 19],
     blurb: "Unarmoured fury. The biggest hit die and the loudest entrance.",
   },
 };
@@ -117,6 +125,8 @@ export interface CharacterDraft {
   level: number;
   xp: number;
   slotsUsed: number[];
+  /** Ability Score Improvements already spent. */
+  asiTaken: number;
   abilities: Record<Ability, number>;
   maxHp: number;
   hp: number;
@@ -246,6 +256,20 @@ export function rollAbilitiesFor(
   return scores;
 }
 
+/** Armour class for a class preset and ability spread. */
+export function armorClassFor(
+  preset: ClassPreset,
+  abilities: Record<Ability, number>,
+): number {
+  const dexMod = abilityModifier(abilities.dex);
+  const conMod = abilityModifier(abilities.con);
+  return (
+    preset.armor.base +
+    (preset.armor.addDex ? dexMod : 0) +
+    (preset.armor.addCon ? conMod : 0)
+  );
+}
+
 export function createCharacterDraft(input: {
   name: string;
   ancestry: string;
@@ -259,12 +283,7 @@ export function createCharacterDraft(input: {
     : standardArrayFor(preset);
 
   const maxHp = maxHpFor(preset, abilities, 1);
-  const dexMod = abilityModifier(abilities.dex);
-  const conMod = abilityModifier(abilities.con);
-  const ac =
-    preset.armor.base +
-    (preset.armor.addDex ? dexMod : 0) +
-    (preset.armor.addCon ? conMod : 0);
+  const ac = armorClassFor(preset, abilities);
 
   return {
     name: input.name,
@@ -273,6 +292,7 @@ export function createCharacterDraft(input: {
     level: 1,
     xp: 0,
     slotsUsed: [],
+    asiTaken: 0,
     abilities,
     maxHp,
     hp: maxHp,
@@ -303,4 +323,118 @@ export function savingThrowModifier(
     abilityModifier(character.abilities[ability]) +
     (proficient ? character.proficiencyBonus : 0)
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* Ability Score Improvements                                           */
+/* ------------------------------------------------------------------ */
+
+/** The hard cap on a raised ability score. */
+export const ABILITY_SCORE_MAX = 20;
+
+/** Levels that grant an Ability Score Improvement for a class. */
+export function asiLevelsFor(className: ClassName): number[] {
+  return [...CLASS_PRESETS[className].asiLevels];
+}
+
+/** How many Ability Score Improvements a class has unlocked by a level. */
+export function asiSlotsFor(className: ClassName, level: number): number {
+  const safeLevel = Math.max(1, Math.floor(level));
+  return CLASS_PRESETS[className].asiLevels.filter((asiLevel) => asiLevel <= safeLevel)
+    .length;
+}
+
+/** The fields needed to tell whether an Ability Score Improvement is pending. */
+export interface AsiState {
+  className: ClassName;
+  level: number;
+  asiTaken: number;
+}
+
+/** How many Ability Score Improvements the character may still spend. */
+export function pendingAbilityIncreases(character: AsiState): number {
+  const spent = Math.max(0, Math.floor(character.asiTaken ?? 0));
+  return Math.max(0, asiSlotsFor(character.className, character.level) - spent);
+}
+
+export interface AbilityIncreaseChoice {
+  ability: Ability;
+  /** Points spent on this ability; one choice spends 2, or two choices spend 1 each. */
+  amount: number;
+}
+
+/** The stats that an Ability Score Improvement can change. */
+export interface AbilityIncreasable extends AsiState {
+  abilities: Record<Ability, number>;
+  maxHp: number;
+  hp: number;
+  ac: number;
+}
+
+export type AbilityIncreaseResult<T> =
+  | { ok: true; character: T }
+  | { ok: false; error: string };
+
+/**
+ * Spends one pending Ability Score Improvement: either +2 to one ability or +1
+ * to two different abilities, capped at 20. CON raises max/current HP and DEX
+ * or CON can raise AC, so those derived stats are recomputed.
+ */
+export function applyAbilityIncrease<T extends AbilityIncreasable>(
+  character: T,
+  choices: AbilityIncreaseChoice[],
+): AbilityIncreaseResult<T> {
+  if (pendingAbilityIncreases(character) <= 0) {
+    return {
+      ok: false,
+      error: `${character.className} has no Ability Score Improvement pending.`,
+    };
+  }
+  if (choices.length < 1 || choices.length > 2) {
+    return { ok: false, error: "Choose one ability to raise by 2 or two abilities by 1." };
+  }
+
+  const seen = new Set<Ability>();
+  for (const choice of choices) {
+    if (!Number.isInteger(choice.amount) || choice.amount < 1 || choice.amount > 2) {
+      return { ok: false, error: "Each ability must be raised by 1 or 2 points." };
+    }
+    if (seen.has(choice.ability)) {
+      return { ok: false, error: "Choose two different abilities when spending one point each." };
+    }
+    seen.add(choice.ability);
+  }
+
+  const total = choices.reduce((sum, choice) => sum + choice.amount, 0);
+  if (total !== 2) {
+    return { ok: false, error: "An Ability Score Improvement spends exactly 2 points." };
+  }
+
+  const abilities = { ...character.abilities };
+  for (const choice of choices) {
+    const next = abilities[choice.ability] + choice.amount;
+    if (next > ABILITY_SCORE_MAX) {
+      return {
+        ok: false,
+        error: `${choice.ability.toUpperCase()} cannot be raised above ${ABILITY_SCORE_MAX}.`,
+      };
+    }
+    abilities[choice.ability] = next;
+  }
+
+  const preset = CLASS_PRESETS[character.className];
+  const maxHp = maxHpFor(preset, abilities, character.level);
+  const gained = Math.max(0, maxHp - character.maxHp);
+
+  return {
+    ok: true,
+    character: {
+      ...character,
+      abilities,
+      maxHp,
+      hp: Math.min(maxHp, character.hp + gained),
+      ac: armorClassFor(preset, abilities),
+      asiTaken: character.asiTaken + 1,
+    },
+  };
 }

@@ -7,6 +7,7 @@ import {
 import {
   CLASS_PRESETS,
   knownSpellsFor,
+  pendingAbilityIncreases,
   spellAttackBonus,
   spellSaveDC,
   spellSlotsFor,
@@ -34,6 +35,7 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
   const slots = spellSlotsFor(character.className, character.level);
   const spellDc = spellSaveDC(character);
   const spellAttack = spellAttackBonus(character);
+  const pendingAsis = pendingAbilityIncreases(character);
 
   const level = character.level;
   const nextThreshold = xpToNextLevel(character.xp);
@@ -140,6 +142,17 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
             : "None"}
         </p>
       </div>
+
+      {pendingAsis > 0 && (
+        <div className="sheet-line">
+          <span>Level up</span>
+          <p className="sheet-levelup">
+            {pendingAsis} ability score increase
+            {pendingAsis === 1 ? "" : "s"} available — spend{" "}
+            {pendingAsis === 1 ? "it" : "them"} below.
+          </p>
+        </div>
+      )}
 
       {spellDc !== null && (
         <div className="sheet-line">

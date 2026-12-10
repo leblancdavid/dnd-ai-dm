@@ -15,6 +15,7 @@ import {
   currentCombatant,
   formatModifier,
   knownSpellsFor,
+  pendingAbilityIncreases,
   remainingSlots,
   spellAttackBonus,
   spellSaveDC,
@@ -60,6 +61,14 @@ function characterSheet(character: Character, players: Player[]): string {
         ].join(" · ")
       : "";
 
+  const pendingAsis = pendingAbilityIncreases(character);
+  const levelUp =
+    pendingAsis > 0
+      ? `Level-up choice pending: ${pendingAsis} ability score increase${
+          pendingAsis === 1 ? "" : "s"
+        } unspent — remind ${character.name}'s player to spend it between scenes.`
+      : "";
+
   return [
     `### ${character.name} (character id: ${character.id})${Owner ? ` — played by ${Owner}` : ""}`,
     `Level ${character.level} ${preset.label} (${character.ancestry})`,
@@ -72,6 +81,7 @@ function characterSheet(character: Character, players: Player[]): string {
     }`,
     `Weapon: ${preset.weapon.name} (${preset.weapon.damage} + ${preset.weapon.ability.toUpperCase()})`,
     spellcasting,
+    levelUp,
     character.backstory ? `Backstory: ${character.backstory}` : "",
     character.notes ? `Notes: ${character.notes}` : "",
   ]

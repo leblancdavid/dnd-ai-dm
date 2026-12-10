@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Character, Combatant, CombatState } from "@dnd/shared";
 import {
+  ABILITY_SCORE_MAX,
   abilityCheck,
   abilityModifier,
   advanceTurn,
+  applyAbilityIncrease,
   applyDamage,
   applyLevel,
+  armorClassFor,
+  asiSlotsFor,
   awardXp,
   CLASS_PRESETS,
   createCharacterDraft,
@@ -13,6 +17,7 @@ import {
   levelForXp,
   maxHpFor,
   parseDice,
+  pendingAbilityIncreases,
   proficiencyBonus,
   removeCombatant,
   resolveMonsterTurn,
@@ -61,6 +66,7 @@ const character: Character = {
   level: 1,
   xp: 0,
   slotsUsed: [],
+  asiTaken: 0,
   abilities: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
   maxHp: 12,
   hp: 12,
@@ -253,6 +259,105 @@ describe("leveling", () => {
     expect(leveled.level).toBe(20);
     expect(leveled.maxHp).toBe(164);
     expect(xpToNextLevel(leveled.xp)).toBeNull();
+  });
+});
+
+describe("ability score improvements", () => {
+  const wizard: Character = {
+    ...character,
+    className: "wizard",
+    level: 4,
+    xp: 2_700,
+    abilities: { str: 8, dex: 13, con: 15, int: 16, wis: 12, cha: 10 },
+    maxHp: 26,
+    hp: 10,
+    ac: 11,
+    skills: ["arcana"],
+  };
+
+  it("grants class-appropriate ASI levels", () => {
+    expect(ABILITY_SCORE_MAX).toBe(20);
+    expect(asiSlotsFor("wizard", 3)).toBe(0);
+    expect(asiSlotsFor("wizard", 4)).toBe(1);
+    expect(asiSlotsFor("wizard", 8)).toBe(2);
+    expect(asiSlotsFor("fighter", 4)).toBe(1);
+    expect(asiSlotsFor("fighter", 5)).toBe(1);
+    expect(asiSlotsFor("fighter", 6)).toBe(2);
+    expect(asiSlotsFor("rogue", 10)).toBe(3);
+    expect(asiSlotsFor("barbarian", 20)).toBe(5);
+  });
+
+  it("counts unspent increases", () => {
+    expect(
+      pendingAbilityIncreases({ className: "wizard", level: 4, asiTaken: 0 }),
+    ).toBe(1);
+    expect(
+      pendingAbilityIncreases({ className: "wizard", level: 5, asiTaken: 1 }),
+    ).toBe(0);
+    expect(
+      pendingAbilityIncreases({ className: "fighter", level: 6, asiTaken: 1 }),
+    ).toBe(1);
+  });
+
+  it("raises one ability by 2 and spends the increase", () => {
+    const result = applyAbilityIncrease(wizard, [{ ability: "int", amount: 2 }]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.character.abilities.int).toBe(18);
+    expect(result.character.asiTaken).toBe(1);
+    expect(result.character.maxHp).toBe(26);
+    expect(result.character.ac).toBe(11);
+  });
+
+  it("raises two abilities by 1 and re-derives HP and AC", () => {
+    const result = applyAbilityIncrease(wizard, [
+      { ability: "con", amount: 1 },
+      { ability: "dex", amount: 1 },
+    ]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.character.abilities.con).toBe(16);
+    expect(result.character.abilities.dex).toBe(14);
+    // CON 15→16 adds 4 max HP across four levels; current HP rises by the same.
+    expect(result.character.maxHp).toBe(30);
+    expect(result.character.hp).toBe(14);
+    // Wizard AC is 10 + DEX, which rises from +1 to +2.
+    expect(result.character.ac).toBe(12);
+    expect(
+      armorClassFor(CLASS_PRESETS.wizard, result.character.abilities),
+    ).toBe(12);
+  });
+
+  it("refuses illegal choices, capped abilities and spent increases", () => {
+    expect(applyAbilityIncrease(wizard, [{ ability: "int", amount: 1 }]).ok).toBe(
+      false,
+    );
+    expect(
+      applyAbilityIncrease(wizard, [
+        { ability: "con", amount: 1 },
+        { ability: "con", amount: 1 },
+      ]).ok,
+    ).toBe(false);
+    expect(
+      applyAbilityIncrease(
+        { ...wizard, abilities: { ...wizard.abilities, int: 19 } },
+        [{ ability: "int", amount: 2 }],
+      ).ok,
+    ).toBe(false);
+    expect(
+      applyAbilityIncrease(
+        { ...wizard, abilities: { ...wizard.abilities, int: 20 } },
+        [{ ability: "int", amount: 1 }, { ability: "con", amount: 1 }],
+      ).ok,
+    ).toBe(false);
+    expect(applyAbilityIncrease({ ...wizard, level: 3 }, [{ ability: "int", amount: 2 }]).ok).toBe(
+      false,
+    );
+    expect(
+      applyAbilityIncrease({ ...wizard, asiTaken: 1 }, [
+        { ability: "int", amount: 2 },
+      ]).ok,
+    ).toBe(false);
   });
 });
 

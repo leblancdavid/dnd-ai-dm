@@ -103,6 +103,8 @@ export interface Character {
    * free, and a long rest clears the whole array.
    */
   slotsUsed: number[];
+  /** Ability Score Improvements already spent. */
+  asiTaken: number;
   abilities: AbilityScores;
   maxHp: number;
   hp: number;
@@ -302,6 +304,15 @@ export const AwardXpSchema = z.object({
   reason: z.string().trim().max(200).optional(),
 });
 export type AwardXpInput = z.infer<typeof AwardXpSchema>;
+
+export const AbilityIncreaseChoiceSchema = z.object({
+  ability: AbilitySchema,
+  amount: z.number().int().min(1).max(2),
+});
+export const AbilityIncreaseSchema = z.object({
+  increases: z.array(AbilityIncreaseChoiceSchema).min(1).max(2),
+});
+export type AbilityIncreaseInput = z.infer<typeof AbilityIncreaseSchema>;
 
 /** Returned after experience is awarded to one character. */
 export interface AwardXpResponse {
