@@ -10,6 +10,7 @@ import {
   SKILL_LABELS,
   type Ability,
   type Campaign,
+  type CampaignDifficulty,
   type Character,
   type Combatant,
   type CombatState,
@@ -39,6 +40,7 @@ import {
   formatModifier,
   heal,
   healHero,
+  heroDifficultyClass,
   isDying,
   lifeAtZero,
   isMonsterKey,
@@ -101,6 +103,7 @@ export interface ToolContext {
   /** The character taking this turn, if any. */
   readonly actingCharacter: Character | null;
   readonly combat: CombatState | null;
+  readonly difficulty?: CampaignDifficulty;
   saveCombat(combat: CombatState | null): void;
   saveCharacter(character: Character): void;
   appendSummary(fact: string): void;
@@ -112,6 +115,7 @@ export function createToolContext(
   party: Character[],
   actor: Player,
   actingCharacterId: string | null,
+  difficulty?: CampaignDifficulty,
 ): ToolContext {
   let currentCampaign = { ...campaign };
   let currentParty = party.map((character) => ({ ...character }));
@@ -134,6 +138,7 @@ export function createToolContext(
   };
 
   return {
+    difficulty,
     get campaign() {
       return currentCampaign;
     },
@@ -415,7 +420,7 @@ export function buildTools(
         reason: z.string().describe("What the character is attempting, in one short phrase."),
         advantage: z.boolean().optional().describe("True to roll with advantage."),
       }),
-      execute: async ({ characterId, skill, dc, reason, advantage }) => {
+      execute: async ({ characterId, skill, dc: baseDc, reason, advantage }) => {
         const character = checkCharacter(characterId);
         if (!character) {
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the check." : "No eligible character for this check; use the acting character.");
@@ -426,6 +431,7 @@ export function buildTools(
         const modifier =
           abilityModifier(character.abilities[ability]) +
           (proficient ? character.proficiencyBonus : 0);
+        const dc = heroDifficultyClass(baseDc, ctx.difficulty);
         const check = abilityCheck({
           modifier,
           dc,
@@ -459,7 +465,7 @@ export function buildTools(
         reason: z.string().describe("What is forcing the save, in one short phrase."),
         advantage: z.boolean().optional().describe("True to roll with advantage."),
       }),
-      execute: async ({ characterId, ability, dc, reason, advantage }) => {
+      execute: async ({ characterId, ability, dc: baseDc, reason, advantage }) => {
         const character = checkCharacter(characterId);
         if (!character) {
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the save." : "No eligible character for this save; use the acting character.");
@@ -468,6 +474,7 @@ export function buildTools(
         const modifier = savingThrowModifier(character, ability);
         const proficient =
           CLASS_PRESETS[character.className].saveProficiencies.includes(ability);
+        const dc = heroDifficultyClass(baseDc, ctx.difficulty);
         const save = savingThrow({
           modifier,
           dc,

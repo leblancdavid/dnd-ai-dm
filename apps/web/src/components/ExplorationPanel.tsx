@@ -128,7 +128,7 @@ export default function ExplorationPanel({ progress, plan, characters, disabled,
             {hazardTarget && (
               <>
                 <label className="field">
-                  <span>Save DC</span>
+                  <span>Base save DC</span>
                   <input type="number" value={difficulty} min={5} max={30} disabled={disabled} onChange={(event) => setDifficulty(Number(event.target.value))} required />
                 </label>
                 <label className="field">

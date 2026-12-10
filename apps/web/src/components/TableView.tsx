@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { defaultNarratorVoice, isNarratorVoice, narratorVoiceGroups } from "@dnd/shared";
+import {
+  CAMPAIGN_DIFFICULTIES,
+  CampaignDifficultySchema,
+  DEFAULT_CAMPAIGN_DIFFICULTY,
+  defaultNarratorVoice,
+  isNarratorVoice,
+  narratorVoiceGroups,
+} from "@dnd/shared";
 import type {
   AwardXpResponse,
   Character,
@@ -432,6 +439,8 @@ export default function TableView({ session, onLeave }: Props) {
   const needsDeathSave = current?.kind === "pc" && isDying(current);
   const withdrew = combat?.combatants.some(({ id, withdrawn }) => id === myCharacter?.id && withdrawn);
   const { session: campaignSession, openingArea } = state.play;
+  const difficulty = campaignSession.difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY;
+  const { heroDcModifier, monsterDamagePercent } = CAMPAIGN_DIFFICULTIES[difficulty];
   const streamMode = isDm && Boolean(campaignSession.streamMode);
   const sharedAudio = !isDm && Boolean(campaignSession.streamMode);
   const decision = campaignSession.decision;
@@ -1010,6 +1019,33 @@ export default function TableView({ session, onLeave }: Props) {
         </section>
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
+          {isDm && (
+            <section className="panel">
+              <header className="panel-head"><h2>Campaign difficulty</h2></header>
+              <label className="field">
+                <span>Difficulty</span>
+                <select
+                  value={difficulty}
+                  disabled={busy || resolving || connection !== "live"}
+                  aria-describedby="difficulty-effects"
+                  onChange={(event) => {
+                    const next = CampaignDifficultySchema.parse(event.target.value);
+                    void runControl(() => api.setDifficulty(session.token, next));
+                  }}
+                >
+                  {CampaignDifficultySchema.options.map((level) => (
+                    <option key={level} value={level}>{CAMPAIGN_DIFFICULTIES[level].label}</option>
+                  ))}
+                </select>
+              </label>
+              <p id="difficulty-effects" className="muted">
+                {heroDcModifier === 0
+                  ? "Uses the usual DCs for hero ability checks and DM-called saves, and the usual monster attack damage."
+                  : `${heroDcModifier > 0 ? "+" : ""}${heroDcModifier} to the DC of hero ability checks and DM-called saves, including traps. Monsters deal ${monsterDamagePercent}% of their rolled attack damage before rounding.`}
+                {" Changes take effect on upcoming rolls, even during an encounter."}
+              </p>
+            </section>
+          )}
           {isDm && tab === "Settings" && <ChatGptModelPicker />}
           <section className="panel">
             <header className="panel-head"><h2>Narrator</h2></header>

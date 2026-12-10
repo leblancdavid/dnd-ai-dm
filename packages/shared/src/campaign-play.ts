@@ -271,6 +271,15 @@ export type PartyScenes = z.infer<typeof PartyScenesSchema>;
 export const SessionStatusSchema = z.enum(["lobby", "active", "paused"]);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
+export const CampaignDifficultySchema = z.enum(["story", "standard", "challenging"]);
+export type CampaignDifficulty = z.infer<typeof CampaignDifficultySchema>;
+export const DEFAULT_CAMPAIGN_DIFFICULTY: CampaignDifficulty = "standard";
+export const CAMPAIGN_DIFFICULTIES = {
+  story: { label: "Story", heroDcModifier: -2, monsterDamagePercent: 75 },
+  standard: { label: "Standard", heroDcModifier: 0, monsterDamagePercent: 100 },
+  challenging: { label: "Challenging", heroDcModifier: 2, monsterDamagePercent: 125 },
+} satisfies Record<CampaignDifficulty, { label: string; heroDcModifier: number; monsterDamagePercent: number }>;
+
 const SessionRecapSchema = z.object({
   number: z.number().int().positive(),
   pausedAt: z.string().datetime(),
@@ -288,6 +297,7 @@ export const CampaignSessionSchema = z.object({
   decision: DecisionSchema.nullable(),
   recaps: z.array(SessionRecapSchema).max(30).optional(),
   streamMode: z.boolean().optional(),
+  difficulty: CampaignDifficultySchema.optional(),
   decisionTimeSeconds: DecisionTimeSecondsSchema.optional(),
   /** Split scenes in spotlight order, with the current scene first. */
   partyScenes: PartyScenesSchema.optional(),

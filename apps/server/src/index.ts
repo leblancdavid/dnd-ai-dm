@@ -16,6 +16,7 @@ import {
   AnswerDecisionSchema,
   AwardXpSchema,
   CAMPAIGN_CREATION_STREAM,
+  CampaignDifficultySchema,
   CampaignProgressCommandSchema,
   CombatActionSchema,
   DEFAULT_DECISION_SECONDS,
@@ -633,11 +634,11 @@ function persistMonsterTurn(
   for (const message of messages) broadcast(campaignId, { type: "message", message });
 }
 
-function resolveEnemyTurn(combat: CombatState) {
+function resolveEnemyTurn(campaignId: string, combat: CombatState) {
   return resolveMonsterTurn(combat, undefined, (target) => {
     const character = getCharacterById(target.id);
     return Boolean(character?.playerId && shieldSpellSlots(character).length);
-  });
+  }, getCampaignPlay(campaignId).session.difficulty);
 }
 
 /**
@@ -651,7 +652,7 @@ function runMonsterTurns(campaignId: string): void {
     const current = combat.combatants[combat.turnIndex] ?? null;
     if (!current || current.kind !== "monster") return;
 
-    const result = resolveEnemyTurn(combat);
+    const result = resolveEnemyTurn(campaignId, combat);
     if (!result) return;
 
     persistMonsterTurn(campaignId, result);
@@ -707,7 +708,7 @@ async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, playe
   let text: string;
   let toolEvents: ChatMessage["toolEvents"] = [];
   try {
-    const context = createToolContext(campaign, players, party, actor, actor.characterId);
+    const context = createToolContext(campaign, players, party, actor, actor.characterId, play.session.difficulty);
     const { ability_check, saving_throw, roll_dice } = buildTools(context);
     ({ text, toolEvents } = await runDmTurn({
       history: [
@@ -785,6 +786,7 @@ async function runTurnChain(
       party,
       actor,
       actingCharacterId,
+      play.session.difficulty,
     );
     let stagedDecision: RequestDecisionInput | undefined;
 
@@ -1233,6 +1235,23 @@ app.patch("/api/table/decision-settings", async (request, reply) => {
   const play = getCampaignPlay(auth.campaign.id);
   play.session.decisionTimeSeconds = seconds;
   commitPlayUpdate(auth.campaign.id, play, []);
+  return playView(play, auth.player.id, auth.player.role);
+});
+
+app.patch("/api/table/difficulty", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can change the campaign difficulty." });
+  }
+  const campaignId = auth.campaign.id;
+  if (resolving.has(campaignId)) {
+    return reply.code(409).send({ error: "Wait for the current action to resolve before changing difficulty." });
+  }
+  const { difficulty } = z.object({ difficulty: CampaignDifficultySchema }).parse(request.body);
+  const play = getCampaignPlay(campaignId);
+  play.session.difficulty = difficulty;
+  commitPlayUpdate(campaignId, play, []);
   return playView(play, auth.player.id, auth.player.role);
 });
 
@@ -2097,7 +2116,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     if (!spent.ok) return reply.code(409).send({ error: spent.error });
     updatedCaster = spent.character;
   }
-  const result = resolveShieldReaction(combat, input.response === "cast");
+  const result = resolveShieldReaction(combat, input.response === "cast", undefined, getCampaignPlay(campaignId).session.difficulty);
   if (!result) return reply.code(409).send({ error: "That reaction cannot be resolved." });
   persistMonsterTurn(campaignId, result, { input, updatedCaster });
   runMonsterTurns(campaignId);
@@ -2211,9 +2230,10 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (input.expectedMovementSpent !== (combat.turn?.movementSpent ?? 0)) {
         return { error: "Your position already changed. Choose a path from your current position." };
       }
+      const difficulty = getCampaignPlay(campaignId).session.difficulty;
       const departure = input.kind === "move"
-        ? resolvePlayerMove(combat, actor, input.zoneId)
-        : resolveRetreat(combat, actor);
+        ? resolvePlayerMove(combat, actor, input.zoneId, undefined, difficulty)
+        : resolveRetreat(combat, actor, undefined, difficulty);
       if (!departure.ok) return { error: departure.error };
       outcome = departure.outcome;
       persistCombat(campaignId, departure.state);
@@ -2431,7 +2451,7 @@ app.post("/api/table/advance", async (request, reply) => {
   if (combat.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
   const current = currentCombatant(combat);
   if (current?.kind === "monster") {
-    const result = resolveEnemyTurn(combat);
+    const result = resolveEnemyTurn(auth.campaign.id, combat);
     if (result) persistMonsterTurn(auth.campaign.id, result);
   } else if (current && isDying(current)) {
     const save = resolveCombatDeathSave(combat);

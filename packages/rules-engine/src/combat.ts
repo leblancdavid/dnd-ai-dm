@@ -1,4 +1,4 @@
-import type { Ability, Character, Combatant, CombatConcentration, CombatState, CombatTurn, EncounterLayout } from "@dnd/shared";
+import type { Ability, CampaignDifficulty, Character, Combatant, CombatConcentration, CombatState, CombatTurn, EncounterLayout } from "@dnd/shared";
 import {
   abilityModifier,
   attackHits,
@@ -12,6 +12,7 @@ import {
   defaultRng,
 } from "./dice";
 import { BESTIARY, isMonsterKey, type Monster, type MonsterKey } from "./bestiary";
+import { monsterAttackDamage } from "./difficulty";
 import { initiativeBonusFor } from "./feats";
 import { walkingSpeedFor } from "./lineages";
 import {
@@ -516,9 +517,12 @@ function rollMonsterAttack(state: CombatState, monster: Combatant, kind: Monster
   return rollD20(stats.attackBonus, combatAttackMode(monster, target, packTactics), rng);
 }
 
-function applyMonsterAttack(state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rolled: D20Result, rng: Rng) {
+function applyMonsterAttack(
+  state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rolled: D20Result, rng: Rng,
+  difficulty?: CampaignDifficulty,
+) {
   const attack = resolveRolledAttack(rolled, combatArmorClass(state, target, monster), BESTIARY[kind].damage, rng);
-  const damage = attack.hit ? (attack.damage?.total ?? 0) : 0;
+  const damage = monsterAttackDamage(attack.damage?.total ?? 0, difficulty);
   const afterAttack = clearGuidingLight(target);
   const { target: wounded, concentration } = resolveCombatDamage(afterAttack, damage, attack.critical, rng);
   const summary = attack.hit
@@ -565,13 +569,13 @@ interface OpportunityAttack {
   log: string;
 }
 
-function reactToDeparture(state: CombatState, actor: Combatant, destination: string | null, rng: Rng) {
+function reactToDeparture(state: CombatState, actor: Combatant, destination: string | null, rng: Rng, difficulty?: CampaignDifficulty) {
   const reactions: OpportunityAttack[] = [];
   const spent = new Set<string>();
   let mover = actor;
   for (const { enemy, kind } of opportunityAttackers(state, actor, destination)) {
     const rolled = rollMonsterAttack(state, enemy, kind, mover, rng);
-    const { action, summary, wounded } = applyMonsterAttack(state, enemy, kind, mover, rolled, rng);
+    const { action, summary, wounded } = applyMonsterAttack(state, enemy, kind, mover, rolled, rng, difficulty);
     spent.add(enemy.id);
     reactions.push({ action, log: `${enemy.name} makes an opportunity attack against ${actor.name}: ${summary}` });
     mover = wounded;
@@ -595,13 +599,15 @@ type DepartureResult =
   | { ok: true; state: CombatState; outcome: CombatOutcome; reactions: OpportunityAttack[]; log: string }
   | { ok: false; error: string };
 
-export function resolvePlayerMove(state: CombatState, actor: Combatant, destination: string, rng = defaultRng): DepartureResult {
+export function resolvePlayerMove(
+  state: CombatState, actor: Combatant, destination: string, rng = defaultRng, difficulty?: CampaignDifficulty,
+): DepartureResult {
   if (actor.kind !== "pc" || !canTakeTurn(actor) || currentCombatant(state)?.id !== actor.id) {
     return { ok: false, error: "Only the active hero can move." };
   }
   const move = moveCombatant(state, actor, destination);
   if (!move.ok) return move;
-  const reacted = reactToDeparture(state, actor, destination, rng);
+  const reacted = reactToDeparture(state, actor, destination, rng, difficulty);
   if (reacted.mover.hp <= 0) {
     return {
       ok: true,
@@ -619,7 +625,7 @@ export function resolvePlayerMove(state: CombatState, actor: Combatant, destinat
   };
 }
 
-export function resolveRetreat(state: CombatState, actor: Combatant, rng = defaultRng): DepartureResult {
+export function resolveRetreat(state: CombatState, actor: Combatant, rng = defaultRng, difficulty?: CampaignDifficulty): DepartureResult {
   if (actor.kind !== "pc" || !canTakeTurn(actor) || currentCombatant(state)?.id !== actor.id) {
     return { ok: false, error: "Only the active hero can retreat." };
   }
@@ -629,7 +635,7 @@ export function resolveRetreat(state: CombatState, actor: Combatant, rng = defau
   if (remainingMovement(state, actor) < RETREAT_MOVEMENT_FEET) {
     return { ok: false, error: `Retreat requires ${RETREAT_MOVEMENT_FEET} ft of movement.` };
   }
-  const reacted = reactToDeparture(state, actor, null, rng);
+  const reacted = reactToDeparture(state, actor, null, rng, difficulty);
   const escaped = reacted.mover.hp > 0;
   const after = escaped ? {
     ...reacted.state,
@@ -680,6 +686,7 @@ export function resolveMonsterTurn(
   state: CombatState,
   rng: Rng = defaultRng,
   canOfferShield?: (target: Combatant) => boolean,
+  difficulty?: CampaignDifficulty,
 ): MonsterTurnResult | null {
   if (!state.active || state.pendingShield) return null;
   const current = currentCombatant(state);
@@ -737,14 +744,15 @@ export function resolveMonsterTurn(
       log: `${moved}${current.name}'s attack would hit ${target.name} (${rolled.total} vs AC ${targetAc}). Waiting for a Shield reaction.`,
     };
   }
-  const result = finishMonsterTurn(approach.state, approach.monster, current.monsterKind, target, rolled, rng);
+  const result = finishMonsterTurn(approach.state, approach.monster, current.monsterKind, target, rolled, rng, difficulty);
   return { ...result, log: `${moved}${result.log}` };
 }
 
 function finishMonsterTurn(
   state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rolled: D20Result, rng: Rng,
+  difficulty?: CampaignDifficulty,
 ): MonsterTurnResult {
-  const { action, summary, wounded } = applyMonsterAttack(state, monster, kind, target, rolled, rng);
+  const { action, summary, wounded } = applyMonsterAttack(state, monster, kind, target, rolled, rng, difficulty);
   const combatants = state.combatants.map((combatant) => combatant.id === target.id ? wounded : combatant);
   const advanced = advanceTurn({ ...state, pendingShield: undefined, combatants });
   return {
@@ -758,14 +766,16 @@ function canReactWithShield(actor: Combatant): boolean {
   return actor.kind === "pc" && canConcentrate(actor) && !actor.reactionSpent && !actor.shielded;
 }
 
-export function resolveShieldReaction(state: CombatState, cast: boolean, rng: Rng = defaultRng): MonsterTurnResult | null {
+export function resolveShieldReaction(
+  state: CombatState, cast: boolean, rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
+): MonsterTurnResult | null {
   const pending = state.pendingShield;
   const attacker = currentCombatant(state);
   if (!state.active || !pending || attacker?.id !== pending.attackerId || !attacker.monsterKind || !isMonsterKey(attacker.monsterKind)) return null;
   const target = state.combatants.find(({ id }) => id === pending.targetId);
   if (!target || (cast && !canReactWithShield(target))) return null;
   const protectedTarget = cast ? { ...target, shielded: true, reactionSpent: true } : target;
-  const result = finishMonsterTurn(state, attacker, attacker.monsterKind, protectedTarget, pending.attack, rng);
+  const result = finishMonsterTurn(state, attacker, attacker.monsterKind, protectedTarget, pending.attack, rng, difficulty);
   const response = cast ? "casts Shield" : "passes on Shield";
   return { ...result, log: `${target.name} ${response}. ${result.log}` };
 }

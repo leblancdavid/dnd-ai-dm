@@ -10,7 +10,7 @@ import {
   type Character,
   type ToolEvent,
 } from "@dnd/shared";
-import { damageHero, gearName, lifeAtZero, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
+import { damageHero, gearName, heroDifficultyClass, lifeAtZero, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
 import { newId } from "./db";
 
 export function applyProgressCommand(play: CampaignPlay, command: CampaignProgressCommand, party: Character[]):
@@ -104,7 +104,8 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         if (kind !== "trap" || !target || lifeAtZero(target)?.status === "dead") {
           return { ok: false, error: "Choose a living hero at this table for the trap saving throw." };
         }
-        const save = savingThrow({ modifier: savingThrowModifier(target, "dex"), dc: hazard.dexteritySaveDc });
+        const dc = heroDifficultyClass(hazard.dexteritySaveDc, play.session.difficulty);
+        const save = savingThrow({ modifier: savingThrowModifier(target, "dex"), dc });
         const damage = save.success ? null : rollDice(hazard.damageDice, 6);
         if (damage) character = damageHero(target, damage.total);
         detail = ` ${target.name} ${save.success ? "succeeds on" : "fails"} a DC ${save.dc} Dexterity save (${save.total})${damage ? ` and takes ${damage.total} damage` : ""}.`;

@@ -5,6 +5,7 @@ import type {
   AwardXpResponse,
   CampaignCreationEvent,
   CampaignCreationStage,
+  CampaignDifficulty,
   CampaignPlayView,
   CampaignProgressCommand,
   Character,
@@ -204,6 +205,11 @@ export const api = {
   setDecisionTime: (token: string, seconds: number) =>
     request<CampaignPlayView>(
       "/api/table/decision-settings", { method: "PATCH", body: JSON.stringify({ seconds }) }, token,
+    ),
+
+  setDifficulty: (token: string, difficulty: CampaignDifficulty) =>
+    request<CampaignPlayView>(
+      "/api/table/difficulty", { method: "PATCH", body: JSON.stringify({ difficulty }) }, token,
     ),
 
   requestDecision: (token: string, input: RequestDecisionInput) =>

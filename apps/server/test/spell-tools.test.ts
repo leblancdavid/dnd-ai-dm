@@ -134,13 +134,14 @@ interface Harness {
 
 function harness(
   party: Character[],
-  options: { actingId?: string | null; combat?: CombatState | null } = {},
+  options: { actingId?: string | null; combat?: CombatState | null; difficulty?: ToolContext["difficulty"] } = {},
 ): Harness {
   let currentParty = party.map((character) => ({ ...character }));
   let currentCombat = options.combat ?? null;
   const actingId = options.actingId ?? null;
   const context: ToolContext = {
     campaign,
+    difficulty: options.difficulty,
     players: [dm, player],
     get party() {
       return currentParty;
@@ -172,6 +173,19 @@ function harness(
     combat: () => currentCombat,
   };
 }
+
+it("uses the adjusted DC to resolve hero checks and saves", async (t) => {
+  const hero = makeCharacter("wizard", "pc-wizard");
+  t.mock.method(Math, "random", () => 0.65); // Natural 14, with no Charisma modifier.
+  const { tools: story } = harness([hero], { actingId: hero.id, difficulty: "story" });
+  const { tools: challenging } = harness([hero], { actingId: hero.id, difficulty: "challenging" });
+  const check = { skill: "persuasion", dc: 15, reason: "Request help" };
+  const save = { ability: "cha", dc: 15, reason: "Resist a curse" };
+  assert.match((await run(story, "ability_check", check)).summary ?? "", /DC 13 — SUCCESS/);
+  assert.match((await run(challenging, "ability_check", check)).summary ?? "", /DC 17 — FAILURE/);
+  assert.match((await run(story, "saving_throw", save)).summary ?? "", /DC 13 — SUCCESS/);
+  assert.match((await run(challenging, "saving_throw", save)).summary ?? "", /DC 17 — FAILURE/);
+});
 
 describe("cast_spell tool", () => {
   it("advances initiative if a wizard is downed by their own Fireball", async (t) => {

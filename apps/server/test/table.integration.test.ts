@@ -1223,6 +1223,43 @@ describe("session introductions", () => {
 });
 
 describe("structured combat", () => {
+  it("lets only the host change difficulty during an encounter and preserves it in backups", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A forest road", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const player = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const hero = (await api("POST", "/api/table/characters", {
+      token: player.token, body: { name: "Ada", className: "fighter", ancestry: "Human" },
+    })).body as Character;
+    const initiative = [0, 0.99];
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, startCombat({
+      characters: [hero], monsters: [{ kind: "goblin", count: 1 }], rng: () => initiative.shift() ?? 0,
+    }));
+    const change = (token: string, difficulty: string) =>
+      api("PATCH", "/api/table/difficulty", { token, body: { difficulty } });
+    assert.equal((await change(player.token, "story")).status, 403);
+    assert.equal((await change(host.token, "unknown")).status, 400);
+    assert.equal((await change(host.token, "story")).status, 200);
+    assert.equal((await table(player.token)).characters[0].hp, hero.hp);
+
+    const rolls = [0, 0.9, 0.2];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const state = await table(player.token);
+    assert.equal(state.play.session.difficulty, "story");
+    assert.equal(state.characters[0].hp, hero.hp - 3); // A rolled 4 damage is scaled to 3.
+    assert.match(state.messages.at(-1)?.content ?? "", /HIT for 3 damage/);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201);
+    assert.equal((copy.body as SessionResponse).state.play.session.difficulty, "story");
+  });
+
   it("saves an incoming attack while Shield waits, then resolves cast or host pass without rerolling", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A ruined study", tone: "heroic" },
@@ -1737,6 +1774,7 @@ describe("campaign journal", () => {
     assert.equal((await update({ kind: "travel", areaId: "marsh", revision: 4 })).status, 200);
     assert.equal((await update({ kind: "travel", areaId: "bell", revision: 5 })).status, 200);
     assert.equal((await update({ ...clue, revision: 6 })).status, 200);
+    assert.equal((await api("PATCH", "/api/table/difficulty", { token: host.token, body: { difficulty: "story" } })).status, 200);
     t.mock.method(Math, "random", () => 0.2);
     assert.equal((await update({
       kind: "exploration", entry: "trap", index: 0, revision: 7, note: "The gate drops; the upper landing is still open.",
@@ -1747,6 +1785,7 @@ describe("campaign journal", () => {
     assert.equal(wounded.play.progress.elapsedMinutes, 40);
     assert.equal(wounded.play.progress.exploration[2].text, clueText);
     assert.equal(wounded.messages.at(-1)?.toolEvents[0].name, "trap_save");
+    assert.match(wounded.messages.at(-1)?.content ?? "", /DC 13 Dexterity save/);
 
     const drink = { kind: "drink-potion", revision: 3 };
     assert.equal((await pause("paused")).status, 200);
