@@ -40,6 +40,7 @@ import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
 import StoryStream, { type DraftTurn } from "./StoryStream";
+import StreamStory from "./StreamStory";
 
 interface Props {
   session: StoredSession;
@@ -103,6 +104,8 @@ export default function TableView({ session, onLeave }: Props) {
   const [narrationError, setNarrationError] = useState<string | null>(null);
   const [preparingNarration, setPreparingNarration] = useState(false);
   const [narratorVoice, setNarratorVoice] = useState(loadNarratorVoice);
+  const [changingStreamMode, setChangingStreamMode] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"code" | "link" | "seat" | null>(null);
   const [seatCode, setSeatCode] = useState<string | null>(
     session.seatCode ?? null,
@@ -143,6 +146,14 @@ export default function TableView({ session, onLeave }: Props) {
   useEffect(() => {
     let active = true;
 
+    const mutePlayerNarration = (enabled: boolean | undefined, role: StoredSession["role"]) => {
+      if (!enabled || role === "dm") return;
+      readAloudRef.current = false;
+      stopNarration();
+      setReadAloud(false);
+      setNarrationError(null);
+    };
+
     const syncStoredSession = (snapshot: TableState) => {
       const current = sessionRef.current;
       if (
@@ -170,6 +181,7 @@ export default function TableView({ session, onLeave }: Props) {
     const handle = (event: TableEvent) => {
       switch (event.type) {
         case "snapshot": {
+          mutePlayerNarration(event.state.play.session.streamMode, event.state.me.role);
           setState(event.state);
           setLoadError(null);
           // Sync stored session including the new seatCode field.
@@ -229,6 +241,7 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "campaign-play": {
+          mutePlayerNarration(event.play.session.streamMode, sessionRef.current.role);
           setState((previous) =>
             previous ? { ...previous, play: event.play } : previous,
           );
@@ -417,6 +430,8 @@ export default function TableView({ session, onLeave }: Props) {
   const needsDeathSave = current?.kind === "pc" && isDying(current);
   const withdrew = combat?.combatants.some(({ id, withdrawn }) => id === myCharacter?.id && withdrawn);
   const { session: campaignSession, openingArea } = state.play;
+  const streamMode = isDm && Boolean(campaignSession.streamMode);
+  const sharedAudio = !isDm && Boolean(campaignSession.streamMode);
   const decision = campaignSession.decision;
   const isMyDecision = decision?.waitingPlayerIds.includes(state.me.id);
   const answeredDecision = decision?.playerIds.includes(state.me.id) && !isMyDecision;
@@ -655,6 +670,37 @@ export default function TableView({ session, onLeave }: Props) {
     });
   };
 
+  const toggleStreamMode = async () => {
+    const enabled = !streamMode;
+    // Unlock browser audio in the click handler so new narration can play on the TV.
+    const audioReady = enabled && narrationSupported() && !readAloudRef.current
+      ? prepareNarration().then(() => null, errorMessage)
+      : null;
+    setChangingStreamMode(true);
+    setStreamError(null);
+    setError(null);
+    try {
+      await api.setStreamMode(session.token, enabled);
+      setState((previous) => previous && {
+        ...previous,
+        play: { ...previous.play, session: { ...previous.play.session, streamMode: enabled } },
+      });
+      if (enabled) setTab("Story");
+      if (audioReady) {
+        readAloudRef.current = true;
+        setReadAloud(true);
+        setNarrationError(null);
+        void audioReady.then((message) => {
+          if (message && readAloudRef.current) onNarrationError(message);
+        });
+      }
+    } catch (caught) {
+      setStreamError(errorMessage(caught));
+    } finally {
+      setChangingStreamMode(false);
+    }
+  };
+
   const previewNarrator = () => {
     setNarrationError(null);
     playNarration(session.token, narratorVoice, [{ preview: true }], {
@@ -663,39 +709,113 @@ export default function TableView({ session, onLeave }: Props) {
   };
 
   const narrationStatus = narrationError ?? (preparingNarration ? "Preparing audio on the host…" : null);
+  const narrationControls = sharedAudio ? (
+    <div className="story-narration"><p role="status">Stream mode is on. Listen for narration from the DM’s screen.</p></div>
+  ) : narrationSupported() && (
+    <div className="story-narration">
+      <button
+        type="button"
+        className={`ghost-button${readAloud ? " active" : ""}`}
+        onClick={toggleReadAloud}
+      >
+        {readAloud ? "Stop reading aloud" : "Read aloud"}
+      </button>
+      <p role="status">{streamMode && narrationError
+        ? "Audio couldn’t play. Select Read aloud to try again."
+        : narrationStatus ?? (readAloud ? "New DM passages will be read aloud." : "")}</p>
+    </div>
+  );
+
+  const header = (
+    <header className="app-header">
+      <div className="header-left">
+        <Brand compact />
+        <div className="campaign-heading">
+          <h1>{state.campaign.name}</h1>
+          <p>
+            {state.campaign.setting} · {state.campaign.tone}
+          </p>
+        </div>
+      </div>
+      <div className="header-actions">
+        <span className={`conn conn-${connection}`}>
+          <i aria-hidden="true" />
+          {connection === "live"
+            ? "Live"
+            : connection === "connecting"
+              ? "Connecting"
+              : "Reconnecting"}
+        </span>
+        {isDm && (
+          <button
+            type="button"
+            className="ghost-button stream-toggle"
+            disabled={changingStreamMode}
+            onClick={() => void toggleStreamMode()}
+          >
+            {streamMode ? "Exit stream mode" : "Stream mode"}
+          </button>
+        )}
+        {!streamMode && (
+          <>
+            <span className="role-badge">{isDm ? "DM console" : "Player"}</span>
+            <button type="button" className="ghost-button" onClick={onLeave}>Leave</button>
+          </>
+        )}
+      </div>
+    </header>
+  );
+
+  if (streamMode) {
+    return (
+      <div className="page table-page table-page-stream">
+        {header}
+        <main className="table-workspace">
+          <div className={`turn-banner ${paused ? "turn-wait" : "turn-free"}`}>
+            <div className="turn-status" role="status">
+              <span className="turn-kicker">Stream mode is on</span>
+              <span className="turn-text">
+                {inLobby ? "Waiting for the session to start."
+                  : paused ? "The session is paused."
+                  : resolving ? "The Dungeon Master is resolving the scene…"
+                  : decision ? "Waiting for a player decision."
+                  : pendingShield ? "Waiting for a player reaction."
+                  : "Follow along here and play on your own device."}
+              </span>
+            </div>
+            {paused && (
+              <button type="button" className="primary-button" disabled={busy || resolving || connection !== "live"}
+                onClick={() => void runControl(() => api.setSessionStatus(session.token, "active"))}>
+                {inLobby ? "Start session" : "Resume session"}
+              </button>
+            )}
+            {combat && !paused && (
+              <button type="button" className="ghost-button" disabled={busy || resolving || Boolean(pendingShield) || connection !== "live"}
+                onClick={() => void runControl(() => api.advanceTurn(session.token))}>
+                Advance turn
+              </button>
+            )}
+          </div>
+          {(streamError || error) && (
+            <div className="banner banner-error" role="alert">
+              <span>{streamError ? "Couldn’t exit Stream mode. Try again." : "That table action couldn’t be completed."}</span>
+              <button type="button" aria-label="Dismiss" onClick={() => { setStreamError(null); setError(null); }}>×</button>
+            </div>
+          )}
+          <StreamStory messages={state.messages} combat={combat}>{narrationControls}</StreamStory>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="page table-page">
-      <header className="app-header">
-        <div className="header-left">
-          <Brand compact />
-          <div className="campaign-heading">
-            <h1>{state.campaign.name}</h1>
-            <p>
-              {state.campaign.setting} · {state.campaign.tone}
-            </p>
-          </div>
-        </div>
-        <div className="header-actions">
-          <span className={`conn conn-${connection}`}>
-            <i aria-hidden="true" />
-            {connection === "live"
-              ? "Live"
-              : connection === "connecting"
-                ? "Connecting"
-                : "Reconnecting"}
-          </span>
-          <span className="role-badge">{isDm ? "DM console" : "Player"}</span>
-          <button type="button" className="ghost-button" onClick={onLeave}>
-            Leave
-          </button>
-        </div>
-      </header>
+      {header}
 
-      {error && (
+      {(streamError || error) && (
         <div className="banner banner-error" role="alert">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
+          <span>{streamError ?? error}</span>
+          <button type="button" onClick={() => { setStreamError(null); setError(null); }} aria-label="Dismiss">
             ×
           </button>
         </div>
@@ -787,18 +907,7 @@ export default function TableView({ session, onLeave }: Props) {
         <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
           className={`table-layout${combat ? " table-layout-combat" : ""}`}>
           <div className="story-column">
-            {narrationSupported() && (
-              <div className="story-narration">
-                <button
-                  type="button"
-                  className={`ghost-button${readAloud ? " active" : ""}`}
-                  onClick={toggleReadAloud}
-                >
-                  {readAloud ? "Stop reading aloud" : "Read aloud"}
-                </button>
-                <p role="status">{narrationStatus ?? (readAloud ? "New DM passages will be read aloud." : "")}</p>
-              </div>
-            )}
+            {narrationControls}
             <StoryStream
               messages={state.messages}
               draft={draft}
@@ -877,7 +986,9 @@ export default function TableView({ session, onLeave }: Props) {
           {isDm && tab === "Settings" && <ChatGptModelPicker />}
           <section className="panel">
             <header className="panel-head"><h2>Narrator</h2></header>
-            {narrationSupported() ? (
+            {sharedAudio ? (
+              <p className="muted">Stream mode is on. Narration plays from the DM’s screen.</p>
+            ) : narrationSupported() ? (
               <>
                 <p className="muted">Kokoro runs on the host computer. Choose a voice for this browser; the first preview may take longer while the host downloads the model.</p>
                 <div className="narrator-settings">

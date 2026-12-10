@@ -188,6 +188,13 @@ export const api = {
       token,
     ),
 
+  setStreamMode: (token: string, enabled: boolean) =>
+    request<{ enabled: boolean }>(
+      "/api/table/stream-mode",
+      { method: "PATCH", body: JSON.stringify({ enabled }) },
+      token,
+    ),
+
   requestDecision: (token: string, input: RequestDecisionInput) =>
     request<CampaignPlayView>(
       "/api/table/decisions",

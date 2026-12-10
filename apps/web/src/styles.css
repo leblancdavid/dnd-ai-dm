@@ -949,6 +949,18 @@ button:disabled {
   flex: 0 0 auto;
 }
 
+.stream-toggle {
+  white-space: nowrap;
+}
+
+.table-page-stream .message-dm .rich-text {
+  font-size: clamp(18px, 1.6vw, 26px);
+}
+
+.table-page-stream .combatant {
+  padding: 9px 10px;
+}
+
 .conn {
   display: inline-flex;
   align-items: center;

@@ -253,6 +253,7 @@ export const CampaignSessionSchema = z.object({
   status: SessionStatusSchema,
   decision: DecisionSchema.nullable(),
   recaps: z.array(SessionRecapSchema).max(30).optional(),
+  streamMode: z.boolean().optional(),
 });
 export type CampaignSession = z.infer<typeof CampaignSessionSchema>;
 

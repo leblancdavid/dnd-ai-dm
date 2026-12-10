@@ -871,6 +871,9 @@ const NarrationRequestSchema = z.object({
 app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
+  const audioIsShared = () => auth.player.role !== "dm" && getCampaignPlay(auth.campaign.id).session.streamMode;
+  const sharedAudioError = { error: "Narration is playing from the DM’s screen in Stream mode." };
+  if (audioIsShared()) return reply.code(403).send(sharedAudioError);
   const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
   const draft = prefetch ? narrationDrafts.get(auth.campaign.id) : undefined;
   const text = "preview" in source ? narratorPreview
@@ -887,13 +890,30 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
     return reply.code(202).send();
   }
   try {
-    return reply.type("audio/wav").header("Cache-Control", "no-store").send(await audio);
+    const bytes = await audio;
+    if (audioIsShared()) return reply.code(403).send(sharedAudioError);
+    return reply.type("audio/wav").header("Cache-Control", "no-store").send(bytes);
   } catch (error) {
     request.log.error(error, "Kokoro narration failed");
     return reply.code(503).send({
       error: "Kokoro couldn’t generate audio on the host. The first use requires an internet connection to download the model.",
     });
   }
+});
+
+app.patch("/api/table/stream-mode", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can change Stream mode." });
+  }
+  const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
+  const play = getCampaignPlay(auth.campaign.id);
+  if (enabled !== Boolean(play.session.streamMode)) {
+    play.session.streamMode = enabled;
+    commitPlayUpdate(auth.campaign.id, play, []);
+  }
+  return { enabled };
 });
 
 app.patch("/api/table/progress", async (request, reply) => {
@@ -964,8 +984,10 @@ app.patch("/api/table/session", async (request, reply) => {
       try {
         const previousPause = recaps?.find((entry) => entry.number === number - 1)?.pausedAt;
         const summary = await describeSessionRecap(getMessages(campaignId), recap, previousPause);
-        play.session = { ...play.session, number: number + 1, status };
-        commitPlayUpdate(campaignId, play, dmMessage(campaignId, `**Session ${number + 1} resumed.**\n\n${summary}`));
+        const updated = getCampaignPlay(campaignId);
+        updated.session = { ...updated.session, number: number + 1, status };
+        commitPlayUpdate(campaignId, updated, dmMessage(campaignId, `**Session ${number + 1} resumed.**\n\n${summary}`));
+        return playView(updated, auth.player.id, auth.player.role);
       } finally {
         resolving.delete(campaignId);
         broadcastTurn(campaignId);

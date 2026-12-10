@@ -1813,6 +1813,30 @@ it("waits for the host and delivers the opening and resume to connected players"
     body: { voice: "bm_fable", source: { messageId: messages[0].id, part: 0 } },
   })).status, 404);
 
+  const setStreamMode = (enabled: boolean, token = host.token) =>
+    api("PATCH", "/api/table/stream-mode", { token, body: { enabled } });
+  assert.equal((await setStreamMode(true, playerToken)).status, 403);
+  assert.equal((await setStreamMode(true)).status, 200);
+  await Promise.all(readers.map(async (reader) => {
+    assert.equal((await nextEvent(reader, "campaign-play")).play.session.streamMode, true);
+  }));
+  assert.equal((await table(playerToken)).play.session.streamMode, true);
+  assert.equal((await table(restored.token)).play.session.streamMode, undefined);
+  for (const body of [
+    { voice: "bm_fable", source: { messageId: messages[0].id, part: 0 } },
+    { ...request.body, prefetch: true },
+    { voice: "bm_fable", source: { preview: true } },
+  ]) {
+    assert.equal((await api("POST", "/api/table/narration", { token: playerToken, body })).status, 403);
+  }
+  // The host still reaches the usual source lookup, without generating audio in this test.
+  assert.equal((await api("POST", "/api/table/narration", { ...request, token: host.token })).status, 404);
+  assert.equal((await setStreamMode(false)).status, 200);
+  await Promise.all(readers.map(async (reader) => {
+    assert.equal((await nextEvent(reader, "campaign-play")).play.session.streamMode, false);
+  }));
+  assert.equal((await api("POST", "/api/table/narration", { ...request, token: playerToken })).status, 404);
+
   assert.equal((await api("POST", "/api/table/actions", {
     token: host.token, body: { content: "Describe what happens near the inn." },
   })).status, 202);
