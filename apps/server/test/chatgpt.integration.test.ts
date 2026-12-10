@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import type { SessionResponse, TableState } from "@dnd/shared";
+import { mockScenario } from "../src/mock-scenario";
+
+const directory = mkdtempSync(path.join(tmpdir(), "lorekeeper-chatgpt-"));
+process.env.DM_MODE = "chatgpt";
+process.env.CHATGPT_MODEL = "";
+process.env.LOREKEEPER_NO_LISTEN = "1";
+process.env.LOG_LEVEL = "silent";
+process.env.DB_PATH = path.join(tmpdir(), `lorekeeper-chatgpt-${randomUUID()}.db`);
+process.env.LOCALAPPDATA = directory;
+process.env.PORT = "8787";
+const { app } = await import("../src/index");
+after(async () => {
+  await app.close();
+  rmSync(directory, { recursive: true, force: true });
+});
+
+const local = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
+const issuer = "https://auth.openai.com";
+const resource = "https://api.openai.com/v1";
+const clientId = "oaiapp_lorekeeper_test";
+const brief = {
+  name: "First test", setting: "A flooded village", tone: "Hopeful",
+  length: "one-off", partyRange: { min: 2, max: 2 },
+} as const;
+
+function events(...items: object[]) {
+  return new Response(items.map((item) => `data: ${JSON.stringify(item)}\r\n\r\n`).join(""), {
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+test("connects a local host, refreshes the plan token, and generates and narrates a campaign", async (t) => {
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const key = { ...await exportJWK(publicKey), kid: "test-key" };
+  let nonce = "";
+  let challenge = "";
+  let refreshes = 0;
+  let narrationRequests = 0;
+  let revoked = false;
+  t.mock.method(globalThis, "fetch", async (url: URL | string, init?: RequestInit) => {
+    switch (String(url)) {
+      case `${issuer}/.well-known/jwks.json`:
+        return Response.json({ keys: [key] });
+      case `${issuer}/.well-known/openid-configuration`:
+        return Response.json({ revocation_endpoint: `${issuer}/revoke` });
+      case `${issuer}/revoke`:
+        assert.equal((init?.body as URLSearchParams).get("token"), "test-refresh-rotated");
+        revoked = true;
+        return new Response();
+      case `${issuer}/api/accounts/oauth/token`: {
+        const form = init?.body as URLSearchParams;
+        assert.equal(form.get("resource"), resource);
+        assert.equal(form.get("client_id"), clientId);
+        const scope = "openid email profile offline_access chatgpt.tokens.use.direct resource.invoke";
+        if (form.get("grant_type") === "refresh_token") {
+          refreshes++;
+          assert.equal(form.get("refresh_token"), "test-refresh");
+          return Response.json({ access_token: "test-access", refresh_token: "test-refresh-rotated", expires_in: 3600 });
+        }
+        assert.equal(form.get("redirect_uri"), `${local.origin}/auth/callback`);
+        assert.equal(createHash("sha256").update(form.get("code_verifier")!).digest("base64url"), challenge);
+        const idToken = await new SignJWT({ nonce, email: "host@example.test" })
+          .setProtectedHeader({ alg: "RS256", kid: key.kid }).setSubject("test-subject")
+          .setIssuer(issuer).setAudience(clientId).setIssuedAt().setExpirationTime("1h").sign(privateKey);
+        return Response.json({
+          access_token: "test-expiring", refresh_token: "test-refresh", id_token: idToken, expires_in: 30, scope,
+        });
+      }
+      case `${resource}/models`:
+        assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-access");
+        return Response.json({ models: [{ slug: "example-model", visibility: "list" }] });
+      case `${resource}/responses`: {
+        assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-access");
+        const body = JSON.parse(init?.body as string);
+        assert.equal(body.model, "example-model");
+        assert.equal(body.store, false);
+        assert.equal(body.stream, true);
+        assert.equal(body.temperature, undefined);
+        if (body.text) {
+          assert.equal(body.text.format.name, "campaign_plan");
+          const draft = JSON.stringify(mockScenario(brief));
+          return events({ type: "response.output_text.delta", delta: draft },
+            { type: "response.completed", response: { output: [] } });
+        }
+        assert.ok(body.input[0].tools.some(({ name }: { name: string }) => name === "roll_dice"));
+        if (++narrationRequests === 1) {
+          return events({
+            type: "response.completed",
+            response: {
+              output: [{
+                type: "function_call", name: "roll_dice", call_id: "test-roll",
+                arguments: JSON.stringify({ expression: "1d20", reason: "Search the ferry" }),
+              }],
+            },
+          });
+        }
+        const roll = body.input.find(({ type }: { type: string }) => type === "function_call_output");
+        assert.equal(roll.call_id, "test-roll");
+        assert.equal(JSON.parse(roll.output).ok, true);
+        return events({ type: "response.output_text.delta", delta: "You find the missing rope." },
+          { type: "response.completed", response: { output: [] } });
+      }
+      default:
+        throw new Error(`Unexpected fetch: ${String(url)}`);
+    }
+  });
+
+  const denied = await app.inject({
+    method: "POST", url: "/api/chatgpt/connect", headers: local, payload: {}, remoteAddress: "192.168.1.2",
+  });
+  assert.equal(denied.statusCode, 403);
+  const otherOrigin = await app.inject({
+    method: "POST", url: "/api/chatgpt/connect", headers: { ...local, origin: "https://example.net" }, payload: {},
+  });
+  assert.equal(otherOrigin.statusCode, 403);
+  const signIn = await app.inject({ method: "POST", url: "/api/chatgpt/connect", headers: local, payload: {} });
+  assert.equal(signIn.statusCode, 200, signIn.body);
+  const authorize = new URL(signIn.json().url);
+  assert.equal(authorize.origin, issuer);
+  assert.equal(authorize.searchParams.get("client_id"), "dynamic_agent_client");
+  nonce = authorize.searchParams.get("nonce")!;
+  challenge = authorize.searchParams.get("code_challenge")!;
+  const callback = `/auth/callback?code=test-code&client_id=${clientId}&state=${authorize.searchParams.get("state")}`;
+  assert.equal((await app.inject({ url: callback, headers: local })).statusCode, 400);
+  const cookie = String(signIn.headers["set-cookie"]).split(";")[0];
+  const signedIn = await app.inject({ url: callback, headers: { ...local, cookie } });
+  assert.equal(signedIn.headers.location, `${local.origin}/#/dm?chatgpt=connected`);
+  assert.equal((await app.inject({ url: callback, headers: { ...local, cookie } })).statusCode, 400);
+  const status = (await app.inject({ url: "/api/chatgpt", headers: local })).json();
+  assert.deepEqual(status, { activeClientId: clientId, connected: true, needsConsent: false,
+    accounts: [{ clientId, email: "host@example.test" }] });
+
+  const created = await app.inject({ method: "POST", url: "/api/campaigns", headers: local, payload: brief });
+  assert.equal(created.statusCode, 200, created.body);
+  const host = created.json<SessionResponse>();
+  const joined = await app.inject({
+    method: "POST", url: "/api/join", remoteAddress: "192.168.1.2",
+    payload: { code: host.state.campaign.joinCode, name: "Scout" },
+  });
+  assert.equal(joined.statusCode, 200, joined.body);
+  const player = joined.json<SessionResponse>();
+  const action = await app.inject({
+    method: "POST", url: "/api/table/actions", remoteAddress: "192.168.1.2",
+    headers: { authorization: `Bearer ${player.token}` }, payload: { content: "I search the ferry." },
+  });
+  assert.equal(action.statusCode, 202, action.body);
+  let table: TableState | undefined;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    table = (await app.inject({ url: "/api/table", headers: { authorization: `Bearer ${host.token}` } })).json();
+    if (table?.turn.mode !== "resolving") break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(table?.messages.at(-1)?.content, "You find the missing rope.");
+  assert.equal(table?.messages.at(-1)?.toolEvents[0]?.name, "roll_dice");
+  assert.equal(refreshes, 1);
+  assert.equal(narrationRequests, 2);
+
+  const signedOut = await app.inject({ method: "POST", url: "/api/chatgpt/disconnect", headers: local });
+  assert.deepEqual(signedOut.json(), { revoked: true });
+  assert.equal(revoked, true);
+  assert.equal((await app.inject({ url: "/api/chatgpt", headers: local })).json().connected, false);
+});

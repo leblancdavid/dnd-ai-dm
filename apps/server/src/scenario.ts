@@ -14,6 +14,7 @@ import { BESTIARY, MONSTER_KEYS, isMonsterKey } from "@dnd/rules-engine";
 import { z } from "zod";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
+import { generateWithChatGpt } from "./chatgpt-responses";
 
 type CampaignBrief = z.output<typeof NewCampaignSchema>;
 
@@ -21,7 +22,7 @@ export async function generateScenario(
   input: CampaignBrief,
 ): Promise<{ scenario: Scenario; plan: CampaignPlan }> {
   if (env.mock) return preparePlan(input, mockScenario(input));
-  return generateWithOpenAI(input);
+  return generateLiveScenario(input);
 }
 
 function preparePlan(input: CampaignBrief, scenario: Scenario) {
@@ -47,8 +48,9 @@ export function usesSupportedMonsters(plan: CampaignPlan): boolean {
   });
 }
 
-async function generateWithOpenAI(input: CampaignBrief) {
-  if (!env.openaiKey) {
+async function generateLiveScenario(input: CampaignBrief) {
+  const useChatGpt = env.dmMode === "chatgpt";
+  if (!useChatGpt && !env.openaiKey) {
     throw new Error(
       "OPENAI_API_KEY is missing. Add it to .env or set DM_MODE=mock.",
     );
@@ -77,16 +79,22 @@ async function generateWithOpenAI(input: CampaignBrief) {
   for (let attempt = 0; attempt < 2; attempt++) {
     let scenario: Scenario;
     try {
-      const { object } = await generateObject({
-        model: openai(env.model),
-        schema: ScenarioSchema,
-        temperature: 0.7,
-        maxTokens: 12_000,
-        system,
-        prompt: feedback ? `${brief}\nThe previous draft was invalid. Return a fresh complete draft and fix: ${feedback}` : brief,
-      });
-      scenario = object;
+      const prompt = feedback ? `${brief}\nThe previous draft was invalid. Return a fresh complete draft and fix: ${feedback}` : brief;
+      scenario = useChatGpt
+        ? await generateWithChatGpt(system, prompt, ScenarioSchema)
+        : (await generateObject({
+          model: openai(env.model),
+          schema: ScenarioSchema,
+          temperature: 0.7,
+          maxTokens: 12_000,
+          system,
+          prompt,
+        })).object;
     } catch (error) {
+      if (useChatGpt && (error instanceof z.ZodError || error instanceof SyntaxError)) {
+        feedback = error instanceof z.ZodError ? describeIssues(error) : error.message;
+        continue;
+      }
       if (!NoObjectGeneratedError.isInstance(error)) throw error;
       feedback = error.cause instanceof z.ZodError
         ? describeIssues(error.cause)

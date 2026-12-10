@@ -59,6 +59,19 @@ export const api = {
   health: () =>
     request<{ ok: boolean; mode: string; model: string | null }>("/api/health"),
 
+  chatGptStatus: () => request<{
+    activeClientId?: string;
+    connected: boolean;
+    needsConsent: boolean;
+    accounts: { clientId: string; email?: string }[];
+  }>("/api/chatgpt"),
+
+  connectChatGpt: (clientId?: string) => request<{ url: string }>("/api/chatgpt/connect", {
+    method: "POST", body: JSON.stringify({ clientId }),
+  }),
+
+  disconnectChatGpt: () => request<{ revoked: boolean }>("/api/chatgpt/disconnect", { method: "POST" }),
+
   createCampaign: (input: NewCampaignInput) =>
     request<{ token: string; seatCode: string; state: TableState }>(
       "/api/campaigns",

@@ -131,6 +131,7 @@ import { applyProgressCommand } from "./campaign-progress";
 import { runDmTurn } from "./dm";
 import { env } from "./env";
 import { generateScenario } from "./scenario";
+import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { buildTools, createToolContext } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -633,11 +634,16 @@ async function runTurnChain(
 
 app.get("/api/health", async () => ({
   ok: true,
-  mode: env.mock ? "mock" : "openai",
-  model: env.mock ? null : env.model,
+  mode: env.mock ? "mock" : env.dmMode === "chatgpt" ? "chatgpt" : "openai",
+  model: env.mock ? null : env.dmMode === "chatgpt" ? env.chatGptModel || null : env.model,
 }));
 
+registerChatGptRoutes(app);
+
 app.post("/api/campaigns", async (request, reply) => {
+  if (env.dmMode === "chatgpt" && !isLocalHostRequest(request)) {
+    return reply.code(403).send({ error: "Create ChatGPT campaigns from the host machine." });
+  }
   const input = NewCampaignSchema.parse(request.body);
 
   let generated: Awaited<ReturnType<typeof generateScenario>>;
@@ -697,6 +703,9 @@ app.post(
   "/api/campaigns/import",
   { bodyLimit: CAMPAIGN_ARCHIVE_LIMIT },
   async (request, reply) => {
+    if (env.dmMode === "chatgpt" && !isLocalHostRequest(request)) {
+      return reply.code(403).send({ error: "Import ChatGPT campaigns from the host machine." });
+    }
     const result = importCampaign(request.body);
     if (!result.ok) return reply.code(400).send({ error: result.error });
     const { token, seatCode, player } = result;
@@ -1995,6 +2004,8 @@ if (process.env.LOREKEEPER_NO_LISTEN !== "1") {
     app.log.warn(
       "Running in MOCK mode: narration is canned. Set OPENAI_API_KEY in .env for the real DM.",
     );
+  } else if (env.dmMode === "chatgpt") {
+    app.log.info(`ChatGPT mode: open http://127.0.0.1:${env.port}/#/dm on this machine to connect.`);
   } else {
     app.log.info(`Dungeon Master ready on model ${env.model}.`);
   }

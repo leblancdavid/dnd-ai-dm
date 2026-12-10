@@ -12,6 +12,7 @@ import {
 import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
+import { streamWithChatGpt } from "./chatgpt-responses";
 
 export interface DmTurnResult {
   text: string;
@@ -62,20 +63,22 @@ export async function runDmTurn(args: {
     .filter(Boolean)
     .join("\n\n");
 
-  const result = streamText({
-    model: openai(env.model),
-    system,
-    messages,
-    tools: tools as never,
-    maxSteps: 6,
-    temperature: 0.85,
-  });
+  const stream = env.dmMode === "chatgpt"
+    ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2])
+    : streamText({
+      model: openai(env.model),
+      system,
+      messages,
+      tools: tools as never,
+      maxSteps: 6,
+      temperature: 0.85,
+    }).fullStream;
 
   let text = "";
   const toolEvents: ToolEvent[] = [];
   const pending = new Map<string, ToolEvent>();
 
-  for await (const raw of result.fullStream) {
+  for await (const raw of stream) {
     const part = raw as unknown as {
       type: string;
       textDelta?: string;

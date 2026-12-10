@@ -8,6 +8,7 @@ import {
   type StoredSession,
 } from "../session";
 import Brand from "./Brand";
+import ChatGptConnection from "./ChatGptConnection";
 
 interface Props {
   onNew: () => void;
@@ -109,7 +110,9 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
             >
               {health.mode === "mock"
                 ? "Mock mode · no API key"
-                : `OpenAI · ${health.model ?? "ready"}`}
+                : health.mode === "chatgpt"
+                  ? "ChatGPT plan"
+                  : `OpenAI · ${health.model ?? "ready"}`}
             </span>
           ) : (
             <span className="status-badge">Checking server…</span>
@@ -156,6 +159,7 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
             </button>
           </div>
         </section>
+        {health?.mode === "chatgpt" && <ChatGptConnection />}
         {backupError && <p className="form-error" role="alert">{backupError}</p>}
 
         {sessions.length === 0 ? (

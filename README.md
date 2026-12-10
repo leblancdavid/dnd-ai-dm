@@ -125,7 +125,7 @@ invent a roll or quietly heal a character.
 
 - **Node 22.5+** (uses the built-in `node:sqlite` module; developed on Node 22).
 - A modern browser. Chrome or Edge for dictation.
-- Optional: an OpenAI API key for AI campaign generation and live narration.
+- Optional: an OpenAI API key or an eligible ChatGPT plan for AI campaign generation and live narration.
 
 ## Quick start
 
@@ -138,8 +138,23 @@ npm run dev
 - Client (Vite): http://localhost:5173
 - Server API: http://localhost:8787 (the Vite client proxies `/api`)
 
-Without a key the server logs `Running in MOCK mode` and streams canned
-narration. Everything else — joining, characters, turns, combat UI — is real.
+In the default `auto` mode, without a key the server logs `Running in MOCK mode`
+and streams canned narration. Everything else — joining, characters, turns,
+combat UI — is real.
+
+### Use your ChatGPT plan locally
+
+Set `DM_MODE=chatgpt` in `.env` and restart the server. On the machine running
+Lorekeeper, open [the local host console](http://127.0.0.1:8787/#/dm)
+(`http://127.0.0.1:5173/#/dm` in development), choose **Continue with ChatGPT**,
+and allow plan usage. Return to the host console and create a campaign. Player
+tabs join as usual; each player does not need a ChatGPT account. For players on
+other devices, replace `127.0.0.1` in the copied invite with the host's LAN IP.
+
+This uses OpenAI's local-app Sign in with ChatGPT flow and counts against the
+host's ChatGPT plan allowance. The connection is saved separately from campaigns
+and backups in the server user's local app configuration folder. Manage it from
+the host console or [ChatGPT usage settings](https://chatgpt.com/settings/usage).
 
 ### Production-style run
 
@@ -214,7 +229,8 @@ rather than trusting the model.
 | --- | --- | --- |
 | `OPENAI_API_KEY` | — | Enables AI campaign generation and live narration. |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Any chat model that supports tool calls. |
-| `DM_MODE` | `auto` | `auto` = OpenAI when a key exists, else mock; `openai` = require a key; `mock` = always canned. |
+| `DM_MODE` | `auto` | `auto` = OpenAI when a key exists, else mock; `openai` = require a key; `mock` = always canned; `chatgpt` = host signs in to use their plan. |
+| `CHATGPT_MODEL` | account catalog | Optional model slug override for `chatgpt` mode. |
 | `PORT` | `8787` | API and production client port. |
 | `DB_PATH` | `data/lorekeeper.db` | SQLite file, resolved from the working directory. |
 

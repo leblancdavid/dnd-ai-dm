@@ -1,0 +1,201 @@
+import { EventSourceParserStream } from "eventsource-parser/stream";
+import { z } from "zod";
+import { zodToJsonSchema } from "zod-to-json-schema";
+import { chatGptAccessToken, chatGptResource } from "./chatgpt-auth";
+import { env } from "./env";
+
+type Message = { role: "user" | "assistant"; content: string };
+type Item = Record<string, unknown>;
+type DmTool = {
+  description?: string;
+  parameters: z.ZodTypeAny;
+  execute: (input: unknown) => Promise<unknown>;
+};
+const toolCallSchema = z.object({
+  type: z.literal("function_call"),
+  name: z.string(),
+  call_id: z.string().min(1),
+  arguments: z.string(),
+  namespace: z.string().optional(),
+});
+const completionSchema = z.array(z.object({ type: z.string() }).passthrough());
+const catalogSchema = z.object({
+  models: z.array(z.object({ slug: z.string().min(1), visibility: z.string() })),
+});
+
+let catalog: { token: string; model: string; expiresAt: number } | undefined;
+
+async function resolveConnection() {
+  const token = await chatGptAccessToken();
+  if (env.chatGptModel) return { token, model: env.chatGptModel };
+  if (catalog?.token === token && catalog.expiresAt > Date.now()) return catalog;
+  const response = await fetch(`${chatGptResource}/models`, {
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw await requestFailure(response);
+  const { models } = catalogSchema.parse(await response.json());
+  const available = models.filter(({ visibility }) => visibility === "list").map(({ slug }) => slug);
+  const preferred = ["gpt-6.2-sol", "gpt-6.1-sol"];
+  const model = preferred.find((slug) => available.includes(slug)) ?? available[0];
+  if (!model) throw new Error("Your connected ChatGPT account did not list an available model.");
+  catalog = { token, model, expiresAt: Date.now() + 5 * 60_000 };
+  return catalog;
+}
+
+function providerFailure(code: unknown, status?: number, requestId?: string | null) {
+  let message: string;
+  switch (code) {
+    case "subscription_sharing_usage_limit_exceeded":
+      message = "Lorekeeper reached its ChatGPT plan limit. Check ChatGPT Settings → Usage.";
+      break;
+    case "subscription_sharing_user_not_eligible":
+      message = "This ChatGPT account or workspace does not allow Lorekeeper to use its plan.";
+      break;
+    case "subscription_sharing_usage_unavailable":
+      message = "OpenAI could not check your ChatGPT plan usage. Try again shortly.";
+      break;
+    case "subscription_sharing_invalid_user":
+      message = "ChatGPT no longer recognizes this connection. Sign in again from the host console.";
+      break;
+    default:
+      message = status === 401
+        ? "ChatGPT rejected the connection. Sign in again from the host console."
+        : "OpenAI could not complete the ChatGPT request.";
+  }
+  const details = [
+    status && `HTTP ${status}`,
+    typeof code === "string" && /^[\w-]{1,100}$/.test(code) && code,
+    requestId && /^[\w-]{1,100}$/.test(requestId) && requestId,
+  ].filter(Boolean).join(", ");
+  return new Error(details ? `${message} (${details})` : message);
+}
+
+async function requestFailure(response: Response) {
+  const error = await response.json().catch(() => null);
+  return providerFailure(error?.error?.code, response.status, response.headers.get("x-request-id"));
+}
+
+function jsonSchema(schema: z.ZodTypeAny) {
+  const { $schema, ...parameters } = zodToJsonSchema(schema, { $refStrategy: "none" });
+  return parameters;
+}
+
+async function* responseEvents(connection: { token: string; model: string }, body: Item) {
+  const response = await fetch(`${chatGptResource}/responses`, {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      Authorization: `Bearer ${connection.token}`,
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify({ ...body, model: connection.model, store: false, stream: true }),
+    signal: AbortSignal.timeout(180_000),
+  });
+  if (!response.ok) throw await requestFailure(response);
+  if (!response.body) throw new Error("ChatGPT returned an empty response.");
+  const requestId = response.headers.get("x-request-id");
+  const stream = response.body.pipeThrough(new TextDecoderStream())
+    .pipeThrough(new EventSourceParserStream({ maxBufferSize: 2_000_000 }));
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("The ChatGPT connection ended before the response completed.");
+      if (value.data === "[DONE]") continue;
+      const event = JSON.parse(value.data);
+      switch (event.type) {
+        case "response.output_text.delta":
+          if (typeof event.delta === "string") yield { type: "text-delta" as const, textDelta: event.delta };
+          break;
+        case "response.completed":
+          yield { type: "completed" as const, output: completionSchema.parse(event.response?.output) };
+          return;
+        case "response.failed":
+        case "error":
+          throw providerFailure(event.response?.error?.code ?? event.code, undefined, requestId);
+        case "response.incomplete":
+          throw new Error("ChatGPT returned an incomplete response.");
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+export async function generateWithChatGpt<T extends z.ZodTypeAny>(
+  instructions: string,
+  prompt: string,
+  schema: T,
+): Promise<z.infer<T>> {
+  const connection = await resolveConnection();
+  let text = "";
+  for await (const event of responseEvents(connection, {
+    instructions,
+    input: [{ role: "user", content: prompt }],
+    text: { format: { type: "json_schema", name: "campaign_plan", schema: jsonSchema(schema), strict: false } },
+  })) {
+    if (event.type === "text-delta") text += event.textDelta;
+  }
+  let draft: unknown;
+  try {
+    draft = JSON.parse(text);
+  } catch {
+    throw new SyntaxError("ChatGPT did not return a complete campaign JSON object.");
+  }
+  return schema.parse(draft);
+}
+
+export async function* streamWithChatGpt(
+  instructions: string,
+  history: Message[],
+  tools: Record<string, DmTool>,
+) {
+  const connection = await resolveConnection();
+  const allowed = new Map(Object.entries(tools));
+  const input: Item[] = [{
+    type: "additional_tools",
+    role: "developer",
+    tools: Array.from(allowed, ([name, tool]) => ({
+      type: "function", name, description: tool.description, parameters: jsonSchema(tool.parameters), strict: false,
+    })),
+  }, ...history];
+  const completedCalls = new Set<string>();
+
+  for (let step = 0; step < 6; step++) {
+    let output: Item[] = [];
+    for await (const event of responseEvents(connection, {
+      instructions, input, include: ["reasoning.encrypted_content"],
+    })) {
+      if (event.type === "text-delta") yield event;
+      else output = event.output;
+    }
+    const calls = output.filter(({ type }) => type === "function_call").map((item) => toolCallSchema.parse(item));
+    if (!calls.length) return;
+    // Replay only the items needed to continue a stateless tool turn.
+    input.push(...output.filter((item) => item.type === "message" || item.type === "function_call" ||
+      (item.type === "reasoning" && typeof item.encrypted_content === "string")));
+    for (const call of calls) {
+      if (completedCalls.has(call.call_id)) continue;
+      completedCalls.add(call.call_id);
+      const tool = allowed.get(call.name);
+      let args: unknown;
+      try {
+        args = JSON.parse(call.arguments);
+      } catch {
+        args = null;
+      }
+      const parsed = tool?.parameters.safeParse(args);
+      const event = { toolCallId: call.call_id, toolName: call.name };
+      yield { ...event, type: "tool-call", args };
+      const result = tool && parsed?.success
+        ? await tool.execute(parsed.data)
+        : { ok: false, error: "Unknown tool or invalid arguments." };
+      input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(result ?? null) });
+      yield { ...event, type: "tool-result", result };
+    }
+  }
+}

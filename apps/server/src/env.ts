@@ -8,11 +8,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 config({ path: path.resolve(here, "../../../.env") });
 config({ path: path.resolve(here, "../.env") });
 
-export type DmMode = "auto" | "openai" | "mock";
+export type DmMode = "auto" | "openai" | "mock" | "chatgpt";
 
 const requestedMode = (process.env.DM_MODE ?? "auto").toLowerCase();
 const dmMode: DmMode =
-  requestedMode === "openai" || requestedMode === "mock" ? requestedMode : "auto";
+  requestedMode === "openai" || requestedMode === "mock" || requestedMode === "chatgpt"
+    ? requestedMode : "auto";
 
 const openaiKey = process.env.OPENAI_API_KEY?.trim() ?? "";
 
@@ -20,6 +21,7 @@ export const env = {
   port: Number(process.env.PORT ?? 8787),
   openaiKey,
   model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
+  chatGptModel: process.env.CHATGPT_MODEL?.trim() ?? "",
   dmMode,
   /** True when the server should use canned narration instead of OpenAI. */
   mock: dmMode === "mock" || (dmMode === "auto" && !openaiKey),
