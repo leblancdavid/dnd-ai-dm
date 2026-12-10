@@ -6,10 +6,11 @@ const source = `https://raw.githubusercontent.com/5e-bits/5e-database/${revision
 const datasets = [
   "Spells", "Equipment", "Magic-Items", "Weapon-Properties", "Classes",
   "Features", "Subclasses", "Races", "Subraces", "Traits", "Backgrounds",
+  "Rules", "Rule-Sections",
 ];
 const [
   spells, equipment, magicItems, weaponProperties, classes, features,
-  subclasses, races, subraces, traits, backgrounds,
+  subclasses, races, subraces, traits, backgrounds, rules, ruleSections,
 ] = await Promise.all(datasets.map(async (dataset) => {
   const response = await fetch(`${source}/5e-SRD-${dataset}.json`);
   if (!response.ok) throw new Error(`${dataset}: HTTP ${response.status}`);
@@ -20,8 +21,8 @@ const names = (refs) => refs.map(({ name }) => name).join(", ");
 const damage = ({ damage_dice, damage_type }) => `${damage_dice} ${damage_type.name.toLowerCase()}`;
 const formatRange = ({ normal, long }) => `${normal}${long ? `/${long}` : ""} ft.`;
 const paragraph = (label, content) => `${label}: ${content}`;
-const entry = (item, subtitle, facts, text) => ({
-  id: item.index, name: item.name, subtitle, facts: facts.filter(Boolean), text,
+const entry = (item, subtitle, facts, text, facets = {}) => ({
+  id: item.index, name: item.name, subtitle, facts: facts.filter(Boolean), text, facets,
 });
 
 const spellEntries = spells.map((spell) => entry(
@@ -35,6 +36,13 @@ const spellEntries = spells.map((spell) => entry(
     paragraph("Duration", `${spell.concentration && !/^concentration/i.test(spell.duration) ? "Concentration, " : ""}${spell.duration}`),
   ],
   [...spell.desc, ...(spell.higher_level ?? []).map((line) => paragraph("At higher levels", line))],
+  {
+    level: [String(spell.level)],
+    school: [spell.school.name],
+    caster: spell.classes.map(({ name }) => name),
+    ritual: [spell.ritual ? "Ritual" : "Non-ritual"],
+    concentration: [spell.concentration ? "Concentration" : "No concentration"],
+  },
 ));
 
 const equipmentEntries = equipment.map((item) => entry(
@@ -59,6 +67,7 @@ const equipmentEntries = equipment.map((item) => entry(
     item.properties?.length > 0 && paragraph("Properties", names(item.properties)),
   ],
   [...(item.desc ?? []), ...(item.special ?? [])],
+  { type: [item.equipment_category.name] },
 ));
 
 // The source snapshot omits the generic magic shield and SRD trade goods table.
@@ -73,7 +82,10 @@ magicItems.push({
 const magicEntries = magicItems.map((item) => entry({
   ...item,
   name: item.index === "glamoured-studded-leather" ? "Glamoured Studded Leather" : item.name,
-}, `${item.equipment_category.name} · ${item.rarity.name}`, [], item.desc));
+}, `${item.equipment_category.name} · ${item.rarity.name}`, [], item.desc, {
+  type: [item.equipment_category.name],
+  rarity: [item.rarity.name],
+}));
 
 const tradeGoods = [
   ["Wheat", "1 cp", "1 lb."], ["Flour", "2 cp", "1 lb."], ["Chicken", "2 cp", "1"],
@@ -102,15 +114,20 @@ const draconicAncestry = [
 ];
 
 const reference = {
+  rules: rules.flatMap((rule) => rule.subsections.map((sectionRef) => {
+    const section = ruleSections.find(({ index }) => index === sectionRef.index);
+    if (!section) throw new Error(`Missing rule section: ${sectionRef.index}`);
+    return entry(section, rule.name, [], [section.desc.replace(/^## [^\n]*\n+/, "").trim()], { topic: [rule.name] });
+  })),
   spells: spellEntries,
   equipment: [
     ...equipmentEntries,
     ...tradeGoods.map(([name, cost, unit]) => entry(
       { index: `trade-${name.toLowerCase().replaceAll(" ", "-")}`, name },
-      "Trade goods", [paragraph("Cost", `${cost} per ${unit === "1" ? "animal" : unit}`)], [],
+      "Trade goods", [paragraph("Cost", `${cost} per ${unit === "1" ? "animal" : unit}`)], [], { type: ["Trade goods"] },
     )),
     ...weaponProperties.map((property) => entry(
-      { ...property, index: `property-${property.index}` }, "Weapon property", [], property.desc,
+      { ...property, index: `property-${property.index}` }, "Weapon property", [], property.desc, { type: ["Weapon properties"] },
     )),
   ],
   magicItems: magicEntries,
@@ -119,7 +136,7 @@ const reference = {
     const traitIds = new Set([...race.traits, ...(subrace?.racial_traits ?? [])].map(({ index }) => index));
     const bonuses = [...race.ability_bonuses, ...(subrace?.ability_bonuses ?? [])];
     return entry(
-      { ...race, name: subrace?.name ?? race.name },
+      subrace ?? race,
       subrace ? race.name : "Ancestry",
       [
         paragraph("Size and speed", `${race.size} · ${race.speed} ft.`),
@@ -130,6 +147,7 @@ const reference = {
         `${trait.name}. ${trait.desc[0] ?? ""}`, ...trait.desc.slice(1),
         ...(trait.index === "draconic-ancestry" ? draconicAncestry : []),
       ]),
+      { size: [race.size], speed: [String(race.speed)] },
     );
   }),
   classes: classes.map((characterClass) => {
@@ -143,9 +161,15 @@ const reference = {
         [
           paragraph("Hit Die", `d${characterClass.hit_die}`),
           paragraph("Saving throws", names(characterClass.saving_throws)),
+          paragraph("Proficiencies", names(characterClass.proficiencies)),
+          ...characterClass.proficiency_choices.map(({ desc }) => desc),
           subclass && paragraph(subclass.subclass_flavor, subclass.name),
         ],
         subclass?.desc ?? [],
+        {
+          hitDie: [String(characterClass.hit_die)],
+          spellcasting: [characterClass.spellcasting ? "Spellcaster" : "Non-spellcaster"],
+        },
       ),
       features: classFeatures.map((feature) => ({
         id: feature.index, name: feature.name, level: feature.level, text: feature.desc,

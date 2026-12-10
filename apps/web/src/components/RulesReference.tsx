@@ -1,58 +1,39 @@
-import { useEffect, useState } from "react";
-import { GearKeySchema, SpellKeySchema } from "@dnd/shared";
-import counts from "../reference-data/counts.json";
+import { useEffect, useMemo, useState } from "react";
+import { coverage, WIKI_CATEGORIES, WIKI_COUNTS, WIKI_SECTIONS, wikiUrl, type WikiCategory, type WikiEntry } from "../rules-wiki";
 import Brand from "./Brand";
 import RichText from "./RichText";
 
-type Category = keyof typeof counts;
-interface Entry {
-  id: string;
-  name: string;
-  subtitle: string;
-  facts: string[];
-  text: string[];
-  features?: { id: string; name: string; level: number; text: string[] }[];
-}
-
-const loadCategory: Record<Category, () => Promise<{ default: Entry[] }>> = {
-  spells: () => import("../reference-data/spells.json"),
-  equipment: () => import("../reference-data/equipment.json"),
-  magicItems: () => import("../reference-data/magicItems.json"),
-  ancestry: () => import("../reference-data/ancestry.json"),
-  classes: () => import("../reference-data/classes.json"),
-  backgrounds: () => import("../reference-data/backgrounds.json"),
-};
-
-const categories: Record<Category, string> = {
-  spells: "Spells",
-  equipment: "Equipment",
-  magicItems: "Magic items",
-  ancestry: "Ancestries",
-  classes: "Classes",
-  backgrounds: "Backgrounds",
-};
 const pageSize = 25;
-
-function coverage(category: Category, id: string): string {
-  if (category === "spells" && SpellKeySchema.safeParse(id.replaceAll("-", "_")).success) return "Partial engine support";
-  if (category === "equipment" && GearKeySchema.safeParse(id.replaceAll("-", "_")).success) return "Equippable";
-  if (category === "magicItems" && id === "potion-of-healing-common") return "Usable in play";
-  if (category === "classes" || category === "ancestry") return "Available in character builder";
-  return "Reference only";
-}
+const byName = new Intl.Collator("en", { numeric: true }).compare;
+const normalize = (text: string) => text.toLowerCase().replace(/\p{Pd}/gu, " ").replace(/\s+/g, " ").trim();
 
 function ReferenceText({ paragraphs }: { paragraphs: string[] }) {
-  const lines = paragraphs.flatMap((paragraph) => paragraph.split("\n"));
-  const groups: { table: boolean; lines: string[] }[] = [];
-  for (const line of lines) {
+  const groups: { kind: "table" | "bullet" | "numbered" | "heading" | "text"; lines: string[] }[] = [];
+  for (const line of paragraphs.flatMap((paragraph) => paragraph.split("\n"))) {
     const trimmed = line.trim();
-    const table = trimmed.startsWith("|") && trimmed.endsWith("|");
+    const kind = trimmed.startsWith("|") && trimmed.endsWith("|") ? "table"
+      : /^[-*+] /.test(trimmed) ? "bullet"
+      : /^\d+\.\s/.test(trimmed) ? "numbered"
+      : /^#{1,6} /.test(trimmed) ? "heading" : "text";
     const previous = groups.at(-1);
-    if (table && previous?.table) previous.lines.push(trimmed);
-    else groups.push({ table, lines: [trimmed] });
+    if (!trimmed) {
+      if (previous?.lines.length) groups.push({ kind: "text", lines: [] });
+    } else if (kind !== "text" && kind !== "heading" && previous?.kind === kind) {
+      previous.lines.push(trimmed);
+    } else {
+      groups.push({ kind, lines: [trimmed] });
+    }
   }
-  return groups.map(({ table, lines }, index) => {
-    if (!table) return <RichText key={index} text={lines[0]} />;
+  return groups.map(({ kind, lines }, index) => {
+    if (lines.length === 0) return null;
+    if (kind === "text") return <RichText key={index} text={lines[0]} />;
+    if (kind === "heading") return <h3 key={index}>{lines[0].replace(/^#+ /, "")}</h3>;
+    if (kind === "bullet" || kind === "numbered") {
+      const List = kind === "numbered" ? "ol" : "ul";
+      return <List key={index}>{lines.map((line, item) => (
+        <li key={item}><RichText text={line.replace(/^([-*+]|\d+\.)\s+/, "")} /></li>
+      ))}</List>;
+    }
     const rows = lines.map((line) => line.slice(1, -1).split("|").map((cell) => cell.trim()));
     const divider = rows[1]?.every((cell) => /^:?-+:?$/.test(cell));
     return (
@@ -70,50 +51,204 @@ function ReferenceText({ paragraphs }: { paragraphs: string[] }) {
   });
 }
 
-function ReferenceEntry({ entry, category }: { entry: Entry; category: Category }) {
+type CatalogEntry = { category: WikiCategory; entry: WikiEntry };
+
+function WikiBrowse({ category, initial }: { category?: WikiCategory; initial: URLSearchParams }) {
+  const section = category ? WIKI_SECTIONS[category] : undefined;
+  const facets = section?.facets ?? [];
+  const canFilterSupport = category === "spells" || category === "equipment" || category === "magicItems";
+  const [query, setQuery] = useState(initial.get("q") ?? "");
+  const [filters, setFilters] = useState<Record<string, string>>(() => {
+    const keys = facets.map(({ key }) => key);
+    if (canFilterSupport) keys.push("support");
+    return Object.fromEntries(keys.map((key) => [key, initial.get(key) ?? ""]));
+  });
+  const [limit, setLimit] = useState(pageSize);
+  const [catalog, setCatalog] = useState<CatalogEntry[] | null>();
+  const phrase = normalize(query);
+  const load = Boolean(category || phrase);
+
+  useEffect(() => {
+    if (!load) return;
+    let current = true;
+    const sections = category ? [category] : WIKI_CATEGORIES;
+    void Promise.all(sections.map(async (key) => {
+      const { default: entries } = await WIKI_SECTIONS[key].load();
+      return entries.map((entry) => ({ category: key, entry }));
+    })).then(
+      (groups) => { if (current) setCatalog(groups.flat()); },
+      () => { if (current) setCatalog(null); },
+    );
+    return () => { current = false; };
+  }, [category, load]);
+
+  const index = useMemo(() => (catalog ?? []).map(({ category, entry }) => {
+    const label = coverage(category, entry.id);
+    return {
+      entry, category, label,
+      name: normalize(entry.name),
+      body: normalize([
+        entry.name, entry.subtitle, ...entry.facts, ...entry.text,
+        ...Object.values(entry.facets).flat(),
+        ...(entry.features ?? []).flatMap(({ name, text }) => [name, ...text]),
+      ].join(" ")),
+      support: label === "Reference only" ? "reference" : "playable",
+    };
+  }), [catalog]);
+  const terms = phrase ? phrase.split(" ") : [];
+  const matches = index.filter(({ entry, body, support }) =>
+    terms.every((term) => body.includes(term)) &&
+    (!filters.support || support === filters.support) &&
+    facets.every(({ key }) => !filters[key] || entry.facets[key]?.includes(filters[key])),
+  );
+  if (phrase) {
+    const rank = (name: string) => name === phrase ? 0 : name.startsWith(phrase) ? 1
+      : terms.every((term) => name.includes(term)) ? 2 : 3;
+    matches.sort((a, b) => rank(a.name) - rank(b.name) || byName(a.entry.name, b.entry.name));
+  }
+
+  const searchParams = (text: string, selections: Record<string, string>) => {
+    const params = new URLSearchParams();
+    if (text.trim()) params.set("q", text);
+    for (const [key, value] of Object.entries(selections)) {
+      if (value) params.set(key, value);
+    }
+    return params;
+  };
+  const update = (text: string, selections: Record<string, string>) => {
+    setQuery(text);
+    setFilters(selections);
+    setLimit(pageSize);
+    const params = searchParams(text, selections);
+    window.history.replaceState(window.history.state, "", `${wikiUrl(category)}${params.size ? `?${params}` : ""}`);
+  };
+  const detailParams = searchParams(query, filters);
+  if (!category) detailParams.set("from", "all");
+
   return (
-    <details className="reference-entry">
-      <summary>
-        <strong>{entry.name}</strong>
-        <span className="muted small"> · {entry.subtitle} · {coverage(category, entry.id)}</span>
-      </summary>
-      {entry.facts.length > 0 && <ul>{entry.facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul>}
-      <ReferenceText paragraphs={entry.text} />
-      {entry.features && (
-        <details>
-          <summary>Class and subclass features by level</summary>
-          {entry.features.map((feature) => (
-            <div key={feature.id}>
-              <h4>Level {feature.level} · {feature.name}</h4>
-              <ReferenceText paragraphs={feature.text} />
-            </div>
-          ))}
-        </details>
+    <>
+      <h1>{section?.title ?? "D&D rules wiki"}</h1>
+      <p className="muted">{section?.description ?? "Look up SRD 5.1 (2014) rules, spells, equipment, classes, and ancestry traits."}</p>
+      <label className="field wiki-search">
+        <span>{section ? `Search ${section.title.toLowerCase()}` : "Search the wiki"}</span>
+        <input type="search" value={query} onChange={(event) => update(event.target.value, filters)}
+          placeholder={section ? "Search names and rules text" : "Try Fireball, finesse, or opportunity attack"} />
+      </label>
+      {category && catalog && (facets.length > 0 || canFilterSupport) && (
+        <fieldset className="wiki-filters">
+          <legend>Filters</legend>
+          {facets.map(({ key, label, format, order }) => {
+            const values = [...new Set(catalog.flatMap(({ entry }) => entry.facets[key] ?? []))].sort(byName);
+            const options = order ? [...order.filter((value) => values.includes(value)), ...values.filter((value) => !order.includes(value))] : values;
+            return (
+              <label className="field" key={key}>
+                <span>{label}</span>
+                <select value={filters[key] ?? ""} onChange={(event) => update(query, { ...filters, [key]: event.target.value })}>
+                  <option value="">Any</option>
+                  {options.map((value) => <option key={value} value={value}>{format?.(value) ?? value}</option>)}
+                </select>
+              </label>
+            );
+          })}
+          {canFilterSupport && (
+            <label className="field">
+              <span>Game support</span>
+              <select value={filters.support ?? ""} onChange={(event) => update(query, { ...filters, support: event.target.value })}>
+                <option value="">Any</option>
+                <option value="playable">Has game support</option>
+                <option value="reference">Reference only</option>
+              </select>
+            </label>
+          )}
+          {(phrase || Object.values(filters).some(Boolean)) && (
+            <button type="button" className="ghost-button" onClick={() => update("", {})}>Clear search and filters</button>
+          )}
+        </fieldset>
       )}
-    </details>
+      {!load ? (
+        <ul className="wiki-sections">
+          {WIKI_CATEGORIES.map((key) => (
+            <li key={key}>
+              <a href={wikiUrl(key)}>
+                <strong>{WIKI_SECTIONS[key].title}</strong>
+                <span className="muted small">{WIKI_COUNTS[key]} {WIKI_COUNTS[key] === 1 ? "entry" : "entries"} · {WIKI_SECTIONS[key].description}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <>
+          <p className="muted small" role="status">
+            {catalog === undefined ? "Loading entries…" : catalog === null ? "Could not load entries. Reload the page to retry."
+              : matches.length === 0 ? "No matching entries." : `Showing ${Math.min(limit, matches.length)} of ${matches.length} entries`}
+          </p>
+          <ul className="wiki-results">
+            {matches.slice(0, limit).map(({ entry, category: group, label }) => (
+              <li key={`${group}:${entry.id}`}>
+                <a href={`${wikiUrl(group, entry.id)}${detailParams.size ? `?${detailParams}` : ""}`}>
+                  <strong>{entry.name}</strong>
+                  <span className="muted small">{!category && `${WIKI_SECTIONS[group].title} · `}{entry.subtitle} · {label}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+          {matches.length > limit && (
+            <button type="button" className="ghost-button" onClick={() => setLimit(limit + pageSize)}>Show more</button>
+          )}
+        </>
+      )}
+    </>
   );
 }
 
-export default function RulesReference() {
-  const [category, setCategory] = useState<Category>("spells");
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(pageSize);
-  const [result, setResult] = useState<{ category: Category; entries: Entry[] | null }>();
+function WikiArticle({ category, id, params }: { category: WikiCategory; id: string; params: URLSearchParams }) {
+  const [entry, setEntry] = useState<WikiEntry | null>();
+  const [failed, setFailed] = useState(false);
+  const back = wikiUrl(params.get("from") === "all" ? undefined : category);
+  const browseParams = new URLSearchParams(params);
+  browseParams.delete("from");
   useEffect(() => {
     let current = true;
-    void loadCategory[category]().then(
-      ({ default: entries }) => { if (current) setResult({ category, entries }); },
-      () => { if (current) setResult({ category, entries: null }); },
+    void WIKI_SECTIONS[category].load().then(
+      ({ default: entries }) => { if (current) setEntry(entries.find((candidate) => candidate.id === id) ?? null); },
+      () => { if (current) setFailed(true); },
     );
     return () => { current = false; };
-  }, [category]);
+  }, [category, id]);
+  if (failed) return <p role="status">Could not load this entry. Reload the page to retry.</p>;
+  if (entry === undefined) return <p role="status">Loading entry…</p>;
+  if (entry === null) return <h1>Wiki entry not found</h1>;
+  return (
+    <article className="wiki-article">
+      <a href={`${back}${browseParams.size ? `?${browseParams}` : ""}`}>← Back to results</a>
+      <h1>{entry.name}</h1>
+      <p className="muted">{entry.subtitle} · {coverage(category, entry.id)}</p>
+      {entry.facts.length > 0 && <ul className="wiki-facts">{entry.facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul>}
+      <ReferenceText paragraphs={entry.text} />
+      {entry.features && (
+        <section aria-label="Class and subclass features">
+          <h2>Class and subclass features</h2>
+          {entry.features.map((feature) => (
+            <details key={feature.id}>
+              <summary>Level {feature.level} · {feature.name}</summary>
+              <ReferenceText paragraphs={feature.text} />
+            </details>
+          ))}
+        </section>
+      )}
+    </article>
+  );
+}
 
-  const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
-  const entries = result?.category === category ? result.entries : undefined;
-  const matches = (entries ?? []).filter((item) => {
-    const searchable = [item.name, item.subtitle, ...item.facts].join(" ").toLocaleLowerCase();
-    return terms.every((term) => searchable.includes(term));
-  });
+export default function RulesReference({ hash }: { hash: string }) {
+  const [path, search] = hash.split("?", 2);
+  const [, , slug, id, extra] = path.split("/");
+  const params = new URLSearchParams(search);
+  const category = WIKI_CATEGORIES.find((key) => WIKI_SECTIONS[key].slug === slug);
+  const unknownPage = Boolean(extra || (slug && !category));
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
 
   return (
     <div className="page">
@@ -122,36 +257,15 @@ export default function RulesReference() {
         <a className="ghost-button" href="#/">Home</a>
       </header>
       <main className="reference-main">
-        <h1>D&D rules reference</h1>
-        <p className="muted">System Reference Document 5.1 · 2014 rules. Entries show whether the game can use them.</p>
-        <div className="field-grid">
-          <label className="field">
-            <span>Category</span>
-            <select value={category} onChange={(event) => {
-              setCategory(event.target.value as Category);
-              setLimit(pageSize);
-            }}>
-              {(Object.keys(categories) as Category[]).map((key) => (
-                <option key={key} value={key}>{categories[key]} ({counts[key]})</option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Search {categories[category].toLowerCase()}</span>
-            <input type="search" value={query} onChange={(event) => {
-              setQuery(event.target.value);
-              setLimit(pageSize);
-            }} />
-          </label>
-        </div>
-        <p className="muted small" role="status">
-          {entries === undefined ? "Loading entries…" : entries === null ? "Could not load this category. Reload the page to retry."
-            : matches.length === 0 ? "No matching entries." : `Showing ${Math.min(limit, matches.length)} of ${matches.length} entries`}
-        </p>
-        {matches.slice(0, limit).map((entry) => <ReferenceEntry key={`${category}:${entry.id}`} category={category} entry={entry} />)}
-        {matches.length > limit && (
-          <button type="button" className="ghost-button" onClick={() => setLimit(limit + pageSize)}>Show more</button>
-        )}
+        <nav aria-label="Wiki sections" className="wiki-nav">
+          <a href={wikiUrl()} aria-current={!slug ? "page" : undefined}>Wiki home</a>
+          {WIKI_CATEGORIES.map((key) => (
+            <a key={key} href={wikiUrl(key)} aria-current={category === key && !id ? "page" : undefined}>{WIKI_SECTIONS[key].title}</a>
+          ))}
+        </nav>
+        {unknownPage ? <h1>Wiki page not found</h1>
+          : category && id ? <WikiArticle category={category} id={id} params={params} />
+            : <WikiBrowse category={category} initial={params} />}
         <footer className="muted small">
           <p>
             This work includes material taken from the System Reference Document 5.1 (“SRD 5.1”) by Wizards of

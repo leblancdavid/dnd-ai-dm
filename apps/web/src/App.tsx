@@ -23,12 +23,12 @@ function parseRoute(hash: string): Route {
   if (path.startsWith("/dm")) return "dm";
   if (path.startsWith("/play")) return "play";
   if (path.startsWith("/table")) return "table";
-  if (path === "/rules") return "rules";
+  if (/^\/rules(?:[/?]|$)/.test(path)) return "rules";
   return "landing";
 }
 
 export default function App() {
-  const [hash, setHash] = useState(() => window.location.hash || "#/");
+  const [{ hash, revision }, setLocation] = useState(() => ({ hash: window.location.hash || "#/", revision: 0 }));
   const [session, setSession] = useState<StoredSession | null | undefined>(
     () => getCurrentSession() ? undefined : null,
   );
@@ -41,7 +41,7 @@ export default function App() {
   useEffect(() => {
     const onHashChange = () => {
       const stored = getCurrentSession();
-      setHash(window.location.hash || "#/");
+      setLocation(({ revision }) => ({ hash: window.location.hash || "#/", revision: revision + 1 }));
       setSession((previous) => previous === undefined ? previous : stored);
     };
     window.addEventListener("hashchange", onHashChange);
@@ -61,6 +61,11 @@ export default function App() {
     navigate("#/table");
   };
 
+  const route = parseRoute(hash);
+  if (route === "rules") {
+    return <Suspense fallback={<main className="loading-main" role="status">Loading the rules wiki…</main>}><RulesReference key={revision} hash={hash} /></Suspense>;
+  }
+
   if (session === undefined) {
     return (
       <div className="page loading-page">
@@ -74,10 +79,6 @@ export default function App() {
     );
   }
 
-  const route = parseRoute(hash);
-  if (route === "rules") {
-    return <Suspense fallback={<main className="loading-main" role="status">Loading the rules reference…</main>}><RulesReference /></Suspense>;
-  }
   if (route === "table") {
     if (!session) {
       return <JoinGame onJoined={openSession} onBack={() => navigate("#/")} />;

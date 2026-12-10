@@ -10,7 +10,7 @@ export default function Landing({ onHost, onJoin }: Props) {
     <div className="page landing">
       <header className="topbar">
         <Brand />
-        <a className="ghost-button" href="#/rules">Rules reference</a>
+        <a className="ghost-button" href="#/rules">Rules wiki</a>
       </header>
 
       <main className="landing-main">

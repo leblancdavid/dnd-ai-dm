@@ -30,9 +30,10 @@ invent a roll or quietly heal a character.
 - **Characters** — all 12 SRD 5.1 base classes and nine ancestry options.
   Assign a standard array or rolled scores, choose skill proficiencies, and
   preview starting HP, AC, attacks and walking speed before joining the party.
-- **Rules reference** — open `#/rules` from the home page or the table. Search
-  319 spell entries, equipment, magic items, ancestries, class features and
-  the Acolyte background offline. Each entry shows its level of game support.
+- **Rules wiki** — open `#/rules` from the home page or the table. Search
+  across rules topics and catalog entries offline, or filter a section by
+  details such as spell level and class, item rarity, or ancestry size.
+  Each entry has a shareable page and catalog entries show their game support.
   See the [coverage inventory](docs/srd-5.1-coverage.md) and
   [source notices](apps/web/public/srd-5.1-notices.txt).
 - **Experience and leveling** — the DM awards XP after fights and milestones
