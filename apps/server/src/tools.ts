@@ -44,6 +44,7 @@ import {
   spellSaveDC,
   spellcastingModifier,
   spendSpellSlot,
+  restoreSpellSlots,
   startCombat,
   type MonsterKey,
   type SpellKey,
@@ -192,9 +193,101 @@ export function buildTools(ctx: ToolContext) {
       return character ? savingThrowModifier(character, ability) : 0;
     }
     if (combatant.monsterKind && isMonsterKey(combatant.monsterKind)) {
-      return BESTIARY[combatant.monsterKind].saves?.[ability] ?? 0;
+      const saves: Partial<Record<Ability, number>> =
+        BESTIARY[combatant.monsterKind].saves ?? {};
+      return saves[ability] ?? 0;
     }
     return 0;
+  };
+
+  interface TargetState {
+    name: string;
+    hp: number;
+    maxHp: number;
+    downed: boolean;
+  }
+
+  /** Applies damage to a combatant in combat, or a hero outside it. */
+  const damageTarget = (targetId: string, amount: number): TargetState | null => {
+    const combat = ctx.combat;
+    if (combat?.active) {
+      const target = findCombatant(targetId);
+      if (!target) return null;
+      const wounded = applyDamage(target, amount);
+      ctx.saveCombat({
+        ...combat,
+        combatants: combat.combatants.map((combatant) =>
+          combatant.id === wounded.id ? wounded : combatant,
+        ),
+      });
+      return {
+        name: wounded.name,
+        hp: wounded.hp,
+        maxHp: wounded.maxHp,
+        downed: wounded.hp === 0,
+      };
+    }
+    const character = findCharacter(targetId);
+    if (!character) return null;
+    const hp = Math.max(0, character.hp - amount);
+    ctx.saveCharacter({ ...character, hp });
+    return { name: character.name, hp, maxHp: character.maxHp, downed: hp === 0 };
+  };
+
+  /** Restores hit points to a combatant in combat, or a hero outside it. */
+  const healTarget = (targetId: string, amount: number): TargetState | null => {
+    const combat = ctx.combat;
+    if (combat?.active) {
+      const target = findCombatant(targetId);
+      if (!target) return null;
+      const restored = heal(target, amount);
+      ctx.saveCombat({
+        ...combat,
+        combatants: combat.combatants.map((combatant) =>
+          combatant.id === restored.id ? restored : combatant,
+        ),
+      });
+      return {
+        name: restored.name,
+        hp: restored.hp,
+        maxHp: restored.maxHp,
+        downed: false,
+      };
+    }
+    const character = findCharacter(targetId);
+    if (!character) return null;
+    const hp = Math.min(character.maxHp, character.hp + amount);
+    ctx.saveCharacter({ ...character, hp });
+    return { name: character.name, hp, maxHp: character.maxHp, downed: false };
+  };
+
+  /** Armour class for whichever record the target id belongs to. */
+  const targetAc = (targetId: string): number | null => {
+    if (ctx.combat?.active) {
+      return findCombatant(targetId)?.ac ?? null;
+    }
+    return findCharacter(targetId)?.ac ?? null;
+  };
+
+  /** Saving throw modifier for a target that may be a hero or a monster. */
+  const targetSaveModifier = (targetId: string, ability: Ability): number => {
+    const combatant = findCombatant(targetId);
+    if (combatant) return saveModifierFor(combatant, ability);
+    const character = findCharacter(targetId);
+    return character ? savingThrowModifier(character, ability) : 0;
+  };
+
+  /** Human-readable list of a combatant's or hero's ids for error messages. */
+  const validTargetIds = (): string => {
+    if (ctx.combat?.active) {
+      return ctx.combat.combatants
+        .filter((combatant) => combatant.hp > 0)
+        .map((combatant) => `${combatant.id} (${combatant.name})`)
+        .join(", ");
+    }
+    return ctx.party
+      .map((character) => `${character.id} (${character.name})`)
+      .join(", ");
   };
 
   return {
@@ -576,6 +669,243 @@ export function buildTools(ctx: ToolContext) {
           );
         }
         return fail(`Unknown target "${targetId}" and no active combat.`);
+      },
+    }),
+
+    cast_spell: tool({
+      description:
+        "Resolve a spell cast by the character taking this turn: consumes a spell slot, rolls spell attacks, saving throws or damage/healing with the rules engine, and applies the result. Use for known spells only.",
+      parameters: z.object({
+        spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
+        targetId: z
+          .string()
+          .optional()
+          .describe(
+            "Combatant id in combat, or character id outside it. Defaults to the caster for healing spells.",
+          ),
+        slotLevel: z
+          .number()
+          .int()
+          .min(1)
+          .max(9)
+          .optional()
+          .describe(
+            "Spend a higher-level slot to upcast. Defaults to the spell's own level.",
+          ),
+        advantage: z
+          .boolean()
+          .optional()
+          .describe("True to roll a spell attack with advantage."),
+      }),
+      execute: async ({ spell: spellKey, targetId, slotLevel, advantage }) => {
+        const character = ctx.actingCharacter;
+        if (!character) {
+          return fail(
+            "No player character is taking this turn, so no spell can be cast.",
+          );
+        }
+        const spell = SPELLS[spellKey];
+        const known = knownSpellsFor(character.className, character.level);
+        if (!known.some((candidate) => candidate.key === spellKey)) {
+          return fail(
+            known.length
+              ? `${character.name} does not know ${spell.name}. Known spells: ${known.map((knownSpell) => knownSpell.name).join(", ")}.`
+              : `${character.name} (${character.className}) cannot cast spells.`,
+          );
+        }
+
+        if (ctx.combat?.active) {
+          const current = currentCombatant(ctx.combat);
+          if (current && current.id !== character.id) {
+            return fail(
+              `It is ${current.name}'s turn (${current.id}), not ${character.name}'s.`,
+            );
+          }
+        }
+
+        const needsTarget = spell.resolution !== "utility";
+        const target = targetId ?? (spell.resolution === "heal" ? character.id : null);
+        if (needsTarget && !target) {
+          return fail(
+            `Choose a target for ${spell.name}. Available ids: ${validTargetIds()}.`,
+          );
+        }
+        if (target) {
+          const exists = ctx.combat?.active
+            ? findCombatant(target)
+            : findCharacter(target);
+          if (!exists) {
+            return fail(
+              `Unknown target "${target}". Available ids: ${validTargetIds()}.`,
+            );
+          }
+        }
+
+        // Spend the slot before resolving so a cast cannot be retried for free.
+        let slotUsed = 0;
+        let slotsRemaining: number | null = null;
+        if (spell.level > 0) {
+          const level = slotLevel ?? spell.level;
+          if (level < spell.level) {
+            return fail(
+              `${spell.name} is a level ${spell.level} spell; it cannot be cast with a level ${level} slot.`,
+            );
+          }
+          const spent = spendSpellSlot(character, level);
+          if (!spent.ok) return fail(spent.error);
+          ctx.saveCharacter(spent.character);
+          slotUsed = level;
+          slotsRemaining = spent.remaining;
+        }
+
+        const caster = ctx.actingCharacter ?? character;
+        const castLevel = spell.level === 0 ? 0 : slotUsed;
+        const slotNote =
+          slotUsed > 0
+            ? ` Spent a level ${slotUsed} slot (${slotsRemaining} remaining).`
+            : "";
+
+        if (spell.resolution === "heal") {
+          const modifier = spellcastingModifier(caster) ?? 0;
+          const healing = spellHealingRoll(spell, castLevel, modifier);
+          const healed = target ? healTarget(target, healing?.total ?? 0) : null;
+          if (!healing || !healed) {
+            return fail(`Could not resolve the healing from ${spell.name}.`);
+          }
+          return ok(
+            `${caster.name} casts ${spell.name} on ${healed.name}, restoring ${healing.total} HP (${healing.expression}). ${healed.name} is at ${healed.hp}/${healed.maxHp}.${slotNote}`,
+            {
+              spell: spell.key,
+              slotLevel: slotUsed,
+              healing,
+              targetHp: healed.hp,
+              targetMaxHp: healed.maxHp,
+            },
+          );
+        }
+
+        if (spell.resolution === "attack" && target) {
+          const bonus = spellAttackBonus(caster);
+          const damageExpression = spellDamageExpression(spell, caster.level, castLevel);
+          const ac = targetAc(target);
+          if (bonus === null || !damageExpression || ac === null) {
+            return fail(`Could not resolve the spell attack from ${spell.name}.`);
+          }
+          const outcome = rollAttack({
+            attackBonus: bonus,
+            targetAc: ac,
+            damage: damageExpression,
+            mode: advantage ? "advantage" : "normal",
+          });
+          if (!outcome.hit) {
+            return ok(
+              `${caster.name} casts ${spell.name} at ${target}: ${outcome.attack.total} vs AC ${ac} — MISS.${slotNote}`,
+              { spell: spell.key, slotLevel: slotUsed, attack: outcome },
+            );
+          }
+          const dealt = outcome.damage?.total ?? 0;
+          const hit = damageTarget(target, dealt);
+          if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
+          return ok(
+            `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total} vs AC ${ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} ${spell.damageType ?? ""} damage. ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.${slotNote}`,
+            {
+              spell: spell.key,
+              slotLevel: slotUsed,
+              attack: outcome,
+              targetHp: hit.hp,
+              targetMaxHp: hit.maxHp,
+              downed: hit.downed,
+            },
+          );
+        }
+
+        if (spell.resolution === "save" && target) {
+          const dc = spellSaveDC(caster);
+          const ability = spell.saveAbility;
+          const damage = spellDamageRoll(spell, caster.level, castLevel);
+          if (dc === null || !ability || !damage) {
+            return fail(`Could not resolve the saving throw for ${spell.name}.`);
+          }
+          const save = savingThrow({
+            modifier: targetSaveModifier(target, ability),
+            dc,
+          });
+          const saveNote = `${ABILITY_LABELS[ability].toUpperCase()} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`;
+          let dealt = damage.total;
+          if (save.success) dealt = spell.halfOnSave ? Math.floor(damage.total / 2) : 0;
+          const hit = dealt > 0 ? damageTarget(target, dealt) : null;
+          const targetName =
+            hit?.name ??
+            (ctx.combat?.active
+              ? findCombatant(target)?.name
+              : findCharacter(target)?.name) ??
+            "the target";
+          const stateLine = hit
+            ? ` ${targetName} takes ${dealt} ${spell.damageType ?? ""} damage and is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.`
+            : ` ${targetName} takes no damage.`;
+          return ok(
+            `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${slotNote}`,
+            {
+              spell: spell.key,
+              slotLevel: slotUsed,
+              save,
+              damage: dealt,
+              targetHp: hit?.hp ?? null,
+              targetMaxHp: hit?.maxHp ?? null,
+            },
+          );
+        }
+
+        if (spell.resolution === "auto" && target) {
+          const damage = spellDamageRoll(spell, caster.level, castLevel);
+          if (!damage) {
+            return fail(`Could not roll the damage for ${spell.name}.`);
+          }
+          const hit = damageTarget(target, damage.total);
+          if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
+          return ok(
+            `${caster.name} casts ${spell.name} at ${hit.name} for ${damage.total} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.${slotNote}`,
+            {
+              spell: spell.key,
+              slotLevel: slotUsed,
+              damage,
+              targetHp: hit.hp,
+              targetMaxHp: hit.maxHp,
+              downed: hit.downed,
+            },
+          );
+        }
+
+        return ok(
+          `${caster.name} casts ${spell.name} (${spell.duration}).${slotNote}`,
+          { spell: spell.key, slotLevel: slotUsed },
+        );
+      },
+    }),
+
+    long_rest: tool({
+      description:
+        "Complete a long rest for the whole party between combats: everyone recovers all hit points and every expended spell slot. Never call during combat.",
+      parameters: z.object({
+        reason: z.string().optional().describe("Where or how the party rests."),
+      }),
+      execute: async ({ reason }) => {
+        if (ctx.combat?.active) {
+          return fail("Finish the current combat before taking a long rest.");
+        }
+        if (ctx.party.length === 0) {
+          return fail("No player characters exist yet.");
+        }
+        const lines: string[] = [];
+        for (const character of ctx.party) {
+          const rested = restoreSpellSlots({ ...character, hp: character.maxHp });
+          ctx.saveCharacter(rested);
+          lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
+        }
+        return ok(
+          `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. Spell slots restored.`,
+          { characterIds: ctx.party.map((character) => character.id) },
+        );
       },
     }),
 

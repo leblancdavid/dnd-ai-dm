@@ -184,6 +184,7 @@ describe("multiplayer turn loop", () => {
     assert.equal(fighterBody.playerId, p1Id);
     assert.equal(fighterBody.hp, fighterBody.maxHp);
     assert.ok(fighterBody.maxHp >= 12);
+    assert.deepEqual(fighterBody.slotsUsed, []);
 
     const barbarian = await api("POST", "/api/table/characters", {
       token: p2Token,

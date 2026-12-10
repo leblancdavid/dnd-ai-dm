@@ -4,7 +4,15 @@ import {
   SKILL_LABELS,
   type Character,
 } from "@dnd/shared";
-import { CLASS_PRESETS, xpForLevel, xpToNextLevel } from "@dnd/rules-engine";
+import {
+  CLASS_PRESETS,
+  knownSpellsFor,
+  spellAttackBonus,
+  spellSaveDC,
+  spellSlotsFor,
+  xpForLevel,
+  xpToNextLevel,
+} from "@dnd/rules-engine";
 import { mod, signed } from "../format";
 
 interface Props {
@@ -21,6 +29,11 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
   );
   const weaponMod = mod(character.abilities[preset.weapon.ability]);
   const attackBonus = character.proficiencyBonus + weaponMod;
+
+  const spells = knownSpellsFor(character.className, character.level);
+  const slots = spellSlotsFor(character.className, character.level);
+  const spellDc = spellSaveDC(character);
+  const spellAttack = spellAttackBonus(character);
 
   const level = character.level;
   const nextThreshold = xpToNextLevel(character.xp);
@@ -127,6 +140,67 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
             : "None"}
         </p>
       </div>
+
+      {spellDc !== null && (
+        <div className="sheet-line">
+          <span>Magic</span>
+          <p>
+            Spell save DC {spellDc}
+            {spellAttack !== null ? ` · ${signed(spellAttack)} to hit` : ""}
+          </p>
+        </div>
+      )}
+
+      {spells.length > 0 && (
+        <div className="sheet-line">
+          <span>Spells</span>
+          <p className="spell-list">
+            {spells.map((spell) => (
+              <span
+                key={spell.key}
+                className={`spell-chip spell-level-${spell.level}`}
+                title={`${
+                  spell.level === 0
+                    ? "Cantrip"
+                    : `Level ${spell.level} ${spell.school}`
+                } · ${spell.range} · ${spell.description}`}
+              >
+                {spell.name}
+              </span>
+            ))}
+          </p>
+        </div>
+      )}
+
+      {slots.length > 0 && (
+        <div className="sheet-line">
+          <span>Slots</span>
+          <div className="slot-rows">
+            {slots.map((max, index) => {
+              const used = Math.min(
+                max,
+                Math.max(0, character.slotsUsed[index] ?? 0),
+              );
+              return (
+                <div className="slot-row" key={index + 1}>
+                  <span className="slot-level">L{index + 1}</span>
+                  <span className="slot-pips">
+                    {Array.from({ length: max }, (_, pip) => (
+                      <span
+                        key={pip}
+                        className={`slot-pip${pip < used ? " used" : ""}`}
+                      />
+                    ))}
+                  </span>
+                  <span className="slot-count">
+                    {max - used}/{max}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {character.notes && (
         <div className="sheet-line">

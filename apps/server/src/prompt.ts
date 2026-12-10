@@ -14,6 +14,11 @@ import {
   abilityModifier,
   currentCombatant,
   formatModifier,
+  knownSpellsFor,
+  remainingSlots,
+  spellAttackBonus,
+  spellSaveDC,
+  spellSlotsFor,
 } from "@dnd/rules-engine";
 
 function ownerName(character: Character, players: Player[]): string | null {
@@ -31,6 +36,30 @@ function characterSheet(character: Character, players: Player[]): string {
       )})`,
   ).join(" · ");
 
+  const spells = knownSpellsFor(character.className, character.level);
+  const slots = spellSlotsFor(character.className, character.level);
+  const spellcasting =
+    spells.length > 0
+      ? [
+          `Spellcasting: save DC ${spellSaveDC(character)} · spell attack ${formatModifier(
+            spellAttackBonus(character) ?? 0,
+          )}`,
+          slots.length
+            ? `slots ${slots
+                .map(
+                  (_, index) =>
+                    `L${index + 1} ${remainingSlots(character, index + 1)}/${slots[index]}`,
+                )
+                .join(", ")}`
+            : "no slots",
+          `known ${spells
+            .map((spell) =>
+              spell.level === 0 ? `${spell.name} (cantrip)` : `${spell.name} (L${spell.level})`,
+            )
+            .join(", ")}`,
+        ].join(" · ")
+      : "";
+
   return [
     `### ${character.name} (character id: ${character.id})${Owner ? ` — played by ${Owner}` : ""}`,
     `Level ${character.level} ${preset.label} (${character.ancestry})`,
@@ -42,6 +71,7 @@ function characterSheet(character: Character, players: Player[]): string {
         : "none"
     }`,
     `Weapon: ${preset.weapon.name} (${preset.weapon.damage} + ${preset.weapon.ability.toUpperCase()})`,
+    spellcasting,
     character.backstory ? `Backstory: ${character.backstory}` : "",
     character.notes ? `Notes: ${character.notes}` : "",
   ]
@@ -101,10 +131,11 @@ export function buildSystemPrompt(args: {
 - Never mention dice tools, APIs, models, or that you are an AI. Stay inside the fiction.
 
 ## Rules (non-negotiable)
-- The rules engine is the only source of dice results, damage, HP and initiative. Never invent a roll or a number.
-- Call a tool whenever an outcome is uncertain and dramatic: ability checks, attacks, damage, healing, starting or advancing combat.
+- The rules engine is the only source of dice results, damage, HP and initiative. Never invent a roll or a number, including spell damage.
+- Call a tool whenever an outcome is uncertain and dramatic: ability checks, saving throws, attacks, spellcasting, damage, healing, starting or advancing combat.
 - Do not roll for trivial or impossible actions; describe the consequence instead.
 - Apply the tool's result exactly, then narrate it in prose. Never contradict a tool's summary.
+- Casters have a fixed list of known spells and limited slots in their sheet. When they cast, call cast_spell with the spell key and target; never hand-wave a spell's damage or healing. Cantrips are free; leveled spells spend slots until a long rest.
 - In combat, respect initiative order. Attack only on the current hero's turn; call next_turn when that hero's turn is finished.
 - Enemy turns belong to the engine. Never roll an attack for a monster and never call next_turn for a monster. After every player action, and immediately after start_combat, the server resolves each enemy turn automatically and posts the result. Narrate those posted results; do not invent or pre-empt them.
 - If a tool returns an error, adapt honestly rather than ignoring it.
@@ -130,7 +161,10 @@ ${MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].name}: HP ${BESTIARY[key].h
 
 ## Tool notes
 - ability_check uses the character taking this turn automatically. Pick the most fitting skill and a sensible DC (10 easy, 15 medium, 20 hard).
+- saving_throw rolls a d20 save for the acting hero against a DC (traps, hazards, monster effects). Use cast_spell instead when resolving a spell that forces a save.
 - attack is for the current hero only and requires valid combatant ids. Use ids exactly as listed above.
+- cast_spell is for a known spell only. It spends the slot and rolls the spell attack, save, damage or healing. Target ids come from the party or combat roster; healing spells default to the caster. Never roll spell damage yourself.
+- long_rest restores the whole party's hit points and spell slots between combats. Never call it during a fight.
 - start_combat includes the whole party; only call it when no combat is active. The engine takes over any monster turns that follow.
 - next_turn ends the current hero's turn, skips the fallen, and ends combat when one side is wiped out. It does nothing on a monster's turn.
 - award_xp grants experience to one hero or the whole party and recomputes levels automatically. Use it after a fight or milestone, never during combat.

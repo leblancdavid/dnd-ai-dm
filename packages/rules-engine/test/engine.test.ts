@@ -23,6 +23,20 @@ import {
   startCombat,
   xpForLevel,
   xpToNextLevel,
+  SPELLS,
+  cantripDiceMultiplier,
+  knownSpellsFor,
+  maxSpellLevelFor,
+  restoreSpellSlots,
+  savingThrow,
+  savingThrowModifier,
+  spellAttackBonus,
+  spellDamageExpression,
+  spellDamageRoll,
+  spellHealingRoll,
+  spellSaveDC,
+  spellSlotsFor,
+  spendSpellSlot,
   type Rng,
   type MonsterKey,
 } from "../src";
@@ -46,6 +60,7 @@ const character: Character = {
   className: "fighter",
   level: 1,
   xp: 0,
+  slotsUsed: [],
   abilities: { str: 15, dex: 13, con: 14, int: 8, wis: 12, cha: 10 },
   maxHp: 12,
   hp: 12,
@@ -455,3 +470,105 @@ const monsterCombatant: Combatant = {
   initiative: 13,
   conditions: [],
 };
+
+describe("spells", () => {
+  const wizard: Character = {
+    ...character,
+    id: "pc-wiz",
+    className: "wizard",
+    level: 1,
+    abilities: { str: 8, dex: 13, con: 14, int: 16, wis: 12, cha: 10 },
+    maxHp: 8,
+    hp: 8,
+    ac: 11,
+    skills: ["arcana"],
+  };
+
+  it("knows only the spells a class can cast at its level", () => {
+    const levelOne = knownSpellsFor("wizard", 1).map((spell) => spell.key);
+    expect(levelOne).toContain("fire_bolt");
+    expect(levelOne).toContain("magic_missile");
+    expect(levelOne).not.toContain("cure_wounds");
+
+    expect(knownSpellsFor("cleric", 1).map((spell) => spell.key)).toContain(
+      "sacred_flame",
+    );
+    expect(knownSpellsFor("fighter", 5)).toEqual([]);
+    expect(maxSpellLevelFor("wizard", 1)).toBe(1);
+    expect(maxSpellLevelFor("wizard", 3)).toBe(2);
+    expect(maxSpellLevelFor("wizard", 5)).toBe(3);
+    expect(maxSpellLevelFor("fighter", 10)).toBe(0);
+  });
+
+  it("uses the SRD slot progression for full and half casters", () => {
+    expect(spellSlotsFor("wizard", 1)).toEqual([2]);
+    expect(spellSlotsFor("cleric", 3)).toEqual([4, 2]);
+    expect(spellSlotsFor("wizard", 5)).toEqual([4, 3, 2]);
+    expect(spellSlotsFor("ranger", 1)).toEqual([]);
+    expect(spellSlotsFor("ranger", 2)).toEqual([2]);
+    expect(spellSlotsFor("fighter", 5)).toEqual([]);
+  });
+
+  it("derives spell save DC and spell attack bonus from the casting ability", () => {
+    // INT 16 (+3) and proficiency +2.
+    expect(spellSaveDC(wizard)).toBe(13);
+    expect(spellAttackBonus(wizard)).toBe(5);
+    expect(spellSaveDC({ ...wizard, className: "fighter" })).toBeNull();
+  });
+
+  it("scales cantrips by tier and upcasts leveled damage", () => {
+    expect(cantripDiceMultiplier(1)).toBe(1);
+    expect(cantripDiceMultiplier(5)).toBe(2);
+    expect(cantripDiceMultiplier(11)).toBe(3);
+    expect(cantripDiceMultiplier(17)).toBe(4);
+
+    expect(spellDamageExpression(SPELLS.fire_bolt, 1, 0)).toBe("1d10");
+    expect(spellDamageExpression(SPELLS.fire_bolt, 5, 0)).toBe("2d10");
+    expect(spellDamageExpression(SPELLS.fire_bolt, 17, 0)).toBe("4d10");
+    expect(spellDamageExpression(SPELLS.burning_hands, 5, 2)).toBe("4d6");
+    expect(spellDamageExpression(SPELLS.magic_missile, 5, 1)).toBe("3d4+3");
+    expect(spellDamageExpression(SPELLS.cure_wounds, 1, 1)).toBeNull();
+  });
+
+  it("rolls spell damage and healing with the caster's modifier", () => {
+    const damage = spellDamageRoll(SPELLS.fire_bolt, 1, 0, seq(0.5));
+    expect(damage?.total).toBe(6);
+
+    const heal = spellHealingRoll(SPELLS.cure_wounds, 1, 3, seq(0.5));
+    expect(heal?.expression).toBe("1d8+3");
+    expect(heal?.total).toBe(8);
+  });
+
+  it("spends slots until exhausted and restores them on a long rest", () => {
+    const first = spendSpellSlot(wizard, 1);
+    if (!first.ok) throw new Error(first.error);
+    expect(first.remaining).toBe(1);
+    expect(first.character.slotsUsed).toEqual([1]);
+
+    const second = spendSpellSlot(first.character, 1);
+    if (!second.ok) throw new Error(second.error);
+    expect(second.remaining).toBe(0);
+
+    expect(spendSpellSlot(second.character, 1).ok).toBe(false);
+    expect(spendSpellSlot(wizard, 2).ok).toBe(false);
+    expect(restoreSpellSlots(second.character).slotsUsed).toEqual([]);
+  });
+
+  it("resolves saving throws by total only, with class proficiency", () => {
+    const success = savingThrow({ modifier: 2, dc: 15, rng: seq(0.7) });
+    expect(success.natural).toBe(15);
+    expect(success.total).toBe(17);
+    expect(success.success).toBe(true);
+
+    // Unlike ability checks, a natural 20 is not an automatic save success.
+    const natural = savingThrow({ modifier: 0, dc: 30, rng: seq(0.99) });
+    expect(natural.natural).toBe(20);
+    expect(natural.success).toBe(false);
+
+    // Wizard save proficiencies: INT and WIS.
+    expect(savingThrowModifier(wizard, "int")).toBe(5);
+    expect(savingThrowModifier(wizard, "wis")).toBe(3);
+    expect(savingThrowModifier(wizard, "str")).toBe(-1);
+  });
+});
+

@@ -1,0 +1,303 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import type {
+  Campaign,
+  Character,
+  ClassName,
+  Combatant,
+  CombatState,
+  Player,
+} from "@dnd/shared";
+import { BESTIARY, createCharacterDraft } from "@dnd/rules-engine";
+
+// Tools open the same SQLite module as the server, so point it at a throwaway
+// database before importing them. No listener or real narration is involved.
+process.env.DM_MODE = "mock";
+process.env.LOG_LEVEL = "silent";
+process.env.LOREKEEPER_NO_LISTEN = "1";
+process.env.DB_PATH = path.join(
+  tmpdir(),
+  `lorekeeper-tools-${process.pid}-${randomUUID()}.db`,
+);
+
+const { buildTools } = await import("../src/tools");
+type Tools = ReturnType<typeof buildTools>;
+type ToolContext = import("../src/tools").ToolContext;
+
+const campaign: Campaign = {
+  id: "campaign-1",
+  name: "The Drowned Bell",
+  setting: "a rain-soaked frontier town",
+  tone: "grim",
+  premise: "",
+  summary: "",
+  joinCode: "ABC12",
+  createdAt: new Date(0).toISOString(),
+  updatedAt: new Date(0).toISOString(),
+};
+
+const dm: Player = {
+  id: "player-dm",
+  campaignId: campaign.id,
+  name: "Dungeon Master",
+  role: "dm",
+  characterId: null,
+  createdAt: new Date(0).toISOString(),
+};
+
+const player: Player = {
+  id: "player-1",
+  campaignId: campaign.id,
+  name: "Ada",
+  role: "player",
+  characterId: null,
+  createdAt: new Date(0).toISOString(),
+};
+
+interface ToolResult {
+  ok: boolean;
+  error?: string;
+  summary?: string;
+  slotLevel?: number;
+  targetHp?: number | null;
+}
+
+async function run(
+  tools: Tools,
+  name: keyof Tools,
+  input: unknown,
+): Promise<ToolResult> {
+  const entry = tools[name] as unknown as {
+    execute: (args: unknown) => Promise<ToolResult>;
+  };
+  return entry.execute(input);
+}
+
+function makeCharacter(className: ClassName, id: string, overrides: Partial<Character> = {}): Character {
+  const draft = createCharacterDraft({
+    name: `Hero ${id}`,
+    ancestry: "Human",
+    className,
+    abilities:
+      className === "wizard"
+        ? { str: 8, dex: 13, con: 14, int: 16, wis: 12, cha: 10 }
+        : className === "cleric"
+          ? { str: 12, dex: 10, con: 14, int: 8, wis: 16, cha: 13 }
+          : undefined,
+  });
+  return {
+    id,
+    campaignId: campaign.id,
+    playerId: player.id,
+    ...draft,
+    ...overrides,
+    createdAt: new Date(0).toISOString(),
+  };
+}
+
+function combatWith(hero: Character): CombatState {
+  const goblin = BESTIARY.goblin;
+  const pc: Combatant = {
+    id: hero.id,
+    name: hero.name,
+    kind: "pc",
+    playerId: hero.playerId,
+    hp: hero.hp,
+    maxHp: hero.maxHp,
+    ac: hero.ac,
+    initiative: 15,
+    conditions: [],
+  };
+  const monster: Combatant = {
+    id: "mon-1",
+    name: goblin.name,
+    kind: "monster",
+    monsterKind: "goblin",
+    hp: goblin.hp,
+    maxHp: goblin.hp,
+    ac: goblin.ac,
+    initiative: 10,
+    conditions: [],
+  };
+  return { active: true, round: 1, turnIndex: 0, combatants: [pc, monster] };
+}
+
+interface Harness {
+  tools: Tools;
+  party: () => Character[];
+  combat: () => CombatState | null;
+}
+
+function harness(
+  party: Character[],
+  options: { actingId?: string | null; combat?: CombatState | null } = {},
+): Harness {
+  let currentParty = party.map((character) => ({ ...character }));
+  let currentCombat = options.combat ?? null;
+  const actingId = options.actingId ?? null;
+  const context: ToolContext = {
+    campaign,
+    players: [dm, player],
+    get party() {
+      return currentParty;
+    },
+    actor: player,
+    get actingCharacter() {
+      return actingId
+        ? (currentParty.find((character) => character.id === actingId) ?? null)
+        : null;
+    },
+    get combat() {
+      return currentCombat;
+    },
+    saveCombat(next) {
+      currentCombat = next;
+    },
+    saveCharacter(next) {
+      currentParty = currentParty.map((character) =>
+        character.id === next.id ? next : character,
+      );
+    },
+    appendSummary() {
+      // No campaign summary in these focused tool tests.
+    },
+  };
+  return {
+    tools: buildTools(context),
+    party: () => currentParty,
+    combat: () => currentCombat,
+  };
+}
+
+describe("cast_spell tool", () => {
+  it("rejects spells from a class without spellcasting", async () => {
+    const fighter = makeCharacter("fighter", "pc-fighter");
+    const h = harness([fighter], { actingId: fighter.id });
+    const result = await run(h.tools, "cast_spell", {
+      spell: "fire_bolt",
+      targetId: fighter.id,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /cannot cast spells/);
+  });
+
+  it("spends a slot and applies automatic damage", async () => {
+    const wizard = makeCharacter("wizard", "pc-wizard");
+    const h = harness([wizard], {
+      actingId: wizard.id,
+      combat: combatWith(wizard),
+    });
+
+    const first = await run(h.tools, "cast_spell", {
+      spell: "magic_missile",
+      targetId: "mon-1",
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.slotLevel, 1);
+    assert.ok(
+      (h.combat()?.combatants.find((combatant) => combatant.id === "mon-1")
+        ?.hp ?? 99) < BESTIARY.goblin.hp,
+    );
+    assert.deepEqual(
+      h.party().find((character) => character.id === wizard.id)?.slotsUsed,
+      [1],
+    );
+
+    const second = await run(h.tools, "cast_spell", {
+      spell: "magic_missile",
+      targetId: "mon-1",
+    });
+    assert.equal(second.ok, true);
+    assert.deepEqual(
+      h.party().find((character) => character.id === wizard.id)?.slotsUsed,
+      [2],
+    );
+
+    const exhausted = await run(h.tools, "cast_spell", {
+      spell: "magic_missile",
+      targetId: "mon-1",
+    });
+    assert.equal(exhausted.ok, false);
+    assert.match(exhausted.error ?? "", /spell slots/);
+  });
+
+  it("does not spend slots on cantrips", async () => {
+    const wizard = makeCharacter("wizard", "pc-cantrip");
+    const h = harness([wizard], {
+      actingId: wizard.id,
+      combat: combatWith(wizard),
+    });
+
+    const result = await run(h.tools, "cast_spell", {
+      spell: "fire_bolt",
+      targetId: "mon-1",
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.slotLevel, 0);
+    assert.deepEqual(
+      h.party().find((character) => character.id === wizard.id)?.slotsUsed,
+      [],
+    );
+  });
+
+  it("heals the caster when no target is given", async () => {
+    const cleric = makeCharacter("cleric", "pc-cleric", { hp: 2 });
+    const h = harness([cleric], { actingId: cleric.id });
+
+    const result = await run(h.tools, "cast_spell", {
+      spell: "cure_wounds",
+    });
+    assert.equal(result.ok, true);
+    const healed = h.party().find((character) => character.id === cleric.id);
+    assert.ok((healed?.hp ?? 0) > 2);
+    assert.deepEqual(healed?.slotsUsed, [1]);
+  });
+
+  it("refuses a cast out of turn during combat", async () => {
+    const wizard = makeCharacter("wizard", "pc-waiting");
+    const combat = combatWith(wizard);
+    const h = harness([wizard], {
+      actingId: wizard.id,
+      // The goblin owns the turn.
+      combat: { ...combat, turnIndex: 1 },
+    });
+
+    const result = await run(h.tools, "cast_spell", {
+      spell: "fire_bolt",
+      targetId: "mon-1",
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /turn/);
+  });
+});
+
+describe("long_rest tool", () => {
+  it("restores hit points and spell slots", async () => {
+    const wizard = makeCharacter("wizard", "pc-rest", {
+      hp: 1,
+      slotsUsed: [2],
+    });
+    const h = harness([wizard], { actingId: wizard.id });
+
+    const result = await run(h.tools, "long_rest", {});
+    assert.equal(result.ok, true);
+    const rested = h.party().find((character) => character.id === wizard.id);
+    assert.equal(rested?.hp, rested?.maxHp);
+    assert.deepEqual(rested?.slotsUsed, []);
+  });
+
+  it("refuses to rest during combat", async () => {
+    const wizard = makeCharacter("wizard", "pc-nap");
+    const h = harness([wizard], {
+      actingId: wizard.id,
+      combat: combatWith(wizard),
+    });
+
+    const result = await run(h.tools, "long_rest", {});
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /combat/);
+  });
+});

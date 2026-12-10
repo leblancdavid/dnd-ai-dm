@@ -23,6 +23,14 @@ invent a roll or quietly heal a character.
   (host panel or `award_xp` tool). The rules engine derives level from the SRD
   XP table, rolls in average hit-die gains, raises proficiency at tier
   boundaries and caps at level 20.
+- **Spellcasting** — wizards, clerics and rangers get SRD spell slots and a
+  level-appropriate spell list. The `cast_spell` tool spends the slot and rolls
+  spell attacks, saving throws, damage and healing in the engine; cantrips
+  scale at levels 5, 11 and 17, leveled spells upcast, and a long rest restores
+  slots. Sheets show known spells, save DC and remaining slot pips.
+- **Saving throws** — class save proficiencies are applied automatically, both
+  by the `saving_throw` tool and by spells that force a save (with half damage
+  on a success where the spell says so).
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
@@ -110,8 +118,9 @@ Request flow for an action:
 2. The server builds a system prompt with the campaign, party and combat state,
    then calls OpenAI (`streamText`, six tool steps max) or mock narration.
 3. Tool calls hit the deterministic engine — `roll_dice`, `ability_check`,
-   `attack`, `start_combat`, `spawn_monster`, `apply_damage`, `heal`,
-   `next_turn`, `end_combat`, `remember`.
+   `saving_throw`, `attack`, `cast_spell`, `long_rest`, `start_combat`,
+   `spawn_monster`, `apply_damage`, `heal`, `next_turn`, `end_combat`,
+   `remember`.
 4. Text deltas and tool results stream over SSE; the finished message and fresh
    state are persisted and broadcast to every device.
 5. After a player action, the server advances the hero's turn if the model did
@@ -184,7 +193,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
   block the microphone. Put the host behind HTTPS (reverse proxy or tunnel) for
   LAN voice.
 - The rules engine is a compact 5e-style subset, not a full SRD implementation
-  (no spells, saves, conditions beyond the basics, or multiclassing).
+  (a short spell list, no prepared spells, and no conditions beyond the basics
+  or multiclassing).
 - One campaign per DM session; no accounts, cloud sync or spectator mode.
 - In mock mode the DM's narration is canned and it does not call combat tools;
   use the host **Start combat** panel to exercise the engine, including automatic
@@ -196,7 +206,7 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 ## Roadmap
 
-- Spells, saving throws and level-up choices (feats, ability increases).
+- Level-up choices (feats, ability increases) and prepared/choice spell lists.
 - Monster stat blocks surfaced in the initiative panel.
 - Campaign export/import and optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.
