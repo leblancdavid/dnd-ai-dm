@@ -225,7 +225,8 @@ export const SPELLS: Record<SpellKey, Spell> = {
     attackType: "ranged",
     damage: "4d6",
     damageType: "radiant",
-    description: "A flash of light sears one creature and leaves it exposed.",
+    upcastDice: 1,
+    description: "The next attack against a creature hit by the bolt has advantage until the end of your next turn.",
   },
   inflict_wounds: {
     key: "inflict_wounds",

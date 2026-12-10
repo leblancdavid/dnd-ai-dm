@@ -18,9 +18,10 @@ invent a roll or quietly heal a character.
 - **Session continuity** — the host can pause or resume a session. Directed
   free-play decisions stay pending while paused, and players can choose a
   suggestion, type or dictate their own answer, pass, or do nothing.
-- **Campaign journal** — the host records travel along connected routes and
-  adds or updates public quests. Players see the current location, visited
-  areas and travelled routes. The DM uses the saved journal when narrating.
+- **Campaign journal** — the host records travel and travel time, public quests,
+  discovered clues, puzzle and trap outcomes, milestones, NPC updates, and claimed rewards.
+  A triggered trap can call for a server-rolled Dexterity save and apply damage.
+  Pausing a session saves a recap in the journal.
 - **Multi-device tables** — host console at `#/dm`, players at `#/play`; join by
   short code or shared invite link. The server owns players, turns and combat.
 - **Characters** — six SRD-style classes, standard array or 4d6-drop-lowest,
@@ -52,6 +53,10 @@ invent a roll or quietly heal a character.
 - **Saving throws** — class save proficiencies are applied automatically, both
   by the `saving_throw` tool and by spells that force a save (with half damage
   on a success where the spell says so).
+- **Supplies and equipment** — prepared rewards can give a usable healing potion
+  or equipment from a small catalog. Heroes can change equipped gear in free
+  play and spend Hit Dice on a short rest. Fighters can use Second Wind once per
+  short or long rest.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
@@ -64,10 +69,23 @@ invent a roll or quietly heal a character.
   numbers, so the table and the model agree on what each creature can do.
 - **Host combat controls** — the DM can start a fight from the sidebar by
   picking monsters, without waiting for the model to call a tool.
-- **Positioned encounters** — choose a close-quarters or open-approach layout
-  for named positions, paths, and an exit. Players spend movement along paths,
+- **Positioned encounters** — choose a close-quarters, open-approach, or barricaded
+  layout. The barricade provides half cover, and difficult paths cost double
+  movement. Players spend movement along paths,
   can Dash, and see which targets are in range. Theater of the mind is still
-  available. Exits give the host a place to adjudicate retreat.
+  available. Monsters use one opportunity attack between their turns when a hero
+  leaves reach. Disengage prevents those reactions for the turn. At an exit, a
+  hero can spend 5 ft of movement to retreat and leave initiative.
+- **Combat effects** — Dodge grants Dexterity save advantage and can impose
+  disadvantage on incoming attacks. Positioned wolves, dire wolves and giant
+  rats use Pack Tactics. Guiding Bolt grants advantage on the next attack
+  against its target for a limited time; Shocking Grasp prevents reactions
+  until the target's next turn.
+- **Dying and recovery** — heroes at 0 HP roll death saves on their turn.
+  Damage while downed can cause failures or instant death. Allies can use an
+  action to attempt a DC 10 Wisdom (Medicine) check, or heal a living hero.
+  The host can resolve pending saves or wait for a stable hero to recover 1 HP
+  outside combat. Health states and save counts survive backups.
 - **Seat recovery** — every device receives a short recovery code. Lost a
   connection or switched phones? Enter the code at the join screen to reclaim
   the same seat and character. The host can rename seats, rotate recovery codes
@@ -213,7 +231,7 @@ SQLite file. Delete it to reset.
 - `POST /api/join` — join by code; pass `seatCode` to reclaim an existing seat.
 - `GET /api/table` and `GET /api/table/events?token=…` — snapshot and SSE feed.
 - `PATCH /api/table/session` — host pauses or resumes the session.
-- `PATCH /api/table/progress` — host records travel or quest changes using the
+- `PATCH /api/table/progress` — host records travel, quest changes or prepared outcomes using the
   current journal revision.
 - `POST /api/table/decisions` — host requests a directed free-play decision.
 - `POST /api/table/decisions/:id/answer` — the requested player answers or passes.
@@ -241,7 +259,13 @@ SQLite file. Delete it to reset.
 - `POST /api/table/combat/start` — host starts a fight from chosen monsters.
 - `POST /api/table/actions` — submit a turn action (202; result arrives via SSE).
 - `POST /api/table/combat/actions` — active player attacks, casts a supported
-  spell, moves, Dashes, or ends their turn using the current turn ID.
+  spell, moves, Dashes, Disengages, Dodges, retreats, stabilizes an ally, rolls a
+  death save, drinks a potion, uses Second Wind, or ends their turn using the
+  current turn ID.
+- `POST /api/table/characters/:id/supplies` — owner or host equips gear, drinks
+  a potion, uses Second Wind, or spends Hit Dice outside combat.
+- `POST /api/table/characters/:id/recovery` — host resolves a death save or
+  waits for natural recovery outside combat.
 - `POST /api/table/advance` — host advances the turn (monsters resolve in the
   engine).
 - `POST /api/table/end-combat` — host ends combat.

@@ -8,9 +8,11 @@ import {
   type CampaignPlayView,
 } from "./campaign-play";
 import type { EncounterLayout, EncounterPreset } from "./encounter-layout";
+import { EquipmentSchema, GearKeySchema } from "./equipment";
 
 export * from "./campaign-play";
 export * from "./encounter-layout";
+export * from "./equipment";
 
 /* ------------------------------------------------------------------ */
 /* Abilities & skills                                                  */
@@ -121,6 +123,47 @@ export const FEAT_KEYS = ["tough", "alert", "observant", "skilled"] as const;
 export type FeatKey = (typeof FEAT_KEYS)[number];
 export const FeatKeySchema = z.enum([...FEAT_KEYS] as [FeatKey, ...FeatKey[]]);
 
+export const LifeStateSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("dying"),
+    successes: z.number().int().min(0).max(2),
+    failures: z.number().int().min(0).max(2),
+  }),
+  z.object({ status: z.literal("stable") }),
+  z.object({ status: z.literal("dead") }),
+]);
+export type LifeState = z.infer<typeof LifeStateSchema>;
+
+export const CharacterSuppliesSchema = z.object({
+  revision: z.number().int().nonnegative().safe(),
+  healingPotions: z.number().int().min(0).max(99),
+  hitDiceSpent: z.number().int().min(0).max(20),
+  secondWindSpent: z.boolean().optional(),
+  equipment: EquipmentSchema.optional(),
+});
+export type CharacterSupplies = z.infer<typeof CharacterSuppliesSchema>;
+
+export const UseSuppliesSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("drink-potion"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("second-wind"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({
+    kind: z.literal("equip"),
+    revision: CharacterSuppliesSchema.shape.revision,
+    slot: z.enum(["weapon", "armor"]),
+    item: GearKeySchema.nullable(),
+  }),
+  z.object({
+    kind: z.literal("short-rest"),
+    revision: CharacterSuppliesSchema.shape.revision,
+    hitDice: z.number().int().min(0).max(20),
+  }),
+]);
+export type UseSuppliesInput = z.infer<typeof UseSuppliesSchema>;
+
+export function characterSupplies(character: Pick<Character, "supplies">): CharacterSupplies {
+  return character.supplies ?? { revision: 0, healingPotions: 0, hitDiceSpent: 0 };
+}
+
 export interface Character {
   id: string;
   campaignId: string;
@@ -149,6 +192,9 @@ export interface Character {
   abilities: AbilityScores;
   maxHp: number;
   hp: number;
+  /** State at zero hit points. Older records may not have this field. */
+  life?: LifeState;
+  supplies?: CharacterSupplies;
   ac: number;
   proficiencyBonus: number;
   skills: Skill[];
@@ -174,20 +220,31 @@ export interface Player {
 
 export type CombatantKind = "pc" | "monster";
 
+export const GuidingLightSchema = z.object({
+  sourceId: z.string().min(1),
+  expiresRound: z.number().int().positive(),
+});
+
 export interface Combatant {
   id: string;
   name: string;
   kind: CombatantKind;
+  guidingLight?: z.infer<typeof GuidingLightSchema>;
   /** Owning player id for player characters. */
   playerId?: string | null;
   /** Bestiary key for monsters. */
   monsterKind?: string;
   hp: number;
+  life?: LifeState;
   maxHp: number;
   ac: number;
   initiative: number;
   conditions: string[];
   zoneId?: string;
+  /** Remains in the combat log and roster, but no longer participates in the encounter. */
+  withdrawn?: boolean;
+  /** An automatic reaction already spent since this combatant's last turn began. */
+  reactionSpent?: boolean;
 }
 
 export interface CombatState {
@@ -204,8 +261,10 @@ export const CombatTurnSchema = z.object({
   id: z.string().min(1),
   action: z.enum(["other", "cantrip", "leveled-spell"]).nullable(),
   bonusSpell: z.boolean(),
+  bonusActionUsed: z.boolean().optional(),
   movementSpent: z.number().int().nonnegative().optional(),
   dashed: z.boolean().optional(),
+  disengaged: z.boolean().optional(),
 });
 export type CombatTurn = z.infer<typeof CombatTurnSchema>;
 
@@ -220,6 +279,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({ kind: z.literal("end-turn"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("death-save"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("move"),
     turnId: z.string().min(1),
@@ -227,8 +288,27 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     expectedMovementSpent: z.number().int().nonnegative(),
   }),
   z.object({ kind: z.literal("dash"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("disengage"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("drink-potion"), turnId: z.string().min(1) }),
+  z.object({
+    kind: z.literal("retreat"),
+    turnId: z.string().min(1),
+    expectedMovementSpent: z.number().int().nonnegative(),
+  }),
 ]);
 export type CombatActionInput = z.infer<typeof CombatActionSchema>;
+
+export const RecoveryInputSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("death-save"),
+    successes: z.number().int().min(0).max(2),
+    failures: z.number().int().min(0).max(2),
+  }),
+  z.object({ kind: z.literal("wait-for-recovery") }),
+]);
+export type RecoveryInput = z.infer<typeof RecoveryInputSchema>;
 
 /* ------------------------------------------------------------------ */
 /* Campaign & chat                                                     */

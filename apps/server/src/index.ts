@@ -22,13 +22,16 @@ import {
   NewCharacterSchema,
   PrepareSpellsSchema,
   RequestDecisionSchema,
+  RecoveryInputSchema,
   RULESET,
   SendMessageSchema,
   SessionStatusSchema,
   TakeFeatSchema,
   UpdateCharacterSchema,
   UpdatePlayerSchema,
+  UseSuppliesSchema,
   campaignProgress,
+  characterSupplies,
   type Campaign,
   type CampaignPlay,
   type CampaignPlayView,
@@ -55,14 +58,26 @@ import {
   combatTurn,
   createCharacterDraft,
   currentCombatant,
+  describeDeathSave,
+  equalLife,
   encounterLayout,
-  moveCombatant,
+  isDying,
+  lifeAtZero,
   prepareSpells,
+  recoverStableHero,
   removeCombatant,
   resolveMonsterTurn,
+  resolveCombatDeathSave,
+  resolvePlayerMove,
+  resolveRetreat,
+  rollDeathSave,
   spendCombatAction,
   startCombat,
   supportsCombatSpell,
+  stabilizationTargets,
+  tryStabilize,
+  useSupplies,
+  withCombatantVitality,
   type MonsterKey,
   type MonsterTurnResult,
 } from "@dnd/rules-engine";
@@ -298,6 +313,8 @@ function playView(play: CampaignPlay): CampaignPlayView {
       areas: (play.plan?.areas ?? []).filter(({ id }) => visited.has(id)).map(({ id, name }) => ({ id, name })),
       paths: progress.travelledPaths,
       quests: progress.quests,
+      elapsedMinutes: progress.elapsedMinutes,
+      exploration: progress.exploration,
     },
   };
 }
@@ -325,8 +342,8 @@ function syncPartyHp(campaignId: string, combat: CombatState): void {
   for (const combatant of combat.combatants) {
     if (combatant.kind !== "pc") continue;
     const character = getCharacterById(combatant.id);
-    if (character && character.hp !== combatant.hp) {
-      updateCharacter({ ...character, hp: combatant.hp });
+    if (character && (character.hp !== combatant.hp || !equalLife(character, combatant))) {
+      updateCharacter({ ...character, hp: combatant.hp, life: combatant.life });
     }
   }
 }
@@ -352,13 +369,15 @@ function dmMessage(campaignId: string, content: string): ChatMessage {
   };
 }
 
-function commitPlayUpdate(campaignId: string, play: CampaignPlay, message: ChatMessage) {
+function commitPlayUpdate(campaignId: string, play: CampaignPlay, message: ChatMessage, character?: Character) {
   inTransaction(() => {
+    if (character) updateCharacter(character);
     saveCampaignPlay(campaignId, play);
     insertMessage(message);
   });
   broadcast(campaignId, { type: "campaign-play", play: playView(play) });
   broadcast(campaignId, { type: "message", message });
+  if (character) broadcastState(campaignId);
 }
 
 function recordDecision(campaignId: string, play: CampaignPlay, input: RequestDecisionInput, target: Player) {
@@ -371,10 +390,23 @@ function persistCombat(campaignId: string, combat: CombatState): void {
   saveCombat(campaignId, combat.active ? combat : null);
 }
 
-function combatOutcomeMessage(outcome: "victory" | "defeat"): string {
+function combatOutcomeMessage(outcome: "victory" | "defeat" | "retreat"): string {
+  if (outcome === "retreat") return "**Retreat.** No heroes remain in the fight. Any downed heroes were left behind.";
   return outcome === "victory"
     ? "**Victory.** The last enemy falls, and combat ends."
     : "**Defeat.** The party is down, and combat ends.";
+}
+
+function deathSaveMessage(campaignId: string, save: NonNullable<ReturnType<typeof resolveCombatDeathSave>>): ChatMessage {
+  const { target, natural } = save;
+  return {
+    ...dmMessage(campaignId, describeDeathSave(target.name, natural, target)),
+    toolEvents: [{
+      name: "death_save",
+      input: { characterId: target.id },
+      result: { natural, hp: target.hp, life: target.life },
+    }],
+  };
 }
 
 function persistMonsterTurn(campaignId: string, result: MonsterTurnResult): void {
@@ -402,7 +434,7 @@ function persistMonsterTurn(campaignId: string, result: MonsterTurnResult): void
 }
 
 /**
- * Resolves every enemy turn until it reaches a living player character or the
+ * Resolves every enemy turn until it reaches a player's turn or the
  * fight ends. Monster attacks never go through the language model.
  */
 function runMonsterTurns(campaignId: string): void {
@@ -611,6 +643,8 @@ app.post("/api/campaigns", async (request, reply) => {
         visitedAreaIds: [plan.openingAreaId],
         travelledPaths: [],
         quests: [{ id: newId(), title: scenario.quest, status: "active" }],
+        elapsedMinutes: 0,
+        exploration: [],
       },
     });
     const code = uniqueSeatCode(campaign.id);
@@ -710,10 +744,12 @@ app.patch("/api/table/progress", async (request, reply) => {
     return reply.code(409).send({ error: "Update the journal during free play." });
   }
   const play = getCampaignPlay(campaignId);
-  const result = applyProgressCommand(play, CampaignProgressCommandSchema.parse(request.body));
+  const result = applyProgressCommand(play, CampaignProgressCommandSchema.parse(request.body), getCharacters(campaignId));
   if (!result.ok) return reply.code(409).send({ error: result.error });
   play.progress = result.progress;
-  commitPlayUpdate(campaignId, play, dmMessage(campaignId, result.log));
+  const message = dmMessage(campaignId, result.log);
+  if (result.toolEvent) message.toolEvents = [result.toolEvent];
+  commitPlayUpdate(campaignId, play, message, result.character);
   return playView(play);
 });
 
@@ -732,6 +768,20 @@ app.patch("/api/table/session", async (request, reply) => {
   if (status !== play.session.status) {
     const ending = status === "paused";
     const number = play.session.number + (ending ? 0 : 1);
+    if (ending) {
+      const progress = campaignProgress(play);
+      const activeCombat = getCombat(campaignId);
+      const recap = {
+        number,
+        pausedAt: new Date().toISOString(),
+        location: play.plan?.areas.find(({ id }) => id === progress.currentAreaId)?.name ?? null,
+        openQuests: progress.quests.filter(({ status }) => status === "active").map(({ title }) => title),
+        pendingDecision: play.session.decision?.question ?? null,
+        combatRound: activeCombat?.active ? activeCombat.round : null,
+        latestOutcome: progress.exploration.at(-1)?.text ?? null,
+      };
+      play.session.recaps = [...(play.session.recaps ?? []), recap].slice(-30);
+    }
     play.session = { ...play.session, number, status };
     commitPlayUpdate(campaignId, play, dmMessage(
       campaignId,
@@ -1391,6 +1441,10 @@ app.post("/api/table/actions", async (request, reply) => {
         .code(409)
         .send({ error: `It is ${active?.name ?? "another player"}'s turn.` });
     }
+    const current = turn.activeCombatantId ? getCharacterById(turn.activeCombatantId) : null;
+    if (current && isDying(current)) {
+      return reply.code(409).send({ error: "Roll a death save before acting." });
+    }
   }
 
   const message: ChatMessage = {
@@ -1457,30 +1511,108 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   if (input.turnId !== combatTurn(combat).id) {
     return reply.code(409).send({ error: "That turn has already changed." });
   }
-  if (actor.hp <= 0) return reply.code(409).send({ error: "A downed character cannot take a combat action." });
+  if (actor.withdrawn || (actor.hp <= 0 && input.kind !== "death-save")) {
+    return reply.code(409).send({ error: "This character cannot take a combat action." });
+  }
 
   const applied = inTransaction(() => {
+    const messages: ChatMessage[] = [];
     let message: ChatMessage;
     let outcome = combatOutcome(combat);
-    if (input.kind === "end-turn") {
+    if (input.kind === "death-save") {
+      const saved = resolveCombatDeathSave(combat);
+      if (!saved) return { error: "This character does not need a death saving throw." };
+      outcome = saved.outcome;
+      persistCombat(campaignId, saved.state);
+      message = deathSaveMessage(campaignId, saved);
+    } else if (input.kind === "stabilize") {
+      const target = stabilizationTargets(combat, actor).find(({ id }) => id === input.targetId);
+      if (!target) return { error: "Choose a dying ally within 5 feet." };
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      const aid = tryStabilize(character, target);
+      if (!aid) return { error: "That ally no longer needs stabilization." };
+      persistCombat(campaignId, {
+        ...combat,
+        turn: spent.turn,
+        combatants: combat.combatants.map((candidate) =>
+          candidate.id === target.id ? withCombatantVitality(candidate, aid.target) : candidate,
+        ),
+      });
+      message = {
+        ...dmMessage(campaignId,
+          `${actor.name} tries to stabilize ${target.name}: Medicine ${aid.roll.total} vs DC ${aid.dc} — ${aid.success ? "stable at 0 HP" : "still dying"}.`),
+        toolEvents: [{ name: "stabilize", input, result: { roll: aid.roll, dc: aid.dc, success: aid.success } }],
+      };
+    } else if (input.kind === "end-turn") {
       const advanced = advanceTurn(combat);
       outcome = advanced.outcome;
       persistCombat(campaignId, advanced.state);
       message = dmMessage(campaignId, `${actor.name} ends their turn.`);
-    } else if (input.kind === "move") {
+    } else if (input.kind === "move" || input.kind === "retreat") {
       if (input.expectedMovementSpent !== (combat.turn?.movementSpent ?? 0)) {
         return { error: "Your position already changed. Choose a path from your current position." };
       }
-      const move = moveCombatant(combat, actor, input.zoneId);
-      if (!move.ok) return { error: move.error };
-      persistCombat(campaignId, move.state);
-      message = dmMessage(campaignId, `${actor.name} moves ${move.feet} ft to ${move.destination}.`);
-    } else if (input.kind === "dash") {
-      if (!combat.layout) return { error: "Dash is only available on a positioned encounter." };
+      const departure = input.kind === "move"
+        ? resolvePlayerMove(combat, actor, input.zoneId)
+        : resolveRetreat(combat, actor);
+      if (!departure.ok) return { error: departure.error };
+      outcome = departure.outcome;
+      persistCombat(campaignId, departure.state);
+      for (const { action, log } of departure.reactions) {
+        messages.push({
+          ...dmMessage(campaignId, log),
+          toolEvents: [{
+            name: "opportunity_attack",
+            input: { attackerId: action.monsterId, targetId: action.targetId },
+            result: action,
+          }],
+        });
+      }
+      message = dmMessage(campaignId, departure.log);
+    } else if (input.kind === "second-wind" || input.kind === "drink-potion") {
+      const currentTurn = combatTurn(combat);
+      const secondWind = input.kind === "second-wind";
+      if (secondWind && (currentTurn.bonusActionUsed || currentTurn.bonusSpell)) {
+        return { error: "Your bonus action has already been used." };
+      }
+      const spent = secondWind
+        ? { ok: true as const, turn: { ...currentTurn, bonusActionUsed: true } }
+        : spendCombatAction(currentTurn);
+      if (!spent.ok) return { error: spent.error };
+      const result = useSupplies(character, { kind: input.kind, revision: characterSupplies(character).revision });
+      if (!result.ok) return { error: result.error };
+      updateCharacter(result.target);
+      persistCombat(campaignId, {
+        ...combat,
+        turn: spent.turn,
+        combatants: combat.combatants.map((candidate) =>
+          candidate.id === actor.id ? withCombatantVitality(candidate, result.target) : candidate),
+      });
+      const hpRestored = result.target.hp - character.hp;
+      message = {
+        ...dmMessage(campaignId, `${character.name} ${result.action} and regains ${hpRestored} HP.`),
+        toolEvents: [{ name: input.kind, input, result: { roll: result.roll, hpRestored } }],
+      };
+    } else if (input.kind === "dodge") {
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      persistCombat(campaignId, { ...combat, turn: { ...spent.turn, dashed: true } });
-      message = dmMessage(campaignId, `${actor.name} uses Dash, gaining additional movement this turn.`);
+      persistCombat(campaignId, {
+        ...combat,
+        turn: spent.turn,
+        combatants: combat.combatants.map((candidate) =>
+          candidate.id === actor.id ? { ...candidate, conditions: [...candidate.conditions, "dodging"] } : candidate),
+      });
+      message = dmMessage(campaignId, `${actor.name} Dodges until the start of their next turn.`);
+    } else if (input.kind === "dash" || input.kind === "disengage") {
+      if (!combat.layout) return { error: "Dash and Disengage require a positioned encounter." };
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      const turn = input.kind === "dash" ? { ...spent.turn, dashed: true } : { ...spent.turn, disengaged: true };
+      persistCombat(campaignId, { ...combat, turn });
+      message = dmMessage(campaignId, input.kind === "dash"
+        ? `${actor.name} uses Dash, gaining additional movement this turn.`
+        : `${actor.name} Disengages; their movement will not provoke opportunity attacks this turn.`);
     } else {
       const spell = input.kind === "spell" ? SPELLS[input.spell] : undefined;
       if (spell && !supportsCombatSpell(spell)) {
@@ -1506,7 +1638,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         toolEvents: [{ name, input, result }],
       };
     }
-    const messages = [message];
+    messages.push(message);
     if (outcome !== "ongoing") {
       messages.push(dmMessage(campaignId, combatOutcomeMessage(outcome)));
     }
@@ -1515,10 +1647,103 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   });
   if ("error" in applied) return reply.code(409).send({ error: applied.error });
   for (const message of applied.messages) broadcast(campaignId, { type: "message", message });
-  if (input.kind === "end-turn") runMonsterTurns(campaignId);
+  runMonsterTurns(campaignId);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
   return { ok: true, turn: computeTurn(campaignId) };
+});
+
+app.post("/api/table/characters/:id/supplies", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== campaignId) {
+    return reply.code(404).send({ error: "Hero not found." });
+  }
+  if (auth.player.role !== "dm" && character.playerId !== auth.player.id) {
+    return reply.code(403).send({ error: "Only the hero's owner or the host can use their supplies." });
+  }
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
+    return reply.code(409).send({ error: "Use supplies during free play." });
+  }
+  const input = UseSuppliesSchema.parse(request.body);
+  const result = useSupplies(character, input);
+  if (!result.ok) return reply.code(409).send({ error: result.error });
+  const hpRestored = result.target.hp - character.hp;
+  const regained = "regainedSecondWind" in result && result.regainedSecondWind;
+  const healing = input.kind !== "equip" && (hpRestored > 0 || !regained) ? ` and regains ${hpRestored} HP` : "";
+  const recovery = regained ? " Second Wind is available again." : "";
+  const message: ChatMessage = {
+    ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
+    toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored } }],
+  };
+  inTransaction(() => {
+    updateCharacter(result.target);
+    insertMessage(message);
+    touchCampaign(campaignId);
+  });
+  broadcast(campaignId, { type: "message", message });
+  broadcastState(campaignId);
+  return result.target;
+});
+
+app.post("/api/table/characters/:id/recovery", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can advance recovery time outside combat." });
+  }
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
+    return reply.code(409).send({ error: "Use the initiative controls while combat is active or resolving." });
+  }
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== campaignId) {
+    return reply.code(404).send({ error: "Character not found." });
+  }
+  const input = RecoveryInputSchema.parse(request.body);
+  const life = lifeAtZero(character);
+  let target: Character;
+  let message: ChatMessage;
+  if (input.kind === "death-save") {
+    if (life?.status !== "dying" || life.successes !== input.successes || life.failures !== input.failures) {
+      return reply.code(409).send({ error: "The hero's death saves have changed." });
+    }
+    const save = rollDeathSave(character);
+    if (!save) return reply.code(409).send({ error: "This hero is not dying." });
+    target = save.target;
+    message = {
+      ...dmMessage(campaignId, describeDeathSave(target.name, save.natural, target)),
+      toolEvents: [{ name: "death_save", input: { characterId: id }, result: { natural: save.natural, life: target.life, hp: target.hp } }],
+    };
+  } else {
+    if (getCharacters(campaignId).some(isDying)) {
+      return reply.code(409).send({ error: "Resolve any dying heroes before waiting hours for recovery." });
+    }
+    const recovery = recoverStableHero(character);
+    if (!recovery) return reply.code(409).send({ error: "Only a stable hero at 0 HP can wait for natural recovery." });
+    target = recovery.target;
+    const elapsed = `${recovery.hours} ${recovery.hours === 1 ? "hour" : "hours"}`;
+    message = {
+      ...dmMessage(campaignId, `${target.name} regains 1 HP after ${elapsed} of recovery.`),
+      toolEvents: [{ name: "stable_recovery", input: { characterId: id }, result: { hours: recovery.hours, hp: target.hp } }],
+    };
+  }
+  inTransaction(() => {
+    updateCharacter(target);
+    insertMessage(message);
+    touchCampaign(campaignId);
+  });
+  broadcast(campaignId, { type: "message", message });
+  broadcastState(campaignId);
+  return target;
 });
 
 app.post("/api/table/advance", async (request, reply) => {
@@ -1541,6 +1766,17 @@ app.post("/api/table/advance", async (request, reply) => {
   if (current?.kind === "monster") {
     const result = resolveMonsterTurn(combat);
     if (result) persistMonsterTurn(auth.campaign.id, result);
+  } else if (current && isDying(current)) {
+    const save = resolveCombatDeathSave(combat);
+    if (save) {
+      const messages = [deathSaveMessage(auth.campaign.id, save)];
+      if (save.outcome !== "ongoing") messages.push(dmMessage(auth.campaign.id, combatOutcomeMessage(save.outcome)));
+      inTransaction(() => {
+        persistCombat(auth.campaign.id, save.state);
+        for (const message of messages) insertMessage(message);
+      });
+      for (const message of messages) broadcast(auth.campaign.id, { type: "message", message });
+    }
   } else {
     const { state, outcome } = advanceTurn(combat);
     persistCombat(auth.campaign.id, state);

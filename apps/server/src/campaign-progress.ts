@@ -1,14 +1,20 @@
 import {
   MAX_CAMPAIGN_QUESTS,
+  EXPLORATION_LABELS,
   campaignProgress,
+  characterSupplies,
+  explorationSource,
   type CampaignPlay,
   type CampaignProgress,
   type CampaignProgressCommand,
+  type Character,
+  type ToolEvent,
 } from "@dnd/shared";
+import { damageHero, gearName, lifeAtZero, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
 import { newId } from "./db";
 
-export function applyProgressCommand(play: CampaignPlay, command: CampaignProgressCommand):
-  { ok: true; progress: CampaignProgress; log: string } | { ok: false; error: string } {
+export function applyProgressCommand(play: CampaignPlay, command: CampaignProgressCommand, party: Character[]):
+  { ok: true; progress: CampaignProgress; log: string; character?: Character; toolEvent?: ToolEvent } | { ok: false; error: string } {
   const current = campaignProgress(play);
   if (command.revision !== current.revision) {
     return { ok: false, error: "Campaign progress changed. Try again with the latest journal." };
@@ -25,11 +31,14 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         return { ok: false, error: "Choose a destination connected to the party's current area." };
       }
       progress.currentAreaId = to;
+      progress.elapsedMinutes += command.minutes ?? 0;
+      if (!Number.isSafeInteger(progress.elapsedMinutes)) return { ok: false, error: "Travel time limit reached." };
       progress.visitedAreaIds = [...new Set([...current.visitedAreaIds, to])];
       if (!current.travelledPaths.some(samePath)) {
         progress.travelledPaths = [...current.travelledPaths, { from, to }];
       }
-      return { ok: true, progress, log: `**Travel.** The party arrives at ${area.name}.` };
+      const duration = command.minutes ? ` after ${command.minutes} min of travel` : "";
+      return { ok: true, progress, log: `**Travel.** The party arrives at ${area.name}${duration}.` };
     }
     case "add-quest": {
       if (current.quests.length >= MAX_CAMPAIGN_QUESTS) {
@@ -48,6 +57,64 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         entry.id === quest.id ? { ...entry, status: command.status } : entry,
       );
       return { ok: true, progress, log: `**Quest updated.** ${quest.title} — ${command.status}.` };
+    }
+    case "exploration": {
+      const { entry: kind, index, note, potionRecipientId, gearReward, hazard } = command;
+      const source = explorationSource(play.plan, kind, index);
+      if (!source || source.areaId !== current.currentAreaId) {
+        return { ok: false, error: "Choose a prepared entry in the party's current area." };
+      }
+      const matches = (entry: { kind: string; index: number }) => entry.kind === kind && entry.index === index;
+      if (kind !== "npc" && current.exploration.some(matches)) {
+        return { ok: false, error: "That outcome is already in the journal." };
+      }
+      const text = source.text ?? note;
+      if (!text) return { ok: false, error: "Enter a public outcome." };
+      if (potionRecipientId && gearReward) return { ok: false, error: "Choose one usable item for this reward." };
+      let character: Character | undefined;
+      let toolEvent: ToolEvent | undefined;
+      let detail = "";
+      if (potionRecipientId) {
+        const recipient = party.find(({ id }) => id === potionRecipientId);
+        if (kind !== "reward" || !recipient) return { ok: false, error: "Choose a hero at this table for the reward." };
+        const supplies = characterSupplies(recipient);
+        if (supplies.healingPotions >= 99) return { ok: false, error: "That hero cannot carry another potion." };
+        character = { ...recipient, supplies: {
+          ...supplies,
+          revision: supplies.revision + 1,
+          healingPotions: supplies.healingPotions + 1,
+        } };
+        detail = ` ${character.name} receives one Potion of Healing.`;
+      }
+      if (gearReward) {
+        const recipient = party.find(({ id }) => id === gearReward.recipientId);
+        if (kind !== "reward" || !recipient) return { ok: false, error: "Choose a hero at this table for the reward." };
+        const supplies = characterSupplies(recipient);
+        const equipment = supplies.equipment ?? { items: [], weapon: null, armor: null };
+        if (equipment.items.includes(gearReward.item)) return { ok: false, error: "That hero already owns this item." };
+        character = { ...recipient, supplies: {
+          ...supplies,
+          revision: supplies.revision + 1,
+          equipment: { ...equipment, items: [...equipment.items, gearReward.item] },
+        } };
+        detail = ` ${character.name} receives ${gearName(gearReward.item)}.`;
+      }
+      if (hazard) {
+        const target = party.find(({ id }) => id === hazard.targetId);
+        if (kind !== "trap" || !target || lifeAtZero(target)?.status === "dead") {
+          return { ok: false, error: "Choose a living hero at this table for the trap saving throw." };
+        }
+        const save = savingThrow({ modifier: savingThrowModifier(target, "dex"), dc: hazard.dexteritySaveDc });
+        const damage = save.success ? null : rollDice(hazard.damageDice, 6);
+        if (damage) character = damageHero(target, damage.total);
+        detail = ` ${target.name} ${save.success ? "succeeds on" : "fails"} a DC ${save.dc} Dexterity save (${save.total})${damage ? ` and takes ${damage.total} damage` : ""}.`;
+        toolEvent = { name: "trap_save", input: hazard, result: { save, damage, hp: character?.hp ?? target.hp } };
+      }
+      progress.exploration = [
+        ...current.exploration.filter((entry) => !matches(entry)),
+        { kind, index, areaId: source.areaId, text, ...(detail && { mechanicalResult: detail.trim() }) },
+      ];
+      return { ok: true, progress, character, toolEvent, log: `**${EXPLORATION_LABELS[kind]}.** ${text}${detail}` };
     }
   }
 }

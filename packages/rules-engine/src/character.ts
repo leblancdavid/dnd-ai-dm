@@ -1,4 +1,4 @@
-import type { Ability, ClassName, FeatKey, Skill, SpellKey } from "@dnd/shared";
+import type { Ability, Character, ClassName, CharacterSupplies, Equipment, FeatKey, GearKey, Skill, SpellKey } from "@dnd/shared";
 import { abilityModifier, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus } from "./feats";
 import { normalizePreparedSpells } from "./spells";
@@ -16,6 +16,38 @@ export interface ArmorPreset {
   base: number;
   addDex: boolean;
   addCon?: boolean;
+}
+
+const WEAPONS = {
+  quarterstaff: { name: "Quarterstaff (one-handed)", damage: "1d6", ability: "str" },
+  rapier: { name: "Rapier", damage: "1d8", ability: "dex" },
+} satisfies Record<NonNullable<Equipment["weapon"]>, WeaponPreset>;
+
+const ARMOR = {
+  studded_leather: { name: "Studded Leather", base: 12, maxDex: Infinity, classes: ["fighter", "barbarian", "rogue", "ranger", "cleric"] },
+  breastplate: { name: "Breastplate", base: 14, maxDex: 2, classes: ["fighter", "barbarian", "ranger", "cleric"] },
+} satisfies Record<NonNullable<Equipment["armor"]>, { name: string; base: number; maxDex: number; classes: ClassName[] }>;
+
+export function isGearWeapon(item: GearKey): item is NonNullable<Equipment["weapon"]> {
+  return item in WEAPONS;
+}
+
+export function gearName(item: GearKey): string {
+  return isGearWeapon(item) ? WEAPONS[item].name : ARMOR[item].name;
+}
+
+export function canEquipArmor(className: ClassName, armor: NonNullable<Equipment["armor"]>): boolean {
+  const classes: ClassName[] = ARMOR[armor].classes;
+  return classes.includes(className);
+}
+
+export function characterWeapon(character: Pick<Character, "className" | "abilities" | "supplies" | "proficiencyBonus">) {
+  const equipped = character.supplies?.equipment?.weapon;
+  const weapon: WeaponPreset = equipped ? WEAPONS[equipped] : CLASS_PRESETS[character.className].weapon;
+  const isProficient = equipped !== "rapier" || ["fighter", "barbarian", "rogue", "ranger"].includes(character.className);
+  const ability = equipped === "rapier" && character.abilities.str > character.abilities.dex ? "str" : weapon.ability;
+  const modifier = abilityModifier(character.abilities[ability]);
+  return { ...weapon, ability, modifier, attackBonus: modifier + (isProficient ? character.proficiencyBonus : 0) };
 }
 
 export interface ClassPreset {
@@ -236,7 +268,7 @@ export function applyLevel<T extends LevelableCharacter>(
     level: targetLevel,
     proficiencyBonus: proficiencyBonus(targetLevel),
     maxHp,
-    hp: Math.min(maxHp, character.hp + gained),
+    hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
   };
   return {
     character: normalizePreparedSpells(next),
@@ -285,8 +317,10 @@ export function rollAbilitiesFor(
 export function armorClassFor(
   preset: ClassPreset,
   abilities: Record<Ability, number>,
+  equipped?: Equipment["armor"],
 ): number {
   const dexMod = abilityModifier(abilities.dex);
+  if (equipped) return ARMOR[equipped].base + Math.min(dexMod, ARMOR[equipped].maxDex);
   const conMod = abilityModifier(abilities.con);
   return (
     preset.armor.base +
@@ -398,6 +432,7 @@ export interface AbilityIncreasable extends AsiState {
   ac: number;
   feats?: FeatKey[];
   preparedSpells?: SpellKey[];
+  supplies?: CharacterSupplies;
 }
 
 export type AbilityIncreaseResult<T> =
@@ -461,8 +496,8 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
       ...character,
       abilities,
       maxHp,
-      hp: Math.min(maxHp, character.hp + gained),
-      ac: armorClassFor(preset, abilities),
+      hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
+      ac: armorClassFor(preset, abilities, character.supplies?.equipment?.armor),
       asiTaken: character.asiTaken + 1,
     }),
   };
@@ -475,6 +510,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
 /** The fields a feat needs to read and rewrite on a character. */
 export interface FeatTaker extends AsiState {
   feats: FeatKey[];
+  supplies?: CharacterSupplies;
   skills: Skill[];
   abilities: Record<Ability, number>;
   maxHp: number;
@@ -547,8 +583,8 @@ export function applyFeat<T extends FeatTaker>(
       feats,
       skills,
       maxHp,
-      hp: Math.min(maxHp, character.hp + gained),
-      ac: armorClassFor(preset, character.abilities),
+      hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
+      ac: armorClassFor(preset, character.abilities, character.supplies?.equipment?.armor),
       asiTaken: character.asiTaken + 1,
     },
   };

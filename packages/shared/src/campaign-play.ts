@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GearKeySchema } from "./equipment";
 
 export const RULESET = "srd-5.1";
 
@@ -207,10 +208,21 @@ export type AnswerDecisionInput = z.infer<typeof AnswerDecisionSchema>;
 export const SessionStatusSchema = z.enum(["active", "paused"]);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
 
+const SessionRecapSchema = z.object({
+  number: z.number().int().positive(),
+  pausedAt: z.string().datetime(),
+  location: detail.nullable(),
+  openQuests: z.array(z.string().max(300)).max(100),
+  pendingDecision: z.string().max(500).nullable(),
+  combatRound: z.number().int().positive().nullable(),
+  latestOutcome: detail.nullable(),
+});
+
 export const CampaignSessionSchema = z.object({
   number: z.number().int().positive(),
   status: SessionStatusSchema,
   decision: DecisionSchema.nullable(),
+  recaps: z.array(SessionRecapSchema).max(30).optional(),
 });
 export type CampaignSession = z.infer<typeof CampaignSessionSchema>;
 
@@ -222,6 +234,25 @@ export type CampaignQuest = z.infer<typeof QuestSchema>;
 
 const progressRevision = z.number().int().nonnegative().safe();
 const AreaLinkSchema = z.object({ from: key, to: key });
+export const ExplorationKindSchema = z.enum(["clue", "puzzle", "trap", "reward", "milestone", "npc"]);
+export const EXPLORATION_LABELS: Record<z.infer<typeof ExplorationKindSchema>, string> = {
+  clue: "Clue discovered",
+  puzzle: "Puzzle resolved",
+  trap: "Trap resolved",
+  reward: "Reward claimed",
+  milestone: "Milestone reached",
+  npc: "NPC update",
+};
+const entryIndex = z.number().int().min(0).max(15);
+const publicNote = z.string().trim().min(1).max(1000);
+const ExplorationEntrySchema = z.object({
+  kind: ExplorationKindSchema,
+  index: entryIndex,
+  areaId: key,
+  text: publicNote,
+  mechanicalResult: z.string().max(300).optional(),
+});
+export type ExplorationEntry = z.infer<typeof ExplorationEntrySchema>;
 export const MAX_CAMPAIGN_QUESTS = 100;
 export const CampaignProgressSchema = z.object({
   revision: progressRevision,
@@ -229,15 +260,61 @@ export const CampaignProgressSchema = z.object({
   visitedAreaIds: z.array(key).max(16),
   travelledPaths: z.array(AreaLinkSchema).max(40),
   quests: z.array(QuestSchema).max(MAX_CAMPAIGN_QUESTS),
+  elapsedMinutes: z.number().int().nonnegative().safe().default(0),
+  exploration: z.array(ExplorationEntrySchema).max(68).default([]),
 });
 export type CampaignProgress = z.infer<typeof CampaignProgressSchema>;
 
 export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("travel"), revision: progressRevision, areaId: key }),
+  z.object({ kind: z.literal("travel"), revision: progressRevision, areaId: key, minutes: z.number().int().min(1).max(43_200).optional() }),
   z.object({ kind: z.literal("add-quest"), revision: progressRevision, title: questTitle }),
   z.object({ kind: z.literal("quest-status"), revision: progressRevision, questId: key, status: QuestStatusSchema }),
+  z.object({
+    kind: z.literal("exploration"),
+    revision: progressRevision,
+    entry: ExplorationKindSchema,
+    index: entryIndex,
+    note: publicNote.optional(),
+    potionRecipientId: key.optional(),
+    gearReward: z.object({ item: GearKeySchema, recipientId: key }).optional(),
+    hazard: z.object({
+      targetId: key,
+      dexteritySaveDc: z.number().int().min(5).max(30),
+      damageDice: z.number().int().min(1).max(10),
+    }).optional(),
+  }),
 ]);
 export type CampaignProgressCommand = z.infer<typeof CampaignProgressCommandSchema>;
+
+export function explorationSource(plan: CampaignPlan | null | undefined, kind: ExplorationEntry["kind"], index: number):
+  { areaId: string; label: string; text?: string; guidance?: string } | undefined {
+  switch (kind) {
+    case "clue": {
+      const milestone = plan?.mainStory.milestones[index];
+      return milestone?.clue && { areaId: milestone.areaId, label: milestone.objective, text: milestone.clue.revelation, guidance: milestone.clue.discovery };
+    }
+    case "puzzle": {
+      const puzzle = plan?.preparation?.puzzles[index];
+      return puzzle && { areaId: puzzle.areaId, label: puzzle.title, guidance: `Solution: ${puzzle.solution} Fallback: ${puzzle.fallback}` };
+    }
+    case "trap": {
+      const trap = plan?.preparation?.traps[index];
+      return trap && { areaId: trap.areaId, label: trap.title, guidance: `Trigger: ${trap.trigger} Bypass: ${trap.bypass}` };
+    }
+    case "reward": {
+      const reward = plan?.preparation?.rewards[index];
+      return reward && { areaId: reward.areaId, label: reward.title, text: reward.loot, guidance: reward.condition };
+    }
+    case "milestone": {
+      const milestone = plan?.mainStory.milestones[index];
+      return milestone && { areaId: milestone.areaId, label: milestone.objective };
+    }
+    case "npc": {
+      const npc = plan?.npcs[index];
+      return npc && { areaId: npc.areaId, label: npc.name };
+    }
+  }
+}
 
 export const CampaignPlaySchema = z.object({
   plan: CampaignPlanSchema.nullable(),
@@ -263,6 +340,11 @@ export const CampaignPlaySchema = z.object({
   if (new Set(progress.quests.map(({ id }) => id)).size !== progress.quests.length) {
     ctx.addIssue({ code: "custom", path: ["progress", "quests"], message: "Quest IDs must be unique." });
   }
+  const recorded = new Set(progress.exploration.map(({ kind, index }) => `${kind}:${index}`));
+  if (recorded.size !== progress.exploration.length || progress.exploration.some(({ kind, index, areaId }) =>
+    !seen.has(areaId) || explorationSource(plan, kind, index)?.areaId !== areaId)) {
+    ctx.addIssue({ code: "custom", path: ["progress", "exploration"], message: "Exploration records must reference distinct entries in visited areas." });
+  }
 });
 export type CampaignPlay = z.infer<typeof CampaignPlaySchema>;
 
@@ -272,12 +354,15 @@ function routeKey(from: string, to: string): string {
 
 export function campaignProgress(play: CampaignPlay): CampaignProgress {
   const openingAreaId = play.plan?.openingAreaId ?? null;
-  return play.progress ?? {
+  return {
     revision: 0,
     currentAreaId: openingAreaId,
     visitedAreaIds: openingAreaId ? [openingAreaId] : [],
     travelledPaths: [],
     quests: [],
+    ...play.progress,
+    elapsedMinutes: play.progress?.elapsedMinutes ?? 0,
+    exploration: play.progress?.exploration ?? [],
   };
 }
 
@@ -292,5 +377,7 @@ export type CampaignPlayView = {
     areas: { id: string; name: string }[];
     paths: { from: string; to: string }[];
     quests: CampaignQuest[];
+    elapsedMinutes: number;
+    exploration: ExplorationEntry[];
   };
 };

@@ -1,9 +1,12 @@
 import {
   AbilityScoresSchema,
   CampaignPlaySchema,
+  CharacterSuppliesSchema,
   ClassNameSchema,
   CombatTurnSchema,
   EncounterLayoutSchema,
+  GuidingLightSchema,
+  LifeStateSchema,
   FeatKeySchema,
   SkillSchema,
   SpellKeySchema,
@@ -42,7 +45,7 @@ const health = {
 };
 
 const ArchiveSchema = z.object({
-  version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  version: z.number().int().min(1).max(6),
   play: CampaignPlaySchema.optional(),
   campaign: z.object({
     id,
@@ -77,6 +80,8 @@ const ArchiveSchema = z.object({
     feats: z.array(FeatKeySchema),
     abilities: AbilityScoresSchema,
     ...health,
+    life: LifeStateSchema.optional(),
+    supplies: CharacterSuppliesSchema.optional(),
     proficiencyBonus: nonnegative,
     skills: z.array(SkillSchema),
     notes: z.string(),
@@ -96,9 +101,13 @@ const ArchiveSchema = z.object({
       playerId: id.nullable().optional(),
       monsterKind: z.string().optional(),
       ...health,
+      life: LifeStateSchema.optional(),
       initiative: z.number().int(),
       conditions: z.array(z.string()),
       zoneId: id.optional(),
+      withdrawn: z.boolean().optional(),
+      reactionSpent: z.boolean().optional(),
+      guidingLight: GuidingLightSchema.optional(),
     })),
   }).nullable(),
   messages: z.array(z.object({
@@ -151,18 +160,32 @@ function hasValidLinks(archive: Archive): boolean {
   if (!characters.every(({ id, playerId, hp, maxHp }) =>
     hp <= maxHp && (!playerId || playersById.get(playerId)?.characterId === id),
   )) return false;
+  if (characters.some(({ hp, life }) => hp > 0 && life)) return false;
+  if (characters.some(({ className, level, supplies }) => supplies &&
+    (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter")))) return false;
 
   if (combat?.layout) {
     const zones = new Set(combat.layout.zones.map(({ id }) => id));
+    const exits = new Set(combat.layout.zones.filter(({ exit }) => exit).map(({ id }) => id));
     if (combat.combatants.some(({ zoneId }) => !zoneId || !zones.has(zoneId))) return false;
+    if (combat.combatants.some(({ withdrawn, kind, hp, zoneId }) =>
+      withdrawn && (kind !== "pc" || hp <= 0 || !zoneId || !exits.has(zoneId)),
+    )) return false;
+  } else if (combat?.combatants.some(({ withdrawn }) => withdrawn)) {
+    return false;
   }
 
   return !combat || (
     uniqueIds(combat.combatants) &&
-    combat.combatants.every((combatant) => combatant.hp <= combatant.maxHp) &&
+    combat.combatants.every(({ hp, maxHp, kind, life }) =>
+      hp <= maxHp && (!life || (hp === 0 && kind === "pc")),
+    ) &&
+    combat.combatants.every(({ guidingLight }) => !guidingLight ||
+      combat.combatants.some(({ id }) => id === guidingLight.sourceId)) &&
     (!combat.active || (
       // Finished encounters may still mention heroes who have since retired.
       combat.turnIndex < combat.combatants.length &&
+      !combat.combatants[combat.turnIndex]?.withdrawn &&
       combat.combatants.every((combatant) =>
         combatant.kind === "monster" || charactersById.has(combatant.id),
       )
@@ -173,7 +196,7 @@ function hasValidLinks(archive: Archive): boolean {
 export function exportCampaign(campaign: Campaign): Archive {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
-    version: 3,
+    version: 6,
     play: getCampaignPlay(campaign.id),
     campaign: metadata,
     players: getPlayers(campaign.id),
@@ -206,12 +229,18 @@ export function importCampaign(input: unknown) {
     const characterIds = new Map(
       archive.characters.map((character) => [character.id, newId()]),
     );
+    const combatantIds = new Map(archive.combat?.combatants.map(({ id, kind }) =>
+      [id, (kind === "pc" ? characterIds.get(id) : undefined) ?? newId()],
+    ));
     const combat = archive.combat && {
       ...archive.combat,
       ...(archive.combat.turn && { turn: { ...archive.combat.turn, id: newId() } }),
       combatants: archive.combat.combatants.map((combatant) => ({
         ...combatant,
-        id: (combatant.kind === "pc" ? characterIds.get(combatant.id) : undefined) ?? newId(),
+        id: combatantIds.get(combatant.id)!,
+        guidingLight: combatant.guidingLight && combatantIds.has(combatant.guidingLight.sourceId)
+          ? { ...combatant.guidingLight, sourceId: combatantIds.get(combatant.guidingLight.sourceId)! }
+          : undefined,
         ...(combatant.playerId !== undefined && {
           playerId: playerIds.get(combatant.playerId ?? "") ?? null,
         }),

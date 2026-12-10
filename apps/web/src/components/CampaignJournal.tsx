@@ -1,20 +1,27 @@
 import { useState, type FormEvent } from "react";
 import {
   QuestStatusSchema,
+  EXPLORATION_LABELS,
   type CampaignPlan,
   type CampaignPlayView,
   type CampaignProgressCommand,
+  type CampaignSession,
+  type Character,
 } from "@dnd/shared";
+import ExplorationPanel from "./ExplorationPanel";
 
 interface Props {
   progress: CampaignPlayView["progress"];
   plan?: CampaignPlan;
+  characters: Character[];
+  recaps: CampaignSession["recaps"];
   disabled: boolean;
   onUpdate?: (command: CampaignProgressCommand) => Promise<boolean>;
 }
 
-export default function CampaignJournal({ progress, plan, disabled, onUpdate }: Props) {
+export default function CampaignJournal({ progress, plan, characters, recaps, disabled, onUpdate }: Props) {
   const [destination, setDestination] = useState("");
+  const [minutes, setMinutes] = useState("");
   const [title, setTitle] = useState("");
   const locations = new Map(progress.areas.map((area) => [area.id, area.name]));
   const current = progress.currentAreaId ? locations.get(progress.currentAreaId) : null;
@@ -36,6 +43,7 @@ export default function CampaignJournal({ progress, plan, disabled, onUpdate }: 
     <section className="panel campaign-journal">
       <header className="panel-head"><h2>Campaign journal</h2></header>
       {current && <p><strong>Party location:</strong> {current}</p>}
+      {progress.elapsedMinutes > 0 && <p className="muted small">Recorded travel: {progress.elapsedMinutes} min</p>}
       {progress.areas.length > 0 && (
         <details>
           <summary>Discovered map ({progress.areas.length})</summary>
@@ -50,7 +58,14 @@ export default function CampaignJournal({ progress, plan, disabled, onUpdate }: 
         </details>
       )}
       {onUpdate && options.length > 0 && (
-        <div className="journal-controls">
+        <form className="journal-controls" onSubmit={async (event) => {
+          event.preventDefault();
+          if (disabled || !reachable.has(destination)) return;
+          if (await onUpdate({ kind: "travel", revision, areaId: destination, minutes: minutes ? Number(minutes) : undefined })) {
+            setDestination("");
+            setMinutes("");
+          }
+        }}>
           <label className="field">
             <span>Next area</span>
             <select value={reachable.has(destination) ? destination : ""} disabled={disabled} onChange={(event) => setDestination(event.target.value)}>
@@ -58,17 +73,38 @@ export default function CampaignJournal({ progress, plan, disabled, onUpdate }: 
               {options.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
             </select>
           </label>
-          <button
-            type="button"
-            className="ghost-button"
-            disabled={disabled || !reachable.has(destination)}
-            onClick={async () => {
-              if (await onUpdate({ kind: "travel", revision, areaId: destination })) setDestination("");
-            }}
-          >
-            Record travel
-          </button>
-        </div>
+          <label className="field">
+            <span>Travel minutes (optional)</span>
+            <input type="number" min={1} max={43200} value={minutes} disabled={disabled} onChange={(event) => setMinutes(event.target.value)} />
+          </label>
+          <button type="submit" className="ghost-button" disabled={disabled || !reachable.has(destination)}>Record travel</button>
+        </form>
+      )}
+      {progress.exploration.length > 0 && (
+        <details open>
+          <summary>Exploration outcomes ({progress.exploration.length})</summary>
+          <ul>
+            {progress.exploration.map(({ kind, index, areaId, text, mechanicalResult }) => (
+              <li key={`${kind}:${index}`}><strong>{EXPLORATION_LABELS[kind]}</strong> · {locations.get(areaId)}: {text}{mechanicalResult && ` ${mechanicalResult}`}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {onUpdate && plan && <ExplorationPanel progress={progress} plan={plan} characters={characters} disabled={disabled} onUpdate={onUpdate} />}
+      {recaps && recaps.length > 0 && (
+        <details>
+          <summary>Session recaps ({recaps.length})</summary>
+          {[...recaps].reverse().map((recap) => (
+            <article key={recap.number}>
+              <h3>Session {recap.number} · {new Date(recap.pausedAt).toLocaleDateString()}</h3>
+              {recap.location && <p>Party location: {recap.location}</p>}
+              {recap.latestOutcome && <p>Latest exploration outcome: {recap.latestOutcome}</p>}
+              {recap.openQuests.length > 0 && <p>Open quests: {recap.openQuests.join("; ")}</p>}
+              {recap.pendingDecision && <p>Pending decision: {recap.pendingDecision}</p>}
+              {recap.combatRound !== null && <p>Paused in combat, round {recap.combatRound}.</p>}
+            </article>
+          ))}
+        </details>
       )}
       <h3>Quests</h3>
       {progress.quests.length === 0 && <p className="muted small">No recorded quests.</p>}

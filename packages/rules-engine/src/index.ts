@@ -3,6 +3,8 @@ export * from "./skills";
 export * from "./character";
 export * from "./bestiary";
 export * from "./combat";
+export * from "./vitality";
+export * from "./supplies";
 export * from "./encounter-layout";
 export * from "./spells";
 export * from "./feats";

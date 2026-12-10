@@ -2,6 +2,7 @@ import {
   ABILITIES,
   ABILITY_LABELS,
   SKILL_LABELS,
+  characterSupplies,
   type Campaign,
   type Character,
   type CombatState,
@@ -18,6 +19,7 @@ import {
   formatMonsterSaves,
   isMonsterKey,
   characterSpells,
+  characterWeapon,
   passiveSkillScore,
   pendingAbilityIncreases,
   prepareCapFor,
@@ -85,6 +87,8 @@ function characterSheet(character: Character, players: Player[]): string {
     character,
     "perception",
   )} · Passive Investigation ${passiveSkillScore(character, "investigation")}`;
+  const supplies = characterSupplies(character);
+  const weapon = characterWeapon(character);
 
   return [
     `### ${character.name} (character id: ${character.id})${Owner ? ` — played by ${Owner}` : ""}`,
@@ -98,8 +102,9 @@ function characterSheet(character: Character, players: Player[]): string {
     }`,
     passives,
     featLine,
-    `Weapon: ${preset.weapon.name} (${preset.weapon.damage} + ${preset.weapon.ability.toUpperCase()})`,
+    `Weapon: ${weapon.name} (${weapon.damage} + ${weapon.ability.toUpperCase()})`,
     spellcasting,
+    `Potions of Healing: ${supplies.healingPotions} · Hit Dice available: ${Math.max(0, character.level - supplies.hitDiceSpent)}. Players use these from their sheets.`,
     levelUp,
     character.backstory ? `Backstory: ${character.backstory}` : "",
     character.notes ? `Notes: ${character.notes}` : "",
@@ -141,7 +146,7 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
           monster,
         )}`
       : "";
-    const zone = combatant.zoneId ? `, zone ${combatant.zoneId}` : "";
+    const zone = combatant.withdrawn ? ", retreated and out of combat" : combatant.zoneId ? `, zone ${combatant.zoneId}` : "";
     return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatant.ac}, initiative ${combatant.initiative}${zone}${statBlock}${conditions}${marker}`;
   });
   return [
@@ -150,7 +155,10 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
     }.`,
     ...lines,
     ...(combat.layout
-      ? [`Positioned paths: ${combat.layout.paths.map(({ from, to, feet }) => `${from} ↔ ${to} (${feet} ft)`).join(", ")}. Players move with their combat controls.`]
+      ? [
+          `Positioned paths: ${combat.layout.paths.map(({ from, to, feet, difficult }) => `${from} ↔ ${to} (${feet} ft${difficult ? ", difficult terrain" : ""})`).join(", ")}. Players move with their combat controls.`,
+          ...combat.layout.zones.filter(({ halfCover }) => halfCover).map(({ id }) => `Zone ${id} grants half cover against sources in other zones.`),
+        ]
       : []),
   ].join("\n");
 }
@@ -182,6 +190,8 @@ export function buildSystemPrompt(args: {
 - Casters have a fixed list of known spells and limited slots in their sheet. When they cast, call cast_spell with the spell key and target; never hand-wave a spell's damage or healing. Cantrips are free; leveled spells spend slots until a long rest.
 - In combat, respect initiative order and the hero's action and bonus-action budget. A player's weapon attack or spell is already resolved if its result appears in the log; never repeat it. Players end their own turns using End turn. Call next_turn only when the host explicitly requests it.
 - Enemy turns belong to the engine. Never roll an attack for a monster and never call next_turn for a monster. When initiative reaches an enemy, the server resolves that turn and posts the result. Narrate those posted results; do not invent or pre-empt them.
+- In positioned combat, the engine resolves monster opportunity attacks, Disengage, and retreat. Heroes who have escaped are no longer eligible targets. Do not repeat a logged reaction or assume that a hero escapes simply by reaching an exit.
+- A dying hero must resolve a death save on their turn. Stable heroes stay unconscious until recovered, and ordinary healing cannot revive the dead. Players can use Stabilize for Medicine in combat; the host can resolve outstanding saves and recovery outside combat. Use the saved results instead of making a roll or inventing a recovery.
 - If a tool returns an error, adapt honestly rather than ignoring it.
 - Use remember for durable facts worth keeping: NPC names, promises, discoveries, debts, wounds. Keep it to one short sentence per call.
 
@@ -214,9 +224,9 @@ ${MONSTER_KEYS.map(
 - saving_throw rolls a d20 save for the acting hero against a DC (traps, hazards, monster effects). Use cast_spell instead when resolving a spell that forces a save.
 - attack is for the current hero only and requires valid combatant ids. Use ids exactly as listed above.
 - cast_spell is for a known spell only. It spends the slot and rolls the spell attack, save, damage or healing. Target ids come from the party or combat roster; healing spells default to the caster. Never roll spell damage yourself.
-- long_rest restores the whole party's hit points and spell slots between combats. Never call it during a fight.
 - start_combat includes the whole party; only call it when no combat is active. The engine takes over any monster turns that follow.
-- next_turn is a host-directed control. It skips the fallen and ends combat when one side is wiped out.
+- next_turn is a host-directed control. It resolves the current hero's death save when one is due.
+- long_rest restores HP and slots only for heroes who start a rest with at least 1 HP. Resolve any dying heroes before attempting to rest.
 - award_xp grants experience to one hero or the whole party and recomputes levels automatically. Use it after a fight or milestone, never during combat.
 - roll_dice is for things the other tools do not cover (loot, random events, environmental effects).
 - remember appends a fact to "Story so far" for continuity.`;

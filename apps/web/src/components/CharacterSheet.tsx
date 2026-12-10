@@ -8,6 +8,8 @@ import {
   CLASS_PRESETS,
   FEATS,
   characterSpells,
+  characterWeapon,
+  lifeAtZero,
   passiveSkillScore,
   pendingAbilityIncreases,
   prepareCapFor,
@@ -17,7 +19,7 @@ import {
   xpForLevel,
   xpToNextLevel,
 } from "@dnd/rules-engine";
-import { mod, signed } from "../format";
+import { lifeLabel, mod, signed } from "../format";
 
 interface Props {
   character: Character;
@@ -27,12 +29,12 @@ interface Props {
 
 export default function CharacterSheet({ character, ownerName, onEdit }: Props) {
   const preset = CLASS_PRESETS[character.className];
+  const health = lifeLabel(lifeAtZero(character));
   const hpPercent = Math.max(
     0,
     Math.min(100, Math.round((character.hp / Math.max(1, character.maxHp)) * 100)),
   );
-  const weaponMod = mod(character.abilities[preset.weapon.ability]);
-  const attackBonus = character.proficiencyBonus + weaponMod;
+  const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod } = characterWeapon(character);
 
   const spells = characterSpells(character);
   const slots = spellSlotsFor(character.className, character.level);
@@ -90,6 +92,7 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
       <div className="hp-track" aria-hidden="true">
         <span style={{ width: `${hpPercent}%` }} />
       </div>
+      {health && <p className="muted small">{health}</p>}
 
       <div className="sheet-stats">
         <div className="stat">
@@ -136,7 +139,7 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
       <div className="sheet-line">
         <span>Weapon</span>
         <p>
-          {preset.weapon.name} · {preset.weapon.damage}
+          {weaponName} · {weaponDamage}
           {signed(weaponMod)} · {signed(attackBonus)} to hit
         </p>
       </div>

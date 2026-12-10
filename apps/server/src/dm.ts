@@ -55,7 +55,7 @@ export async function runDmTurn(args: {
     }),
     args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
     args.progress
-      ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the current location and quest statuses as established. Do not claim travel or quest changes have been recorded until the host records them in the campaign journal.`
+      ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. The host records these changes and awards supplies through the journal.`
       : "",
     instruction ? `## This turn\n${instruction}` : "",
   ]

@@ -31,16 +31,28 @@ import {
   awardXp,
   createMonsterCombatant,
   currentCombatant,
+  damageHero,
+  describeDeathSave,
+  equalLife,
   formatModifier,
   heal,
+  healHero,
+  isDying,
+  lifeAtZero,
   isMonsterKey,
   characterSpells,
+  characterWeapon,
+  clearGuidingLight,
+  combatAttackMode,
+  combatSaveMode,
   combatTurn,
+  encounterCoverBonus,
   encounterDistance,
   encounterLayout,
   parseDice,
   rollAttack,
   rollExpression,
+  resolveCombatDeathSave,
   savingThrow,
   savingThrowModifier,
   sortByInitiative,
@@ -54,7 +66,9 @@ import {
   spendSpellSlot,
   spendCombatAction,
   restoreSpellSlots,
+  recoverLongRestSupplies,
   startCombat,
+  tryStabilize,
   type MonsterKey,
   type SpellKey,
 } from "@dnd/rules-engine";
@@ -102,8 +116,8 @@ export function createToolContext(
         (character) => character.id === combatant.id,
       );
       const existing = index >= 0 ? currentParty[index] : undefined;
-      if (existing && existing.hp !== combatant.hp) {
-        const updated = { ...existing, hp: combatant.hp };
+      if (existing && (existing.hp !== combatant.hp || !equalLife(existing, combatant))) {
+        const updated = { ...existing, hp: combatant.hp, life: combatant.life };
         currentParty[index] = updated;
         updateCharacter(updated);
       }
@@ -209,7 +223,7 @@ export function buildTools(
   stageDecision?: (input: RequestDecisionInput) => string | null,
 ) {
   const findCombatant = (id: string) =>
-    ctx.combat?.combatants.find((combatant) => combatant.id === id) ?? null;
+    ctx.combat?.combatants.find((combatant) => combatant.id === id && !combatant.withdrawn) ?? null;
 
   const findCharacter = (id: string) =>
     ctx.party.find((character) => character.id === id) ?? null;
@@ -233,15 +247,19 @@ export function buildTools(
     hp: number;
     maxHp: number;
     downed: boolean;
+    life?: Character["life"];
   }
 
   /** Applies damage to a combatant in combat, or a hero outside it. */
-  const damageTarget = (targetId: string, amount: number): TargetState | null => {
+  const damageTarget = (
+    targetId: string, amount: number, critical = false, afterDamage?: (target: Combatant) => Combatant,
+  ): TargetState | null => {
     const combat = ctx.combat;
     if (combat?.active) {
       const target = findCombatant(targetId);
       if (!target) return null;
-      const wounded = applyDamage(target, amount);
+      const damaged = applyDamage(target, amount, critical);
+      const wounded = afterDamage ? afterDamage(damaged) : damaged;
       ctx.saveCombat({
         ...combat,
         combatants: combat.combatants.map((combatant) =>
@@ -253,13 +271,14 @@ export function buildTools(
         hp: wounded.hp,
         maxHp: wounded.maxHp,
         downed: wounded.hp === 0,
+        life: wounded.life,
       };
     }
     const character = findCharacter(targetId);
     if (!character) return null;
-    const hp = Math.max(0, character.hp - amount);
-    ctx.saveCharacter({ ...character, hp });
-    return { name: character.name, hp, maxHp: character.maxHp, downed: hp === 0 };
+    const wounded = damageHero(character, amount, critical);
+    ctx.saveCharacter(wounded);
+    return { name: wounded.name, hp: wounded.hp, maxHp: wounded.maxHp, downed: wounded.hp === 0, life: wounded.life };
   };
 
   /** Restores hit points to a combatant in combat, or a hero outside it. */
@@ -267,7 +286,7 @@ export function buildTools(
     const combat = ctx.combat;
     if (combat?.active) {
       const target = findCombatant(targetId);
-      if (!target) return null;
+      if (!target || (target.kind === "pc" ? lifeAtZero(target)?.status === "dead" : target.hp <= 0)) return null;
       const restored = heal(target, amount);
       ctx.saveCombat({
         ...combat,
@@ -279,14 +298,15 @@ export function buildTools(
         name: restored.name,
         hp: restored.hp,
         maxHp: restored.maxHp,
-        downed: false,
+        downed: restored.hp === 0,
+        life: restored.life,
       };
     }
     const character = findCharacter(targetId);
-    if (!character) return null;
-    const hp = Math.min(character.maxHp, character.hp + amount);
-    ctx.saveCharacter({ ...character, hp });
-    return { name: character.name, hp, maxHp: character.maxHp, downed: false };
+    if (!character || lifeAtZero(character)?.status === "dead") return null;
+    const restored = healHero(character, amount);
+    ctx.saveCharacter(restored);
+    return { name: restored.name, hp: restored.hp, maxHp: restored.maxHp, downed: restored.hp === 0, life: restored.life };
   };
 
   /** Armour class for whichever record the target id belongs to. */
@@ -309,7 +329,8 @@ export function buildTools(
   const validTargetIds = (): string => {
     if (ctx.combat?.active) {
       return ctx.combat.combatants
-        .filter((combatant) => combatant.hp > 0)
+          .filter((combatant) => !combatant.withdrawn &&
+            (combatant.hp > 0 || (combatant.kind === "pc" && lifeAtZero(combatant)?.status !== "dead")))
         .map((combatant) => `${combatant.id} (${combatant.name})`)
         .join(", ");
     }
@@ -418,7 +439,7 @@ export function buildTools(
         const save = savingThrow({
           modifier,
           dc,
-          mode: advantage ? "advantage" : "normal",
+          mode: advantage ? "advantage" : combatSaveMode(findCombatant(character.id), ability),
         });
         return ok(
           `${character.name} — ${ABILITY_LABELS[ability]} save for "${reason}": d20 ${save.natural} + ${modifier} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}${proficient ? " (proficient)" : ""}`,
@@ -548,7 +569,8 @@ export function buildTools(
           );
         }
         if (attacker.hp <= 0) return fail(`${attacker.name} is down and cannot act.`);
-        if (target.hp <= 0) return fail(`${target.name} is already down.`);
+        const downedHero = target.kind === "pc" && target.hp === 0 && lifeAtZero(target)?.status !== "dead";
+        if (target.hp <= 0 && !downedHero) return fail(`${target.name} is dead.`);
 
         const current = currentCombatant(combat);
         if (current && current.id !== attacker.id) {
@@ -565,39 +587,45 @@ export function buildTools(
         if (!spent.ok) return fail(spent.error);
         const character = findCharacter(attacker.id);
         if (!character) return fail("No character sheet found for that combatant.");
-        const preset = CLASS_PRESETS[character.className];
+        const weapon = characterWeapon(character);
         const distance = encounterDistance(combat, attacker, target);
-        const range = preset.weapon.range ?? 5;
-        if (distance !== null && distance > (preset.weapon.longRange ?? range)) {
-          return fail(`${target.name} is out of range for ${preset.weapon.name}.`);
+        const range = weapon.range ?? 5;
+        if (distance !== null && distance > (weapon.longRange ?? range)) {
+          return fail(`${target.name} is out of range for ${weapon.name}.`);
         }
         const longRange = distance !== null && distance > range;
-        const mode = longRange ? (advantage ? "normal" : "disadvantage") : (advantage ? "advantage" : "normal");
-        const modifier = abilityModifier(character.abilities[preset.weapon.ability]);
-        const parsed = parseDice(preset.weapon.damage);
+        const hasAdvantage = advantage || downedHero;
+        const mode = combatAttackMode(attacker, target, hasAdvantage, longRange);
+        const modifier = weapon.modifier;
+        const parsed = parseDice(weapon.damage);
         if (!parsed) return fail("The weapon has an invalid damage expression.");
-        const attackBonus = character.proficiencyBonus + modifier;
         const damage = `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
-        const weaponName = preset.weapon.name;
+        const weaponName = weapon.name;
 
         const outcome = rollAttack({
-          attackBonus,
-          targetAc: target.ac,
+          attackBonus: weapon.attackBonus,
+          targetAc: target.ac + encounterCoverBonus(combat, attacker, target),
           damage,
           mode,
+          criticalOnHit: downedHero && (distance ?? range) <= 5,
         });
         const label = reason ? ` (${reason})` : "";
+        const afterAttack = clearGuidingLight(target);
 
         if (!outcome.hit) {
-          ctx.saveCombat({ ...combat, turn: spent.turn });
+          ctx.saveCombat({
+            ...combat,
+            turn: spent.turn,
+            combatants: combat.combatants.map((combatant) => combatant.id === target.id ? afterAttack : combatant),
+          });
           return ok(
-            `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${target.ac} — MISS.`,
+            `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${outcome.targetAc} — MISS.`,
             { attack: outcome, targetHp: target.hp, targetMaxHp: target.maxHp },
           );
         }
 
         const dealt = outcome.damage?.total ?? 0;
-        const wounded = applyDamage(target, dealt);
+        const wounded = applyDamage(afterAttack, dealt, outcome.critical);
         const nextCombat: CombatState = {
           ...combat,
           turn: spent.turn,
@@ -608,12 +636,13 @@ export function buildTools(
         ctx.saveCombat(nextCombat);
 
         return ok(
-          `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${target.ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} damage. ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.hp === 0 ? " and is down" : ""}.`,
+          `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${outcome.targetAc} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} damage. ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.life ? ` and is ${wounded.life.status}` : wounded.hp === 0 ? " and is down" : ""}.`,
           {
             attack: outcome,
             targetHp: wounded.hp,
             targetMaxHp: wounded.maxHp,
             downed: wounded.hp === 0,
+            life: wounded.life,
           },
         );
       },
@@ -630,37 +659,13 @@ export function buildTools(
         reason: z.string().describe("Source of the damage."),
       }),
       execute: async ({ targetId, amount, reason }) => {
-        const combat = ctx.combat;
-        if (combat?.active) {
-          const target = findCombatant(targetId);
-          if (!target) {
-            return fail(
-              `Unknown combatant "${targetId}". Valid ids: ${combat.combatants.map((c) => c.id).join(", ")}.`,
-            );
-          }
-          const wounded = applyDamage(target, amount);
-          ctx.saveCombat({
-            ...combat,
-            combatants: combat.combatants.map((combatant) =>
-              combatant.id === wounded.id ? wounded : combatant,
-            ),
-          });
-          return ok(
-            `${reason}: ${target.name} takes ${amount} damage and is at ${wounded.hp}/${wounded.maxHp}${wounded.hp === 0 ? " (down)" : ""}.`,
-            { targetHp: wounded.hp, targetMaxHp: wounded.maxHp },
-          );
-        }
-
-        const character = findCharacter(targetId);
-        if (character) {
-          const hp = Math.max(0, character.hp - amount);
-          ctx.saveCharacter({ ...character, hp });
-          return ok(
-            `${reason}: ${character.name} takes ${amount} damage and is at ${hp}/${character.maxHp}.`,
-            { targetHp: hp, targetMaxHp: character.maxHp },
-          );
-        }
-        return fail(`Unknown target "${targetId}" and no active combat.`);
+        const wounded = damageTarget(targetId, amount);
+        if (!wounded) return fail(`Unknown target "${targetId}". Valid ids: ${validTargetIds()}.`);
+        const status = wounded.life ? ` (${wounded.life.status})` : wounded.downed ? " (down)" : "";
+        return ok(
+          `${reason}: ${wounded.name} takes ${amount} damage and is at ${wounded.hp}/${wounded.maxHp}${status}.`,
+          { targetHp: wounded.hp, targetMaxHp: wounded.maxHp, life: wounded.life },
+        );
       },
     }),
 
@@ -675,37 +680,13 @@ export function buildTools(
         reason: z.string().describe("Source of the healing."),
       }),
       execute: async ({ targetId, amount, reason }) => {
-        const combat = ctx.combat;
-        if (combat?.active) {
-          const target = findCombatant(targetId);
-          if (!target) {
-            return fail(
-              `Unknown combatant "${targetId}". Valid ids: ${combat.combatants.map((c) => c.id).join(", ")}.`,
-            );
-          }
-          const restored = heal(target, amount);
-          ctx.saveCombat({
-            ...combat,
-            combatants: combat.combatants.map((combatant) =>
-              combatant.id === restored.id ? restored : combatant,
-            ),
-          });
-          return ok(
-            `${reason}: ${target.name} regains ${amount} HP and is at ${restored.hp}/${restored.maxHp}.`,
-            { targetHp: restored.hp, targetMaxHp: restored.maxHp },
-          );
-        }
-
-        const character = findCharacter(targetId);
-        if (character) {
-          const hp = Math.min(character.maxHp, character.hp + amount);
-          ctx.saveCharacter({ ...character, hp });
-          return ok(
-            `${reason}: ${character.name} regains ${amount} HP and is at ${hp}/${character.maxHp}.`,
-            { targetHp: hp, targetMaxHp: character.maxHp },
-          );
-        }
-        return fail(`Unknown target "${targetId}" and no active combat.`);
+        const before = ctx.combat?.active ? findCombatant(targetId) : findCharacter(targetId);
+        const restored = healTarget(targetId, amount);
+        if (!restored || !before) return fail("Choose a living target; healing cannot revive the dead.");
+        return ok(
+          `${reason}: ${restored.name} regains ${restored.hp - before.hp} HP and is at ${restored.hp}/${restored.maxHp}.`,
+          { targetHp: restored.hp, targetMaxHp: restored.maxHp },
+        );
       },
     }),
 
@@ -736,9 +717,9 @@ export function buildTools(
       }),
       resolve: ({ spell: spellKey, targetId, slotLevel, advantage }) => {
         const character = ctx.actingCharacter;
-        if (!character) {
+        if (!character || character.hp <= 0) {
           return fail(
-            "No player character is taking this turn, so no spell can be cast.",
+            "No conscious player character is taking this turn, so no spell can be cast.",
           );
         }
         const spell = SPELLS[spellKey];
@@ -781,6 +762,10 @@ export function buildTools(
             return fail(
               `Unknown target "${target}". Available ids: ${validTargetIds()}.`,
             );
+          }
+          if (exists.hp <= 0 &&
+            (("kind" in exists && exists.kind === "monster") || lifeAtZero(exists)?.status === "dead")) {
+            return fail("Choose a living target; spells in this catalog cannot revive the dead.");
           }
         }
 
@@ -850,17 +835,28 @@ export function buildTools(
         if (spell.resolution === "attack" && target) {
           const bonus = spellAttackBonus(caster);
           const damageExpression = spellDamageExpression(spell, caster.level, castLevel);
-          const ac = targetAc(target);
-          if (bonus === null || !damageExpression || ac === null) {
+          const baseAc = targetAc(target);
+          if (bonus === null || !damageExpression || baseAc === null) {
             return fail(`Could not resolve the spell attack from ${spell.name}.`);
           }
+          const defender = combat ? findCombatant(target) : null;
+          const current = combat ? currentCombatant(combat) : null;
+          const ac = baseAc + (combat && current && defender ? encounterCoverBonus(combat, current, defender) : 0);
+          const downedHero = defender?.kind === "pc" && defender.hp === 0;
+          const distance = current && defender && combat ? encounterDistance(combat, current, defender) : null;
           const outcome = rollAttack({
             attackBonus: bonus,
             targetAc: ac,
             damage: damageExpression,
-            mode: advantage ? "advantage" : "normal",
+            mode: combatAttackMode(current, defender, advantage || downedHero),
+            criticalOnHit: downedHero && (distance ?? spellRangeFeet(spell) ?? Infinity) <= 5,
           });
           if (!outcome.hit) {
+            if (combat && defender?.guidingLight) {
+              ctx.saveCombat({ ...combat, combatants: combat.combatants.map((candidate) =>
+                candidate.id === defender.id ? clearGuidingLight(candidate) : candidate,
+              ) });
+            }
             const name = findCombatant(target)?.name ?? findCharacter(target)?.name ?? "the target";
             return finish(
               `${caster.name} casts ${spell.name} at ${name}: ${outcome.attack.total} vs AC ${ac} — MISS.${slotNote}`,
@@ -868,10 +864,27 @@ export function buildTools(
             );
           }
           const dealt = outcome.damage?.total ?? 0;
-          const hit = damageTarget(target, dealt);
+          let effect = "";
+          const hit = damageTarget(target, dealt, outcome.critical, (damaged) => {
+            const cleared = clearGuidingLight(damaged);
+            if (!combat || (cleared.hp === 0 && cleared.kind === "monster") || lifeAtZero(cleared)?.status === "dead") return cleared;
+            if (spell.key === "shocking_grasp") {
+              effect = " Reactions are blocked until the start of the target's turn.";
+              return { ...cleared, reactionSpent: true };
+            }
+            if (spell.key === "guiding_bolt") {
+              effect = " The next attack against the target has advantage until the end of the caster's next turn.";
+              return {
+                ...cleared,
+                guidingLight: { sourceId: caster.id, expiresRound: combat.round + 1 },
+                conditions: [...cleared.conditions, "guiding light"],
+              };
+            }
+            return cleared;
+          });
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
           return finish(
-            `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total} vs AC ${ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} ${spell.damageType ?? ""} damage. ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.${slotNote}`,
+            `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total} vs AC ${ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} ${spell.damageType ?? ""} damage. ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${effect}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -879,6 +892,7 @@ export function buildTools(
               targetHp: hit.hp,
               targetMaxHp: hit.maxHp,
               downed: hit.downed,
+              life: hit.life,
             },
           );
         }
@@ -890,9 +904,15 @@ export function buildTools(
           if (dc === null || !ability || !damage) {
             return fail(`Could not resolve the saving throw for ${spell.name}.`);
           }
+          const defender = combat ? findCombatant(target) : null;
+          const attacker = combat ? currentCombatant(combat) : null;
+          const cover = combat && attacker && defender && ability === "dex" && spell.key !== "sacred_flame"
+            ? encounterCoverBonus(combat, attacker, defender)
+            : 0;
           const save = savingThrow({
-            modifier: targetSaveModifier(target, ability),
+            modifier: targetSaveModifier(target, ability) + cover,
             dc,
+            mode: combatSaveMode(defender, ability),
           });
           const saveNote = `${ABILITY_LABELS[ability].toUpperCase()} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`;
           let dealt = damage.total;
@@ -905,7 +925,7 @@ export function buildTools(
               : findCharacter(target)?.name) ??
             "the target";
           const stateLine = hit
-            ? ` ${targetName} takes ${dealt} ${spell.damageType ?? ""} damage and is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.`
+             ? ` ${targetName} takes ${dealt} ${spell.damageType ?? ""} damage and is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.`
             : ` ${targetName} takes no damage.`;
           return finish(
             `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${slotNote}`,
@@ -916,6 +936,7 @@ export function buildTools(
               damage: dealt,
               targetHp: hit?.hp ?? null,
               targetMaxHp: hit?.maxHp ?? null,
+              life: hit?.life,
             },
           );
         }
@@ -928,7 +949,7 @@ export function buildTools(
           const hit = damageTarget(target, damage.total);
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
           return finish(
-            `${caster.name} casts ${spell.name} at ${hit.name} for ${damage.total} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.${slotNote}`,
+            `${caster.name} casts ${spell.name} at ${hit.name} for ${damage.total} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -936,6 +957,7 @@ export function buildTools(
               targetHp: hit.hp,
               targetMaxHp: hit.maxHp,
               downed: hit.downed,
+              life: hit.life,
             },
           );
         }
@@ -947,9 +969,26 @@ export function buildTools(
       },
     }),
 
+    stabilize: tool({
+      description: "Outside combat, attempt a DC 10 Wisdom (Medicine) check to stabilize a dying hero. In combat use the structured Stabilize action.",
+      parameters: z.object({ targetId: z.string() }),
+      execute: async ({ targetId }) => {
+        if (ctx.combat?.active) return fail("Use the Stabilize action during combat.");
+        const medic = ctx.actingCharacter;
+        const target = findCharacter(targetId);
+        if (!medic || medic.hp <= 0 || !target) return fail("Choose a dying hero and a conscious medic.");
+        const aid = tryStabilize(medic, target);
+        if (!aid) return fail("That hero does not need stabilization.");
+        if (aid.success) ctx.saveCharacter(aid.target);
+        return ok(`${medic.name} tries to stabilize ${target.name}: Medicine ${aid.roll.total} vs DC ${aid.dc} — ${aid.success ? "stable at 0 HP" : "still dying"}.`, {
+          roll: aid.roll, dc: aid.dc, success: aid.success,
+        });
+      },
+    }),
+
     long_rest: tool({
       description:
-        "Complete a long rest for the whole party between combats: everyone recovers all hit points and every expended spell slot. Never call during combat.",
+        "Complete a long rest between combats: heroes who start it with at least 1 HP recover their HP, spell slots, and up to half their total Hit Dice (minimum one).",
       parameters: z.object({
         reason: z.string().optional().describe("Where or how the party rests."),
       }),
@@ -957,18 +996,18 @@ export function buildTools(
         if (ctx.combat?.active) {
           return fail("Finish the current combat before taking a long rest.");
         }
-        if (ctx.party.length === 0) {
-          return fail("No player characters exist yet.");
-        }
+        if (ctx.party.some(isDying)) return fail("Resolve any dying heroes before the party rests.");
+        const resting = ctx.party.filter(({ hp }) => hp > 0);
+        if (!resting.length) return fail("No hero has enough HP to benefit from a long rest.");
         const lines: string[] = [];
-        for (const character of ctx.party) {
-          const rested = restoreSpellSlots({ ...character, hp: character.maxHp });
+        for (const character of resting) {
+          const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
           ctx.saveCharacter(rested);
           lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
         }
         return ok(
-          `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. Spell slots restored.`,
-          { characterIds: ctx.party.map((character) => character.id) },
+          `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. Spell slots, eligible Hit Dice, and Second Wind restored.`,
+          { characterIds: resting.map((character) => character.id) },
         );
       },
     }),
@@ -989,12 +1028,21 @@ export function buildTools(
           );
         }
 
+        const deathSave = resolveCombatDeathSave(combat);
+        if (deathSave) {
+          ctx.saveCombat(deathSave.state);
+          if (deathSave.outcome !== "ongoing") ctx.saveCombat(null);
+          return ok(describeDeathSave(deathSave.target.name, deathSave.natural, deathSave.target), {
+            natural: deathSave.natural, hp: deathSave.target.hp, life: deathSave.target.life,
+            outcome: deathSave.outcome,
+          });
+        }
         const { state: next, outcome } = advanceTurn(combat);
         for (const combatant of next.combatants) {
           if (combatant.kind !== "pc") continue;
           const character = findCharacter(combatant.id);
-          if (character && character.hp !== combatant.hp) {
-            ctx.saveCharacter({ ...character, hp: combatant.hp });
+          if (character && (character.hp !== combatant.hp || !equalLife(character, combatant))) {
+            ctx.saveCharacter({ ...character, hp: combatant.hp, life: combatant.life });
           }
         }
 
@@ -1003,7 +1051,9 @@ export function buildTools(
           return ok(
             outcome === "victory"
               ? "Victory — every enemy is down. Combat ends."
-              : "Defeat — the party is down. Combat ends.",
+              : outcome === "retreat"
+                ? "Retreat — no heroes remain in the fight. Combat ends."
+                : "Defeat — the party is down. Combat ends.",
             { outcome, combat: null },
           );
         }
@@ -1035,8 +1085,8 @@ export function buildTools(
         for (const combatant of combat.combatants) {
           if (combatant.kind !== "pc") continue;
           const character = findCharacter(combatant.id);
-          if (character && character.hp !== combatant.hp) {
-            ctx.saveCharacter({ ...character, hp: combatant.hp });
+          if (character && (character.hp !== combatant.hp || !equalLife(character, combatant))) {
+            ctx.saveCharacter({ ...character, hp: combatant.hp, life: combatant.life });
           }
         }
         ctx.saveCombat(null);

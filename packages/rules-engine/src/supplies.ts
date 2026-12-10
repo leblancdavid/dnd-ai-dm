@@ -1,0 +1,80 @@
+import { characterSupplies, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
+import { armorClassFor, canEquipArmor, CLASS_PRESETS, gearName, isGearWeapon } from "./character";
+import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
+import { healHero } from "./vitality";
+
+export function useSupplies(character: Character, input: UseSuppliesInput, rng: Rng = defaultRng) {
+  const supplies = characterSupplies(character);
+  if (input.revision !== supplies.revision) return { ok: false as const, error: "Supplies changed. Try again from the updated sheet." };
+  if (character.hp === 0) return { ok: false as const, error: "A hero at 0 HP cannot use supplies." };
+  const next = { ...supplies, revision: supplies.revision + 1 };
+  if (input.kind === "equip") {
+    const equipment: Equipment = { ...(supplies.equipment ?? { items: [], armor: null, weapon: null }) };
+    const { item, slot } = input;
+    if (item && !equipment.items.includes(item)) return { ok: false as const, error: "That item is not in this hero's pack." };
+    if (slot === "weapon" && (!item || isGearWeapon(item))) {
+      equipment.weapon = item;
+    } else if (slot === "armor" && (!item || !isGearWeapon(item))) {
+      if (item && !canEquipArmor(character.className, item)) {
+        return { ok: false as const, error: "This hero is not proficient with that armor." };
+      }
+      equipment.armor = item;
+    } else {
+      return { ok: false as const, error: "Choose an item that fits that equipment slot." };
+    }
+    if ((supplies.equipment?.[slot] ?? null) === equipment[slot]) {
+      return { ok: false as const, error: "That equipment slot is already set." };
+    }
+    const ac = armorClassFor(CLASS_PRESETS[character.className], character.abilities, equipment.armor);
+    const target = { ...character, ac, supplies: { ...next, equipment } };
+    return { ok: true as const, target, roll: null, action: item ? `equips ${gearName(item)}` : `returns to their starting ${slot}` };
+  }
+  if (character.hp === character.maxHp && (input.kind !== "short-rest" || input.hitDice > 0)) {
+    return { ok: false as const, error: "That hero is already at full health." };
+  }
+  if (input.kind === "drink-potion") {
+    if (next.healingPotions === 0) return { ok: false as const, error: "That hero has no Potion of Healing." };
+    next.healingPotions--;
+    const roll = rollDice(2, 4, 2, rng);
+    const target = healHero({ ...character, supplies: next }, roll.total);
+    return { ok: true as const, roll, target, action: "drinks a Potion of Healing" };
+  }
+  if (input.kind === "second-wind") {
+    if (character.className !== "fighter" || next.secondWindSpent) {
+      return { ok: false as const, error: "Second Wind is unavailable until the fighter finishes a rest." };
+    }
+    next.secondWindSpent = true;
+    const roll = rollDice(1, 10, character.level, rng);
+    const target = healHero({ ...character, supplies: next }, roll.total);
+    return { ok: true as const, roll, target, action: "uses Second Wind" };
+  }
+  if (input.hitDice > character.level - next.hitDiceSpent) {
+    return { ok: false as const, error: "That hero doesn't have enough Hit Dice left." };
+  }
+  if (input.hitDice === 0 && !next.secondWindSpent) {
+    return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
+  }
+  next.hitDiceSpent += input.hitDice;
+  const regainedSecondWind = next.secondWindSpent;
+  if (regainedSecondWind) next.secondWindSpent = false;
+  const modifier = abilityModifier(character.abilities.con);
+  const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
+  const healing = roll?.rolls.reduce((total, die) => total + Math.max(0, die + modifier), 0) ?? 0;
+  const target = healHero({ ...character, supplies: next }, healing);
+  const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
+  return { ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action, regainedSecondWind };
+}
+
+export function recoverLongRestSupplies(character: Character): Character {
+  const supplies = characterSupplies(character);
+  if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent) return character;
+  return {
+    ...character,
+    supplies: {
+      ...supplies,
+      revision: supplies.revision + 1,
+      hitDiceSpent: Math.max(0, supplies.hitDiceSpent - Math.max(1, Math.floor(character.level / 2))),
+      ...(supplies.secondWindSpent && { secondWindSpent: false }),
+    },
+  };
+}

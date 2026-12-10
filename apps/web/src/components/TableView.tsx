@@ -9,8 +9,9 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { combatTurn, pendingAbilityIncreases, prepareCapFor } from "@dnd/rules-engine";
+import { combatTurn, isDying, lifeAtZero, pendingAbilityIncreases, prepareCapFor } from "@dnd/rules-engine";
 import { api } from "../api";
+import { lifeLabel } from "../format";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { speechSupported, speak, stopSpeaking } from "../voice";
 import AwardXpPanel from "./AwardXpPanel";
@@ -18,6 +19,7 @@ import Brand from "./Brand";
 import CampaignPlanPanel from "./CampaignPlanPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
 import CampaignJournal from "./CampaignJournal";
+import SuppliesPanel from "./SuppliesPanel";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
@@ -29,6 +31,7 @@ import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
+import RecoveryPanel from "./RecoveryPanel";
 import RichText from "./RichText";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
@@ -359,6 +362,8 @@ export default function TableView({ session, onLeave }: Props) {
     : null;
   const isMyTurn =
     !isDm && state.turn.activePlayerId !== null && state.turn.activePlayerId === state.me.id;
+  const needsDeathSave = current?.kind === "pc" && isDying(current);
+  const withdrew = combat?.combatants.some(({ id, withdrawn }) => id === myCharacter?.id && withdrawn);
   const { session: campaignSession, openingArea } = state.play;
   const decision = campaignSession.decision;
   const isMyDecision = decision?.playerId === state.me.id;
@@ -366,7 +371,7 @@ export default function TableView({ session, onLeave }: Props) {
   const resolving = state.turn.mode === "resolving";
   const canAct =
     !paused && !resolving &&
-    (decision ? isMyDecision : isDm || !combat || isMyTurn);
+    (decision ? isMyDecision : isDm || !combat || (isMyTurn && !needsDeathSave));
   const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
 
   const activePlayer = state.turn.activePlayerId
@@ -395,7 +400,11 @@ export default function TableView({ session, onLeave }: Props) {
     turnKicker = "Resolving";
     turnText = "The Dungeon Master is rolling dice and narrating…";
   } else if (combat && current) {
-    if (isDm) {
+    if (needsDeathSave) {
+      turnClass = isMyTurn ? "turn-your" : "turn-wait";
+      turnKicker = "Death saving throw";
+      turnText = isMyTurn ? "Roll a death save to resolve your turn." : `${current.name} needs to roll a death save.`;
+    } else if (isDm) {
       turnClass = "turn-dm";
       turnKicker = `Round ${combat.round}`;
       turnText = `${current.name} acts. Advance the turn when the scene is resolved.`;
@@ -407,7 +416,7 @@ export default function TableView({ session, onLeave }: Props) {
         : "Choose an action, then end your turn.";
     } else {
       turnClass = "turn-wait";
-      turnKicker = "Combat";
+      turnKicker = withdrew ? "You retreated" : "Combat";
       turnText = activePlayer
         ? `Waiting on ${activePlayer.name}…`
         : `${current.name} is acting…`;
@@ -610,7 +619,22 @@ export default function TableView({ session, onLeave }: Props) {
             myPlayerId={state.me.id}
           />
 
-          {combat && current?.id === myCharacter?.id && myCharacter && isMyTurn && (
+          {combat && isMyTurn && needsDeathSave && current && (
+            <div className="combat-actions">
+              <p>{lifeLabel(lifeAtZero(current))}</p>
+              <button
+                className="primary-button"
+                type="button"
+                disabled={paused || resolving || busy}
+                onClick={() => void runControl(() => api.combatAction(session.token, {
+                  kind: "death-save", turnId: combatTurn(combat).id,
+                }))}
+              >
+                Roll death save
+              </button>
+            </div>
+          )}
+          {combat && current?.id === myCharacter?.id && myCharacter && isMyTurn && !needsDeathSave && (
             <CombatActionsPanel
               key={combatTurn(combat).id}
               character={myCharacter}
@@ -660,9 +684,18 @@ export default function TableView({ session, onLeave }: Props) {
             />
           )}
           {state.plan && isDm && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
+          {isDm && !combat && (
+            <RecoveryPanel
+              characters={state.characters}
+              disabled={paused || resolving || busy || Boolean(decision)}
+              onRecovery={(id, input) => void runControl(() => api.resolveRecovery(session.token, id, input))}
+            />
+          )}
           <CampaignJournal
             progress={state.play.progress}
             plan={isDm ? state.plan : undefined}
+            characters={state.characters}
+            recaps={campaignSession.recaps}
             disabled={busy || paused || resolving || Boolean(combat) || Boolean(decision)}
             onUpdate={isDm ? (command) => runControl(() => api.updateProgress(session.token, command)) : undefined}
           />
@@ -831,6 +864,12 @@ export default function TableView({ session, onLeave }: Props) {
                     ? undefined
                     : () => setEditingCharacterId(myCharacter.id)
                 }
+              />
+              <SuppliesPanel
+                key={myCharacter.id}
+                character={myCharacter}
+                disabled={busy || paused || resolving || Boolean(combat) || Boolean(decision)}
+                onUse={(input) => void runControl(() => api.useSupplies(session.token, myCharacter.id, input))}
               />
             </section>
           )}

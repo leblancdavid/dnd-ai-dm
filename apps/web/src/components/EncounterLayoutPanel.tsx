@@ -9,10 +9,10 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
       <header className="panel-head"><h2>Encounter positions</h2></header>
       <ul>
         {layout.zones.map((zone) => {
-          const occupants = combat.combatants.filter(({ zoneId }) => zoneId === zone.id);
+          const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
           return (
             <li key={zone.id}>
-              <strong>{zone.name}:</strong>{" "}
+              <strong>{zone.name}{zone.halfCover ? " (half cover)" : ""}:</strong>{" "}
               {occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}
             </li>
           );
@@ -21,11 +21,11 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
       <details>
         <summary>Paths and distances</summary>
         <ul>
-          {layout.paths.map(({ from, to, feet }, index) => (
-            <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft</li>
+          {layout.paths.map(({ from, to, feet, difficult }, index) => (
+            <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft{difficult ? ` (${feet * 2} ft movement)` : ""}</li>
           ))}
         </ul>
-        <p className="muted small">Reaching an exit does not end combat. Ask the host to adjudicate retreat.</p>
+        <p className="muted small">Use Retreat at an exit to leave the encounter. Moving out of reach can provoke an opportunity attack.</p>
       </details>
     </section>
   );

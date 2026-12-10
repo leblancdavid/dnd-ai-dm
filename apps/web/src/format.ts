@@ -1,3 +1,12 @@
+import type { LifeState } from "@dnd/shared";
+
+export function lifeLabel(life: LifeState | undefined): string {
+  if (!life) return "";
+  if (life.status === "stable") return "Stable";
+  if (life.status === "dead") return "Dead";
+  return `Dying · ${life.successes}/3 successes · ${life.failures}/3 failures`;
+}
+
 /** Ability modifier for a score (10-11 => +0, 12-13 => +1, ...). */
 export function mod(score: number): number {
   return Math.floor((score - 10) / 2);
@@ -43,6 +52,10 @@ const TOOL_LABELS: Record<string, string> = {
   start_combat: "Combat begins",
   spawn_monster: "Reinforcements",
   attack: "Attack",
+  opportunity_attack: "Opportunity attack",
+  death_save: "Death save",
+  stabilize: "Stabilize",
+  stable_recovery: "Recovery",
   apply_damage: "Damage",
   heal: "Healing",
   next_turn: "Next turn",

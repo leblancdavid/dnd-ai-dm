@@ -1,18 +1,22 @@
 import { useState, type FormEvent } from "react";
-import type { Character, CombatActionInput, CombatState } from "@dnd/shared";
+import { characterSupplies, type Character, type CombatActionInput, type CombatState } from "@dnd/shared";
 import {
-  CLASS_PRESETS,
   characterSpells,
+  characterWeapon,
   combatActionTargets,
   combatTurn,
   currentCombatant,
   encounterDestinations,
   encounterDistance,
+  isEncounterExit,
+  opportunityAttackers,
   remainingMovement,
   remainingSlots,
+  RETREAT_MOVEMENT_FEET,
   spellRangeFeet,
   spellSlotsFor,
   spendCombatAction,
+  stabilizationTargets,
   supportsCombatSpell,
 } from "@dnd/rules-engine";
 
@@ -30,12 +34,17 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const [destination, setDestination] = useState("");
   const turn = combatTurn(combat);
   const actor = currentCombatant(combat);
+  const supplies = characterSupplies(character);
+  const bonusUsed = turn.bonusSpell || turn.bonusActionUsed;
+  const injured = actor && actor.hp < actor.maxHp;
   const spells = characterSpells(character).filter(supportsCombatSpell);
+  const stabilize = choice === "stabilize";
+  const allies = actor ? stabilizationTargets(combat, actor) : [];
   const spell = spells.find(({ key }) => key === choice);
   const budget = spendCombatAction(turn, spell);
-  const targets = combatActionTargets(combat, spell);
-  const weapon = CLASS_PRESETS[character.className].weapon;
-  const range = spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
+  const targets = stabilize ? allies : combatActionTargets(combat, spell);
+  const weapon = characterWeapon(character);
+  const range = stabilize ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
   const targetOptions = targets.map((candidate) => {
     const distance = actor ? encounterDistance(combat, actor, candidate) : null;
     return { candidate, distance, inRange: distance === null || (range !== null && distance <= range) };
@@ -43,8 +52,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const target = targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === targetId)?.candidate;
   const destinations = actor ? encounterDestinations(combat, actor) : [];
   const movement = actor ? remainingMovement(combat, actor) : 0;
-  const path = destinations.find(({ zoneId, feet }) => zoneId === destination && feet <= movement);
+  const path = destinations.find(({ zoneId, moveCost }) => zoneId === destination && moveCost <= movement);
   const zone = combat.layout?.zones.find(({ id }) => id === actor?.zoneId);
+  const atExit = actor ? isEncounterExit(combat, actor) : false;
+  const moveThreats = actor && path ? opportunityAttackers(combat, actor, path.zoneId) : [];
+  const retreatThreats = actor && atExit ? opportunityAttackers(combat, actor, null) : [];
   const slots = spell && spell.level > 0
     ? spellSlotsFor(character.className, character.level)
       .map((_, index) => index + 1)
@@ -56,7 +68,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!target || disabled || !budget.ok || noSlot) return;
-    onAction(spell
+    onAction(stabilize
+      ? { kind: "stabilize", turnId: turn.id, targetId: target.id }
+      : spell
       ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel }
       : { kind: "attack", turnId: turn.id, targetId: target.id });
   };
@@ -65,8 +79,26 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     <form className="combat-actions" onSubmit={submit} aria-label="Combat actions">
       <div className="combat-action-status">
         <strong>Combat actions</strong>
-        <span>Action {turn.action ? "used" : "available"} · Bonus action {turn.bonusSpell ? "used" : "available"}</span>
+        <span>Action {turn.action ? "used" : "available"} · Bonus action {bonusUsed ? "used" : "available"}</span>
       </div>
+      <button
+        className="ghost-button"
+        type="button"
+        disabled={disabled || Boolean(turn.action)}
+        onClick={() => onAction({ kind: "dodge", turnId: turn.id })}
+      >
+        Dodge (action)
+      </button>
+      {supplies.healingPotions > 0 && (
+        <button className="ghost-button" type="button" disabled={disabled || Boolean(turn.action) || !injured} onClick={() => onAction({ kind: "drink-potion", turnId: turn.id })}>
+          Drink potion (action)
+        </button>
+      )}
+      {character.className === "fighter" && (
+        <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
+          {supplies.secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind (bonus action)"}
+        </button>
+      )}
       {zone && (
         <div className="combat-movement">
           <p className="muted small">{zone.name} · {movement} ft of movement left</p>
@@ -75,8 +107,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             <select value={path?.zoneId ?? ""} disabled={disabled} onChange={(event) => setDestination(event.target.value)}>
               <option value="">Choose a destination</option>
               {destinations.map((option) => (
-                <option key={option.zoneId} value={option.zoneId} disabled={option.feet > movement}>
-                  {option.name} · {option.feet} ft{option.feet > movement ? " (too far)" : ""}
+                <option key={option.zoneId} value={option.zoneId} disabled={option.moveCost > movement}>
+                  {option.name} · {option.feet} ft{option.moveCost > option.feet ? ` (${option.moveCost} ft movement)` : ""}
+                  {option.moveCost > movement ? " (too far)" : ""}
                 </option>
               ))}
             </select>
@@ -95,7 +128,36 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             <button className="ghost-button" type="button" disabled={disabled || Boolean(turn.action)} onClick={() => onAction({ kind: "dash", turnId: turn.id })}>
               Dash (action)
             </button>
+            <button
+              className="ghost-button"
+              type="button"
+              disabled={disabled || Boolean(turn.action)}
+              onClick={() => onAction({ kind: "disengage", turnId: turn.id })}
+            >
+              Disengage (action)
+            </button>
+            {atExit && (
+              <button
+                className="ghost-button"
+                type="button"
+                disabled={disabled || movement < RETREAT_MOVEMENT_FEET}
+                onClick={() => onAction({
+                  kind: "retreat",
+                  turnId: turn.id,
+                  expectedMovementSpent: turn.movementSpent ?? 0,
+                })}
+              >
+                Retreat ({RETREAT_MOVEMENT_FEET} ft)
+              </button>
+            )}
           </div>
+          {turn.disengaged && <p className="muted small">Disengaged for this turn.</p>}
+          {moveThreats.length > 0 && (
+            <p className="muted small">Moving will provoke: {moveThreats.map(({ enemy }) => enemy.name).join(", ")}.</p>
+          )}
+          {retreatThreats.length > 0 && (
+            <p className="muted small">Retreating will provoke: {retreatThreats.map(({ enemy }) => enemy.name).join(", ")}.</p>
+          )}
         </div>
       )}
       <div className="combat-action-fields">
@@ -107,6 +169,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             setChosenSlot(0);
           }}>
             <option value="attack">Attack · {weapon.name}</option>
+            {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
             {spells.map((candidate) => (
               <option key={candidate.key} value={candidate.key}>
                 {candidate.name} · {candidate.castingTime}
@@ -142,7 +205,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       {!budget.ok && <p className="muted small">{budget.error}</p>}
       <div className="decision-actions combat-action-buttons">
         <button className="primary-button" type="submit" disabled={disabled || !budget.ok || !target || noSlot}>
-          {spell ? "Cast spell" : "Attack"}
+          {stabilize ? "Stabilize" : spell ? "Cast spell" : "Attack"}
         </button>
         <button className="ghost-button" type="button" disabled={disabled} onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
           End turn

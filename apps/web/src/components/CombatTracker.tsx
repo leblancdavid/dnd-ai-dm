@@ -1,5 +1,6 @@
 import type { CombatState, Player } from "@dnd/shared";
-import { BESTIARY, formatMonsterSaves, isMonsterKey } from "@dnd/rules-engine";
+import { BESTIARY, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero } from "@dnd/rules-engine";
+import { lifeLabel } from "../format";
 
 interface Props {
   combat: CombatState;
@@ -81,7 +82,10 @@ export default function CombatTracker({
                       {combatant.conditions.join(", ")}
                     </span>
                   )}
-                  {combatant.hp === 0 && <span className="downed">down</span>}
+                  {combatant.hp === 0 && (
+                    <span className="downed">{combatant.kind === "pc" ? lifeLabel(lifeAtZero(combatant)) : "down"}</span>
+                  )}
+                  {combatant.withdrawn && <span className="conditions">retreated</span>}
                 </div>
                 {monster && (
                   <div className="combatant-stats">
@@ -110,7 +114,7 @@ export default function CombatTracker({
             onClick={onAdvance}
             disabled={busy}
           >
-            Advance turn
+            {current?.kind === "pc" && isDying(current) ? "Roll death save" : "Advance turn"}
           </button>
           <button
             type="button"

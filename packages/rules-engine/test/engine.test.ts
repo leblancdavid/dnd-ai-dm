@@ -14,27 +14,41 @@ import {
   awardXp,
   BESTIARY,
   CLASS_PRESETS,
+  combatAttackMode,
+  combatSaveMode,
+  combatTurn,
   FEATS,
   createCharacterDraft,
+  damageHero,
   encounterLayout,
+  encounterCoverBonus,
   featHpBonus,
   formatMonsterSaves,
   heal,
+  healHero,
   initiativeBonusFor,
   isMonsterKey,
   levelForXp,
   maxHpFor,
+  moveCombatant,
   parseDice,
   passiveSkillScore,
   pendingAbilityIncreases,
   proficiencyBonus,
   removeCombatant,
   resolveMonsterTurn,
+  resolveCombatDeathSave,
+  resolvePlayerMove,
+  resolveRetreat,
   rollAbilitiesFor,
   rollAttack,
   rollDice,
+  rollDeathSave,
   rollExpression,
   startCombat,
+  recoverStableHero,
+  recoverLongRestSupplies,
+  tryStabilize,
   xpForLevel,
   xpToNextLevel,
   zoneDistance,
@@ -59,6 +73,7 @@ import {
   spellSaveDC,
   spellSlotsFor,
   spendSpellSlot,
+  useSupplies,
   type Rng,
   type MonsterKey,
 } from "../src";
@@ -97,7 +112,67 @@ const character: Character = {
   createdAt: new Date(0).toISOString(),
 };
 
+describe("supplies and tactical effects", () => {
+  it("uses Second Wind once per rest and restores only the eligible Hit Dice on a long rest", () => {
+    const fighter = { ...character, hp: 3, level: 5, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 5 } };
+    const wind = useSupplies(fighter, { kind: "second-wind", revision: 0 }, seq(0));
+    expect(wind.ok).toBe(true);
+    if (!wind.ok) return;
+    expect(wind.target.hp).toBe(9);
+    expect(useSupplies(wind.target, { kind: "second-wind", revision: 1 }).ok).toBe(false);
+    const rested = useSupplies(wind.target, { kind: "short-rest", revision: 1, hitDice: 0 });
+    expect(rested.ok).toBe(true);
+    if (!rested.ok) return;
+    expect(rested.target.supplies?.secondWindSpent).toBe(false);
+    expect(rested.target.supplies?.hitDiceSpent).toBe(5);
+    expect(recoverLongRestSupplies(rested.target).supplies?.hitDiceSpent).toBe(3);
+  });
+
+  it("applies Pack Tactics and lets Dodge cancel its advantage until the hero's next turn", () => {
+    const combat = startCombat({
+      characters: [character],
+      monsters: [{ kind: "wolf", count: 2 }],
+      layout: encounterLayout("close-quarters"),
+      rng: seq(0, 0.9, 0.8),
+    });
+    const hero = combat.combatants.find(({ kind }) => kind === "pc")!;
+    const positioned = {
+      ...combat,
+      combatants: combat.combatants.map((actor) => actor.kind === "monster" ? { ...actor, zoneId: "middle" } : actor),
+    };
+    expect(resolveMonsterTurn(positioned, seq(0, 0, 0.1))?.action?.attack.attack.mode).toBe("advantage");
+
+    const dodging = { ...hero, conditions: ["dodging"] };
+    const first = resolveMonsterTurn({
+      ...positioned,
+      combatants: positioned.combatants.map((actor) => actor.id === hero.id ? dodging : actor),
+    }, seq(0, 0));
+    expect(first?.action?.attack.attack.mode).toBe("normal");
+    expect(combatSaveMode(dodging, "dex")).toBe("advantage");
+    expect(combatAttackMode(positioned.combatants[0], dodging)).toBe("disadvantage");
+    expect(resolveMonsterTurn(first!.state, seq(0, 0))?.state.combatants.find(({ id }) => id === hero.id)?.conditions).toEqual([]);
+  });
+});
+
 describe("positioned encounters", () => {
+  it("charges extra movement through difficult terrain without changing distance or ignoring cover", () => {
+    const layout = encounterLayout("barricaded-approach");
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "goblin", count: 1 }], layout, rng: seq(0.99, 0),
+    });
+    const hero = combat.combatants.find(({ kind }) => kind === "pc")!;
+    const enemy = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const moved = moveCombatant(combat, hero, "middle");
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    const behindCover = moved.state.combatants.find(({ id }) => id === hero.id)!;
+    expect(moved.feet).toBe(10);
+    expect(moved.state.turn?.movementSpent).toBe(20);
+    expect(zoneDistance(layout, "party", "enemy")).toBe(30);
+    expect(encounterCoverBonus(moved.state, enemy, behindCover)).toBe(2);
+    expect(encounterCoverBonus(moved.state, { ...enemy, zoneId: "middle" }, behindCover)).toBe(0);
+  });
+
   it("uses the shortest measured path even when there is a longer direct connection", () => {
     const layout = encounterLayout("open-approach");
     layout.paths.push({ from: "party", to: "enemy", feet: 80 });
@@ -121,6 +196,58 @@ describe("positioned encounters", () => {
     const second = resolveMonsterTurn(advanceTurn(first.state).state, seq(0, 0.5));
     expect(second?.action?.targetId).toBe(character.id);
     expect(second?.state.combatants.find(({ kind }) => kind === "monster")?.zoneId).toBe("party");
+  });
+
+  function fightAt(enemyStart: string, hp = character.hp) {
+    return startCombat({
+      characters: [{ ...character, hp }],
+      monsters: [{ kind: "goblin", count: 1 }],
+      layout: { ...encounterLayout("close-quarters"), enemyStart },
+      rng: seq(0.9, 0),
+    });
+  }
+
+  it("spends a monster reaction only when a hero leaves reach and renews it at the monster's next turn", () => {
+    const combat = fightAt("middle");
+    const stillInReach = resolvePlayerMove(combat, combat.combatants[0], "middle", seq(0));
+    if (!stillInReach.ok) throw new Error(stillInReach.error);
+    expect(stillInReach.reactions).toHaveLength(0);
+    const move = resolvePlayerMove(combat, combat.combatants[0], "exit", seq(0));
+    if (!move.ok) throw new Error(move.error);
+    expect(move.reactions).toHaveLength(1);
+    expect(move.reactions[0]?.action.attack.hit).toBe(false);
+    expect(move.state.combatants[1]?.reactionSpent).toBe(true);
+
+    const back = resolvePlayerMove(move.state, move.state.combatants[0], "party", seq(0));
+    if (!back.ok) throw new Error(back.error);
+    const again = resolvePlayerMove(back.state, back.state.combatants[0], "exit", seq(0.99));
+    if (!again.ok) throw new Error(again.error);
+    expect(again.reactions).toHaveLength(0);
+    expect(advanceTurn(again.state).state.combatants[1]?.reactionSpent).toBe(false);
+  });
+
+  it("stops movement before leaving the threatened zone if the reaction downs the hero", () => {
+    const combat = fightAt("middle", 1);
+    const move = resolvePlayerMove(combat, combat.combatants[0], "exit", seq(0.99, 0, 0));
+    if (!move.ok) throw new Error(move.error);
+    expect(move.outcome).toBe("ongoing");
+    expect(move.state.combatants[0]).toMatchObject({ hp: 0, zoneId: "party" });
+    expect(move.reactions[0]?.action.downed).toBe(true);
+  });
+
+  it("prevents a departure reaction after Disengage and requires movement to exit", () => {
+    const combat = fightAt("exit");
+    const atExit = { ...combat.combatants[0], zoneId: "exit" };
+    const state = { ...combat, combatants: [atExit, combat.combatants[1]] };
+    const shortOnMovement = { ...state, turn: { ...combatTurn(state), movementSpent: 26 } };
+    expect(resolveRetreat(shortOnMovement, atExit)).toMatchObject({ ok: false });
+
+    const safe = { ...state, turn: { ...combatTurn(state), action: "other" as const, disengaged: true } };
+    const retreated = resolveRetreat(safe, atExit, seq(0.99));
+    if (!retreated.ok) throw new Error(retreated.error);
+    expect(retreated.reactions).toHaveLength(0);
+    expect(retreated.outcome).toBe("retreat");
+    expect(retreated.state.combatants[0]).toMatchObject({ hp: character.hp, withdrawn: true });
   });
 });
 
@@ -584,7 +711,7 @@ describe("combat", () => {
 
     const defeat = advanceTurn({
       ...state,
-      combatants: [{ ...pcCombatant, hp: 0 }, monsterCombatant],
+      combatants: [{ ...pcCombatant, hp: 0, life: { status: "dead" } }, monsterCombatant],
     });
     expect(defeat.outcome).toBe("defeat");
   });
@@ -639,7 +766,7 @@ describe("deterministic monster turns", () => {
     expect(turn.outcome).toBe("ongoing");
   });
 
-  it("ends combat in defeat when the last hero falls", () => {
+  it("gives the last dying hero a death save before combat can end in defeat", () => {
     const desperate: CombatState = {
       ...encounter,
       combatants: [
@@ -650,9 +777,14 @@ describe("deterministic monster turns", () => {
     const result = resolveMonsterTurn(desperate, seq(0.5, 0.75, 0.5));
     const turn = result as NonNullable<typeof result>;
     expect(turn.action?.downed).toBe(true);
-    expect(turn.outcome).toBe("defeat");
-    expect(turn.state.active).toBe(false);
+    expect(turn.outcome).toBe("ongoing");
+    expect(turn.state.turnIndex).toBe(1);
     expect(turn.log).toContain("falls");
+    const rolled = resolveCombatDeathSave(turn.state, seq(0.99));
+    expect(rolled?.natural).toBe(20);
+    expect(rolled?.target.hp).toBe(1);
+    expect(rolled?.state.turnIndex).toBe(1);
+    expect(rolled?.state.round).toBe(turn.state.round);
   });
 
   it("only acts for monsters", () => {
@@ -680,14 +812,14 @@ describe("removeCombatant", () => {
     expect(result.outcome).toBe("ongoing");
   });
 
-  it("passes the turn to the next living combatant when the current one leaves", () => {
+  it("skips a stable hero when the current combatant leaves", () => {
     const state: CombatState = {
       active: true,
       round: 1,
       turnIndex: 0,
       combatants: [
         { ...monsterCombatant, initiative: 15 },
-        { ...pcCombatant, id: "pc-down", name: "Dying", hp: 0, initiative: 14 },
+        { ...pcCombatant, id: "pc-down", name: "Stable", hp: 0, life: { status: "stable" }, initiative: 14 },
         { ...pcCombatant, id: "pc-2", name: "Bri", initiative: 13 },
         { ...monsterCombatant, id: "mon-2", name: "Goblin Two", initiative: 8 },
       ],
@@ -722,6 +854,42 @@ describe("removeCombatant", () => {
     const result = removeCombatant(state, "nope");
     expect(result.removed).toBeNull();
     expect(result.state).toBe(state);
+  });
+});
+
+describe("zero HP and recovery", () => {
+  it("handles natural 1, three failures, and prevents ordinary healing of the dead", () => {
+    const fallen = damageHero(character, character.hp);
+    const first = rollDeathSave(fallen, seq(0))?.target;
+    expect(first?.life).toEqual({ status: "dying", successes: 0, failures: 2 });
+    if (!first) throw new Error("Missing death save");
+    const dead = rollDeathSave(first, seq(0.2))?.target;
+    expect(dead?.life).toEqual({ status: "dead" });
+    if (!dead) throw new Error("Missing fatal death save");
+    expect(healHero(dead, 10)).toBe(dead);
+    expect(damageHero(character, character.hp + character.maxHp).life).toEqual({ status: "dead" });
+  });
+
+  it("stabilizes after three successes and returns to dying if damaged at 0 HP", () => {
+    const fallen: Character = { ...character, hp: 0, life: { status: "dying", successes: 2, failures: 1 } };
+    const stable = rollDeathSave(fallen, seq(0.45))?.target;
+    if (!stable) throw new Error("Missing death save");
+    expect(stable).toMatchObject({ hp: 0, life: { status: "stable" } });
+    expect(damageHero(stable, 1).life).toEqual({ status: "dying", successes: 0, failures: 1 });
+    expect(damageHero(stable, 1, true).life).toEqual({ status: "dying", successes: 0, failures: 2 });
+    expect(damageHero(stable, stable.maxHp).life).toEqual({ status: "dead" });
+    expect(recoverStableHero(stable, seq(0.99))).toMatchObject({ hours: 4, target: { hp: 1 } });
+  });
+
+  it("uses Wisdom and Medicine proficiency without treating a natural 20 as automatic", () => {
+    const fallen = { ...character, hp: 0 };
+    const proficient = { ...character, skills: ["medicine" as const] };
+    expect(tryStabilize(proficient, fallen, seq(0.3))).toMatchObject({
+      success: true,
+      roll: { total: 10 },
+      target: { life: { status: "stable" } },
+    });
+    expect(tryStabilize(character, fallen, seq(0.3))?.success).toBe(false);
   });
 });
 

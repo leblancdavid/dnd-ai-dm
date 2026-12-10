@@ -11,7 +11,7 @@ import type {
   CombatState,
   Player,
 } from "@dnd/shared";
-import { BESTIARY, createCharacterDraft } from "@dnd/rules-engine";
+import { advanceTurn, BESTIARY, createCharacterDraft } from "@dnd/rules-engine";
 
 // Tools open the same SQLite module as the server, so point it at a throwaway
 // database before importing them. No listener or real narration is involved.
@@ -63,6 +63,7 @@ interface ToolResult {
   summary?: string;
   slotLevel?: number;
   targetHp?: number | null;
+  attack?: { attack: { mode: string } };
 }
 
 async function run(
@@ -173,6 +174,27 @@ function harness(
 }
 
 describe("cast_spell tool", () => {
+  it("marks a Guiding Bolt target until an attack consumes the effect or the caster's next turn ends", async (t) => {
+    t.mock.method(Math, "random", () => 0.6);
+    const cleric = makeCharacter("cleric", "pc-cleric", { preparedSpells: ["guiding_bolt"] });
+    const combat = combatWith(cleric);
+    combat.combatants[1] = { ...combat.combatants[1], hp: 40, maxHp: 40, ac: 10 };
+    const casting = harness([cleric], { actingId: cleric.id, combat });
+    const spell = await run(casting.tools, "cast_spell", { spell: "guiding_bolt", targetId: "mon-1" });
+    assert.equal(spell.ok, true);
+    const marked = casting.combat()!;
+    assert.deepEqual(marked.combatants[1].guidingLight, { sourceId: cleric.id, expiresRound: 2 });
+    const nextTurn = advanceTurn(advanceTurn(marked).state).state;
+    assert.equal(nextTurn.round, 2);
+    assert.ok(nextTurn.combatants[1].guidingLight);
+    const attacking = harness([cleric], { actingId: cleric.id, combat: nextTurn });
+    const attack = await run(attacking.tools, "attack", { attackerId: cleric.id, targetId: "mon-1" });
+    assert.equal(attack.ok, true);
+    assert.equal(attack.attack?.attack.mode, "advantage");
+    assert.equal(attacking.combat()!.combatants[1].guidingLight, undefined);
+    assert.equal(advanceTurn(nextTurn).state.combatants[1].guidingLight, undefined);
+  });
+
   it("rejects spells from a class without spellcasting", async () => {
     const fighter = makeCharacter("fighter", "pc-fighter");
     const h = harness([fighter], { actingId: fighter.id });

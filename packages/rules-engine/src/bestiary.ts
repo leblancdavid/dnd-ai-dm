@@ -16,6 +16,7 @@ export interface Monster {
   damage: string;
   /** Saving throw modifiers for the abilities that spells commonly target. */
   saves?: Partial<Record<Ability, number>>;
+  packTactics?: boolean;
   xp: number;
   blurb: string;
 }
@@ -42,7 +43,8 @@ export const BESTIARY = {
     attackBonus: 4,
     damage: "2d4+2",
     xp: 50,
-    blurb: "A pack hunter that knocks its prey prone.",
+    blurb: "Pack Tactics: advantage against a target within 5 feet of an active ally in a positioned encounter.",
+    packTactics: true,
     saves: { dex: 2, wis: 1 },
   },
   bandit: {
@@ -90,7 +92,8 @@ export const BESTIARY = {
     attackBonus: 4,
     damage: "1d4+2",
     xp: 25,
-    blurb: "A sewer-dweller with a nasty bite.",
+    blurb: "Pack Tactics: advantage against a target within 5 feet of an active ally in a positioned encounter.",
+    packTactics: true,
     saves: { dex: 2 },
   },
   cultist: {
@@ -114,7 +117,8 @@ export const BESTIARY = {
     attackBonus: 5,
     damage: "2d6+3",
     xp: 200,
-    blurb: "A horse-sized predator with a lethal bite.",
+    blurb: "Pack Tactics: advantage against a target within 5 feet of an active ally in a positioned encounter.",
+    packTactics: true,
     saves: { dex: 2, wis: 1 },
   },
   ogre: {

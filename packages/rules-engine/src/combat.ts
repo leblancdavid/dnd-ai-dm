@@ -1,21 +1,26 @@
-import type { Character, Combatant, CombatState, CombatTurn, EncounterLayout } from "@dnd/shared";
+import type { Ability, Character, Combatant, CombatState, CombatTurn, EncounterLayout } from "@dnd/shared";
 import {
   abilityModifier,
   rollAttack,
   rollD20,
+  type RollMode,
   type Rng,
   defaultRng,
 } from "./dice";
-import { BESTIARY, isMonsterKey, type MonsterKey } from "./bestiary";
+import { BESTIARY, isMonsterKey, type Monster, type MonsterKey } from "./bestiary";
 import { initiativeBonusFor } from "./feats";
 import {
   encounterDestinations,
+  encounterCoverBonus,
   encounterDistance,
+  isEncounterExit,
   placeCombatant,
   remainingMovement,
+  RETREAT_MOVEMENT_FEET,
   zoneDistance,
 } from "./encounter-layout";
 import type { Spell } from "./spells";
+import { damageHero, healHero, isDying, lifeAtZero, rollDeathSave } from "./vitality";
 
 export function randomId(): string {
   const cryptoObj = globalThis.crypto as Crypto | undefined;
@@ -61,7 +66,7 @@ export function startCombat(args: {
 }): CombatState {
   const { characters, monsters, rng = defaultRng, layout } = args;
 
-  const combatants: Combatant[] = characters.map((character) => ({
+  const combatants: Combatant[] = characters.map((character) => withCombatantVitality({
     id: character.id,
     name: character.name,
     kind: "pc" as const,
@@ -72,9 +77,9 @@ export function startCombat(args: {
     initiative:
       rollInitiative(abilityModifier(character.abilities.dex), rng) +
       initiativeBonusFor(character.feats),
-    conditions: character.hp === 0 ? ["unconscious"] : [],
+    conditions: [],
     ...(layout && { zoneId: layout.partyStart }),
-  }));
+  }, character));
 
   for (const group of monsters) {
     for (let index = 0; index < group.count; index += 1) {
@@ -83,11 +88,12 @@ export function startCombat(args: {
     }
   }
 
+  const ordered = sortByInitiative(combatants);
   return {
     active: true,
     round: 1,
-    turnIndex: 0,
-    combatants: sortByInitiative(combatants),
+    turnIndex: firstEligibleIndex(ordered, 0),
+    combatants: ordered,
     turn: newCombatTurn(),
     ...(layout && { layout }),
   };
@@ -98,7 +104,7 @@ export function currentCombatant(state: CombatState): Combatant | null {
   return state.combatants[state.turnIndex] ?? null;
 }
 
-export type CombatOutcome = "victory" | "defeat" | "ongoing";
+export type CombatOutcome = "victory" | "defeat" | "retreat" | "ongoing";
 
 function newCombatTurn(): CombatTurn {
   return { id: randomId(), action: null, bonusSpell: false };
@@ -117,7 +123,7 @@ export function moveCombatant(state: CombatState, actor: Combatant, zoneId: stri
   { ok: false; error: string } {
   const path = encounterDestinations(state, actor).find((option) => option.zoneId === zoneId);
   if (!path) return { ok: false, error: "Choose a destination on a path from your current position." };
-  if (path.feet > remainingMovement(state, actor)) {
+  if (path.moveCost > remainingMovement(state, actor)) {
     return { ok: false, error: "There is not enough movement left to take that path." };
   }
   const turn = combatTurn(state);
@@ -125,7 +131,7 @@ export function moveCombatant(state: CombatState, actor: Combatant, zoneId: stri
     ok: true,
     state: {
       ...placeCombatant(state, actor, zoneId),
-      turn: { ...turn, movementSpent: (turn.movementSpent ?? 0) + path.feet },
+      turn: { ...turn, movementSpent: (turn.movementSpent ?? 0) + path.moveCost },
     },
     feet: path.feet,
     destination: path.name,
@@ -141,7 +147,7 @@ export function spendCombatAction(
     return { ok: false, error: "Reactions require a trigger and are not available as turn actions." };
   }
   if (spell?.castingTime === "bonus action") {
-    if (turn.bonusSpell) return { ok: false, error: "Your bonus action has already been used." };
+    if (turn.bonusSpell || turn.bonusActionUsed) return { ok: false, error: "Your bonus action has already been used." };
     if (turn.action === "leveled-spell") {
       return { ok: false, error: "You cannot cast a bonus-action spell after a leveled action spell this turn." };
     }
@@ -156,19 +162,61 @@ export function spendCombatAction(
 }
 
 export function combatOutcome(state: CombatState): CombatOutcome {
-  if (!state.combatants.some((c) => c.kind === "pc" && c.hp > 0)) return "defeat";
-  if (!state.combatants.some((c) => c.kind === "monster" && c.hp > 0)) return "victory";
+  if (!state.combatants.some((c) => c.kind === "pc" && hasInitiative(c))) {
+    return state.combatants.some((c) => c.kind === "pc" && c.withdrawn) ? "retreat" : "defeat";
+  }
+  if (!state.combatants.some((c) => c.kind === "monster" && canTakeTurn(c))) return "victory";
   return "ongoing";
+}
+
+function canTakeTurn(combatant: Combatant): boolean {
+  return combatant.hp > 0 && !combatant.withdrawn;
+}
+
+function hasInitiative(combatant: Combatant): boolean {
+  return canTakeTurn(combatant) || (!combatant.withdrawn && combatant.kind === "pc" && isDying(combatant));
 }
 
 export function combatActionTargets(state: CombatState, spell?: Spell): Combatant[] {
   const actor = currentCombatant(state);
   if (!actor) return [];
+  return state.combatants.filter((target) => {
+    const targetable = !target.withdrawn &&
+      (target.hp > 0 || (target.kind === "pc" && lifeAtZero(target)?.status !== "dead"));
+    return targetable && (spell?.resolution === "heal" || target.id !== actor.id);
+  });
+}
+
+export function stabilizationTargets(state: CombatState, actor: Combatant): Combatant[] {
   return state.combatants.filter((target) =>
-    spell?.resolution === "heal"
-      ? target.kind === "pc" || target.hp > 0
-      : target.id !== actor.id && target.hp > 0,
+    target.kind === "pc" && !target.withdrawn && isDying(target) &&
+    (encounterDistance(state, actor, target) ?? 0) <= MELEE_REACH,
   );
+}
+
+export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng) {
+  const actor = currentCombatant(state);
+  if (actor?.kind !== "pc" || actor.withdrawn) return null;
+  const save = rollDeathSave(actor, rng);
+  if (!save) return null;
+  const target = withCombatantVitality(actor, save.target);
+  const next = {
+    ...state,
+    combatants: state.combatants.map((candidate) => candidate.id === actor.id ? target : candidate),
+  };
+  const advanced = target.hp > 0 ? { state: next, outcome: "ongoing" as const } : advanceTurn(next);
+  return { ...advanced, natural: save.natural, target };
+}
+
+function beginTurn(state: CombatState, turnIndex: number, round = state.round): CombatState {
+  const actor = state.combatants[turnIndex];
+  const combatants = actor && (actor.reactionSpent || actor.conditions.includes("dodging"))
+    ? state.combatants.map((candidate) =>
+      candidate.id === actor.id
+        ? { ...candidate, reactionSpent: false, conditions: candidate.conditions.filter((condition) => condition !== "dodging") }
+        : candidate)
+    : state.combatants;
+  return { ...state, round, turnIndex, turn: newCombatTurn(), combatants };
 }
 
 export function advanceTurn(state: CombatState): {
@@ -184,24 +232,33 @@ export function advanceTurn(state: CombatState): {
 
   let index = state.turnIndex;
   let round = state.round;
+  let combatants = state.combatants;
   for (let step = 0; step < state.combatants.length; step += 1) {
+    const source = combatants[index];
+    if (source && combatants.some(({ guidingLight }) => guidingLight?.sourceId === source.id && guidingLight.expiresRound <= round)) {
+      combatants = combatants.map((target) =>
+        target.guidingLight?.sourceId === source.id && target.guidingLight.expiresRound <= round
+          ? clearGuidingLight(target) : target,
+      );
+    }
     index += 1;
     if (index >= state.combatants.length) {
       index = 0;
       round += 1;
     }
     const combatant = state.combatants[index];
-    if (combatant && combatant.hp > 0) break;
+    if (combatant && hasInitiative(combatant)) break;
   }
 
-  return { state: { ...state, turnIndex: index, round, turn: newCombatTurn() }, outcome: "ongoing" };
+  return { state: beginTurn({ ...state, combatants }, index, round), outcome: "ongoing" };
 }
 
-function firstLivingIndex(combatants: Combatant[], start: number): number {
+function firstEligibleIndex(combatants: Combatant[], start: number): number {
   if (combatants.length === 0) return 0;
   for (let step = 0; step < combatants.length; step += 1) {
     const index = (start + step) % combatants.length;
-    if ((combatants[index]?.hp ?? 0) > 0) return index;
+    const combatant = combatants[index];
+    if (combatant && hasInitiative(combatant)) return index;
   }
   return Math.min(start, combatants.length - 1);
 }
@@ -230,29 +287,18 @@ export function removeCombatant(
   const wasCurrent = state.active && index === state.turnIndex;
   const combatants = state.combatants.filter(
     (combatant) => combatant.id !== combatantId,
-  );
+  ).map((combatant) => combatant.guidingLight?.sourceId === combatantId ? clearGuidingLight(combatant) : combatant);
 
   if (!state.active) {
     return { state: { ...state, combatants }, outcome: "ongoing", removed };
   }
 
-  const partyAlive = combatants.some(
-    (combatant) => combatant.kind === "pc" && combatant.hp > 0,
-  );
-  const monstersAlive = combatants.some(
-    (combatant) => combatant.kind === "monster" && combatant.hp > 0,
-  );
-  if (!partyAlive) {
+  const next = { ...state, combatants };
+  const outcome = combatOutcome(next);
+  if (outcome !== "ongoing") {
     return {
-      state: { ...state, combatants, active: false },
-      outcome: "defeat",
-      removed,
-    };
-  }
-  if (!monstersAlive) {
-    return {
-      state: { ...state, combatants, active: false },
-      outcome: "victory",
+      state: { ...next, active: false },
+      outcome,
       removed,
     };
   }
@@ -262,16 +308,11 @@ export function removeCombatant(
   else if (index < state.turnIndex) start = state.turnIndex - 1;
   if (start >= combatants.length) start = 0;
 
-  const turnIndex = firstLivingIndex(combatants, start);
+  const turnIndex = firstEligibleIndex(combatants, start);
   return {
-    state: {
-      ...state,
-      combatants,
-      turnIndex,
-      turn: combatants[turnIndex]?.id === currentCombatant(state)?.id
-        ? combatTurn(state)
-        : newCombatTurn(),
-    },
+    state: combatants[turnIndex]?.id === currentCombatant(state)?.id
+      ? { ...next, turnIndex, turn: combatTurn(state) }
+      : beginTurn(next, turnIndex),
     outcome: "ongoing",
     removed,
   };
@@ -296,6 +337,180 @@ export interface MonsterTurnResult {
   log: string | null;
 }
 
+const MELEE_REACH = 5;
+
+const incapacitatingConditions = new Set(["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"]);
+const stopsDodging = new Set([...incapacitatingConditions, "grappled", "restrained"]);
+
+function isDodging(target: Combatant): boolean {
+  return canTakeTurn(target) && target.conditions.includes("dodging") &&
+    !target.conditions.some((condition) => stopsDodging.has(condition));
+}
+
+export function combatSaveMode(target: Combatant | null, ability: Ability): RollMode {
+  return target && ability === "dex" && isDodging(target) ? "advantage" : "normal";
+}
+
+export function combatAttackMode(
+  attacker: Combatant | null,
+  target: Combatant | null,
+  advantage = false,
+  disadvantage = false,
+): RollMode {
+  advantage ||= Boolean(target?.guidingLight);
+  const seesAttacker = attacker && !attacker.conditions.includes("invisible") && !target?.conditions.includes("blinded");
+  disadvantage ||= Boolean(target && seesAttacker && isDodging(target));
+  if (advantage === disadvantage) return "normal";
+  return advantage ? "advantage" : "disadvantage";
+}
+
+export function clearGuidingLight(target: Combatant): Combatant {
+  if (!target.guidingLight) return target;
+  return {
+    ...target,
+    guidingLight: undefined,
+    conditions: target.conditions.filter((condition) => condition !== "guiding light"),
+  };
+}
+
+function rollMonsterAttack(state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rng: Rng) {
+  const stats: Monster = BESTIARY[kind];
+  const packTactics = stats.packTactics && state.combatants.some((ally) =>
+    ally.kind === monster.kind && ally.id !== monster.id && canTakeTurn(ally) &&
+    !ally.conditions.some((condition) => incapacitatingConditions.has(condition)) &&
+    (encounterDistance(state, ally, target) ?? Infinity) <= MELEE_REACH,
+  );
+  const attack = rollAttack({
+    attackBonus: stats.attackBonus,
+    targetAc: target.ac + encounterCoverBonus(state, monster, target),
+    damage: stats.damage,
+    mode: combatAttackMode(monster, target, packTactics),
+    rng,
+  });
+  const damage = attack.hit ? (attack.damage?.total ?? 0) : 0;
+  const afterAttack = clearGuidingLight(target);
+  const wounded = attack.hit ? applyDamage(afterAttack, damage, attack.critical) : afterAttack;
+  const summary = attack.hit
+    ? `HIT${attack.critical ? " (CRITICAL)" : ""} for ${damage} damage; ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.hp === 0 ? " and falls" : ""}`
+    : "MISS";
+  const action: MonsterTurnAction = {
+    monsterId: monster.id,
+    monsterName: monster.name,
+    targetId: target.id,
+    targetName: target.name,
+    attack,
+    damage,
+    targetHp: wounded.hp,
+    targetMaxHp: wounded.maxHp,
+    downed: wounded.hp === 0,
+  };
+  return { wounded, action, summary: `${attack.attack.total} vs AC ${attack.targetAc} — ${summary}.` };
+}
+
+const unableToReact = new Set(["blinded", "incapacitated", "paralyzed", "petrified", "stunned", "unconscious"]);
+
+/** This first reaction system covers automatic hostile monster attacks against voluntary PC movement. */
+export function opportunityAttackers(state: CombatState, actor: Combatant, destination: string | null) {
+  if (!state.layout || actor.kind !== "pc" || !canTakeTurn(actor) ||
+    combatTurn(state).disengaged || actor.conditions.includes("invisible")) {
+    return [];
+  }
+  const next = destination ? { ...actor, zoneId: destination } : null;
+  return state.combatants.flatMap((enemy) => {
+    const kind = enemy.monsterKind;
+    if (enemy.kind !== "monster" || !kind || !isMonsterKey(kind) ||
+      !canTakeTurn(enemy) || enemy.reactionSpent || enemy.conditions.some((condition) => unableToReact.has(condition))) {
+      return [];
+    }
+    const withinReach = (encounterDistance(state, enemy, actor) ?? Infinity) <= MELEE_REACH;
+    const leavesReach = !next || (encounterDistance(state, enemy, next) ?? Infinity) > MELEE_REACH;
+    return withinReach && leavesReach ? [{ enemy, kind }] : [];
+  });
+}
+
+interface OpportunityAttack {
+  action: MonsterTurnAction;
+  log: string;
+}
+
+function reactToDeparture(state: CombatState, actor: Combatant, destination: string | null, rng: Rng) {
+  const reactions: OpportunityAttack[] = [];
+  const spent = new Set<string>();
+  let mover = actor;
+  for (const { enemy, kind } of opportunityAttackers(state, actor, destination)) {
+    const { action, summary, wounded } = rollMonsterAttack(state, enemy, kind, mover, rng);
+    spent.add(enemy.id);
+    reactions.push({ action, log: `${enemy.name} makes an opportunity attack against ${actor.name}: ${summary}` });
+    mover = wounded;
+    if (mover.hp <= 0) break;
+  }
+  return {
+    mover,
+    reactions,
+    state: {
+      ...state,
+      combatants: state.combatants.map((combatant) => {
+        if (combatant.id === actor.id) return mover;
+        if (spent.has(combatant.id)) return { ...combatant, reactionSpent: true };
+        return combatant;
+      }),
+    },
+  };
+}
+
+type DepartureResult =
+  | { ok: true; state: CombatState; outcome: CombatOutcome; reactions: OpportunityAttack[]; log: string }
+  | { ok: false; error: string };
+
+export function resolvePlayerMove(state: CombatState, actor: Combatant, destination: string, rng = defaultRng): DepartureResult {
+  if (actor.kind !== "pc" || !canTakeTurn(actor) || currentCombatant(state)?.id !== actor.id) {
+    return { ok: false, error: "Only the active hero can move." };
+  }
+  const move = moveCombatant(state, actor, destination);
+  if (!move.ok) return move;
+  const reacted = reactToDeparture(state, actor, destination, rng);
+  if (reacted.mover.hp <= 0) {
+    return {
+      ok: true,
+      ...advanceTurn(reacted.state),
+      reactions: reacted.reactions,
+      log: `${actor.name} falls before reaching ${move.destination}.`,
+    };
+  }
+  return {
+    ok: true,
+    state: { ...placeCombatant(reacted.state, reacted.mover, destination), turn: move.state.turn },
+    outcome: "ongoing",
+    reactions: reacted.reactions,
+    log: `${actor.name} moves ${move.feet} ft to ${move.destination}.`,
+  };
+}
+
+export function resolveRetreat(state: CombatState, actor: Combatant, rng = defaultRng): DepartureResult {
+  if (actor.kind !== "pc" || !canTakeTurn(actor) || currentCombatant(state)?.id !== actor.id) {
+    return { ok: false, error: "Only the active hero can retreat." };
+  }
+  if (!isEncounterExit(state, actor)) {
+    return { ok: false, error: "Move to a marked exit before retreating." };
+  }
+  if (remainingMovement(state, actor) < RETREAT_MOVEMENT_FEET) {
+    return { ok: false, error: `Retreat requires ${RETREAT_MOVEMENT_FEET} ft of movement.` };
+  }
+  const reacted = reactToDeparture(state, actor, null, rng);
+  const escaped = reacted.mover.hp > 0;
+  const after = escaped ? {
+    ...reacted.state,
+    combatants: reacted.state.combatants.map((combatant) =>
+      combatant.id === actor.id ? { ...combatant, withdrawn: true } : combatant),
+  } : reacted.state;
+  return {
+    ok: true,
+    ...advanceTurn(after),
+    reactions: reacted.reactions,
+    log: escaped ? `${actor.name} retreats through the exit.` : `${actor.name} falls before escaping.`,
+  };
+}
+
 function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[]) {
   const { layout } = state;
   if (!layout || !monster.zoneId) return { state, monster, moved: 0 };
@@ -310,9 +525,9 @@ function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[
   let moved = 0;
   while (actor.zoneId) {
     const distance = zoneDistance(layout, actor.zoneId, targetZone);
-    if (distance <= 5 || !Number.isFinite(distance)) break;
+    if (distance <= MELEE_REACH || !Number.isFinite(distance)) break;
     const path = encounterDestinations(nextState, actor)
-      .filter(({ feet }) => feet <= remainingMovement(nextState, actor))
+      .filter(({ moveCost }) => moveCost <= remainingMovement(nextState, actor))
       .find(({ feet, zoneId }) => feet + zoneDistance(layout, zoneId, targetZone) === distance);
     if (!path) break;
     const move = moveCombatant(nextState, actor, path.zoneId);
@@ -337,7 +552,7 @@ export function resolveMonsterTurn(
   const current = currentCombatant(state);
   if (!current || current.kind !== "monster") return null;
 
-  if (current.hp <= 0) {
+  if (!canTakeTurn(current)) {
     const advanced = advanceTurn(state);
     return { ...advanced, action: null, log: null };
   }
@@ -352,7 +567,7 @@ export function resolveMonsterTurn(
   }
 
   const targets = state.combatants.filter(
-    (combatant) => combatant.kind === "pc" && combatant.hp > 0,
+    (combatant) => combatant.kind === "pc" && canTakeTurn(combatant),
   );
   if (targets.length === 0) {
     const advanced = advanceTurn(state);
@@ -361,7 +576,7 @@ export function resolveMonsterTurn(
 
   const approach = approachHero(state, current, targets);
   const inReach = targets.filter((target) =>
-    (encounterDistance(approach.state, approach.monster, target) ?? 0) <= 5,
+    (encounterDistance(approach.state, approach.monster, target) ?? 0) <= MELEE_REACH,
   );
   const moved = approach.moved ? `${current.name} moves ${approach.moved} ft. ` : "";
   if (!inReach.length) {
@@ -371,45 +586,22 @@ export function resolveMonsterTurn(
       log: `${moved}${current.name} has no target in reach.`,
     };
   }
-  const monster = BESTIARY[current.monsterKind];
   const pick = Math.min(
     inReach.length - 1,
     Math.max(0, Math.floor(rng() * inReach.length)),
   );
   const target = inReach[pick] as Combatant;
-  const attack = rollAttack({
-    attackBonus: monster.attackBonus,
-    targetAc: target.ac,
-    damage: monster.damage,
-    rng,
-  });
-  const damage = attack.hit ? (attack.damage?.total ?? 0) : 0;
-  const wounded = attack.hit ? applyDamage(target, damage) : target;
+  const { action, summary, wounded } = rollMonsterAttack(approach.state, approach.monster, current.monsterKind, target, rng);
   const combatants = approach.state.combatants.map((combatant) =>
     combatant.id === target.id ? wounded : combatant,
   );
   const advanced = advanceTurn({ ...approach.state, combatants });
 
-  const result = attack.hit
-    ? `HIT${attack.critical ? " (CRITICAL)" : ""} for ${damage} damage; ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.hp === 0 ? " and falls" : ""}`
-    : "MISS";
-  const log = `${moved}${current.name} attacks ${target.name}: ${attack.attack.total} vs AC ${target.ac} — ${result}.`;
-
   return {
     state: advanced.state,
     outcome: advanced.outcome,
-    action: {
-      monsterId: current.id,
-      monsterName: current.name,
-      targetId: target.id,
-      targetName: target.name,
-      attack,
-      damage,
-      targetHp: wounded.hp,
-      targetMaxHp: wounded.maxHp,
-      downed: wounded.hp === 0,
-    },
-    log,
+    action,
+    log: `${moved}${current.name} attacks ${target.name}: ${summary}`,
   };
 }
 
@@ -417,7 +609,23 @@ export function downCondition(kind: Combatant["kind"]): string {
   return kind === "pc" ? "unconscious" : "dead";
 }
 
-export function applyDamage(combatant: Combatant, amount: number): Combatant {
+export function withCombatantVitality(
+  combatant: Combatant,
+  health: Pick<Combatant, "hp" | "maxHp" | "life">,
+): Combatant {
+  const life = lifeAtZero(health);
+  if (!life && combatant.hp > 0) return { ...combatant, hp: health.hp, life };
+  const conditions = combatant.conditions.filter((condition) =>
+    condition !== "unconscious" && condition !== "dead" && (!life || condition !== "dodging"));
+  if (life) conditions.push(life.status === "dead" ? "dead" : "unconscious");
+  return { ...combatant, hp: health.hp, life, conditions };
+}
+
+export function applyDamage(combatant: Combatant, amount: number, critical = false): Combatant {
+  if (combatant.kind === "pc") {
+    const wounded = damageHero(combatant, amount, critical);
+    return wounded === combatant ? combatant : withCombatantVitality(combatant, wounded);
+  }
   const hp = Math.max(0, combatant.hp - Math.max(0, Math.floor(amount)));
   const conditions =
     hp === 0 && !combatant.conditions.includes(downCondition(combatant.kind))
@@ -427,6 +635,10 @@ export function applyDamage(combatant: Combatant, amount: number): Combatant {
 }
 
 export function heal(combatant: Combatant, amount: number): Combatant {
+  if (combatant.kind === "pc") {
+    const healed = healHero(combatant, amount);
+    return healed === combatant ? combatant : withCombatantVitality(combatant, healed);
+  }
   const hp = Math.min(
     combatant.maxHp,
     combatant.hp + Math.max(0, Math.floor(amount)),

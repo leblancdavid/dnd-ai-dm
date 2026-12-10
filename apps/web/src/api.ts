@@ -11,6 +11,7 @@ import type {
   NewCharacterInput,
   PrepareSpellsInput,
   RequestDecisionInput,
+  RecoveryInput,
   SeatInfo,
   SessionResponse,
   SessionStatus,
@@ -19,6 +20,7 @@ import type {
   TakeFeatInput,
   TurnInfo,
   UpdateCharacterInput,
+  UseSuppliesInput,
 } from "@dnd/shared";
 
 function authHeaders(token: string): Record<string, string> {
@@ -85,6 +87,13 @@ export const api = {
     request<CampaignPlayView>(
       "/api/table/progress",
       { method: "PATCH", body: JSON.stringify(command) },
+      token,
+    ),
+
+  useSupplies: (token: string, id: string, input: UseSuppliesInput) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(id)}/supplies`,
+      { method: "POST", body: JSON.stringify(input) },
       token,
     ),
 
@@ -232,6 +241,13 @@ export const api = {
   combatAction: (token: string, input: CombatActionInput) =>
     request<{ ok: boolean; turn: TurnInfo }>(
       "/api/table/combat/actions",
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  resolveRecovery: (token: string, characterId: string, input: RecoveryInput) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(characterId)}/recovery`,
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),

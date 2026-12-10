@@ -15,16 +15,17 @@ const groundSpeeds: Partial<Record<MonsterKey, number>> = {
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
   const spacing = preset === "close-quarters" ? 5 : 20;
+  const barricaded = preset === "barricaded-approach";
   return {
     zones: [
       { id: "exit", name: "Exit", exit: true },
       { id: "party", name: "Party approach" },
-      { id: "middle", name: "Midfield" },
+      barricaded ? { id: "middle", name: "Barricade", halfCover: true } : { id: "middle", name: "Midfield" },
       { id: "enemy", name: "Enemy line" },
     ],
     paths: [
       { from: "exit", to: "party", feet: 10 },
-      { from: "party", to: "middle", feet: spacing },
+      { from: "party", to: "middle", feet: barricaded ? 10 : spacing, ...(barricaded && { difficult: true }) },
       { from: "middle", to: "enemy", feet: spacing },
     ],
     partyStart: "party",
@@ -33,9 +34,10 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
 }
 
 function adjacentPaths(layout: EncounterLayout, zoneId: string) {
-  return layout.paths.flatMap(({ from, to, feet }) => {
-    if (from === zoneId) return [{ zoneId: to, feet }];
-    if (to === zoneId) return [{ zoneId: from, feet }];
+  return layout.paths.flatMap(({ from, to, feet, difficult }) => {
+    const moveCost = difficult ? feet * 2 : feet;
+    if (from === zoneId) return [{ zoneId: to, feet, moveCost }];
+    if (to === zoneId) return [{ zoneId: from, feet, moveCost }];
     return [];
   });
 }
@@ -69,6 +71,12 @@ export function encounterDistance(state: CombatState, from: Combatant, to: Comba
   return from.zoneId && to.zoneId ? zoneDistance(state.layout, from.zoneId, to.zoneId) : Infinity;
 }
 
+/** The zone model treats a barricade as half cover from every other zone. */
+export function encounterCoverBonus(state: CombatState, source: Combatant, target: Combatant): number {
+  if (!source.zoneId || !target.zoneId || source.zoneId === target.zoneId) return 0;
+  return state.layout?.zones.some(({ id, halfCover }) => id === target.zoneId && halfCover) ? 2 : 0;
+}
+
 export function encounterSpeed(actor: Combatant): number {
   const key = actor.monsterKind;
   return (key && isMonsterKey(key) ? groundSpeeds[key] : undefined) ?? 30;
@@ -77,6 +85,12 @@ export function encounterSpeed(actor: Combatant): number {
 export function remainingMovement(state: CombatState, actor: Combatant): number {
   const speed = encounterSpeed(actor);
   return Math.max(0, speed * (state.turn?.dashed ? 2 : 1) - (state.turn?.movementSpent ?? 0));
+}
+
+export const RETREAT_MOVEMENT_FEET = 5;
+
+export function isEncounterExit(state: CombatState, actor: Combatant): boolean {
+  return state.layout?.zones.some(({ id, exit }) => id === actor.zoneId && exit) ?? false;
 }
 
 export function encounterDestinations(state: CombatState, actor: Combatant) {

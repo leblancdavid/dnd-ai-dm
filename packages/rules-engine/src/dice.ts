@@ -161,12 +161,13 @@ export function rollAttack(args: {
   damage: string;
   mode?: RollMode;
   rng?: Rng;
+  criticalOnHit?: boolean;
 }): AttackRollResult {
   const { attackBonus, targetAc, damage, mode = "normal", rng = defaultRng } = args;
   const attack = rollD20(attackBonus, mode, rng);
-  const critical = attack.natural === 20;
   const criticalMiss = attack.natural === 1;
-  const hit = critical || (!criticalMiss && attack.total >= targetAc);
+  const hit = attack.natural === 20 || (!criticalMiss && attack.total >= targetAc);
+  const critical = hit && (attack.natural === 20 || args.criticalOnHit === true);
 
   let damageRoll: Roll | null = null;
   if (hit) {
