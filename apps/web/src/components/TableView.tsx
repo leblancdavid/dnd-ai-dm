@@ -20,6 +20,7 @@ import Brand from "./Brand";
 import CampaignPlanPanel from "./CampaignPlanPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
 import CampaignJournal from "./CampaignJournal";
+import ChatGptModelPicker from "./ChatGptModelPicker";
 import SuppliesPanel from "./SuppliesPanel";
 import ShieldReactionPanel from "./ShieldReactionPanel";
 import CharacterCreator from "./CharacterCreator";
@@ -173,6 +174,13 @@ export default function TableView({ session, onLeave }: Props) {
           setLoadError(null);
           // Sync stored session including the new seatCode field.
           syncStoredSession(event.state);
+          break;
+        }
+        case "narration-draft": {
+          if (readAloudRef.current) {
+            // A failed prefetch should never prevent playback of the saved reply.
+            void api.prefetchNarration(session.token, narratorVoiceRef.current, event.messageId).catch(() => {});
+          }
           break;
         }
         case "message": {
@@ -866,6 +874,7 @@ export default function TableView({ session, onLeave }: Props) {
         </section>
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
+          {isDm && tab === "Settings" && <ChatGptModelPicker />}
           <section className="panel">
             <header className="panel-head"><h2>Narrator</h2></header>
             {narrationSupported() ? (

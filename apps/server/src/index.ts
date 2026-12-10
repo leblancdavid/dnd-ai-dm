@@ -556,6 +556,8 @@ function disconnectPlayer(campaignId: string, playerId: string): void {
 /* The DM turn chain                                                   */
 /* ------------------------------------------------------------------ */
 
+const narrationDrafts = new Map<string, { messageId: string; firstClip: string }>();
+
 /**
  * Resolves one submitted action with the DM, then hands every following enemy
  * turn to the deterministic engine. The chain stops when it reaches a living
@@ -605,6 +607,8 @@ async function runTurnChain(
     let stagedDecision: RequestDecisionInput | undefined;
 
     const play = getCampaignPlay(campaignId);
+    const messageId = newId();
+    let draftText = "";
     const result = await runDmTurn({
       history: getMessages(campaignId),
       plan: play.plan,
@@ -620,12 +624,27 @@ async function runTurnChain(
       }, decisionScope === "party"),
       instruction: initialInstruction,
       decisionScope,
-      onEvent: (event: DmEvent) => broadcast(campaignId, event),
+      onEvent: (event: DmEvent) => {
+        broadcast(campaignId, event);
+        if (event.type !== "text" || narrationDrafts.has(campaignId)) return;
+        draftText += event.value;
+        if (!event.value.includes("\n")) return;
+
+        // Only prepare complete lines, so the cached clip matches the saved
+        // narration even if the next text delta continues a paragraph.
+        const completeText = draftText.slice(0, draftText.lastIndexOf("\n"));
+        const [firstClip] = storyNarration(completeText);
+        if (!firstClip) return;
+        narrationDrafts.set(campaignId, { messageId, firstClip });
+        broadcast(campaignId, { type: "narration-draft", messageId });
+        draftText = "";
+      },
     });
 
     if (result.text || result.toolEvents.length > 0) {
       const message: ChatMessage = {
         ...dmMessage(campaignId, result.text, storyNarration(result.text)),
+        id: messageId,
         toolEvents: result.toolEvents,
       };
       insertMessage(message);
@@ -646,6 +665,7 @@ async function runTurnChain(
     app.log.error(error);
     broadcast(campaignId, { type: "error", message: errorMessage(error) });
   } finally {
+    narrationDrafts.delete(campaignId);
     resolving.delete(campaignId);
     broadcastTurn(campaignId);
     broadcastState(campaignId);
@@ -841,6 +861,7 @@ app.get("/api/table", async (request, reply) => {
 
 const NarrationRequestSchema = z.object({
   voice: z.custom<NarratorVoice>(isNarratorVoice, "Choose a Kokoro narrator voice."),
+  prefetch: z.literal(true).optional(),
   source: z.union([
     z.object({ preview: z.literal(true) }).strict(),
     z.object({ messageId: z.string().min(1).max(128), part: z.number().int().nonnegative() }).strict(),
@@ -850,14 +871,21 @@ const NarrationRequestSchema = z.object({
 app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
-  const { voice, source } = NarrationRequestSchema.parse(request.body);
-  const text = "preview" in source
-    ? narratorPreview
+  const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
+  const draft = prefetch ? narrationDrafts.get(auth.campaign.id) : undefined;
+  const text = "preview" in source ? narratorPreview
+    : draft && draft.messageId === source.messageId && source.part === 0 ? draft.firstClip
     : getMessage(auth.campaign.id, source.messageId)?.narration?.[source.part];
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
 
   const audio = renderNarration(text, voice);
   if (!audio) return reply.code(503).send({ error: "The host’s narrator is busy. Try again in a moment." });
+  if (prefetch) {
+    // The playback request shares the same in-flight render, or gets the
+    // cached clip if it has already finished. Don't send audio twice.
+    void audio.catch((error) => request.log.warn(error, "Kokoro narration prefetch failed"));
+    return reply.code(202).send();
+  }
   try {
     return reply.type("audio/wav").header("Cache-Control", "no-store").send(await audio);
   } catch (error) {

@@ -573,6 +573,15 @@ export type CampaignCreationEvent =
   | { type: "complete"; session: SessionResponse }
   | { type: "error"; message: string };
 
+export interface ChatGptModelSettings {
+  clientId: string;
+  models: { slug: string; name: string }[];
+  recommendedModel: string | null;
+  savedModel: string | null;
+  effectiveModel: string | null;
+  environmentOverride: boolean;
+}
+
 /* ------------------------------------------------------------------ */
 /* Streaming events (server -> clients over SSE)                       */
 /* ------------------------------------------------------------------ */
@@ -593,6 +602,7 @@ export type DmEvent =
 export type TableEvent =
   | { type: "snapshot"; state: TableState }
   | { type: "message"; message: ChatMessage }
+  | { type: "narration-draft"; messageId: string }
   | { type: "turn"; turn: TurnInfo }
   | { type: "presence"; onlinePlayerIds: string[] }
   | { type: "campaign-play"; play: CampaignPlayView }

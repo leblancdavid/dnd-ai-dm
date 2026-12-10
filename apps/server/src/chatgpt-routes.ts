@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { beginChatGptSignIn, chatGptStatus, disconnectChatGpt, finishChatGptSignIn } from "./chatgpt-auth";
+import { beginChatGptSignIn, chatGptStatus, disconnectChatGpt, finishChatGptSignIn, saveChatGptModel } from "./chatgpt-auth";
+import { chatGptModelSettings, describeChatGptModels } from "./chatgpt-responses";
 import { env } from "./env";
 
 const localOnly = "Open the Lorekeeper host console on the server machine to do this.";
@@ -22,6 +23,34 @@ export function registerChatGptRoutes(app: FastifyInstance) {
     if (!isLocalHostRequest(request)) return reply.code(403).send({ error: localOnly });
     reply.header("Cache-Control", "no-store");
     return chatGptStatus();
+  });
+
+  app.get("/api/chatgpt/models", async (request, reply) => {
+    if (!isLocalHostRequest(request)) return reply.code(403).send({ error: localOnly });
+    reply.header("Cache-Control", "no-store");
+    return chatGptStatus().connected ? chatGptModelSettings() : null;
+  });
+
+  app.patch("/api/chatgpt/models", { bodyLimit: 1024 }, async (request, reply) => {
+    if (!isLocalHostRequest(request)) return reply.code(403).send({ error: localOnly });
+    reply.header("Cache-Control", "no-store");
+    if (env.chatGptModel) return reply.code(409).send({ error: "CHATGPT_MODEL in the host configuration controls model selection." });
+    const { clientId, model } = z.object({
+      clientId: z.string().min(1).max(256),
+      model: z.string().min(1).max(128).nullable(),
+    }).parse(request.body);
+    const { connected, activeClientId } = chatGptStatus();
+    if (!connected || activeClientId !== clientId) {
+      return reply.code(409).send({ error: "The ChatGPT connection changed. Reload the model list and try again." });
+    }
+    const settings = await chatGptModelSettings();
+    if (model !== null && !settings.models.some(({ slug }) => slug === model)) {
+      return reply.code(400).send({ error: "That model is not available for the connected ChatGPT account." });
+    }
+    if (settings.clientId !== clientId || !saveChatGptModel(clientId, model)) {
+      return reply.code(409).send({ error: "The ChatGPT connection is changing. Reload the model list and try again." });
+    }
+    return describeChatGptModels(clientId, model, settings.models);
   });
 
   app.post("/api/chatgpt/connect", async (request, reply) => {

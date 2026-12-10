@@ -29,6 +29,7 @@ const accountSchema = z.object({
   subject: z.string(),
   email: z.string().optional(),
   credentials: credentialsSchema.optional(),
+  dmModel: z.string().optional(),
 });
 const storeSchema = z.object({
   hostId: z.string(),
@@ -106,6 +107,13 @@ export function chatGptStatus() {
     needsConsent: Boolean(active?.credentials && !hasPlan(active.credentials)),
     accounts: getStore().accounts.map(({ clientId, email }) => ({ clientId, email })),
   };
+}
+
+export function saveChatGptModel(clientId: string, model: string | null): boolean {
+  const account = activeAccount();
+  if (credentialUpdate || !account || account.clientId !== clientId || !hasPlan(account.credentials)) return false;
+  saveAccount({ ...account, dmModel: model ?? undefined });
+  return true;
 }
 
 function callbackUri() {
@@ -220,6 +228,7 @@ export async function finishChatGptSignIn(browser: string | undefined, query: UR
       clientId, subject: payload.sub,
       email: typeof payload.email === "string" ? payload.email : registered?.email,
       credentials,
+      dmModel: registered?.dmModel,
     }, clientId);
     return hasPlan(credentials) ? "connected" : "consent";
   })();
@@ -239,12 +248,14 @@ class ChatGptSignInRequired extends Error {
   }
 }
 
-export async function chatGptAccessToken(): Promise<string> {
+export async function chatGptAccess() {
   if (credentialUpdate) await credentialUpdate;
   const account = activeAccount();
   if (!account?.credentials || !hasPlan(account.credentials)) throw new ChatGptSignInRequired();
   const current = account.credentials;
-  if (current.expiresAt > Date.now() + 60_000) return current.accessToken;
+  if (current.expiresAt > Date.now() + 60_000) {
+    return { token: current.accessToken, clientId: account.clientId, savedModel: account.dmModel ?? null };
+  }
   const work = (async () => {
     try {
       const tokens = await exchangeToken({
@@ -265,9 +276,9 @@ export async function chatGptAccessToken(): Promise<string> {
   } finally {
     credentialUpdate = undefined;
   }
-  const renewed = activeAccount()?.credentials;
-  if (!renewed || !hasPlan(renewed)) throw new ChatGptSignInRequired();
-  return renewed.accessToken;
+  const renewed = activeAccount();
+  if (!renewed?.credentials || !hasPlan(renewed.credentials)) throw new ChatGptSignInRequired();
+  return { token: renewed.credentials.accessToken, clientId: renewed.clientId, savedModel: renewed.dmModel ?? null };
 }
 
 export async function disconnectChatGpt() {

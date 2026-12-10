@@ -1,7 +1,8 @@
+import type { ChatGptModelSettings } from "@dnd/shared";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import { chatGptAccessToken, chatGptResource } from "./chatgpt-auth";
+import { chatGptAccess, chatGptResource } from "./chatgpt-auth";
 import { env } from "./env";
 
 type Message = { role: "user" | "assistant"; content: string };
@@ -20,15 +21,20 @@ const toolCallSchema = z.object({
 });
 const completionSchema = z.array(z.object({ type: z.string() }).passthrough());
 const catalogSchema = z.object({
-  models: z.array(z.object({ slug: z.string().min(1), visibility: z.string() })),
+  models: z.array(z.object({
+    slug: z.string().min(1),
+    display_name: z.string().optional(),
+    visibility: z.string(),
+  })),
 });
 
-let catalog: { token: string; model: string; expiresAt: number } | undefined;
+type ModelList = ChatGptModelSettings["models"];
+let catalog: { token: string; models: ModelList; expiresAt: number } | undefined;
+const responsiveModels = ["gpt-6.1-terra", "gpt-6-luna"];
+const preferredModels = [...responsiveModels, "gpt-6.2-sol", "gpt-6.1-sol"];
 
-async function resolveConnection(signal = AbortSignal.timeout(15_000)) {
-  const token = await chatGptAccessToken();
-  if (env.chatGptModel) return { token, model: env.chatGptModel };
-  if (catalog?.token === token && catalog.expiresAt > Date.now()) return catalog;
+async function listModels(token: string, signal = AbortSignal.timeout(15_000)): Promise<ModelList> {
+  if (catalog?.token === token && catalog.expiresAt > Date.now()) return catalog.models;
   const response = await fetch(`${chatGptResource}/models`, {
     headers: { Authorization: `Bearer ${token}` },
     redirect: "error",
@@ -36,12 +42,33 @@ async function resolveConnection(signal = AbortSignal.timeout(15_000)) {
   });
   if (!response.ok) throw await requestFailure(response);
   const { models } = catalogSchema.parse(await response.json());
-  const available = models.filter(({ visibility }) => visibility === "list").map(({ slug }) => slug);
-  const preferred = ["gpt-6.2-sol", "gpt-6.1-sol"];
-  const model = preferred.find((slug) => available.includes(slug)) ?? available[0];
-  if (!model) throw new Error("Your connected ChatGPT account did not list an available model.");
-  catalog = { token, model, expiresAt: Date.now() + 5 * 60_000 };
-  return catalog;
+  const available = models.filter(({ visibility }) => visibility === "list")
+    .map(({ slug, display_name }) => ({ slug, name: display_name?.trim() || slug }));
+  catalog = { token, models: available, expiresAt: Date.now() + 5 * 60_000 };
+  return available;
+}
+
+export function describeChatGptModels(clientId: string, savedModel: string | null, models: ModelList): ChatGptModelSettings {
+  const available = new Set(models.map(({ slug }) => slug));
+  const recommendedModel = preferredModels.find((slug) => available.has(slug)) ?? models[0]?.slug ?? null;
+  return {
+    clientId, models, savedModel, recommendedModel,
+    effectiveModel: env.chatGptModel || (savedModel && available.has(savedModel) ? savedModel : recommendedModel),
+    environmentOverride: Boolean(env.chatGptModel),
+  };
+}
+
+export async function chatGptModelSettings(): Promise<ChatGptModelSettings> {
+  const { token, clientId, savedModel } = await chatGptAccess();
+  return describeChatGptModels(clientId, savedModel, await listModels(token));
+}
+
+async function resolveConnection(signal?: AbortSignal) {
+  const { token, clientId, savedModel } = await chatGptAccess();
+  if (env.chatGptModel) return { token, model: env.chatGptModel };
+  const { effectiveModel } = describeChatGptModels(clientId, savedModel, await listModels(token, signal));
+  if (!effectiveModel) throw new Error("Your connected ChatGPT account did not list an available model.");
+  return { token, model: effectiveModel };
 }
 
 function providerFailure(code: unknown, status?: number, requestId?: string | null) {
@@ -170,6 +197,7 @@ export async function* streamWithChatGpt(
     let output: Item[] = [];
     for await (const event of responseEvents(connection, {
       instructions, input, include: ["reasoning.encrypted_content"],
+      ...(responsiveModels.includes(connection.model) && { reasoning: { effort: "low" } }),
     })) {
       if (event.type === "text-delta") yield event;
       else output = event.output;

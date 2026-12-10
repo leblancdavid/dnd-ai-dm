@@ -8,6 +8,7 @@ import type {
   CampaignPlayView,
   CampaignProgressCommand,
   Character,
+  ChatGptModelSettings,
   CombatActionInput,
   EndConcentrationInput,
   JoinGameInput,
@@ -64,6 +65,22 @@ async function checkResponse(response: Response): Promise<void> {
   }
 }
 
+async function requestNarration(
+  token: string,
+  voice: NarratorVoice,
+  source: NarrationSource,
+  options: { prefetch?: true; signal?: AbortSignal } = {},
+): Promise<Response> {
+  const response = await fetch("/api/table/narration", {
+    method: "POST",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ voice, source, prefetch: options.prefetch }),
+    signal: options.signal,
+  });
+  await checkResponse(response);
+  return response;
+}
+
 async function createCampaign(
   input: NewCampaignInput,
   onProgress: (stage: CampaignCreationStage) => void,
@@ -110,6 +127,12 @@ export const api = {
     accounts: { clientId: string; email?: string }[];
   }>("/api/chatgpt"),
 
+  chatGptModels: () => request<ChatGptModelSettings | null>("/api/chatgpt/models"),
+
+  setChatGptModel: (clientId: string, model: string | null) => request<ChatGptModelSettings>("/api/chatgpt/models", {
+    method: "PATCH", body: JSON.stringify({ clientId, model }),
+  }),
+
   connectChatGpt: (clientId?: string) => request<{ url: string }>("/api/chatgpt/connect", {
     method: "POST", body: JSON.stringify({ clientId }),
   }),
@@ -135,14 +158,12 @@ export const api = {
 
   table: (token: string) => request<TableState>("/api/table", {}, token),
 
+  prefetchNarration: async (token: string, voice: NarratorVoice, messageId: string) => {
+    await requestNarration(token, voice, { messageId, part: 0 }, { prefetch: true });
+  },
+
   narration: async (token: string, voice: NarratorVoice, source: NarrationSource, signal: AbortSignal) => {
-    const response = await fetch("/api/table/narration", {
-      method: "POST",
-      headers: { ...authHeaders(token), "Content-Type": "application/json" },
-      body: JSON.stringify({ voice, source }),
-      signal,
-    });
-    await checkResponse(response);
+    const response = await requestNarration(token, voice, source, { signal });
     return response.arrayBuffer();
   },
 

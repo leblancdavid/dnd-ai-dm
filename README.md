@@ -159,6 +159,11 @@ host's ChatGPT plan allowance. The connection is saved separately from campaigns
 and backups in the server user's local app configuration folder. Manage it from
 the host console or [ChatGPT usage settings](https://chatgpt.com/settings/usage).
 
+Use **ChatGPT model** in the host console or the DM's **Settings** tab to see
+the models available to the connected account. Automatic selection favors
+**GPT-6.1 Terra** for responsive live play when the account offers it. The
+preference is saved per account and takes effect on the next request.
+
 ### Production-style run
 
 ```bash
@@ -249,7 +254,7 @@ rather than trusting the model.
 | `OPENAI_API_KEY` | — | Enables AI campaign generation and live narration. |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Any chat model that supports tool calls. |
 | `DM_MODE` | `auto` | `auto` = OpenAI when a key exists, else mock; `openai` = require a key; `mock` = always canned; `chatgpt` = host signs in to use their plan. |
-| `CHATGPT_MODEL` | account catalog | Optional model slug override for `chatgpt` mode. |
+| `CHATGPT_MODEL` | automatic | Optional model slug override for `chatgpt` mode. Leave unset to use the host console or **Settings → ChatGPT model**. |
 | `PORT` | `8787` | API and production client port. |
 | `DB_PATH` | `data/lorekeeper.db` | SQLite file, resolved from the working directory. |
 

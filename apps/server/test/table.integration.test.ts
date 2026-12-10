@@ -1812,4 +1812,21 @@ it("waits for the host and delivers the opening and resume to connected players"
     token: restored.token,
     body: { voice: "bm_fable", source: { messageId: messages[0].id, part: 0 } },
   })).status, 404);
+
+  assert.equal((await api("POST", "/api/table/actions", {
+    token: host.token, body: { content: "Describe what happens near the inn." },
+  })).status, 202);
+  const [reader] = readers;
+  const draft = await nextEvent(reader, "narration-draft");
+  const draftRequest = { voice: "bm_fable", source: { messageId: draft.messageId, part: 0 } };
+  // A complete first passage can be prepared before the turn can be played.
+  assert.ok(!(await table(playerToken)).messages.some(({ id }) => id === draft.messageId));
+  assert.equal((await api("POST", "/api/table/narration", { token: playerToken, body: draftRequest })).status, 404);
+  assert.equal((await api("POST", "/api/table/narration", {
+    token: restored.token, body: { ...draftRequest, prefetch: true },
+  })).status, 404);
+  assert.ok((await nextEvent(reader, "text")).value.trim());
+  const saved = (await nextEvent(reader, "message")).message;
+  assert.equal(saved.id, draft.messageId);
+  assert.ok(saved.narration?.length);
 });

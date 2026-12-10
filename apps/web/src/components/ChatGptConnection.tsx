@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import ChatGptModelPicker from "./ChatGptModelPicker";
 
 const signInMessages: Record<string, string> = {
   cancelled: "ChatGPT sign-in was cancelled.",
@@ -71,7 +72,7 @@ export default function ChatGptConnection() {
     }
   }
 
-  return (
+  const connection = (
     <section className="panel">
       <h2>ChatGPT plan</h2>
       <p className="muted small">
@@ -106,5 +107,11 @@ export default function ChatGptConnection() {
       </div>
       {notice && <p className="form-error" role="status">{notice}</p>}
     </section>
+  );
+  return (
+    <>
+      {connection}
+      {status?.connected && <ChatGptModelPicker modeKnown />}
+    </>
   );
 }

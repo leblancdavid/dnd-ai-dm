@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -47,6 +47,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let draftRequests = 0;
   let narrationRequests = 0;
   let revoked = false;
+  let expectedModel = "gpt-6.1-terra";
   t.mock.method(globalThis, "fetch", async (url: URL | string, init?: RequestInit) => {
     switch (String(url)) {
       case `${issuer}/.well-known/jwks.json`:
@@ -78,11 +79,16 @@ test("connects a local host, refreshes the plan token, and generates and narrate
       }
       case `${resource}/models`:
         assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-access");
-        return Response.json({ models: [{ slug: "example-model", visibility: "list" }] });
+        return Response.json({ models: [
+          { slug: "gpt-6.2-sol", display_name: "GPT-6.2 Sol", visibility: "list" },
+          { slug: "hidden-model", visibility: "hide" },
+          { slug: "gpt-6.1-terra", display_name: "GPT-6.1 Terra", visibility: "list" },
+        ] });
       case `${resource}/responses`: {
         assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-access");
         const body = JSON.parse(init?.body as string);
-        assert.equal(body.model, "example-model");
+        assert.equal(body.model, expectedModel);
+        assert.deepEqual(body.reasoning, !body.text && expectedModel === "gpt-6.1-terra" ? { effort: "low" } : undefined);
         assert.equal(body.store, false);
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);
@@ -169,6 +175,24 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.deepEqual(status, { activeClientId: clientId, connected: true, needsConsent: false,
     accounts: [{ clientId, email: "host@example.test" }] });
 
+  const modelUrl = "/api/chatgpt/models";
+  const chooseModel = (model: string | null, accountId = clientId) => app.inject({
+    method: "PATCH", url: modelUrl, headers: local, payload: { clientId: accountId, model },
+  });
+  const options = await app.inject({ url: modelUrl, headers: local });
+  assert.equal(options.statusCode, 200, options.body);
+  assert.deepEqual(options.json().models, [
+    { slug: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
+    { slug: "gpt-6.1-terra", name: "GPT-6.1 Terra" },
+  ]);
+  assert.equal(options.json().recommendedModel, expectedModel);
+  assert.equal((await chooseModel("hidden-model")).statusCode, 400);
+  assert.equal((await chooseModel(null, "different-account")).statusCode, 409);
+  assert.equal((await app.inject({
+    method: "PATCH", url: modelUrl, headers: { ...local, origin: "https://example.net" },
+    payload: { clientId, model: "gpt-6.2-sol" },
+  })).statusCode, 403);
+
   const created = await app.inject({
     method: "POST", url: "/api/campaigns",
     headers: { ...local, accept: CAMPAIGN_CREATION_STREAM },
@@ -213,6 +237,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
       content, createdAt: new Date().toISOString(), toolEvents: [],
     });
   }
+  const chosen = await chooseModel("gpt-6.2-sol");
+  assert.equal(chosen.statusCode, 200, chosen.body);
+  assert.equal(chosen.json().effectiveModel, "gpt-6.2-sol");
+  const stored = JSON.parse(readFileSync(path.join(directory, "Lorekeeper", "chatgpt-8787.json"), "utf8"));
+  assert.equal(stored.accounts[0].dmModel, "gpt-6.2-sol");
+  expectedModel = "gpt-6.2-sol";
   const action = await app.inject({
     method: "POST", url: "/api/table/actions", remoteAddress: "192.168.1.2",
     headers: { authorization: `Bearer ${player.token}` },
@@ -242,6 +272,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const resumed = (await app.inject({ url: "/api/table", headers: hostHeaders })).json<TableState>();
   assert.match(resumed.messages.at(-1)!.content, /You searched the ferry and found the missing rope\./);
 
+  const automatic = await chooseModel(null);
+  assert.equal(automatic.statusCode, 200, automatic.body);
+  assert.equal(automatic.json().savedModel, null);
+  assert.equal(automatic.json().effectiveModel, "gpt-6.1-terra");
+  expectedModel = "gpt-6.1-terra";
   const secondPlayer = (await app.inject({
     method: "POST", url: "/api/join", payload: { code: host.state.campaign.joinCode, name: "Lookout" },
   })).json<SessionResponse>();
