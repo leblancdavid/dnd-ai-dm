@@ -1,16 +1,38 @@
 import { openai } from "@ai-sdk/openai";
 import { generateObject } from "ai";
 import {
+  CAMPAIGN_LENGTH_LABELS,
+  CampaignPlanSchema,
+  RULESET,
   ScenarioSchema,
+  type CampaignPlan,
   type NewCampaignInput,
   type Scenario,
 } from "@dnd/shared";
+import { MONSTER_KEYS, isMonsterKey } from "@dnd/rules-engine";
 import { env } from "./env";
 
 export async function generateScenario(
   input: NewCampaignInput,
-): Promise<Scenario> {
-  if (env.mock) return mockScenario(input);
+): Promise<{ scenario: Scenario; plan: CampaignPlan }> {
+  const length = input.length ?? "one-off";
+  const scenario = env.mock ? mockScenario(input) : await generateWithOpenAI(input);
+  const plan = CampaignPlanSchema.parse({ ...scenario.blueprint, ruleset: RULESET, length });
+  if (!usesSupportedMonsters(plan)) {
+    throw new Error("Campaign generation returned an encounter with an unsupported monster.");
+  }
+  return { scenario, plan };
+}
+
+export function usesSupportedMonsters(plan: CampaignPlan): boolean {
+  return plan.encounters.every(({ kind, monsterKeys }) =>
+    kind === "combat"
+      ? monsterKeys.length > 0 && monsterKeys.every(isMonsterKey)
+      : monsterKeys.length === 0,
+  );
+}
+
+async function generateWithOpenAI(input: NewCampaignInput): Promise<Scenario> {
   if (!env.openaiKey) {
     throw new Error(
       "OPENAI_API_KEY is missing. Add it to .env or set DM_MODE=mock.",
@@ -23,17 +45,21 @@ export async function generateScenario(
       schema: ScenarioSchema,
       temperature: 0.9,
       system: [
-        "You are a veteran tabletop RPG game master designing a short, playable opening adventure for a small party of adventurers.",
+        "You are a tabletop RPG game master designing a playable adventure for a small party.",
         "Be original: do not reuse named characters, factions or places from published settings.",
-        "Keep the scope tight enough for a single session, with one clear immediate objective and room to improvise.",
-        "The opening scene must put the whole party in motion, end on a decision point, and avoid assuming what any player does.",
+        "Keep the plan lean for the requested length. For a long campaign outline later acts, but detail the opening act.",
+        "Use unique area IDs and connected two-way routes. Every NPC, encounter, milestone and side story area ID must match a map area.",
+        `For combat, use one or more of these exact monster keys: ${MONSTER_KEYS.join(", ")}. Leave monsterKeys empty on other encounters.`,
+        "Write multiple ways for the main story to conclude, optional side stories, and plausible detours that respect choices.",
+        "The opening scene must end on a decision point without assuming what players do. Keep secrets out of the premise, opening scene, quest, initial hooks and opening area's description: those may be shown to players.",
       ].join(" "),
       prompt: [
         input.name ? `Campaign name: ${input.name}` : "",
         `Setting: ${input.setting}`,
         `Tone: ${input.tone}`,
+        `Length: ${CAMPAIGN_LENGTH_LABELS[input.length ?? "one-off"]}`,
         input.premise ? `Player's premise: ${input.premise}` : "",
-        "Design the campaign premise, opening scene, immediate quest, three hooks and two or three starting NPCs.",
+        "Generate the public opening and private campaign blueprint. Use consistent NPC names across both.",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -48,6 +74,13 @@ export async function generateScenario(
 function mockScenario(input: NewCampaignInput): Scenario {
   const setting = input.setting || "a rain-soaked frontier town";
   const tone = input.tone || "grim";
+  const length = input.length ?? "one-off";
+  const laterBeats = [
+    { areaId: "marsh", objective: "Trace the first flood warnings across the causeway." },
+    { areaId: "inn", objective: "Win help from the divided town council." },
+    { areaId: "marsh", objective: "Organize the evacuation before the final flood." },
+  ];
+  const extraBeats = { "one-off": 0, short: 1, medium: 2, long: 3 }[length];
   return {
     title: input.name || "The Bell Beneath the Marsh",
     premise:
@@ -77,5 +110,38 @@ function mockScenario(input: NewCampaignInput): Scenario {
           "Soft-spoken and frightened, convinced the bell is holding something worse at bay.",
       },
     ],
+    blueprint: {
+      environment: `The adventure begins in ${setting}. Floodwater limits travel and muffles sounds.`,
+      openingAreaId: "inn",
+      areas: [
+        { id: "inn", name: "Drowned Lantern", description: "A warm inn with rain hammering the shutters." },
+        { id: "marsh", name: "Marsh Causeway", description: "A narrow path through standing water." },
+        { id: "bell", name: "Bell Chamber", description: "A flooded vault beneath the marsh." },
+      ],
+      routes: [
+        { from: "inn", to: "marsh", description: "Follow the old road out of town." },
+        { from: "marsh", to: "bell", description: "A sluice stair is exposed when the water falls." },
+      ],
+      mainStory: {
+        conflict: "The drowned bell is both a warning and a seal on the vault.",
+        stakes: "The next flood threatens the town and the bell chamber.",
+        milestones: [
+          ...laterBeats.slice(0, extraBeats),
+          { areaId: "bell", objective: "Decide what to do with the bell and its failing seal." },
+        ],
+        endings: ["Repair the seal and preserve the warning.", "Evacuate the town and let the vault flood."],
+      },
+      sideStories: [
+        { title: "The missing brother", areaId: "marsh", hook: "Mara asks you to look for her brother.", outcome: "Rescue him or recover his message about the water gate." },
+      ],
+      npcs: [
+        { name: "Mara Vell", role: "Innkeeper", motive: "Find her brother and protect the town.", areaId: "inn" },
+        { name: "Brother Ansel", role: "Priest", motive: "Keep the bell's seal intact.", areaId: "inn" },
+      ],
+      encounters: [
+        { areaId: "marsh", kind: "combat", setup: "Goblins are guarding a dry crossing.", objective: "Get the party to the sluice stair.", monsterKeys: ["goblin"], alternatives: "Trade supplies for passage or wait for the other path to emerge." },
+      ],
+      detourGuidance: "If the party leaves town, let the flood advance. Travelers or river debris can carry clues to the same sluice without forcing the party to return.",
+    },
   };
 }

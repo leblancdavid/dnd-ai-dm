@@ -1,4 +1,4 @@
-import type { Character, Combatant, CombatState } from "@dnd/shared";
+import type { Character, Combatant, CombatState, CombatTurn } from "@dnd/shared";
 import {
   abilityModifier,
   rollAttack,
@@ -8,6 +8,7 @@ import {
 } from "./dice";
 import { BESTIARY, isMonsterKey, type MonsterKey } from "./bestiary";
 import { initiativeBonusFor } from "./feats";
+import type { Spell } from "./spells";
 
 export function randomId(): string {
   const cryptoObj = globalThis.crypto as Crypto | undefined;
@@ -77,6 +78,7 @@ export function startCombat(args: {
     round: 1,
     turnIndex: 0,
     combatants: sortByInitiative(combatants),
+    turn: newCombatTurn(),
   };
 }
 
@@ -87,6 +89,57 @@ export function currentCombatant(state: CombatState): Combatant | null {
 
 export type CombatOutcome = "victory" | "defeat" | "ongoing";
 
+function newCombatTurn(): CombatTurn {
+  return { id: randomId(), action: null, bonusSpell: false };
+}
+
+export function combatTurn(state: CombatState): CombatTurn {
+  return state.turn ?? {
+    id: `legacy:${state.round}:${currentCombatant(state)?.id}:${state.combatants.find(({ kind }) => kind === "monster")?.id}`,
+    action: null,
+    bonusSpell: false,
+  };
+}
+
+/** Checks and calculates the new turn budget without spending it on a rejected action. */
+export function spendCombatAction(
+  turn: CombatTurn,
+  spell?: Pick<Spell, "castingTime" | "level">,
+): { ok: true; turn: CombatTurn } | { ok: false; error: string } {
+  if (spell?.castingTime === "reaction") {
+    return { ok: false, error: "Reactions require a trigger and are not available as turn actions." };
+  }
+  if (spell?.castingTime === "bonus action") {
+    if (turn.bonusSpell) return { ok: false, error: "Your bonus action has already been used." };
+    if (turn.action === "leveled-spell") {
+      return { ok: false, error: "You cannot cast a bonus-action spell after a leveled action spell this turn." };
+    }
+    return { ok: true, turn: { ...turn, bonusSpell: true } };
+  }
+  if (turn.action) return { ok: false, error: "Your action has already been used." };
+  if (spell && spell.level > 0 && turn.bonusSpell) {
+    return { ok: false, error: "After a bonus-action spell, only an action cantrip can be cast this turn." };
+  }
+  const action = !spell ? "other" : spell.level === 0 ? "cantrip" : "leveled-spell";
+  return { ok: true, turn: { ...turn, action } };
+}
+
+export function combatOutcome(state: CombatState): CombatOutcome {
+  if (!state.combatants.some((c) => c.kind === "pc" && c.hp > 0)) return "defeat";
+  if (!state.combatants.some((c) => c.kind === "monster" && c.hp > 0)) return "victory";
+  return "ongoing";
+}
+
+export function combatActionTargets(state: CombatState, spell?: Spell): Combatant[] {
+  const actor = currentCombatant(state);
+  if (!actor) return [];
+  return state.combatants.filter((target) =>
+    spell?.resolution === "heal"
+      ? target.kind === "pc" || target.hp > 0
+      : target.id !== actor.id && target.hp > 0,
+  );
+}
+
 export function advanceTurn(state: CombatState): {
   state: CombatState;
   outcome: CombatOutcome;
@@ -95,12 +148,8 @@ export function advanceTurn(state: CombatState): {
     return { state, outcome: "ongoing" };
   }
 
-  const partyAlive = state.combatants.some((c) => c.kind === "pc" && c.hp > 0);
-  const monstersAlive = state.combatants.some(
-    (c) => c.kind === "monster" && c.hp > 0,
-  );
-  if (!partyAlive) return { state: { ...state, active: false }, outcome: "defeat" };
-  if (!monstersAlive) return { state: { ...state, active: false }, outcome: "victory" };
+  const outcome = combatOutcome(state);
+  if (outcome !== "ongoing") return { state: { ...state, active: false }, outcome };
 
   let index = state.turnIndex;
   let round = state.round;
@@ -114,7 +163,7 @@ export function advanceTurn(state: CombatState): {
     if (combatant && combatant.hp > 0) break;
   }
 
-  return { state: { ...state, turnIndex: index, round }, outcome: "ongoing" };
+  return { state: { ...state, turnIndex: index, round, turn: newCombatTurn() }, outcome: "ongoing" };
 }
 
 function firstLivingIndex(combatants: Combatant[], start: number): number {
@@ -182,11 +231,15 @@ export function removeCombatant(
   else if (index < state.turnIndex) start = state.turnIndex - 1;
   if (start >= combatants.length) start = 0;
 
+  const turnIndex = firstLivingIndex(combatants, start);
   return {
     state: {
       ...state,
       combatants,
-      turnIndex: firstLivingIndex(combatants, start),
+      turnIndex,
+      turn: combatants[turnIndex]?.id === currentCombatant(state)?.id
+        ? combatTurn(state)
+        : newCombatTurn(),
     },
     outcome: "ongoing",
     removed,

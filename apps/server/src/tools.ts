@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   ABILITIES,
   ABILITY_LABELS,
+  RequestDecisionSchema,
   SKILLS,
   SKILL_LABELS,
   type Ability,
@@ -10,7 +11,9 @@ import {
   type Character,
   type Combatant,
   type CombatState,
+  type CombatTurn,
   type Player,
+  type RequestDecisionInput,
   type Skill,
 } from "@dnd/shared";
 import {
@@ -31,6 +34,7 @@ import {
   heal,
   isMonsterKey,
   characterSpells,
+  combatTurn,
   parseDice,
   rollAttack,
   rollExpression,
@@ -44,6 +48,7 @@ import {
   spellSaveDC,
   spellcastingModifier,
   spendSpellSlot,
+  spendCombatAction,
   restoreSpellSlots,
   startCombat,
   type MonsterKey,
@@ -164,6 +169,22 @@ function fail(error: string) {
   return { ok: false as const, error };
 }
 
+/** A synchronous resolver shared by the API and the model's async tool adapter. */
+function combatTool<Schema extends z.ZodTypeAny>(config: {
+  description: string;
+  parameters: Schema;
+  resolve: (input: z.infer<Schema>) => ReturnType<typeof ok> | ReturnType<typeof fail>;
+}) {
+  const { resolve, ...definition } = config;
+  return {
+    ...tool({
+      ...definition,
+      execute: async (input) => resolve(input),
+    }),
+    resolve,
+  };
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -179,7 +200,10 @@ const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
 /* Tools                                                               */
 /* ------------------------------------------------------------------ */
 
-export function buildTools(ctx: ToolContext) {
+export function buildTools(
+  ctx: ToolContext,
+  stageDecision?: (input: RequestDecisionInput) => string | null,
+) {
   const findCombatant = (id: string) =>
     ctx.combat?.combatants.find((combatant) => combatant.id === id) ?? null;
 
@@ -291,6 +315,16 @@ export function buildTools(ctx: ToolContext) {
   };
 
   return {
+    ask_player: tool({
+      description: "In free play, ask a specific player a question and offer up to four optional suggestions. Use after resolving the current action, then wait for the answer.",
+      parameters: RequestDecisionSchema,
+      execute: async (input) => {
+        if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
+        if (!stageDecision) return fail("No decision can be opened right now.");
+        const error = stageDecision(input);
+        return error ? fail(error) : ok("The table will wait for the player's answer.");
+      },
+    }),
     roll_dice: tool({
       description:
         "Roll dice for an outcome not covered by ability_check or attack, such as loot, random events, weather or environmental damage. Returns the individual dice and total.",
@@ -477,7 +511,7 @@ export function buildTools(ctx: ToolContext) {
       },
     }),
 
-    attack: tool({
+    attack: combatTool({
       description:
         "Resolve one attack against a combatant: rolls to hit versus AC, rolls damage on a hit, applies the damage and reports the result. Respect the current turn shown in the combat state.",
       parameters: z.object({
@@ -489,7 +523,7 @@ export function buildTools(ctx: ToolContext) {
           .optional()
           .describe("True to roll the attack with advantage."),
       }),
-      execute: async ({ attackerId, targetId, reason, advantage }) => {
+      resolve: ({ attackerId, targetId, reason, advantage }) => {
         const combat = ctx.combat;
         if (!combat?.active) {
           return fail("There is no active combat. Call start_combat first.");
@@ -520,30 +554,17 @@ export function buildTools(ctx: ToolContext) {
             "Enemy attacks are resolved automatically by the rules engine. Do not roll for monsters; narrate the engine's result instead.",
           );
         }
-
-        let attackBonus: number;
-        let damage: string;
-        let weaponName: string;
-
-        if (attacker.kind === "pc") {
-          const character = findCharacter(attacker.id);
-          if (!character) return fail("No character sheet found for that combatant.");
-          const preset = CLASS_PRESETS[character.className];
-          const modifier = abilityModifier(character.abilities[preset.weapon.ability]);
-          const parsed = parseDice(preset.weapon.damage);
-          if (!parsed) return fail("The weapon has an invalid damage expression.");
-          attackBonus = character.proficiencyBonus + modifier;
-          damage = `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
-          weaponName = preset.weapon.name;
-        } else {
-          if (!attacker.monsterKind || !isMonsterKey(attacker.monsterKind)) {
-            return fail(`No stat block found for ${attacker.name}.`);
-          }
-          const monster = BESTIARY[attacker.monsterKind];
-          attackBonus = monster.attackBonus;
-          damage = monster.damage;
-          weaponName = `${monster.name} attack`;
-        }
+        const spent = spendCombatAction(combatTurn(combat));
+        if (!spent.ok) return fail(spent.error);
+        const character = findCharacter(attacker.id);
+        if (!character) return fail("No character sheet found for that combatant.");
+        const preset = CLASS_PRESETS[character.className];
+        const modifier = abilityModifier(character.abilities[preset.weapon.ability]);
+        const parsed = parseDice(preset.weapon.damage);
+        if (!parsed) return fail("The weapon has an invalid damage expression.");
+        const attackBonus = character.proficiencyBonus + modifier;
+        const damage = `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
+        const weaponName = preset.weapon.name;
 
         const outcome = rollAttack({
           attackBonus,
@@ -554,6 +575,7 @@ export function buildTools(ctx: ToolContext) {
         const label = reason ? ` (${reason})` : "";
 
         if (!outcome.hit) {
+          ctx.saveCombat({ ...combat, turn: spent.turn });
           return ok(
             `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${target.ac} — MISS.`,
             { attack: outcome, targetHp: target.hp, targetMaxHp: target.maxHp },
@@ -564,6 +586,7 @@ export function buildTools(ctx: ToolContext) {
         const wounded = applyDamage(target, dealt);
         const nextCombat: CombatState = {
           ...combat,
+          turn: spent.turn,
           combatants: combat.combatants.map((combatant) =>
             combatant.id === wounded.id ? wounded : combatant,
           ),
@@ -672,7 +695,7 @@ export function buildTools(ctx: ToolContext) {
       },
     }),
 
-    cast_spell: tool({
+    cast_spell: combatTool({
       description:
         "Resolve a spell cast by the character taking this turn: consumes a spell slot, rolls spell attacks, saving throws or damage/healing with the rules engine, and applies the result. Use for known spells only.",
       parameters: z.object({
@@ -697,7 +720,7 @@ export function buildTools(ctx: ToolContext) {
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-      execute: async ({ spell: spellKey, targetId, slotLevel, advantage }) => {
+      resolve: ({ spell: spellKey, targetId, slotLevel, advantage }) => {
         const character = ctx.actingCharacter;
         if (!character) {
           return fail(
@@ -714,13 +737,19 @@ export function buildTools(ctx: ToolContext) {
           );
         }
 
-        if (ctx.combat?.active) {
-          const current = currentCombatant(ctx.combat);
+        const combat = ctx.combat?.active ? ctx.combat : null;
+        let spentTurn: CombatTurn | undefined;
+        if (combat) {
+          const current = currentCombatant(combat);
           if (current && current.id !== character.id) {
             return fail(
               `It is ${current.name}'s turn (${current.id}), not ${character.name}'s.`,
             );
           }
+          if (!current || current.hp <= 0) return fail("The caster cannot act on this turn.");
+          const spent = spendCombatAction(combatTurn(combat), spell);
+          if (!spent.ok) return fail(spent.error);
+          spentTurn = spent.turn;
         }
 
         const needsTarget = spell.resolution !== "utility";
@@ -741,9 +770,12 @@ export function buildTools(ctx: ToolContext) {
           }
         }
 
-        // Spend the slot before resolving so a cast cannot be retried for free.
         let slotUsed = 0;
         let slotsRemaining: number | null = null;
+        let slotsUsed: number[] | undefined;
+        if (spell.level === 0 && slotLevel !== undefined) {
+          return fail("Cantrips do not use a spell slot.");
+        }
         if (spell.level > 0) {
           const level = slotLevel ?? spell.level;
           if (level < spell.level) {
@@ -753,12 +785,17 @@ export function buildTools(ctx: ToolContext) {
           }
           const spent = spendSpellSlot(character, level);
           if (!spent.ok) return fail(spent.error);
-          ctx.saveCharacter(spent.character);
+          slotsUsed = spent.character.slotsUsed;
           slotUsed = level;
           slotsRemaining = spent.remaining;
         }
 
-        const caster = ctx.actingCharacter ?? character;
+        const finish = (summary: string, extra: Record<string, unknown>) => {
+          if (slotsUsed) ctx.saveCharacter({ ...(ctx.actingCharacter ?? character), slotsUsed });
+          if (spentTurn && ctx.combat?.active) ctx.saveCombat({ ...ctx.combat, turn: spentTurn });
+          return ok(summary, extra);
+        };
+        const caster = character;
         const castLevel = spell.level === 0 ? 0 : slotUsed;
         const slotNote =
           slotUsed > 0
@@ -772,7 +809,7 @@ export function buildTools(ctx: ToolContext) {
           if (!healing || !healed) {
             return fail(`Could not resolve the healing from ${spell.name}.`);
           }
-          return ok(
+          return finish(
             `${caster.name} casts ${spell.name} on ${healed.name}, restoring ${healing.total} HP (${healing.expression}). ${healed.name} is at ${healed.hp}/${healed.maxHp}.${slotNote}`,
             {
               spell: spell.key,
@@ -798,15 +835,16 @@ export function buildTools(ctx: ToolContext) {
             mode: advantage ? "advantage" : "normal",
           });
           if (!outcome.hit) {
-            return ok(
-              `${caster.name} casts ${spell.name} at ${target}: ${outcome.attack.total} vs AC ${ac} — MISS.${slotNote}`,
+            const name = findCombatant(target)?.name ?? findCharacter(target)?.name ?? "the target";
+            return finish(
+              `${caster.name} casts ${spell.name} at ${name}: ${outcome.attack.total} vs AC ${ac} — MISS.${slotNote}`,
               { spell: spell.key, slotLevel: slotUsed, attack: outcome },
             );
           }
           const dealt = outcome.damage?.total ?? 0;
           const hit = damageTarget(target, dealt);
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
-          return ok(
+          return finish(
             `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total} vs AC ${ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} ${spell.damageType ?? ""} damage. ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.${slotNote}`,
             {
               spell: spell.key,
@@ -843,7 +881,7 @@ export function buildTools(ctx: ToolContext) {
           const stateLine = hit
             ? ` ${targetName} takes ${dealt} ${spell.damageType ?? ""} damage and is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.`
             : ` ${targetName} takes no damage.`;
-          return ok(
+          return finish(
             `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${slotNote}`,
             {
               spell: spell.key,
@@ -863,7 +901,7 @@ export function buildTools(ctx: ToolContext) {
           }
           const hit = damageTarget(target, damage.total);
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
-          return ok(
+          return finish(
             `${caster.name} casts ${spell.name} at ${hit.name} for ${damage.total} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.downed ? " and is down" : ""}.${slotNote}`,
             {
               spell: spell.key,
@@ -876,7 +914,7 @@ export function buildTools(ctx: ToolContext) {
           );
         }
 
-        return ok(
+        return finish(
           `${caster.name} casts ${spell.name} (${spell.duration}).${slotNote}`,
           { spell: spell.key, slotLevel: slotUsed },
         );
@@ -911,9 +949,10 @@ export function buildTools(ctx: ToolContext) {
 
     next_turn: tool({
       description:
-        "End the current combatant's turn and advance to the next living combatant in initiative order. Ends combat automatically when one side is wiped out.",
+        "When directed by the host, end the current hero's turn and advance initiative.",
       parameters: z.object({}),
       execute: async () => {
+        if (ctx.actor.role !== "dm") return fail("Players end their own turn using End turn.");
         const combat = ctx.combat;
         if (!combat?.active) return fail("There is no active combat.");
 

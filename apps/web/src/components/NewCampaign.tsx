@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { CAMPAIGN_LENGTHS, CAMPAIGN_LENGTH_LABELS, CampaignLengthSchema } from "@dnd/shared";
 import type { StoredSession } from "../session";
 import { toStoredSession } from "../session";
 import { api } from "../api";
@@ -37,6 +38,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [tone, setTone] = useState(TONE_IDEAS[0]);
   const [premise, setPremise] = useState("");
   const [dmName, setDmName] = useState("");
+  const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,6 +54,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         tone: tone.trim(),
         premise: premise.trim() || undefined,
         dmName: dmName.trim() || undefined,
+        length,
       });
       onCreated(toStoredSession(state, token, seatCode));
     } catch (caught) {
@@ -74,9 +77,18 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           <p className="eyebrow">New campaign</p>
           <h1>Forge a world</h1>
           <p className="lede small">
-            The Dungeon Master will write the opening scene and a starting quest
-            from these seeds. You can steer the story from the console afterwards.
+            The Dungeon Master will write an opening scene and a private
+            campaign plan. You can review the plan from the host console.
           </p>
+
+          <label className="field">
+            <span>Campaign length</span>
+            <select value={length} onChange={(event) => setLength(CampaignLengthSchema.parse(event.target.value))}>
+              {CAMPAIGN_LENGTHS.map((option) => (
+                <option key={option} value={option}>{CAMPAIGN_LENGTH_LABELS[option]}</option>
+              ))}
+            </select>
+          </label>
 
           <label className="field">
             <span>Campaign name (optional)</span>
@@ -148,8 +160,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           </button>
           {creating && (
             <p className="muted small center">
-              The Dungeon Master is writing your opening scene. This takes a few
-              seconds.
+              The Dungeon Master is writing your campaign plan and opening scene.
             </p>
           )}
         </form>

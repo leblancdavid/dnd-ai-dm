@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   AbilityScores,
   Campaign,
+  CampaignPlay,
   Character,
   ChatMessage,
   ClassName,
@@ -113,6 +114,7 @@ function ensureColumn(table: string, column: string, definition: string): void {
 }
 
 ensureColumn("campaigns", "join_code", "join_code TEXT NOT NULL DEFAULT ''");
+ensureColumn("campaigns", "play_json", "play_json TEXT");
 ensureColumn("characters", "player_id", "player_id TEXT");
 ensureColumn("characters", "xp", "xp INTEGER NOT NULL DEFAULT 0");
 ensureColumn(
@@ -322,6 +324,22 @@ export function touchCampaign(id: string): void {
 export function updateCampaignSummary(id: string, summary: string): void {
   db.prepare("UPDATE campaigns SET summary = ?, updated_at = ? WHERE id = ?").run(
     summary,
+    new Date().toISOString(),
+    id,
+  );
+}
+
+export function getCampaignPlay(id: string): CampaignPlay {
+  const row = db.prepare("SELECT play_json FROM campaigns WHERE id = ?").get(id);
+  return parseJson<CampaignPlay>(row?.play_json, {
+    plan: null,
+    session: { number: 1, status: "active", decision: null },
+  });
+}
+
+export function saveCampaignPlay(id: string, play: CampaignPlay): void {
+  db.prepare("UPDATE campaigns SET play_json = ?, updated_at = ? WHERE id = ?").run(
+    JSON.stringify(play),
     new Date().toISOString(),
     id,
   );

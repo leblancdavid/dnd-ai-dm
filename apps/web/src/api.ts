@@ -1,13 +1,18 @@
 import type {
   AbilityIncreaseInput,
+  AnswerDecisionInput,
   AwardXpResponse,
+  CampaignPlayView,
   Character,
+  CombatActionInput,
   JoinGameInput,
   NewCampaignInput,
   NewCharacterInput,
   PrepareSpellsInput,
+  RequestDecisionInput,
   SeatInfo,
   SessionResponse,
+  SessionStatus,
   StartCombatInput,
   TableState,
   TakeFeatInput,
@@ -74,6 +79,34 @@ export const api = {
     ),
 
   table: (token: string) => request<TableState>("/api/table", {}, token),
+
+  setSessionStatus: (token: string, status: SessionStatus) =>
+    request<CampaignPlayView>(
+      "/api/table/session",
+      { method: "PATCH", body: JSON.stringify({ status }) },
+      token,
+    ),
+
+  requestDecision: (token: string, input: RequestDecisionInput) =>
+    request<CampaignPlayView>(
+      "/api/table/decisions",
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  answerDecision: (token: string, id: string, input: AnswerDecisionInput) =>
+    request<CampaignPlayView>(
+      `/api/table/decisions/${encodeURIComponent(id)}/answer`,
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  withdrawDecision: (token: string, id: string) =>
+    request<CampaignPlayView>(
+      `/api/table/decisions/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+      token,
+    ),
 
   seat: (token: string) =>
     request<{ seatCode: string }>("/api/table/seat", {}, token),
@@ -185,6 +218,13 @@ export const api = {
     request<{ ok: boolean; turn: TurnInfo }>(
       "/api/table/actions",
       { method: "POST", body: JSON.stringify({ content }) },
+      token,
+    ),
+
+  combatAction: (token: string, input: CombatActionInput) =>
+    request<{ ok: boolean; turn: TurnInfo }>(
+      "/api/table/combat/actions",
+      { method: "POST", body: JSON.stringify(input) },
       token,
     ),
 

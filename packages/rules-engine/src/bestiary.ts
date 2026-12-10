@@ -147,7 +147,7 @@ export type MonsterKey = keyof typeof BESTIARY;
 export const MONSTER_KEYS = Object.keys(BESTIARY) as MonsterKey[];
 
 export function isMonsterKey(value: string): value is MonsterKey {
-  return value in BESTIARY;
+  return Object.hasOwn(BESTIARY, value);
 }
 
 /** Compact saving-throw list for display and prompts, e.g. "DEX +2, WIS +1". */

@@ -1,6 +1,8 @@
 import {
   AbilityScoresSchema,
+  CampaignPlaySchema,
   ClassNameSchema,
+  CombatTurnSchema,
   FeatKeySchema,
   SkillSchema,
   SpellKeySchema,
@@ -12,6 +14,7 @@ import { z } from "zod";
 import {
   getCharacters,
   getCombat,
+  getCampaignPlay,
   getMessages,
   getPlayers,
   inTransaction,
@@ -20,9 +23,11 @@ import {
   insertMessage,
   insertPlayer,
   newId,
+  saveCampaignPlay,
   uniqueJoinCode,
   uniqueSeatCode,
 } from "./db";
+import { usesSupportedMonsters } from "./scenario";
 
 export const CAMPAIGN_ARCHIVE_LIMIT = 20 * 1024 * 1024;
 
@@ -36,7 +41,8 @@ const health = {
 };
 
 const ArchiveSchema = z.object({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
+  play: CampaignPlaySchema.optional(),
   campaign: z.object({
     id,
     name: z.string(),
@@ -80,6 +86,7 @@ const ArchiveSchema = z.object({
     active: z.boolean(),
     round: nonnegative,
     turnIndex: nonnegative,
+    turn: CombatTurnSchema.optional(),
     combatants: z.array(z.object({
       id,
       name: z.string(),
@@ -125,6 +132,12 @@ function hasValidLinks(archive: Archive): boolean {
   );
   const hosts = players.filter((player) => player.role === "dm");
 
+  if ((archive.version === 2) !== Boolean(archive.play)) return false;
+  if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
+  const decision = archive.play?.session.decision;
+  if (decision && (combat?.active || playersById.get(decision.playerId)?.role !== "player")) {
+    return false;
+  }
   if (hosts.length !== 1 || hosts[0]?.characterId !== null) return false;
   if (![players, characters, messages].every((records) =>
     uniqueIds(records) && records.every((record) => record.campaignId === campaign.id),
@@ -152,7 +165,8 @@ function hasValidLinks(archive: Archive): boolean {
 export function exportCampaign(campaign: Campaign): Archive {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
-    version: 1,
+    version: 2,
+    play: getCampaignPlay(campaign.id),
     campaign: metadata,
     players: getPlayers(campaign.id),
     characters: getCharacters(campaign.id),
@@ -186,6 +200,7 @@ export function importCampaign(input: unknown) {
     );
     const combat = archive.combat && {
       ...archive.combat,
+      ...(archive.combat.turn && { turn: { ...archive.combat.turn, id: newId() } }),
       combatants: archive.combat.combatants.map((combatant) => ({
         ...combatant,
         id: (combatant.kind === "pc" ? characterIds.get(combatant.id) : undefined) ?? newId(),
@@ -201,6 +216,18 @@ export function importCampaign(input: unknown) {
       joinCode: uniqueJoinCode(),
       updatedAt: new Date().toISOString(),
     }, combat);
+    if (archive.play) {
+      const decision = archive.play.session.decision;
+      saveCampaignPlay(campaignId, {
+        ...archive.play,
+        session: {
+          ...archive.play.session,
+          decision: decision
+            ? { ...decision, id: newId(), playerId: playerIds.get(decision.playerId)! }
+            : null,
+        },
+      });
+    }
 
     let host: { player: Player; token: string; seatCode: string } | undefined;
     for (const player of archive.players) {

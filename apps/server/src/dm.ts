@@ -1,6 +1,6 @@
 import { openai } from "@ai-sdk/openai";
 import { streamText } from "ai";
-import type { ChatMessage, DmEvent, ToolEvent } from "@dnd/shared";
+import type { CampaignPlan, ChatMessage, DmEvent, ToolEvent } from "@dnd/shared";
 import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
@@ -16,6 +16,7 @@ export interface DmTurnResult {
  */
 export async function runDmTurn(args: {
   history: ChatMessage[];
+  plan?: CampaignPlan | null;
   context: ToolContext;
   tools: unknown;
   instruction?: string;
@@ -43,6 +44,9 @@ export async function runDmTurn(args: {
       party: context.party,
       combat: context.combat,
     }),
+    args.plan
+      ? `## Private campaign blueprint\n${JSON.stringify(args.plan)}\nUse the blueprint as guidance. Reveal secrets only when earned in play, respect established outcomes, and use the detour guidance if the party leaves the planned route.`
+      : "",
     instruction ? `## This turn\n${instruction}` : "",
   ]
     .filter(Boolean)

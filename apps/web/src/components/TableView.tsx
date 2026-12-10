@@ -1,27 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import type {
+  AnswerDecisionInput,
   AwardXpResponse,
   Character,
   ChatMessage,
+  CombatActionInput,
   TableEvent,
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { pendingAbilityIncreases, prepareCapFor } from "@dnd/rules-engine";
+import { combatTurn, pendingAbilityIncreases, prepareCapFor } from "@dnd/rules-engine";
 import { api } from "../api";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { speechSupported, speak, stopSpeaking } from "../voice";
 import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
+import CampaignPlanPanel from "./CampaignPlanPanel";
+import CampaignSessionPanel from "./CampaignSessionPanel";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
+import CombatActionsPanel from "./CombatActionsPanel";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
+import RichText from "./RichText";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
@@ -165,6 +171,12 @@ export default function TableView({ session, onLeave }: Props) {
         case "players": {
           setState((previous) =>
             previous ? { ...previous, players: event.players } : previous,
+          );
+          break;
+        }
+        case "campaign-play": {
+          setState((previous) =>
+            previous ? { ...previous, play: event.play } : previous,
           );
           break;
         }
@@ -345,14 +357,20 @@ export default function TableView({ session, onLeave }: Props) {
     : null;
   const isMyTurn =
     !isDm && state.turn.activePlayerId !== null && state.turn.activePlayerId === state.me.id;
+  const { session: campaignSession, openingArea } = state.play;
+  const decision = campaignSession.decision;
+  const isMyDecision = decision?.playerId === state.me.id;
+  const paused = campaignSession.status === "paused";
+  const resolving = state.turn.mode === "resolving";
   const canAct =
-    state.turn.mode !== "resolving" &&
-    (isDm || !combat || state.turn.activePlayerId === state.me.id);
+    !paused && !resolving &&
+    (decision ? isMyDecision : isDm || !combat || isMyTurn);
   const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
 
   const activePlayer = state.turn.activePlayerId
     ? state.players.find((player) => player.id === state.turn.activePlayerId) ?? null
     : null;
+  const decisionPlayer = state.players.find((player) => player.id === decision?.playerId);
 
   let turnClass = "turn-free";
   let turnKicker = "Free play";
@@ -360,7 +378,17 @@ export default function TableView({ session, onLeave }: Props) {
     ? "Direct the scene, voice an NPC, or let the players drive."
     : "Describe what you do. The Dungeon Master will call for rolls when it matters.";
 
-  if (state.turn.mode === "resolving") {
+  if (paused) {
+    turnClass = "turn-wait";
+    turnKicker = "Session paused";
+    turnText = decisionPlayer
+      ? `${decisionPlayer.name}'s decision is saved for next session.`
+      : "The host can resume when the table is ready.";
+  } else if (decision) {
+    turnClass = isMyDecision ? "turn-your" : "turn-wait";
+    turnKicker = isMyDecision ? "Your decision" : `Waiting on ${decisionPlayer?.name ?? "a player"}`;
+    turnText = decision.question;
+  } else if (resolving) {
     turnClass = "turn-resolving";
     turnKicker = "Resolving";
     turnText = "The Dungeon Master is rolling dice and narrating…";
@@ -373,8 +401,8 @@ export default function TableView({ session, onLeave }: Props) {
       turnClass = "turn-your";
       turnKicker = "Your turn";
       turnText = myCharacter
-        ? `Declare what ${myCharacter.name} does.`
-        : "Declare your action.";
+        ? `Choose what ${myCharacter.name} does, then end your turn.`
+        : "Choose an action, then end your turn.";
     } else {
       turnClass = "turn-wait";
       turnKicker = "Combat";
@@ -384,30 +412,31 @@ export default function TableView({ session, onLeave }: Props) {
     }
   }
 
-  const placeholder =
-    state.turn.mode === "resolving"
-      ? "The table is resolving…"
-      : !canAct
-        ? "Waiting for your turn…"
-        : isDm
-          ? "Direct the scene, voice an NPC, or narrate a consequence…"
-          : myCharacter
-            ? `What does ${myCharacter.name} do?`
-            : "What do you do?";
+  let placeholder = myCharacter ? `What does ${myCharacter.name} do?` : "What do you do?";
+  if (paused) placeholder = "The session is paused.";
+  else if (resolving) placeholder = "The table is resolving…";
+  else if (!canAct) placeholder = "Waiting for your turn…";
+  else if (decision) placeholder = "Describe or dictate your own answer…";
+  else if (isDm) placeholder = "Direct the scene, voice an NPC, or narrate a consequence…";
+  else if (combat) placeholder = "Describe a different action to the host…";
 
   const hint = combat
     ? isDm
       ? "You can also advance the turn from the initiative panel."
       : canAct
-        ? "Your turn — describe your action."
+        ? "Free text goes to the host for adjudication."
         : "Only the active hero acts during combat."
     : undefined;
 
-  const send = async (content: string): Promise<boolean> => {
+  const send = async (content: string, answer?: AnswerDecisionInput): Promise<boolean> => {
     setSending(true);
     setError(null);
     try {
-      await api.sendAction(session.token, content);
+      if (decision) {
+        await api.answerDecision(session.token, decision.id, answer ?? { kind: "custom", content });
+      } else {
+        await api.sendAction(session.token, content);
+      }
       return true;
     } catch (caught) {
       setError(errorMessage(caught));
@@ -422,8 +451,10 @@ export default function TableView({ session, onLeave }: Props) {
     setError(null);
     try {
       await action();
+      return true;
     } catch (caught) {
       setError(errorMessage(caught));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -566,7 +597,7 @@ export default function TableView({ session, onLeave }: Props) {
 
       <main className="table-layout">
         <section className="story-column">
-          <div className={`turn-banner ${turnClass}`}>
+          <div className={`turn-banner ${turnClass}`} role="status">
             <span className="turn-kicker">{turnKicker}</span>
             <span className="turn-text">{turnText}</span>
           </div>
@@ -577,7 +608,35 @@ export default function TableView({ session, onLeave }: Props) {
             myPlayerId={state.me.id}
           />
 
+          {combat && current?.id === myCharacter?.id && myCharacter && isMyTurn && (
+            <CombatActionsPanel
+              key={combatTurn(combat).id}
+              character={myCharacter}
+              combat={combat}
+              disabled={paused || resolving || busy || sending}
+              onAction={(input: CombatActionInput) => void runControl(() => api.combatAction(session.token, input))}
+            />
+          )}
+
+          {decision && isMyDecision && (
+            <div className="decision-actions">
+              {decision.suggestions.map((suggestion, index) => (
+                <button
+                  key={index}
+                  className="ghost-button"
+                  type="button"
+                  disabled={!canAct || sending}
+                  onClick={() => void send("", { kind: "suggestion", index })}
+                >
+                  {suggestion}
+                </button>
+              ))}
+              <button className="ghost-button" type="button" disabled={!canAct || sending} onClick={() => void send("", { kind: "pass" })}>Pass</button>
+              <button className="ghost-button" type="button" disabled={!canAct || sending} onClick={() => void send("", { kind: "nothing" })}>Do nothing</button>
+            </div>
+          )}
           <Composer
+            key={decision?.id ?? "free-play"}
             disabled={!canAct}
             sending={sending}
             placeholder={placeholder}
@@ -587,6 +646,25 @@ export default function TableView({ session, onLeave }: Props) {
         </section>
 
         <aside className="sidebar">
+          {isDm && (
+            <CampaignSessionPanel
+              session={campaignSession}
+              players={state.players.filter((player) => player.role === "player")}
+              busy={busy || resolving}
+              canPrompt={!paused && !combat && !decision}
+              onStatus={(status) => void runControl(() => api.setSessionStatus(session.token, status))}
+              onPrompt={(input) => runControl(() => api.requestDecision(session.token, input))}
+              onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
+            />
+          )}
+          {state.plan && isDm && <CampaignPlanPanel plan={state.plan} />}
+          {openingArea && !isDm && (
+            <section className="panel">
+              <header className="panel-head"><h2>Opening area</h2></header>
+              <p><strong>{openingArea.name}</strong></p>
+              <p className="muted small">{openingArea.description}</p>
+            </section>
+          )}
           {isDm && (
             <section className="panel join-panel">
               <header className="panel-head">
@@ -663,7 +741,7 @@ export default function TableView({ session, onLeave }: Props) {
               </header>
               <StartCombatPanel
                 token={session.token}
-                disabled={state.turn.mode === "resolving"}
+                 disabled={resolving || paused || Boolean(decision)}
                 onStarted={() => setError(null)}
                 onError={setError}
               />
@@ -720,7 +798,7 @@ export default function TableView({ session, onLeave }: Props) {
                 combat={combat}
                 players={state.players}
                 isDm={isDm}
-                busy={busy}
+                busy={busy || paused || resolving}
                 onAdvance={() => void runControl(() => api.advanceTurn(session.token))}
                 onEndCombat={() =>
                   void runControl(() => api.endCombat(session.token))
@@ -836,7 +914,7 @@ export default function TableView({ session, onLeave }: Props) {
               myPlayerId={state.me.id}
               isDm={isDm}
               combatActive={Boolean(combat)}
-              busy={busy}
+              busy={busy || paused || resolving}
               onClaim={
                 !isDm && !myCharacter && !combat ? claimCharacter : undefined
               }
@@ -890,17 +968,21 @@ export default function TableView({ session, onLeave }: Props) {
 
           <section className="panel">
             <details className="summary-details">
-              <summary>
-                <h2>Campaign notes</h2>
-              </summary>
-              {state.campaign.premise && (
-                <p className="summary-premise">{state.campaign.premise}</p>
-              )}
-              <pre className="summary-text">
-                {state.campaign.summary || "Nothing has happened yet."}
-              </pre>
+              <summary><h2>Recent activity</h2></summary>
+              {state.messages.slice(-4).map((message) => (
+                <div className="summary-text" key={message.id}>
+                  <strong>{message.authorName ?? "Dungeon Master"}</strong>
+                  <RichText text={message.content || message.toolEvents.map(({ name }) => name).join(", ")} />
+                </div>
+              ))}
             </details>
           </section>
+          {isDm && (
+            <details className="panel summary-details">
+              <summary><h2>Private campaign notes</h2></summary>
+              <pre className="summary-text">{state.campaign.summary || "No notes yet."}</pre>
+            </details>
+          )}
         </aside>
       </main>
     </div>

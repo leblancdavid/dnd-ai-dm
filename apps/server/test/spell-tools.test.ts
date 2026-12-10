@@ -206,17 +206,23 @@ describe("cast_spell tool", () => {
       [1],
     );
 
-    const second = await run(h.tools, "cast_spell", {
+    const repeated = await run(h.tools, "cast_spell", {
       spell: "magic_missile",
       targetId: "mon-1",
     });
-    assert.equal(second.ok, true);
+    assert.equal(repeated.ok, false);
+    assert.match(repeated.error ?? "", /action has already been used/);
     assert.deepEqual(
       h.party().find((character) => character.id === wizard.id)?.slotsUsed,
-      [2],
+      [1],
     );
 
-    const exhausted = await run(h.tools, "cast_spell", {
+    const spentWizard = { ...wizard, slotsUsed: [2] };
+    const newTurn = harness([spentWizard], {
+      actingId: wizard.id,
+      combat: combatWith(spentWizard),
+    });
+    const exhausted = await run(newTurn.tools, "cast_spell", {
       spell: "magic_missile",
       targetId: "mon-1",
     });

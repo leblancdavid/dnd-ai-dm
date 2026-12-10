@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type {
+  CampaignPlayView,
   Character,
   ChatMessage,
   Player,
@@ -11,7 +12,8 @@ import type {
   SessionResponse,
   TableState,
 } from "@dnd/shared";
-import { pendingAbilityIncreases } from "@dnd/rules-engine";
+import { CAMPAIGN_LENGTHS, CampaignPlanSchema, RULESET } from "@dnd/shared";
+import { combatTurn, pendingAbilityIncreases, startCombat } from "@dnd/rules-engine";
 
 // Configure the server before importing it: it opens SQLite and reads mode
 // flags at module load. The test run uses a throwaway database and mock
@@ -290,7 +292,7 @@ describe("multiplayer turn loop", () => {
     assert.equal(blocked.status, 409);
   });
 
-  it("accepts the active hero's action and advances the engine's clock", async () => {
+  it("logs free-text intent and advances only when the hero ends their turn", async () => {
     const state = await table(hostToken);
     const activeId = state.turn.activePlayerId;
     assert.ok(activeId);
@@ -299,22 +301,27 @@ describe("multiplayer turn loop", () => {
         ? { id: p1Id, token: p1Token }
         : { id: p2Id, token: p2Token };
 
-    const before = await table(hostToken);
+    assert.ok(state.combat);
+    const beforeTurn = combatTurn(state.combat).id;
     const submitted = await api("POST", "/api/table/actions", {
       token: actor.token,
       body: { content: "I strike at the nearest goblin." },
     });
     assert.equal(submitted.status, 202);
 
-    const after = await settled(hostToken);
-    assert.ok(after.messages.length > before.messages.length);
-
-    // Mock narration never attacks, so the fight continues. The server must
-    // still have consumed the hero's turn and resolved any enemy turns.
+    const logged = await table(hostToken);
+    assert.equal(logged.messages.at(-1)?.content, "I strike at the nearest goblin.");
+    assert.equal(logged.turn.activePlayerId, actor.id);
+    const ended = await api("POST", "/api/table/combat/actions", {
+      token: actor.token,
+      body: { kind: "end-turn", turnId: beforeTurn },
+    });
+    assert.equal(ended.status, 200);
+    const after = await table(hostToken);
     assert.equal(after.combat?.active, true);
     assert.equal(after.turn.mode, "combat");
     assert.ok(after.turn.activePlayerId);
-    assert.notEqual(after.turn.activePlayerId, actor.id);
+    assert.notEqual(combatTurn(after.combat).id, beforeTurn);
 
     const current = after.combat?.combatants[after.combat.turnIndex];
     assert.equal(current?.kind, "pc");
@@ -669,10 +676,10 @@ describe("multiplayer turn loop", () => {
       assert.ok(!serialized.includes(`"${credential}"`));
     }
 
-    const backup = exported.body as { version: number; players: Player[] };
+    const backup = exported.body as { version: number; players: Player[]; play?: unknown };
     const importUrl = "/api/campaigns/import";
     assert.equal((await api("POST", importUrl, {
-      body: { ...backup, version: 2 },
+      body: { ...backup, version: 999 },
     })).status, 400);
     assert.equal((await api("POST", importUrl, {
       body: { ...backup, players: backup.players.filter((player) => player.role !== "dm") },
@@ -734,5 +741,190 @@ describe("multiplayer turn loop", () => {
     assert.equal(reclaimed.status, 200);
     assert.equal((reclaimed.body as SessionResponse).state.me.characterId, restoredHero.id);
     assert.equal((await table(p1Token)).campaign.id, original.campaign.id);
+
+    const { play: _play, ...legacyBackup } = backup;
+    const legacy = await api("POST", importUrl, { body: { ...legacyBackup, version: 1 } });
+    assert.equal(legacy.status, 201);
+    assert.equal((legacy.body as SessionResponse).state.plan, undefined);
+    assert.equal((legacy.body as SessionResponse).state.play.session.status, "active");
+  });
+});
+
+describe("campaign plans and session decisions", () => {
+  it("creates valid, length-specific mock plans", async () => {
+    const counts: number[] = [];
+    for (const length of CAMPAIGN_LENGTHS) {
+      const created = await api("POST", "/api/campaigns", {
+        body: { setting: "The drowned coast", tone: "mysterious", length },
+      });
+      assert.equal(created.status, 200);
+      const { state } = created.body as SessionResponse;
+      const plan = CampaignPlanSchema.parse(state.plan);
+      assert.equal(plan.length, length);
+      assert.equal(plan.ruleset, RULESET);
+      assert.equal(state.play.length, length);
+      assert.ok(state.play.openingArea);
+      counts.push(plan.mainStory.milestones.length);
+    }
+    assert.deepEqual(counts, [1, 2, 3, 4]);
+  });
+
+  it("keeps player decisions through pause, seat recovery and backup restore", async () => {
+    const created = await api("POST", "/api/campaigns", {
+      body: { name: "The Journey", setting: "A flooded village", tone: "hopeful" },
+    });
+    assert.equal(created.status, 200);
+    const host = created.body as SessionResponse;
+    const code = host.state.campaign.joinCode;
+    const join = async (name: string, seatCode?: string) => {
+      const result = await api("POST", "/api/join", { body: { code, name, seatCode } });
+      assert.equal(result.status, 200);
+      return result.body as SessionResponse;
+    };
+    const player = await join("Ada");
+    const observer = await join("Bri");
+    assert.ok(host.state.plan);
+    assert.equal(player.state.plan, undefined);
+    assert.equal(player.state.campaign.summary, "");
+    assert.equal(player.state.play.openingArea?.name, "Drowned Lantern");
+
+    const question = "Which route would you take?";
+    const request = { playerId: player.state.me.id, question, suggestions: ["Follow the causeway"] };
+    const decisions = "/api/table/decisions";
+    assert.equal((await api("POST", decisions, { token: player.token, body: request })).status, 403);
+    assert.equal((await api("POST", decisions, { token: host.token, body: request })).status, 201);
+    const decision = (await table(observer.token)).play.session.decision;
+    assert.ok(decision);
+    assert.equal(decision.playerId, player.state.me.id);
+    assert.equal(decision.question, question);
+    const answerUrl = `${decisions}/${decision.id}/answer`;
+    const pass = { kind: "pass" };
+    assert.equal((await api("POST", answerUrl, { token: observer.token, body: pass })).status, 403);
+    assert.equal((await api("POST", "/api/table/actions", {
+      token: player.token, body: { content: "A stale free-play action." },
+    })).status, 409);
+
+    const status = async (status: "active" | "paused", token = host.token) =>
+      api("PATCH", "/api/table/session", { token, body: { status } });
+    assert.equal((await status("paused", player.token)).status, 403);
+    assert.equal((await status("paused")).status, 200);
+    const recovered = await join("Ada", player.seatCode);
+    assert.equal(recovered.state.play.session.status, "paused");
+    assert.deepEqual(recovered.state.play.session.decision, decision);
+    assert.equal((await api("POST", answerUrl, { token: recovered.token, body: pass })).status, 409);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    assert.equal(backup.status, 200);
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const copy = (imported.body as SessionResponse).state;
+    assert.deepEqual(copy.plan, host.state.plan);
+    assert.equal(copy.play.session.status, "paused");
+    assert.equal(copy.play.session.decision?.question, question);
+    assert.notEqual(copy.play.session.decision?.id, decision.id);
+    assert.equal(copy.play.session.decision?.playerId, copy.players.find(({ name }) => name === "Ada")?.id);
+
+    const resumed = await status("active");
+    assert.equal(resumed.status, 200);
+    assert.deepEqual((resumed.body as CampaignPlayView).session, {
+      status: "active",
+      number: 2,
+      decision,
+    });
+    assert.equal((await status("active")).status, 200);
+    const submissions = await Promise.all([
+      api("POST", answerUrl, { token: recovered.token, body: pass }),
+      api("POST", answerUrl, { token: recovered.token, body: pass }),
+    ]);
+    assert.deepEqual(submissions.map(({ status }) => status).sort(), [202, 409]);
+    const updated = await table(host.token);
+    assert.equal(updated.play.session.decision, null);
+    assert.equal(updated.play.session.number, 2);
+    assert.equal(updated.messages.filter(({ content }) => content === "I pass the spotlight.").length, 1);
+  });
+});
+
+describe("structured combat", () => {
+  it("validates targets, spends separate turn resources once, and restores the budget from a backup", async () => {
+    const hostResult = await api("POST", "/api/campaigns", {
+      body: { setting: "A ruined watchtower", tone: "heroic" },
+    });
+    assert.equal(hostResult.status, 200);
+    const host = hostResult.body as SessionResponse;
+    const campaign = host.state.campaign;
+    const join = async (name: string, className: "cleric" | "fighter") => {
+      const joined = await api("POST", "/api/join", {
+        body: { code: campaign.joinCode, name },
+      });
+      assert.equal(joined.status, 200);
+      const player = joined.body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token: player.token, body: { name, className, ancestry: "Human" },
+      });
+      assert.equal(created.status, 200);
+      return { token: player.token, hero: created.body as Character };
+    };
+    const cleric = await join("Ada", "cleric");
+    const fighter = await join("Bri", "fighter");
+    // Pin initiative so each path is exercised regardless of dice.
+    const rolls = [0.9, 0.6, 0.1];
+    const combat = startCombat({
+      characters: [cleric.hero, fighter.hero],
+      monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => rolls.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(campaign.id, combat);
+    const turnId = combatTurn(combat).id;
+    const ogre = combat.combatants.find(({ kind }) => kind === "monster");
+    assert.ok(ogre);
+    const act = (token: string, body: unknown) =>
+      api("POST", "/api/table/combat/actions", { token, body });
+    const attack = { kind: "attack", targetId: ogre.id, turnId };
+    assert.equal((await act(fighter.token, attack)).status, 403);
+    assert.equal((await act(cleric.token, { ...attack, targetId: "missing" })).status, 409);
+    const healingWord = { kind: "spell", spell: "healing_word", targetId: cleric.hero.id, slotLevel: 1, turnId };
+    assert.equal((await act(cleric.token, healingWord)).status, 200);
+    assert.equal((await act(cleric.token, healingWord)).status, 409);
+    assert.equal((await act(cleric.token, { ...healingWord, spell: "cure_wounds" })).status, 409);
+    assert.equal((await act(cleric.token, {
+      kind: "spell", spell: "sacred_flame", targetId: ogre.id, turnId,
+    })).status, 200);
+    assert.equal((await act(cleric.token, attack)).status, 409);
+    const used = await table(host.token);
+    assert.ok(used.combat);
+    assert.deepEqual(combatTurn(used.combat), { id: turnId, action: "cantrip", bonusSpell: true });
+    assert.deepEqual(used.characters.find(({ id }) => id === cleric.hero.id)?.slotsUsed, [1]);
+    const casts = used.messages.flatMap(({ toolEvents }) => toolEvents).filter(({ name }) => name === "cast_spell");
+    assert.equal(casts.length, 2);
+
+    const exported = await api("GET", "/api/table/export", { token: host.token });
+    assert.equal(exported.status, 200);
+    const imported = await api("POST", "/api/campaigns/import", { body: exported.body });
+    assert.equal(imported.status, 201);
+    const copy = (imported.body as SessionResponse).state.combat;
+    assert.ok(copy);
+    assert.notEqual(combatTurn(copy).id, turnId);
+    assert.equal(combatTurn(copy).action, "cantrip");
+    assert.equal(combatTurn(copy).bonusSpell, true);
+
+    assert.equal((await act(cleric.token, { kind: "end-turn", turnId })).status, 200);
+    const second = await table(host.token);
+    assert.ok(second.combat);
+    assert.equal(second.turn.activeCombatantId, fighter.hero.id);
+    const nextTurn = combatTurn(second.combat);
+    assert.equal(nextTurn.action, null);
+    assert.equal(nextTurn.bonusSpell, false);
+    assert.equal((await act(fighter.token, attack)).status, 409);
+    const replies = await Promise.all([
+      act(fighter.token, { ...attack, turnId: nextTurn.id }),
+      act(fighter.token, { ...attack, turnId: nextTurn.id }),
+    ]);
+    assert.deepEqual(replies.map(({ status }) => status).sort(), [200, 409]);
+    const afterAttack = await table(host.token);
+    assert.ok(afterAttack.combat);
+    assert.equal(combatTurn(afterAttack.combat).id, nextTurn.id);
+    assert.equal(combatTurn(afterAttack.combat).action, "other");
+    assert.equal(afterAttack.messages.flatMap(({ toolEvents }) => toolEvents).filter(({ name }) => name === "attack").length, 1);
   });
 });

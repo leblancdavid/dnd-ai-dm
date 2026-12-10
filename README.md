@@ -11,8 +11,12 @@ invent a roll or quietly heal a character.
 
 ## What works today
 
-- **Scenario generation** — name, setting, tone and optional pitch produce a
-  premise, opening scene and campaign notes.
+- **Campaign generation** — choose a one-off, short, medium, or long campaign.
+  The host sees a private plan with the main story, side stories, connected
+  areas, NPCs, encounters, and detour guidance. Players see the opening area.
+- **Session continuity** — the host can pause or resume a session. Directed
+  free-play decisions stay pending while paused, and players can choose a
+  suggestion, type or dictate their own answer, pass, or do nothing.
 - **Multi-device tables** — host console at `#/dm`, players at `#/play`; join by
   short code or shared invite link. The server owns players, turns and combat.
 - **Characters** — six SRD-style classes, standard array or 4d6-drop-lowest,
@@ -66,7 +70,10 @@ invent a roll or quietly heal a character.
   returning players their new recovery codes. Backups contain campaign data and
   support files up to 20 MiB.
 - **Turn ownership** — free play is open to the party; during combat only the
-  active hero's owner may act, and the server rejects out-of-turn actions.
+  active hero's owner can choose a weapon attack or supported spell, select a
+  target and slot where applicable, and explicitly end the turn. The server
+  tracks actions and bonus-action spells and rejects stale or out-of-turn
+  commands. Free-text combat proposals go to the host for adjudication.
 - **Per-device voice** — browser dictation and read-aloud; each player's audio
   stays on their own machine.
 - **Mock mode** — no API key needed. Canned narration lets you exercise the
@@ -145,9 +152,10 @@ Request flow for an action:
    `remember`.
 4. Text deltas and tool results stream over SSE; the finished message and fresh
    state are persisted and broadcast to every device.
-5. After a player action, the server advances the hero's turn if the model did
-   not, then resolves every following monster turn in the engine until a living
-   hero is up or combat ends. Those attack logs are broadcast as DM messages.
+5. In combat the player uses the action picker to resolve weapon attacks and
+   supported spells without a model call. **End turn** advances initiative and
+   resolves following monster turns in the engine until a hero is up or combat
+   ends. Those rolls and outcomes appear in the table log.
 
 The AI proposes; the engine disposes. HP changes are written back to the
 character record, and the server recomputes whose turn it is from combat state
@@ -189,6 +197,10 @@ SQLite file. Delete it to reset.
   return a new host session.
 - `POST /api/join` — join by code; pass `seatCode` to reclaim an existing seat.
 - `GET /api/table` and `GET /api/table/events?token=…` — snapshot and SSE feed.
+- `PATCH /api/table/session` — host pauses or resumes the session.
+- `POST /api/table/decisions` — host requests a directed free-play decision.
+- `POST /api/table/decisions/:id/answer` — the requested player answers or passes.
+- `DELETE /api/table/decisions/:id` — host withdraws a pending decision.
 - `GET /api/table/export` — host-only JSON backup of the current campaign,
   without session tokens, join codes or seat recovery codes.
 - `GET /api/table/seat` — your recovery code.
@@ -211,6 +223,8 @@ SQLite file. Delete it to reset.
 - `DELETE /api/table/players/:id` — host removes a seat and unclaims its hero.
 - `POST /api/table/combat/start` — host starts a fight from chosen monsters.
 - `POST /api/table/actions` — submit a turn action (202; result arrives via SSE).
+- `POST /api/table/combat/actions` — active player attacks, casts a supported
+  spell, or ends their turn using the current turn ID.
 - `POST /api/table/advance` — host advances the turn (monsters resolve in the
   engine).
 - `POST /api/table/end-combat` — host ends combat.
@@ -238,6 +252,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 ## Roadmap
 
+- [Gameplay and campaign plan](docs/gameplay-and-campaign-plan.md) — rules
+  coverage, campaign lengths and generation, session continuity, and player actions.
 - Optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.
 - Browser-driven end-to-end tests (Playwright) on top of the server integration

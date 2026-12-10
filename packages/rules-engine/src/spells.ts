@@ -48,6 +48,12 @@ export interface Spell {
   description: string;
 }
 
+/** The combat picker needs explicit targets; area and ongoing effects still need DM adjudication. */
+export function supportsCombatSpell(spell: Spell): boolean {
+  return spell.castingTime !== "reaction" && spell.resolution !== "utility" &&
+    !spell.concentration && !spell.range.startsWith("self");
+}
+
 export const SPELLS: Record<SpellKey, Spell> = {
   fire_bolt: {
     key: "fire_bolt",

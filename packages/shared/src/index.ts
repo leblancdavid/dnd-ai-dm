@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+  CampaignBlueprintSchema,
+  CampaignLengthSchema,
+  type CampaignPlan,
+  type CampaignPlayView,
+} from "./campaign-play";
+
+export * from "./campaign-play";
 
 /* ------------------------------------------------------------------ */
 /* Abilities & skills                                                  */
@@ -182,7 +190,30 @@ export interface CombatState {
   round: number;
   turnIndex: number;
   combatants: Combatant[];
+  /** Missing on encounters saved before action tracking was added. */
+  turn?: CombatTurn;
 }
+
+export const CombatTurnSchema = z.object({
+  id: z.string().min(1),
+  action: z.enum(["other", "cantrip", "leveled-spell"]).nullable(),
+  bonusSpell: z.boolean(),
+});
+export type CombatTurn = z.infer<typeof CombatTurnSchema>;
+
+const combatTargetId = z.string().min(1).max(200);
+export const CombatActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({
+    kind: z.literal("spell"),
+    turnId: z.string().min(1),
+    targetId: combatTargetId,
+    spell: SpellKeySchema,
+    slotLevel: z.number().int().min(1).max(9).optional(),
+  }),
+  z.object({ kind: z.literal("end-turn"), turnId: z.string().min(1) }),
+]);
+export type CombatActionInput = z.infer<typeof CombatActionSchema>;
 
 /* ------------------------------------------------------------------ */
 /* Campaign & chat                                                     */
@@ -244,6 +275,9 @@ export interface TableState {
   messages: ChatMessage[];
   turn: TurnInfo;
   onlinePlayerIds: string[];
+  play: CampaignPlayView;
+  /** Present only in the host's own snapshot. */
+  plan?: CampaignPlan;
 }
 
 /* ------------------------------------------------------------------ */
@@ -269,6 +303,7 @@ export const ScenarioSchema = z.object({
       }),
     )
     .describe("Two or three starting NPCs"),
+  blueprint: CampaignBlueprintSchema,
 });
 export type Scenario = z.infer<typeof ScenarioSchema>;
 
@@ -282,6 +317,7 @@ export const NewCampaignSchema = z.object({
   tone: z.string().trim().min(1).max(80),
   premise: z.string().trim().max(500).optional(),
   dmName: z.string().trim().min(1).max(40).optional(),
+  length: CampaignLengthSchema.default("one-off"),
 });
 export type NewCampaignInput = z.input<typeof NewCampaignSchema>;
 
@@ -397,5 +433,6 @@ export type TableEvent =
   | { type: "message"; message: ChatMessage }
   | { type: "turn"; turn: TurnInfo }
   | { type: "presence"; onlinePlayerIds: string[] }
+  | { type: "campaign-play"; play: CampaignPlayView }
   | { type: "players"; players: Player[] }
   | DmEvent;
