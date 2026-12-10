@@ -1,4 +1,5 @@
 import type { CombatState, Player } from "@dnd/shared";
+import { BESTIARY, formatMonsterSaves, isMonsterKey } from "@dnd/rules-engine";
 
 interface Props {
   combat: CombatState;
@@ -38,6 +39,12 @@ export default function CombatTracker({
             combatant.kind === "pc" && combatant.playerId
               ? players.find((player) => player.id === combatant.playerId)?.name
               : null;
+          const monster =
+            combatant.kind === "monster" &&
+            combatant.monsterKind &&
+            isMonsterKey(combatant.monsterKind)
+              ? BESTIARY[combatant.monsterKind]
+              : null;
           const hpPercent = Math.max(
             0,
             Math.min(
@@ -76,6 +83,18 @@ export default function CombatTracker({
                   )}
                   {combatant.hp === 0 && <span className="downed">down</span>}
                 </div>
+                {monster && (
+                  <div className="combatant-stats">
+                    <span>
+                      ATK +{monster.attackBonus} · {monster.damage}
+                    </span>
+                    <span>saves {formatMonsterSaves(monster)}</span>
+                    <span>{monster.xp} XP</span>
+                  </div>
+                )}
+                {monster?.blurb && (
+                  <p className="combatant-blurb">{monster.blurb}</p>
+                )}
               </div>
               {isCurrent && <span className="turn-tag">turn</span>}
             </li>

@@ -11,9 +11,12 @@ import {
   armorClassFor,
   asiSlotsFor,
   awardXp,
+  BESTIARY,
   CLASS_PRESETS,
   createCharacterDraft,
+  formatMonsterSaves,
   heal,
+  isMonsterKey,
   levelForXp,
   maxHpFor,
   parseDice,
@@ -358,6 +361,33 @@ describe("ability score improvements", () => {
         { ability: "int", amount: 2 },
       ]).ok,
     ).toBe(false);
+  });
+});
+
+describe("bestiary", () => {
+  it("exposes stat blocks and formats saves for display", () => {
+    expect(isMonsterKey("goblin")).toBe(true);
+    expect(isMonsterKey("not_a_monster")).toBe(false);
+    expect(formatMonsterSaves(BESTIARY.goblin)).toBe("DEX +2");
+    expect(formatMonsterSaves({ ...BESTIARY.goblin, saves: undefined })).toBe(
+      "none",
+    );
+    expect(BESTIARY.ogre.attackBonus).toBeGreaterThan(0);
+    expect(BESTIARY.dragon_wyrmling.saves?.con).toBe(3);
+  });
+
+  it("stamps monster combatants with their bestiary kind", () => {
+    const state = startCombat({
+      characters: [character],
+      monsters: [{ kind: "goblin", count: 1 }],
+      rng: seq(0.5, 0.5),
+    });
+    const monster = state.combatants.find(
+      (combatant) => combatant.kind === "monster",
+    );
+    expect(monster?.monsterKind).toBe("goblin");
+    expect(monster?.name).toBe("Goblin");
+    expect(monster?.ac).toBe(BESTIARY.goblin.ac);
   });
 });
 

@@ -149,3 +149,12 @@ export const MONSTER_KEYS = Object.keys(BESTIARY) as MonsterKey[];
 export function isMonsterKey(value: string): value is MonsterKey {
   return value in BESTIARY;
 }
+
+/** Compact saving-throw list for display and prompts, e.g. "DEX +2, WIS +1". */
+export function formatMonsterSaves(monster: Monster): string {
+  const entries = Object.entries(monster.saves ?? {}) as [Ability, number][];
+  if (entries.length === 0) return "none";
+  return entries
+    .map(([ability, value]) => `${ability.toUpperCase()} ${value >= 0 ? "+" : ""}${value}`)
+    .join(", ");
+}

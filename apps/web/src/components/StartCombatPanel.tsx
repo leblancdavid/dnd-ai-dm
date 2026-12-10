@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { BESTIARY, MONSTER_KEYS } from "@dnd/rules-engine";
+import {
+  BESTIARY,
+  MONSTER_KEYS,
+  formatMonsterSaves,
+} from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
@@ -72,7 +76,11 @@ export default function StartCombatPanel({
               <div className="monster-info">
                 <strong>{monster.name}</strong>
                 <span className="monster-stats">
-                  {monster.hp} HP · AC {monster.ac} · {monster.damage}
+                  {monster.hp} HP · AC {monster.ac} · ATK +{monster.attackBonus} ·{" "}
+                  {monster.damage} · {monster.xp} XP
+                </span>
+                <span className="monster-stats">
+                  saves {formatMonsterSaves(monster)}
                 </span>
                 <span className="monster-blurb">{monster.blurb}</span>
               </div>

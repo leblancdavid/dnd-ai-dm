@@ -2161,6 +2161,25 @@ button:disabled {
   letter-spacing: 0.06em;
 }
 
+.combatant-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--text-soft);
+}
+
+.combatant-blurb {
+  margin-top: 3px;
+  font-family: var(--sans);
+  font-size: 9px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-style: italic;
+}
+
 .turn-tag {
   flex: 0 0 auto;
   font-family: var(--sans);

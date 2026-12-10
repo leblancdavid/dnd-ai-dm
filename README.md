@@ -43,6 +43,10 @@ invent a roll or quietly heal a character.
   characters, victory/defeat and manual end-combat. **Enemy turns are resolved
   deterministically by the engine**, never by the model: the server rolls each
   monster attack, applies it, and advances initiative automatically.
+- **Monster stat blocks** — monsters in the initiative panel carry their attack
+  bonus, damage dice, saving throws, XP and a one-line description, sourced from
+  the shared bestiary. The host's summon panel and the DM prompt use the same
+  numbers, so the table and the model agree on what each creature can do.
 - **Host combat controls** — the DM can start a fight from the sidebar by
   picking monsters, without waiting for the model to call a tool.
 - **Seat recovery** — every device receives a short recovery code. Lost a
@@ -216,7 +220,6 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 - Feats (the alternative to an ability score increase) and prepared/choice spell
   lists.
-- Monster stat blocks surfaced in the initiative panel.
 - Campaign export/import and optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.
 - Browser-driven end-to-end tests (Playwright) on top of the server integration

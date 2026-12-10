@@ -14,6 +14,8 @@ import {
   abilityModifier,
   currentCombatant,
   formatModifier,
+  formatMonsterSaves,
+  isMonsterKey,
   knownSpellsFor,
   pendingAbilityIncreases,
   remainingSlots,
@@ -111,7 +113,18 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
         ? players.find((player) => player.id === combatant.playerId)?.name
         : null;
     const marker = current && current.id === combatant.id ? "  <-- CURRENT TURN" : "";
-    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatant.ac}, initiative ${combatant.initiative}${conditions}${marker}`;
+    const monster =
+      combatant.kind === "monster" &&
+      combatant.monsterKind &&
+      isMonsterKey(combatant.monsterKind)
+        ? BESTIARY[combatant.monsterKind]
+        : null;
+    const statBlock = monster
+      ? `, attack +${monster.attackBonus} for ${monster.damage}, saves ${formatMonsterSaves(
+          monster,
+        )}`
+      : "";
+    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatant.ac}, initiative ${combatant.initiative}${statBlock}${conditions}${marker}`;
   });
   return [
     `Round ${combat.round}. Current turn: ${
@@ -167,7 +180,12 @@ ${partyBlock(party, players)}
 ${combatBlock(combat, players)}
 
 ## Available monsters for start_combat and spawn_monster
-${MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].name}: HP ${BESTIARY[key].hp}, AC ${BESTIARY[key].ac})`).join(", ")}
+${MONSTER_KEYS.map(
+  (key) =>
+    `${key} (${BESTIARY[key].name}: HP ${BESTIARY[key].hp}, AC ${BESTIARY[key].ac}, attack +${BESTIARY[key].attackBonus} for ${BESTIARY[key].damage}, saves ${formatMonsterSaves(
+      BESTIARY[key],
+    )}, ${BESTIARY[key].xp} XP)`,
+).join(", ")}
 
 ## Tool notes
 - ability_check uses the character taking this turn automatically. Pick the most fitting skill and a sensible DC (10 easy, 15 medium, 20 hard).
