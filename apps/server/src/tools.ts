@@ -4,6 +4,7 @@ import {
   ABILITIES,
   ABILITY_LABELS,
   EncounterPresetSchema,
+  PartyScenesSchema,
   RequestDecisionSchema,
   SKILLS,
   SKILL_LABELS,
@@ -13,6 +14,7 @@ import {
   type Combatant,
   type CombatState,
   type CombatTurn,
+  type PartyScenes,
   type Player,
   type RequestDecisionInput,
   type Skill,
@@ -229,6 +231,10 @@ export function buildTools(
   stageDecision?: (input: RequestDecisionInput) => string | null,
   resolvingPartyDecision = false,
 ) {
+  options?: {
+    combatParty: () => Character[];
+    stageScenes: (scenes: PartyScenes) => string | null;
+  },
   const findCombatant = (id: string) =>
     ctx.combat?.combatants.find((combatant) => combatant.id === id && !combatant.withdrawn) ?? null;
 
@@ -355,7 +361,16 @@ export function buildTools(
 
   return {
     ask_player: tool({
-      description: "In free play, ask one player or the entire party a question with up to four suggestions. Use a seat ID for one player or null for the party. Use after resolving the current action, then wait.",
+    ...(options && { set_party_scenes: tool({
+      description: "Record the complete roster of separate locations after heroes actually split or regroup. Use player seat IDs. Pass an empty list when the party comes back together.",
+      parameters: z.object({ scenes: PartyScenesSchema }),
+      execute: async ({ scenes }) => {
+        if (ctx.combat?.active) return fail("Finish combat before changing exploration scenes.");
+        const error = options.stageScenes(scenes);
+        return error ? fail(error) : ok("Party scenes recorded.");
+      },
+    }) }),
+      description: "In free play, ask a question with up to four suggestions. Target one seat or a group in the same scene. Use after resolving the current action, then wait.",
       parameters: RequestDecisionSchema,
       execute: async (input) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
@@ -466,7 +481,7 @@ export function buildTools(
 
     start_combat: tool({
       description:
-        "Begin combat: add the whole party and the requested monsters, roll initiative, and set the first turn. Only call when no combat is active.",
+        "Begin combat with the heroes in the current scene and the requested monsters. Roll initiative and set the first turn. Only call when no combat is active.",
       parameters: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
         monsters: z
@@ -482,12 +497,13 @@ export function buildTools(
         layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
       }),
       execute: async ({ reason, monsters, layout }) => {
-        if (ctx.party.length === 0) {
+        const combatParty = options?.combatParty() ?? ctx.party;
+        if (combatParty.length === 0) {
           return fail(
             "No player characters exist yet. Ask the players to create their characters first.",
           );
         }
-        if (!ctx.party.some((character) => character.hp > 0)) {
+        if (!combatParty.some((character) => character.hp > 0)) {
           return fail("Every player character is down; combat cannot start.");
         }
         if (ctx.combat?.active) {
@@ -497,7 +513,7 @@ export function buildTools(
         }
 
         const combat = startCombat({
-          characters: ctx.party,
+          characters: combatParty,
           monsters: monsters.map((monster) => ({
             kind: monster.kind,
             count: monster.count,

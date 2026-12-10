@@ -222,13 +222,27 @@ describe("multiplayer turn loop", () => {
     assert.equal(state.turn.mode, "exploration");
   });
 
-  it("resolves a free-play action into a narrated DM message", async () => {
+  it("waits for every hero before narrating free-play actions", async () => {
     const before = await table(hostToken);
-    const submitted = await api("POST", "/api/table/actions", {
+    const prompt = before.play.session.decision;
+    assert.ok(prompt?.automatic);
+    assert.deepEqual(prompt.playerIds, [p1Id, p2Id]);
+    assert.equal((await table(p3Token)).play.session.decision?.question, null);
+    const answerUrl = `/api/table/decisions/${prompt.id}/answer`;
+    const submitted = await api("POST", answerUrl, {
       token: p1Token,
-      body: { content: "I study the drowned bell." },
+      body: { kind: "custom", content: "I study the drowned bell." },
     });
     assert.equal(submitted.status, 202);
+    const waiting = await table(p2Token);
+    assert.deepEqual(waiting.play.session.decision?.waitingPlayerIds, [p2Id]);
+    assert.deepEqual(waiting.messages, before.messages);
+    assert.equal((await api("POST", answerUrl, {
+      token: p1Token, body: { kind: "pass" },
+    })).status, 409);
+    assert.equal((await api("POST", `/api/table/decisions/${prompt.id}/pass`, {
+      token: hostToken, body: { playerId: p2Id },
+    })).status, 202);
 
     const after = await settled(hostToken);
     assert.ok(after.messages.length > before.messages.length);
@@ -248,6 +262,7 @@ describe("multiplayer turn loop", () => {
       );
     assert.ok(narrated);
     assert.equal(after.turn.mode, "exploration");
+    assert.notEqual(after.play.session.decision?.id, prompt.id);
   });
 
   it("lets only the host start combat, and resolves enemy turns first", async (t) => {
@@ -770,6 +785,60 @@ describe("multiplayer turn loop", () => {
 });
 
 describe("campaign plans and session decisions", () => {
+  it("targets split scenes and specific responders, rotates the spotlight, and reunites the party", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A riverside market", tone: "mysterious" },
+    })).body as SessionResponse;
+    const [ada, bri, cal, dev] = await Promise.all(["Ada", "Bri", "Cal", "Dev"].map(async (name) => {
+      const player = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      assert.equal((await api("POST", "/api/table/characters", {
+        token: player.token, body: { name, className: "fighter", ancestry: "Human" },
+      })).status, 200);
+      return player;
+    }));
+    const seat = (player: SessionResponse) => player.state.me.id;
+    await startSession(host.token);
+    const scenes = [
+      { location: "the market", playerIds: [seat(ada), seat(bri), seat(dev)] },
+      { location: "the wharf", playerIds: [seat(cal)] },
+    ];
+    assert.equal((await api("PATCH", "/api/table/party-scenes", { token: host.token, body: scenes })).status, 200);
+    const prompt = async (player: SessionResponse) => (await table(player.token)).play.session.decision!;
+    const answer = (player: SessionResponse, id: string) => api("POST", `/api/table/decisions/${id}/answer`, {
+      token: player.token, body: { kind: "nothing" },
+    });
+    assert.equal((await prompt(ada)).scene, "the market");
+    assert.equal((await prompt(cal)).question, null);
+    const request = (responders: string[]) => api("POST", "/api/table/decisions", {
+      token: host.token, body: { playerId: null, scene: "the market", responders, question: "Check the stalls?", suggestions: [] },
+    });
+    assert.equal((await request([seat(ada), seat(cal)])).status, 400);
+    assert.equal((await request([seat(ada), seat(bri)])).status, 201);
+    const subset = await prompt(ada);
+    assert.equal((await prompt(dev)).question, null);
+    assert.equal((await answer(dev, subset.id)).status, 403);
+    assert.equal((await answer(ada, subset.id)).status, 202);
+    assert.deepEqual((await prompt(bri)).waitingPlayerIds, [seat(bri)]);
+    assert.equal((await answer(bri, subset.id)).status, 202);
+    await settled(host.token);
+    const market = await prompt(ada);
+    assert.equal(market.scene, "the market");
+    assert.equal(market.playerIds.length, 3);
+    for (const player of [ada, bri, dev]) assert.equal((await answer(player, market.id)).status, 202);
+    await settled(host.token);
+    assert.equal((await prompt(ada)).question, null);
+    assert.deepEqual((await prompt(cal)).playerIds, [seat(cal)]);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = (await api("POST", "/api/campaigns/import", { body: backup.body })).body as SessionResponse;
+    assert.equal(restored.state.play.session.partyScenes?.[0]?.location, "the wharf");
+    assert.deepEqual(restored.state.play.session.decision?.playerIds, [
+      restored.state.players.find(({ name }) => name === "Cal")?.id,
+    ]);
+    assert.equal((await api("PATCH", "/api/table/party-scenes", { token: host.token, body: [] })).status, 200);
+    assert.equal((await prompt(ada)).playerIds.length, 4);
+  });
   it("creates valid, length-specific mock plans", async () => {
     const counts: number[] = [];
     for (const length of CAMPAIGN_LENGTHS) {
@@ -1853,4 +1922,47 @@ it("waits for the host and delivers the opening and resume to connected players"
   const saved = (await nextEvent(reader, "message")).message;
   assert.equal(saved.id, draft.messageId);
   assert.ok(saved.narration?.length);
+  assert.equal((await nextEvent(readers[1], "message")).message.content, "Describe what happens near the inn.");
+  assert.equal((await nextEvent(readers[1], "message")).message.id, saved.id);
+  for (const connection of readers) {
+    while ((await nextEvent(connection, "turn")).turn.mode === "resolving") {
+      // Drain the previous turn before checking which live events the next one sends.
+    }
+  }
+
+  for (const [index, token] of playerTokens.entries()) {
+    assert.equal((await api("POST", "/api/table/characters", {
+      token, body: { name: `Hero ${index}`, className: "rogue", ancestry: "Human" },
+    })).status, 200);
+  }
+  const round = (await table(host.token)).play.session.decision!;
+  const secret = "I hide the amber key in my boot.";
+  const answerUrl = `/api/table/decisions/${round.id}/answer`;
+  assert.equal((await api("POST", answerUrl, {
+    token: playerToken, body: { kind: "custom", content: secret, secret: true },
+  })).status, 202);
+  const publicAction = "I watch the front door.";
+  assert.equal((await api("POST", answerUrl, {
+    token: playerTokens[1], body: { kind: "custom", content: publicAction },
+  })).status, 202);
+
+  const ownerMessage = (await nextEvent(readers[0], "message")).message;
+  const otherMessage = (await nextEvent(readers[1], "message")).message;
+  assert.equal(ownerMessage.content, secret);
+  assert.equal(otherMessage.content, publicAction);
+  for (;;) {
+    const frame = await readers[1].read();
+    assert.ok(!frame.done);
+    assert.doesNotMatch(frame.value.data, /amber key|privateTo/);
+    const event: TableEvent = JSON.parse(frame.value.data);
+    if (event.type === "turn" && event.turn.mode !== "resolving") break;
+  }
+  const hostState = await settled(host.token);
+  const outcome = hostState.messages.find(({ role, privateTo }) => role === "assistant" && privateTo);
+  assert.match(outcome?.content ?? "", /amber key/);
+  assert.ok((await table(playerToken)).messages.some(({ id }) => id === outcome?.id));
+  assert.ok(!(await table(playerTokens[1])).messages.some(({ privateTo, content }) => privateTo || content.includes("amber key")));
+  assert.equal((await api("POST", "/api/table/narration", {
+    token: playerTokens[1], body: { voice: "bm_fable", source: { messageId: outcome?.id, part: 0 } },
+  })).status, 404);
 });

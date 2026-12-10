@@ -433,9 +433,10 @@ export default function TableView({ session, onLeave }: Props) {
   const streamMode = isDm && Boolean(campaignSession.streamMode);
   const sharedAudio = !isDm && Boolean(campaignSession.streamMode);
   const decision = campaignSession.decision;
+  const decisionBlocksHost = Boolean(decision &&
+    (!decision.automatic || decision.waitingPlayerIds.length !== decision.playerIds.length));
   const isMyDecision = decision?.waitingPlayerIds.includes(state.me.id);
   const answeredDecision = decision?.playerIds.includes(state.me.id) && !isMyDecision;
-  const waitingCount = decision?.waitingPlayerIds.length ?? 0;
   const inLobby = campaignSession.status === "lobby";
   const paused = campaignSession.status !== "active";
   const tablePlayers = state.players.filter(({ role }) => role === "player");
@@ -443,14 +444,20 @@ export default function TableView({ session, onLeave }: Props) {
   const resolving = state.turn.mode === "resolving";
   const visibleTabs = isDm ? tableTabs : tableTabs.filter((name) => name !== "Host");
   const canAct =
-    !paused && !resolving && !pendingShield && !decision &&
-    (isDm || !combat || (isMyTurn && !needsDeathSave));
+    !paused && !resolving && !pendingShield &&
+    (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !needsDeathSave));
   const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
 
   const activePlayer = state.turn.activePlayerId
     ? state.players.find((player) => player.id === state.turn.activePlayerId) ?? null
     : null;
-  const decisionPlayer = state.players.find((player) => player.id === decision?.playerId);
+  const myScene = campaignSession.partyScenes?.find(({ playerIds }) => playerIds.includes(state.me.id));
+  const decisionStatus = decision ? [
+    decision.scene,
+    ...tablePlayers.filter(({ id }) => decision.playerIds.includes(id))
+      .map(({ id, name }) => `${name}: ${decision.waitingPlayerIds.includes(id) ? "waiting" : "answered"}`),
+    myScene && myScene.location !== decision.scene ? `Your group: ${myScene.location}` : null,
+  ].filter(Boolean).join(" · ") : "";
 
   let turnClass = "turn-free";
   let turnKicker = "Free play";
@@ -468,9 +475,7 @@ export default function TableView({ session, onLeave }: Props) {
   } else if (decision) {
     turnClass = isMyDecision ? "turn-your" : "turn-wait";
     turnKicker = isMyDecision ? "Your decision" : answeredDecision ? "Answer submitted" : "Decision pending";
-    const waiting = decisionPlayer ? `Waiting for ${decisionPlayer.name}.`
-      : `Waiting for ${waitingCount} ${waitingCount === 1 ? "player" : "players"}.`;
-    turnText = isMyDecision ? "The Dungeon Master is waiting for your answer." : waiting;
+    turnText = decisionStatus;
   } else if (resolving) {
     turnClass = "turn-resolving";
     turnKicker = "Resolving";
@@ -778,7 +783,7 @@ export default function TableView({ session, onLeave }: Props) {
                 {inLobby ? "Waiting for the session to start."
                   : paused ? "The session is paused."
                   : resolving ? "The Dungeon Master is resolving the scene…"
-                  : decision ? "Waiting for a player decision."
+                  : decision ? decisionStatus
                   : pendingShield ? "Waiting for a player reaction."
                   : "Follow along here and play on your own device."}
               </span>
@@ -802,7 +807,7 @@ export default function TableView({ session, onLeave }: Props) {
               <button type="button" aria-label="Dismiss" onClick={() => { setStreamError(null); setError(null); }}>×</button>
             </div>
           )}
-          <StreamStory messages={state.messages} combat={combat}>{narrationControls}</StreamStory>
+          <StreamStory messages={state.messages.filter(({ privateTo }) => !privateTo)} combat={combat}>{narrationControls}</StreamStory>
         </main>
       </div>
     );
@@ -884,7 +889,10 @@ export default function TableView({ session, onLeave }: Props) {
             </div>
           )}
           {decision && isMyDecision && !paused && !resolving && (
-            <button type="button" className="ghost-button" onClick={() => setMinimizedDecision(null)}>Open decision</button>
+            <button type="button" className="ghost-button" onClick={() => {
+              setTab("Story");
+              setMinimizedDecision(null);
+            }}>{decision.automatic ? "Go to prompt" : "Open decision"}</button>
           )}
           {combat && tab !== "Story" && (
             <button type="button" className="ghost-button" onClick={() => setTab("Story")}>View encounter</button>
@@ -894,11 +902,12 @@ export default function TableView({ session, onLeave }: Props) {
           )}
         </div>
 
-        {decision && isMyDecision && (
+        {decision && !decision.automatic && isMyDecision && (
           <DecisionDialog
             key={decision.id}
             decision={decision}
             open={!paused && !resolving && minimizedDecision !== decision.id}
+            status={decisionStatus}
             onMinimize={() => setMinimizedDecision(decision.id)}
             onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
           />
@@ -952,7 +961,17 @@ export default function TableView({ session, onLeave }: Props) {
               />
             )}
 
-            {!decision && (
+            {decision?.automatic && isMyDecision && (
+              <DecisionDialog
+                key={decision.id}
+                decision={decision}
+                status={decisionStatus}
+                open={!paused && !resolving && tab === "Story"}
+                onMinimize={() => {}}
+                onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
+              />
+            )}
+            {(isDm || combat) && (
               <Composer
                 disabled={!canAct || tab !== "Story"}
                 sending={sending}
@@ -1022,7 +1041,7 @@ export default function TableView({ session, onLeave }: Props) {
             plan={isDm ? state.plan : undefined}
             characters={state.characters}
             recaps={campaignSession.recaps}
-            disabled={busy || paused || resolving || Boolean(combat) || Boolean(decision)}
+            disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
             onUpdate={isDm ? (command) => runControl(() => api.updateProgress(session.token, command)) : undefined}
           />
           {openingArea && !isDm && (
@@ -1041,17 +1060,18 @@ export default function TableView({ session, onLeave }: Props) {
               players={tablePlayers}
               onlinePlayerIds={state.onlinePlayerIds}
               busy={busy || resolving}
-              canPrompt={!paused && !combat && !decision}
+              canPrompt={!paused && !combat && !decisionBlocksHost}
               onPause={() => void runControl(() => api.setSessionStatus(session.token, "paused"))}
               onPrompt={(input) => runControl(() => api.requestDecision(session.token, input))}
               onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
               onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
             />
+              onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
             {state.plan && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
             {!combat && (
               <RecoveryPanel
                 characters={state.characters}
-                disabled={paused || resolving || busy || Boolean(decision)}
+                disabled={paused || resolving || busy || decisionBlocksHost}
                 onRecovery={(id, input) => void runControl(() => api.resolveRecovery(session.token, id, input))}
               />
             )}
@@ -1098,9 +1118,9 @@ export default function TableView({ session, onLeave }: Props) {
                 <header className="panel-head"><h2>Start combat</h2></header>
                 <StartCombatPanel
                   token={session.token}
-                  disabled={resolving || paused || Boolean(decision)}
+                  disabled={resolving || paused || decisionBlocksHost}
                   plan={state.plan}
-                  partySize={state.characters.length}
+                  partySize={campaignSession.partyScenes?.[0]?.playerIds.length ?? state.characters.length}
                   onStarted={() => setError(null)}
                   onError={setError}
                 />
@@ -1165,7 +1185,7 @@ export default function TableView({ session, onLeave }: Props) {
               <SuppliesPanel
                 key={myCharacter.id}
                 character={myCharacter}
-                disabled={busy || paused || resolving || Boolean(combat) || Boolean(decision)}
+                disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
                 onUse={(input) => void runControl(() => api.useSupplies(session.token, myCharacter.id, input))}
               />
             </section>

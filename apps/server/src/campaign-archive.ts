@@ -49,7 +49,7 @@ const health = {
 };
 
 const ArchiveSchema = z.object({
-  version: z.number().int().min(1).max(8),
+  version: z.number().int().min(1).max(9),
   play: CampaignPlaySchema.optional(),
   campaign: z.object({
     id,
@@ -127,6 +127,7 @@ const ArchiveSchema = z.object({
     narration: z.array(z.string().min(1).max(280)).optional(),
     toolEvents: z.array(z.object({
       name: z.string(),
+    privateTo: z.array(id).optional(),
       input: z.unknown(),
       result: z.unknown(),
     }).transform(({ name, input, result }): ToolEvent => ({
@@ -163,6 +164,8 @@ function hasValidLinks(archive: Archive): boolean {
   if (hosts.length !== 1 || hosts[0]?.characterId !== null) return false;
   if (![players, characters, messages].every((records) =>
     uniqueIds(records) && records.every((record) => record.campaignId === campaign.id),
+  if (archive.play?.session.partyScenes?.some(({ playerIds }) =>
+    playerIds.some((id) => playersById.get(id)?.role !== "player"))) return false;
   )) return false;
   if (!players.every((player) =>
     !player.characterId || charactersById.get(player.characterId)?.playerId === player.id,
@@ -217,7 +220,7 @@ function hasValidLinks(archive: Archive): boolean {
 export function exportCampaign(campaign: Campaign): Archive {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
-    version: 8,
+    version: 9,
     play: getCampaignPlay(campaign.id),
     campaign: metadata,
     players: getPlayers(campaign.id),
@@ -294,6 +297,10 @@ export function importCampaign(input: unknown) {
           decision: decision
             ? {
                 ...decision,
+          partyScenes: archive.play.session.partyScenes?.map((scene) => ({
+            ...scene,
+            playerIds: scene.playerIds.map((id) => playerIds.get(id)!),
+          })),
                 id: newId(),
                 playerId: decision.playerId === null ? null : playerIds.get(decision.playerId)!,
                 partyPlayerIds: decision.partyPlayerIds.map((id) => playerIds.get(id)!),
@@ -334,6 +341,10 @@ export function importCampaign(input: unknown) {
       });
     }
     if (!host) throw new Error("Campaign backup is missing its host.");
+        privateTo: message.privateTo?.flatMap((id) => {
+          const restored = playerIds.get(id);
+          return restored ? [restored] : [];
+        }),
     return { ok: true, ...host } as const;
   });
 }

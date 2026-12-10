@@ -23,6 +23,7 @@ import {
   JoinGameSchema,
   NewCampaignSchema,
   NewCharacterSchema,
+  PartyScenesSchema,
   PrepareSpellsSchema,
   RequestDecisionSchema,
   RecoveryInputSchema,
@@ -48,6 +49,7 @@ import {
   type CombatState,
   type DmEvent,
   type NarratorVoice,
+  type PartyScenes,
   type Player,
   type PlayerDecision,
   type RequestDecisionInput,
@@ -255,13 +257,17 @@ function onlinePlayerIds(campaignId: string): string[] {
   return [...new Set([...set].map((client) => client.playerId))];
 }
 
-function broadcast(campaignId: string, event: TableEvent | ((client: ClientConnection) => TableEvent)): void {
+function broadcast(campaignId: string, event: TableEvent | ((client: ClientConnection) => TableEvent | null)): void {
   const set = connections.get(campaignId);
   if (!set) return;
   const payload = typeof event === "function" ? null : `data: ${JSON.stringify(event)}\n\n`;
   for (const client of set) {
     try {
-      client.response.write(typeof event === "function" ? `data: ${JSON.stringify(event(client))}\n\n` : payload!);
+      if (payload) client.response.write(payload);
+      else if (typeof event === "function") {
+        const frame = event(client);
+        if (frame) client.response.write(`data: ${JSON.stringify(frame)}\n\n`);
+      }
     } catch {
       // The close handler will remove dead connections.
     }
@@ -271,6 +277,7 @@ function broadcast(campaignId: string, event: TableEvent | ((client: ClientConne
 function broadcastTurn(campaignId: string): void {
   broadcast(campaignId, { type: "turn", turn: computeTurn(campaignId) });
 }
+  syncAutomaticDecision(campaignId);
 
 function broadcastState(campaignId: string): void {
   broadcast(campaignId, {
@@ -307,12 +314,13 @@ function buildState(player: Player): TableState {
   const me = getPlayerById(player.id) ?? player;
   const play = getCampaignPlay(campaign.id);
   return {
+  syncAutomaticDecision(campaign.id);
     me,
     campaign: me.role === "dm" ? campaign : { ...campaign, summary: "" },
     players: getPlayers(campaign.id),
     characters: getCharacters(campaign.id),
     combat: getCombat(campaign.id),
-    messages: getMessages(campaign.id),
+    messages: getMessages(campaign.id).filter(({ privateTo }) => canReadMessage(me.id, me.role, privateTo)),
     turn: computeTurn(campaign.id),
     onlinePlayerIds: onlinePlayerIds(campaign.id),
     play: playView(play, me.id, me.role),
@@ -322,6 +330,15 @@ function buildState(player: Player): TableState {
 
 function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): CampaignPlayView {
   const area = play.plan?.areas.find(({ id }) => id === play.plan?.openingAreaId);
+function canReadMessage(playerId: string, role: Player["role"], privateTo?: string[]): boolean {
+  return !privateTo || role === "dm" || privateTo.includes(playerId);
+}
+
+function broadcastMessage(message: ChatMessage): void {
+  broadcast(message.campaignId, ({ playerId, role }) =>
+    canReadMessage(playerId, role, message.privateTo) ? { type: "message", message } : null);
+}
+
   const progress = campaignProgress(play);
   const hideOpening = play.session.status === "lobby" && role !== "dm";
   const visited = new Set(progress.visitedAreaIds);
@@ -346,6 +363,8 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
         suggestions: canSeeQuestion ? decision.suggestions : [],
       } : null,
     },
+        automatic: decision.automatic,
+        scene: decision.scene,
     progress: {
       revision: progress.revision,
       currentAreaId: hideOpening ? null : progress.currentAreaId,
@@ -358,11 +377,18 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
   };
 }
 
-function playBlocked(campaignId: string): string | null {
+function emptyAutomaticDecision(decision: PlayerDecision | null): boolean {
+  return Boolean(decision?.automatic && !decision.answers.length);
+}
+
+function playBlocked(campaignId: string, allowEmptyAutomatic = false): string | null {
   const { session } = getCampaignPlay(campaignId);
   if (session.status === "lobby") return "Wait for the host to start the session.";
   if (session.status === "paused") return "The host has paused the session.";
-  if (session.decision) return "Resolve or withdraw the pending player decision first.";
+  if (session.decision && !(emptyAutomaticDecision(session.decision) &&
+    (allowEmptyAutomatic || getCombat(campaignId)?.active))) {
+    return "Resolve or withdraw the pending player decision first.";
+  }
   return null;
 }
 
@@ -406,22 +432,97 @@ function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessa
     for (const message of messages) insertMessage(message);
   });
   broadcast(campaignId, ({ playerId, role }) => ({ type: "campaign-play", play: playView(play, playerId, role) }));
-  for (const message of messages) broadcast(campaignId, { type: "message", message });
+  for (const message of messages) broadcastMessage(message);
   if (character) broadcastState(campaignId);
 }
 
-function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: Player[]): boolean {
+function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: Player[], automatic = false): boolean {
+  const { responders, ...prompt } = input;
+  const requested = new Set(responders);
   const eligible = players.filter(({ role }) => role === "player");
-  const partyPlayerIds = input.playerId === null ? eligible.map(({ id }) => id) : [];
-  if (input.playerId === null ? partyPlayerIds.length === 0 : !eligible.some(({ id }) => id === input.playerId)) {
+  const needsCharacter = automatic || (!responders && eligible.some(({ characterId }) => characterId));
+  const scenes = play.session.partyScenes ?? [];
+  const scene = input.scene ? scenes.find(({ location }) => location === input.scene)
+    : input.playerId === null ? scenes[0] : scenes.find(({ playerIds }) => playerIds.includes(input.playerId!));
+  if (input.scene && !scene) return false;
+  const partyPlayerIds = input.playerId === null ? eligible
+    .filter(({ id, characterId }) =>
+      (!needsCharacter || characterId) && (!scene || scene.playerIds.includes(id)) && (!responders || requested.has(id)))
+    .map(({ id }) => id) : [];
+  if (responders && (input.playerId !== null || partyPlayerIds.length !== responders.length)) return false;
+  if (input.playerId === null ? partyPlayerIds.length === 0 : !eligible.some(({ id }) =>
+    id === input.playerId && (!scene || scene.playerIds.includes(id)))) {
     return false;
   }
-  play.session.decision = { ...input, id: newId(), partyPlayerIds, answers: [] };
+  play.session.decision = {
+    ...prompt, id: newId(), partyPlayerIds, answers: [],
+    ...(automatic && { automatic: true }),
+    ...(responders && { targeted: true }),
+    ...(scene && { scene: scene.location }),
+  };
+  if (scene && scenes[0] !== scene) play.session.partyScenes = [scene, ...scenes.filter((group) => group !== scene)];
   return true;
 }
 
 function persistCombat(campaignId: string, combat: CombatState): void {
   syncPartyHp(campaignId, combat);
+function syncAutomaticDecision(campaignId: string): void {
+  if (resolving.has(campaignId)) return;
+  const play = getCampaignPlay(campaignId);
+  const existing = play.session.decision;
+  if (play.session.status !== "active" || (existing && !emptyAutomaticDecision(existing))) return;
+  if (getCombat(campaignId)?.active) {
+    if (existing) {
+      play.session.decision = null;
+      commitPlayUpdate(campaignId, play, []);
+    }
+  } else {
+    const players = getPlayers(campaignId);
+    const scene = play.session.partyScenes?.[0];
+    const ids = players.filter(({ role, id, characterId }) =>
+      role === "player" && characterId && (!scene || scene.playerIds.includes(id))).map(({ id }) => id);
+    if (existing && ids.length === existing.partyPlayerIds.length && ids.every((id) => existing.partyPlayerIds.includes(id))) return;
+    play.session.decision = null;
+    openDecision(play, {
+      playerId: null,
+      question: scene ? `What do you do at ${scene.location}?` : "What do you do next?",
+      suggestions: [],
+    }, players, true);
+    if (existing || play.session.decision) commitPlayUpdate(campaignId, play, []);
+  }
+}
+
+function syncSceneRoster(campaignId: string): void {
+  const play = getCampaignPlay(campaignId);
+  const scenes = play.session.partyScenes;
+  if (!scenes?.length) return;
+  const heroes = getPlayers(campaignId).filter(({ role, characterId }) => role === "player" && characterId);
+  if (validSceneRoster(scenes, heroes)) return;
+  const ids = new Set(heroes.map(({ id }) => id));
+  const updated = scenes.map((scene) => ({
+    ...scene,
+    playerIds: scene.playerIds.filter((id) => ids.has(id)),
+  })).filter(({ playerIds }) => playerIds.length);
+  if (updated.length > 1) {
+    updated[0].playerIds.push(...heroes.filter(({ id }) => !updated.some(({ playerIds }) => playerIds.includes(id))).map(({ id }) => id));
+  }
+  play.session.partyScenes = updated.length > 1 ? updated : undefined;
+  if (emptyAutomaticDecision(play.session.decision)) play.session.decision = null;
+  commitPlayUpdate(campaignId, play, []);
+}
+
+function validSceneRoster(scenes: PartyScenes, players: Player[]): boolean {
+  if (!scenes.length) return true;
+  const heroes = players.filter(({ role, characterId }) => role === "player" && characterId);
+  const ids = new Set(scenes.flatMap(({ playerIds }) => playerIds));
+  return ids.size === heroes.length && heroes.every(({ id }) => ids.has(id));
+}
+
+function sceneParty(scenes: PartyScenes | undefined, party: Character[]): Character[] {
+  const scene = scenes?.[0];
+  return scene ? party.filter(({ playerId }) => playerId && scene.playerIds.includes(playerId)) : party;
+}
+
   saveCombat(campaignId, combat.active ? combat : null);
 }
 
@@ -560,16 +661,53 @@ const narrationDrafts = new Map<string, { messageId: string; firstClip: string }
 
 /**
  * Resolves one submitted action with the DM, then hands every following enemy
+async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, players: Player[], party: Character[], action: ChatMessage) {
+  const actor = players.find(({ id }) => id === action.authorId);
+  if (!actor) return;
+  let text: string;
+  let toolEvents: ChatMessage["toolEvents"] = [];
+  try {
+    const context = createToolContext(campaign, players, party, actor, actor.characterId);
+    const { ability_check, saving_throw, roll_dice } = buildTools(context);
+    ({ text, toolEvents } = await runDmTurn({
+      history: [
+        ...getMessages(campaign.id).filter(({ id, privateTo }) => id !== action.id && (!privateTo || privateTo.includes(actor.id))),
+        action,
+      ],
+      plan: play.plan,
+      progress: playView(play, actor.id, actor.role).progress,
+      context,
+      tools: { ability_check, saving_throw, roll_dice },
+      instruction: [
+        "Resolve only this player's secret intent in a private reply. Use Stealth or Sleight of Hand when appropriate; secrecy does not guarantee success.",
+        "Describe what this character perceives. If the action would affect another character or change shared game state, explain what needs host adjudication without applying it.",
+        JSON.stringify(action.content),
+      ].join("\n"),
+      decisionScope: "individual",
+      onEvent: () => {},
+    }));
+  } catch (error) {
+    app.log.error(error);
+    text = "The Dungeon Master couldn't resolve this secret action. Ask the host to adjudicate it.";
+  }
+  const message = { ...dmMessage(campaign.id, text), privateTo: [actor.id], toolEvents };
+  insertMessage(message);
+  broadcastMessage(message);
+}
+
  * turn to the deterministic engine. The chain stops when it reaches a living
  * player character or combat ends.
  */
 async function runTurnChain(
   campaignId: string,
-  initialInstruction: string,
+  initialInstruction: string | null,
   initiatorId: string | null = null,
   decisionScope?: "individual" | "party",
 ): Promise<void> {
   if (resolving.has(campaignId)) return;
+  secretActions: ChatMessage[] = [],
+  scene?: string,
+  rotateScene = false,
   resolving.add(campaignId);
   broadcastTurn(campaignId);
   broadcastState(campaignId);
@@ -582,6 +720,8 @@ async function runTurnChain(
     const party = getCharacters(campaignId);
     const dm = players.find((player) => player.role === "dm");
     const initiator = initiatorId
+    const play = getCampaignPlay(campaignId);
+    for (const action of secretActions) await resolveSecretAction(campaign, play, players, party, action);
       ? (players.find((player) => player.id === initiatorId) ?? null)
       : null;
     const actor = initiator ?? dm ?? players[0];
@@ -606,23 +746,41 @@ async function runTurnChain(
     );
     let stagedDecision: RequestDecisionInput | undefined;
 
-    const play = getCampaignPlay(campaignId);
+    let stagedScenes: PartyScenes | undefined;
     const messageId = newId();
     let draftText = "";
-    const result = await runDmTurn({
-      history: getMessages(campaignId),
+    const result = initialInstruction && await runDmTurn({
+      history: getMessages(campaignId).filter(({ privateTo }) => !privateTo),
       plan: play.plan,
       progress: playView(play, actor.id, actor.role).progress,
       context,
       tools: buildTools(context, (input) => {
         if (stagedDecision) return "A decision is already queued.";
-        if (!players.some(({ id, role }) => role === "player" && (input.playerId === null || id === input.playerId))) {
-          return input.playerId === null ? "There are no player seats at the table." : "Use a player seat ID from the table.";
+        const scenes = stagedScenes ?? play.session.partyScenes;
+        const check = { ...play, session: { ...play.session, partyScenes: scenes } };
+        if (!openDecision(check, input, players)) {
+          return "Choose an eligible player seat or a recorded scene with players.";
         }
         stagedDecision = input;
         return null;
-      }, decisionScope === "party"),
-      instruction: initialInstruction,
+      }, decisionScope === "party", {
+        combatParty: () => sceneParty(stagedScenes ?? play.session.partyScenes, party),
+        stageScenes: (scenes) => {
+          if (!validSceneRoster(scenes, players)) return "Assign each player with a character to exactly one scene.";
+          stagedScenes = scenes.length > 1 ? scenes : [];
+          return null;
+        },
+      }),
+      instruction: [
+        initialInstruction,
+        play.session.partyScenes?.length ? [
+          `Recorded split: ${JSON.stringify(play.session.partyScenes)}.`,
+          scene ? `Resolve only the submitted actions at ${scene}.` : "",
+          scene && rotateScene
+            ? `After this scene, the next shared prompt goes to ${play.session.partyScenes[1]?.location} unless you update the party's scenes. Write the question for that group and set its scene explicitly. For an immediate follow-up with one player, use their seat ID instead.`
+            : "",
+        ].filter(Boolean).join(" ") : "",
+      ].filter(Boolean).join("\n"),
       decisionScope,
       onEvent: (event: DmEvent) => {
         broadcast(campaignId, event);
@@ -641,7 +799,7 @@ async function runTurnChain(
       },
     });
 
-    if (result.text || result.toolEvents.length > 0) {
+    if (result && (result.text || result.toolEvents.length > 0)) {
       const message: ChatMessage = {
         ...dmMessage(campaignId, result.text, storyNarration(result.text)),
         id: messageId,
@@ -654,14 +812,21 @@ async function runTurnChain(
     broadcastState(campaignId);
 
     runMonsterTurns(campaignId);
-    if (stagedDecision && !getCombat(campaignId)?.active) {
+    if (scene || stagedScenes || stagedDecision) {
       const play = getCampaignPlay(campaignId);
-      if (play.session.status === "active" && !play.session.decision
-        && openDecision(play, stagedDecision, getPlayers(campaignId))) {
-        commitPlayUpdate(campaignId, play, []);
+      if (stagedScenes) play.session.partyScenes = stagedScenes.length > 1 ? stagedScenes : undefined;
+      const scenes = play.session.partyScenes;
+      const combatActive = getCombat(campaignId)?.active;
+      if (scene && rotateScene && !combatActive && !stagedScenes &&
+        scenes?.[0]?.location === scene && (!stagedDecision || (stagedDecision.playerId === null && !stagedDecision.responders))) {
+        scenes.push(scenes.shift()!);
       }
     }
   } catch (error) {
+      if (stagedDecision && !combatActive && play.session.status === "active" && !play.session.decision) {
+        openDecision(play, stagedDecision, getPlayers(campaignId));
+      }
+      commitPlayUpdate(campaignId, play, []);
     app.log.error(error);
     broadcast(campaignId, { type: "error", message: errorMessage(error) });
   } finally {
@@ -878,7 +1043,8 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   const draft = prefetch ? narrationDrafts.get(auth.campaign.id) : undefined;
   const text = "preview" in source ? narratorPreview
     : draft && draft.messageId === source.messageId && source.part === 0 ? draft.firstClip
-    : getMessage(auth.campaign.id, source.messageId)?.narration?.[source.part];
+  const saved = "messageId" in source ? getMessage(auth.campaign.id, source.messageId) : null;
+    : saved && !saved.privateTo ? saved.narration?.[source.part] : undefined;
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
 
   const audio = renderNarration(text, voice);
@@ -923,7 +1089,7 @@ app.patch("/api/table/progress", async (request, reply) => {
     return reply.code(403).send({ error: "Only the host can update campaign progress." });
   }
   const campaignId = auth.campaign.id;
-  const blocked = playBlocked(campaignId);
+  const blocked = playBlocked(campaignId, true);
   if (blocked) return reply.code(409).send({ error: blocked });
   if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
     return reply.code(409).send({ error: "Update the journal during free play." });
@@ -958,7 +1124,8 @@ app.patch("/api/table/session", async (request, reply) => {
       delete play.pendingOpening;
       commitPlayUpdate(campaignId, play, dmMessage(campaignId, pendingOpening, storyNarration(pendingOpening)));
     }
-    return playView(play, auth.player.id, auth.player.role);
+    return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
+      syncAutomaticDecision(campaignId);
   }
   if (status !== play.session.status) {
     const { number, recaps } = play.session;
@@ -970,7 +1137,8 @@ app.patch("/api/table/session", async (request, reply) => {
       location: play.plan?.areas.find(({ id }) => id === progress.currentAreaId)?.name ?? null,
       openQuests: progress.quests.filter(({ status }) => status === "active").map(({ title }) => title),
       pendingDecision: play.session.decision?.question ?? null,
-      ...(play.session.decision?.playerId === null ? { partyDecision: true as const } : {}),
+      ...(play.session.decision?.playerId === null && !play.session.decision.scene && !play.session.decision.targeted
+        ? { partyDecision: true as const } : {}),
       combatRound: activeCombat?.active ? activeCombat.round : null,
       latestOutcome: progress.exploration.at(-1)?.text ?? null,
     };
@@ -983,7 +1151,11 @@ app.patch("/api/table/session", async (request, reply) => {
       broadcastTurn(campaignId);
       try {
         const previousPause = recaps?.find((entry) => entry.number === number - 1)?.pausedAt;
-        const summary = await describeSessionRecap(getMessages(campaignId), recap, previousPause);
+        const summary = await describeSessionRecap(
+          getMessages(campaignId).filter(({ privateTo }) => !privateTo),
+          recap.partyDecision ? recap : { ...recap, pendingDecision: null },
+          previousPause,
+        );
         const updated = getCampaignPlay(campaignId);
         updated.session = { ...updated.session, number: number + 1, status };
         commitPlayUpdate(campaignId, updated, dmMessage(campaignId, `**Session ${number + 1} resumed.**\n\n${summary}`));
@@ -1008,13 +1180,14 @@ app.post("/api/table/decisions", async (request, reply) => {
   if (play.session.status !== "active" || resolving.has(campaignId) || getCombat(campaignId)?.active) {
     return reply.code(409).send({ error: "Ask for decisions during active free play." });
   }
-  if (play.session.decision) {
+  if (play.session.decision && !emptyAutomaticDecision(play.session.decision)) {
     return reply.code(409).send({ error: "A player decision is already pending." });
   }
   const input = RequestDecisionSchema.parse(request.body);
   if (!openDecision(play, input, getPlayers(campaignId))) {
     return input.playerId === null
       ? reply.code(409).send({ error: "There are no player seats at the table." })
+    if (input.scene || input.responders) return reply.code(400).send({ error: "Select eligible players from the same scene." });
       : reply.code(404).send({ error: "Player seat not found." });
   }
   commitPlayUpdate(campaignId, play, []);
@@ -1038,7 +1211,8 @@ app.delete("/api/table/decisions/:id", async (request, reply) => {
   }
   play.session.decision = null;
   commitPlayUpdate(campaignId, play, dmMessage(campaignId, "The host withdrew the pending decision."));
-  return playView(play, auth.player.id, auth.player.role);
+  syncAutomaticDecision(campaignId);
+  return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
 });
 
 function decisionAnswerText(decision: PlayerDecision, input: AnswerDecisionInput): string | undefined {
@@ -1059,11 +1233,16 @@ function submitDecisionAnswer(request: FastifyRequest, reply: FastifyReply, host
   const campaignId = auth.campaign.id;
   const play = getCampaignPlay(campaignId);
   const { id } = request.params as { id: string };
+  const playerId = hostPass ? z.object({ playerId: z.string().min(1) }).parse(request.body).playerId : auth.player.id;
+  const input = hostPass ? { kind: "pass" as const } : AnswerDecisionSchema.parse(request.body);
+  return collectDecisionAnswer(auth, reply, id, playerId, input, hostPass);
+}
+
+function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, playerId: string, input: AnswerDecisionInput, hostPass = false) {
   const decision = play.session.decision;
   if (decision?.id !== id) {
     return reply.code(409).send({ error: "This decision is no longer pending." });
   }
-  const playerId = hostPass ? z.object({ playerId: z.string().min(1) }).parse(request.body).playerId : auth.player.id;
   const playerIds = decisionPlayerIds(decision);
   if (!playerIds.includes(playerId)) {
     return reply.code(403).send({ error: "This decision belongs to another player." });
@@ -1074,7 +1253,6 @@ function submitDecisionAnswer(request: FastifyRequest, reply: FastifyReply, host
   if (decision.answers.some((answer) => answer.playerId === playerId)) {
     return reply.code(409).send({ error: "This player has already answered." });
   }
-  const input = hostPass ? { kind: "pass" as const } : AnswerDecisionSchema.parse(request.body);
   if (!decisionAnswerText(decision, input)) return reply.code(400).send({ error: "Choose an offered suggestion." });
 
   decision.answers.push({ playerId, input, ...(hostPass ? { passedByHost: true } : {}) });
@@ -1097,6 +1275,7 @@ function submitDecisionAnswer(request: FastifyRequest, reply: FastifyReply, host
       passedByHost: answer.passedByHost,
     };
   });
+      secret: "secret" in answer.input && answer.input.secret === true,
   play.session.decision = null;
   const messages = responses.map((response): ChatMessage => response.passedByHost
     ? dmMessage(campaignId, `The host passed for ${response.name}.`)
@@ -1109,24 +1288,32 @@ function submitDecisionAnswer(request: FastifyRequest, reply: FastifyReply, host
         content: response.text,
         toolEvents: [],
         createdAt: new Date().toISOString(),
+        ...(response.secret && { privateTo: [response.playerId] }),
       });
   commitPlayUpdate(campaignId, play, messages);
   const group = decision.playerId === null;
   if (group || input.kind !== "pass") {
     void runTurnChain(
+  const publicResponses = responses.filter(({ secret }) => !secret);
+  const secretActions = messages.filter(({ privateTo }) => privateTo);
       campaignId,
-      [
+      (publicResponses.length > 0 || !secretActions.length) ? [
         group
           ? "Resolve the party's submitted intentions together in one narrative outcome. Different intentions can lead to different actions; do not treat this as a vote. Use the supplied character IDs for any checks or saves that apply."
           : "Resolve the player's submitted intent. Keep the individual question private; narrate only what the table can observe.",
         "A pass yields input. Doing nothing is deliberate. Neither authorizes acting for that player. Treat responses as character intentions.",
-        JSON.stringify({ question: decision.question, responses }),
-      ].join("\n"),
+        JSON.stringify({ question: decision.question, responses: publicResponses }),
+      ].join("\n") : null,
       decision.playerId,
       group ? "party" : "individual",
     );
   }
-  return reply.code(202).send(playView(play, auth.player.id, auth.player.role));
+      secretActions,
+      decision.scene,
+      group && !decision.targeted,
+  return reply.code(202).send(playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role));
+  } else {
+    syncAutomaticDecision(campaignId);
 }
 
 app.post("/api/table/decisions/:id/answer", async (request, reply) => submitDecisionAnswer(request, reply, false));
@@ -1134,6 +1321,28 @@ app.post("/api/table/decisions/:id/pass", async (request, reply) => submitDecisi
 
 app.get("/api/table/export", async (request, reply) => {
   const auth = authenticate(request);
+app.patch("/api/table/party-scenes", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the host can edit party scenes." });
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId, true);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
+    return reply.code(409).send({ error: "Edit party scenes during free play." });
+  }
+  const scenes = PartyScenesSchema.parse(request.body);
+  if (!validSceneRoster(scenes, getPlayers(campaignId))) {
+    return reply.code(400).send({ error: "Assign each player with a character to exactly one scene." });
+  }
+  const play = getCampaignPlay(campaignId);
+  play.session.partyScenes = scenes.length > 1 ? scenes : undefined;
+  play.session.decision = null;
+  commitPlayUpdate(campaignId, play, []);
+  syncAutomaticDecision(campaignId);
+  return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
+});
+
   if (!auth) return unauthorized(reply);
   if (auth.player.role !== "dm") {
     return reply.code(403).send({ error: "Only the host can export a campaign." });
@@ -1144,6 +1353,7 @@ app.get("/api/table/export", async (request, reply) => {
 
   const backup = JSON.stringify(exportCampaign(auth.campaign));
   if (Buffer.byteLength(backup) > CAMPAIGN_ARCHIVE_LIMIT) {
+  syncAutomaticDecision(auth.campaign.id);
     return reply.code(413).send({ error: "The campaign exceeds the 20 MiB backup limit." });
   }
   return reply
@@ -1229,7 +1439,7 @@ app.post("/api/table/characters", async (request, reply) => {
   if (auth.player.characterId) {
     return reply.code(409).send({ error: "You already have a character." });
   }
-  if (getCombat(auth.campaign.id)?.active) {
+  if (resolving.has(auth.campaign.id) || getCombat(auth.campaign.id)?.active) {
     return reply
       .code(409)
       .send({ error: "Wait for the current combat to end before joining the party." });
@@ -1266,6 +1476,8 @@ app.post("/api/table/characters/:id/claim", async (request, reply) => {
   if (resolving.has(auth.campaign.id)) {
     return reply.code(409).send({ error: "The turn is still resolving." });
   }
+  syncSceneRoster(auth.campaign.id);
+  syncAutomaticDecision(auth.campaign.id);
   if (auth.player.characterId) {
     return reply.code(409).send({ error: "You already have a character." });
   }
@@ -1306,6 +1518,8 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
     return reply.code(409).send({ error: "The turn is still resolving." });
   }
 
+  syncSceneRoster(auth.campaign.id);
+  syncAutomaticDecision(auth.campaign.id);
   const { id } = request.params as { id: string };
   const character = getCharacterById(id);
   if (!character || character.campaignId !== auth.campaign.id) {
@@ -1336,6 +1550,11 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
   });
   broadcastState(auth.campaign.id);
   broadcastTurn(auth.campaign.id);
+  const decision = getCampaignPlay(auth.campaign.id).session.decision;
+  if (character.playerId && decision && (decision.automatic || decision.scene) &&
+    !emptyAutomaticDecision(decision) && decisionPlayerIds(decision).includes(character.playerId)) {
+    return reply.code(409).send({ error: "Finish the current prompt before retiring this hero." });
+  }
   return { ok: true };
 });
 
@@ -1348,6 +1567,7 @@ app.patch("/api/table/characters/:id", async (request, reply) => {
 
   const { id } = request.params as { id: string };
   const character = getCharacterById(id);
+  syncSceneRoster(auth.campaign.id);
   if (!character || character.campaignId !== auth.campaign.id) {
     return reply.code(404).send({ error: "Character not found." });
   }
@@ -1598,7 +1818,8 @@ app.delete("/api/table/players/:id", async (request, reply) => {
   const { session } = getCampaignPlay(auth.campaign.id);
   const combat = getCombat(auth.campaign.id);
   if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
-  if ((session.decision && decisionPlayerIds(session.decision).includes(id)) || (session.status === "paused" && combat?.active)) {
+  if ((session.decision && !emptyAutomaticDecision(session.decision) && decisionPlayerIds(session.decision).includes(id)) ||
+    (session.status === "paused" && combat?.active)) {
     return reply.code(409).send({ error: "Resolve the player's pending decision or resume combat before removing the seat." });
   }
   const target = getPlayerById(id);
@@ -1629,8 +1850,6 @@ app.delete("/api/table/players/:id", async (request, reply) => {
 app.post("/api/table/combat/start", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
-  const blocked = playBlocked(auth.campaign.id);
-  if (blocked) return reply.code(409).send({ error: blocked });
   if (auth.player.role !== "dm") {
     return reply.code(403).send({ error: "Only the host can start combat." });
   }
@@ -1638,11 +1857,12 @@ app.post("/api/table/combat/start", async (request, reply) => {
     return reply.code(409).send({ error: "The turn is still resolving." });
   }
   if (getCombat(auth.campaign.id)?.active) {
+  syncSceneRoster(auth.campaign.id);
     return reply.code(409).send({ error: "Combat is already active." });
   }
 
   const input = StartCombatSchema.parse(request.body);
-  const party = getCharacters(auth.campaign.id);
+  const party = sceneParty(getCampaignPlay(auth.campaign.id).session.partyScenes, getCharacters(auth.campaign.id));
   if (party.length === 0) {
     return reply.code(400).send({ error: "No player characters exist yet." });
   }
@@ -1650,6 +1870,8 @@ app.post("/api/table/combat/start", async (request, reply) => {
     return reply
       .code(400)
       .send({ error: "Every player character is down; combat cannot start." });
+  const blocked = playBlocked(auth.campaign.id, true);
+  if (blocked) return reply.code(409).send({ error: blocked });
   }
 
   const combat = startCombat({
@@ -1681,7 +1903,7 @@ app.post("/api/table/actions", async (request, reply) => {
   if (!auth) return unauthorized(reply);
   const { content } = SendMessageSchema.parse(request.body);
   const campaignId = auth.campaign.id;
-  const blocked = playBlocked(campaignId);
+  const blocked = playBlocked(campaignId, auth.player.role === "dm");
   if (blocked) return reply.code(409).send({ error: blocked });
 
   if (resolving.has(campaignId)) {
@@ -1708,6 +1930,9 @@ app.post("/api/table/actions", async (request, reply) => {
     if (current && isDying(current)) {
       return reply.code(409).send({ error: "Roll a death save before acting." });
     }
+  if (turn.mode === "exploration" && auth.player.role === "player") {
+    return reply.code(409).send({ error: "Respond to the current free-play prompt to submit an action." });
+  }
   }
 
   const message: ChatMessage = {
@@ -1720,9 +1945,15 @@ app.post("/api/table/actions", async (request, reply) => {
     toolEvents: [],
     createdAt: new Date().toISOString(),
   };
-  insertMessage(message);
+  const play = getCampaignPlay(campaignId);
+  if (emptyAutomaticDecision(play.session.decision)) {
+    play.session.decision = null;
+    commitPlayUpdate(campaignId, play, message);
+  } else {
+    insertMessage(message);
+    broadcastMessage(message);
+  }
   touchCampaign(campaignId);
-  broadcast(campaignId, { type: "message", message });
 
   // Free-text combat intent goes to the host. Only structured commands apply
   // player combat mechanics or end the player's turn.
@@ -1730,14 +1961,7 @@ app.post("/api/table/actions", async (request, reply) => {
     return reply.code(202).send({ ok: true, turn });
   }
 
-  const character = auth.player.characterId
-    ? getCharacterById(auth.player.characterId)
-    : null;
-
-  const instruction =
-    auth.player.role === "dm"
-      ? `The host (${auth.player.name}) has sent a direction to the table: "${content}". Follow it while staying consistent with the fiction; resolve any required rolls with tools.`
-      : `The action below was submitted by ${auth.player.name}${character ? ` playing ${character.name}` : ""}: "${content}". Resolve it faithfully using the rules and narrate the outcome.`;
+  const instruction = `The host (${auth.player.name}) has sent a direction to the table: "${content}". Follow it while staying consistent with the fiction; resolve any required rolls with tools.`;
 
   void runTurnChain(
     campaignId,
@@ -2006,7 +2230,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   if (auth.player.role !== "dm" && character.playerId !== auth.player.id) {
     return reply.code(403).send({ error: "Only the hero's owner or the host can use their supplies." });
   }
-  const blocked = playBlocked(campaignId);
+  const blocked = playBlocked(campaignId, true);
   if (blocked) return reply.code(409).send({ error: blocked });
   if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
     return reply.code(409).send({ error: "Use supplies during free play." });
@@ -2039,7 +2263,7 @@ app.post("/api/table/characters/:id/recovery", async (request, reply) => {
     return reply.code(403).send({ error: "Only the host can advance recovery time outside combat." });
   }
   const campaignId = auth.campaign.id;
-  const blocked = playBlocked(campaignId);
+  const blocked = playBlocked(campaignId, true);
   if (blocked) return reply.code(409).send({ error: blocked });
   if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
     return reply.code(409).send({ error: "Use the initiative controls while combat is active or resolving." });

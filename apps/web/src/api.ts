@@ -16,6 +16,7 @@ import type {
   NarratorVoice,
   NewCampaignInput,
   NewCharacterInput,
+  PartyScenes,
   PrepareSpellsInput,
   RequestDecisionInput,
   RecoveryInput,
@@ -193,6 +194,11 @@ export const api = {
       "/api/table/stream-mode",
       { method: "PATCH", body: JSON.stringify({ enabled }) },
       token,
+    ),
+
+  setPartyScenes: (token: string, scenes: PartyScenes) =>
+    request<CampaignPlayView>(
+      "/api/table/party-scenes", { method: "PATCH", body: JSON.stringify(scenes) }, token,
     ),
 
   requestDecision: (token: string, input: RequestDecisionInput) =>

@@ -5,15 +5,17 @@ import Composer from "./Composer";
 interface Props {
   decision: PlayerDecisionView;
   open: boolean;
+  status: string;
   onMinimize: () => void;
   onAnswer: (input: AnswerDecisionInput) => Promise<unknown>;
 }
 
-export default function DecisionDialog({ decision, open, onMinimize, onAnswer }: Props) {
+export default function DecisionDialog({ decision, open, status, onMinimize, onAnswer }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [custom, setCustom] = useState(false);
   const [sending, setSending] = useState(false);
+  const [secret, setSecret] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export default function DecisionDialog({ decision, open, onMinimize, onAnswer }:
     setSending(true);
     setError(null);
     try {
-      await onAnswer(input);
+      await onAnswer(input.kind === "custom" || input.kind === "suggestion" ? { ...input, secret } : input);
       return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -39,6 +41,45 @@ export default function DecisionDialog({ decision, open, onMinimize, onAnswer }:
       return false;
     }
   };
+
+  const answerForm = (
+    <>
+      <p id="decision-question" className="decision-question">{decision.question}</p>
+      {!decision.automatic && <p className="muted small" role="status">{status}</p>}
+      <label className="small">
+        <input type="checkbox" checked={secret} disabled={sending || !open} onChange={(event) => setSecret(event.target.checked)} />
+        {" "}Send action privately to the DM
+      </label>
+      <div className="decision-options">
+        {decision.suggestions.map((suggestion, index) => (
+          <button key={index} type="button" className="ghost-button" disabled={sending || !open}
+            onClick={() => void submit({ kind: "suggestion", index })}>
+            {suggestion}
+          </button>
+        ))}
+      </div>
+      <div className="decision-actions">
+        {!decision.automatic && !custom && (
+          <button type="button" className="primary-button" disabled={sending || !open} onClick={() => setCustom(true)}>Something else…</button>
+        )}
+        <button type="button" className="ghost-button" disabled={sending || !open} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
+        <button type="button" className="ghost-button" disabled={sending || !open} onClick={() => void submit({ kind: "pass" })}>Pass</button>
+      </div>
+      {(custom || decision.automatic) && (
+        <Composer
+          autoFocus={!decision.automatic}
+          disabled={!open}
+          sending={sending}
+          placeholder="Type or dictate what you want to do…"
+          submitLabel={secret ? "Send secret action" : "Submit answer"}
+          onSend={(content) => submit({ kind: "custom", content })}
+        />
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </>
+  );
+
+  if (decision.automatic) return <section className="panel" aria-labelledby="decision-question">{answerForm}</section>;
 
   return (
     <dialog
@@ -53,35 +94,11 @@ export default function DecisionDialog({ decision, open, onMinimize, onAnswer }:
     >
       <div className="decision-dialog-header">
         <h2 id="decision-heading" ref={heading} tabIndex={-1}>
-          {decision.playerId === null ? "Party decision" : "Your decision"}
+          {decision.scene ?? (decision.playerId === null ? "Party decision" : "Your decision")}
         </h2>
         <button type="button" className="ghost-button" onClick={onMinimize}>Minimize</button>
       </div>
-      <p id="decision-question" className="decision-question">{decision.question}</p>
-      <div className="decision-options">
-        {decision.suggestions.map((suggestion, index) => (
-          <button key={index} type="button" className="ghost-button" disabled={sending}
-            onClick={() => void submit({ kind: "suggestion", index })}>
-            {suggestion}
-          </button>
-        ))}
-      </div>
-      <div className="decision-actions">
-        <button type="button" className="primary-button" disabled={sending} onClick={() => setCustom(true)}>Something else…</button>
-        <button type="button" className="ghost-button" disabled={sending} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
-        <button type="button" className="ghost-button" disabled={sending} onClick={() => void submit({ kind: "pass" })}>Pass</button>
-      </div>
-      {custom && (
-        <Composer
-          autoFocus
-          disabled={!open}
-          sending={sending}
-          placeholder="Type or dictate what you want to do…"
-          submitLabel="Submit answer"
-          onSend={(content) => submit({ kind: "custom", content })}
-        />
-      )}
-      {error && <p className="form-error" role="alert">{error}</p>}
+      {answerForm}
     </dialog>
   );
 }

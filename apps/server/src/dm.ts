@@ -240,7 +240,7 @@ async function mockTurn(args: {
     "";
 
   const toolEvents: ToolEvent[] = [];
-  if (decisionScope !== "party" && /\b(roll|attack|check|fight|hit|search|stealth|persuade)\b/i.test(lastUser)) {
+  if (decisionScope !== "party" && /\b(roll|attack|check|fight|hit|search|stealth|persuade|hide|sneak)\b/i.test(lastUser)) {
     const natural = 1 + Math.floor(Math.random() * 20);
     const event: ToolEvent = {
       name: "roll_dice",

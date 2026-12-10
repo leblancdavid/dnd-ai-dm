@@ -45,6 +45,7 @@ export default function StoryStream({ messages, draft, myPlayerId, visible }: Pr
                   20
                 </span>
                 <span className="message-author">Dungeon Master</span>
+                {message.privateTo && <span>Secret</span>}
                 <time>{formatClock(message.createdAt)}</time>
               </header>
               {message.toolEvents.length > 0 && (
@@ -66,6 +67,7 @@ export default function StoryStream({ messages, draft, myPlayerId, visible }: Pr
               <span className="message-author">
                 {mine ? "You" : message.authorName ?? "Player"}
               </span>
+              {message.privateTo && <span>Secret</span>}
               <time>{formatClock(message.createdAt)}</time>
             </header>
             <p className="message-line">{message.content}</p>

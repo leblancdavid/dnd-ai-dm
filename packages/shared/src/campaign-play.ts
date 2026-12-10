@@ -186,22 +186,28 @@ export function encounterMonsters(encounter: CampaignPlan["encounters"][number],
 }
 
 export const RequestDecisionSchema = z.object({
-  playerId: key.nullable().describe("A player seat ID for an individual decision, or null for the whole party."),
+  playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),
+  scene: z.string().trim().min(1).max(120).optional()
+    .describe("Exact recorded location to prompt when the party is split. Defaults to the current scene."),
+  responders: z.array(key).min(1).optional()
+    .describe("With playerId null, limit the question to these seats in the same scene. Omit for everyone in the scene."),
   question: z.string().trim().min(1).max(500),
   suggestions: z.array(z.string().trim().min(1).max(160)).max(4),
 });
 export type RequestDecisionInput = z.infer<typeof RequestDecisionSchema>;
 
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(3) }),
-  z.object({ kind: z.literal("custom"), content: z.string().trim().min(1).max(2000) }),
+  z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(3), secret: z.boolean().optional() }),
+  z.object({ kind: z.literal("custom"), content: z.string().trim().min(1).max(2000), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("pass") }),
   z.object({ kind: z.literal("nothing") }),
 ]);
 export type AnswerDecisionInput = z.infer<typeof AnswerDecisionSchema>;
 
-const DecisionSchema = RequestDecisionSchema.extend({
+const DecisionSchema = RequestDecisionSchema.omit({ responders: true }).extend({
   id: key,
+  automatic: z.literal(true).optional(),
+  targeted: z.literal(true).optional(),
   partyPlayerIds: z.array(key).default([]),
   answers: z.array(z.object({
     playerId: key,
@@ -232,7 +238,19 @@ export type PlayerDecisionView = {
   waitingPlayerIds: string[];
   question: string | null;
   suggestions: string[];
+  automatic?: true;
+  scene?: string;
 };
+
+export const PartyScenesSchema = z.array(z.object({
+  location: z.string().trim().min(1).max(120),
+  playerIds: z.array(key).min(1),
+})).refine((scenes) => {
+  const players = scenes.flatMap(({ playerIds }) => playerIds);
+  return new Set(players).size === players.length &&
+    new Set(scenes.map(({ location }) => location.toLowerCase())).size === scenes.length;
+}, "Each player and location can appear only once.");
+export type PartyScenes = z.infer<typeof PartyScenesSchema>;
 
 export const SessionStatusSchema = z.enum(["lobby", "active", "paused"]);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
@@ -254,6 +272,8 @@ export const CampaignSessionSchema = z.object({
   decision: DecisionSchema.nullable(),
   recaps: z.array(SessionRecapSchema).max(30).optional(),
   streamMode: z.boolean().optional(),
+  /** Split scenes in spotlight order, with the current scene first. */
+  partyScenes: PartyScenesSchema.optional(),
 });
 export type CampaignSession = z.infer<typeof CampaignSessionSchema>;
 

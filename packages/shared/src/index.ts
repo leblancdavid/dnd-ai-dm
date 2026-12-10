@@ -428,6 +428,8 @@ export interface TableState {
   /** Present only in the host's own snapshot. */
   plan?: CampaignPlan;
 }
+  /** Restricted to these seats and the host. An empty list is host-only. */
+  privateTo?: string[];
 
 /* ------------------------------------------------------------------ */
 /* Scenario generation                                                 */

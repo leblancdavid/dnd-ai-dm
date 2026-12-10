@@ -46,6 +46,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let refreshes = 0;
   let draftRequests = 0;
   let narrationRequests = 0;
+  let splitScenes: { location: string; playerIds: string[] }[] = [];
   let revoked = false;
   let expectedModel = "gpt-6.1-terra";
   t.mock.method(globalThis, "fetch", async (url: URL | string, init?: RequestInit) => {
@@ -137,7 +138,16 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, /Secure the rope/);
           assert.match(body.instructions, /Warn the ferryman/);
           return events({ type: "response.output_text.delta", delta: "The ferryman hears the warning and helps secure the rope." },
-            { type: "response.completed", response: { output: [] } });
+            { type: "response.completed", response: { output: [
+              {
+                type: "function_call", name: "set_party_scenes", call_id: "test-scenes",
+                arguments: JSON.stringify({ scenes: splitScenes }),
+              },
+              {
+                type: "function_call", name: "ask_player", call_id: "test-scene-prompt",
+                arguments: JSON.stringify({ playerId: null, scene: "the wharf", question: "What do you do by the mooring post?", suggestions: [] }),
+              },
+            ] } });
         }
         const roll = body.input.find(({ type }: { type: string }) => type === "function_call_output");
         assert.equal(roll.call_id, "test-roll");
@@ -243,10 +253,18 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const stored = JSON.parse(readFileSync(path.join(directory, "Lorekeeper", "chatgpt-8787.json"), "utf8"));
   assert.equal(stored.accounts[0].dmModel, "gpt-6.2-sol");
   expectedModel = "gpt-6.2-sol";
+  const playerHeaders = { authorization: `Bearer ${player.token}` };
+  const hero = await app.inject({
+    method: "POST", url: "/api/table/characters", headers: playerHeaders,
+    payload: { name: "Scout", className: "rogue", ancestry: "Human" },
+  });
+  assert.equal(hero.statusCode, 200, hero.body);
+  const round = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>().play.session.decision;
+  assert.ok(round?.automatic);
   const action = await app.inject({
-    method: "POST", url: "/api/table/actions", remoteAddress: "192.168.1.2",
-    headers: { authorization: `Bearer ${player.token}` },
-    payload: { content: "I search the ferry. Could that stranger be Brother Ansel?" },
+    method: "POST", url: `/api/table/decisions/${round.id}/answer`, remoteAddress: "192.168.1.2",
+    headers: playerHeaders,
+    payload: { kind: "custom", content: "I search the ferry. Could that stranger be Brother Ansel?" },
   });
   assert.equal(action.statusCode, 202, action.body);
   const settled = async () => {
@@ -280,6 +298,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const secondPlayer = (await app.inject({
     method: "POST", url: "/api/join", payload: { code: host.state.campaign.joinCode, name: "Lookout" },
   })).json<SessionResponse>();
+  assert.equal((await app.inject({
+    method: "POST", url: "/api/table/characters", headers: { authorization: `Bearer ${secondPlayer.token}` },
+    payload: { name: "Lookout", className: "fighter", ancestry: "Human" },
+  })).statusCode, 200);
+  splitScenes = [
+    { location: "the ferry", playerIds: [player.state.me.id] },
+    { location: "the wharf", playerIds: [secondPlayer.state.me.id] },
+  ];
   const direction = await app.inject({
     method: "POST", url: "/api/table/actions", headers: hostHeaders, payload: { content: "Let the party choose what to do." },
   });
@@ -301,7 +327,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal((await answer(secondPlayer.token, "Warn the ferryman")).statusCode, 202);
   const outcome = await settled();
   assert.equal(narrationRequests, 4);
-  assert.equal(outcome.play.session.decision, null);
+  assert.equal(outcome.play.session.partyScenes?.[0].location, "the wharf");
+  assert.equal(outcome.play.session.decision?.question, "What do you do by the mooring post?");
+  assert.deepEqual(outcome.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
+  const ferry = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
+  assert.equal(ferry.play.session.decision?.question, null);
   assert.equal(outcome.messages.at(-1)?.content, "The ferryman hears the warning and helps secure the rope.");
 
   const signedOut = await app.inject({ method: "POST", url: "/api/chatgpt/disconnect", headers: local });

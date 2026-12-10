@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import type { CampaignPlayView, Player, RequestDecisionInput } from "@dnd/shared";
+import type { CampaignPlayView, PartyScenes, Player, RequestDecisionInput } from "@dnd/shared";
 
 interface Props {
   session: CampaignPlayView["session"];
@@ -11,26 +11,53 @@ interface Props {
   onPrompt: (input: RequestDecisionInput) => Promise<boolean>;
   onWithdraw: (id: string) => void;
   onPass: (id: string, playerId: string) => void;
+  onSetScenes: (scenes: PartyScenes) => Promise<boolean>;
 }
 
 export default function CampaignSessionPanel({
-  session, players, onlinePlayerIds, busy, canPrompt, onPause, onPrompt, onWithdraw, onPass,
+  session, players, onlinePlayerIds, busy, canPrompt, onPause, onPrompt, onWithdraw, onPass, onSetScenes,
 }: Props) {
   const [playerId, setPlayerId] = useState("");
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState("");
+  const [locations, setLocations] = useState<Record<string, string>>({});
+  const [responders, setResponders] = useState<string[]>([]);
   const waiting = session.status !== "active";
   const prompt = session.decision;
+  const scenes = session.partyScenes ?? [];
+  const heroes = players.filter(({ characterId }) => characterId);
+  const selectedScene = scenes.find(({ location }) => playerId === `scene:${location}`);
+  const locationFor = (id: string) => locations[id] ??
+    scenes.find(({ playerIds }) => playerIds.includes(id))?.location ?? "";
   const suggestions = options.split("\n").map((text) => text.trim()).filter(Boolean);
   const invalidSuggestions = suggestions.length > 4 || suggestions.some((text) => text.length > 160);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !canPrompt || invalidSuggestions || !playerId || !question.trim()) return;
-    if (await onPrompt({ playerId: playerId === "party" ? null : playerId, question: question.trim(), suggestions })) {
+    const scene = selectedScene?.location;
+    if (await onPrompt({
+      playerId: playerId === "party" || scene ? null : playerId,
+      scene, question: question.trim(), suggestions,
+      ...(scene && responders.length > 0 && { responders }),
+    })) {
       setQuestion("");
       setOptions("");
     }
+  };
+
+  const saveScenes = async (event: FormEvent) => {
+    event.preventDefault();
+    const groups = new Map<string, PartyScenes[number]>();
+    for (const { id } of heroes) {
+      const location = locationFor(id).trim();
+      if (!location) return;
+      const key = location.toLowerCase();
+      const group = groups.get(key) ?? { location, playerIds: [] };
+      group.playerIds.push(id);
+      groups.set(key, group);
+    }
+    if (await onSetScenes([...groups.values()])) setLocations({});
   };
 
   return (
@@ -52,16 +79,16 @@ export default function CampaignSessionPanel({
       )}
       {prompt && (
         <div className="decision-progress">
-          <h3>{prompt.playerId === null ? "Party decision" : "Individual decision"}</h3>
+          <h3>{prompt.scene ?? (prompt.playerId === null ? "Party decision" : "Individual decision")}</h3>
           <p>{prompt.question}</p>
           <ul className="roster">
             {prompt.playerIds.map((id) => {
               const name = players.find((player) => player.id === id)?.name ?? "Player";
-              const waiting = prompt.waitingPlayerIds.includes(id);
+               const needsAnswer = prompt.waitingPlayerIds.includes(id);
               return (
                 <li key={id} className="roster-item">
-                  <span className="roster-main"><strong>{name}</strong> · {waiting ? "Waiting" : "Responded"}</span>
-                  {waiting && (
+                  <span className="roster-main"><strong>{name}</strong> · {needsAnswer ? "Waiting" : "Responded"}</span>
+                  {needsAnswer && (
                     <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onPass(prompt.id, id)}>
                       Pass for {name}
                     </button>
@@ -70,9 +97,11 @@ export default function CampaignSessionPanel({
               );
             })}
           </ul>
-          <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onWithdraw(prompt.id)}>
-            Withdraw decision
-          </button>
+          {(!prompt.automatic || !canPrompt) && (
+            <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onWithdraw(prompt.id)}>
+              Withdraw decision
+            </button>
+          )}
         </div>
       )}
       {canPrompt && players.length > 0 && (
@@ -81,12 +110,29 @@ export default function CampaignSessionPanel({
           <form onSubmit={(event) => void submit(event)}>
             <label className="field">
               <span>Who should answer?</span>
-              <select value={playerId} onChange={(event) => setPlayerId(event.target.value)} required>
+              <select value={playerId} onChange={(event) => {
+                setPlayerId(event.target.value);
+                setResponders([]);
+              }} required>
                 <option value="">Choose who should answer</option>
-                <option value="party">Whole party</option>
+                {scenes.length ? scenes.map(({ location }) => (
+                  <option key={location} value={`scene:${location}`}>Group at {location}</option>
+                )) : <option value="party">Whole party</option>}
                 {players.map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}
               </select>
             </label>
+            {selectedScene && selectedScene.playerIds.length > 1 && (
+              <fieldset>
+                <legend>Limit to selected players (optional)</legend>
+                {players.filter(({ id }) => selectedScene.playerIds.includes(id)).map(({ id, name }) => (
+                  <label key={id} className="small">
+                    <input type="checkbox" checked={responders.includes(id)} onChange={(event) => {
+                      setResponders(event.target.checked ? [...responders, id] : responders.filter((seat) => seat !== id));
+                    }} /> {name}{" "}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <label className="field">
               <span>Question</span>
               <textarea value={question} onChange={(event) => setQuestion(event.target.value)} rows={2} maxLength={500} required />
@@ -97,6 +143,27 @@ export default function CampaignSessionPanel({
             </label>
             {invalidSuggestions && <p className="form-error">Use at most four suggestions of up to 160 characters each.</p>}
             <button className="primary-button" type="submit" disabled={busy || invalidSuggestions}>Request decision</button>
+          </form>
+        </details>
+      )}
+      {heroes.length > 1 && (
+        <details className="campaign-plan">
+          <summary>Party scenes{scenes.length ? ` (${scenes.length})` : ""}</summary>
+          {scenes.length > 0 && <p>Current scene: {scenes[0].location}</p>}
+          <form onSubmit={(event) => void saveScenes(event)}>
+            <p className="muted small">Give players the same location to group them together.</p>
+            {heroes.map(({ id, name }) => (
+              <label className="field" key={id}>
+                <span>{name}</span>
+                <input value={locationFor(id)} required maxLength={120} disabled={busy || !canPrompt}
+                  onChange={(event) => setLocations((previous) => ({ ...previous, [id]: event.target.value }))} />
+              </label>
+            ))}
+            <button type="submit" className="primary-button" disabled={busy || !canPrompt}>Save scenes</button>
+            {scenes.length > 0 && (
+              <button type="button" className="ghost-button" disabled={busy || !canPrompt}
+                onClick={() => void onSetScenes([]).then((ok) => { if (ok) setLocations({}); })}>Reunite party</button>
+            )}
           </form>
         </details>
       )}
