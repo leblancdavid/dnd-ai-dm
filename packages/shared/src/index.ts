@@ -81,6 +81,7 @@ export const SPELL_KEYS = [
   "shield_of_faith",
   "shatter",
   "fireball",
+  "shield",
 ] as const;
 export type SpellKey = (typeof SPELL_KEYS)[number];
 export const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -242,6 +243,28 @@ export const EndConcentrationSchema = CombatConcentrationSchema.pick({ id: true 
 });
 export type EndConcentrationInput = z.infer<typeof EndConcentrationSchema>;
 
+export const PendingShieldReactionSchema = z.object({
+  id: z.string().min(1).max(200),
+  attackerId: z.string().min(1).max(200),
+  targetId: z.string().min(1).max(200),
+  targetAc: z.number().int(),
+  attack: z.object({
+    natural: z.number().int().min(1).max(20),
+    discarded: z.number().int().min(1).max(20).nullable(),
+    modifier: z.number().int(),
+    total: z.number().int(),
+    mode: z.enum(["normal", "advantage", "disadvantage"]),
+  }),
+});
+export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
+
+const reactionId = PendingShieldReactionSchema.shape.id;
+export const ShieldReactionInputSchema = z.discriminatedUnion("response", [
+  z.object({ response: z.literal("cast"), id: reactionId, slotLevel: z.number().int().min(1).max(9) }),
+  z.object({ response: z.literal("pass"), id: reactionId }),
+]);
+export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
+
 export interface Combatant {
   id: string;
   name: string;
@@ -261,8 +284,9 @@ export interface Combatant {
   zoneId?: string;
   /** Remains in the combat log and roster, but no longer participates in the encounter. */
   withdrawn?: boolean;
-  /** An automatic reaction already spent since this combatant's last turn began. */
+  /** A reaction spent or unavailable until the combatant's next turn begins. */
   reactionSpent?: boolean;
+  shielded?: boolean;
 }
 
 export interface CombatState {
@@ -273,6 +297,7 @@ export interface CombatState {
   /** Missing on encounters saved before action tracking was added. */
   turn?: CombatTurn;
   layout?: EncounterLayout;
+  pendingShield?: PendingShieldReaction;
 }
 
 export const CombatTurnSchema = z.object({

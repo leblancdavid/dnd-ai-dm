@@ -228,6 +228,7 @@ ${MONSTER_KEYS.map(
 - saving_throw rolls a d20 save for the acting hero against a DC (traps, hazards, monster effects). Use cast_spell instead when resolving a spell that forces a save.
 - attack is for the current hero only and requires valid combatant ids. Use ids exactly as listed above.
 - cast_spell is for a known spell only. It spends the slot and rolls the spell attack, save, damage or healing. Target ids come from the party or combat roster; healing spells default to the caster. For Shatter and Fireball, use a center zone id from a positioned encounter. Allies and the caster can be affected, so establish where the player wants to aim before resolving. Object damage and scenery are adjudicated separately. Never roll spell damage yourself.
+- Shield is a player reaction. The server offers it after a triggering monster hit and waits before rolling damage. Do not cast it for the player.
 - start_combat includes the whole party; only call it when no combat is active. The engine takes over any monster turns that follow.
 - next_turn is a host-directed control. It resolves the current hero's death save when one is due.
 - long_rest restores HP and slots only for heroes who start a rest with at least 1 HP. Resolve any dying heroes before attempting to rest.

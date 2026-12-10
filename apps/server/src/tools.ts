@@ -733,6 +733,7 @@ export function buildTools(
           );
         }
         const spell = SPELLS[spellKey];
+        if (spell.castingTime === "reaction") return fail(`${spell.name} must be cast through its reaction prompt.`);
         const known = characterSpells(character);
         if (!known.some((candidate) => candidate.key === spellKey)) {
           return fail(

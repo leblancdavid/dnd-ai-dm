@@ -1,5 +1,5 @@
 import type { CombatState, EndConcentrationInput, Player } from "@dnd/shared";
-import { BESTIARY, SPELLS, combatArmorClass, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero } from "@dnd/rules-engine";
+import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 interface Props {
@@ -59,7 +59,7 @@ export default function CombatTracker({
           );
           const concentration = combatant.concentration;
           const ac = combatArmorClass(combat, combatant);
-          const warded = ac > combatant.ac;
+          const warded = ac > combatant.ac + (combatant.shielded ? SHIELD_AC_BONUS : 0);
 
           return (
             <li
@@ -84,6 +84,7 @@ export default function CombatTracker({
                     {combatant.hp}/{combatant.maxHp} HP
                   </span>
                   <span>AC {ac}{warded ? " (Shield of Faith)" : ""}</span>
+                  {combatant.shielded && <span className="conditions">Shield</span>}
                   {combatant.conditions.length > 0 && (
                     <span className="conditions">
                       {combatant.conditions.join(", ")}
@@ -99,7 +100,7 @@ export default function CombatTracker({
                   <button
                     className="ghost-button"
                     type="button"
-                    disabled={busy}
+                    disabled={busy || Boolean(combat.pendingShield)}
                     onClick={() => onEndConcentration({ id: concentration.id, characterId: combatant.id })}
                   >
                     End concentration
@@ -130,7 +131,7 @@ export default function CombatTracker({
             type="button"
             className="ghost-button"
             onClick={onAdvance}
-            disabled={busy}
+            disabled={busy || Boolean(combat.pendingShield)}
           >
             {current?.kind === "pc" && isDying(current) ? "Roll death save" : "Advance turn"}
           </button>

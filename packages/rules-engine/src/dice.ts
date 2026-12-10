@@ -164,10 +164,23 @@ export function rollAttack(args: {
   criticalOnHit?: boolean;
 }): AttackRollResult {
   const { attackBonus, targetAc, damage, mode = "normal", rng = defaultRng } = args;
-  const attack = rollD20(attackBonus, mode, rng);
+  return resolveRolledAttack(rollD20(attackBonus, mode, rng), targetAc, damage, rng, args.criticalOnHit);
+}
+
+export function attackHits(attack: D20Result, targetAc: number): boolean {
+  return attack.natural === 20 || (attack.natural !== 1 && attack.total >= targetAc);
+}
+
+export function resolveRolledAttack(
+  attack: D20Result,
+  targetAc: number,
+  damage: string,
+  rng: Rng = defaultRng,
+  criticalOnHit = false,
+): AttackRollResult {
   const criticalMiss = attack.natural === 1;
-  const hit = attack.natural === 20 || (!criticalMiss && attack.total >= targetAc);
-  const critical = hit && (attack.natural === 20 || args.criticalOnHit === true);
+  const hit = attackHits(attack, targetAc);
+  const critical = hit && (attack.natural === 20 || criticalOnHit);
 
   let damageRoll: Roll | null = null;
   if (hit) {

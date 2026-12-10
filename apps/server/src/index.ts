@@ -27,6 +27,7 @@ import {
   RULESET,
   SendMessageSchema,
   SessionStatusSchema,
+  ShieldReactionInputSchema,
   TakeFeatSchema,
   UpdateCharacterSchema,
   UpdatePlayerSchema,
@@ -43,12 +44,14 @@ import {
   type Player,
   type RequestDecisionInput,
   type Scenario,
+  type ShieldReactionInput,
   type TableEvent,
   type TableState,
   type TurnInfo,
 } from "@dnd/shared";
 import {
   MONSTER_KEYS,
+  SHIELD_AC_BONUS,
   SPELLS,
   advanceTurn,
   applyAbilityIncrease,
@@ -71,8 +74,11 @@ import {
   resolveCombatDeathSave,
   resolvePlayerMove,
   resolveRetreat,
+  resolveShieldReaction,
   rollDeathSave,
   spendCombatAction,
+  spendSpellSlot,
+  shieldSpellSlots,
   startCombat,
   supportsCombatSpell,
   stabilizationTargets,
@@ -128,6 +134,7 @@ import { generateScenario } from "./scenario";
 import { buildTools, createToolContext } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const SHIELD_PENDING = "Resolve the pending Shield reaction first.";
 
 // The SSE endpoint carries its bearer token in the query string because
 // EventSource cannot set headers. Strip query strings from request logs so
@@ -410,7 +417,11 @@ function deathSaveMessage(campaignId: string, save: NonNullable<ReturnType<typeo
   };
 }
 
-function persistMonsterTurn(campaignId: string, result: MonsterTurnResult): void {
+function persistMonsterTurn(
+  campaignId: string,
+  result: MonsterTurnResult,
+  reaction?: { input: ShieldReactionInput; updatedCaster?: Character },
+): void {
   const messages: ChatMessage[] = [];
   if (result.log) {
     const message = dmMessage(campaignId, result.log);
@@ -422,16 +433,41 @@ function persistMonsterTurn(campaignId: string, result: MonsterTurnResult): void
         result: result.action,
       }];
     }
+    const pending = result.state.pendingShield;
+    if (pending) {
+      message.toolEvents.push({
+        name: "shield_trigger",
+        input: { attackerId: pending.attackerId, targetId: pending.targetId },
+        result: { attack: pending.attack, targetAc: pending.targetAc },
+      });
+    }
+    if (reaction) {
+      message.toolEvents.push({
+        name: "shield_reaction",
+        input: reaction.input,
+        result: reaction.input.response === "cast"
+          ? { response: "cast", slotLevel: reaction.input.slotLevel, bonusAc: SHIELD_AC_BONUS }
+          : { response: "pass" },
+      });
+    }
     messages.push(message);
   }
   if (result.outcome !== "ongoing") {
     messages.push(dmMessage(campaignId, combatOutcomeMessage(result.outcome)));
   }
   inTransaction(() => {
+    if (reaction?.updatedCaster) updateCharacter(reaction.updatedCaster);
     persistCombat(campaignId, result.state);
     for (const message of messages) insertMessage(message);
   });
   for (const message of messages) broadcast(campaignId, { type: "message", message });
+}
+
+function resolveEnemyTurn(combat: CombatState) {
+  return resolveMonsterTurn(combat, undefined, (target) => {
+    const character = getCharacterById(target.id);
+    return Boolean(character?.playerId && shieldSpellSlots(character).length);
+  });
 }
 
 /**
@@ -445,14 +481,14 @@ function runMonsterTurns(campaignId: string): void {
     const current = combat.combatants[combat.turnIndex] ?? null;
     if (!current || current.kind !== "monster") return;
 
-    const result = resolveMonsterTurn(combat);
+    const result = resolveEnemyTurn(combat);
     if (!result) return;
 
     persistMonsterTurn(campaignId, result);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
 
-    if (result.outcome !== "ongoing") return;
+    if (result.outcome !== "ongoing" || result.state.pendingShield) return;
   }
 }
 
@@ -1062,7 +1098,9 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
   if (!isHost && !isOwner) {
     return reply.code(403).send({ error: "You can only remove your own character." });
   }
-  if (!isHost && getCombat(auth.campaign.id)?.active) {
+  const combat = getCombat(auth.campaign.id);
+  if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (!isHost && combat?.active) {
     return reply
       .code(409)
       .send({ error: "You cannot retire a character during combat." });
@@ -1337,7 +1375,9 @@ app.delete("/api/table/players/:id", async (request, reply) => {
 
   const { id } = request.params as { id: string };
   const { session } = getCampaignPlay(auth.campaign.id);
-  if (session.decision?.playerId === id || (session.status === "paused" && getCombat(auth.campaign.id)?.active)) {
+  const combat = getCombat(auth.campaign.id);
+  if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (session.decision?.playerId === id || (session.status === "paused" && combat?.active)) {
     return reply.code(409).send({ error: "Resolve the player's pending decision or resume combat before removing the seat." });
   }
   const target = getPlayerById(id);
@@ -1429,6 +1469,7 @@ app.post("/api/table/actions", async (request, reply) => {
       .send({ error: "The table is resolving the current turn. Wait a moment." });
   }
 
+  if (getCombat(campaignId)?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
   const turn = computeTurn(campaignId);
   if (auth.player.role !== "dm" && turn.mode === "combat") {
     if (!turn.activePlayerId) {
@@ -1485,6 +1526,41 @@ app.post("/api/table/actions", async (request, reply) => {
   return reply.code(202).send({ ok: true, turn: computeTurn(campaignId) });
 });
 
+app.post("/api/table/combat/reactions", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  if (resolving.has(campaignId)) return reply.code(409).send({ error: "Wait for the current action to resolve." });
+  const input = ShieldReactionInputSchema.parse(request.body);
+  const combat = getCombat(campaignId);
+  if (!combat?.active || combat.pendingShield?.id !== input.id) {
+    return reply.code(409).send({ error: "That reaction is no longer pending." });
+  }
+  const character = getCharacterById(combat.pendingShield.targetId);
+  if (!character || character.campaignId !== campaignId) return reply.code(409).send({ error: "The target is no longer at this table." });
+  if (character.playerId !== auth.player.id && !(auth.player.role === "dm" && input.response === "pass")) {
+    return reply.code(403).send({ error: "Only the targeted hero's owner can cast Shield or pass. The host can pass on their behalf." });
+  }
+  let updatedCaster: Character | undefined;
+  if (input.response === "cast") {
+    if (!shieldSpellSlots(character).includes(input.slotLevel)) {
+      return reply.code(409).send({ error: "Prepare Shield and choose an available spell slot." });
+    }
+    const spent = spendSpellSlot(character, input.slotLevel);
+    if (!spent.ok) return reply.code(409).send({ error: spent.error });
+    updatedCaster = spent.character;
+  }
+  const result = resolveShieldReaction(combat, input.response === "cast");
+  if (!result) return reply.code(409).send({ error: "That reaction cannot be resolved." });
+  persistMonsterTurn(campaignId, result, { input, updatedCaster });
+  runMonsterTurns(campaignId);
+  broadcastState(campaignId);
+  broadcastTurn(campaignId);
+  return { ok: true, turn: computeTurn(campaignId) };
+});
+
 app.post("/api/table/combat/concentration/end", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -1501,6 +1577,7 @@ app.post("/api/table/combat/concentration/end", async (request, reply) => {
   if (blocked) return reply.code(409).send({ error: blocked });
   if (resolving.has(campaignId)) return reply.code(409).send({ error: "Wait for the current action to resolve." });
   const combat = getCombat(campaignId);
+  if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
   const caster = combat?.combatants.find(({ id }) => id === characterId);
   if (!combat?.active || caster?.concentration?.id !== id) {
     return reply.code(409).send({ error: "That spell is no longer active." });
@@ -1533,6 +1610,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   }
   const input = CombatActionSchema.parse(request.body);
   const combat = getCombat(campaignId);
+  if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
   const actor = combat ? currentCombatant(combat) : null;
   if (!combat?.active || !actor) return reply.code(409).send({ error: "There is no active combat turn." });
   const character = getCharacterById(actor.id);
@@ -1804,9 +1882,10 @@ app.post("/api/table/advance", async (request, reply) => {
     return reply.code(409).send({ error: "There is no active combat." });
   }
 
+  if (combat.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
   const current = currentCombatant(combat);
   if (current?.kind === "monster") {
-    const result = resolveMonsterTurn(combat);
+    const result = resolveEnemyTurn(combat);
     if (result) persistMonsterTurn(auth.campaign.id, result);
   } else if (current && isDying(current)) {
     const save = resolveCombatDeathSave(combat);

@@ -7,6 +7,7 @@ import {
   CombatTurnSchema,
   EncounterLayoutSchema,
   GuidingLightSchema,
+  PendingShieldReactionSchema,
   LifeStateSchema,
   FeatKeySchema,
   SkillSchema,
@@ -15,6 +16,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
+import { attackHits } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -46,7 +48,7 @@ const health = {
 };
 
 const ArchiveSchema = z.object({
-  version: z.number().int().min(1).max(7),
+  version: z.number().int().min(1).max(8),
   play: CampaignPlaySchema.optional(),
   campaign: z.object({
     id,
@@ -95,6 +97,7 @@ const ArchiveSchema = z.object({
     turnIndex: nonnegative,
     turn: CombatTurnSchema.optional(),
     layout: EncounterLayoutSchema.optional(),
+    pendingShield: PendingShieldReactionSchema.optional(),
     combatants: z.array(z.object({
       id,
       name: z.string(),
@@ -108,6 +111,7 @@ const ArchiveSchema = z.object({
       zoneId: id.optional(),
       withdrawn: z.boolean().optional(),
       reactionSpent: z.boolean().optional(),
+      shielded: z.boolean().optional(),
       guidingLight: GuidingLightSchema.optional(),
       concentration: CombatConcentrationSchema.optional(),
     })),
@@ -177,6 +181,15 @@ function hasValidLinks(archive: Archive): boolean {
     return false;
   }
 
+  if (combat?.pendingShield) {
+    const { attackerId, targetId, attack, targetAc } = combat.pendingShield;
+    const attacker = combat.combatants[combat.turnIndex];
+    const target = combat.combatants.find(({ id }) => id === targetId);
+    if (!combat.active || attacker?.id !== attackerId || attacker.kind !== "monster" || attacker.hp <= 0 ||
+      target?.kind !== "pc" || target.hp <= 0 || target.withdrawn || target.reactionSpent || target.shielded ||
+      attack.total !== attack.natural + attack.modifier || !attackHits(attack, targetAc)) return false;
+  }
+
   return !combat || (
     uniqueIds(combat.combatants) &&
     combat.combatants.every(({ hp, maxHp, kind, life }) =>
@@ -200,7 +213,7 @@ function hasValidLinks(archive: Archive): boolean {
 export function exportCampaign(campaign: Campaign): Archive {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
-    version: 7,
+    version: 8,
     play: getCampaignPlay(campaign.id),
     campaign: metadata,
     players: getPlayers(campaign.id),
@@ -239,6 +252,14 @@ export function importCampaign(input: unknown) {
     const combat = archive.combat && {
       ...archive.combat,
       ...(archive.combat.turn && { turn: { ...archive.combat.turn, id: newId() } }),
+      ...(archive.combat.pendingShield && {
+        pendingShield: {
+          ...archive.combat.pendingShield,
+          id: newId(),
+          attackerId: combatantIds.get(archive.combat.pendingShield.attackerId)!,
+          targetId: combatantIds.get(archive.combat.pendingShield.targetId)!,
+        },
+      }),
       combatants: archive.combat.combatants.map((combatant) => ({
         ...combatant,
         id: combatantIds.get(combatant.id)!,

@@ -294,6 +294,18 @@ export const SPELLS: Record<SpellKey, Spell> = {
     upcastDice: 1,
     description: "Creatures within 20 feet of the chosen point make a Dexterity save, taking half damage on a success.",
   },
+  shield: {
+    key: "shield",
+    name: "Shield",
+    level: 1,
+    school: "abjuration",
+    classes: ["wizard"],
+    castingTime: "reaction",
+    range: "Self",
+    duration: "Until the start of your next turn",
+    resolution: "utility",
+    description: "React to a monster's hit for +5 AC against that attack and until your next turn starts.",
+  },
 };
 
 /** SRD spell slots for full casters (wizard, cleric), indexed by level - 1. */
@@ -609,6 +621,13 @@ export function remainingSlots(
 ): number {
   const max = spellSlotsFor(character.className, character.level)[spellLevel - 1] ?? 0;
   return Math.max(0, max - (character.slotsUsed[spellLevel - 1] ?? 0));
+}
+
+export function shieldSpellSlots(character: SpellCaster & SpellPreparer): number[] {
+  if (!characterSpells(character).some(({ key }) => key === "shield")) return [];
+  return spellSlotsFor(character.className, character.level)
+    .map((_, index) => index + 1)
+    .filter((level) => remainingSlots(character, level) > 0);
 }
 
 export type SpendSlotResult<T> =

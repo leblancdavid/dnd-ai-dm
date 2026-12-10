@@ -1,10 +1,13 @@
 import type { Ability, Character, Combatant, CombatConcentration, CombatState, CombatTurn, EncounterLayout } from "@dnd/shared";
 import {
   abilityModifier,
+  attackHits,
+  resolveRolledAttack,
   rollAttack,
   rollD20,
   savingThrow,
   type RollMode,
+  type D20Result,
   type Rng,
   defaultRng,
 } from "./dice";
@@ -233,12 +236,13 @@ export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng
 function beginTurn(state: CombatState, turnIndex: number, round = state.round): CombatState {
   const actor = state.combatants[turnIndex];
   const expires = actor?.concentration && actor.concentration.expiresRound <= round;
-  const combatants = actor && (actor.reactionSpent || actor.conditions.includes("dodging") || expires)
+  const combatants = actor && (actor.reactionSpent || actor.shielded || actor.conditions.includes("dodging") || expires)
     ? state.combatants.map((candidate) =>
       candidate.id === actor.id
         ? {
           ...candidate,
           reactionSpent: false,
+          ...(candidate.shielded && { shielded: undefined }),
           conditions: candidate.conditions.filter((condition) => condition !== "dodging"),
           ...(expires && { concentration: undefined }),
         }
@@ -251,7 +255,7 @@ export function advanceTurn(state: CombatState): {
   state: CombatState;
   outcome: CombatOutcome;
 } {
-  if (!state.active || state.combatants.length === 0) {
+  if (!state.active || state.pendingShield || state.combatants.length === 0) {
     return { state, outcome: "ongoing" };
   }
 
@@ -276,6 +280,11 @@ export function advanceTurn(state: CombatState): {
     }
     const combatant = state.combatants[index];
     if (combatant && hasInitiative(combatant)) break;
+    if (combatant?.shielded) {
+      combatants = combatants.map((candidate) =>
+        candidate.id === combatant.id ? { ...candidate, shielded: undefined, reactionSpent: false } : candidate,
+      );
+    }
   }
 
   return { state: beginTurn({ ...state, combatants }, index, round), outcome: "ongoing" };
@@ -370,6 +379,7 @@ export interface MonsterTurnResult {
 }
 
 const MELEE_REACH = 5;
+export const SHIELD_AC_BONUS = 5;
 
 const incapacitatingConditions = new Set(["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"]);
 const stopsDodging = new Set([...incapacitatingConditions, "grappled", "restrained"]);
@@ -383,7 +393,7 @@ export function combatArmorClass(state: CombatState, target: Combatant, attacker
   const warded = state.active && state.combatants.some((caster) =>
     caster.concentration?.spell === "shield_of_faith" && caster.concentration.targetId === target.id && canConcentrate(caster),
   );
-  return target.ac + (warded ? 2 : 0) + (attacker ? encounterCoverBonus(state, attacker, target) : 0);
+  return target.ac + (warded ? 2 : 0) + (target.shielded ? SHIELD_AC_BONUS : 0) + (attacker ? encounterCoverBonus(state, attacker, target) : 0);
 }
 
 export type ConcentrationCheck = {
@@ -494,20 +504,18 @@ export function clearGuidingLight(target: Combatant): Combatant {
   };
 }
 
-function rollMonsterAttack(state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rng: Rng) {
+function rollMonsterAttack(state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rng: Rng): D20Result {
   const stats: Monster = BESTIARY[kind];
   const packTactics = stats.packTactics && state.combatants.some((ally) =>
     ally.kind === monster.kind && ally.id !== monster.id && canTakeTurn(ally) &&
     !ally.conditions.some((condition) => incapacitatingConditions.has(condition)) &&
     (encounterDistance(state, ally, target) ?? Infinity) <= MELEE_REACH,
   );
-  const attack = rollAttack({
-    attackBonus: stats.attackBonus,
-    targetAc: combatArmorClass(state, target, monster),
-    damage: stats.damage,
-    mode: combatAttackMode(monster, target, packTactics),
-    rng,
-  });
+  return rollD20(stats.attackBonus, combatAttackMode(monster, target, packTactics), rng);
+}
+
+function applyMonsterAttack(state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rolled: D20Result, rng: Rng) {
+  const attack = resolveRolledAttack(rolled, combatArmorClass(state, target, monster), BESTIARY[kind].damage, rng);
   const damage = attack.hit ? (attack.damage?.total ?? 0) : 0;
   const afterAttack = clearGuidingLight(target);
   const { target: wounded, concentration } = resolveCombatDamage(afterAttack, damage, attack.critical, rng);
@@ -560,7 +568,8 @@ function reactToDeparture(state: CombatState, actor: Combatant, destination: str
   const spent = new Set<string>();
   let mover = actor;
   for (const { enemy, kind } of opportunityAttackers(state, actor, destination)) {
-    const { action, summary, wounded } = rollMonsterAttack(state, enemy, kind, mover, rng);
+    const rolled = rollMonsterAttack(state, enemy, kind, mover, rng);
+    const { action, summary, wounded } = applyMonsterAttack(state, enemy, kind, mover, rolled, rng);
     spent.add(enemy.id);
     reactions.push({ action, log: `${enemy.name} makes an opportunity attack against ${actor.name}: ${summary}` });
     mover = wounded;
@@ -662,15 +671,15 @@ function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[
 }
 
 /**
- * Resolves a monster's whole turn: pick a living hero, roll one attack, apply
- * damage, then advance initiative. This is deterministic engine territory; the
- * language model only narrates the resulting log.
+ * Pick a living hero and roll one attack. Persist the roll and stop if the
+ * target can react; otherwise resolve damage and advance initiative.
  */
 export function resolveMonsterTurn(
   state: CombatState,
   rng: Rng = defaultRng,
+  canOfferShield?: (target: Combatant) => boolean,
 ): MonsterTurnResult | null {
-  if (!state.active) return null;
+  if (!state.active || state.pendingShield) return null;
   const current = currentCombatant(state);
   if (!current || current.kind !== "monster") return null;
 
@@ -713,18 +722,50 @@ export function resolveMonsterTurn(
     Math.max(0, Math.floor(rng() * inReach.length)),
   );
   const target = inReach[pick] as Combatant;
-  const { action, summary, wounded } = rollMonsterAttack(approach.state, approach.monster, current.monsterKind, target, rng);
-  const combatants = approach.state.combatants.map((combatant) =>
-    combatant.id === target.id ? wounded : combatant,
-  );
-  const advanced = advanceTurn({ ...approach.state, combatants });
+  const rolled = rollMonsterAttack(approach.state, approach.monster, current.monsterKind, target, rng);
+  const targetAc = combatArmorClass(approach.state, target, approach.monster);
+  if (attackHits(rolled, targetAc) && canReactWithShield(target) && canOfferShield?.(target)) {
+    return {
+      state: {
+        ...approach.state,
+        pendingShield: { id: randomId(), attackerId: current.id, targetId: target.id, attack: rolled, targetAc },
+      },
+      outcome: "ongoing",
+      action: null,
+      log: `${moved}${current.name}'s attack would hit ${target.name} (${rolled.total} vs AC ${targetAc}). Waiting for a Shield reaction.`,
+    };
+  }
+  const result = finishMonsterTurn(approach.state, approach.monster, current.monsterKind, target, rolled, rng);
+  return { ...result, log: `${moved}${result.log}` };
+}
 
+function finishMonsterTurn(
+  state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rolled: D20Result, rng: Rng,
+): MonsterTurnResult {
+  const { action, summary, wounded } = applyMonsterAttack(state, monster, kind, target, rolled, rng);
+  const combatants = state.combatants.map((combatant) => combatant.id === target.id ? wounded : combatant);
+  const advanced = advanceTurn({ ...state, pendingShield: undefined, combatants });
   return {
-    state: advanced.state,
-    outcome: advanced.outcome,
+    ...advanced,
     action,
-    log: `${moved}${current.name} attacks ${target.name}: ${summary}`,
+    log: `${monster.name} attacks ${target.name}: ${summary}`,
   };
+}
+
+function canReactWithShield(actor: Combatant): boolean {
+  return actor.kind === "pc" && canConcentrate(actor) && !actor.reactionSpent && !actor.shielded;
+}
+
+export function resolveShieldReaction(state: CombatState, cast: boolean, rng: Rng = defaultRng): MonsterTurnResult | null {
+  const pending = state.pendingShield;
+  const attacker = currentCombatant(state);
+  if (!state.active || !pending || attacker?.id !== pending.attackerId || !attacker.monsterKind || !isMonsterKey(attacker.monsterKind)) return null;
+  const target = state.combatants.find(({ id }) => id === pending.targetId);
+  if (!target || (cast && !canReactWithShield(target))) return null;
+  const protectedTarget = cast ? { ...target, shielded: true, reactionSpent: true } : target;
+  const result = finishMonsterTurn(state, attacker, attacker.monsterKind, protectedTarget, pending.attack, rng);
+  const response = cast ? "casts Shield" : "passes on Shield";
+  return { ...result, log: `${target.name} ${response}. ${result.log}` };
 }
 
 export function downCondition(kind: Combatant["kind"]): string {

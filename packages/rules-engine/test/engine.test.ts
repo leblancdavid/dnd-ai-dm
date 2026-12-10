@@ -38,6 +38,7 @@ import {
   proficiencyBonus,
   removeCombatant,
   resolveMonsterTurn,
+  resolveShieldReaction,
   resolveCombatDamage,
   resolveCombatDeathSave,
   resolvePlayerMove,
@@ -115,6 +116,30 @@ const character: Character = {
 };
 
 describe("supplies and tactical effects", () => {
+  it("keeps Shield active against the next monster and expires it when the hero's turn begins", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "goblin", count: 2 }], rng: seq(0, 0.99, 0.9),
+    });
+    const prepared = () => true;
+    const warned = resolveMonsterTurn(combat, seq(0, 0.65), prepared);
+    expect(warned?.state.pendingShield?.attack.total).toBe(18);
+    expect(warned?.action).toBeNull();
+    expect(advanceTurn(warned!.state).state).toBe(warned!.state);
+    const noDamage = () => { throw new Error("Shield blocked the original hit"); };
+    const shielded = resolveShieldReaction(warned!.state, true, noDamage);
+    expect(shielded?.action?.attack).toMatchObject({ hit: false, targetAc: character.ac + 5 });
+    const protectedHero = shielded!.state.combatants.find(({ id }) => id === character.id)!;
+    expect(protectedHero.reactionSpent).toBe(true);
+    expect(protectedHero.shielded).toBe(true);
+    const second = resolveMonsterTurn(shielded!.state, seq(0, 0.65), prepared);
+    expect(second?.state.pendingShield).toBeUndefined();
+    expect(second?.action?.attack).toMatchObject({ hit: false, targetAc: character.ac + 5 });
+    const actingHero = second!.state.combatants[second!.state.turnIndex];
+    expect(actingHero.id).toBe(character.id);
+    expect(actingHero.shielded).toBeUndefined();
+    expect(actingHero.reactionSpent).toBe(false);
+  });
+
   it("checks concentration against the damage taken and drops it without a roll when the caster is downed", () => {
     const combat = startCombat({
       characters: [character], monsters: [{ kind: "goblin", count: 1 }], rng: seq(0.99, 0),
@@ -982,8 +1007,7 @@ describe("spells", () => {
     expect(options).toContain("magic_missile");
     expect(options).not.toContain("fire_bolt");
     expect(maxPreparedSpells(wizard)).toBe(4);
-    // Only three level-1 wizard spells exist in the compact list.
-    expect(prepareCapFor(wizard)).toBe(3);
+    expect(prepareCapFor(wizard)).toBe(4);
 
     const spells = characterSpells({
       ...wizard,
@@ -1002,6 +1026,7 @@ describe("spells", () => {
       "magic_missile",
       "burning_hands",
       "thunderwave",
+      "shield",
     ]);
 
     const pruned = normalizePreparedSpells({

@@ -20,6 +20,7 @@ import CampaignPlanPanel from "./CampaignPlanPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
 import CampaignJournal from "./CampaignJournal";
 import SuppliesPanel from "./SuppliesPanel";
+import ShieldReactionPanel from "./ShieldReactionPanel";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
@@ -355,6 +356,9 @@ export default function TableView({ session, onLeave }: Props) {
     state.characters.find((character) => character.id === state.me.characterId) ??
     state.characters.find((character) => character.playerId === state.me.id) ??
     null;
+  const pendingShield = combat?.pendingShield;
+  const reactionTarget = state.characters.find(({ id }) => id === pendingShield?.targetId);
+  const ownsReaction = reactionTarget?.playerId === state.me.id;
   const editingCharacter = editingCharacterId
     ? (state.characters.find(
         (character) => character.id === editingCharacterId,
@@ -370,7 +374,7 @@ export default function TableView({ session, onLeave }: Props) {
   const paused = campaignSession.status === "paused";
   const resolving = state.turn.mode === "resolving";
   const canAct =
-    !paused && !resolving &&
+    !paused && !resolving && !pendingShield &&
     (decision ? isMyDecision : isDm || !combat || (isMyTurn && !needsDeathSave));
   const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
 
@@ -399,6 +403,10 @@ export default function TableView({ session, onLeave }: Props) {
     turnClass = "turn-resolving";
     turnKicker = "Resolving";
     turnText = "The Dungeon Master is rolling dice and narrating…";
+  } else if (pendingShield) {
+    turnClass = ownsReaction ? "turn-your" : "turn-wait";
+    turnKicker = ownsReaction ? "Your reaction" : "Shield reaction";
+    turnText = ownsReaction ? "Cast Shield or let the hit resolve." : `Waiting for ${reactionTarget?.name ?? "the targeted hero"} to respond.`;
   } else if (combat && current) {
     if (needsDeathSave) {
       turnClass = isMyTurn ? "turn-your" : "turn-wait";
@@ -618,6 +626,18 @@ export default function TableView({ session, onLeave }: Props) {
             draft={draft}
             myPlayerId={state.me.id}
           />
+
+          {pendingShield && reactionTarget && (isDm || ownsReaction) && (
+            <ShieldReactionPanel
+              key={pendingShield.id}
+              reaction={pendingShield}
+              target={reactionTarget}
+              attackerName={current?.name ?? "The monster"}
+              isOwner={ownsReaction}
+              disabled={paused || resolving || busy}
+              onRespond={(input) => void runControl(() => api.shieldReaction(session.token, input))}
+            />
+          )}
 
           {combat && isMyTurn && needsDeathSave && current && (
             <div className="combat-actions">

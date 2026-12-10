@@ -918,6 +918,91 @@ describe("campaign plans and session decisions", () => {
 });
 
 describe("structured combat", () => {
+  it("saves an incoming attack while Shield waits, then resolves cast or host pass without rerolling", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A ruined study", tone: "heroic" },
+    })).body as SessionResponse;
+    const join = async (name: string) => (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name },
+    })).body as SessionResponse;
+    const owner = await join("Ada");
+    const observer = await join("Bri");
+    const heroResult = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    assert.equal(heroResult.status, 200);
+    const wizard = heroResult.body as Character;
+    assert.equal((await api("POST", `/api/table/characters/${wizard.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["shield"] },
+    })).status, 200);
+    const dice = [0, 0.99];
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "goblin", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => dice.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const rolledNatural = wizard.ac - 3;
+    const rolls = [0, (rolledNatural - 0.5) / 20];
+    t.mock.method(Math, "random", () => {
+      assert.ok(rolls.length, "Do not reroll the attack or roll damage before the player responds");
+      return rolls.shift()!;
+    });
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const live = await table(owner.token);
+    const pending = live.combat?.pendingShield;
+    assert.ok(pending);
+    assert.equal(rolls.length, 0);
+    assert.equal(pending.targetId, wizard.id);
+    assert.equal(live.combat?.combatants.find(({ id }) => id === pending.attackerId)?.zoneId, "middle");
+    assert.equal(pending.attack.total, wizard.ac + 1);
+    assert.equal(live.characters[0].hp, wizard.hp);
+    assert.deepEqual(live.characters[0].slotsUsed, []);
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 409);
+    assert.equal((await api("POST", "/api/table/actions", { token: host.token, body: { content: "Skip the attack" } })).status, 409);
+
+    const replyTo = (token: string, body: object) => api("POST", "/api/table/combat/reactions", { token, body });
+    const cast = { id: pending.id, response: "cast", slotLevel: 1 };
+    assert.equal((await replyTo(observer.token, cast)).status, 403);
+    assert.equal((await replyTo(host.token, cast)).status, 403);
+    assert.equal((await replyTo(owner.token, { ...cast, slotLevel: 9 })).status, 409);
+
+    const session = (token: string, status: "active" | "paused") => api("PATCH", "/api/table/session", { token, body: { status } });
+    assert.equal((await session(host.token, "paused")).status, 200);
+    assert.equal((await replyTo(owner.token, cast)).status, 409);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201);
+    const copy = restored.body as SessionResponse;
+    const copied = copy.state.combat?.pendingShield;
+    assert.ok(copied);
+    assert.notEqual(copied.id, pending.id);
+    assert.notEqual(copied.attackerId, pending.attackerId);
+    assert.equal(copied.targetId, copy.state.characters[0].id);
+    assert.deepEqual(copied.attack, pending.attack);
+
+    assert.equal((await session(host.token, "active")).status, 200);
+    assert.equal((await replyTo(owner.token, cast)).status, 200);
+    assert.equal((await replyTo(owner.token, cast)).status, 409);
+    const castState = await table(owner.token);
+    assert.equal(castState.combat?.pendingShield, undefined);
+    assert.equal(castState.turn.activeCombatantId, wizard.id);
+    assert.deepEqual(castState.characters[0].slotsUsed, [1]);
+    assert.equal(castState.characters[0].hp, wizard.hp);
+    assert.match(castState.messages.at(-1)?.content ?? "", /casts Shield.*MISS/);
+
+    assert.equal((await session(copy.token, "active")).status, 200);
+    assert.equal((await replyTo(copy.token, { id: pending.id, response: "pass" })).status, 409);
+    rolls.push(0);
+    assert.equal((await replyTo(copy.token, { id: copied.id, response: "pass" })).status, 200);
+    assert.deepEqual(rolls, []);
+    const passed = await table(copy.token);
+    assert.equal(passed.combat?.pendingShield, undefined);
+    assert.equal(passed.characters[0].hp, wizard.hp - 3);
+    assert.deepEqual(passed.characters[0].slotsUsed, []);
+    assert.match(passed.messages.at(-1)?.content ?? "", /passes on Shield.*HIT/);
+  });
+
   it("resolves a zone spell against enemies and allies with one damage roll and individual saves", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A rock quarry", tone: "heroic" },

@@ -62,6 +62,10 @@ invent a roll or quietly heal a character.
   on an in-range zone and preview the creatures affected, including allies and
   themselves. The engine rolls damage once and resolves a separate save for
   each affected creature. Distances are measured between zones.
+- **Player reactions** — a wizard with Shield prepared and a slot available
+  can cast or pass when a monster's regular attack would hit. The attack roll
+  is saved while the table waits. Shield adds +5 AC against that hit and
+  until the wizard's next turn. The host can pass for a disconnected player.
 - **Supplies and equipment** — prepared rewards can give a usable healing potion
   or equipment from a small catalog. Heroes can change equipped gear in free
   play and spend Hit Dice on a short rest. Fighters can use Second Wind once per
@@ -273,6 +277,8 @@ SQLite file. Delete it to reset.
   current turn ID.
 - `POST /api/table/combat/concentration/end` — the caster's owner or the host
   ends the named concentration effect without spending an action.
+- `POST /api/table/combat/reactions` — the attacked wizard can cast Shield or
+  pass; the host can pass on their behalf. Uses the saved reaction ID.
 - `POST /api/table/characters/:id/supplies` — owner or host equips gear, drinks
   a potion, uses Second Wind, or spends Hit Dice outside combat.
 - `POST /api/table/characters/:id/recovery` — host resolves a death save or
