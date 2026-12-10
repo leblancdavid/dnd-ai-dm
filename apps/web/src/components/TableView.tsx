@@ -768,6 +768,7 @@ export default function TableView({ session, onLeave }: Props) {
         {!streamMode && (
           <>
             <span className="role-badge">{isDm ? "DM console" : "Player"}</span>
+            <a className="ghost-button" href="#/rules" target="_blank" rel="noreferrer">Rules</a>
             <button type="button" className="ghost-button" onClick={onLeave}>Leave</button>
           </>
         )}

@@ -2582,9 +2582,18 @@ button:disabled {
   gap: 6px;
 }
 
+.creator .ability select {
+  max-width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line-bright);
+  border-radius: 4px;
+}
+
 .preview-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
   margin: 0;
 }
@@ -3304,5 +3313,33 @@ button:disabled {
 
 .prepared-panel .primary-button {
   width: 100%;
+}
+
+.reference-main {
+  width: min(100% - 2rem, 58rem);
+  margin: 2rem auto;
+}
+
+.reference-entry {
+  border-bottom: 1px solid var(--line);
+  padding: 0.75rem 0;
+}
+
+.reference-entry summary {
+  cursor: pointer;
+}
+
+.reference-table {
+  overflow-x: auto;
+}
+
+.reference-table th,
+.reference-table td {
+  padding: 0.35rem 0.6rem;
+  text-align: left;
+}
+
+.reference-main footer {
+  margin-top: 2rem;
 }
 

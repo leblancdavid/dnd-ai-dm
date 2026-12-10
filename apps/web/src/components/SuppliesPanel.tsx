@@ -13,8 +13,9 @@ export default function SuppliesPanel({ character, disabled, onUse }: Props) {
   const { revision, healingPotions, hitDiceSpent, secondWindSpent, equipment } = characterSupplies(character);
   const remaining = Math.max(0, character.level - hitDiceSpent);
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
-  const minimumDice = secondWindSpent ? 0 : 1;
-  const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || secondWindSpent);
+  const hasShortRestRecovery = secondWindSpent || (character.className === "warlock" && character.slotsUsed.some((used) => used > 0));
+  const minimumDice = hasShortRestRecovery ? 0 : 1;
+  const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || hasShortRestRecovery);
   const diceToSpend = canHeal ? Math.min(remaining, Math.max(minimumDice, dice)) : 0;
   return (
     <details>

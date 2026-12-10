@@ -8,3 +8,4 @@ export * from "./supplies";
 export * from "./encounter-layout";
 export * from "./spells";
 export * from "./feats";
+export * from "./lineages";

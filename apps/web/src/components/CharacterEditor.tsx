@@ -72,6 +72,7 @@ export default function CharacterEditor({
             value={ancestry}
             onChange={(event) => setAncestry(event.target.value)}
             list="editor-ancestry-options"
+            readOnly={!!character.lineage}
             maxLength={60}
             required
           />

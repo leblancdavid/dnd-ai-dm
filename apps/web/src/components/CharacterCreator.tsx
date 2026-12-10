@@ -1,20 +1,33 @@
 import { useMemo, useState, type FormEvent } from "react";
 import {
   ABILITIES,
+  ABILITY_LABELS,
   CLASS_NAMES,
+  LINEAGE_KEYS,
+  SKILLS,
+  SKILL_LABELS,
+  type Ability,
   type AbilityScores,
   type Character,
   type ClassName,
+  type Lineage,
+  type Skill,
 } from "@dnd/shared";
 import {
   CLASS_PRESETS,
+  LINEAGES,
+  characterWeapon,
+  classSkillOptions,
   createCharacterDraft,
+  defaultClassSkills,
   rollAbilitiesFor,
   standardArrayFor,
+  walkingSpeedFor,
 } from "@dnd/rules-engine";
 import { api } from "../api";
-import { ANCESTRIES } from "../ancestries";
 import { mod, signed } from "../format";
+
+const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
 
 interface Props {
   token: string;
@@ -28,33 +41,50 @@ function errorMessage(error: unknown): string {
 
 export default function CharacterCreator({ token, playerName, onCreated }: Props) {
   const [name, setName] = useState("");
-  const [ancestry, setAncestry] = useState("Human");
+  const [lineageKey, setLineageKey] = useState<Lineage["key"] | "custom">("human");
+  const [customAncestry, setCustomAncestry] = useState("");
+  const [halfElfAbilities, setHalfElfAbilities] = useState<Extract<Lineage, { key: "half_elf" }>["abilityChoices"]>(["dex", "con"]);
+  const [halfElfSkills, setHalfElfSkills] = useState<[Skill, Skill]>(["perception", "persuasion"]);
+  const [skillPicks, setSkillPicks] = useState<Skill[]>();
   const [className, setClassName] = useState<ClassName>("fighter");
   const [method, setMethod] = useState<"standard" | "rolled">("standard");
   const [rolls, setRolls] = useState<Record<string, AbilityScores>>({});
+  const [assigned, setAssigned] = useState<AbilityScores>();
   const [backstory, setBackstory] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const preset = CLASS_PRESETS[className];
   const abilities = useMemo(() => {
+    if (assigned) return assigned;
     if (method === "rolled" && rolls[className]) return rolls[className];
     return standardArrayFor(preset);
-  }, [method, rolls, className, preset]);
+  }, [assigned, method, rolls, className, preset]);
 
-  const preview = useMemo(
-    () =>
-      createCharacterDraft({
-        name: name.trim() || "Your hero",
-        ancestry: ancestry.trim() || "Human",
-        className,
-        abilities,
-      }),
-    [name, ancestry, className, abilities],
-  );
+  const lineage: Lineage | undefined = lineageKey === "custom" ? undefined
+    : lineageKey === "half_elf" ? { key: lineageKey, abilityChoices: halfElfAbilities, skillChoices: halfElfSkills }
+    : { key: lineageKey };
+  const ancestry = lineage ? LINEAGES[lineage.key].name : customAncestry.trim();
+  const classSkills = skillPicks ?? defaultClassSkills(className, lineage);
+  const skillOptions = classSkillOptions(className, lineage);
+  const preview = createCharacterDraft({
+    name: name.trim() || "Your hero",
+    ancestry,
+    className,
+    abilities,
+    lineage,
+    classSkills,
+  });
+  const weapon = characterWeapon(preview);
+
+  const assignScore = (ability: Ability, score: number) => {
+    const swap = ABILITIES.find((other) => abilities[other] === score);
+    if (swap) setAssigned({ ...abilities, [ability]: score, [swap]: abilities[ability] });
+  };
 
   const rollStats = () => {
     setRolls((current) => ({ ...current, [className]: rollAbilitiesFor(preset) }));
+    setAssigned(undefined);
     setMethod("rolled");
   };
 
@@ -69,6 +99,8 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
         ancestry: ancestry.trim(),
         className,
         abilities,
+        lineage,
+        classSkills,
         backstory: backstory.trim() || undefined,
       });
       onCreated(character);
@@ -85,8 +117,8 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
         <p className="eyebrow">Welcome, {playerName}</p>
         <h2>Build your hero</h2>
         <p className="muted">
-          The Dungeon Master will track this sheet during play. Choose a class and
-          a name; everything else is ready to go.
+          Choose your ancestry, class, ability scores, and skill proficiencies.
+          Your sheet updates as you build.
         </p>
       </div>
 
@@ -104,20 +136,60 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
         </label>
         <label className="field">
           <span>Ancestry</span>
-          <input
-            value={ancestry}
-            onChange={(event) => setAncestry(event.target.value)}
-            list="ancestry-options"
-            maxLength={60}
-            required
-          />
-          <datalist id="ancestry-options">
-            {ANCESTRIES.map((option) => (
-              <option key={option} value={option} />
+          <select value={lineageKey} onChange={(event) => {
+            setLineageKey(event.target.value as typeof lineageKey);
+            setSkillPicks(undefined);
+          }}>
+            {LINEAGE_KEYS.map((key) => (
+              <option key={key} value={key}>{LINEAGES[key].name}</option>
             ))}
-          </datalist>
+            <option value="custom">Custom (no rules bonuses)</option>
+          </select>
         </label>
+        {!lineage && (
+          <label className="field">
+            <span>Custom ancestry name</span>
+            <input value={customAncestry} onChange={(event) => setCustomAncestry(event.target.value)} maxLength={60} required />
+          </label>
+        )}
       </div>
+
+      {lineage?.key === "half_elf" && (
+        <fieldset className="class-fieldset">
+          <legend>Half-Elf choices</legend>
+          <div className="field-grid">
+            {([0, 1] as const).map((index) => (
+              <label className="field" key={`ability-${index}`}>
+                <span>Ability bonus +1 ({index + 1})</span>
+                <select value={halfElfAbilities[index]} onChange={(event) => {
+                  const next = [...halfElfAbilities] as typeof halfElfAbilities;
+                  next[index] = event.target.value as typeof next[number];
+                  setHalfElfAbilities(next);
+                }}>
+                  {HALF_ELF_ABILITIES.map((ability) => (
+                    <option key={ability} value={ability} disabled={halfElfAbilities[1 - index] === ability}>{ABILITY_LABELS[ability]}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            {([0, 1] as const).map((index) => (
+              <label className="field" key={`skill-${index}`}>
+                <span>Ancestry skill ({index + 1})</span>
+                <select value={halfElfSkills[index]} onChange={(event) => {
+                  const next = [...halfElfSkills] as typeof halfElfSkills;
+                  next[index] = event.target.value as Skill;
+                  setHalfElfSkills(next);
+                  setSkillPicks(undefined);
+                }}>
+                  {SKILLS.map((skill) => (
+                    <option key={skill} value={skill} disabled={halfElfSkills[1 - index] === skill}>{SKILL_LABELS[skill]}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       <fieldset className="class-fieldset">
         <legend>Class</legend>
@@ -129,7 +201,13 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
                 key={key}
                 type="button"
                 className={`class-card${className === key ? " active" : ""}`}
-                onClick={() => setClassName(key)}
+                onClick={() => {
+                  if (key === className) return;
+                  setClassName(key);
+                  setSkillPicks(undefined);
+                  setAssigned(undefined);
+                  if (!rolls[key]) setMethod("standard");
+                }}
                 aria-pressed={className === key}
               >
                 <span className="class-title">
@@ -143,20 +221,43 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
         </div>
       </fieldset>
 
+      <fieldset className="class-fieldset">
+        <legend>Class skills</legend>
+        <div className="field-grid">
+          {classSkills.map((skill, index) => (
+            <label className="field" key={index}>
+              <span>Class proficiency {index + 1}</span>
+              <select value={skill} onChange={(event) => {
+                const next = [...classSkills];
+                next[index] = event.target.value as Skill;
+                setSkillPicks(next);
+              }}>
+                {skillOptions.map((option) => (
+                  <option key={option} value={option} disabled={option !== skill && classSkills.includes(option)}>
+                    {SKILL_LABELS[option]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        <p className="muted small">Total proficiencies: {preview.skills.map((skill) => SKILL_LABELS[skill]).join(", ")}</p>
+      </fieldset>
+
       <div className="stat-method">
         <div>
           <span className="field-label">Ability scores</span>
           <p className="muted small">
             {method === "rolled"
-              ? "Rolled 4d6, drop the lowest, arranged for this class."
-              : "Standard array arranged for this class."}
+              ? "Rolled 4d6, drop the lowest. Swap base scores using the selectors."
+              : "Standard array. Swap base scores using the selectors."}
           </p>
         </div>
         <div className="stat-method-actions">
           <button
             type="button"
             className={`chip${method === "standard" ? " chip-active" : ""}`}
-            onClick={() => setMethod("standard")}
+            onClick={() => { setMethod("standard"); setAssigned(undefined); }}
           >
             Standard
           </button>
@@ -168,11 +269,14 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
 
       <div className="ability-grid ability-grid-wide">
         {ABILITIES.map((ability) => (
-          <div className="ability" key={ability}>
+          <label className="ability" key={ability}>
             <span className="ability-label">{ability.toUpperCase()}</span>
-            <strong className="ability-score">{abilities[ability]}</strong>
-            <span className="ability-mod">{signed(mod(abilities[ability]))}</span>
-          </div>
+            <select aria-label={`${ABILITY_LABELS[ability]} base score`} value={abilities[ability]} onChange={(event) => assignScore(ability, Number(event.target.value))}>
+              {[...new Set(Object.values(abilities))].sort((a, b) => b - a).map((score) => <option key={score}>{score}</option>)}
+            </select>
+            <strong className="ability-score">{preview.abilities[ability]}</strong>
+            <span className="ability-mod">{signed(mod(preview.abilities[ability]))}</span>
+          </label>
         ))}
       </div>
 
@@ -187,15 +291,16 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
         </div>
         <div>
           <dt>Weapon</dt>
-          <dd>{preset.weapon.name}</dd>
+          <dd>{weapon.name}</dd>
         </div>
         <div>
           <dt>Damage</dt>
           <dd>
-            {preset.weapon.damage}
-            {signed(mod(abilities[preset.weapon.ability]))}
+            {weapon.damage}
+            {signed(weapon.modifier)}
           </dd>
         </div>
+        <div><dt>Walking speed</dt><dd>{walkingSpeedFor(preview)} ft.</dd></div>
       </dl>
 
       <label className="field">

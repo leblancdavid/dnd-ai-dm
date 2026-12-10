@@ -5,7 +5,7 @@
  * utility spells are left to the DM's narration.
  */
 
-import type { Ability, ClassName } from "@dnd/shared";
+import type { Ability, ClassName, Lineage } from "@dnd/shared";
 import { SPELL_KEYS, type SpellKey } from "@dnd/shared";
 import {
   abilityModifier,
@@ -47,6 +47,7 @@ export interface Spell {
   heal?: string;
   /** Extra damage or healing dice per slot level above the spell's level. */
   upcastDice?: number;
+  upcastFlat?: number;
   description: string;
 }
 
@@ -68,7 +69,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Fire Bolt",
     level: 0,
     school: "evocation",
-    classes: ["wizard"],
+    classes: ["wizard", "sorcerer"],
     castingTime: "action",
     range: "120 feet",
     duration: "instantaneous",
@@ -83,7 +84,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Ray of Frost",
     level: 0,
     school: "evocation",
-    classes: ["wizard"],
+    classes: ["wizard", "sorcerer"],
     castingTime: "action",
     range: "60 feet",
     duration: "instantaneous",
@@ -98,7 +99,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Shocking Grasp",
     level: 0,
     school: "evocation",
-    classes: ["wizard"],
+    classes: ["wizard", "sorcerer"],
     castingTime: "action",
     range: "touch",
     duration: "instantaneous",
@@ -143,12 +144,14 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Magic Missile",
     level: 1,
     school: "evocation",
-    classes: ["wizard"],
+    classes: ["wizard", "sorcerer"],
     castingTime: "action",
     range: "120 feet",
     duration: "instantaneous",
     resolution: "auto",
     damage: "3d4+3",
+    upcastDice: 1,
+    upcastFlat: 1,
     damageType: "force",
     description: "Three glowing darts strike unerringly, each dealing 1d4+1 force damage.",
   },
@@ -157,7 +160,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Burning Hands",
     level: 1,
     school: "evocation",
-    classes: ["wizard"],
+    classes: ["wizard", "sorcerer"],
     castingTime: "action",
     range: "self (15-foot cone)",
     duration: "instantaneous",
@@ -174,7 +177,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Thunderwave",
     level: 1,
     school: "evocation",
-    classes: ["wizard"],
+    classes: ["bard", "druid", "wizard", "sorcerer"],
     castingTime: "action",
     range: "self (15-foot cube)",
     duration: "instantaneous",
@@ -191,7 +194,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Cure Wounds",
     level: 1,
     school: "evocation",
-    classes: ["cleric", "ranger"],
+    classes: ["bard", "cleric", "druid", "paladin", "ranger"],
     castingTime: "action",
     range: "touch",
     duration: "instantaneous",
@@ -205,7 +208,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Healing Word",
     level: 1,
     school: "evocation",
-    classes: ["cleric"],
+    classes: ["bard", "cleric", "druid"],
     castingTime: "bonus action",
     range: "60 feet",
     duration: "instantaneous",
@@ -250,7 +253,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Shield of Faith",
     level: 1,
     school: "abjuration",
-    classes: ["cleric"],
+    classes: ["cleric", "paladin"],
     castingTime: "bonus action",
     range: "60 feet",
     duration: "Up to 10 minutes",
@@ -263,7 +266,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Shatter",
     level: 2,
     school: "evocation",
-    classes: ["wizard"],
+    classes: ["bard", "wizard", "sorcerer", "warlock"],
     castingTime: "action",
     range: "60 feet",
     duration: "Instantaneous",
@@ -281,7 +284,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Fireball",
     level: 3,
     school: "evocation",
-    classes: ["wizard"],
+    classes: ["wizard", "sorcerer"],
     castingTime: "action",
     range: "150 feet",
     duration: "Instantaneous",
@@ -299,12 +302,19 @@ export const SPELLS: Record<SpellKey, Spell> = {
     name: "Shield",
     level: 1,
     school: "abjuration",
-    classes: ["wizard"],
+    classes: ["wizard", "sorcerer"],
     castingTime: "reaction",
     range: "Self",
     duration: "Until the start of your next turn",
     resolution: "utility",
     description: "React to a monster's hit for +5 AC against that attack and until your next turn starts.",
+  },
+  poison_spray: {
+    key: "poison_spray", name: "Poison Spray", level: 0, school: "conjuration",
+    classes: ["druid", "sorcerer", "warlock", "wizard"], castingTime: "action",
+    range: "10 feet", duration: "instantaneous", resolution: "save", saveAbility: "con",
+    damage: "1d12", damageType: "poison",
+    description: "A creature you can see must save against a puff of noxious gas.",
   },
 };
 
@@ -332,7 +342,7 @@ const FULL_CASTER_SLOTS: readonly number[][] = [
   [4, 3, 3, 3, 3, 2, 2, 1, 1],
 ];
 
-/** SRD spell slots for half casters (ranger), indexed by level - 1. */
+/** SRD spell slots for half casters, indexed by level - 1. */
 const HALF_CASTER_SLOTS: readonly number[][] = [
   [],
   [2],
@@ -368,9 +378,22 @@ export function castingAbilityFor(className: ClassName): Ability | null {
 /** Maximum spell slots per spell level for a class at a level. */
 export function spellSlotsFor(className: ClassName, level: number): number[] {
   if (!castingAbilityFor(className)) return [];
-  const table = className === "ranger" ? HALF_CASTER_SLOTS : FULL_CASTER_SLOTS;
-  return [...(table[clampLevel(level) - 1] ?? [])];
+  const classLevel = clampLevel(level);
+  if (className === "warlock") {
+    const rank = Math.min(5, Math.ceil(classLevel / 2));
+    const count = classLevel === 1 ? 1 : classLevel < 11 ? 2 : classLevel < 17 ? 3 : 4;
+    return [...Array<number>(rank - 1).fill(0), count];
+  }
+  const table = className === "ranger" || className === "paladin" ? HALF_CASTER_SLOTS : FULL_CASTER_SLOTS;
+  return [...table[classLevel - 1]];
 }
+
+const KNOWN_SPELL_LIMITS: Partial<Record<ClassName, readonly number[]>> = {
+  bard: [4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 15, 16, 18, 19, 19, 20, 22, 22, 22],
+  ranger: [0, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11],
+  sorcerer: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 13, 13, 14, 14, 15, 15, 15, 15],
+  warlock: [2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15],
+};
 
 /** Highest spell level the class can currently cast (0 when none). */
 export function maxSpellLevelFor(className: ClassName, level: number): number {
@@ -379,18 +402,17 @@ export function maxSpellLevelFor(className: ClassName, level: number): number {
 
 /** Spells this class knows at a level, granted automatically for now. */
 export function knownSpellsFor(className: ClassName, level: number): Spell[] {
-  const highest = maxSpellLevelFor(className, level);
-  return SPELL_KEYS.map((key) => SPELLS[key]).filter(
-    (spell) => spell.classes.includes(className) && spell.level <= highest,
-  );
+  return [...cantripsFor(className, level), ...preparableSpellsFor(className, level)];
 }
 
 /** Cantrips a class can cast at a level. These are always available. */
 export function cantripsFor(className: ClassName, level: number): Spell[] {
   if (maxSpellLevelFor(className, level) <= 0) return [];
-  return SPELL_KEYS.map((key) => SPELLS[key]).filter(
-    (spell) => spell.classes.includes(className) && spell.level === 0,
-  );
+  const base = className === "sorcerer" ? 4 : className === "wizard" || className === "cleric" ? 3 : 2;
+  const limit = base + Number(level >= 4) + Number(level >= 10);
+  return SPELL_KEYS.map((key) => SPELLS[key])
+    .filter((spell) => spell.classes.includes(className) && spell.level === 0)
+    .slice(0, limit);
 }
 
 /** Leveled spells of the class a character could prepare right now. */
@@ -413,23 +435,24 @@ export interface SpellPreparer {
   className: ClassName;
   level: number;
   abilities: Record<Ability, number>;
+  lineage?: Lineage;
   preparedSpells?: SpellKey[];
 }
 
 /**
- * Max leveled spells a character can prepare. Full casters prepare level +
- * spellcasting modifier (at least one); rangers learn fewer spells.
+ * Limits for the engine's leveled spell selection, before catalog availability.
  */
 export function maxPreparedSpells(character: SpellPreparer): number {
   const ability = castingAbilityFor(character.className);
   if (!ability) return 0;
   const level = clampLevel(character.level);
-  if (character.className === "ranger") {
-    return Math.max(0, Math.floor(level / 2));
-  }
+  const known = KNOWN_SPELL_LIMITS[character.className]?.[level - 1];
+  if (known !== undefined) return known;
+  const effectiveLevel = character.className === "paladin" ? Math.floor(level / 2) : level;
+  if (!effectiveLevel) return 0;
   return Math.max(
     1,
-    level + abilityModifier(character.abilities[ability]),
+    effectiveLevel + abilityModifier(character.abilities[ability]),
   );
 }
 
@@ -473,7 +496,9 @@ export function characterSpells(character: SpellPreparer): Spell[] {
     character.className,
     character.level,
   ).filter((spell) => prepared.has(spell.key));
-  return [...cantripsFor(character.className, character.level), ...leveled];
+  const cantrips = cantripsFor(character.className, character.level)
+    .filter((spell) => !character.lineage || spell.key !== "toll_the_dead");
+  return [...cantrips, ...leveled];
 }
 
 export type PrepareSpellsResult<T> =
@@ -536,7 +561,7 @@ export interface SpellCaster {
 /** The ability modifier used for this character's spells. */
 export function spellcastingModifier(character: SpellCaster): number | null {
   const ability = castingAbilityFor(character.className);
-  if (!ability) return null;
+  if (!ability || maxSpellLevelFor(character.className, character.level) === 0) return null;
   return abilityModifier(character.abilities[ability]);
 }
 
@@ -588,7 +613,7 @@ export function spellDamageExpression(
       ? ((parseDice(spell.damage)?.count ?? 1) *
           (cantripDiceMultiplier(casterLevel) - 1))
       : Math.max(0, slotLevel - spell.level) * (spell.upcastDice ?? 0);
-  return diceExpression(spell.damage, extra, 0);
+  return diceExpression(spell.damage, extra, Math.max(0, slotLevel - spell.level) * (spell.upcastFlat ?? 0));
 }
 
 export function spellDamageRoll(
@@ -650,7 +675,7 @@ export function spendSpellSlot<T extends SpellCaster>(
   if (used >= max) {
     return {
       ok: false,
-      error: `No level ${spellLevel} spell slots remain. Take a long rest to recover them.`,
+      error: `No level ${spellLevel} spell slots remain. Take a ${character.className === "warlock" ? "short or long" : "long"} rest to recover them.`,
     };
   }
 

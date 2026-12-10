@@ -1,7 +1,9 @@
 import { z } from "zod";
 
-export const WeaponKeySchema = z.enum(["quarterstaff", "rapier"]);
-export const ArmorKeySchema = z.enum(["studded_leather", "breastplate"]);
+export const WeaponKeySchema = z.enum([
+  "quarterstaff", "rapier", "club", "dagger", "mace", "scimitar", "shortsword", "longsword", "warhammer",
+]);
+export const ArmorKeySchema = z.enum(["studded_leather", "breastplate", "leather_armor", "hide_armor", "chain_shirt"]);
 export const GearKeySchema = z.enum([...WeaponKeySchema.options, ...ArmorKeySchema.options]);
 export type GearKey = z.infer<typeof GearKeySchema>;
 

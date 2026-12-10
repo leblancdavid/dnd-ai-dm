@@ -59,6 +59,8 @@ import {
   cantripDiceMultiplier,
   cantripsFor,
   characterSpells,
+  characterWeapon,
+  encounterSpeed,
   knownSpellsFor,
   maxPreparedSpells,
   maxSpellLevelFor,
@@ -114,6 +116,51 @@ const character: Character = {
   backstory: "",
   createdAt: new Date(0).toISOString(),
 };
+
+describe("SRD character builds", () => {
+  it("keeps lineage HP through leveling and walking speed in initiative", () => {
+    const dwarf: Character = {
+      ...character,
+      ...createCharacterDraft({ name: "Kael", ancestry: "Hill Dwarf", lineage: { key: "hill_dwarf" }, className: "monk" }),
+    };
+    expect(dwarf.abilities.con).toBe(15);
+    expect(dwarf.ac).toBe(14);
+    expect(dwarf.maxHp).toBe(11);
+
+    const levelTwo = awardXp(dwarf, 300).character;
+    expect(levelTwo.maxHp).toBe(19);
+    const [actor] = startCombat({
+      characters: [levelTwo], monsters: [], layout: encounterLayout("close-quarters"), rng: seq(0.5),
+    }).combatants;
+    expect(encounterSpeed(actor)).toBe(35);
+  });
+
+  it("preserves a spent Pact Magic slot when its level increases and restores it on a short rest", () => {
+    const warlock: Character = { ...character, ...createCharacterDraft({ name: "Kael", ancestry: "Human", className: "warlock" }) };
+    expect(spellSlotsFor("warlock", 1)).toEqual([1]);
+    expect(spellSlotsFor("warlock", 11)).toEqual([0, 0, 0, 0, 3]);
+    expect(spellSlotsFor("warlock", 17)).toEqual([0, 0, 0, 0, 4]);
+    expect(spellSlotsFor("paladin", 1)).toEqual([]);
+    expect(spellSlotsFor("paladin", 2)).toEqual([2]);
+
+    const used = spendSpellSlot(warlock, 1);
+    expect(used.ok).toBe(true);
+    if (!used.ok) throw new Error(used.error);
+    const leveled = awardXp(used.character, 900).character;
+    expect(leveled.slotsUsed).toEqual([0, 1]);
+    const rested = useSupplies(leveled, { kind: "short-rest", revision: 0, hitDice: 0 });
+    expect(rested.ok && rested.target.slotsUsed).toEqual([]);
+  });
+
+  it("uses finesse and ancestral weapon training for equipped gear", () => {
+    const elf: Character = {
+      ...character,
+      ...createCharacterDraft({ name: "Kael", ancestry: "High Elf", lineage: { key: "high_elf" }, className: "wizard" }),
+      supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, equipment: { items: ["shortsword"], weapon: "shortsword", armor: null } },
+    };
+    expect(characterWeapon(elf)).toMatchObject({ damage: "1d6", ability: "dex", attackBonus: 5 });
+  });
+});
 
 describe("supplies and tactical effects", () => {
   it("keeps Shield active against the next monster and expires it when the hero's turn begins", () => {
@@ -1103,6 +1150,7 @@ describe("spells", () => {
     expect(spellDamageExpression(SPELLS.fire_bolt, 17, 0)).toBe("4d10");
     expect(spellDamageExpression(SPELLS.burning_hands, 5, 2)).toBe("4d6");
     expect(spellDamageExpression(SPELLS.magic_missile, 5, 1)).toBe("3d4+3");
+    expect(spellDamageExpression(SPELLS.magic_missile, 5, 2)).toBe("4d4+4");
     expect(spellDamageExpression(SPELLS.cure_wounds, 1, 1)).toBeNull();
   });
 

@@ -61,6 +61,7 @@ import {
 } from "@dnd/shared";
 import {
   MONSTER_KEYS,
+  CLASS_SKILL_CHOICES,
   SHIELD_AC_BONUS,
   SPELLS,
   advanceTurn,
@@ -70,6 +71,7 @@ import {
   combatActionTargets,
   combatOutcome,
   combatTurn,
+  classSkillOptions,
   createCharacterDraft,
   currentCombatant,
   describeDeathSave,
@@ -1514,6 +1516,17 @@ app.post("/api/table/characters", async (request, reply) => {
   }
 
   const input = NewCharacterSchema.parse(request.body);
+  if (input.lineage && input.abilities && Object.values(input.abilities).some((score) => score < 3 || score > 18)) {
+    return reply.code(400).send({ error: "Base ability scores must be between 3 and 18." });
+  }
+  if (input.classSkills) {
+    const options = classSkillOptions(input.className, input.lineage);
+    const { count } = CLASS_SKILL_CHOICES[input.className];
+    if (input.classSkills.length !== count || new Set(input.classSkills).size !== count ||
+      input.classSkills.some((skill) => !options.includes(skill))) {
+      return reply.code(400).send({ error: `Choose ${count} different eligible class skills.` });
+    }
+  }
   const draft = createCharacterDraft(input);
   const character: Character = {
     id: newId(),
@@ -1646,6 +1659,9 @@ app.patch("/api/table/characters/:id", async (request, reply) => {
   }
 
   const input = UpdateCharacterSchema.parse(request.body);
+  if (character.lineage && input.ancestry !== undefined && input.ancestry !== character.ancestry) {
+    return reply.code(400).send({ error: "A character’s rules-based ancestry is set during creation." });
+  }
   const updated: Character = {
     ...character,
     ...(input.name !== undefined ? { name: input.name } : {}),
@@ -2307,9 +2323,10 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const result = useSupplies(character, input);
   if (!result.ok) return reply.code(409).send({ error: result.error });
   const hpRestored = result.target.hp - character.hp;
-  const regained = "regainedSecondWind" in result && result.regainedSecondWind;
-  const healing = input.kind !== "equip" && (hpRestored > 0 || !regained) ? ` and regains ${hpRestored} HP` : "";
-  const recovery = regained ? " Second Wind is available again." : "";
+  const regainedWind = "regainedSecondWind" in result && result.regainedSecondWind;
+  const regainedPact = "regainedPactSlots" in result && result.regainedPactSlots;
+  const healing = input.kind !== "equip" && (hpRestored > 0 || (!regainedWind && !regainedPact)) ? ` and regains ${hpRestored} HP` : "";
+  const recovery = regainedWind ? " Second Wind is available again." : regainedPact ? " Pact Magic slots are restored." : "";
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
     toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored } }],

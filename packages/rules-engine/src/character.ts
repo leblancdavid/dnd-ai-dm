@@ -1,13 +1,16 @@
-import type { Ability, Character, ClassName, CharacterSupplies, Equipment, FeatKey, GearKey, Skill, SpellKey } from "@dnd/shared";
+import { SKILLS, type Ability, type Character, type ClassName, type CharacterSupplies, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
 import { abilityModifier, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus } from "./feats";
-import { normalizePreparedSpells } from "./spells";
+import { maxSpellLevelFor, normalizePreparedSpells } from "./spells";
+import { LINEAGES, lineageSkillChoices } from "./lineages";
 
 export interface WeaponPreset {
   name: string;
   /** Base damage dice without the ability modifier, e.g. "1d8". */
   damage: string;
   ability: Ability;
+  finesse?: boolean;
+  heavy?: boolean;
   range?: number;
   longRange?: number;
 }
@@ -16,17 +19,43 @@ export interface ArmorPreset {
   base: number;
   addDex: boolean;
   addCon?: boolean;
+  addWis?: boolean;
+  maxDex?: number;
 }
 
 const WEAPONS = {
   quarterstaff: { name: "Quarterstaff (one-handed)", damage: "1d6", ability: "str" },
-  rapier: { name: "Rapier", damage: "1d8", ability: "dex" },
+  rapier: { name: "Rapier", damage: "1d8", ability: "dex", finesse: true },
+  club: { name: "Club", damage: "1d4", ability: "str" },
+  dagger: { name: "Dagger", damage: "1d4", ability: "dex", finesse: true },
+  mace: { name: "Mace", damage: "1d6", ability: "str" },
+  scimitar: { name: "Scimitar", damage: "1d6", ability: "dex", finesse: true },
+  shortsword: { name: "Shortsword", damage: "1d6", ability: "dex", finesse: true },
+  longsword: { name: "Longsword (one-handed)", damage: "1d8", ability: "str" },
+  warhammer: { name: "Warhammer (one-handed)", damage: "1d8", ability: "str" },
 } satisfies Record<NonNullable<Equipment["weapon"]>, WeaponPreset>;
 
+const MEDIUM_ARMOR_CLASSES: ClassName[] = ["fighter", "barbarian", "ranger", "cleric", "paladin", "druid"];
+const LIGHT_ARMOR_CLASSES: ClassName[] = [...MEDIUM_ARMOR_CLASSES, "rogue", "bard", "warlock"];
 const ARMOR = {
-  studded_leather: { name: "Studded Leather", base: 12, maxDex: Infinity, classes: ["fighter", "barbarian", "rogue", "ranger", "cleric"] },
-  breastplate: { name: "Breastplate", base: 14, maxDex: 2, classes: ["fighter", "barbarian", "ranger", "cleric"] },
+  leather_armor: { name: "Leather", base: 11, maxDex: Infinity, classes: LIGHT_ARMOR_CLASSES },
+  studded_leather: { name: "Studded Leather", base: 12, maxDex: Infinity, classes: LIGHT_ARMOR_CLASSES },
+  hide_armor: { name: "Hide", base: 12, maxDex: 2, classes: MEDIUM_ARMOR_CLASSES },
+  chain_shirt: { name: "Chain Shirt", base: 13, maxDex: 2, classes: MEDIUM_ARMOR_CLASSES.filter((name) => name !== "druid") },
+  breastplate: { name: "Breastplate", base: 14, maxDex: 2, classes: MEDIUM_ARMOR_CLASSES.filter((name) => name !== "druid") },
 } satisfies Record<NonNullable<Equipment["armor"]>, { name: string; base: number; maxDex: number; classes: ClassName[] }>;
+
+const MARTIAL_CLASSES: ClassName[] = ["barbarian", "fighter", "paladin", "ranger"];
+const SWORD_CLASSES: ClassName[] = ["bard", "rogue"];
+const WEAPON_PROFICIENCIES: Partial<Record<NonNullable<Equipment["weapon"]>, ClassName[]>> = {
+  rapier: [...MARTIAL_CLASSES, ...SWORD_CLASSES],
+  scimitar: [...MARTIAL_CLASSES, "druid"],
+  shortsword: [...MARTIAL_CLASSES, ...SWORD_CLASSES, "monk"],
+  longsword: [...MARTIAL_CLASSES, ...SWORD_CLASSES],
+  warhammer: MARTIAL_CLASSES,
+  club: ["barbarian", "bard", "cleric", "druid", "fighter", "monk", "paladin", "ranger", "rogue", "warlock"],
+  mace: ["barbarian", "bard", "cleric", "druid", "fighter", "monk", "paladin", "ranger", "rogue", "warlock"],
+};
 
 export function isGearWeapon(item: GearKey): item is NonNullable<Equipment["weapon"]> {
   return item in WEAPONS;
@@ -41,13 +70,24 @@ export function canEquipArmor(className: ClassName, armor: NonNullable<Equipment
   return classes.includes(className);
 }
 
-export function characterWeapon(character: Pick<Character, "className" | "abilities" | "supplies" | "proficiencyBonus">) {
+export function characterWeapon(character: Pick<Character, "className" | "abilities" | "supplies" | "proficiencyBonus" | "lineage">) {
   const equipped = character.supplies?.equipment?.weapon;
-  const weapon: WeaponPreset = equipped ? WEAPONS[equipped] : CLASS_PRESETS[character.className].weapon;
-  const isProficient = equipped !== "rapier" || ["fighter", "barbarian", "rogue", "ranger"].includes(character.className);
-  const ability = equipped === "rapier" && character.abilities.str > character.abilities.dex ? "str" : weapon.ability;
+  const weapon: WeaponPreset = equipped ? WEAPONS[equipped] : startingWeapon(character);
+  const { className, abilities, lineage } = character;
+  const proficiency = equipped ? WEAPON_PROFICIENCIES[equipped] : undefined;
+  const ancestryProficient = (lineage?.key === "high_elf" && (equipped === "longsword" || equipped === "shortsword")) ||
+    (lineage?.key === "hill_dwarf" && equipped === "warhammer");
+  const isProficient = !proficiency || proficiency.includes(className) || ancestryProficient;
+  const monkWeapon = className === "monk" && equipped && ["quarterstaff", "club", "dagger", "mace", "shortsword"].includes(equipped);
+  const ability = weapon.finesse || monkWeapon ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
   const modifier = abilityModifier(character.abilities[ability]);
-  return { ...weapon, ability, modifier, attackBonus: modifier + (isProficient ? character.proficiencyBonus : 0) };
+  const heavyDisadvantage = Boolean(weapon.heavy && lineage && LINEAGES[lineage.key].size === "Small");
+  return { ...weapon, ability, modifier, heavyDisadvantage, attackBonus: modifier + (isProficient ? character.proficiencyBonus : 0) };
+}
+
+function startingWeapon(character: Pick<Character, "className" | "lineage">): WeaponPreset {
+  if (character.lineage && character.className === "wizard") return WEAPONS.quarterstaff;
+  return CLASS_PRESETS[character.className].weapon;
 }
 
 export interface ClassPreset {
@@ -93,7 +133,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["dex", "int"],
     skills: ["stealth", "sleightOfHand", "perception"],
     armor: { base: 11, addDex: true },
-    weapon: { name: "Shortsword", damage: "1d6", ability: "dex" },
+    weapon: WEAPONS.shortsword,
     asiLevels: [4, 8, 10, 12, 16, 19],
     blurb: "Quick hands and quicker exits. Excels at stealth, locks and precision.",
   },
@@ -120,7 +160,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["wis", "cha"],
     skills: ["medicine", "religion", "insight"],
     armor: { base: 14, addDex: false },
-    weapon: { name: "Mace", damage: "1d6", ability: "str" },
+    weapon: WEAPONS.mace,
     spellcasting: "wis",
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "A divine agent in scale mail. Heals wounds and channels radiant power.",
@@ -134,7 +174,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["str", "dex"],
     skills: ["survival", "nature", "perception"],
     armor: { base: 12, addDex: true },
-    weapon: { name: "Longbow", damage: "1d8", ability: "dex", range: 150, longRange: 600 },
+    weapon: { name: "Longbow", damage: "1d8", ability: "dex", range: 150, longRange: 600, heavy: true },
     spellcasting: "wis",
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "A wilderness hunter who reads tracks, terrain and the moods of beasts.",
@@ -148,15 +188,97 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["str", "con"],
     skills: ["athletics", "survival", "intimidation"],
     armor: { base: 10, addDex: true, addCon: true },
-    weapon: { name: "Greataxe", damage: "1d12", ability: "str" },
+    weapon: { name: "Greataxe", damage: "1d12", ability: "str", heavy: true },
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "Unarmoured fury. The biggest hit die and the loudest entrance.",
   },
+  bard: {
+    key: "bard", label: "Bard", hitDie: 8, primary: "cha",
+    abilityPriority: ["cha", "dex", "con", "wis", "int", "str"],
+    saveProficiencies: ["dex", "cha"], skills: ["performance", "persuasion", "deception"],
+    armor: { base: 11, addDex: true },
+    weapon: WEAPONS.rapier,
+    spellcasting: "cha", asiLevels: [4, 8, 12, 16, 19],
+    blurb: "A performer and storyteller whose words carry magic.",
+  },
+  druid: {
+    key: "druid", label: "Druid", hitDie: 8, primary: "wis",
+    abilityPriority: ["wis", "con", "dex", "int", "cha", "str"],
+    saveProficiencies: ["int", "wis"], skills: ["nature", "survival"],
+    armor: { base: 11, addDex: true },
+    weapon: WEAPONS.scimitar,
+    spellcasting: "wis", asiLevels: [4, 8, 12, 16, 19],
+    blurb: "A keeper of the wild who draws magic from nature.",
+  },
+  monk: {
+    key: "monk", label: "Monk", hitDie: 8, primary: "dex",
+    abilityPriority: ["dex", "wis", "con", "str", "int", "cha"],
+    saveProficiencies: ["str", "dex"], skills: ["acrobatics", "insight"],
+    armor: { base: 10, addDex: true, addWis: true },
+    weapon: WEAPONS.shortsword,
+    asiLevels: [4, 8, 12, 16, 19],
+    blurb: "An unarmored martial artist trained in speed and discipline.",
+  },
+  paladin: {
+    key: "paladin", label: "Paladin", hitDie: 10, primary: "str",
+    abilityPriority: ["str", "cha", "con", "wis", "dex", "int"],
+    saveProficiencies: ["wis", "cha"], skills: ["athletics", "persuasion"],
+    armor: { base: 16, addDex: false },
+    weapon: { name: "Longsword", damage: "1d8", ability: "str" },
+    spellcasting: "cha", asiLevels: [4, 8, 12, 16, 19],
+    blurb: "An armored champion who gains divine magic with experience.",
+  },
+  sorcerer: {
+    key: "sorcerer", label: "Sorcerer", hitDie: 6, primary: "cha",
+    abilityPriority: ["cha", "con", "dex", "wis", "int", "str"],
+    saveProficiencies: ["con", "cha"], skills: ["arcana", "persuasion"],
+    armor: { base: 10, addDex: true },
+    weapon: WEAPONS.dagger,
+    spellcasting: "cha", asiLevels: [4, 8, 12, 16, 19],
+    blurb: "A spellcaster whose magic comes from an innate gift.",
+  },
+  warlock: {
+    key: "warlock", label: "Warlock", hitDie: 8, primary: "cha",
+    abilityPriority: ["cha", "con", "dex", "wis", "int", "str"],
+    saveProficiencies: ["wis", "cha"], skills: ["arcana", "deception"],
+    armor: { base: 11, addDex: true },
+    weapon: WEAPONS.quarterstaff,
+    spellcasting: "cha", asiLevels: [4, 8, 12, 16, 19],
+    blurb: "A pact caster who recovers spell slots on a short rest.",
+  },
 };
+
+export const CLASS_SKILL_CHOICES: Record<ClassName, { count: number; options: readonly Skill[] }> = {
+  barbarian: { count: 2, options: ["animalHandling", "athletics", "intimidation", "nature", "perception", "survival"] },
+  bard: { count: 3, options: SKILLS },
+  cleric: { count: 2, options: ["history", "insight", "medicine", "persuasion", "religion"] },
+  druid: { count: 2, options: ["arcana", "animalHandling", "insight", "medicine", "nature", "perception", "religion", "survival"] },
+  fighter: { count: 2, options: ["acrobatics", "animalHandling", "athletics", "history", "insight", "intimidation", "perception", "survival"] },
+  monk: { count: 2, options: ["acrobatics", "athletics", "history", "insight", "religion", "stealth"] },
+  paladin: { count: 2, options: ["athletics", "insight", "intimidation", "medicine", "persuasion", "religion"] },
+  ranger: { count: 3, options: ["animalHandling", "athletics", "insight", "investigation", "nature", "perception", "stealth", "survival"] },
+  rogue: { count: 4, options: ["acrobatics", "athletics", "deception", "insight", "intimidation", "investigation", "perception", "performance", "persuasion", "sleightOfHand", "stealth"] },
+  sorcerer: { count: 2, options: ["arcana", "deception", "insight", "intimidation", "persuasion", "religion"] },
+  warlock: { count: 2, options: ["arcana", "deception", "history", "intimidation", "investigation", "nature", "religion"] },
+  wizard: { count: 2, options: ["arcana", "history", "insight", "investigation", "medicine", "religion"] },
+};
+
+export function classSkillOptions(className: ClassName, lineage?: Lineage): Skill[] {
+  const inherited = lineageSkillChoices(lineage);
+  return CLASS_SKILL_CHOICES[className].options.filter((skill) => !inherited.includes(skill));
+}
+
+export function defaultClassSkills(className: ClassName, lineage?: Lineage): Skill[] {
+  const options = classSkillOptions(className, lineage);
+  return [...new Set([...CLASS_PRESETS[className].skills, ...options])]
+    .filter((skill) => options.includes(skill))
+    .slice(0, CLASS_SKILL_CHOICES[className].count);
+}
 
 export interface CharacterDraft {
   name: string;
   ancestry: string;
+  lineage?: Lineage;
   className: ClassName;
   level: number;
   xp: number;
@@ -216,6 +338,7 @@ export function maxHpFor(
   abilities: Record<Ability, number>,
   level: number,
   feats: FeatKey[] = [],
+  lineage?: Lineage,
 ): number {
   const conMod = abilityModifier(abilities.con);
   const safeLevel = Math.max(1, Math.floor(level));
@@ -225,7 +348,8 @@ export function maxHpFor(
     preset.hitDie +
       conMod +
       (safeLevel - 1) * gainPerLevel +
-      featHpBonus(feats, safeLevel),
+      featHpBonus(feats, safeLevel) +
+      (lineage ? LINEAGES[lineage.key].hpPerLevel ?? 0 : 0) * safeLevel,
   );
 }
 
@@ -239,6 +363,8 @@ export interface LevelableCharacter {
   hp: number;
   proficiencyBonus: number;
   feats?: FeatKey[];
+  lineage?: Lineage;
+  slotsUsed?: number[];
   preparedSpells?: SpellKey[];
 }
 
@@ -261,6 +387,7 @@ export function applyLevel<T extends LevelableCharacter>(
     character.abilities,
     targetLevel,
     character.feats ?? [],
+    character.lineage,
   );
   const gained = Math.max(0, maxHp - character.maxHp);
   const next = {
@@ -270,6 +397,12 @@ export function applyLevel<T extends LevelableCharacter>(
     maxHp,
     hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
   };
+  if (character.className === "warlock" && character.slotsUsed?.some((used) => used > 0)) {
+    const oldRank = maxSpellLevelFor("warlock", character.level);
+    const newRank = maxSpellLevelFor("warlock", targetLevel);
+    next.slotsUsed = Array.from({ length: newRank }, (_, index) =>
+      index + 1 === newRank ? character.slotsUsed?.[oldRank - 1] ?? 0 : 0);
+  }
   return {
     character: normalizePreparedSpells(next),
     levelsGained: targetLevel - character.level,
@@ -318,14 +451,18 @@ export function armorClassFor(
   preset: ClassPreset,
   abilities: Record<Ability, number>,
   equipped?: Equipment["armor"],
+  lineage?: Lineage,
 ): number {
   const dexMod = abilityModifier(abilities.dex);
   if (equipped) return ARMOR[equipped].base + Math.min(dexMod, ARMOR[equipped].maxDex);
-  const conMod = abilityModifier(abilities.con);
+  const armor = lineage && preset.key === "cleric"
+    ? { base: 14, addDex: true, maxDex: 2 }
+    : preset.armor;
   return (
-    preset.armor.base +
-    (preset.armor.addDex ? dexMod : 0) +
-    (preset.armor.addCon ? conMod : 0)
+    armor.base +
+    (armor.addDex ? Math.min(dexMod, armor.maxDex ?? Infinity) : 0) +
+    (armor.addCon ? abilityModifier(abilities.con) : 0) +
+    (armor.addWis ? abilityModifier(abilities.wis) : 0)
   );
 }
 
@@ -334,6 +471,8 @@ export function createCharacterDraft(input: {
   ancestry: string;
   className: ClassName;
   abilities?: Record<Ability, number>;
+  lineage?: Lineage;
+  classSkills?: Skill[];
   backstory?: string;
 }): CharacterDraft {
   const preset = CLASS_PRESETS[input.className];
@@ -341,12 +480,22 @@ export function createCharacterDraft(input: {
     ? { ...input.abilities }
     : standardArrayFor(preset);
 
-  const maxHp = maxHpFor(preset, abilities, 1);
-  const ac = armorClassFor(preset, abilities);
+  const { lineage } = input;
+  if (lineage) {
+    for (const ability of Object.keys(LINEAGES[lineage.key].bonuses) as Ability[]) {
+      abilities[ability] += LINEAGES[lineage.key].bonuses[ability] ?? 0;
+    }
+    if (lineage.key === "half_elf") {
+      for (const ability of lineage.abilityChoices) abilities[ability] += 1;
+    }
+  }
+  const maxHp = maxHpFor(preset, abilities, 1, [], lineage);
+  const ac = armorClassFor(preset, abilities, undefined, lineage);
 
   return normalizePreparedSpells({
     name: input.name,
-    ancestry: input.ancestry,
+    ancestry: lineage ? LINEAGES[lineage.key].name : input.ancestry,
+    ...(lineage && { lineage }),
     className: input.className,
     level: 1,
     xp: 0,
@@ -359,7 +508,10 @@ export function createCharacterDraft(input: {
     hp: maxHp,
     ac,
     proficiencyBonus: proficiencyBonus(1),
-    skills: [...preset.skills],
+    skills: [
+      ...(input.classSkills ?? (lineage ? defaultClassSkills(input.className, lineage) : preset.skills)),
+      ...lineageSkillChoices(lineage),
+    ],
     notes: "",
     backstory: input.backstory ?? "",
   });
@@ -426,6 +578,7 @@ export interface AbilityIncreaseChoice {
 
 /** The stats that an Ability Score Improvement can change. */
 export interface AbilityIncreasable extends AsiState {
+  lineage?: Lineage;
   abilities: Record<Ability, number>;
   maxHp: number;
   hp: number;
@@ -487,7 +640,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
   }
 
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, abilities, character.level, character.feats ?? []);
+  const maxHp = maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage);
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {
@@ -497,7 +650,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
       abilities,
       maxHp,
       hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
-      ac: armorClassFor(preset, abilities, character.supplies?.equipment?.armor),
+      ac: armorClassFor(preset, abilities, character.supplies?.equipment?.armor, character.lineage),
       asiTaken: character.asiTaken + 1,
     }),
   };
@@ -509,6 +662,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
 
 /** The fields a feat needs to read and rewrite on a character. */
 export interface FeatTaker extends AsiState {
+  lineage?: Lineage;
   feats: FeatKey[];
   supplies?: CharacterSupplies;
   skills: Skill[];
@@ -573,7 +727,7 @@ export function applyFeat<T extends FeatTaker>(
 
   const feats = [...ownedFeats, featKey];
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, character.abilities, character.level, feats);
+  const maxHp = maxHpFor(preset, character.abilities, character.level, feats, character.lineage);
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {
@@ -584,7 +738,7 @@ export function applyFeat<T extends FeatTaker>(
       skills,
       maxHp,
       hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
-      ac: armorClassFor(preset, character.abilities, character.supplies?.equipment?.armor),
+      ac: armorClassFor(preset, character.abilities, character.supplies?.equipment?.armor, character.lineage),
       asiTaken: character.asiTaken + 1,
     },
   };

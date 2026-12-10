@@ -16,6 +16,7 @@ import {
   spellAttackBonus,
   spellSaveDC,
   spellSlotsFor,
+  walkingSpeedFor,
   xpForLevel,
   xpToNextLevel,
 } from "@dnd/rules-engine";
@@ -70,6 +71,7 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
           <h3>{character.name}</h3>
           <p>
             Level {character.level} {preset.label} · {character.ancestry}
+            {" · "}{walkingSpeedFor(character)} ft.
             {ownerName ? ` · played by ${ownerName}` : ""}
           </p>
         </div>
@@ -223,9 +225,10 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
 
       {slots.length > 0 && (
         <div className="sheet-line">
-          <span>Slots</span>
+          <span>{character.className === "warlock" ? "Pact slots" : "Slots"}</span>
           <div className="slot-rows">
             {slots.map((max, index) => {
+              if (max === 0) return null;
               const used = Math.min(
                 max,
                 Math.max(0, character.slotsUsed[index] ?? 0),

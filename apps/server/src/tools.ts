@@ -65,6 +65,7 @@ import {
   sortByInitiative,
   spellAttackBonus,
   spellDamageExpression,
+  maxSpellLevelFor,
   spellDamageRoll,
   spellHealingRoll,
   spellSaveDC,
@@ -627,7 +628,7 @@ export function buildTools(
         }
         const longRange = distance !== null && distance > range;
         const hasAdvantage = advantage || downedHero;
-        const mode = combatAttackMode(attacker, target, hasAdvantage, longRange);
+        const mode = combatAttackMode(attacker, target, hasAdvantage, longRange || weapon.heavyDisadvantage);
         const modifier = weapon.modifier;
         const parsed = parseDice(weapon.damage);
         if (!parsed) return fail("The weapon has an invalid damage expression.");
@@ -830,7 +831,7 @@ export function buildTools(
           return fail("Cantrips do not use a spell slot.");
         }
         if (spell.level > 0) {
-          const level = slotLevel ?? spell.level;
+          const level = slotLevel ?? (character.className === "warlock" ? maxSpellLevelFor("warlock", character.level) : spell.level);
           if (level < spell.level) {
             return fail(
               `${spell.name} is a level ${spell.level} spell; it cannot be cast with a level ${level} slot.`,

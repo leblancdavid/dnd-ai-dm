@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   getCurrentSession,
   saveSession,
@@ -13,7 +13,9 @@ import Landing from "./components/Landing";
 import NewCampaign from "./components/NewCampaign";
 import TableView from "./components/TableView";
 
-type Route = "landing" | "dm" | "dm-new" | "play" | "table";
+const RulesReference = lazy(() => import("./components/RulesReference"));
+
+type Route = "landing" | "dm" | "dm-new" | "play" | "table" | "rules";
 
 function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, "") || "/";
@@ -21,6 +23,7 @@ function parseRoute(hash: string): Route {
   if (path.startsWith("/dm")) return "dm";
   if (path.startsWith("/play")) return "play";
   if (path.startsWith("/table")) return "table";
+  if (path === "/rules") return "rules";
   return "landing";
 }
 
@@ -72,6 +75,9 @@ export default function App() {
   }
 
   const route = parseRoute(hash);
+  if (route === "rules") {
+    return <Suspense fallback={<main className="loading-main" role="status">Loading the rules reference…</main>}><RulesReference /></Suspense>;
+  }
   if (route === "table") {
     if (!session) {
       return <JoinGame onJoined={openSession} onBack={() => navigate("#/")} />;

@@ -79,7 +79,7 @@ export function encounterCoverBonus(state: CombatState, source: Combatant, targe
 
 export function encounterSpeed(actor: Combatant): number {
   const key = actor.monsterKind;
-  return (key && isMonsterKey(key) ? groundSpeeds[key] : undefined) ?? 30;
+  return actor.speed ?? (key && isMonsterKey(key) ? groundSpeeds[key] : undefined) ?? 30;
 }
 
 export function remainingMovement(state: CombatState, actor: Combatant): number {

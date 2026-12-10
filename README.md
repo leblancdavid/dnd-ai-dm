@@ -27,10 +27,14 @@ invent a roll or quietly heal a character.
   Pausing a session saves a recap in the journal.
 - **Multi-device tables** — host console at `#/dm`, players at `#/play`; join by
   short code or shared invite link. The server owns players, turns and combat.
-- **Characters** — six SRD-style classes, standard array or 4d6-drop-lowest,
-  derived AC/HP/attack, skills and backstory. Sheet and party update live.
-  Players can edit their hero's name, ancestry, notes and backstory; the host
-  can edit any hero.
+- **Characters** — all 12 SRD 5.1 base classes and nine ancestry options.
+  Assign a standard array or rolled scores, choose skill proficiencies, and
+  preview starting HP, AC, attacks and walking speed before joining the party.
+- **Rules reference** — open `#/rules` from the home page or the table. Search
+  319 spell entries, equipment, magic items, ancestries, class features and
+  the Acolyte background offline. Each entry shows its level of game support.
+  See the [coverage inventory](docs/srd-5.1-coverage.md) and
+  [source notices](apps/web/public/srd-5.1-notices.txt).
 - **Experience and leveling** — the DM awards XP after fights and milestones
   (host panel or `award_xp` tool). The rules engine derives level from the SRD
   XP table, rolls in average hit-die gains, raises proficiency at tier
@@ -46,13 +50,14 @@ invent a roll or quietly heal a character.
   engine applies directly: extra hit points per level, a bonus to initiative,
   better passive Perception and Investigation, or three new skill
   proficiencies. Feats are non-repeatable and also respect the combat lock.
-- **Spellcasting** — wizards, clerics and rangers get SRD spell slots and a
-  level-appropriate spell list. The `cast_spell` tool spends the slot and rolls
+- **Spellcasting** — spellcasting classes get level-appropriate slots and a
+  limited playable spell selection. Warlocks recover Pact Magic slots on a
+  short or long rest. The `cast_spell` tool spends the slot and rolls
   spell attacks, saving throws, damage and healing in the engine; cantrips
   scale at levels 5, 11 and 17, leveled spells upcast, and a long rest restores
   slots. Sheets show prepared spells, cantrips, save DC and remaining slot pips.
-  Owners and the host can change a caster's prepared leveled spells outside
-  combat; the engine enforces the class's preparation limit.
+  Owners and the host can change the leveled selection outside combat; the
+  engine enforces the class's selection limit against the playable catalog.
 - **Saving throws** — class save proficiencies are applied automatically, both
   by the `saving_throw` tool and by spells that force a save (with half damage
   on a success where the spell says so).

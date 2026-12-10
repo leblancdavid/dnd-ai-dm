@@ -124,6 +124,7 @@ ensureColumn("characters", "player_id", "player_id TEXT");
 ensureColumn("characters", "xp", "xp INTEGER NOT NULL DEFAULT 0");
 ensureColumn("characters", "life_json", "life_json TEXT");
 ensureColumn("characters", "supplies_json", "supplies_json TEXT");
+ensureColumn("characters", "lineage_json", "lineage_json TEXT");
 ensureColumn(
   "characters",
   "slots_used_json",
@@ -209,12 +210,14 @@ function rowToPlayer(row: Row): Player {
 function rowToCharacter(row: Row): Character {
   const life = parseJson<LifeState | null>(row.life_json, null);
   const supplies = parseJson<CharacterSupplies | null>(row.supplies_json, null);
+  const lineage = parseJson<Character["lineage"]>(row.lineage_json, undefined);
   return {
     id: str(row, "id"),
     campaignId: str(row, "campaign_id"),
     playerId: nullableStr(row, "player_id"),
     name: str(row, "name"),
     ancestry: str(row, "ancestry"),
+    ...(lineage && { lineage }),
     className: str(row, "class_name") as ClassName,
     level: num(row, "level"),
     xp: num(row, "xp"),
@@ -544,8 +547,8 @@ export function insertCharacter(character: Character): void {
   db.prepare(
     `INSERT INTO characters
       (id, campaign_id, player_id, name, ancestry, class_name, level, xp, slots_used_json, prepared_spells_json, asi_taken, feats_json, abilities_json,
-       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, created_at, lineage_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     character.id,
     character.campaignId,
@@ -570,6 +573,7 @@ export function insertCharacter(character: Character): void {
     character.notes,
     character.backstory,
     character.createdAt,
+    character.lineage ? JSON.stringify(character.lineage) : null,
   );
 }
 

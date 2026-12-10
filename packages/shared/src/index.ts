@@ -82,6 +82,7 @@ export const SPELL_KEYS = [
   "shatter",
   "fireball",
   "shield",
+  "poison_spray",
 ] as const;
 export type SpellKey = (typeof SPELL_KEYS)[number];
 export const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -118,9 +119,39 @@ export const CLASS_NAMES = [
   "cleric",
   "ranger",
   "barbarian",
+  "bard",
+  "druid",
+  "monk",
+  "paladin",
+  "sorcerer",
+  "warlock",
 ] as const;
 export type ClassName = (typeof CLASS_NAMES)[number];
 export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassName[]]);
+
+export const LINEAGE_KEYS = [
+  "human", "hill_dwarf", "high_elf", "lightfoot_halfling", "dragonborn",
+  "rock_gnome", "half_elf", "half_orc", "tiefling",
+] as const;
+const LineageSchema = z.discriminatedUnion("key", [
+  z.object({
+    key: z.literal("half_elf"),
+    abilityChoices: z.tuple([z.enum(["str", "dex", "con", "int", "wis"]), z.enum(["str", "dex", "con", "int", "wis"])]),
+    skillChoices: z.tuple([SkillSchema, SkillSchema]),
+  }),
+  z.object({
+    key: z.enum(["human", "hill_dwarf", "high_elf", "lightfoot_halfling", "dragonborn", "rock_gnome", "half_orc", "tiefling"]),
+  }),
+]).superRefine((lineage, context) => {
+  if (lineage.key !== "half_elf") return;
+  for (const field of ["abilityChoices", "skillChoices"] as const) {
+    if (lineage[field][0] === lineage[field][1]) {
+      context.addIssue({ code: "custom", path: [field], message: "Choose two different options." });
+    }
+  }
+});
+export { LineageSchema };
+export type Lineage = z.infer<typeof LineageSchema>;
 
 /** Feats a character can take instead of an Ability Score Improvement. */
 export const FEAT_KEYS = ["tough", "alert", "observant", "skilled"] as const;
@@ -175,6 +206,7 @@ export interface Character {
   playerId: string | null;
   name: string;
   ancestry: string;
+  lineage?: Lineage;
   className: ClassName;
   level: number;
   /** Experience points earned; level is derived from this total. */
@@ -275,6 +307,7 @@ export interface Combatant {
   playerId?: string | null;
   /** Bestiary key for monsters. */
   monsterKind?: string;
+  speed?: number;
   hp: number;
   life?: LifeState;
   maxHp: number;
@@ -507,6 +540,8 @@ export const NewCharacterSchema = z.object({
   ancestry: z.string().trim().min(1).max(60),
   className: ClassNameSchema,
   abilities: AbilityScoresSchema.optional(),
+  lineage: LineageSchema.optional(),
+  classSkills: z.array(SkillSchema).optional(),
   backstory: z.string().trim().max(2000).optional(),
 });
 export type NewCharacterInput = z.infer<typeof NewCharacterSchema>;

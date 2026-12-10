@@ -1,0 +1,178 @@
+// Refresh the offline reference. Run from any directory with Node 22+.
+import { mkdir, writeFile } from "node:fs/promises";
+
+const revision = "a6212beb4b278917c2cff41c2b04c4ef4f3e0d6f";
+const source = `https://raw.githubusercontent.com/5e-bits/5e-database/${revision}/src/2014/en`;
+const datasets = [
+  "Spells", "Equipment", "Magic-Items", "Weapon-Properties", "Classes",
+  "Features", "Subclasses", "Races", "Subraces", "Traits", "Backgrounds",
+];
+const [
+  spells, equipment, magicItems, weaponProperties, classes, features,
+  subclasses, races, subraces, traits, backgrounds,
+] = await Promise.all(datasets.map(async (dataset) => {
+  const response = await fetch(`${source}/5e-SRD-${dataset}.json`);
+  if (!response.ok) throw new Error(`${dataset}: HTTP ${response.status}`);
+  return response.json();
+}));
+
+const names = (refs) => refs.map(({ name }) => name).join(", ");
+const damage = ({ damage_dice, damage_type }) => `${damage_dice} ${damage_type.name.toLowerCase()}`;
+const formatRange = ({ normal, long }) => `${normal}${long ? `/${long}` : ""} ft.`;
+const paragraph = (label, content) => `${label}: ${content}`;
+const entry = (item, subtitle, facts, text) => ({
+  id: item.index, name: item.name, subtitle, facts: facts.filter(Boolean), text,
+});
+
+const spellEntries = spells.map((spell) => entry(
+  spell,
+  `${spell.level ? `Level ${spell.level}` : "Cantrip"} · ${spell.school.name}`,
+  [
+    spell.classes.length > 0 && paragraph("Classes", names(spell.classes)),
+    paragraph("Casting time", `${spell.casting_time}${spell.ritual ? " (ritual)" : ""}`),
+    paragraph("Range", spell.range),
+    paragraph("Components", `${spell.components.join(", ")}${spell.material ? ` (${spell.material})` : ""}`),
+    paragraph("Duration", `${spell.concentration && !/^concentration/i.test(spell.duration) ? "Concentration, " : ""}${spell.duration}`),
+  ],
+  [...spell.desc, ...(spell.higher_level ?? []).map((line) => paragraph("At higher levels", line))],
+));
+
+const equipmentEntries = equipment.map((item) => entry(
+  item,
+  item.category_range ?? item.armor_category ?? item.gear_category?.name ??
+    item.tool_category ?? item.vehicle_category ?? item.equipment_category.name,
+  [
+    item.cost && paragraph("Cost", `${item.cost.quantity} ${item.cost.unit}`),
+    item.weight != null && paragraph("Weight", `${item.weight} lb.`),
+    item.damage && paragraph("Damage", damage(item.damage)),
+    item.two_handed_damage && paragraph("Two-handed damage", damage(item.two_handed_damage)),
+    item.range && paragraph(item.weapon_range === "Melee" ? "Reach" : "Range", formatRange(item.range)),
+    item.throw_range && item.weapon_range === "Melee" && paragraph("Thrown range", formatRange(item.throw_range)),
+    item.armor_class && paragraph("Armor class",
+      `${item.armor_category === "Shield" ? "+" : ""}${item.armor_class.base}` +
+      (item.armor_class.dex_bonus ? ` + Dex modifier${item.armor_class.max_bonus ? ` (max ${item.armor_class.max_bonus})` : ""}` : "")),
+    item.str_minimum > 0 && paragraph("Strength minimum", item.str_minimum),
+    item.stealth_disadvantage && "Disadvantage on Dexterity (Stealth) checks",
+    item.speed && paragraph("Speed", `${item.speed.quantity} ${item.speed.unit}`),
+    item.capacity && paragraph("Carrying capacity", item.capacity),
+    item.contents && paragraph("Contents", item.contents.map(({ item: content, quantity }) => `${quantity} × ${content.name}`).join(", ")),
+    item.properties?.length > 0 && paragraph("Properties", names(item.properties)),
+  ],
+  [...(item.desc ?? []), ...(item.special ?? [])],
+));
+
+// The source snapshot omits the generic magic shield and SRD trade goods table.
+magicItems.push({
+  index: "shield-plus-1-2-or-3", name: "Shield, +1, +2, or +3",
+  equipment_category: { name: "Armor" }, rarity: { name: "Varies" },
+  desc: [
+    "Armor (shield), uncommon (+1), rare (+2), or very rare (+3)",
+    "While holding this shield, you have a bonus to AC determined by the shield’s rarity. This bonus is in addition to the shield’s normal bonus to AC.",
+  ],
+});
+const magicEntries = magicItems.map((item) => entry({
+  ...item,
+  name: item.index === "glamoured-studded-leather" ? "Glamoured Studded Leather" : item.name,
+}, `${item.equipment_category.name} · ${item.rarity.name}`, [], item.desc));
+
+const tradeGoods = [
+  ["Wheat", "1 cp", "1 lb."], ["Flour", "2 cp", "1 lb."], ["Chicken", "2 cp", "1"],
+  ["Salt", "5 cp", "1 lb."], ["Iron", "1 sp", "1 lb."], ["Canvas", "1 sp", "1 sq. yd."],
+  ["Copper", "5 sp", "1 lb."], ["Cotton cloth", "5 sp", "1 sq. yd."],
+  ["Ginger", "1 gp", "1 lb."], ["Goat", "1 gp", "1"], ["Cinnamon", "2 gp", "1 lb."],
+  ["Pepper", "2 gp", "1 lb."], ["Sheep", "2 gp", "1"], ["Cloves", "3 gp", "1 lb."],
+  ["Pig", "3 gp", "1"], ["Silver", "5 gp", "1 lb."], ["Linen", "5 gp", "1 sq. yd."],
+  ["Silk", "10 gp", "1 sq. yd."], ["Cow", "10 gp", "1"], ["Saffron", "15 gp", "1 lb."],
+  ["Ox", "15 gp", "1"], ["Gold", "50 gp", "1 lb."], ["Platinum", "500 gp", "1 lb."],
+];
+
+const draconicAncestry = [
+  "| Dragon | Damage | Breath weapon |",
+  "| --- | --- | --- |",
+  "| Black | Acid | 5 by 30 ft. line (Dex. save) |",
+  "| Blue | Lightning | 5 by 30 ft. line (Dex. save) |",
+  "| Brass | Fire | 5 by 30 ft. line (Dex. save) |",
+  "| Bronze | Lightning | 5 by 30 ft. line (Dex. save) |",
+  "| Copper | Acid | 5 by 30 ft. line (Dex. save) |",
+  "| Gold | Fire | 15 ft. cone (Dex. save) |",
+  "| Green | Poison | 15 ft. cone (Con. save) |",
+  "| Red | Fire | 15 ft. cone (Dex. save) |",
+  "| Silver | Cold | 15 ft. cone (Con. save) |",
+  "| White | Cold | 15 ft. cone (Con. save) |",
+];
+
+const reference = {
+  spells: spellEntries,
+  equipment: [
+    ...equipmentEntries,
+    ...tradeGoods.map(([name, cost, unit]) => entry(
+      { index: `trade-${name.toLowerCase().replaceAll(" ", "-")}`, name },
+      "Trade goods", [paragraph("Cost", `${cost} per ${unit === "1" ? "animal" : unit}`)], [],
+    )),
+    ...weaponProperties.map((property) => entry(
+      { ...property, index: `property-${property.index}` }, "Weapon property", [], property.desc,
+    )),
+  ],
+  magicItems: magicEntries,
+  ancestry: races.map((race) => {
+    const subrace = subraces.find(({ race: parent }) => parent.index === race.index);
+    const traitIds = new Set([...race.traits, ...(subrace?.racial_traits ?? [])].map(({ index }) => index));
+    const bonuses = [...race.ability_bonuses, ...(subrace?.ability_bonuses ?? [])];
+    return entry(
+      { ...race, name: subrace?.name ?? race.name },
+      subrace ? race.name : "Ancestry",
+      [
+        paragraph("Size and speed", `${race.size} · ${race.speed} ft.`),
+        paragraph("Ability bonuses", bonuses.map(({ ability_score, bonus }) => `${ability_score.name} +${bonus}`).join(", ")),
+        race.language_desc && paragraph("Languages", race.language_desc),
+      ],
+      traits.filter(({ index }) => traitIds.has(index)).flatMap((trait) => [
+        `${trait.name}. ${trait.desc[0] ?? ""}`, ...trait.desc.slice(1),
+        ...(trait.index === "draconic-ancestry" ? draconicAncestry : []),
+      ]),
+    );
+  }),
+  classes: classes.map((characterClass) => {
+    const subclass = subclasses.find(({ class: parent }) => parent.index === characterClass.index);
+    const classFeatures = features.filter(({ class: parent }) => parent.index === characterClass.index)
+      .sort((first, second) => first.level - second.level || first.name.localeCompare(second.name, "en"));
+    return {
+      ...entry(
+        characterClass,
+        "Base class",
+        [
+          paragraph("Hit Die", `d${characterClass.hit_die}`),
+          paragraph("Saving throws", names(characterClass.saving_throws)),
+          subclass && paragraph(subclass.subclass_flavor, subclass.name),
+        ],
+        subclass?.desc ?? [],
+      ),
+      features: classFeatures.map((feature) => ({
+        id: feature.index, name: feature.name, level: feature.level, text: feature.desc,
+      })),
+    };
+  }),
+  backgrounds: backgrounds.map((background) => entry(
+    background,
+    "Background",
+    [
+      paragraph("Proficiencies", names(background.starting_proficiencies)),
+      paragraph("Starting equipment", background.starting_equipment.map(({ equipment: item, quantity }) => `${quantity} × ${item.name}`).join(", ")),
+      background.starting_gold && paragraph("Starting gold", `${background.starting_gold} gp`),
+      background.language_options && paragraph("Additional languages", background.language_options.choose),
+    ],
+    [background.feature.name, ...background.feature.desc],
+  )),
+};
+
+const output = new URL("../apps/web/src/reference-data/", import.meta.url);
+await mkdir(output, { recursive: true });
+const counts = {};
+for (const [name, entries] of Object.entries(reference)) {
+  const ordered = entries.sort((first, second) => first.name.localeCompare(second.name, "en"));
+  if (new Set(entries.map(({ id }) => id)).size !== entries.length) throw new Error(`${name}: duplicate source IDs`);
+  await writeFile(new URL(`${name}.json`, output), `[\n${ordered.map((item) => `  ${JSON.stringify(item)}`).join(",\n")}\n]\n`);
+  counts[name] = entries.length;
+}
+await writeFile(new URL("counts.json", output), `${JSON.stringify(counts, null, 2)}\n`);
+console.log(counts);

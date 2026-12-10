@@ -57,9 +57,9 @@ function characterSheet(character: Character, players: Player[]): string {
           )}`,
           slots.length
             ? `slots ${slots
-                .map(
-                  (_, index) =>
-                    `L${index + 1} ${remainingSlots(character, index + 1)}/${slots[index]}`,
+                .flatMap(
+                  (max, index) => max > 0
+                    ? [`L${index + 1} ${remainingSlots(character, index + 1)}/${max}`] : [],
                 )
                 .join(", ")}`
             : "no slots",

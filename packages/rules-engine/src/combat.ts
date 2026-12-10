@@ -13,6 +13,7 @@ import {
 } from "./dice";
 import { BESTIARY, isMonsterKey, type Monster, type MonsterKey } from "./bestiary";
 import { initiativeBonusFor } from "./feats";
+import { walkingSpeedFor } from "./lineages";
 import {
   encounterDestinations,
   encounterCoverBonus,
@@ -75,6 +76,7 @@ export function startCombat(args: {
     name: character.name,
     kind: "pc" as const,
     playerId: character.playerId,
+    speed: walkingSpeedFor(character),
     hp: character.hp,
     maxHp: character.maxHp,
     ac: character.ac,

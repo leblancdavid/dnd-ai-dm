@@ -103,6 +103,38 @@ function findPlayer(players: Player[], id: string): Player {
   return player;
 }
 
+it("validates and restores ancestry and class choices for a new SRD character", async () => {
+  const created = await api("POST", "/api/campaigns", {
+    body: { name: "The Moonlit Archive", setting: "a forest city", tone: "hopeful" },
+  });
+  assert.equal(created.status, 200);
+  const host = created.body as SessionResponse;
+  const joined = await api("POST", "/api/join", {
+    body: { code: host.state.campaign.joinCode, name: "Iri" },
+  });
+  assert.equal(joined.status, 200);
+  const { token } = joined.body as SessionResponse;
+  const lineage = { key: "half_elf", abilityChoices: ["dex", "con"], skillChoices: ["arcana", "stealth"] };
+  const input = { name: "Iri", ancestry: "Half-Elf", className: "bard", lineage };
+  const url = "/api/table/characters";
+  const invalid = await api("POST", url, { token, body: { ...input, classSkills: ["arcana", "performance", "persuasion"] } });
+  assert.equal(invalid.status, 400);
+  const result = await api("POST", url, { token, body: { ...input, classSkills: ["insight", "performance", "persuasion"] } });
+  assert.equal(result.status, 200);
+  const hero = result.body as Character;
+  assert.deepEqual(hero.abilities, { cha: 17, dex: 15, con: 14, wis: 12, int: 10, str: 8 });
+  assert.deepEqual(hero.skills, ["insight", "performance", "persuasion", "arcana", "stealth"]);
+  assert.deepEqual((await table(token)).characters[0].lineage, lineage);
+
+  const exported = await api("GET", "/api/table/export", { token: host.token });
+  assert.equal(exported.status, 200);
+  const restored = await api("POST", "/api/campaigns/import", { body: exported.body });
+  assert.equal(restored.status, 201);
+  const copied = (restored.body as SessionResponse).state.characters[0];
+  assert.deepEqual(copied.lineage, lineage);
+  assert.deepEqual(copied.abilities, hero.abilities);
+});
+
 describe("multiplayer turn loop", () => {
   let hostToken = "";
   let hostSeatCode = "";

@@ -1,6 +1,7 @@
 import { characterSupplies, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
 import { armorClassFor, canEquipArmor, CLASS_PRESETS, gearName, isGearWeapon } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
+import { restoreSpellSlots } from "./spells";
 import { healHero } from "./vitality";
 
 export function useSupplies(character: Character, input: UseSuppliesInput, rng: Rng = defaultRng) {
@@ -25,7 +26,7 @@ export function useSupplies(character: Character, input: UseSuppliesInput, rng: 
     if ((supplies.equipment?.[slot] ?? null) === equipment[slot]) {
       return { ok: false as const, error: "That equipment slot is already set." };
     }
-    const ac = armorClassFor(CLASS_PRESETS[character.className], character.abilities, equipment.armor);
+    const ac = armorClassFor(CLASS_PRESETS[character.className], character.abilities, equipment.armor, character.lineage);
     const target = { ...character, ac, supplies: { ...next, equipment } };
     return { ok: true as const, target, roll: null, action: item ? `equips ${gearName(item)}` : `returns to their starting ${slot}` };
   }
@@ -51,7 +52,8 @@ export function useSupplies(character: Character, input: UseSuppliesInput, rng: 
   if (input.hitDice > character.level - next.hitDiceSpent) {
     return { ok: false as const, error: "That hero doesn't have enough Hit Dice left." };
   }
-  if (input.hitDice === 0 && !next.secondWindSpent) {
+  const regainedPactSlots = character.className === "warlock" && character.slotsUsed.some((used) => used > 0);
+  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
@@ -60,9 +62,10 @@ export function useSupplies(character: Character, input: UseSuppliesInput, rng: 
   const modifier = abilityModifier(character.abilities.con);
   const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
   const healing = roll?.rolls.reduce((total, die) => total + Math.max(0, die + modifier), 0) ?? 0;
-  const target = healHero({ ...character, supplies: next }, healing);
+  const rested = regainedPactSlots ? restoreSpellSlots(character) : character;
+  const target = healHero({ ...rested, supplies: next }, healing);
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
-  return { ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action, regainedSecondWind };
+  return { ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action, regainedSecondWind, regainedPactSlots };
 }
 
 export function recoverLongRestSupplies(character: Character): Character {
