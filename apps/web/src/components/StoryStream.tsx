@@ -13,11 +13,13 @@ interface Props {
   messages: ChatMessage[];
   draft: DraftTurn | null;
   myPlayerId: string;
+  visible: boolean;
 }
 
-export default function StoryStream({ messages, draft, myPlayerId }: Props) {
+export default function StoryStream({ messages, draft, myPlayerId, visible }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const atOpening = messages.length <= 2 && !draft;
 
   const onScroll = () => {
     const element = feed.current;
@@ -28,14 +30,9 @@ export default function StoryStream({ messages, draft, myPlayerId }: Props) {
 
   useEffect(() => {
     const element = feed.current;
-    if (!element) return;
-    if (pinned.current) element.scrollTop = element.scrollHeight;
-  }, [messages.length, draft?.text, draft?.tools.length]);
-
-  useEffect(() => {
-    const element = feed.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, []);
+    if (!element || !visible || !pinned.current) return;
+    element.scrollTop = atOpening ? 0 : element.scrollHeight;
+  }, [visible, atOpening, messages.length, draft?.text, draft?.tools.length]);
 
   return (
     <div className="story-feed" ref={feed} onScroll={onScroll}>

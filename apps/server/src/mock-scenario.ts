@@ -114,11 +114,12 @@ export function mockScenario(input: Pick<Scenario, "setting" | "tone"> & {
 
   return {
     title: input.name || "The Bell Beneath the Marsh",
-    premise: "A drowned bell has begun ringing under the marsh. The town elders will pay someone to find out why before the next flood.",
+    premise: "A drowned bell has begun ringing under the marsh. A local innkeeper needs help finding her missing brother and learning why the bell has started ringing before the marsh road floods.",
     setting,
     tone,
-    openingScene: "Rain needles the shutters of the Drowned Lantern. When the bell rings it comes up through the floorboards, and every cup on the bar shivers.\n\nThe innkeeper slides a wet brass key across the bar. “My brother took the old road to look for the bell. That door was the only thing he talked about.” Do you ask her for directions, look for someone else who heard it, or head straight for the marsh?",
-    quest: "Follow the ringing beneath the marsh and learn why the bell will not stay silent.",
+    worldIntroduction: "Along the edge of the Reedwater Marsh, towns are built on patches of high ground, and raised roads connect them. Most families make a living fishing or ferrying travelers. When the rains come, a single flooded road can cut a town off from its neighbors.",
+    openingScene: "At dusk, you're in a roadside inn at the edge of the marsh. Its painted sign reads Drowned Lantern. Inside, a woman in a blue apron stands at the window, watching the road.\n\nA deep bell note rolls in from the marsh. The woman turns. “I'm Mara Vell. I keep this inn. My brother followed that sound down the old road this morning, and he hasn't come back. I need someone to find him before the road floods.”\n\nWhat do you do first?",
+    quest: "Follow the bell to look for Mara's brother before the old road floods.",
     hooks: [
       "The innkeeper's brother went to silence the bell and has not come back.",
       "A priest begs you not to touch the bell.",

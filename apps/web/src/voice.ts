@@ -31,8 +31,17 @@ export function useDictation(onText: (text: string) => void) {
 
   const stop = useCallback(() => {
     recognitionRef.current?.stop();
-    recognitionRef.current = null;
-    setListening(false);
+  }, []);
+
+  useEffect(() => () => {
+    const recognition = recognitionRef.current;
+    if (recognition) {
+      recognition.onresult = null;
+      recognition.onend = null;
+      recognition.onerror = null;
+      recognition.stop();
+      recognitionRef.current = null;
+    }
   }, []);
 
   const toggle = useCallback(() => {
@@ -74,7 +83,7 @@ export function useDictation(onText: (text: string) => void) {
     }
   }, [listening, stop]);
 
-  return { listening, supported, toggle };
+  return { listening, supported, toggle, stop };
 }
 
 export function speechSupported(): boolean {

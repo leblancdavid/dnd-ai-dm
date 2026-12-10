@@ -434,9 +434,11 @@ export const ScenarioSchema = z.object({
   premise: z.string().describe("Two or three sentences describing the central conflict"),
   setting: z.string().describe("Where and when the story takes place"),
   tone: z.string().describe("The emotional register, e.g. grim, heroic, whimsical"),
+  worldIntroduction: z.string().trim().min(1).max(700)
+    .describe("One short, spoiler-free paragraph for players introducing the region, its landscape, and what everyday life feels like there"),
   openingScene: z
-    .string()
-    .describe("Second-person opening narration, 2-4 paragraphs, ending on a player prompt"),
+    .string().trim().min(1)
+    .describe("Second-person narration that moves from the region to the party's exact location, establishes one immediate problem, and ends with one clear player prompt"),
   quest: z.string().trim().min(1).max(300).describe("The immediate objective that starts the adventure"),
   hooks: z.array(z.string()).describe("Three plot hooks or rumours"),
   npcs: z

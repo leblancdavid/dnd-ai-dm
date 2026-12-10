@@ -227,12 +227,18 @@ const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
 export function buildTools(
   ctx: ToolContext,
   stageDecision?: (input: RequestDecisionInput) => string | null,
+  resolvingPartyDecision = false,
 ) {
   const findCombatant = (id: string) =>
     ctx.combat?.combatants.find((combatant) => combatant.id === id && !combatant.withdrawn) ?? null;
 
   const findCharacter = (id: string) =>
     ctx.party.find((character) => character.id === id) ?? null;
+
+  const checkCharacter = (characterId?: string) => {
+    if (!characterId) return ctx.actingCharacter;
+    return resolvingPartyDecision && !ctx.combat?.active ? findCharacter(characterId) : null;
+  };
 
   /** Saving throw modifier for any combatant, hero or monster. */
   const saveModifierFor = (combatant: Combatant, ability: Ability): number => {
@@ -349,13 +355,13 @@ export function buildTools(
 
   return {
     ask_player: tool({
-      description: "In free play, ask a specific player a question and offer up to four optional suggestions. Use after resolving the current action, then wait for the answer.",
+      description: "In free play, ask one player or the entire party a question with up to four suggestions. Use a seat ID for one player or null for the party. Use after resolving the current action, then wait.",
       parameters: RequestDecisionSchema,
       execute: async (input) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
         if (!stageDecision) return fail("No decision can be opened right now.");
         const error = stageDecision(input);
-        return error ? fail(error) : ok("The table will wait for the player's answer.");
+        return error ? fail(error) : ok("The table will wait for the requested answers.");
       },
     }),
     roll_dice: tool({
@@ -382,6 +388,7 @@ export function buildTools(
       description:
         "Roll a d20 ability check for the character taking this turn against a DC. Automatically adds the matching ability modifier and proficiency. Use for persuasion, stealth, investigation, perception, athletics, etc.",
       parameters: z.object({
+        characterId: z.string().optional().describe("Only for a party decision: the character attempting the check."),
         skill: SkillEnum.describe("The skill being tested."),
         dc: z
           .number()
@@ -392,10 +399,10 @@ export function buildTools(
         reason: z.string().describe("What the character is attempting, in one short phrase."),
         advantage: z.boolean().optional().describe("True to roll with advantage."),
       }),
-      execute: async ({ skill, dc, reason, advantage }) => {
-        const character = ctx.actingCharacter;
+      execute: async ({ characterId, skill, dc, reason, advantage }) => {
+        const character = checkCharacter(characterId);
         if (!character) {
-          return fail("No player character is taking this turn, so no check can be rolled.");
+          return fail(resolvingPartyDecision ? "Use a valid party character ID for the check." : "No eligible character for this check; use the acting character.");
         }
 
         const ability = SKILL_ABILITY[skill];
@@ -425,6 +432,7 @@ export function buildTools(
       description:
         "Roll a d20 saving throw for the character taking this turn against a DC. Use when a trap, hazard, spell or monster effect calls for a save. Class save proficiency is applied automatically.",
       parameters: z.object({
+        characterId: z.string().optional().describe("Only for a party decision: the character making the save."),
         ability: AbilityEnum.describe("The ability the save uses."),
         dc: z
           .number()
@@ -435,10 +443,10 @@ export function buildTools(
         reason: z.string().describe("What is forcing the save, in one short phrase."),
         advantage: z.boolean().optional().describe("True to roll with advantage."),
       }),
-      execute: async ({ ability, dc, reason, advantage }) => {
-        const character = ctx.actingCharacter;
+      execute: async ({ characterId, ability, dc, reason, advantage }) => {
+        const character = checkCharacter(characterId);
         if (!character) {
-          return fail("No player character is taking this turn, so no save can be rolled.");
+          return fail(resolvingPartyDecision ? "Use a valid party character ID for the save." : "No eligible character for this save; use the acting character.");
         }
 
         const modifier = savingThrowModifier(character, ability);
@@ -1216,11 +1224,11 @@ export function buildTools(
 
     remember: tool({
       description:
-        "Record one durable fact for continuity: an NPC's name or motive, a promise, a discovery, a debt, or a lasting consequence. Keeps the campaign's running summary accurate.",
+        "After narrating a durable discovery, record what the characters learned and how. Use the description they know for an unidentified person or place. Never record unrevealed names or private blueprint details here; the result is visible at the table.",
       parameters: z.object({
         fact: z
           .string()
-          .describe("One short sentence worth remembering later."),
+          .describe("One short sentence describing the public fact and its in-story source."),
       }),
       execute: async ({ fact }) => {
         ctx.appendSummary(fact);

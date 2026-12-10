@@ -1,18 +1,19 @@
 import { useState, type FormEvent } from "react";
-import type { CampaignSession, Player, RequestDecisionInput, SessionStatus } from "@dnd/shared";
+import type { CampaignPlayView, Player, RequestDecisionInput, SessionStatus } from "@dnd/shared";
 
 interface Props {
-  session: CampaignSession;
+  session: CampaignPlayView["session"];
   players: Player[];
   busy: boolean;
   canPrompt: boolean;
   onStatus: (status: SessionStatus) => void;
   onPrompt: (input: RequestDecisionInput) => Promise<boolean>;
   onWithdraw: (id: string) => void;
+  onPass: (id: string, playerId: string) => void;
 }
 
 export default function CampaignSessionPanel({
-  session, players, busy, canPrompt, onStatus, onPrompt, onWithdraw,
+  session, players, busy, canPrompt, onStatus, onPrompt, onWithdraw, onPass,
 }: Props) {
   const [playerId, setPlayerId] = useState("");
   const [question, setQuestion] = useState("");
@@ -25,7 +26,7 @@ export default function CampaignSessionPanel({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !canPrompt || invalidSuggestions || !playerId || !question.trim()) return;
-    if (await onPrompt({ playerId, question: question.trim(), suggestions })) {
+    if (await onPrompt({ playerId: playerId === "party" ? null : playerId, question: question.trim(), suggestions })) {
       setQuestion("");
       setOptions("");
     }
@@ -39,18 +40,39 @@ export default function CampaignSessionPanel({
         {paused ? "Resume session" : "Pause session"}
       </button>
       {prompt && (
-        <button className="ghost-button" type="button" disabled={busy || paused} onClick={() => onWithdraw(prompt.id)}>
-          Withdraw decision
-        </button>
+        <div className="decision-progress">
+          <h3>{prompt.playerId === null ? "Party decision" : "Individual decision"}</h3>
+          <p>{prompt.question}</p>
+          <ul className="roster">
+            {prompt.playerIds.map((id) => {
+              const name = players.find((player) => player.id === id)?.name ?? "Player";
+              const waiting = prompt.waitingPlayerIds.includes(id);
+              return (
+                <li key={id} className="roster-item">
+                  <span className="roster-main"><strong>{name}</strong> · {waiting ? "Waiting" : "Responded"}</span>
+                  {waiting && (
+                    <button className="ghost-button" type="button" disabled={busy || paused} onClick={() => onPass(prompt.id, id)}>
+                      Pass for {name}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <button className="ghost-button" type="button" disabled={busy || paused} onClick={() => onWithdraw(prompt.id)}>
+            Withdraw decision
+          </button>
+        </div>
       )}
       {canPrompt && players.length > 0 && (
         <details className="campaign-plan">
-          <summary>Ask a player</summary>
+          <summary>Ask for a decision</summary>
           <form onSubmit={(event) => void submit(event)}>
             <label className="field">
-              <span>Player</span>
+              <span>Who should answer?</span>
               <select value={playerId} onChange={(event) => setPlayerId(event.target.value)} required>
-                <option value="">Select a player</option>
+                <option value="">Choose who should answer</option>
+                <option value="party">Whole party</option>
                 {players.map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}
               </select>
             </label>

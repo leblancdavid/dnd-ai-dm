@@ -25,14 +25,14 @@ const catalogSchema = z.object({
 
 let catalog: { token: string; model: string; expiresAt: number } | undefined;
 
-async function resolveConnection() {
+async function resolveConnection(signal = AbortSignal.timeout(15_000)) {
   const token = await chatGptAccessToken();
   if (env.chatGptModel) return { token, model: env.chatGptModel };
   if (catalog?.token === token && catalog.expiresAt > Date.now()) return catalog;
   const response = await fetch(`${chatGptResource}/models`, {
     headers: { Authorization: `Bearer ${token}` },
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    signal,
   });
   if (!response.ok) throw await requestFailure(response);
   const { models } = catalogSchema.parse(await response.json());
@@ -82,7 +82,7 @@ function jsonSchema(schema: z.ZodTypeAny) {
   return parameters;
 }
 
-async function* responseEvents(connection: { token: string; model: string }, body: Item) {
+async function* responseEvents(connection: { token: string; model: string }, body: Item, signal = AbortSignal.timeout(180_000)) {
   const response = await fetch(`${chatGptResource}/responses`, {
     method: "POST",
     redirect: "error",
@@ -92,7 +92,7 @@ async function* responseEvents(connection: { token: string; model: string }, bod
       Accept: "text/event-stream",
     },
     body: JSON.stringify({ ...body, model: connection.model, store: false, stream: true }),
-    signal: AbortSignal.timeout(180_000),
+    signal,
   });
   if (!response.ok) throw await requestFailure(response);
   if (!response.body) throw new Error("ChatGPT returned an empty response.");
@@ -130,21 +130,22 @@ export async function generateWithChatGpt<T extends z.ZodTypeAny>(
   instructions: string,
   prompt: string,
   schema: T,
+  options?: { signal: AbortSignal; schemaName: string },
 ): Promise<z.infer<T>> {
-  const connection = await resolveConnection();
+  const connection = await resolveConnection(options?.signal);
   let text = "";
   for await (const event of responseEvents(connection, {
     instructions,
     input: [{ role: "user", content: prompt }],
-    text: { format: { type: "json_schema", name: "campaign_plan", schema: jsonSchema(schema), strict: false } },
-  })) {
+    text: { format: { type: "json_schema", name: options?.schemaName ?? "campaign_plan", schema: jsonSchema(schema), strict: false } },
+  }, options?.signal)) {
     if (event.type === "text-delta") text += event.textDelta;
   }
   let draft: unknown;
   try {
     draft = JSON.parse(text);
   } catch {
-    throw new SyntaxError("ChatGPT did not return a complete campaign JSON object.");
+    throw new SyntaxError("ChatGPT did not return a complete JSON object.");
   }
   return schema.parse(draft);
 }

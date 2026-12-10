@@ -16,8 +16,10 @@ invent a roll or quietly heal a character.
   history, NPCs, side quests, encounters, puzzles, traps, and loot. The host gets
   the saved private plan; players see the opening and discover the world in play.
 - **Session continuity** — the host can pause or resume a session. Directed
-  free-play decisions stay pending while paused, and players can choose a
-  suggestion, type or dictate their own answer, pass, or do nothing.
+  free-play decisions stay pending while paused. The host or AI can ask one
+  player or the whole party; a party decision resolves after every eligible
+  player answers. Players can choose a suggestion, type or dictate their own
+  answer, pass, or do nothing.
 - **Campaign journal** — the host records travel and travel time, public quests,
   discovered clues, puzzle and trap outcomes, milestones, NPC updates, and claimed rewards.
   A triggered trap can call for a server-rolled Dexterity save and apply damage.
@@ -178,9 +180,12 @@ It listens on all interfaces, so other devices on the LAN can open
 3. Each player opens the link on their device, enters a name, and builds a hero.
    The table also shows that player a **seat recovery code**; it is saved with
    their session and can be entered on another device to reclaim the seat.
-4. In free play anyone can describe an action; the DM calls for rolls and
-   narrates. The host can also direct scenes and voice NPCs.
-5. When the host starts combat (sidebar **Start combat** panel, or the model's
+4. Use **Story** for narration and actions, **Character** for sheets and
+   equipment, and **Journal** for quests and discoveries. In open free play anyone
+   can describe an action. For a directed choice, the AI or **Host → Ask for a
+   decision** opens a pop-up for the intended players. The host can see who's
+   outstanding and pass for a player who can't return.
+5. When the host starts combat (**Host → Start combat**, or the model's
    combat tool), the initiative panel appears. The host can load a prepared
    encounter roster and adjust it before starting combat. Rosters are selected
    for the current number of adventuring heroes, using the closest prepared

@@ -168,6 +168,13 @@ export const api = {
       token,
     ),
 
+  passDecision: (token: string, id: string, playerId: string) =>
+    request<CampaignPlayView>(
+      `/api/table/decisions/${encodeURIComponent(id)}/pass`,
+      { method: "POST", body: JSON.stringify({ playerId }) },
+      token,
+    ),
+
   withdrawDecision: (token: string, id: string) =>
     request<CampaignPlayView>(
       `/api/table/decisions/${encodeURIComponent(id)}`,

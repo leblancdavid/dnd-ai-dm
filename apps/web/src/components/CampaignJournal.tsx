@@ -5,6 +5,7 @@ import {
   type CampaignPlan,
   type CampaignPlayView,
   type CampaignProgressCommand,
+  type CampaignQuest,
   type CampaignSession,
   type Character,
 } from "@dnd/shared";
@@ -32,6 +33,8 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
   }));
   const options = plan?.areas.filter(({ id }) => reachable.has(id)) ?? [];
   const { revision } = progress;
+  const activeQuests = progress.quests.filter(({ status }) => status === "active");
+  const pastQuests = progress.quests.filter(({ status }) => status !== "active");
 
   const addQuest = async (event: FormEvent) => {
     event.preventDefault();
@@ -39,9 +42,42 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
     if (await onUpdate({ kind: "add-quest", revision, title: title.trim() })) setTitle("");
   };
 
+  const questList = (quests: CampaignQuest[]) => (
+    <ul>
+      {quests.map((quest) => (
+        <li key={quest.id}>
+          {onUpdate ? (
+            <label className="field">
+              <span>{quest.title}</span>
+              <select value={quest.status} disabled={disabled} onChange={(event) => void onUpdate({
+                kind: "quest-status",
+                revision,
+                questId: quest.id,
+                status: QuestStatusSchema.parse(event.target.value),
+              })}>
+                {QuestStatusSchema.options.map((status) => <option key={status} value={status}>{status}</option>)}
+              </select>
+            </label>
+          ) : quest.status === "active" ? quest.title : <span>{quest.title} · <strong>{quest.status}</strong></span>}
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
     <section className="panel campaign-journal">
       <header className="panel-head"><h2>Campaign journal</h2></header>
+      <h3>Active quests</h3>
+      {activeQuests.length ? questList(activeQuests) : <p className="muted small">No active quests.</p>}
+      {onUpdate && (
+        <form className="journal-controls" onSubmit={(event) => void addQuest(event)}>
+          <label className="field">
+            <span>New public quest</span>
+            <input value={title} maxLength={300} disabled={disabled} onChange={(event) => setTitle(event.target.value)} required />
+          </label>
+          <button type="submit" className="ghost-button" disabled={disabled || !title.trim()}>Add quest</button>
+        </form>
+      )}
       {current && <p><strong>Party location:</strong> {current}</p>}
       {progress.elapsedMinutes > 0 && <p className="muted small">Recorded travel: {progress.elapsedMinutes} min</p>}
       {progress.areas.length > 0 && (
@@ -91,6 +127,12 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
         </details>
       )}
       {onUpdate && plan && <ExplorationPanel progress={progress} plan={plan} characters={characters} disabled={disabled} onUpdate={onUpdate} />}
+      {pastQuests.length > 0 && (
+        <details>
+          <summary>Past quests ({pastQuests.length})</summary>
+          {questList(pastQuests)}
+        </details>
+      )}
       {recaps && recaps.length > 0 && (
         <details>
           <summary>Session recaps ({recaps.length})</summary>
@@ -105,36 +147,6 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
             </article>
           ))}
         </details>
-      )}
-      <h3>Quests</h3>
-      {progress.quests.length === 0 && <p className="muted small">No recorded quests.</p>}
-      <ul>
-        {progress.quests.map((quest) => (
-          <li key={quest.id}>
-            {onUpdate ? (
-              <label className="field">
-                <span>{quest.title}</span>
-                <select value={quest.status} disabled={disabled} onChange={(event) => void onUpdate({
-                  kind: "quest-status",
-                  revision,
-                  questId: quest.id,
-                  status: QuestStatusSchema.parse(event.target.value),
-                })}>
-                  {QuestStatusSchema.options.map((status) => <option key={status} value={status}>{status}</option>)}
-                </select>
-              </label>
-            ) : <span>{quest.title} · <strong>{quest.status}</strong></span>}
-          </li>
-        ))}
-      </ul>
-      {onUpdate && (
-        <form className="journal-controls" onSubmit={(event) => void addQuest(event)}>
-          <label className="field">
-            <span>New public quest</span>
-            <input value={title} maxLength={300} disabled={disabled} onChange={(event) => setTitle(event.target.value)} required />
-          </label>
-          <button type="submit" className="ghost-button" disabled={disabled || !title.trim()}>Add quest</button>
-        </form>
       )}
     </section>
   );

@@ -12,6 +12,7 @@ import {
   FeatKeySchema,
   SkillSchema,
   SpellKeySchema,
+  decisionPlayerIds,
   type Campaign,
   type Player,
   type ToolEvent,
@@ -153,7 +154,8 @@ function hasValidLinks(archive: Archive): boolean {
   if ((archive.version > 1) !== Boolean(archive.play)) return false;
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
   const decision = archive.play?.session.decision;
-  if (decision && (combat?.active || playersById.get(decision.playerId)?.role !== "player")) {
+  if (decision && (combat?.active
+    || decisionPlayerIds(decision).some((id) => playersById.get(id)?.role !== "player"))) {
     return false;
   }
   if (hosts.length !== 1 || hosts[0]?.characterId !== null) return false;
@@ -288,7 +290,13 @@ export function importCampaign(input: unknown) {
         session: {
           ...archive.play.session,
           decision: decision
-            ? { ...decision, id: newId(), playerId: playerIds.get(decision.playerId)! }
+            ? {
+                ...decision,
+                id: newId(),
+                playerId: decision.playerId === null ? null : playerIds.get(decision.playerId)!,
+                partyPlayerIds: decision.partyPlayerIds.map((id) => playerIds.get(id)!),
+                answers: decision.answers.map((answer) => ({ ...answer, playerId: playerIds.get(answer.playerId)! })),
+              }
             : null,
         },
       });

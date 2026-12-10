@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { CampaignSessionSchema } from "@dnd/shared";
 import type {
   AbilityScores,
   Campaign,
@@ -339,10 +340,15 @@ export function updateCampaignSummary(id: string, summary: string): void {
 
 export function getCampaignPlay(id: string): CampaignPlay {
   const row = db.prepare("SELECT play_json FROM campaigns WHERE id = ?").get(id);
-  return parseJson<CampaignPlay>(row?.play_json, {
+  const play = parseJson<CampaignPlay>(row?.play_json, {
     plan: null,
     session: { number: 1, status: "active", decision: null },
   });
+  // Older saves stored a single target without a responder list or answers.
+  if (play.session.decision && !play.session.decision.answers) {
+    play.session = CampaignSessionSchema.parse(play.session);
+  }
+  return play;
 }
 
 export function saveCampaignPlay(id: string, play: CampaignPlay): void {

@@ -74,13 +74,16 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Use stable, unique area IDs and connected two-way routes. All area references must exist. Establish environmental constraints, NPC motives, optional side quests and their outcomes, and triggers and aftermath for encounters.",
     "Prepare puzzles with clues, solutions and ways forward if missed; telegraph traps and give bypasses and consequences. Specify where treasure is found or earned and exactly what is awarded. Keep rewards and noncombat challenges usable across the requested range; avoid requiring a particular class or number of simultaneous actions.",
     `Include combat using only these exact monster keys: ${monsters.join(", ")}. A roster lists one key per creature, up to six creatures and at most three different kinds. Assume new heroes start at level 1 and keep early fights survivable. Tune the minimum roster for the smallest party. Give one full replacement roster per larger supported party size, scaling the threat for that size. Leave both monsterKeys and partyVariants empty for noncombat.`,
-    "The public opening must end on a decision point without assuming what anyone does. Keep secrets out of the premise, opening scene, quest, hooks, public NPC descriptions and opening area's description. Use consistent NPC names.",
+    "Write the public opening from broad to specific. In worldIntroduction, orient new players in plain language: name the starting region, describe its landscape or settlements, and say what life there is like. Give only the local context players need; even for a one-off, establish the world before introducing the plot.",
+    "In openingScene, use two or three short paragraphs with plain, concrete sentences. Begin at the blueprint's opening area. Ground the party in a specific place and explain why they're there if the brief establishes a shared reason. Introduce an unfamiliar place through what the party sees. If its name is not already common knowledge, show how they learn it, such as reading a sign or hearing a local say it.",
+    "Show one event that brings the starting quest into focus. Make the immediate goal and why it matters explicit. Before naming an unfamiliar NPC, show one visible detail or action and let the party learn their name through dialogue or another clear in-world source. Disclose their role only if it is apparent or explained. Introduce at most one named NPC before the first decision; use consistent descriptions for everyone else.",
+    "End openingScene with one clear question tied to the immediate situation. Leave room for players to act freely and do not assume their choices or invent personal backstories. Keep unrevealed names and secrets out of public material, including the starting quest and opening area's description. Use consistent names and geography.",
   ].join("\n");
   const brief = [
     `Creative brief: ${JSON.stringify({ name: input.name, setting: input.setting, tone: input.tone, premise: input.premise })}`,
     `Length: ${CAMPAIGN_LENGTH_LABELS[input.length]}. Scope: exactly ${acts} acts and minimum counts ${JSON.stringify(minimums)}.`,
     `Player range: ${min}–${max}. Use ${min} players for monsterKeys and exactly these player sizes for partyVariants on every combat: ${Array.from({ length: max - min }, (_, index) => min + index + 1).join(", ") || "none"}.`,
-    "Return the public opening and the complete private campaign blueprint.",
+    "Return the public world introduction and opening scene, followed by the complete private campaign blueprint.",
   ].join("\n");
 
   let feedback = "";

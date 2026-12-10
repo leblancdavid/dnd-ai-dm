@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type {
-  AnswerDecisionInput,
   AwardXpResponse,
   Character,
   ChatMessage,
@@ -27,13 +26,13 @@ import CharacterSheet from "./CharacterSheet";
 import CombatActionsPanel from "./CombatActionsPanel";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
+import DecisionDialog from "./DecisionDialog";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
-import RichText from "./RichText";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
@@ -45,6 +44,7 @@ interface Props {
 }
 
 type Connection = "connecting" | "live" | "reconnecting";
+const tableTabs = ["Story", "Character", "Journal", "Host"] as const;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -78,6 +78,8 @@ export default function TableView({ session, onLeave }: Props) {
   const [draft, setDraft] = useState<DraftTurn | null>(null);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
+  const [minimizedDecision, setMinimizedDecision] = useState<string | null>(null);
   const [readAloud, setReadAloud] = useState(false);
   const [copied, setCopied] = useState<"code" | "link" | "seat" | null>(null);
   const [seatCode, setSeatCode] = useState<string | null>(
@@ -370,12 +372,15 @@ export default function TableView({ session, onLeave }: Props) {
   const withdrew = combat?.combatants.some(({ id, withdrawn }) => id === myCharacter?.id && withdrawn);
   const { session: campaignSession, openingArea } = state.play;
   const decision = campaignSession.decision;
-  const isMyDecision = decision?.playerId === state.me.id;
+  const isMyDecision = decision?.waitingPlayerIds.includes(state.me.id);
+  const answeredDecision = decision?.playerIds.includes(state.me.id) && !isMyDecision;
+  const waitingCount = decision?.waitingPlayerIds.length ?? 0;
   const paused = campaignSession.status === "paused";
   const resolving = state.turn.mode === "resolving";
+  const visibleTabs = isDm ? tableTabs : tableTabs.slice(0, -1);
   const canAct =
-    !paused && !resolving && !pendingShield &&
-    (decision ? isMyDecision : isDm || !combat || (isMyTurn && !needsDeathSave));
+    !paused && !resolving && !pendingShield && !decision &&
+    (isDm || !combat || (isMyTurn && !needsDeathSave));
   const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
 
   const activePlayer = state.turn.activePlayerId
@@ -392,13 +397,15 @@ export default function TableView({ session, onLeave }: Props) {
   if (paused) {
     turnClass = "turn-wait";
     turnKicker = "Session paused";
-    turnText = decisionPlayer
-      ? `${decisionPlayer.name}'s decision is saved for next session.`
+    turnText = decision
+      ? "The pending decision and any answers are saved."
       : "The host can resume when the table is ready.";
   } else if (decision) {
     turnClass = isMyDecision ? "turn-your" : "turn-wait";
-    turnKicker = isMyDecision ? "Your decision" : `Waiting on ${decisionPlayer?.name ?? "a player"}`;
-    turnText = decision.question;
+    turnKicker = isMyDecision ? "Your decision" : answeredDecision ? "Answer submitted" : "Decision pending";
+    const waiting = decisionPlayer ? `Waiting for ${decisionPlayer.name}.`
+      : `Waiting for ${waitingCount} ${waitingCount === 1 ? "player" : "players"}.`;
+    turnText = isMyDecision ? "The Dungeon Master is waiting for your answer." : waiting;
   } else if (resolving) {
     turnClass = "turn-resolving";
     turnKicker = "Resolving";
@@ -435,7 +442,6 @@ export default function TableView({ session, onLeave }: Props) {
   if (paused) placeholder = "The session is paused.";
   else if (resolving) placeholder = "The table is resolving…";
   else if (!canAct) placeholder = "Waiting for your turn…";
-  else if (decision) placeholder = "Describe or dictate your own answer…";
   else if (isDm) placeholder = "Direct the scene, voice an NPC, or narrate a consequence…";
   else if (combat) placeholder = "Describe a different action to the host…";
 
@@ -447,15 +453,11 @@ export default function TableView({ session, onLeave }: Props) {
         : "Only the active hero acts during combat."
     : undefined;
 
-  const send = async (content: string, answer?: AnswerDecisionInput): Promise<boolean> => {
+  const send = async (content: string): Promise<boolean> => {
     setSending(true);
     setError(null);
     try {
-      if (decision) {
-        await api.answerDecision(session.token, decision.id, answer ?? { kind: "custom", content });
-      } else {
-        await api.sendAction(session.token, content);
-      }
+      await api.sendAction(session.token, content);
       return true;
     } catch (caught) {
       setError(errorMessage(caught));
@@ -614,103 +616,141 @@ export default function TableView({ session, onLeave }: Props) {
         </div>
       )}
 
-      <main className="table-layout">
-        <section className="story-column">
-          <div className={`turn-banner ${turnClass}`} role="status">
+      <main className="table-workspace">
+        <div className="table-tabs" role="tablist" aria-label="Game table">
+          {visibleTabs.map((name, index) => (
+            <button
+              key={name}
+              id={`tab-${name}`}
+              role="tab"
+              type="button"
+              aria-selected={name === tab}
+              aria-controls={`view-${name}`}
+              tabIndex={name === tab ? 0 : -1}
+              onClick={() => setTab(name)}
+              onKeyDown={(event) => {
+                let destination: number;
+                switch (event.key) {
+                  case "ArrowLeft": destination = (index + visibleTabs.length - 1) % visibleTabs.length; break;
+                  case "ArrowRight": destination = (index + 1) % visibleTabs.length; break;
+                  case "Home": destination = 0; break;
+                  case "End": destination = visibleTabs.length - 1; break;
+                  default: return;
+                }
+                event.preventDefault();
+                const next = visibleTabs[destination];
+                setTab(next);
+                document.getElementById(`tab-${next}`)?.focus();
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <div className={`turn-banner ${turnClass}`}>
+          <div className="turn-status" role="status">
             <span className="turn-kicker">{turnKicker}</span>
             <span className="turn-text">{turnText}</span>
           </div>
-
-          <StoryStream
-            messages={state.messages}
-            draft={draft}
-            myPlayerId={state.me.id}
-          />
-
-          {pendingShield && reactionTarget && (isDm || ownsReaction) && (
-            <ShieldReactionPanel
-              key={pendingShield.id}
-              reaction={pendingShield}
-              target={reactionTarget}
-              attackerName={current?.name ?? "The monster"}
-              isOwner={ownsReaction}
-              disabled={paused || resolving || busy}
-              onRespond={(input) => void runControl(() => api.shieldReaction(session.token, input))}
-            />
+          {decision && isMyDecision && !paused && !resolving && (
+            <button type="button" className="ghost-button" onClick={() => setMinimizedDecision(null)}>Open decision</button>
           )}
+          {combat && tab !== "Story" && (
+            <button type="button" className="ghost-button" onClick={() => setTab("Story")}>View encounter</button>
+          )}
+          {!isDm && !myCharacter && !combat && tab === "Story" && !isMyDecision && (
+            <button type="button" className="ghost-button" onClick={() => setTab("Character")}>Set up character</button>
+          )}
+        </div>
 
-          {combat && isMyTurn && needsDeathSave && current && (
-            <div className="combat-actions">
-              <p>{lifeLabel(lifeAtZero(current))}</p>
-              <button
-                className="primary-button"
-                type="button"
+        {decision && isMyDecision && (
+          <DecisionDialog
+            key={decision.id}
+            decision={decision}
+            open={!paused && !resolving && minimizedDecision !== decision.id}
+            onMinimize={() => setMinimizedDecision(decision.id)}
+            onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
+          />
+        )}
+
+        <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
+          className={`table-layout${combat ? " table-layout-combat" : ""}`}>
+          <div className="story-column">
+            <StoryStream
+              messages={state.messages}
+              draft={draft}
+              myPlayerId={state.me.id}
+              visible={tab === "Story"}
+            />
+
+            {pendingShield && reactionTarget && (isDm || ownsReaction) && (
+              <ShieldReactionPanel
+                key={pendingShield.id}
+                reaction={pendingShield}
+                target={reactionTarget}
+                attackerName={current?.name ?? "The monster"}
+                isOwner={ownsReaction}
                 disabled={paused || resolving || busy}
-                onClick={() => void runControl(() => api.combatAction(session.token, {
-                  kind: "death-save", turnId: combatTurn(combat).id,
-                }))}
-              >
-                Roll death save
-              </button>
-            </div>
-          )}
-          {combat && current?.id === myCharacter?.id && myCharacter && isMyTurn && !needsDeathSave && (
-            <CombatActionsPanel
-              key={combatTurn(combat).id}
-              character={myCharacter}
-              combat={combat}
-              disabled={paused || resolving || busy || sending}
-              onAction={(input: CombatActionInput) => void runControl(() => api.combatAction(session.token, input))}
-            />
-          )}
+                onRespond={(input) => void runControl(() => api.shieldReaction(session.token, input))}
+              />
+            )}
 
-          {decision && isMyDecision && (
-            <div className="decision-actions">
-              {decision.suggestions.map((suggestion, index) => (
+            {combat && isMyTurn && needsDeathSave && current && (
+              <div className="combat-actions">
+                <p>{lifeLabel(lifeAtZero(current))}</p>
                 <button
-                  key={index}
-                  className="ghost-button"
+                  className="primary-button"
                   type="button"
-                  disabled={!canAct || sending}
-                  onClick={() => void send("", { kind: "suggestion", index })}
+                  disabled={paused || resolving || busy}
+                  onClick={() => void runControl(() => api.combatAction(session.token, {
+                    kind: "death-save", turnId: combatTurn(combat).id,
+                  }))}
                 >
-                  {suggestion}
+                  Roll death save
                 </button>
-              ))}
-              <button className="ghost-button" type="button" disabled={!canAct || sending} onClick={() => void send("", { kind: "pass" })}>Pass</button>
-              <button className="ghost-button" type="button" disabled={!canAct || sending} onClick={() => void send("", { kind: "nothing" })}>Do nothing</button>
-            </div>
+              </div>
+            )}
+            {combat && current?.id === myCharacter?.id && myCharacter && isMyTurn && !needsDeathSave && (
+              <CombatActionsPanel
+                key={combatTurn(combat).id}
+                character={myCharacter}
+                combat={combat}
+                disabled={paused || resolving || busy || sending}
+                onAction={(input: CombatActionInput) => void runControl(() => api.combatAction(session.token, input))}
+              />
+            )}
+
+            {!decision && (
+              <Composer
+                disabled={!canAct || tab !== "Story"}
+                sending={sending}
+                placeholder={placeholder}
+                hint={hint}
+                onSend={send}
+              />
+            )}
+          </div>
+          {combat && (
+            <aside className="sidebar" aria-label="Encounter">
+              {combat.layout && <EncounterLayoutPanel combat={combat} />}
+              <section className="panel">
+                <header className="panel-head"><h2>Initiative</h2></header>
+                <CombatTracker
+                  combat={combat}
+                  players={state.players}
+                  isDm={isDm}
+                  viewerId={state.me.id}
+                  busy={busy || paused || resolving}
+                  onAdvance={() => void runControl(() => api.advanceTurn(session.token))}
+                  onEndConcentration={(input) => void runControl(() => api.endConcentration(session.token, input))}
+                  onEndCombat={() => void runControl(() => api.endCombat(session.token))}
+                />
+              </section>
+            </aside>
           )}
-          <Composer
-            key={decision?.id ?? "free-play"}
-            disabled={!canAct}
-            sending={sending}
-            placeholder={placeholder}
-            hint={hint}
-            onSend={send}
-          />
         </section>
 
-        <aside className="sidebar">
-          {isDm && (
-            <CampaignSessionPanel
-              session={campaignSession}
-              players={state.players.filter((player) => player.role === "player")}
-              busy={busy || resolving}
-              canPrompt={!paused && !combat && !decision}
-              onStatus={(status) => void runControl(() => api.setSessionStatus(session.token, status))}
-              onPrompt={(input) => runControl(() => api.requestDecision(session.token, input))}
-              onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
-            />
-          )}
-          {state.plan && isDm && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
-          {isDm && !combat && (
-            <RecoveryPanel
-              characters={state.characters}
-              disabled={paused || resolving || busy || Boolean(decision)}
-              onRecovery={(id, input) => void runControl(() => api.resolveRecovery(session.token, id, input))}
-            />
-          )}
+        <section id="view-Journal" role="tabpanel" aria-labelledby="tab-Journal" hidden={tab !== "Journal"} className="table-panels">
           <CampaignJournal
             progress={state.play.progress}
             plan={isDm ? state.plan : undefined}
@@ -719,7 +759,6 @@ export default function TableView({ session, onLeave }: Props) {
             disabled={busy || paused || resolving || Boolean(combat) || Boolean(decision)}
             onUpdate={isDm ? (command) => runControl(() => api.updateProgress(session.token, command)) : undefined}
           />
-          {combat?.layout && <EncounterLayoutPanel combat={combat} />}
           {openingArea && !isDm && (
             <section className="panel">
               <header className="panel-head"><h2>Opening area</h2></header>
@@ -727,7 +766,28 @@ export default function TableView({ session, onLeave }: Props) {
               <p className="muted small">{openingArea.description}</p>
             </section>
           )}
-          {isDm && (
+        </section>
+
+        {isDm && (
+          <section id="view-Host" role="tabpanel" aria-labelledby="tab-Host" hidden={tab !== "Host"} className="table-panels">
+            <CampaignSessionPanel
+              session={campaignSession}
+              players={state.players.filter((player) => player.role === "player")}
+              busy={busy || resolving}
+              canPrompt={!paused && !combat && !decision}
+              onStatus={(status) => void runControl(() => api.setSessionStatus(session.token, status))}
+              onPrompt={(input) => runControl(() => api.requestDecision(session.token, input))}
+              onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
+              onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
+            />
+            {state.plan && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
+            {!combat && (
+              <RecoveryPanel
+                characters={state.characters}
+                disabled={paused || resolving || busy || Boolean(decision)}
+                onRecovery={(id, input) => void runControl(() => api.resolveRecovery(session.token, id, input))}
+              />
+            )}
             <section className="panel join-panel">
               <header className="panel-head">
                 <h2>Invite the table</h2>
@@ -753,36 +813,7 @@ export default function TableView({ session, onLeave }: Props) {
                 {copied === "link" ? "Link copied" : "Copy player link"}
               </button>
             </section>
-          )}
 
-          {!isDm && (
-            <section className="panel">
-              <header className="panel-head">
-                <h2>Your seat</h2>
-              </header>
-              {seatCode ? (
-                <>
-                  <button
-                    type="button"
-                    className="join-code seat-own-code"
-                    onClick={() => void copy(seatCode, "seat")}
-                    title="Copy your recovery code"
-                  >
-                    {seatCode}
-                  </button>
-                  <p className="muted small">
-                    {copied === "seat"
-                      ? "Recovery code copied."
-                      : "Save this code. On another device, enter it at the join screen to reclaim this seat and your character."}
-                  </p>
-                </>
-              ) : (
-                <p className="muted small">No recovery code available.</p>
-              )}
-            </section>
-          )}
-
-          {isDm && (
             <section className="panel">
               <header className="panel-head">
                 <h2>Seats &amp; recovery</h2>
@@ -794,56 +825,45 @@ export default function TableView({ session, onLeave }: Props) {
                 onError={setError}
               />
             </section>
-          )}
 
-          {isDm && !combat && (
-            <section className="panel">
-              <header className="panel-head">
-                <h2>Start combat</h2>
-              </header>
-              <StartCombatPanel
-                token={session.token}
-                disabled={resolving || paused || Boolean(decision)}
-                plan={state.plan}
-                partySize={state.characters.length}
-                onStarted={() => setError(null)}
-                onError={setError}
-              />
-            </section>
-          )}
+            {!combat && (
+              <section className="panel">
+                <header className="panel-head"><h2>Start combat</h2></header>
+                <StartCombatPanel
+                  token={session.token}
+                  disabled={resolving || paused || Boolean(decision)}
+                  plan={state.plan}
+                  partySize={state.characters.length}
+                  onStarted={() => setError(null)}
+                  onError={setError}
+                />
+              </section>
+            )}
 
-          {isDm && !combat && state.characters.length > 0 && (
-            <section className="panel">
-              <header className="panel-head">
-                <h2>Award experience</h2>
-              </header>
-              <AwardXpPanel
+            {!combat && state.characters.length > 0 && (
+              <section className="panel">
+                <header className="panel-head"><h2>Award experience</h2></header>
+                <AwardXpPanel
+                  token={session.token}
+                  characters={state.characters}
+                  onAwarded={onXpAwarded}
+                  onError={setError}
+                />
+              </section>
+            )}
+
+            {!combat && (
+              <LevelUpPanel
                 token={session.token}
                 characters={state.characters}
-                onAwarded={onXpAwarded}
+                onImproved={replaceCharacter}
                 onError={setError}
               />
-            </section>
-          )}
+            )}
 
-          {isDm && !combat && (
-            <LevelUpPanel
-              token={session.token}
-              characters={state.characters}
-              onImproved={replaceCharacter}
-              onError={setError}
-            />
-          )}
-
-          {isDm &&
-            !combat &&
-            state.characters.some(
-              (character) => prepareCapFor(character) > 0,
-            ) && (
+            {!combat && state.characters.some((character) => prepareCapFor(character) > 0) && (
               <section className="panel">
-                <header className="panel-head">
-                  <h2>Prepare spells</h2>
-                </header>
+                <header className="panel-head"><h2>Prepare spells</h2></header>
                 <SpellPreparationPanel
                   token={session.token}
                   characters={state.characters}
@@ -853,26 +873,14 @@ export default function TableView({ session, onLeave }: Props) {
               </section>
             )}
 
-          {combat && (
-            <section className="panel">
-              <header className="panel-head">
-                <h2>Initiative</h2>
-              </header>
-              <CombatTracker
-                combat={combat}
-                players={state.players}
-                isDm={isDm}
-                viewerId={state.me.id}
-                busy={busy || paused || resolving}
-                onAdvance={() => void runControl(() => api.advanceTurn(session.token))}
-                onEndConcentration={(input) => void runControl(() => api.endConcentration(session.token, input))}
-                onEndCombat={() =>
-                  void runControl(() => api.endCombat(session.token))
-                }
-              />
-            </section>
-          )}
+            <details className="panel summary-details">
+              <summary><h2>Private campaign notes</h2></summary>
+              <pre className="summary-text">{state.campaign.summary || "No notes yet."}</pre>
+            </details>
+          </section>
+        )}
 
+        <section id="view-Character" role="tabpanel" aria-labelledby="tab-Character" hidden={tab !== "Character"} className="table-panels">
           {!isDm && myCharacter && (
             <section className="panel">
               <header className="panel-head">
@@ -1038,24 +1046,26 @@ export default function TableView({ session, onLeave }: Props) {
             </ul>
           </section>
 
-          <section className="panel">
-            <details className="summary-details">
-              <summary><h2>Recent activity</h2></summary>
-              {state.messages.slice(-4).map((message) => (
-                <div className="summary-text" key={message.id}>
-                  <strong>{message.authorName ?? "Dungeon Master"}</strong>
-                  <RichText text={message.content || message.toolEvents.map(({ name }) => name).join(", ")} />
-                </div>
-              ))}
-            </details>
-          </section>
-          {isDm && (
-            <details className="panel summary-details">
-              <summary><h2>Private campaign notes</h2></summary>
-              <pre className="summary-text">{state.campaign.summary || "No notes yet."}</pre>
-            </details>
+          {!isDm && (
+            <section className="panel">
+              <header className="panel-head"><h2>Your seat</h2></header>
+              {seatCode ? (
+                <>
+                  <button type="button" className="join-code seat-own-code" onClick={() => void copy(seatCode, "seat")} title="Copy your recovery code">
+                    {seatCode}
+                  </button>
+                  <p className="muted small">
+                    {copied === "seat"
+                      ? "Recovery code copied."
+                      : "Save this code. On another device, enter it at the join screen to reclaim this seat and your character."}
+                  </p>
+                </>
+              ) : (
+                <p className="muted small">No recovery code available.</p>
+              )}
+            </section>
           )}
-        </aside>
+        </section>
       </main>
     </div>
   );

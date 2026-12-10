@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { useDictation } from "../voice";
 
 interface Props {
@@ -6,6 +6,8 @@ interface Props {
   sending?: boolean;
   placeholder: string;
   hint?: string;
+  submitLabel?: string;
+  autoFocus?: boolean;
   onSend: (content: string) => Promise<boolean>;
 }
 
@@ -14,12 +16,18 @@ export default function Composer({
   sending = false,
   placeholder,
   hint,
+  submitLabel = "Act",
+  autoFocus = false,
   onSend,
 }: Props) {
   const [text, setText] = useState("");
-  const { listening, supported, toggle } = useDictation((transcript) => {
-    setText((current) => (current.trim() ? `${current.trim()} ${transcript}` : transcript));
+  const { listening, supported, toggle, stop } = useDictation((transcript) => {
+    setText((current) => (current.trim() ? `${current.trim()} ${transcript}` : transcript).slice(0, 2000));
   });
+
+  useEffect(() => {
+    if (disabled || sending) stop();
+  }, [disabled, sending, stop]);
 
   const submit = async () => {
     const content = text.trim();
@@ -38,6 +46,7 @@ export default function Composer({
   return (
     <div className={`composer${disabled ? " composer-disabled" : ""}`}>
       <textarea
+        autoFocus={autoFocus}
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
@@ -69,7 +78,7 @@ export default function Composer({
           onClick={() => void submit()}
           disabled={disabled || sending || text.trim().length === 0}
         >
-          {sending ? "Sending…" : "Act"}
+          {sending ? "Sending…" : submitLabel}
           <span aria-hidden="true"> ↵</span>
         </button>
       </div>

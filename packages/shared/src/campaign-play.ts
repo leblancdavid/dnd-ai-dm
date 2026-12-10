@@ -186,16 +186,11 @@ export function encounterMonsters(encounter: CampaignPlan["encounters"][number],
 }
 
 export const RequestDecisionSchema = z.object({
-  playerId: key,
+  playerId: key.nullable().describe("A player seat ID for an individual decision, or null for the whole party."),
   question: z.string().trim().min(1).max(500),
   suggestions: z.array(z.string().trim().min(1).max(160)).max(4),
 });
 export type RequestDecisionInput = z.infer<typeof RequestDecisionSchema>;
-
-const DecisionSchema = RequestDecisionSchema.extend({
-  id: key,
-});
-export type PlayerDecision = z.infer<typeof DecisionSchema>;
 
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(3) }),
@@ -204,6 +199,40 @@ export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("nothing") }),
 ]);
 export type AnswerDecisionInput = z.infer<typeof AnswerDecisionSchema>;
+
+const DecisionSchema = RequestDecisionSchema.extend({
+  id: key,
+  partyPlayerIds: z.array(key).default([]),
+  answers: z.array(z.object({
+    playerId: key,
+    input: AnswerDecisionSchema,
+    passedByHost: z.literal(true).optional(),
+  })).default([]),
+}).refine((decision) => {
+  const playerIds = decisionPlayerIds(decision);
+  const eligible = new Set(playerIds);
+  return eligible.size === playerIds.length && eligible.size > decision.answers.length
+    && (decision.playerId === null || decision.partyPlayerIds.length === 0)
+    && new Set(decision.answers.map(({ playerId }) => playerId)).size === decision.answers.length
+    && decision.answers.every(({ playerId, input, passedByHost }) =>
+      eligible.has(playerId)
+      && (input.kind !== "suggestion" || input.index < decision.suggestions.length)
+      && (!passedByHost || input.kind === "pass"));
+}, "Pending decisions must have distinct eligible responders and valid answers.");
+export type PlayerDecision = z.infer<typeof DecisionSchema>;
+
+export function decisionPlayerIds(decision: PlayerDecision): string[] {
+  return decision.playerId === null ? decision.partyPlayerIds : [decision.playerId];
+}
+
+export type PlayerDecisionView = {
+  id: string;
+  playerId: string | null;
+  playerIds: string[];
+  waitingPlayerIds: string[];
+  question: string | null;
+  suggestions: string[];
+};
 
 export const SessionStatusSchema = z.enum(["active", "paused"]);
 export type SessionStatus = z.infer<typeof SessionStatusSchema>;
@@ -214,6 +243,7 @@ const SessionRecapSchema = z.object({
   location: detail.nullable(),
   openQuests: z.array(z.string().max(300)).max(100),
   pendingDecision: z.string().max(500).nullable(),
+  partyDecision: z.literal(true).optional(),
   combatRound: z.number().int().positive().nullable(),
   latestOutcome: detail.nullable(),
 });
@@ -370,7 +400,7 @@ export type CampaignPlayView = {
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;
   openingArea: { name: string; description: string } | null;
-  session: CampaignSession;
+  session: Omit<CampaignSession, "decision"> & { decision: PlayerDecisionView | null };
   progress: {
     revision: number;
     currentAreaId: string | null;
