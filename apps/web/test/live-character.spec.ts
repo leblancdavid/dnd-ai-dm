@@ -230,6 +230,12 @@ test("follows opening audio and resolves suggested and custom answers together",
   await privacy.click();
   await expect(privacy).toHaveAttribute("aria-pressed", "false");
   const suggestion = "Ask Mara about her brother";
+  const characterTab = page.getByRole("tab", { name: "Character" });
+  const storyTab = page.getByRole("tab", { name: "Story", exact: true });
+  const waitingBadges = page.locator(".party-member").getByText("Awaiting response", { exact: true });
+  await characterTab.click();
+  await expect(waitingBadges).toHaveCount(2);
+  await storyTab.click();
   await opening.getByRole("button", { name: suggestion }).click();
   await expect(opening).toBeHidden();
   await expect(page.locator(".turn-banner")).toContainText("Answer submitted");
@@ -237,9 +243,14 @@ test("follows opening audio and resolves suggested and custom answers together",
   const waiting = await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }));
   const decision = waiting.play.session.decision!;
   expect(decision.waitingPlayerIds).toEqual([lookout.state.me.id]);
+  await characterTab.click();
+  await expect(waitingBadges).toHaveCount(1);
+  await expect(page.locator(".party-member").filter({ hasText: "Lookout" })).toContainText("Awaiting response");
   await json(await request.post(`/api/table/decisions/${decision.id}/answer`, {
     headers: lookoutHeaders, data: { kind: "custom", content: "I watch the road from the window." },
   }));
+  await expect(waitingBadges).toHaveCount(0);
+  await storyTab.click();
   await expect(feed.getByText(suggestion, { exact: true })).toBeVisible();
   await expect(feed.getByText("I watch the road from the window.", { exact: true })).toBeVisible();
   await expect(feed.locator("article:not(.message-draft)").getByText(/The party has answered/)).toBeVisible();
@@ -379,9 +390,9 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   }
   expect(await firstTurnRequest.promise).toBe(true);
   await Promise.all(players.map(async ({ viewer }) => {
-    await expect(viewer.getByText(/^The lamp lights up(?: \S+){0,8}$/)).toBeVisible();
+    await expect(viewer.getByText(/^(?:Scout|Lookout)’s plan:(?: \S+){0,6}$/)).toBeVisible();
     const letters = viewer.locator(".narration-letter");
-    await expect(letters.first()).toHaveText("T");
+    await expect(letters.first()).toHaveText(/^[SL]$/);
     await expect(letters.nth(1)).toHaveCSS("animation-name", "narration-letter-in");
     await expect(letters.nth(1)).toHaveCSS("animation-delay", "0s");
     await expect(viewer.getByText(/You hear a bell ring under the marsh/)).toHaveCount(0);
@@ -404,6 +415,8 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   allowTurnAudio.resolve();
   for (const { viewer } of players) {
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeVisible();
+    await expect(viewer.getByText("Scout’s plan: “Ask Mara about her brother”", { exact: true })).toBeVisible();
+    await expect(viewer.getByText("Lookout’s plan: “Ask Mara about her brother”", { exact: true })).toBeVisible();
     await expect(viewer.getByText(/You hear a bell ring under the marsh/)).toBeVisible();
   }
   expect(playerAudioRequests).toBe(0);

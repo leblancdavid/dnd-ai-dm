@@ -5,6 +5,7 @@ interface Props {
   characters: Character[];
   players: Player[];
   activeCombatantId?: string | null;
+  waitingPlayerIds?: string[];
   myPlayerId?: string;
   isDm?: boolean;
   combatActive?: boolean;
@@ -23,6 +24,7 @@ export default function PartyPanel({
   characters,
   players,
   activeCombatantId,
+  waitingPlayerIds,
   myPlayerId,
   isDm = false,
   combatActive = false,
@@ -74,6 +76,9 @@ export default function PartyPanel({
               {owner ? owner.name : "Unclaimed"}
               {active ? " · acting now" : ""}
               {character.hp === 0 ? " · down" : ""}
+              {owner && waitingPlayerIds?.includes(owner.id) && (
+                <> · <span className="party-response-pending">Awaiting response</span></>
+              )}
             </p>
             <CharacterProfileDetails profile={character.profile} />
             {(canClaim || canEdit || canRemove) && (

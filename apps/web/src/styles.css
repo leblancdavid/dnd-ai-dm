@@ -2778,6 +2778,11 @@ button:disabled {
   margin-top: 4px;
 }
 
+.party-response-pending {
+  color: var(--gold-bright);
+  font-weight: 600;
+}
+
 .party-mine .party-line strong {
   color: var(--gold-bright);
 }

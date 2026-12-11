@@ -218,7 +218,7 @@ import {
 } from "./campaign-archive";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
-import { runDmTurn } from "./dm";
+import { runDmTurn, type PartyDecisionResponse } from "./dm";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, renderNarration } from "./narrator";
@@ -1018,6 +1018,7 @@ async function runTurnChain(
   rotateScene = false,
   answeredDecision?: PlayerDecision,
   skillRound?: SkillCheckRound,
+  partyResponses?: PartyDecisionResponse[],
 ): Promise<void> {
   if (resolving.has(campaignId)) return;
   resolving.add(campaignId);
@@ -1234,6 +1235,7 @@ async function runTurnChain(
         ].filter(Boolean).join(" ") : "",
       ].filter(Boolean).join("\n"),
       decisionScope,
+      partyResponses,
       skillActions,
       recordedChecks: skillRound?.results,
     });
@@ -1250,9 +1252,10 @@ async function runTurnChain(
           tools: {},
           recordQuestUpdate,
           recordStoryCheckpoint,
+          partyResponses,
           instruction: [
             initialInstruction,
-            "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not repeat actions, invent roll results, or ask a question; the table handles the next decision.",
+            "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not replay resolved events, invent roll results, or ask a question; the table handles the next decision.",
             JSON.stringify({ toolEvents: result.toolEvents, recordedChecks: skillRound?.results }),
           ].join("\n"),
         });
@@ -2155,7 +2158,7 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     commitPlayUpdate(campaignId, play, message);
     void runTurnChain(
       campaignId,
-      "Continue the submitted actions using the recorded checks. Narrate their consequences and resolve any other intentions that have not been resolved.",
+      "Continue the submitted actions using the recorded checks. Narrate their consequences and resolve any other intentions that have not been resolved. Do not repeat the opening description of the round's intentions.",
       playerId, round.party ? "party" : "individual", [], decision.scene, round.rotateScene, undefined,
       { ...round, results: [...round.results, { playerId, skill: check.skill, summary }] },
     );
@@ -2218,17 +2221,17 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
         toolEvents: [],
         createdAt: new Date().toISOString(),
       });
+  const group = decision.playerId === null;
+  const publicResponses = responses.filter(({ secret }) => !secret);
+  const secretActions = responses.flatMap(({ secret, plannedCheck }, index) =>
+    secret ? [{ message: messages[index], plannedCheck }] : []);
   if (timeExpired) {
     const names = timedOutPlayerIds.map((id) => players.get(id)?.name).join(", ");
     messages.unshift(dmMessage(campaignId, `**Time’s up.** No response from ${names}.`));
   }
   commitPlayUpdate(campaignId, play, messages);
-  const group = decision.playerId === null;
-  const publicResponses = responses.filter(({ secret }) => !secret);
   const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck }) =>
     characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck }] : []);
-  const secretActions = responses.flatMap(({ secret, plannedCheck }, index) =>
-    secret ? [{ message: messages[index], plannedCheck }] : []);
   if (group || timeExpired || responses.some(({ kind }) => kind !== "pass")) {
     void runTurnChain(
       campaignId,
@@ -2248,6 +2251,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
       group && !decision.targeted,
       decision,
       actions.length ? { actions, results: [], party: group, rotateScene: group && !decision.targeted } : undefined,
+      group ? publicResponses : undefined,
     );
   } else {
     syncAutomaticDecision(campaignId);

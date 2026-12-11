@@ -1019,7 +1019,11 @@ describe("campaign plans and session decisions", () => {
     const announcement = observer.messages.at(-1)!;
     assert.equal(announcement.authorName, "Dungeon Master");
     assert.match(announcement.content, /Ada, roll for Athletics/);
-    assert.deepEqual(announcement.narration, [announcement.content]);
+    const intentions = [
+      "Ada’s plan: “I swim across the raging river.”",
+      "Bri’s plan: “I inspect the scarf for clues.”",
+    ];
+    assert.deepEqual(announcement.narration, [...intentions, announcement.content.split("\n\n").at(-1)]);
     assert.equal(crossing.messages.flatMap(({ toolEvents }) => toolEvents).length, 0);
     assert.equal((await answer(bri.token, athletics.id, { kind: "roll" })).status, 403);
     assert.equal((await answer(ada.token, athletics.id, { kind: "custom", content: "I rolled a 20." })).status, 400);
@@ -1039,6 +1043,9 @@ describe("campaign plans and session decisions", () => {
     const finished = await settled(bri.token);
     assert.equal(finished.play.session.decision?.skillCheck, undefined);
     assert.match(finished.messages.at(-1)!.narration!.join(" "), /faces of Ada, Bri as/);
+    for (const intent of intentions) {
+      assert.equal(finished.messages.flatMap(({ narration }) => narration ?? []).filter((part) => part === intent).length, 1);
+    }
     const rolls = finished.messages.flatMap(({ toolEvents }) => toolEvents).filter(({ name }) => name === "ability_check");
     assert.equal(rolls.length, 2);
     const result = rolls[0].result as { check: { natural: number; total: number }; modifier: number };
@@ -1515,6 +1522,11 @@ describe("campaign plans and session decisions", () => {
     assert.ok(restoredOutcome.messages.some(({ content }) => content === "The host passed for Cal."));
     assert.ok(restoredOutcome.messages.some(({ content }) => content === option));
     assert.ok(restoredOutcome.messages.some(({ content }) => content === custom));
+    assert.deepEqual(restoredOutcome.messages.at(-1)?.narration?.slice(0, 3), [
+      `Ada’s plan: “${option}”`,
+      `Bri’s plan: “${custom}”`,
+      "Cal passes the spotlight.",
+    ]);
 
     const session = (status: "active" | "paused") => api("PATCH", "/api/table/session", { token: host.token, body: { status } });
     assert.equal((await session("paused")).status, 200);
@@ -3627,6 +3639,9 @@ it("waits for the host and delivers the opening and resume to connected players"
   const hostState = await settled(host.token);
   const outcome = hostState.messages.find(({ role, privateTo }) => role === "assistant" && privateTo);
   assert.match(outcome?.content ?? "", /amber key/);
+  const spokenOutcome = hostState.messages.at(-1)?.narration?.join(" ") ?? "";
+  assert.match(spokenOutcome, /watch the front door/);
+  assert.doesNotMatch(spokenOutcome, /amber key/);
   assert.ok((await table(playerToken)).messages.some(({ id }) => id === outcome?.id));
   assert.ok(!(await table(playerTokens[1])).messages.some(({ privateTo, content }) => privateTo || content.includes("amber key")));
   assert.equal((await api("POST", "/api/table/narration", {

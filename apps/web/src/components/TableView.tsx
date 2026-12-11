@@ -1759,6 +1759,7 @@ export default function TableView({ session, onLeave }: Props) {
               characters={state.characters}
               players={state.players}
               activeCombatantId={current?.id ?? null}
+              waitingPlayerIds={decision?.waitingPlayerIds}
               myPlayerId={state.me.id}
               isDm={isDm}
               combatActive={Boolean(combat)}

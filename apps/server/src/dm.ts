@@ -12,6 +12,7 @@ import {
   fixSentenceSpacing,
   plannedPartySize,
   storyNarrationParts,
+  type AnswerDecisionInput,
   type CampaignPlan,
   type CampaignPlayView,
   type ChatMessage,
@@ -45,6 +46,13 @@ interface SkillActions {
   recordedChecks?: SkillCheckRound["results"];
 }
 
+export interface PartyDecisionResponse {
+  name: string;
+  characterId: string | null;
+  kind: AnswerDecisionInput["kind"];
+  text: string;
+}
+
 const storyBeatFocus = [
   "When it fits, let a short line of NPC dialogue carry the beat.",
   "When it fits, open with an observable reaction to the players' actions.",
@@ -65,6 +73,7 @@ export async function runDmTurn(args: SkillActions & {
   tools: unknown;
   instruction?: string;
   decisionScope?: "individual" | "party";
+  partyResponses?: PartyDecisionResponse[];
   storyDetail?: StoryDetail;
   storyLanguage?: StoryLanguage;
   disruptiveActions?: DisruptiveActions;
@@ -171,7 +180,9 @@ export async function runDmTurn(args: SkillActions & {
        "For the final act, state plainly whether the party achieved the main goal or the attempt failed. Then narrate a short epilogue in a separate closing paragraph: move forward to a concrete moment that shows how the party's choices changed life for a person or place they know. Resolve a relevant loose end if the fiction supports it, without deciding the heroes' futures for them or introducing a new hook. If the objective was already settled, give the payoff rather than reopening it. After the epilogue, call record_story_checkpoint with stage resolved, questStatus completed or failed, text quoted from the outcome, and epilogue quoted from the closing paragraph. The table displays the result, so leave status labels out of the story. End without ask_player. Do not advance for elapsed time, routine turns, pending checks, or attempted actions with unknown outcomes.",
     ].join("\n") : "",
     instruction ? `## This turn\n${instruction}` : "",
-    storyBeatFocus[randomInt(storyBeatFocus.length)],
+    args.partyResponses?.length
+      ? "Open with a brief story beat covering every public response supplied for this round. Name each acting hero and describe their declared, observable action or attempt in a short clause or sentence. Cover distinct actions even when they happen together. Show deliberate inaction without inventing a motive; a pass simply yields the spotlight and assigns no in-world action. Don't disclose hidden motives or private choices, or imply an uncertain action succeeds. Give this beat before requesting any checks or moving on to consequences. Use the character's name where available, or the seat name if there is no character."
+      : storyBeatFocus[randomInt(storyBeatFocus.length)],
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -375,12 +386,25 @@ async function mockTurn(args: SkillActions & {
   tools: unknown;
   instruction?: string;
   decisionScope?: "individual" | "party";
+  partyResponses?: PartyDecisionResponse[];
   storyDetail?: StoryDetail;
   storyLanguage?: StoryLanguage;
   scene?: PartyScenes[number];
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
   const { history, context, onEvent, instruction, decisionScope } = args;
+  const opening = args.partyResponses?.map((response) => {
+    const hero = context.party.find(({ id }) => id === response.characterId);
+    const name = hero ? characterNarrationName(hero, context.party) : response.name;
+    if (response.kind === "pass") return `${name} passes the spotlight.`;
+    if (response.kind === "nothing") return `${name} chooses to do nothing.`;
+    const intent = response.text.replace(/\s+/g, " ").trim();
+    const brief = intent.length > 180 ? intent.slice(0, 180).replace(/\s+\S*$/, "") + "…" : intent;
+    return `${name}’s plan: “${brief}”`;
+  }).join("\n\n");
+  let text = opening ? `${opening}\n\n` : "";
+  if (text) onEvent({ type: "text", value: text });
+
   const { request_skill_check: requestCheck } = args.tools as {
     request_skill_check?: {
       execute: (input: { characterId: string; skill: Skill; dc: number; reason: string }) => Promise<{ ok: boolean }>;
@@ -393,7 +417,7 @@ async function mockTurn(args: SkillActions & {
       if (!skill || args.recordedChecks?.some((check) => check.playerId === action.playerId && check.skill === skill)) continue;
       const { dc, reason } = action.plannedCheck ?? { dc: 15, reason: action.text.slice(0, 200) };
       const result = await requestCheck.execute({ characterId: action.characterId, skill, dc, reason });
-      if (result.ok) return { text: "", toolEvents: [] };
+      if (result.ok) return { text: text.trimEnd(), toolEvents: [] };
     }
   }
   const lastUser =
@@ -445,7 +469,6 @@ async function mockTurn(args: SkillActions & {
       : "Set OPENAI_API_KEY in .env for generated narration, real dice and combat. Until then, the scene holds its breath.",
   ].filter(Boolean).join("\n\n");
 
-  let text = "";
   const chunks = narration.match(/\S+\s*/g) ?? [narration];
   for (const chunk of chunks) {
     text += chunk;
