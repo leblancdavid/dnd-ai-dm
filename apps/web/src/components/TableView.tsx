@@ -10,6 +10,7 @@ import {
 import type {
   ChatMessage,
   CombatActionInput,
+  NarrationClip,
   NarrationSource,
   NarratorVoice,
   TableEvent,
@@ -39,7 +40,7 @@ import CharacterSheet from "./CharacterSheet";
 import CombatActionsPanel from "./CombatActionsPanel";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
-import DecisionDialog from "./DecisionDialog";
+import DecisionPrompt from "./DecisionPrompt";
 import DecisionCountdown, { useDecisionCountdown } from "./DecisionCountdown";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
@@ -51,7 +52,7 @@ import RequestCombatSave from "./RequestCombatSave";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
-import StoryStream, { type DraftTurn, type SpokenPart } from "./StoryStream";
+import StoryStream, { type DraftTurn, type StoryPlayback, type TimedClip } from "./StoryStream";
 import StreamStory from "./StreamStory";
 
 interface Props {
@@ -121,13 +122,14 @@ export default function TableView({ session, onLeave }: Props) {
   const [busy, setBusy] = useState(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
-  const [minimizedDecision, setMinimizedDecision] = useState<string | null>(null);
   const [readAloud, setReadAloud] = useState(loadReadAloud);
   const [waitingForAudio, setWaitingForAudio] = useState(false);
   const [narrationError, setNarrationError] = useState<string | null>(null);
   const [preparingNarration, setPreparingNarration] = useState(false);
-  const [speaking, setSpeaking] = useState<SpokenPart | null>(null);
+  const [speaking, setSpeaking] = useState<TimedClip | null>(null);
+  const [queuedNarration, setQueuedNarration] = useState(new Set<string>());
   const [narratorVoice, setNarratorVoice] = useState(loadNarratorVoice);
+  const [changingNarrationSettings, setChangingNarrationSettings] = useState(false);
   const [changingStreamMode, setChangingStreamMode] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"code" | "link" | "seat" | null>(null);
@@ -150,7 +152,8 @@ export default function TableView({ session, onLeave }: Props) {
   const previousSession = useRef<{ status: TableState["play"]["session"]["status"]; number: number } | null>(null);
   const sessionStatus = state?.play.session.status;
   const sessionNumber = state?.play.session.number;
-  const sharedAudio = state?.me.role === "player" && Boolean(state.play.session.streamMode);
+  const sharedAudio = state?.me.role === "player" &&
+    Boolean(state.play.session.dmOnlyNarration || state.play.session.streamMode);
   const secondsLeft = useDecisionCountdown(state?.play.session.decision?.timer);
 
   useEffect(() => {
@@ -174,10 +177,6 @@ export default function TableView({ session, onLeave }: Props) {
     if (navigator.userActivation?.hasBeenActive) unlock();
     return stopListening;
   }, [readAloud, sharedAudio]);
-
-  const onNarrationPart = useCallback((source: NarrationSource | null) => {
-    setSpeaking(source && "messageId" in source ? source : null);
-  }, []);
 
   useEffect(() => {
     if (!sessionStatus || sessionNumber === undefined) return;
@@ -212,6 +211,13 @@ export default function TableView({ session, onLeave }: Props) {
 
   useEffect(() => {
     let active = true;
+    let narratesForTable = false;
+    let draftPlayback: {
+      messageId: string;
+      supplySavedParts: (parts: NarrationSource[]) => void;
+      settled: boolean;
+      acknowledge?: () => void;
+    } | undefined;
 
     const syncSharedAudio = (enabled: boolean | undefined, role: StoredSession["role"]) => {
       const shared = Boolean(enabled) && role === "player";
@@ -220,6 +226,29 @@ export default function TableView({ session, onLeave }: Props) {
         setNarrationError(null);
       }
       sharedAudioRef.current = shared;
+      narratesForTable = Boolean(enabled) && role === "dm";
+    };
+    const discardDraft = () => {
+      draftPlayback?.supplySavedParts([]);
+      draftPlayback = undefined;
+    };
+    const acknowledgeNarration = (messageId: string) => {
+      void api.finishNarration(session.token, messageId).catch(() => {});
+    };
+    const showClip = (source: NarrationSource, durationMs: number, elapsedMs: () => number) => {
+      if (!("messageId" in source)) return;
+      const clip: NarrationClip = { ...source, durationMs };
+      setSpeaking({ ...clip, elapsedMs });
+      if (narratesForTable) void api.shareNarrationClip(session.token, clip).catch(() => {});
+    };
+    const completePresentation = (messageId: string) => {
+      setSpeaking((previous) => previous?.messageId === messageId ? null : previous);
+      setQueuedNarration((previous) => {
+        if (!previous.has(messageId)) return previous;
+        const next = new Set(previous);
+        next.delete(messageId);
+        return next;
+      });
     };
 
     const syncStoredSession = (snapshot: TableState) => {
@@ -249,13 +278,15 @@ export default function TableView({ session, onLeave }: Props) {
     const handle = (event: TableEvent) => {
       switch (event.type) {
         case "snapshot": {
-          syncSharedAudio(event.state.play.session.streamMode, event.state.me.role);
+          syncSharedAudio(event.state.play.session.dmOnlyNarration || event.state.play.session.streamMode, event.state.me.role);
           const storyRun = event.state.play.session.storyRun ?? 1;
           if (storyRunRef.current !== undefined && storyRun !== storyRunRef.current) {
+            discardDraft();
             stopNarration();
             spokenRef.current.clear();
+            setSpeaking(null);
+            setQueuedNarration(new Set());
             setDraft(null);
-            setMinimizedDecision(null);
           }
           storyRunRef.current = storyRun;
           setState(event.state);
@@ -266,10 +297,36 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "narration-draft": {
+          setDraft((previous) => previous && { ...previous, messageId: event.messageId });
           if (readAloudRef.current && !sharedAudioRef.current) {
-            // A failed prefetch should never prevent playback of the saved reply.
-            void api.prefetchNarration(session.token, narratorVoiceRef.current, { messageId: event.messageId, part: 0 }).catch(() => {});
+            const source = { messageId: event.messageId, part: 0 };
+            if (narratesForTable) {
+              let supplySavedParts!: (parts: NarrationSource[]) => void;
+              const continuation = new Promise<NarrationSource[]>((resolve) => { supplySavedParts = resolve; });
+              const playback: NonNullable<typeof draftPlayback> = {
+                messageId: event.messageId, supplySavedParts, settled: false,
+              };
+              draftPlayback = playback;
+              playNarration(session.token, narratorVoiceRef.current, [source], {
+                queue: true, continuation, onPreparing: setPreparingNarration,
+                onWaitingForAudio: setWaitingForAudio, onError: onNarrationError, onPart: showClip,
+                onSettled: () => {
+                  playback.settled = true;
+                  completePresentation(event.messageId);
+                  playback.acknowledge?.();
+                },
+              });
+            } else {
+              void api.prefetchNarration(session.token, narratorVoiceRef.current, source).catch(() => {});
+            }
           }
+          break;
+        }
+        case "narration-clip": {
+          if (!sharedAudioRef.current) break;
+          const startedAt = performance.now() - (event.elapsedMs ?? 0);
+          setSpeaking((previous) => previous?.messageId === event.clip.messageId && previous.part > event.clip.part
+            ? previous : { ...event.clip, elapsedMs: () => performance.now() - startedAt });
           break;
         }
         case "scene-image": {
@@ -291,17 +348,35 @@ export default function TableView({ session, onLeave }: Props) {
           );
           if (event.message.role === "assistant") {
             setDraft(null);
+            const messageId = event.message.id;
+            const acknowledge = narratesForTable ? () => acknowledgeNarration(messageId) : undefined;
+            const playback = draftPlayback?.messageId === messageId ? draftPlayback : undefined;
+            if (playback) draftPlayback = undefined;
             if (
               event.message.narration?.length &&
               readAloudRef.current &&
               !sharedAudioRef.current &&
-              !spokenRef.current.has(event.message.id)
+              !spokenRef.current.has(messageId)
             ) {
-              spokenRef.current.add(event.message.id);
-              playNarration(session.token, narratorVoiceRef.current, narrationSources(event.message), {
-                queue: true, onPreparing: setPreparingNarration, onWaitingForAudio: setWaitingForAudio,
-                onError: onNarrationError, onPart: onNarrationPart,
-              });
+              spokenRef.current.add(messageId);
+              setQueuedNarration((previous) => new Set([...previous, messageId]));
+              const sources = narrationSources(event.message);
+              if (playback && !playback.settled) {
+                playback.acknowledge = acknowledge;
+                playback.supplySavedParts(sources);
+              } else {
+                playback?.supplySavedParts([]);
+                playNarration(session.token, narratorVoiceRef.current, sources, {
+                  queue: true, onPreparing: setPreparingNarration, onWaitingForAudio: setWaitingForAudio,
+                  onError: onNarrationError, onPart: showClip, onSettled: () => {
+                    completePresentation(messageId);
+                    acknowledge?.();
+                  },
+                });
+              }
+            } else if (playback || event.message.narration?.length) {
+              playback?.supplySavedParts([]);
+              if (!spokenRef.current.has(messageId)) acknowledge?.();
             }
           }
           break;
@@ -310,7 +385,11 @@ export default function TableView({ session, onLeave }: Props) {
           setState((previous) =>
             previous ? { ...previous, turn: event.turn } : previous,
           );
-          if (event.turn.mode !== "resolving") setDraft(null);
+          if (event.turn.mode !== "resolving") {
+            if (sharedAudioRef.current) setSpeaking(null);
+            discardDraft();
+            setDraft(null);
+          }
           break;
         }
         case "presence": {
@@ -330,7 +409,7 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "campaign-play": {
-          syncSharedAudio(event.play.session.streamMode, sessionRef.current.role);
+          syncSharedAudio(event.play.session.dmOnlyNarration || event.play.session.streamMode, sessionRef.current.role);
           setState((previous) =>
             previous ? { ...previous, play: event.play } : previous,
           );
@@ -346,6 +425,7 @@ export default function TableView({ session, onLeave }: Props) {
         }
         case "text": {
           setDraft((previous) => ({
+            ...previous,
             text: (previous?.text ?? "") + event.value,
             tools: previous?.tools ?? [],
           }));
@@ -353,6 +433,7 @@ export default function TableView({ session, onLeave }: Props) {
         }
         case "tool-call": {
           setDraft((previous) => ({
+            ...previous,
             text: previous?.text ?? "",
             tools: [
               ...(previous?.tools ?? []),
@@ -363,12 +444,14 @@ export default function TableView({ session, onLeave }: Props) {
         }
         case "tool-result": {
           setDraft((previous) => ({
+            ...previous,
             text: previous?.text ?? "",
             tools: upsertTool(previous?.tools ?? [], event.name, event.result),
           }));
           break;
         }
         case "error": {
+          discardDraft();
           setError(event.message);
           setDraft(null);
           break;
@@ -410,11 +493,17 @@ export default function TableView({ session, onLeave }: Props) {
       });
 
     const source = new EventSource(
-      `/api/table/events?token=${encodeURIComponent(session.token)}`,
+      `/api/table/events?token=${encodeURIComponent(session.token)}${narrationSupported() ? "&narrator=1" : ""}`,
     );
 
     source.onerror = () => {
-      if (active) setConnection("reconnecting");
+      if (!active) return;
+      if (draftPlayback) {
+        discardDraft();
+        stopNarration();
+        setDraft(null);
+      }
+      setConnection("reconnecting");
     };
     source.onmessage = (message) => {
       if (!active || !message.data) return;
@@ -428,9 +517,10 @@ export default function TableView({ session, onLeave }: Props) {
     return () => {
       active = false;
       source.close();
+      discardDraft();
       stopNarration();
     };
-  }, [session.token, onNarrationError, onNarrationPart]);
+  }, [session.token, onNarrationError]);
 
   const copy = async (value: string, kind: "code" | "link" | "seat") => {
     try {
@@ -540,6 +630,14 @@ export default function TableView({ session, onLeave }: Props) {
   const tablePlayers = state.players.filter(({ role }) => role === "player");
   const connectedPlayers = tablePlayers.filter(({ id }) => state.onlinePlayerIds.includes(id)).length;
   const resolving = state.turn.mode === "resolving";
+  const narrating = Boolean(state.turn.narrationMessageId);
+  const storyPlayback: StoryPlayback = {
+    part: speaking,
+    queued: queuedNarration,
+    sharedMessageId: sharedAudio ? state.turn.narrationMessageId : undefined,
+    paceDraft: readAloud || sharedAudio,
+    resolving: resolving && !narrating,
+  };
   const visibleTabs = isDm ? tableTabs : tableTabs.filter((name) => name !== "Host");
   const canAct =
     !paused && !resolving && !pendingReaction && !pendingAttack &&
@@ -577,6 +675,10 @@ export default function TableView({ session, onLeave }: Props) {
       ? `${connectedPlayers} of ${tablePlayers.length} joined players connected. ${inLobby ? "Start" : "Resume"} when everyone you’re expecting is here.`
       : inLobby ? "You’re in. The story will appear when the host starts the session."
       : "The host will resume when the table is ready.";
+  } else if (narrating) {
+    turnClass = "turn-resolving";
+    turnKicker = "Narration";
+    turnText = "The next prompt will appear after the DM’s narration.";
   } else if (decision) {
     turnClass = isMyDecision ? "turn-your" : "turn-wait";
     turnKicker = isMyDecision ? "Your decision" : answeredDecision ? "Answer submitted" : "Decision pending";
@@ -674,7 +776,7 @@ export default function TableView({ session, onLeave }: Props) {
   };
 
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
-  const combatPrompt = !paused && combat && (pendingReaction && reactionTarget && ownsReaction ? (
+  const combatPrompt = !paused && !narrating && combat && (pendingReaction && reactionTarget && ownsReaction ? (
     <CombatPromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
       <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} difficulty={difficulty}
         attackerName={current?.name ?? "The monster"} isOwner disabled={combatInputDisabled}
@@ -702,6 +804,7 @@ export default function TableView({ session, onLeave }: Props) {
         }))}>Roll death save</button>
     </CombatPromptDialog>
   ) : null);
+  const showDecisionPrompt = Boolean(isMyDecision && !combatPrompt && !paused && !resolving);
 
   const claimCharacter = (characterId: string) => {
     void runControl(() => api.claimCharacter(session.token, characterId));
@@ -764,7 +867,7 @@ export default function TableView({ session, onLeave }: Props) {
     spokenRef.current.add(latest.id);
     playNarration(session.token, narratorVoice, narrationSources(latest), {
       onPreparing: setPreparingNarration, onWaitingForAudio: setWaitingForAudio,
-      onError: onNarrationError, onPart: onNarrationPart,
+      onError: onNarrationError,
     });
   };
 
@@ -797,7 +900,7 @@ export default function TableView({ session, onLeave }: Props) {
   const narrationStatus = narrationError ?? (waitingForAudio ? "Click or press a key to start narration."
     : preparingNarration ? "Preparing audio on the host…" : null);
   const narrationControls = sharedAudio ? (
-    <div className="story-narration"><p role="status">Stream mode is on. Listen for narration from the DM’s screen.</p></div>
+    <div className="story-narration"><p role="status">Narration plays from the DM’s screen.</p></div>
   ) : narrationSupported() && (
     <div className="story-narration">
       <button
@@ -873,7 +976,8 @@ export default function TableView({ session, onLeave }: Props) {
               <span className="turn-text">
                 {inLobby ? "Waiting for the session to start."
                   : paused ? "The session is paused."
-                  : resolving ? "The Dungeon Master is resolving the scene…"
+                   : narrating ? "The next prompt will appear after narration."
+                   : resolving ? "The Dungeon Master is resolving the scene…"
                   : decision ? decisionStatus
                     : pendingReaction ? "Waiting for a player to answer a combat prompt."
                      : pendingAttack ? "Waiting for a Bardic Inspiration choice."
@@ -901,7 +1005,7 @@ export default function TableView({ session, onLeave }: Props) {
             </div>
           )}
           <StreamStory key={campaignSession.storyRun} messages={state.messages.filter(({ privateTo }) => !privateTo)}
-            combat={combat} draft={draft} speaking={speaking} token={session.token}>{narrationControls}</StreamStory>
+            combat={combat} draft={draft} playback={storyPlayback} token={session.token}>{narrationControls}</StreamStory>
         </main>
       </div>
     );
@@ -965,7 +1069,7 @@ export default function TableView({ session, onLeave }: Props) {
             <span className="turn-kicker">{turnKicker}</span>
             <span className="turn-text">{turnText}</span>
           </div>
-          {countdown}
+          {(!showDecisionPrompt || tab !== "Story") && countdown}
           {isDm && paused && (
             <div className="topbar-actions">
               {inLobby && joinUrl && (
@@ -983,11 +1087,8 @@ export default function TableView({ session, onLeave }: Props) {
               </button>
             </div>
           )}
-          {decision && isMyDecision && !paused && !resolving && (
-            <button type="button" className="ghost-button" onClick={() => {
-              setTab("Story");
-              setMinimizedDecision(null);
-            }}>{decision.automatic ? "Go to prompt" : "Open decision"}</button>
+          {showDecisionPrompt && tab !== "Story" && (
+            <button type="button" className="ghost-button" onClick={() => setTab("Story")}>Go to prompt</button>
           )}
           {combat && tab !== "Story" && (
             <button type="button" className="ghost-button" onClick={() => setTab("Story")}>View encounter</button>
@@ -998,17 +1099,6 @@ export default function TableView({ session, onLeave }: Props) {
         </div>
 
         {combatPrompt}
-        {decision && !decision.automatic && isMyDecision && (
-          <DecisionDialog
-            key={decision.id}
-            decision={decision}
-            status={decisionStatus}
-            secondsLeft={secondsLeft}
-            open={!combatPrompt && !paused && !resolving && minimizedDecision !== decision.id}
-            onMinimize={() => setMinimizedDecision(decision.id)}
-            onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
-          />
-        )}
 
         <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
           className={`table-layout${combat ? " table-layout-combat" : ""}`}>
@@ -1021,10 +1111,10 @@ export default function TableView({ session, onLeave }: Props) {
               myPlayerId={state.me.id}
               visible={tab === "Story"}
               token={session.token}
-              speaking={speaking}
+              playback={storyPlayback}
             />
 
-            {pendingReaction && reactionTarget && isDm && !ownsReaction && (
+            {!narrating && pendingReaction && reactionTarget && isDm && !ownsReaction && (
               <AttackReactionPanel
                 key={pendingReaction.id}
                 reaction={pendingReaction}
@@ -1036,7 +1126,7 @@ export default function TableView({ session, onLeave }: Props) {
                 onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))}
               />
             )}
-            {combat && isDm && pendingAttack && (
+            {!narrating && combat && isDm && pendingAttack && (
               <div className="combat-actions">
                 <p>{current?.name} rolled {pendingAttack.attack.total} and can spend Bardic Inspiration.</p>
                 <button className="ghost-button" type="button" disabled={paused || resolving || busy}
@@ -1080,13 +1170,12 @@ export default function TableView({ session, onLeave }: Props) {
               />
             )}
 
-            {decision?.automatic && isMyDecision && (
-              <DecisionDialog
+            {decision && isMyDecision && (
+              <DecisionPrompt
                 key={decision.id}
                 decision={decision}
-                status={decisionStatus}
-                open={!paused && !resolving && tab === "Story"}
-                onMinimize={() => {}}
+                secondsLeft={secondsLeft}
+                hidden={!showDecisionPrompt || tab !== "Story"}
                 onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
               />
             )}
@@ -1158,8 +1247,32 @@ export default function TableView({ session, onLeave }: Props) {
           {isDm && tab === "Settings" && <ChatGptModelPicker />}
           <section className="panel">
             <header className="panel-head"><h2>Narrator</h2></header>
+            {isDm && (
+              <label className="field">
+                <span>Narration playback</span>
+                <select value={campaignSession.dmOnlyNarration ? "dm" : "devices"}
+                  disabled={changingNarrationSettings || connection !== "live"}
+                  onChange={async (event) => {
+                    const dmOnly = event.target.value === "dm";
+                    setChangingNarrationSettings(true);
+                    try {
+                      await api.setNarrationSettings(session.token, dmOnly);
+                    } catch (error) {
+                      setError(errorMessage(error));
+                    } finally {
+                      setChangingNarrationSettings(false);
+                    }
+                  }}>
+                  <option value="dm">DM only (local table)</option>
+                  <option value="devices">On each device</option>
+                </select>
+              </label>
+            )}
+            {isDm && campaignSession.dmOnlyNarration && (
+              <p className="muted">Player devices stay silent. The next prompt appears after the DM’s audio finishes.</p>
+            )}
             {sharedAudio ? (
-              <p className="muted">Stream mode is on. Narration plays from the DM’s screen.</p>
+              <p className="muted">Narration plays from the DM’s screen.</p>
             ) : narrationSupported() ? (
               <>
                 <p className="muted">Kokoro runs on the host computer. Choose a voice for this browser; the first preview may take longer while the host downloads the model.</p>
@@ -1176,7 +1289,7 @@ export default function TableView({ session, onLeave }: Props) {
                       ))}
                     </select>
                   </label>
-                  <button type="button" className="ghost-button" onClick={previewNarrator}>
+                  <button type="button" className="ghost-button" disabled={resolving} onClick={previewNarrator}>
                     Preview voice
                   </button>
                 </div>

@@ -1,16 +1,25 @@
-import { useLayoutEffect, useRef } from "react";
-import { storyNarrationParts, type ChatMessage, type NarrationSource, type ToolEvent } from "@dnd/shared";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { storyNarrationParts, type ChatMessage, type NarrationClip, type ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
 import RichText from "./RichText";
 import SceneIllustration from "./SceneIllustration";
 import ToolChip from "./ToolChip";
 
 export interface DraftTurn {
+  messageId?: string;
   text: string;
   tools: ToolEvent[];
 }
 
-export type SpokenPart = Extract<NarrationSource, { messageId: string }>;
+export type TimedClip = NarrationClip & { elapsedMs: () => number };
+
+export interface StoryPlayback {
+  part: TimedClip | null;
+  queued: ReadonlySet<string>;
+  sharedMessageId?: string;
+  paceDraft: boolean;
+  resolving: boolean;
+}
 
 interface Props {
   messages: ChatMessage[];
@@ -18,20 +27,84 @@ interface Props {
   myPlayerId: string;
   visible: boolean;
   token: string;
-  speaking: SpokenPart | null;
+  playback: StoryPlayback;
   narrationOnly?: boolean;
 }
 
-export default function StoryStream({ messages, draft, myPlayerId, visible, token, speaking, narrationOnly }: Props) {
+function StoryWaiting({ label }: { label: string }) {
+  return <div className="story-waiting" role="status">
+    <span className="typing-dots" aria-hidden="true"><i /><i /><i /></span>
+    <span>{label}</span>
+  </div>;
+}
+
+function NarratedPassage({ parts, clip, onReveal }: {
+  parts: string[];
+  clip: TimedClip | null;
+  onReveal?: (element: HTMLElement) => void;
+}) {
+  const passage = useRef<HTMLDivElement>(null);
+  const [sample, setSample] = useState<{ clip: TimedClip; elapsed: number }>();
+  useEffect(() => {
+    if (!clip) return;
+    const samplePlayback = () => {
+      const elapsed = clip.elapsedMs();
+      setSample({ clip, elapsed });
+      if (elapsed >= clip.durationMs) window.clearInterval(timer);
+    };
+    const timer = window.setInterval(samplePlayback, 50);
+    samplePlayback();
+    return () => window.clearInterval(timer);
+  }, [clip]);
+
+  const elapsed = clip ? (sample?.clip === clip ? sample.elapsed : clip.elapsedMs()) : 0;
+  const activeText = clip ? parts[clip.part] : undefined;
+  const words = activeText?.match(/\S+\s*/g) ?? [];
+  // The audio provides the clip duration; distribute words across that duration.
+  const revealed = clip
+    ? Math.min(words.length, Math.max(1, Math.ceil(words.length * elapsed / clip.durationMs))) : 0;
+  const waiting = !clip || elapsed >= clip.durationMs;
+  const visibleText = words.slice(0, revealed).join("").trimEnd();
+  const completed = clip ? parts.slice(0, clip.part) : [];
+  useLayoutEffect(() => {
+    if (passage.current) onReveal?.(passage.current);
+  }, [onReveal, clip?.part, completed.length, visibleText, waiting]);
+
+  return (
+    <div ref={passage}>
+      <div className="rich-text">
+        {completed.map((text, part) => <p key={part}>{text}</p>)}
+        {visibleText && <p key={clip?.part}>{visibleText}</p>}
+      </div>
+      {waiting && <StoryWaiting label={clip ? "Waiting for the next passage…" : "Waiting for narration…"} />}
+    </div>
+  );
+}
+
+export default function StoryStream({ messages, draft, myPlayerId, visible, token, playback, narrationOnly }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const autoScrollTop = useRef(0);
-  const previousPart = useRef<SpokenPart | null>(null);
+  const previouslyPaced = useRef(false);
   const atOpening = messages.length <= 1 && !draft;
   const lastMessageId = messages.at(-1)?.id;
-  const spokenText = speaking && !narrationOnly
-    ? messages.find(({ id }) => id === speaking.messageId)?.content
-    : undefined;
+  const { part, queued, sharedMessageId, paceDraft, resolving } = playback;
+  const pacedDraft = Boolean(draft && paceDraft);
+  const paced = pacedDraft || Boolean(sharedMessageId) || queued.size > 0;
+  const waitingForDraft = resolving && !draft && !paced;
+  const followLatest = useCallback((passage?: HTMLElement) => {
+    const element = feed.current;
+    if (!element || !visible || !pinned.current) return;
+    if (passage) {
+      const bounds = element.getBoundingClientRect();
+      const bottom = passage.getBoundingClientRect().bottom;
+      const target = bounds.bottom - 16;
+      if (bottom > target || bottom < bounds.top) element.scrollTop += bottom - target;
+    } else {
+      element.scrollTop = element.scrollHeight;
+    }
+    autoScrollTop.current = element.scrollTop;
+  }, [visible]);
 
   const onScroll = () => {
     const element = feed.current;
@@ -42,30 +115,25 @@ export default function StoryStream({ messages, draft, myPlayerId, visible, toke
 
   useLayoutEffect(() => {
     const element = feed.current;
-    const ended = previousPart.current && !speaking;
-    previousPart.current = speaking;
+    const ended = previouslyPaced.current && !paced;
+    previouslyPaced.current = paced;
     if (!element || !visible || !pinned.current) return;
-
-    if (speaking) {
-      const article = element.querySelector(`[data-message-id="${CSS.escape(speaking.messageId)}"]`);
-      const paragraphIndex = narrationOnly ? speaking.part
-        : storyNarrationParts(spokenText ?? "")[speaking.part]?.paragraph;
-      const paragraph = article?.querySelector(`[data-story-paragraph="${paragraphIndex}"]`) ?? article;
-      if (!paragraph) return;
-      const offset = paragraph.getBoundingClientRect().top - element.getBoundingClientRect().top;
-      if (offset < 0 || offset > element.clientHeight / 2) {
-        element.scrollTop += offset - element.clientHeight / 5;
+    if (!paced) {
+      if (atOpening && !waitingForDraft && !ended) {
+        element.scrollTop = 0;
+        autoScrollTop.current = element.scrollTop;
+      } else {
+        followLatest();
       }
-    } else if (!ended) {
-      element.scrollTop = atOpening ? 0 : element.scrollHeight;
     }
-    autoScrollTop.current = element.scrollTop;
-  }, [visible, atOpening, lastMessageId, draft?.text, draft?.tools, speaking, spokenText, narrationOnly]);
+  }, [visible, atOpening, lastMessageId, draft, paced, waitingForDraft, followLatest]);
 
   return (
     <div className="story-feed" ref={feed} onScroll={onScroll}>
       {messages.map((message) => {
         if (message.role === "assistant") {
+          const narration = message.narration ?? [];
+          const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
           return (
             <article key={message.id} className="message message-dm" data-message-id={message.id}>
               <header className="message-meta">
@@ -83,8 +151,13 @@ export default function StoryStream({ messages, draft, myPlayerId, visible, toke
                   ))}
                 </div>
               )}
-              {message.content && <RichText text={message.content} />}
-              {message.hasSceneImage && (
+              {narrating ? (
+                <NarratedPassage
+                  parts={narration} clip={part?.messageId === message.id ? part : null}
+                  onReveal={!part || part.messageId === message.id ? followLatest : undefined}
+                />
+              ) : message.content && <RichText text={message.content} />}
+              {!narrating && message.hasSceneImage && (
                 <SceneIllustration token={token} messageId={message.id} />
               )}
             </article>
@@ -107,7 +180,7 @@ export default function StoryStream({ messages, draft, myPlayerId, visible, toke
       })}
 
       {draft && (draft.text || draft.tools.length > 0) && (
-        <article className="message message-dm message-draft">
+        <article className="message message-dm message-draft" data-message-id={draft.messageId}>
           <header className="message-meta">
             <span className="dm-sigil" aria-hidden="true">
               20
@@ -122,17 +195,20 @@ export default function StoryStream({ messages, draft, myPlayerId, visible, toke
               ))}
             </div>
           )}
-          {draft.text ? (
-            <RichText text={draft.text} />
+          {pacedDraft ? (
+            <NarratedPassage
+              parts={storyNarrationParts(draft.text).map(({ text }) => text)}
+              clip={part && part.messageId === draft.messageId ? part : null}
+              onReveal={!part || part.messageId === draft.messageId ? followLatest : undefined}
+            />
+          ) : draft.text ? (
+            <RichText text={narrationOnly ? storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n") : draft.text} />
           ) : (
-            <span className="typing-dots" aria-label="The Dungeon Master is thinking">
-              <i />
-              <i />
-              <i />
-            </span>
+            <StoryWaiting label="The Dungeon Master is thinking…" />
           )}
         </article>
       )}
+      {waitingForDraft && <StoryWaiting label="The Dungeon Master is thinking…" />}
     </div>
   );
 }

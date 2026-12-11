@@ -12,7 +12,7 @@ async function json<T>(response: APIResponse): Promise<T> {
   return response.json();
 }
 
-async function openHost(page: Page, host: SessionResponse) {
+async function openTable(page: Page, { token, state: { campaign, me } }: SessionResponse) {
   await page.addInitScript(({ token, campaign, me }) => {
     if (localStorage.getItem("lorekeeper.sessions.v1")) return;
     localStorage.setItem("lorekeeper.sessions.v1", JSON.stringify([{
@@ -20,19 +20,13 @@ async function openHost(page: Page, host: SessionResponse) {
       role: me.role, playerName: me.name, playerId: me.id, updatedAt: campaign.updatedAt,
     }]));
     sessionStorage.setItem("lorekeeper.current.v1", token);
-  }, { token: host.token, campaign: host.state.campaign, me: host.state.me });
+  }, { token, campaign, me });
   await page.goto("/#/table");
 }
 
-test("follows opening audio and resolves suggested and custom answers together", async ({ page, request }) => {
-  await page.setViewportSize({ width: 390, height: 640 });
-  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
-    data: { setting: "A marsh inn", tone: "eerie" },
-  }));
-  const hostHeaders = { authorization: `Bearer ${host.token}` };
-  const code = host.state.campaign.joinCode;
-  // Short silent clips exercise real Web Audio playback without downloading Kokoro.
-  const wav = Buffer.alloc(44 + 8000);
+// Short silent clips exercise real Web Audio playback without downloading Kokoro.
+function silentClip(durationMs = 250) {
+  const wav = Buffer.alloc(44 + 32 * durationMs);
   wav.write("RIFF", 0);
   wav.writeUInt32LE(wav.length - 8, 4);
   wav.write("WAVEfmt ", 8);
@@ -45,6 +39,17 @@ test("follows opening audio and resolves suggested and custom answers together",
   wav.writeUInt16LE(16, 34);
   wav.write("data", 36);
   wav.writeUInt32LE(wav.length - 44, 40);
+  return wav;
+}
+
+test("follows opening audio and resolves suggested and custom answers together", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const code = host.state.campaign.joinCode;
+  const wav = silentClip();
   await page.route("**/api/table/narration", async (route) => {
     if (route.request().postDataJSON().prefetch) await route.fulfill({ status: 202 });
     else await route.fulfill({ contentType: "audio/wav", body: wav });
@@ -94,6 +99,117 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(speaker).toHaveAttribute("aria-pressed", "false");
 });
 
+test("a local table reveals prose with DM audio and waits for it before showing prompts", async ({
+  page: dm, browser, baseURL, request,
+}) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const wav = silentClip();
+  const allowOpeningAudio = Promise.withResolvers<void>();
+  const allowTurnAudio = Promise.withResolvers<void>();
+  const firstTurnRequest = Promise.withResolvers<boolean>();
+  let openingId: string | undefined;
+  let turnFirstRequests = 0;
+  await dm.route("**/api/table/narration", async (route) => {
+    const { source, prefetch } = route.request().postDataJSON();
+    if (prefetch) {
+      await route.fulfill({ status: 202 });
+      return;
+    }
+    openingId ??= source.messageId;
+    if (source.messageId === openingId) {
+      await allowOpeningAudio.promise;
+    } else if (source.part === 0) {
+      ++turnFirstRequests;
+      const state = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+      firstTurnRequest.resolve(!state.messages.some(({ id }) => id === source.messageId));
+    } else {
+      await allowTurnAudio.promise;
+    }
+    const clip = source.messageId !== openingId && source.part === 0 ? silentClip(2000) : wav;
+    await route.fulfill({ contentType: "audio/wav", body: clip });
+  });
+
+  await openTable(dm, host);
+  await dm.getByRole("tab", { name: "Settings" }).click();
+  await dm.getByLabel("Narration playback").selectOption("dm");
+  await expect(dm.getByText("Player devices stay silent.", { exact: false })).toBeVisible();
+  await dm.getByRole("tab", { name: "Story" }).click();
+  let playerAudioRequests = 0;
+  const players = await Promise.all(["Scout", "Lookout"].map(async (name) => {
+    const session = await json<SessionResponse>(await request.post("/api/join", {
+      data: { code: host.state.campaign.joinCode, name },
+    }));
+    const headers = { authorization: `Bearer ${session.token}` };
+    await json(await request.post("/api/table/characters", {
+      headers, data: { name, className: "fighter", ancestry: "Human" },
+    }));
+    const viewer = await browser.newPage({ baseURL });
+    await viewer.route("**/api/table/narration", async (route) => {
+      ++playerAudioRequests;
+      await route.abort();
+    });
+    await openTable(viewer, session);
+    await expect(viewer.getByText("Narration plays from the DM’s screen.").first()).toBeVisible();
+    await expect(viewer.getByRole("button", { name: "Read aloud", exact: true })).toHaveCount(0);
+    return { viewer, headers, id: session.state.me.id };
+  }));
+
+  await dm.getByRole("button", { name: "Start session" }).click();
+  for (const { viewer } of players) {
+    await expect(viewer.getByText("The next prompt will appear after the DM’s narration.")).toBeVisible();
+    await expect(viewer.getByText("Waiting for narration…")).toBeVisible();
+    await expect(viewer.getByText(/On a clear day in the Reedwater Marsh/)).toHaveCount(0);
+    await expect(viewer.getByRole("region", { name: "What do you do first?" })).toBeHidden();
+  }
+  allowOpeningAudio.resolve();
+  for (const { viewer } of players) {
+    await viewer.getByRole("button", { name: "Ask Mara about her brother" }).click();
+  }
+  expect(await firstTurnRequest.promise).toBe(true);
+  await Promise.all(players.map(async ({ viewer }) => {
+    await expect(viewer.getByText(/^The lantern light catches(?: \S+){0,8}$/)).toBeVisible();
+    await expect(viewer.getByText(/The bell under the marsh answers/)).toHaveCount(0);
+    await expect(viewer.getByText("Waiting for the next passage…")).toBeVisible();
+    await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeHidden();
+  }));
+  const waiting = await json<TableState>(await request.get("/api/table", { headers: players[0].headers }));
+  expect(waiting.turn.narrationMessageId).toBe(waiting.messages.at(-1)?.id);
+  expect(waiting.play.session.decision).toBeNull();
+  expect((await request.post("/api/table/narration/finished", {
+    headers: players[0].headers, data: { messageId: waiting.messages.at(-1)?.id },
+  })).status()).toBe(403);
+
+  allowTurnAudio.resolve();
+  for (const { viewer } of players) {
+    await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeVisible();
+  }
+  expect(playerAudioRequests).toBe(0);
+  expect(turnFirstRequests).toBe(1);
+
+  const [scout, lookout] = players;
+  const question = "How do you follow the sound?";
+  await scout.viewer.getByRole("tab", { name: "Character" }).click();
+  await json(await request.post("/api/table/decisions", {
+    headers: hostHeaders,
+    data: { playerId: scout.id, question, suggestions: ["Check the cellar"], timed: true },
+  }));
+  await scout.viewer.getByRole("button", { name: "Go to prompt" }).click();
+  const directed = scout.viewer.getByRole("region", { name: question });
+  await expect(directed.getByRole("timer")).toBeVisible();
+  await expect(directed.getByRole("button", { name: "Check the cellar" })).toBeVisible();
+  await expect(directed.getByRole("textbox")).toBeVisible();
+  await expect(scout.viewer.getByRole("dialog")).toHaveCount(0);
+  await expect(lookout.viewer.getByRole("region", { name: question })).toHaveCount(0);
+  await dm.getByRole("button", { name: "Read aloud", exact: true }).click();
+  await directed.getByRole("button", { name: "Check the cellar" }).click();
+  await expect(scout.viewer.getByRole("region", { name: "What do you do next?" })).toBeVisible();
+  expect(turnFirstRequests).toBe(1);
+  for (const { viewer } of players) await viewer.close();
+});
+
 test("only the DM can restart the story and return connected players to the lobby", async ({ page, browser, baseURL, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A marsh inn", tone: "eerie" },
@@ -103,7 +219,7 @@ test("only the DM can restart the story and return connected players to the lobb
   for (const viewer of [page, dm]) {
     await viewer.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   }
-  await openHost(dm, host);
+  await openTable(dm, host);
   await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
   await page.getByLabel("Your name").fill("Scout");
   const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
@@ -220,7 +336,7 @@ test("a player proposes an improvised action and the host resolves it after relo
   }));
   const hostHeaders = { authorization: `Bearer ${host.token}` };
   const dmPage = await browser.newPage({ baseURL });
-  await openHost(dmPage, host);
+  await openTable(dmPage, host);
 
   await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
   await page.getByLabel("Your name").fill("Ada");

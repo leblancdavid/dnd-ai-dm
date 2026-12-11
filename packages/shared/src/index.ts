@@ -10,6 +10,7 @@ import {
 } from "./campaign-play";
 import type { EncounterLayout, EncounterPreset } from "./encounter-layout";
 import { EquipmentSchema, GearKeySchema } from "./equipment";
+import type { NarrationClip } from "./narration";
 
 export * from "./campaign-play";
 export * from "./encounter-layout";
@@ -571,6 +572,7 @@ export interface ChatMessage {
 export type TurnMode = "exploration" | "combat" | "resolving";
 
 export interface TurnInfo {
+  narrationMessageId?: string;
   mode: TurnMode;
   /** Player allowed to act, or null when anyone may act. */
   activePlayerId: string | null;
@@ -605,11 +607,11 @@ export const ScenarioSchema = z.object({
   premise: z.string().describe("Two or three sentences describing the central conflict"),
   setting: z.string().describe("Where and when the story takes place"),
   tone: z.string().describe("The emotional register, e.g. grim, heroic, whimsical"),
-  worldIntroduction: z.string().trim().min(1).max(700)
-    .describe("One short, spoiler-free paragraph for players introducing the region, its landscape, and what everyday life feels like there"),
+  worldIntroduction: z.string().trim().min(1).max(1000)
+    .describe("One or two spoiler-free read-aloud paragraphs that establish the starting region through everyday life and local customs"),
   openingScene: z
     .string().trim().min(1)
-    .describe("Second-person narration that moves from the region to the party's exact location and establishes one immediate problem"),
+    .describe("Second-person read-aloud narration that lets the party arrive and take in their surroundings before one event introduces the immediate problem"),
   openingDecision: OpeningDecisionSchema.optional()
     .describe("One question and two to four suggested actions tied to the immediate opening scene"),
   quest: z.string().trim().min(1).max(300).describe("The immediate objective that starts the adventure"),
@@ -785,6 +787,7 @@ export type TableEvent =
   | { type: "snapshot"; state: TableState }
   | { type: "message"; message: ChatMessage }
   | { type: "narration-draft"; messageId: string }
+  | { type: "narration-clip"; clip: NarrationClip; elapsedMs?: number }
   | { type: "scene-image"; messageId: string }
   | { type: "turn"; turn: TurnInfo }
   | { type: "presence"; onlinePlayerIds: string[] }

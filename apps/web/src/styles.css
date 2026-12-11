@@ -1387,13 +1387,6 @@ button:disabled {
   background: rgba(0, 0, 0, 0.68);
 }
 
-.decision-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
 .decision-question-row {
   display: flex;
   align-items: center;
@@ -1405,6 +1398,7 @@ button:disabled {
   margin: 14px 0;
   font-size: 1.15rem;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .decision-countdown {
@@ -1434,11 +1428,6 @@ button:disabled {
   flex-wrap: wrap;
   gap: 8px;
   margin: 12px 0 0;
-}
-
-.decision-dialog .composer {
-  margin-top: 12px;
-  padding: 12px 0 0;
 }
 
 .decision-progress {
@@ -1783,6 +1772,15 @@ button:disabled {
 
 .message-draft {
   border-top: 1px dashed var(--line);
+}
+
+.story-waiting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 
 .typing-dots {

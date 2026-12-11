@@ -54,6 +54,7 @@ import {
   type ChatMessage,
   type CombatState,
   type DmEvent,
+  type NarrationClip,
   type NarratorVoice,
   type PartyScenes,
   type Player,
@@ -320,11 +321,41 @@ interface ClientConnection {
   playerId: string;
   role: Player["role"];
   response: ServerResponse;
+  narrator: boolean;
 }
 
 const connections = new Map<string, Set<ClientConnection>>();
 const resolving = new Set<string>();
 const decisionTimers = new Map<string, ReturnType<typeof setTimeout>>();
+type ActiveNarrationClip = { clip: NarrationClip; startedAt: number };
+const sharedNarration = new Map<string, {
+  messageId: string;
+  finish: () => void;
+  clip?: ActiveNarrationClip;
+}>();
+
+function sharesNarration(session: CampaignPlay["session"]): boolean {
+  return Boolean(session.dmOnlyNarration || session.streamMode);
+}
+
+function waitForNarration(message: ChatMessage, play: CampaignPlay): Promise<void> | undefined {
+  const { campaignId, id: messageId } = message;
+  if (!message.narration?.length || !sharesNarration(play.session) ||
+    ![...(connections.get(campaignId) ?? [])].some(({ narrator }) => narrator)) return;
+
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timeout);
+      sharedNarration.delete(campaignId);
+      resolve();
+    };
+    // Fail open if the browser neither plays nor explicitly skips the passage.
+    const timeout = setTimeout(finish, 120_000);
+    timeout.unref();
+    const draft = narrationDrafts.get(campaignId);
+    sharedNarration.set(campaignId, { messageId, finish, clip: draft?.messageId === messageId ? draft.clip : undefined });
+  });
+}
 
 function onlinePlayerIds(campaignId: string): string[] {
   const set = connections.get(campaignId);
@@ -364,7 +395,9 @@ function broadcastState(campaignId: string): void {
 
 function computeTurn(campaignId: string): TurnInfo {
   if (resolving.has(campaignId)) {
-    return { mode: "resolving", activePlayerId: null, activeCombatantId: null };
+    const narrationMessageId = sharedNarration.get(campaignId)?.messageId;
+    return { mode: "resolving", activePlayerId: null, activeCombatantId: null,
+      ...(narrationMessageId && { narrationMessageId }) };
   }
   const combat = getCombat(campaignId);
   if (!combat?.active) {
@@ -797,7 +830,11 @@ function disconnectPlayer(campaignId: string, playerId: string): void {
 /* The DM turn chain                                                   */
 /* ------------------------------------------------------------------ */
 
-const narrationDrafts = new Map<string, { messageId: string; firstClip: string }>();
+const narrationDrafts = new Map<string, {
+  messageId: string;
+  firstClip: string;
+  clip?: ActiveNarrationClip;
+}>();
 
 async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, players: Player[], party: Character[], action: ChatMessage) {
   const actor = players.find(({ id }) => id === action.authorId);
@@ -988,6 +1025,7 @@ async function runTurnChain(
       }
     }
 
+    let playback: Promise<void> | undefined;
     if (result && (result.text || result.toolEvents.length > 0)) {
       const message: ChatMessage = {
         ...dmMessage(campaignId, result.text, narration),
@@ -995,12 +1033,15 @@ async function runTurnChain(
         toolEvents: result.toolEvents,
       };
       insertMessage(message);
+      playback = waitForNarration(message, getCampaignPlay(campaignId));
+      if (playback) broadcastTurn(campaignId);
       broadcast(campaignId, { type: "message", message });
       autoIllustrate(message);
     }
     touchCampaign(campaignId);
     broadcastState(campaignId);
 
+    if (playback) await playback;
     runMonsterTurns(campaignId);
     if (scene || stagedScenes || stagedDecision) {
       const play = getCampaignPlay(campaignId);
@@ -1021,6 +1062,7 @@ async function runTurnChain(
     broadcast(campaignId, { type: "error", message: errorMessage(error) });
   } finally {
     narrationDrafts.delete(campaignId);
+    sharedNarration.get(campaignId)?.finish();
     resolving.delete(campaignId);
     broadcastTurn(campaignId);
     broadcastState(campaignId);
@@ -1119,8 +1161,7 @@ async function createCampaign(
       session: { number: 1, status: "lobby", decision: null },
       pendingOpening: [
         "**The world**", scenario.worldIntroduction, "**Opening scene**", scenario.openingScene,
-        scenario.openingDecision?.question,
-      ].filter(Boolean).join("\n\n"),
+      ].join("\n\n"),
       ...(scenario.openingDecision && { openingDecision: scenario.openingDecision }),
       progress: {
         revision: 0,
@@ -1305,11 +1346,12 @@ const NarrationRequestSchema = z.object({
 app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
-  const audioIsShared = () => auth.player.role !== "dm" && getCampaignPlay(auth.campaign.id).session.streamMode;
-  const sharedAudioError = { error: "Narration is playing from the DM’s screen in Stream mode." };
+  const sharedMode = () => sharesNarration(getCampaignPlay(auth.campaign.id).session);
+  const audioIsShared = () => auth.player.role !== "dm" && sharedMode();
+  const sharedAudioError = { error: "Narration is playing from the DM’s screen." };
   if (audioIsShared()) return reply.code(403).send(sharedAudioError);
   const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
-  const draft = prefetch ? narrationDrafts.get(auth.campaign.id) : undefined;
+  const draft = prefetch || (auth.player.role === "dm" && sharedMode()) ? narrationDrafts.get(auth.campaign.id) : undefined;
   const saved = "messageId" in source ? getMessage(auth.campaign.id, source.messageId) : null;
   let text: string | undefined;
   if ("preview" in source) {
@@ -1318,8 +1360,8 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
     const { pendingOpening } = getCampaignPlay(auth.campaign.id);
     if (prefetch && pendingOpening) [text] = storyNarration(pendingOpening);
   } else {
-    text = draft && draft.messageId === source.messageId && source.part === 0 ? draft.firstClip
-      : saved && !saved.privateTo ? saved.narration?.[source.part] : undefined;
+    text = saved ? (!saved.privateTo ? saved.narration?.[source.part] : undefined)
+      : draft?.messageId === source.messageId && source.part === 0 ? draft.firstClip : undefined;
   }
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
 
@@ -1343,6 +1385,49 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   }
 });
 
+app.post("/api/table/narration/clip", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the DM can share playback progress." });
+  const clip = z.object({
+    messageId: z.string().min(1).max(128),
+    part: z.number().int().nonnegative(),
+    durationMs: z.number().positive().max(120_000),
+  }).parse(request.body);
+  const { id } = auth.campaign;
+  const playback = sharedNarration.get(id);
+  const draft = narrationDrafts.get(id);
+  const active = playback?.messageId === clip.messageId ? playback
+    : draft?.messageId === clip.messageId && clip.part === 0 ? draft : undefined;
+  if (active && sharesNarration(getCampaignPlay(id).session) && (!active.clip || active.clip.clip.part <= clip.part)) {
+    active.clip = { clip, startedAt: Date.now() };
+    broadcast(id, ({ role }) => role === "player" ? { type: "narration-clip", clip } : null);
+  }
+  return reply.code(204).send();
+});
+
+app.post("/api/table/narration/finished", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the DM can finish shared narration." });
+  const { messageId } = z.object({ messageId: z.string().min(1).max(128) }).parse(request.body);
+  const playback = sharedNarration.get(auth.campaign.id);
+  if (playback?.messageId === messageId) playback.finish();
+  return reply.code(204).send();
+});
+
+app.patch("/api/table/narration-settings", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the DM can change table narration." });
+  const { dmOnlyNarration } = z.object({ dmOnlyNarration: z.boolean() }).parse(request.body);
+  const play = getCampaignPlay(auth.campaign.id);
+  play.session.dmOnlyNarration = dmOnlyNarration;
+  commitPlayUpdate(auth.campaign.id, play, []);
+  if (!sharesNarration(play.session)) sharedNarration.get(auth.campaign.id)?.finish();
+  return { dmOnlyNarration };
+});
+
 app.patch("/api/table/stream-mode", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -1354,6 +1439,7 @@ app.patch("/api/table/stream-mode", async (request, reply) => {
   if (enabled !== Boolean(play.session.streamMode)) {
     play.session.streamMode = enabled;
     commitPlayUpdate(auth.campaign.id, play, []);
+    if (!sharesNarration(play.session)) sharedNarration.get(auth.campaign.id)?.finish();
   }
   return { enabled };
 });
@@ -1400,9 +1486,26 @@ app.patch("/api/table/session", async (request, reply) => {
       delete play.pendingOpening;
       play.openingDecision ??= play.pendingOpeningDecision ?? legacyOpeningDecision(pendingOpening);
       play.pendingOpeningDecision = play.openingDecision;
-      updateAutomaticDecision(campaignId, play);
       const opening = dmMessage(campaignId, pendingOpening, storyNarration(pendingOpening));
-      commitPlayUpdate(campaignId, play, opening);
+      const playback = waitForNarration(opening, play);
+      if (playback) {
+        resolving.add(campaignId);
+        broadcastTurn(campaignId);
+      } else {
+        updateAutomaticDecision(campaignId, play);
+      }
+      try {
+        commitPlayUpdate(campaignId, play, opening);
+      } catch (error) {
+        sharedNarration.get(campaignId)?.finish();
+        resolving.delete(campaignId);
+        broadcastTurn(campaignId);
+        throw error;
+      }
+      if (playback) void playback.then(() => {
+        resolving.delete(campaignId);
+        broadcastTurn(campaignId);
+      }).catch((error) => app.log.error(error, "Could not open the first decision"));
       autoIllustrate(opening);
     }
     return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
@@ -1478,12 +1581,12 @@ app.post("/api/table/story/restart", async (request, reply) => {
     return reply.code(409).send({ error: "This campaign has no saved opening scene to restart from." });
   }
 
-  const { streamMode, difficulty, decisionTimeSeconds, storyRun = 1 } = play.session;
+  const { streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, storyRun = 1 } = play.session;
   const progress = campaignProgress(play);
   const startingQuest = progress.quests[0];
   const restarted: CampaignPlay = {
     plan: play.plan,
-    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, difficulty, decisionTimeSeconds },
+    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds },
     pendingOpening: opening.content,
     openingDecision: play.openingDecision ?? legacyOpeningDecision(opening.content),
   };
@@ -1797,7 +1900,8 @@ app.get("/api/table/events", async (request, reply) => {
   raw.flushHeaders();
   raw.write("retry: 3000\n\n");
 
-  const client: ClientConnection = { playerId: auth.player.id, role: auth.player.role, response: raw };
+  const narrator = auth.player.role === "dm" && (request.query as { narrator?: string }).narrator === "1";
+  const client: ClientConnection = { playerId: auth.player.id, role: auth.player.role, response: raw, narrator };
   const campaignId = auth.campaign.id;
   let set = connections.get(campaignId);
   if (!set) {
@@ -1811,6 +1915,11 @@ app.get("/api/table/events", async (request, reply) => {
     state: buildState(auth.player),
   };
   raw.write(`data: ${JSON.stringify(snapshot)}\n\n`);
+  const playback = sharedNarration.get(campaignId)?.clip;
+  if (client.role === "player" && playback) {
+    const event: TableEvent = { type: "narration-clip", clip: playback.clip, elapsedMs: Date.now() - playback.startedAt };
+    raw.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
   broadcast(campaignId, {
     type: "presence",
     onlinePlayerIds: onlinePlayerIds(campaignId),
@@ -1822,6 +1931,9 @@ app.get("/api/table/events", async (request, reply) => {
     cleaned = true;
     set?.delete(client);
     if (set && set.size === 0) connections.delete(campaignId);
+    if (client.narrator && ![...(set ?? [])].some(({ narrator }) => narrator)) {
+      sharedNarration.get(campaignId)?.finish();
+    }
     broadcast(campaignId, {
       type: "presence",
       onlinePlayerIds: onlinePlayerIds(campaignId),

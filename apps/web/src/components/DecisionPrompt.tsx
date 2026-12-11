@@ -1,36 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { AnswerDecisionInput, PlayerDecisionView } from "@dnd/shared";
 import Composer from "./Composer";
 import DecisionCountdown from "./DecisionCountdown";
 
 interface Props {
   decision: PlayerDecisionView;
-  open: boolean;
-  status: string;
+  hidden: boolean;
   secondsLeft?: number | null;
-  onMinimize: () => void;
   onAnswer: (input: AnswerDecisionInput) => Promise<unknown>;
 }
 
-export default function DecisionDialog({ decision, open, status, secondsLeft, onMinimize, onAnswer }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const [custom, setCustom] = useState(false);
+export default function DecisionPrompt({ decision, hidden, secondsLeft, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
   const [secret, setSecret] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canAnswer = open && secondsLeft !== 0;
-
-  useEffect(() => {
-    const element = dialog.current;
-    if (!element) return;
-    if (open && !element.open) {
-      element.showModal();
-      heading.current?.focus();
-    } else if (!open && element.open) {
-      element.close();
-    }
-  }, [open]);
+  const canAnswer = !hidden && secondsLeft !== 0;
 
   const submit = async (input: AnswerDecisionInput): Promise<boolean> => {
     if (!canAnswer || sending) return false;
@@ -46,25 +30,26 @@ export default function DecisionDialog({ decision, open, status, secondsLeft, on
     }
   };
 
-  const answerForm = (
-    <>
+  return (
+    <section className="panel" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
         <p id="decision-question" className="decision-question">{decision.question}</p>
         <button type="button" className={`ghost-button icon-toggle${secret ? " active" : ""}`}
           aria-label="Send action privately to the DM" aria-pressed={secret}
-          title={secret ? "Private to the DM. Click to share with the table." : "Shared with the table. Click to make private."}
           disabled={sending || !canAnswer} onClick={() => setSecret(!secret)}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="5" y="10" width="14" height="10" rx="2" />
-            <path d={secret ? "M8 10V7a4 4 0 0 1 8 0v3" : "M8 10V7a4 4 0 0 1 7.6-1.7"} />
-            <path d="M12 14v2" />
+            {secret ? <>
+              <path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.2 5.4A10 10 0 0 1 12 5c6 0 10 7 10 7a16 16 0 0 1-3.1 3.7M6.1 6.9A17 17 0 0 0 2 12s4 7 10 7a11 11 0 0 0 4.2-1.1" />
+            </> : <>
+              <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z" />
+              <circle cx="12" cy="12" r="3" />
+            </>}
           </svg>
         </button>
       </div>
       {secondsLeft != null && (
         <p><DecisionCountdown seconds={secondsLeft} paused={Boolean(decision.timer && "remainingMs" in decision.timer)} /></p>
       )}
-      {!decision.automatic && <p className="muted small" role="status">{status}</p>}
       {secret && <p className="muted small">Your action will go privately to the DM.</p>}
       <div className="decision-options">
         {decision.suggestions.map((suggestion, index) => (
@@ -75,46 +60,17 @@ export default function DecisionDialog({ decision, open, status, secondsLeft, on
         ))}
       </div>
       <div className="decision-actions">
-        {!decision.automatic && !custom && (
-          <button type="button" className="primary-button" disabled={sending || !canAnswer} onClick={() => setCustom(true)}>Something else…</button>
-        )}
         <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
         <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "pass" })}>Pass</button>
       </div>
-      {(custom || decision.automatic) && (
-        <Composer
-          autoFocus={!decision.automatic}
-          disabled={!canAnswer}
-          sending={sending}
-          placeholder="Type or dictate what you want to do…"
-          submitLabel={secret ? "Send secret action" : "Submit answer"}
-          onSend={(content) => submit({ kind: "custom", content })}
-        />
-      )}
+      <Composer
+        disabled={!canAnswer}
+        sending={sending}
+        placeholder="Type or dictate what you want to do…"
+        submitLabel={secret ? "Send secret action" : "Submit answer"}
+        onSend={(content) => submit({ kind: "custom", content })}
+      />
       {error && <p className="form-error" role="alert">{error}</p>}
-    </>
-  );
-
-  if (decision.automatic) return <section className="panel" aria-labelledby="decision-question">{answerForm}</section>;
-
-  return (
-    <dialog
-      className="decision-dialog"
-      ref={dialog}
-      aria-labelledby="decision-heading"
-      aria-describedby="decision-question"
-      onCancel={(event) => {
-        event.preventDefault();
-        onMinimize();
-      }}
-    >
-      <div className="decision-dialog-header">
-        <h2 id="decision-heading" ref={heading} tabIndex={-1}>
-          {decision.scene ?? (decision.playerId === null ? "Party decision" : "Your decision")}
-        </h2>
-        <button type="button" className="ghost-button" onClick={onMinimize}>Minimize</button>
-      </div>
-      {answerForm}
-    </dialog>
+    </section>
   );
 }

@@ -45,6 +45,7 @@ export function isNarratorVoice(value: unknown): value is NarratorVoice {
 }
 
 export type NarrationSource = { messageId: string; part: number } | { preview: true };
+export type NarrationClip = Extract<NarrationSource, { messageId: string }> & { durationMs: number };
 
 const statusHeading = /^(?:session \d+\s+(?:paused|resumed|started|ended)\b|previously\b|last in the story\b)/i;
 const statusLine = /^(?:(?:latest journal outcome|where you left off|open quests|initiative|combat status|dice rolls?|mechanics|out of character|ooc)\s*:|combat is still underway\b|no new story events were recorded\b|the host (?:withdrew|passed)\b|set OPENAI_API_KEY\b)/i;

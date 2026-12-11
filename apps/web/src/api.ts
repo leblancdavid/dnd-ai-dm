@@ -15,6 +15,7 @@ import type {
   CombatRulingInput,
   EndConcentrationInput,
   JoinGameInput,
+  NarrationClip,
   NarrationSource,
   NarratorVoice,
   NewCampaignInput,
@@ -186,6 +187,29 @@ export const api = {
     const response = await requestNarration(token, voice, source, { signal });
     return response.arrayBuffer();
   },
+
+  finishNarration: async (token: string, messageId: string) => {
+    await checkResponse(await fetch("/api/table/narration/finished", {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId }),
+    }));
+  },
+
+  shareNarrationClip: async (token: string, clip: NarrationClip) => {
+    await checkResponse(await fetch("/api/table/narration/clip", {
+      method: "POST",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify(clip),
+    }));
+  },
+
+  setNarrationSettings: (token: string, dmOnlyNarration: boolean) =>
+    request<{ dmOnlyNarration: boolean }>(
+      "/api/table/narration-settings",
+      { method: "PATCH", body: JSON.stringify({ dmOnlyNarration }) },
+      token,
+    ),
 
   updateProgress: (token: string, command: CampaignProgressCommand) =>
     request<CampaignPlayView>(

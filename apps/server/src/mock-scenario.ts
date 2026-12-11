@@ -122,8 +122,15 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
     premise: "A drowned bell has begun ringing under the marsh. A local innkeeper needs help finding her missing brother and learning why the bell has started ringing before the marsh road floods.",
     setting,
     tone,
-    worldIntroduction: "Along the edge of the Reedwater Marsh, towns are built on patches of high ground, and raised roads connect them. Most families make a living fishing or ferrying travelers. When the rains come, a single flooded road can cut a town off from its neighbors.",
-    openingScene: "At dusk, you're in a roadside inn at the edge of the marsh. Its painted sign reads Drowned Lantern. Inside, a woman in a blue apron stands at the window, watching the road.\n\nA deep bell note rolls in from the marsh. The woman turns. “I'm Mara Vell. I keep this inn. My brother followed that sound down the old road this morning, and he hasn't come back. I need someone to find him before the road floods.”",
+    worldIntroduction: [
+      "On a clear day in the Reedwater Marsh, you can see the next village from the one you're standing in. Getting there is another matter. The towns sit on islands of high ground, linked by raised roads that vanish in a good rain.",
+      "Most families fish or ferry travelers. At dusk, they leave a lamp in a window facing the water, so anyone still out in a boat can tell where there's solid ground. On rainy nights, those little lights are often all you can see.",
+    ].join("\n\n"),
+    openingScene: [
+      "By dusk, you're at a roadside inn with a blue lantern painted on its sign: the Drowned Lantern. Water drips off the eaves onto boots lined up to dry. Inside, the common room smells of peat smoke and onions.",
+      "Two ferrymen are mending a net beside the hearth, talking over the scrape of chairs. You have a dry place to sit and a clear view down the old road. A woman in a blue apron sets a lamp on the sill and stays at the window, watching.",
+      "A deep bell note rolls in from the marsh. The ferrymen fall silent. The woman turns. “I'm Mara Vell. I keep this inn. My brother followed that sound down the old road this morning, and he hasn't come back. I need someone to find him before the road floods.”",
+    ].join("\n\n"),
     openingDecision: {
       question: "What do you do first?",
       suggestions: ["Ask Mara about her brother", "Check how quickly the road is flooding", "Follow the old road toward the bell"],

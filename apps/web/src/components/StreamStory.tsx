@@ -1,17 +1,17 @@
 import type { ReactNode } from "react";
-import { storyNarrationParts, type ChatMessage, type CombatState } from "@dnd/shared";
-import StoryStream, { type DraftTurn, type SpokenPart } from "./StoryStream";
+import type { ChatMessage, CombatState } from "@dnd/shared";
+import StoryStream, { type DraftTurn, type StoryPlayback } from "./StoryStream";
 
 interface Props {
   messages: ChatMessage[];
   combat: CombatState | null;
   token: string;
-  speaking: SpokenPart | null;
+  playback: StoryPlayback;
   draft: DraftTurn | null;
   children: ReactNode;
 }
 
-export default function StreamStory({ messages, combat, token, speaking, draft, children }: Props) {
+export default function StreamStory({ messages, combat, token, playback, draft, children }: Props) {
   // Use the saved narration used for read-aloud. The full log also contains
   // host directions, individual decision answers, and mechanical results.
   const story = messages.flatMap((message) =>
@@ -19,15 +19,14 @@ export default function StreamStory({ messages, combat, token, speaking, draft, 
       ? [{ ...message, content: message.narration.join("\n\n"), toolEvents: [] }]
       : [],
   );
-  const draftText = draft && storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n");
 
   return (
     <section aria-label="Shared story" className={`table-layout${combat ? " table-layout-combat" : ""}`}>
       <div className="story-column">
         {children}
-        {story.length > 0 || draftText
-          ? <StoryStream messages={story} draft={draftText ? { text: draftText, tools: [] } : null}
-              myPlayerId="" visible token={token} speaking={speaking} narrationOnly />
+        {story.length > 0 || draft || playback.resolving
+          ? <StoryStream messages={story} draft={draft ? { ...draft, tools: [] } : null}
+              myPlayerId="" visible token={token} playback={playback} narrationOnly />
           : <p className="empty">Story narration will appear here.</p>}
       </div>
       {combat && (
