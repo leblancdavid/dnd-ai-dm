@@ -344,7 +344,19 @@ export type CampaignSession = z.infer<typeof CampaignSessionSchema>;
 export const QuestStatusSchema = z.enum(["active", "completed", "failed", "abandoned"]);
 export type QuestStatus = z.infer<typeof QuestStatusSchema>;
 const questTitle = z.string().trim().min(1).max(300);
-const QuestSchema = z.object({ id: key, title: questTitle, status: QuestStatusSchema });
+export const QuestUpdateSchema = z.object({
+  kind: z.enum(["discovery", "milestone"]),
+  text: z.string().trim().min(1).max(600),
+});
+export const RecordQuestUpdateSchema = QuestUpdateSchema.extend({ questId: key });
+export type QuestUpdate = z.infer<typeof QuestUpdateSchema>;
+export const MAX_QUEST_UPDATES = 50;
+const QuestSchema = z.object({
+  id: key,
+  title: questTitle,
+  status: QuestStatusSchema,
+  updates: z.array(QuestUpdateSchema).max(MAX_QUEST_UPDATES).optional(),
+});
 export type CampaignQuest = z.infer<typeof QuestSchema>;
 
 const progressRevision = z.number().int().nonnegative().safe();

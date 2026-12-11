@@ -57,6 +57,7 @@ import {
   type CampaignCreationStage,
   type CampaignPlay,
   type CampaignPlayView,
+  type CampaignProgress,
   type Character,
   type ChatMessage,
   type CombatState,
@@ -66,6 +67,7 @@ import {
   type PartyScenes,
   type Player,
   type PlayerDecision,
+  type QuestUpdate,
   type RequestDecisionInput,
   type SessionResponse,
   type SkillCheckRound,
@@ -189,7 +191,7 @@ import {
   exportCampaign,
   importCampaign,
 } from "./campaign-archive";
-import { applyProgressCommand } from "./campaign-progress";
+import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn } from "./dm";
 import { env } from "./env";
@@ -1003,6 +1005,16 @@ async function runTurnChain(
       draftText = "";
     };
     const currentScene = play.session.partyScenes?.[0];
+    const progress = campaignProgress(play);
+    let updatedProgress: CampaignProgress | undefined;
+    const recordQuestUpdate = progress.quests.some(({ status }) => status === "active")
+      ? (questId: string, update: QuestUpdate) => {
+          const result = addQuestUpdate(updatedProgress ?? progress, questId, update);
+          if (!result.ok) return result;
+          updatedProgress = result.progress;
+          return { ok: true as const };
+        }
+      : undefined;
     const turn = {
       history: getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
       plan: play.plan,
@@ -1024,6 +1036,7 @@ async function runTurnChain(
     let stagedHandoff: string | undefined;
     const result = initialInstruction && await runDmTurn({
       ...turn,
+      recordQuestUpdate,
       tools: buildTools(context, (input, handoff) => {
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
         const scenes = stagedScenes ?? play.session.partyScenes;
@@ -1108,9 +1121,10 @@ async function runTurnChain(
         const outcome = await runDmTurn({
           ...turn,
           tools: {},
+          recordQuestUpdate,
           instruction: [
             initialInstruction,
-            "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not call tools, repeat actions, invent roll results, or ask a question; the table handles the next decision.",
+            "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not repeat actions, invent roll results, or ask a question; the table handles the next decision.",
             JSON.stringify({ toolEvents: result.toolEvents, recordedChecks: skillRound?.results }),
           ].join("\n"),
         });
@@ -1220,9 +1234,11 @@ async function runTurnChain(
       };
       playback = waitForNarration(message, getCampaignPlay(campaignId));
       if (playback) broadcastTurn(campaignId);
-      const updatedPlay = checkPlay ?? scenePlay;
-      if (updatedPlay) commitPlayUpdate(campaignId, updatedPlay, message);
-      else {
+      const updatedPlay = checkPlay ?? scenePlay ?? (updatedProgress && getCampaignPlay(campaignId));
+      if (updatedPlay) {
+        if (updatedProgress) updatedPlay.progress = updatedProgress;
+        commitPlayUpdate(campaignId, updatedPlay, message);
+      } else {
         insertMessage(message);
         broadcast(campaignId, { type: "message", message });
       }
@@ -1797,7 +1813,7 @@ app.post("/api/table/story/restart", async (request, reply) => {
   restarted.progress = {
     ...campaignProgress(restarted),
     revision: progress.revision + 1,
-    quests: startingQuest ? [{ ...startingQuest, status: "active" }] : [],
+    quests: startingQuest ? [{ id: startingQuest.id, title: startingQuest.title, status: "active" }] : [],
   };
   inTransaction(() => {
     deleteCampaignMessages(campaignId);

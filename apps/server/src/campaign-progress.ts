@@ -1,5 +1,6 @@
 import {
   MAX_CAMPAIGN_QUESTS,
+  MAX_QUEST_UPDATES,
   EXPLORATION_LABELS,
   campaignProgress,
   characterSupplies,
@@ -8,10 +9,28 @@ import {
   type CampaignProgress,
   type CampaignProgressCommand,
   type Character,
+  type QuestUpdate,
   type ToolEvent,
 } from "@dnd/shared";
 import { damageHero, gearName, heroDifficultyClass, lifeAtZero, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
 import { newId } from "./db";
+
+export function addQuestUpdate(current: CampaignProgress, questId: string, update: QuestUpdate):
+  { ok: true; progress: CampaignProgress } | { ok: false; error: string } {
+  const quest = current.quests.find(({ id }) => id === questId);
+  if (!quest || quest.status !== "active") return { ok: false, error: "Choose an active quest." };
+  const updates = quest.updates ?? [];
+  const comparable = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/[.!?]+$/, "");
+  if (updates.some(({ text }) => comparable(text) === comparable(update.text))) {
+    return { ok: false, error: "This update is already in the journal." };
+  }
+  if (updates.length >= MAX_QUEST_UPDATES) return { ok: false, error: "This quest has reached its update limit." };
+  return { ok: true, progress: {
+    ...current,
+    revision: current.revision + 1,
+    quests: current.quests.map((entry) => entry.id === questId ? { ...quest, updates: [...updates, update] } : entry),
+  } };
+}
 
 export function applyProgressCommand(play: CampaignPlay, command: CampaignProgressCommand, party: Character[]):
   { ok: true; progress: CampaignProgress; log: string; character?: Character; toolEvent?: ToolEvent } | { ok: false; error: string } {

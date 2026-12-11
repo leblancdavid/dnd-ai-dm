@@ -1,8 +1,10 @@
 import { randomInt } from "node:crypto";
 import { openai } from "@ai-sdk/openai";
-import { streamText } from "ai";
+import { streamText, tool } from "ai";
 import {
   DEFAULT_STORY_DETAIL,
+  QuestUpdateSchema,
+  RecordQuestUpdateSchema,
   encounterMonsters,
   fixSentenceSpacing,
   plannedPartySize,
@@ -12,6 +14,7 @@ import {
   type DisruptiveActions,
   type DmEvent,
   type PartyScenes,
+  type QuestUpdate,
   type Skill,
   type SkillCheckRound,
   type StoryDetail,
@@ -22,6 +25,7 @@ import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
 import { streamWithChatGpt } from "./chatgpt-responses";
+import { storyNarration } from "./story-narration";
 
 export interface DmTurnResult {
   text: string;
@@ -55,11 +59,30 @@ export async function runDmTurn(args: SkillActions & {
   storyDetail?: StoryDetail;
   disruptiveActions?: DisruptiveActions;
   scene?: PartyScenes[number];
+  recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
   if (env.mock) return mockTurn(args);
 
-  const { history, context, tools, instruction, onEvent } = args;
+  const { history, context, instruction, onEvent, recordQuestUpdate } = args;
+  let text = "";
+  const tools = {
+    ...(args.tools as Record<string, unknown>),
+    ...(recordQuestUpdate && {
+      record_quest_update: tool({
+        description: "Record a significant new public discovery or milestone under an existing active quest. Use a short, self-contained excerpt quoted directly from the public story you just narrated this turn.",
+        parameters: RecordQuestUpdateSchema,
+        execute: async ({ questId, kind, text: excerpt }) => {
+          const note = QuestUpdateSchema.safeParse({ kind, text: storyNarration(excerpt).join(" ") });
+          const narration = storyNarration(text).join(" ");
+          if (!note.success || !narration.includes(note.data.text)) {
+            return { ok: false, error: "Use an excerpt from the public story already narrated this turn." };
+          }
+          return recordQuestUpdate(questId, note.data);
+        },
+      }),
+    }),
+  };
   const messages = history
     .filter((message) => message.content.trim().length > 0)
     .slice(-40)
@@ -84,8 +107,13 @@ export async function runDmTurn(args: SkillActions & {
     args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
     args.plan ? publicReferences(args.plan, history) : "",
     args.progress
-      ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. The host records these changes and awards supplies through the journal.`
+      ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. The host records travel, prepared exploration outcomes and supplies through the journal.`
       : "",
+    recordQuestUpdate ? [
+      "## Quest journal",
+      "After narrating a meaningful discovery, actionable lead, or completed step toward an active quest, use record_quest_update with the quest ID above. Do this as progress happens, even within a single act or one-off. Include setbacks if they change what the party knows or can do next.",
+      "Use one or two self-contained sentences from the public outcome as the excerpt. Make the relevant fact clear in the narration first. Record only what was actually revealed or accomplished in play; preserve uncertainty in rumors. Skip routine actions, pending rolls, repeated facts, private information and future plans. Call record_quest_update after narrating the outcome and before calling ask_player.",
+    ].join("\n") : "",
     instruction ? `## This turn\n${instruction}` : "",
     storyBeatFocus[randomInt(storyBeatFocus.length)],
   ]
@@ -103,7 +131,6 @@ export async function runDmTurn(args: SkillActions & {
       temperature: 0.85,
     }).fullStream;
 
-  let text = "";
   const toolEvents: ToolEvent[] = [];
   const pending = new Map<string, ToolEvent>();
   const promptCalls = new Set<string>();
@@ -138,7 +165,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-call": {
-        if (part.toolName === "assess_encounter") break;
+        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update") break;
         // Player prompts are delivered through the viewer's decision state.
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
           if (part.toolCallId) promptCalls.add(part.toolCallId);
@@ -156,7 +183,7 @@ export async function runDmTurn(args: SkillActions & {
       }
       case "tool-result": {
         afterTool = true;
-        if (part.toolName === "assess_encounter") break;
+        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update") break;
         const value = part.result ?? part.output;
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {

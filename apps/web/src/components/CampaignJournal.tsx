@@ -59,6 +59,13 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
               </select>
             </label>
           ) : quest.status === "active" ? quest.title : <span>{quest.title} · <strong>{quest.status}</strong></span>}
+          {!!quest.updates?.length && (
+            <ul>
+              {[...quest.updates].reverse().map(({ kind, text }) => (
+                <li key={text}><strong>{kind === "discovery" ? "Discovery" : "Milestone"}:</strong> {text}</li>
+              ))}
+            </ul>
+          )}
         </li>
       ))}
     </ul>
