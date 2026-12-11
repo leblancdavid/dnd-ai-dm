@@ -26,6 +26,7 @@
   --blue: light-dark(#315c69, #9ebfcb);
   --serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia,
     "Times New Roman", serif;
+  --heading-font: var(--serif);
   --sans: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --radius: 10px;
@@ -39,6 +40,81 @@
 
 :root[data-theme="parchment"] {
   color-scheme: light;
+}
+
+:root[data-theme="feywood"] {
+  color-scheme: dark;
+  --bg: #101b16;
+  --bg-2: #14221a;
+  --panel: #1b2b22;
+  --panel-2: #223529;
+  --panel-3: #293e31;
+  --recess: #132019;
+  --line: #354a3c;
+  --line-bright: #5a735b;
+  --text: #edf1df;
+  --text-soft: #d2ddc6;
+  --muted: #afc0aa;
+  --gold: #bfce83;
+  --gold-bright: #e1eaac;
+  --accent-start: #dce69f;
+  --accent-end: #a8be72;
+  --accent-text: #1c2614;
+  --ember: #a8b879;
+  --green: #9ad5a9;
+  --blue: #9ecfce;
+}
+
+:root[data-theme="moonstone"] {
+  color-scheme: dark;
+  --bg: #121522;
+  --bg-2: #171c2c;
+  --panel: #202539;
+  --panel-2: #282f47;
+  --panel-3: #313950;
+  --recess: #171c2a;
+  --line: #3a435e;
+  --line-bright: #65718d;
+  --text: #f0effa;
+  --text-soft: #dadcf0;
+  --muted: #b6bcd7;
+  --gold: #c4b7f2;
+  --gold-bright: #e4d9ff;
+  --accent-start: #e2d5ff;
+  --accent-end: #b0a0e2;
+  --accent-text: #211635;
+  --ember: #a69de3;
+  --blue: #a8c7ef;
+}
+
+:root[data-theme="rosekeep"] {
+  color-scheme: light;
+  --bg: #f3e2e2;
+  --bg-2: #faece8;
+  --panel: #fff5f0;
+  --panel-2: #f7e7e4;
+  --panel-3: #f0dcd9;
+  --recess: #f1e0de;
+  --line: #dec4c8;
+  --line-bright: #b78392;
+  --text: #38242e;
+  --text-soft: #543a48;
+  --muted: #705563;
+  --gold: #863f59;
+  --gold-bright: #723048;
+  --accent-start: #944866;
+  --accent-end: #75364e;
+  --accent-text: #fff8f5;
+  --ember: #a65555;
+  --blue: #495981;
+}
+
+:root[data-heading-font="cinzel"] {
+  --heading-font: "Cinzel", var(--serif);
+}
+
+:root[data-heading-font="uncial"] {
+  --heading-font: "Uncial Antiqua", var(--serif);
 }
 
 *,
@@ -70,6 +146,7 @@ h1,
 h2,
 h3,
 h4 {
+  font-family: var(--heading-font);
   font-weight: 500;
   line-height: 1.15;
   margin: 0;
@@ -226,6 +303,32 @@ button:disabled {
 .theme-picker option {
   background: var(--panel);
   color: var(--text);
+}
+
+/* Inset frames with engraved corners for the larger cards. */
+:is(.form-card, .role-card, .campaign-card, .appearance-panel) {
+  position: relative;
+}
+
+:is(.form-card, .role-card, .campaign-card, .appearance-panel)::before {
+  --frame-ink: color-mix(in srgb, var(--role-ink, var(--gold)) 62%, var(--line));
+  --frame-corner: linear-gradient(var(--frame-ink), var(--frame-ink));
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px solid color-mix(in srgb, var(--frame-ink) 38%, transparent);
+  border-radius: calc(var(--radius) - 5px);
+  background:
+    var(--frame-corner) top left / 10px 1px,
+    var(--frame-corner) top left / 1px 10px,
+    var(--frame-corner) top right / 10px 1px,
+    var(--frame-corner) top right / 1px 10px,
+    var(--frame-corner) bottom left / 10px 1px,
+    var(--frame-corner) bottom left / 1px 10px,
+    var(--frame-corner) bottom right / 10px 1px,
+    var(--frame-corner) bottom right / 1px 10px;
+  background-repeat: no-repeat;
+  pointer-events: none;
 }
 
 .form-main {
@@ -558,6 +661,7 @@ button:disabled {
 }
 
 .brand-name {
+  font-family: var(--heading-font);
   font-size: 22px;
   font-variant: small-caps;
   letter-spacing: 0.08em;
@@ -669,7 +773,6 @@ button:disabled {
 
 .role-card {
   --role-ink: var(--gold);
-  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -691,19 +794,6 @@ button:disabled {
 .role-card:hover {
   transform: translateY(-3px);
   border-color: var(--role-ink);
-}
-
-.role-card::after {
-  content: "";
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: 18px;
-  height: 18px;
-  border-top: 1px solid var(--role-ink);
-  border-right: 1px solid var(--role-ink);
-  opacity: 0.5;
-  pointer-events: none;
 }
 
 .role-player {
@@ -1570,6 +1660,13 @@ button:disabled {
   margin-bottom: 8px;
 }
 
+.message-dm .message-meta::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--gold-line), transparent);
+}
+
 .dm-sigil {
   display: inline-flex;
   align-items: center;
@@ -1627,8 +1724,9 @@ button:disabled {
   display: block;
   width: min(100%, 480px);
   height: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--gold-line);
   border-radius: 10px;
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--line-bright);
 }
 
 .rich-text p + p {
@@ -2004,6 +2102,27 @@ button:disabled {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--text-soft);
+}
+
+:root[data-heading-font] :is(.panel-head, .summary-details) h2 {
+  font-family: var(--heading-font);
+  font-size: 0.9rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.heading-font-preview {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-inline-start: 2px solid var(--gold-line);
+  background: var(--recess);
+}
+
+.heading-font-sample {
+  margin-bottom: 4px;
+  font: 500 1.25rem/1.3 var(--heading-font);
+  color: var(--text);
 }
 
 .panel-count {

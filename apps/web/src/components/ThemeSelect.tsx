@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { applyTheme, themeStorageKey } from "../theme";
+import { applyTheme, themes, themeStorageKey } from "../theme";
 
 export default function ThemeSelect() {
   const [theme, setTheme] = useState(
@@ -38,9 +38,9 @@ export default function ThemeSelect() {
         value={theme}
         onChange={(event) => changeTheme(event.currentTarget.value)}
       >
-        <option value="system">System</option>
-        <option value="tavern">Tavern · Dark</option>
-        <option value="parchment">Parchment · Light</option>
+        {Object.entries(themes).map(([value, label]) => (
+          <option key={value} value={value}>{label}</option>
+        ))}
       </select>
     </label>
   );

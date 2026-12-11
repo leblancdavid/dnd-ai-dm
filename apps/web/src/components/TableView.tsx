@@ -24,6 +24,7 @@ import { narrationSupported, playNarration, prepareNarration, stopNarration } fr
 import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
 import ThemeSelect from "./ThemeSelect";
+import AppearanceSettings from "./AppearanceSettings";
 import CampaignPlanPanel from "./CampaignPlanPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
 import CampaignJournal from "./CampaignJournal";
@@ -1126,6 +1127,7 @@ export default function TableView({ session, onLeave }: Props) {
         </section>
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
+          {isDm && <AppearanceSettings />}
           {isDm && (
             <section className="panel">
               <header className="panel-head"><h2>Campaign difficulty</h2></header>
