@@ -18,7 +18,6 @@ import { signed } from "../format";
 interface Props {
   token: string;
   character: Character;
-  onImproved: (character: Character) => void;
   onError: (message: string) => void;
 }
 
@@ -31,7 +30,6 @@ function errorMessage(error: unknown): string {
 export default function AbilityIncreasePanel({
   token,
   character,
-  onImproved,
   onError,
 }: Props) {
   // A +2 needs room below the cap; a split needs room for +1 on two abilities.
@@ -109,10 +107,9 @@ export default function AbilityIncreasePanel({
     if (!valid || saving) return;
     setSaving(true);
     try {
-      const updated = await api.improveAbility(token, character.id, {
+      await api.improveAbility(token, character.id, {
         increases,
       });
-      onImproved(updated);
     } catch (caught) {
       onError(errorMessage(caught));
     } finally {

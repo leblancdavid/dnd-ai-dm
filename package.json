@@ -18,9 +18,12 @@
     "build": "npm run typecheck --workspaces --if-present && npm run build -w apps/web",
     "start": "npm run start -w apps/server",
     "test": "npm run test --workspaces --if-present",
+    "test:e2e": "playwright test",
+    "check": "npm test && npm run build && npm run test:e2e",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
+    "@playwright/test": "1.61.0",
     "concurrently": "^9.1.2",
     "typescript": "^5.7.3"
   }

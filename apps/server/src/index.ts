@@ -840,6 +840,9 @@ async function runTurnChain(
       ].filter(Boolean).join("\n"),
       decisionScope,
       onEvent: (event: DmEvent) => {
+        // Tools have finished saving their results; publish those changes while
+        // the DM is still streaming the rest of the turn.
+        if (event.type === "tool-result") broadcastState(campaignId);
         broadcast(campaignId, event);
         if (event.type !== "text" || narrationDrafts.has(campaignId)) return;
         draftText += event.value;

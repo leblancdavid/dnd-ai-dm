@@ -1,0 +1,24 @@
+# Gameplay test coverage
+
+The tests cover the main game systems at different layers. Test counts describe
+the scenarios exercised; there is no measured percentage of mechanics covered.
+See the [SRD coverage map](srd-5.1-coverage.md) for which rules the game implements.
+
+| System | Automated verification |
+| --- | --- |
+| Dice and character rules | Fixed rolls, attack/check/save math, ancestry and class choices, XP and derived stats, ability increases, feats, equipment, and spell preparation and scaling. |
+| Combat and recovery | Initiative, turn ownership and action budgets; attacks, spells, monster turns, reactions and concentration; movement, cover, opportunity attacks and retreat; class features including Action Surge, Lay on Hands and Uncanny Dodge; death saves, healing, rests, and resource persistence. |
+| Campaign and multiplayer | Campaign generation and validation with mock providers, join codes and seat recovery, host permissions, start/pause/resume, timed and private decisions, split parties, quest and exploration outcomes, and SQLite backup/restore. |
+| Live character sheets | A server integration test holds narration open and verifies that damage already reached the player feed. A two-player Chromium test verifies XP and level updates, spell slot spending, temporary armor, and saved state on a fresh connection. It also verifies that a delayed HTTP response cannot overwrite newer live XP. |
+| Provider and narration | ChatGPT authorization, token refresh, model selection, streamed tool calls, and recap generation with a stubbed provider. Tests also cover narration text extraction, access and stream-mode behavior. |
+
+Most gameplay branches are verified in the engine or through server routes.
+Browser coverage currently focuses on live character sheets. Live provider
+behavior, actual audio playback and dictation, and other browsers and mobile
+devices are outside this automated check.
+
+Run `npm test` for the fast suites, or install Playwright's Chromium with
+`npx playwright install chromium` and run `npm run check` for the full pipeline.
+The browser suite starts its own mock-mode server with `data/playwright.db`.
+GitHub Actions runs the same pipeline on pushes and pull requests and saves a
+Playwright trace when the browser test fails.

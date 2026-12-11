@@ -24,11 +24,13 @@ import { lifeLabel, mod, signed } from "../format";
 
 interface Props {
   character: Character;
+  armorClass?: number;
+  conditions?: string[];
   ownerName?: string | null;
   onEdit?: () => void;
 }
 
-export default function CharacterSheet({ character, ownerName, onEdit }: Props) {
+export default function CharacterSheet({ character, armorClass = character.ac, conditions = [], ownerName, onEdit }: Props) {
   const preset = CLASS_PRESETS[character.className];
   const health = lifeLabel(lifeAtZero(character));
   const hpPercent = Math.max(
@@ -95,11 +97,12 @@ export default function CharacterSheet({ character, ownerName, onEdit }: Props) 
         <span style={{ width: `${hpPercent}%` }} />
       </div>
       {health && <p className="muted small">{health}</p>}
+      {conditions.length > 0 && <p className="muted small">Conditions: {conditions.join(" · ")}</p>}
 
       <div className="sheet-stats">
         <div className="stat">
           <span>Armor</span>
-          <strong>{character.ac}</strong>
+          <strong>{armorClass}</strong>
         </div>
         <div className="stat">
           <span>Prof.</span>

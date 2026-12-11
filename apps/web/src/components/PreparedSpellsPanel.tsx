@@ -11,7 +11,6 @@ import { api } from "../api";
 interface Props {
   token: string;
   character: Character;
-  onPrepared: (character: Character) => void;
   onError: (message: string) => void;
 }
 
@@ -22,7 +21,6 @@ function errorMessage(error: unknown): string {
 export default function PreparedSpellsPanel({
   token,
   character,
-  onPrepared,
   onError,
 }: Props) {
   const options = preparableSpellsFor(character.className, character.level);
@@ -41,11 +39,12 @@ export default function PreparedSpellsPanel({
   const [selected, setSelected] = useState<SpellKey[]>(initial);
   const [saving, setSaving] = useState(false);
 
-  // Reset whenever the character or their spell list changes underneath us.
+  // State events can bring a new spell list or leave an in-progress selection alone.
+  const preparedKeys = character.preparedSpells.join(",");
   useEffect(() => {
     setSelected(initial());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [character.id, character.level, character.asiTaken]);
+  }, [character.id, character.level, cap, preparedKeys]);
 
   const toggle = (key: SpellKey) => {
     setSelected((current) =>
@@ -64,10 +63,9 @@ export default function PreparedSpellsPanel({
     if (!valid || saving) return;
     setSaving(true);
     try {
-      const updated = await api.prepareSpells(token, character.id, {
+      await api.prepareSpells(token, character.id, {
         spells: selected,
       });
-      onPrepared(updated);
     } catch (caught) {
       onError(errorMessage(caught));
     } finally {

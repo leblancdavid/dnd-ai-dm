@@ -6,7 +6,7 @@ import { ANCESTRIES } from "../ancestries";
 interface Props {
   token: string;
   character: Character;
-  onSaved: (character: Character) => void;
+  onSaved: () => void;
   onCancel: () => void;
   onError: (message: string) => void;
 }
@@ -39,13 +39,13 @@ export default function CharacterEditor({
     if (!name.trim() || !ancestry.trim() || saving) return;
     setSaving(true);
     try {
-      const updated = await api.updateCharacter(token, character.id, {
+      await api.updateCharacter(token, character.id, {
         name: name.trim(),
         ancestry: ancestry.trim(),
         backstory: backstory.trim(),
         notes: notes.trim(),
       });
-      onSaved(updated);
+      onSaved();
     } catch (caught) {
       onError(errorMessage(caught));
     } finally {

@@ -13,7 +13,6 @@ import { api } from "../api";
 interface Props {
   token: string;
   character: Character;
-  onTookFeat: (character: Character) => void;
   onError: (message: string) => void;
 }
 
@@ -24,7 +23,6 @@ function errorMessage(error: unknown): string {
 export default function FeatPanel({
   token,
   character,
-  onTookFeat,
   onError,
 }: Props) {
   const owned = character.feats ?? [];
@@ -69,11 +67,10 @@ export default function FeatPanel({
     if (!valid || saving) return;
     setSaving(true);
     try {
-      const updated = await api.takeFeat(token, character.id, {
+      await api.takeFeat(token, character.id, {
         feat: selected,
         ...(skillChoices > 0 ? { skills } : {}),
       });
-      onTookFeat(updated);
     } catch (caught) {
       onError(errorMessage(caught));
     } finally {

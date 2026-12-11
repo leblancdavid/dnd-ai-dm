@@ -6,7 +6,6 @@ import PreparedSpellsPanel from "./PreparedSpellsPanel";
 interface Props {
   token: string;
   characters: Character[];
-  onPrepared: (character: Character) => void;
   onError: (message: string) => void;
 }
 
@@ -14,7 +13,6 @@ interface Props {
 export default function SpellPreparationPanel({
   token,
   characters,
-  onPrepared,
   onError,
 }: Props) {
   const casters = characters.filter((character) => prepareCapFor(character) > 0);
@@ -54,7 +52,6 @@ export default function SpellPreparationPanel({
         key={selected.id}
         token={token}
         character={selected}
-        onPrepared={onPrepared}
         onError={onError}
       />
     </div>

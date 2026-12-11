@@ -6,7 +6,6 @@ import LevelUpChoicePanel from "./LevelUpChoicePanel";
 interface Props {
   token: string;
   characters: Character[];
-  onImproved: (character: Character) => void;
   onError: (message: string) => void;
 }
 
@@ -17,7 +16,6 @@ interface Props {
 export default function LevelUpPanel({
   token,
   characters,
-  onImproved,
   onError,
 }: Props) {
   const pending = characters.filter(
@@ -65,7 +63,6 @@ export default function LevelUpPanel({
         key={selected.id}
         token={token}
         character={selected}
-        onImproved={onImproved}
         onError={onError}
       />
     </section>

@@ -9,5 +9,6 @@ data/
 *.db-wal
 *.db-shm
 coverage/
+test-results/
 .DS_Store
 *.log

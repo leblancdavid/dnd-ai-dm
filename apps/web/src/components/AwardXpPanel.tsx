@@ -1,12 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { AwardXpResponse, Character } from "@dnd/shared";
+import type { Character } from "@dnd/shared";
 import { levelForXp, xpToNextLevel } from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
   token: string;
   characters: Character[];
-  onAwarded: (result: AwardXpResponse) => void;
   onError: (message: string) => void;
 }
 
@@ -19,7 +18,6 @@ const QUICK_AMOUNTS = [50, 100, 250];
 export default function AwardXpPanel({
   token,
   characters,
-  onAwarded,
   onError,
 }: Props) {
   const [characterId, setCharacterId] = useState(characters[0]?.id ?? "");
@@ -46,11 +44,10 @@ export default function AwardXpPanel({
     if (!selected || !valid || submitting) return;
     setSubmitting(true);
     try {
-      const result = await api.awardXp(token, selected.id, {
+      await api.awardXp(token, selected.id, {
         amount: parsed,
         reason: reason.trim() || undefined,
       });
-      onAwarded(result);
       setReason("");
     } catch (caught) {
       onError(errorMessage(caught));

@@ -281,7 +281,14 @@ SQLite file. Delete it to reset.
 | `npm run build` | Typecheck all workspaces, build the client. |
 | `npm start` | Serve the built client and API. |
 | `npm test` | Rules-engine unit tests plus the server integration suite. |
+| `npm run test:e2e` | Chromium multiplayer test against the built client (`npm run build` first). |
+| `npm run check` | Run the rules and server tests, typecheck and build the client, then run the Chromium test. |
 | `npm run typecheck` | TypeScript across all workspaces. |
+
+Run `npx playwright install chromium` once before running the browser tests
+locally. GitHub Actions runs `npm run check` on pushes and pull requests without
+requiring API keys. See the [test coverage map](docs/testing.md) for what each
+suite verifies.
 
 ## API surface
 
@@ -366,8 +373,6 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
   approach to more varied settings and opening decisions.
 - Optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.
-- Browser-driven end-to-end tests (Playwright) on top of the server integration
-  suite.
 
 ## License and attribution
 

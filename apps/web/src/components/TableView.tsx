@@ -8,8 +8,6 @@ import {
   narratorVoiceGroups,
 } from "@dnd/shared";
 import type {
-  AwardXpResponse,
-  Character,
   ChatMessage,
   CombatActionInput,
   NarratorVoice,
@@ -17,7 +15,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { combatTurn, isDying, lifeAtZero, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, samePartyScene } from "@dnd/rules-engine";
+import { combatArmorClass, combatTurn, isDying, lifeAtZero, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel } from "../format";
 import { removeSession, saveSession, type StoredSession } from "../session";
@@ -192,6 +190,7 @@ export default function TableView({ session, onLeave }: Props) {
         case "snapshot": {
           mutePlayerNarration(event.state.play.session.streamMode, event.state.me.role);
           setState(event.state);
+          setConnection("live");
           setLoadError(null);
           // Sync stored session including the new seatCode field.
           syncStoredSession(event.state);
@@ -244,9 +243,11 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "players": {
-          setState((previous) =>
-            previous ? { ...previous, players: event.players } : previous,
-          );
+          setState((previous) => previous && {
+            ...previous,
+            players: event.players,
+            me: event.players.find(({ id }) => id === previous.me.id) ?? previous.me,
+          });
           break;
         }
         case "campaign-play": {
@@ -333,14 +334,11 @@ export default function TableView({ session, onLeave }: Props) {
       `/api/table/events?token=${encodeURIComponent(session.token)}`,
     );
 
-    source.onopen = () => {
-      if (active) setConnection("live");
-    };
     source.onerror = () => {
       if (active) setConnection("reconnecting");
     };
     source.onmessage = (message) => {
-      if (!message.data) return;
+      if (!active || !message.data) return;
       try {
         handle(JSON.parse(message.data) as TableEvent);
       } catch {
@@ -426,6 +424,7 @@ export default function TableView({ session, onLeave }: Props) {
     state.characters.find((character) => character.id === state.me.characterId) ??
     state.characters.find((character) => character.playerId === state.me.id) ??
     null;
+  const myCombatant = combat?.combatants.find(({ id }) => id === myCharacter?.id);
   const pendingReaction = pendingCombatReaction(combat);
   const pendingAttack = combat?.turn?.pendingAttack;
   const reactionTarget = state.characters.find(({ id }) => id === pendingReaction?.targetId);
@@ -569,39 +568,8 @@ export default function TableView({ session, onLeave }: Props) {
     }
   };
 
-  const onCharacterCreated = (character: TableState["characters"][number]) => {
-    setState((previous) =>
-      previous
-        ? {
-            ...previous,
-            me: { ...previous.me, characterId: character.id },
-            characters: previous.characters.some(
-              (existing) => existing.id === character.id,
-            )
-              ? previous.characters.map((existing) =>
-                  existing.id === character.id ? character : existing,
-                )
-              : [...previous.characters, character],
-          }
-        : previous,
-    );
-  };
-
   const claimCharacter = (characterId: string) => {
-    void runControl(async () => {
-      const character = await api.claimCharacter(session.token, characterId);
-      setState((previous) =>
-        previous
-          ? {
-              ...previous,
-              me: { ...previous.me, characterId: character.id },
-              characters: previous.characters.map((existing) =>
-                existing.id === character.id ? character : existing,
-              ),
-            }
-          : previous,
-      );
-    });
+    void runControl(() => api.claimCharacter(session.token, characterId));
   };
 
   const removeCharacter = (characterId: string) => {
@@ -616,46 +584,12 @@ export default function TableView({ session, onLeave }: Props) {
     ) {
       return;
     }
-    void runControl(async () => {
-      await api.deleteCharacter(session.token, characterId);
-      setState((previous) =>
-        previous
-          ? {
-              ...previous,
-              me:
-                previous.me.characterId === characterId
-                  ? { ...previous.me, characterId: null }
-                  : previous.me,
-              characters: previous.characters.filter(
-                (existing) => existing.id !== characterId,
-              ),
-            }
-          : previous,
-      );
-    });
+    void runControl(() => api.deleteCharacter(session.token, characterId));
   };
 
-  const replaceCharacter = (character: Character) => {
-    setState((previous) =>
-      previous
-        ? {
-            ...previous,
-            characters: previous.characters.map((existing) =>
-              existing.id === character.id ? character : existing,
-            ),
-          }
-        : previous,
-    );
-  };
-
-  const onCharacterSaved = (character: Character) => {
-    replaceCharacter(character);
+  const onCharacterSaved = () => {
     setEditingCharacterId(null);
     setError(null);
-  };
-
-  const onXpAwarded = (result: AwardXpResponse) => {
-    replaceCharacter(result.character);
   };
 
   const changeNarratorVoice = (voiceURI: string) => {
@@ -1195,7 +1129,6 @@ export default function TableView({ session, onLeave }: Props) {
                 <AwardXpPanel
                   token={session.token}
                   characters={state.characters}
-                  onAwarded={onXpAwarded}
                   onError={setError}
                 />
               </section>
@@ -1205,7 +1138,6 @@ export default function TableView({ session, onLeave }: Props) {
               <LevelUpPanel
                 token={session.token}
                 characters={state.characters}
-                onImproved={replaceCharacter}
                 onError={setError}
               />
             )}
@@ -1216,7 +1148,6 @@ export default function TableView({ session, onLeave }: Props) {
                 <SpellPreparationPanel
                   token={session.token}
                   characters={state.characters}
-                  onPrepared={replaceCharacter}
                   onError={setError}
                 />
               </section>
@@ -1237,6 +1168,8 @@ export default function TableView({ session, onLeave }: Props) {
               </header>
               <CharacterSheet
                 character={myCharacter}
+                armorClass={combat && myCombatant ? combatArmorClass(combat, myCombatant) : myCharacter.ac}
+                conditions={myCombatant?.conditions}
                 ownerName={state.me.name}
                 onEdit={
                   editingCharacterId === myCharacter.id
@@ -1269,7 +1202,6 @@ export default function TableView({ session, onLeave }: Props) {
                   key={`${myCharacter.id}-${myCharacter.level}`}
                   token={session.token}
                   character={myCharacter}
-                  onPrepared={replaceCharacter}
                   onError={setError}
                 />
               </section>
@@ -1289,7 +1221,6 @@ export default function TableView({ session, onLeave }: Props) {
                 <LevelUpChoicePanel
                   token={session.token}
                   character={myCharacter}
-                  onImproved={replaceCharacter}
                   onError={setError}
                 />
               </section>
@@ -1312,7 +1243,6 @@ export default function TableView({ session, onLeave }: Props) {
               <CharacterCreator
                 token={session.token}
                 playerName={state.me.name}
-                onCreated={onCharacterCreated}
               />
             </section>
           )}

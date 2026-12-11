@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { CAMPAIGN_CREATION_STREAM, type CampaignCreationEvent, type SessionResponse, type TableState } from "@dnd/shared";
+import { EventSourceParserStream } from "eventsource-parser/stream";
+import { CAMPAIGN_CREATION_STREAM, type CampaignCreationEvent, type Character, type SessionResponse, type TableEvent, type TableState } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 
 const directory = mkdtempSync(path.join(tmpdir(), "lorekeeper-chatgpt-"));
@@ -50,6 +51,15 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let splitScenes: { location: string; playerIds: string[] }[] = [];
   let revoked = false;
   let expectedModel = "gpt-6.1-terra";
+  let heroId: string;
+  let finishNarration = () => {};
+  const narrationGate = new Promise<void>((resolve) => { finishNarration = resolve; });
+  const disconnect = new AbortController();
+  const connect = globalThis.fetch;
+  t.after(() => {
+    finishNarration();
+    disconnect.abort();
+  });
   t.mock.method(globalThis, "fetch", async (url: URL | string, init?: RequestInit) => {
     switch (String(url)) {
       case `${issuer}/.well-known/jwks.json`:
@@ -123,6 +133,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               output: [{
                 type: "function_call", name: "roll_dice", call_id: "test-roll",
                 arguments: JSON.stringify({ expression: "1d20", reason: "Search the ferry" }),
+              }, {
+                type: "function_call", name: "apply_damage", call_id: "test-damage",
+                arguments: JSON.stringify({ targetId: heroId, amount: 3, reason: "A loose plank" }),
               }],
             },
           });
@@ -158,6 +171,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         const roll = body.input.find(({ type }: { type: string }) => type === "function_call_output");
         assert.equal(roll.call_id, "test-roll");
         assert.equal(JSON.parse(roll.output).ok, true);
+        await narrationGate;
         return events({ type: "response.output_text.delta", delta: "You find the missing rope." },
           { type: "response.completed", response: { output: [] } });
       }
@@ -279,6 +293,16 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     payload: { name: "Scout", className: "rogue", ancestry: "Human" },
   });
   assert.equal(hero.statusCode, 200, hero.body);
+  const scout = hero.json<Character>();
+  heroId = scout.id;
+  const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+  const feed = await connect(`${origin}/api/table/events?token=${encodeURIComponent(player.token)}`, {
+    signal: AbortSignal.any([disconnect.signal, AbortSignal.timeout(10_000)]),
+  });
+  assert.equal(feed.status, 200);
+  const reader = feed.body!.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream()).getReader();
+  const snapshot = JSON.parse((await reader.read()).value!.data) as TableEvent;
+  assert.equal(snapshot.type, "snapshot");
   const round = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>().play.session.decision;
   assert.ok(round?.automatic);
   const action = await app.inject({
@@ -287,6 +311,21 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     payload: { kind: "custom", content: "I search the ferry. Could that stranger be Brother Ansel?" },
   });
   assert.equal(action.statusCode, 202, action.body);
+  try {
+    for (;;) {
+      const frame = await reader.read();
+      assert.ok(!frame.done, "Expected damaged HP on the live feed");
+      const event: TableEvent = JSON.parse(frame.value.data);
+      if (event.type !== "state" || !event.characters.some(({ id, hp }) => id === heroId && hp === scout.hp - 3)) continue;
+      const during = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
+      assert.equal(during.turn.mode, "resolving");
+      assert.ok(!during.messages.some(({ content }) => content === "You find the missing rope."));
+      break;
+    }
+  } finally {
+    finishNarration();
+    disconnect.abort();
+  }
   const settled = async () => {
     for (let attempt = 0; attempt < 50; attempt++) {
       const table = (await app.inject({ url: "/api/table", headers: hostHeaders })).json<TableState>();
@@ -298,6 +337,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const table = await settled();
   assert.equal(table.messages.at(-1)?.content, "You find the missing rope.");
   assert.equal(table.messages.at(-1)?.toolEvents[0]?.name, "roll_dice");
+  assert.equal(table.characters.find(({ id }) => id === heroId)?.hp, scout.hp - 3);
   assert.equal(refreshes, 1);
   assert.equal(narrationRequests, 2);
 

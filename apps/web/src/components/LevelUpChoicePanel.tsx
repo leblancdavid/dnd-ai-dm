@@ -6,7 +6,6 @@ import FeatPanel from "./FeatPanel";
 interface Props {
   token: string;
   character: Character;
-  onImproved: (character: Character) => void;
   onError: (message: string) => void;
 }
 
@@ -16,7 +15,6 @@ type Mode = "ability" | "feat";
 export default function LevelUpChoicePanel({
   token,
   character,
-  onImproved,
   onError,
 }: Props) {
   const [mode, setMode] = useState<Mode>("ability");
@@ -44,14 +42,12 @@ export default function LevelUpChoicePanel({
         <AbilityIncreasePanel
           token={token}
           character={character}
-          onImproved={onImproved}
           onError={onError}
         />
       ) : (
         <FeatPanel
           token={token}
           character={character}
-          onTookFeat={onImproved}
           onError={onError}
         />
       )}

@@ -8,7 +8,6 @@ import {
   SKILL_LABELS,
   type Ability,
   type AbilityScores,
-  type Character,
   type ClassName,
   type Lineage,
   type Skill,
@@ -32,14 +31,13 @@ const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
 interface Props {
   token: string;
   playerName: string;
-  onCreated: (character: Character) => void;
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function CharacterCreator({ token, playerName, onCreated }: Props) {
+export default function CharacterCreator({ token, playerName }: Props) {
   const [name, setName] = useState("");
   const [lineageKey, setLineageKey] = useState<Lineage["key"] | "custom">("human");
   const [customAncestry, setCustomAncestry] = useState("");
@@ -94,7 +92,7 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
     setSubmitting(true);
     setError(null);
     try {
-      const character = await api.createCharacter(token, {
+      await api.createCharacter(token, {
         name: name.trim(),
         ancestry: ancestry.trim(),
         className,
@@ -103,7 +101,6 @@ export default function CharacterCreator({ token, playerName, onCreated }: Props
         classSkills,
         backstory: backstory.trim() || undefined,
       });
-      onCreated(character);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
