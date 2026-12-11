@@ -1,4 +1,5 @@
-import type { Ability, Skill } from "@dnd/shared";
+import type { Ability, Character, Skill } from "@dnd/shared";
+import { abilityModifier } from "./dice";
 
 export const SKILL_ABILITY: Record<Skill, Ability> = {
   acrobatics: "dex",
@@ -20,3 +21,11 @@ export const SKILL_ABILITY: Record<Skill, Ability> = {
   stealth: "dex",
   survival: "wis",
 };
+
+export function skillCheckModifier(
+  character: Pick<Character, "abilities" | "skills" | "proficiencyBonus">,
+  skill: Skill,
+): number {
+  return abilityModifier(character.abilities[SKILL_ABILITY[skill]]) +
+    (character.skills.includes(skill) ? character.proficiencyBonus : 0);
+}

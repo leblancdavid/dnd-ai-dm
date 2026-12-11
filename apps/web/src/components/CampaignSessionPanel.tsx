@@ -94,7 +94,7 @@ export default function CampaignSessionPanel({
       )}
       {prompt && (
         <div className="decision-progress">
-          <h3>{prompt.scene ?? (prompt.playerId === null ? "Party decision" : "Individual decision")}</h3>
+          <h3>{prompt.scene ?? (prompt.skillCheck ? "Skill check" : prompt.playerId === null ? "Party decision" : "Individual decision")}</h3>
           <p>{prompt.question}</p>
           <ul className="roster">
             {prompt.playerIds.map((id) => {
@@ -103,7 +103,7 @@ export default function CampaignSessionPanel({
               return (
                 <li key={id} className="roster-item">
                   <span className="roster-main"><strong>{name}</strong> · {needsAnswer ? "Waiting" : "Responded"}</span>
-                  {needsAnswer && (
+                   {needsAnswer && !prompt.skillCheck && (
                     <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onPass(prompt.id, id)}>
                       Pass for {name}
                     </button>
@@ -114,7 +114,7 @@ export default function CampaignSessionPanel({
           </ul>
           {(!prompt.automatic || !canPrompt) && (
             <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onWithdraw(prompt.id)}>
-              Withdraw decision
+              {prompt.skillCheck ? "Withdraw check" : "Withdraw decision"}
             </button>
           )}
         </div>

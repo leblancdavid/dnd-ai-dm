@@ -3,6 +3,7 @@ import {
   CAMPAIGN_DIFFICULTIES,
   CampaignDifficultySchema,
   DEFAULT_CAMPAIGN_DIFFICULTY,
+  SKILL_LABELS,
   defaultNarratorVoice,
   isNarratorVoice,
   narratorVoiceGroups,
@@ -19,7 +20,7 @@ import type {
 } from "@dnd/shared";
 import { combatArmorClass, combatTurn, encounterSceneParty, isDying, lifeAtZero, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
-import { lifeLabel } from "../format";
+import { lifeLabel, signed } from "../format";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { narrationSupported, playNarration, prepareNarration, stopNarration } from "../voice";
 import AwardXpPanel from "./AwardXpPanel";
@@ -32,7 +33,7 @@ import CampaignJournal from "./CampaignJournal";
 import ChatGptModelPicker from "./ChatGptModelPicker";
 import SuppliesPanel from "./SuppliesPanel";
 import AttackReactionPanel from "./AttackReactionPanel";
-import CombatPromptDialog from "./CombatPromptDialog";
+import PromptDialog from "./PromptDialog";
 import CombatRulingPanel from "./CombatRulingPanel";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
@@ -777,13 +778,13 @@ export default function TableView({ session, onLeave }: Props) {
 
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
   const combatPrompt = !paused && !narrating && combat && (pendingReaction && reactionTarget && ownsReaction ? (
-    <CombatPromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
+    <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
       <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} difficulty={difficulty}
         attackerName={current?.name ?? "The monster"} isOwner disabled={combatInputDisabled}
         onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))} />
-    </CombatPromptDialog>
+    </PromptDialog>
   ) : isMyTurn && pendingAttack && current?.inspiration ? (
-    <CombatPromptDialog key={pendingAttack.id} title="Spend Bardic Inspiration?" error={error}>
+    <PromptDialog key={pendingAttack.id} title="Spend Bardic Inspiration?" error={error}>
       <p><strong>Attack roll: {pendingAttack.attack.total}.</strong> Add your d{current.inspiration.sides} before finding out whether it hits?</p>
       <div className="decision-actions">
         {[true, false].map((spend) => (
@@ -794,17 +795,20 @@ export default function TableView({ session, onLeave }: Props) {
             }))}>{spend ? "Spend inspiration" : "Keep the die"}</button>
         ))}
       </div>
-    </CombatPromptDialog>
+    </PromptDialog>
   ) : isMyTurn && needsDeathSave && current && !pendingReaction ? (
-    <CombatPromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}>
+    <PromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}>
       <p>{current.name} · {lifeLabel(lifeAtZero(current))} · d20</p>
       <button className="primary-button" type="button" disabled={combatInputDisabled}
         onClick={() => void runControl(() => api.combatAction(session.token, {
           kind: "death-save", turnId: combatTurn(combat).id,
         }))}>Roll death save</button>
-    </CombatPromptDialog>
+    </PromptDialog>
   ) : null);
-  const showDecisionPrompt = Boolean(isMyDecision && !combatPrompt && !paused && !resolving);
+  const showPlayerPrompt = Boolean(isMyDecision && !combatPrompt && !paused && !resolving);
+  const showDecisionPrompt = showPlayerPrompt && !decision?.skillCheck;
+  const skillCheck = decision?.skillCheck;
+  const skillLabel = skillCheck && SKILL_LABELS[skillCheck.skill];
 
   const claimCharacter = (characterId: string) => {
     void runControl(() => api.claimCharacter(session.token, characterId));
@@ -1099,6 +1103,20 @@ export default function TableView({ session, onLeave }: Props) {
         </div>
 
         {combatPrompt}
+        {showPlayerPrompt && decision && skillCheck && (
+          <PromptDialog key={decision.id} title={`${skillLabel} check`} error={error}>
+            <p>{decision.question}</p>
+            <p className="muted small">
+              d20 {signed(skillCheck.modifier)}
+              {skillCheck.advantage && !skillCheck.disadvantage && " · Advantage"}
+              {skillCheck.disadvantage && !skillCheck.advantage && " · Disadvantage"}
+            </p>
+            <button type="button" className="primary-button" disabled={busy || connection !== "live"}
+              onClick={() => void runControl(() => api.answerDecision(session.token, decision.id, { kind: "roll" }))}>
+              Roll {skillLabel}
+            </button>
+          </PromptDialog>
+        )}
 
         <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
           className={`table-layout${combat ? " table-layout-combat" : ""}`}>

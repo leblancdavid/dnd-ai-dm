@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-export default function CombatPromptDialog({ title, error, children }:
+export default function PromptDialog({ title, error, children }:
   { title: string; error: string | null; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);

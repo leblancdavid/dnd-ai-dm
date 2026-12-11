@@ -1,18 +1,22 @@
 import {
   ABILITIES,
   ABILITY_LABELS,
+  SKILLS,
   SKILL_LABELS,
   type Character,
 } from "@dnd/shared";
 import {
   CLASS_PRESETS,
   FEATS,
+  SKILL_ABILITY,
   characterSpells,
   characterWeapon,
   lifeAtZero,
   passiveSkillScore,
   pendingAbilityIncreases,
   prepareCapFor,
+  savingThrowModifier,
+  skillCheckModifier,
   spellAttackBonus,
   spellSaveDC,
   spellSlotsFor,
@@ -149,14 +153,38 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
         </p>
       </div>
 
-      <div className="sheet-line">
-        <span>Skills</span>
-        <p>
-          {character.skills.length
-            ? character.skills.map((skill) => SKILL_LABELS[skill]).join(" · ")
-            : "None"}
-        </p>
-      </div>
+      <table className="sheet-checks">
+        <caption>Saving throws</caption>
+        <thead>
+          <tr><th scope="col">Ability</th><th scope="col">Proficient</th><th scope="col">Modifier</th></tr>
+        </thead>
+        <tbody>
+          {ABILITIES.map((ability) => (
+            <tr key={ability}>
+              <th scope="row">{ABILITY_LABELS[ability]}</th>
+              <td>{preset.saveProficiencies.includes(ability) ? "Yes" : "—"}</td>
+              <td>{signed(savingThrowModifier(character, ability))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <table className="sheet-checks">
+        <caption>Skills</caption>
+        <thead>
+          <tr><th scope="col">Skill</th><th scope="col">Ability</th><th scope="col">Proficient</th><th scope="col">Modifier</th></tr>
+        </thead>
+        <tbody>
+          {SKILLS.map((skill) => (
+            <tr key={skill}>
+              <th scope="row">{SKILL_LABELS[skill]}</th>
+              <td><abbr title={ABILITY_LABELS[SKILL_ABILITY[skill]]}>{SKILL_ABILITY[skill].toUpperCase()}</abbr></td>
+              <td>{character.skills.includes(skill) ? "Yes" : "—"}</td>
+              <td>{signed(skillCheckModifier(character, skill))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
       <div className="sheet-line">
         <span>Passive</span>

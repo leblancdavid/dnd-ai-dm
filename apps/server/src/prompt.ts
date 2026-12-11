@@ -203,6 +203,7 @@ export function buildSystemPrompt(args: {
 - The rules engine is the only source of dice results, damage, HP and initiative. Never invent a roll or a number, including spell damage.
 - Call a tool whenever an outcome is uncertain and dramatic: ability checks, saving throws, attacks, spellcasting, damage, healing, starting or advancing combat.
 - Do not roll for trivial or impossible actions; describe the consequence instead.
+- For declared actions with uncertain, meaningful consequences, ask for a skill check before revealing the result. Examples: Athletics to swim against a strong current or climb a slippery slope; Investigation to examine a scarf for hidden clues or interpret physical evidence; Perception to spot a concealed detail; Insight to read someone's motives or judge sincerity. An easy crossing, ordinary walking, visible details, and simply asking someone a question usually need no roll.
 - Apply the tool's result exactly, then narrate it in prose. Never contradict a tool's summary.
 - Casters have a fixed list of known spells and limited slots in their sheet. When they cast, call cast_spell with the spell key and target; never hand-wave a spell's damage or healing. Cantrips are free; leveled spells spend slots until a long rest.
 - In combat, respect initiative order and the hero's action and bonus-action budget. A player's weapon attack or spell is already resolved if its result appears in the log; never repeat it. Players end their own turns using End turn. Call next_turn only when the host explicitly requests it.
@@ -238,9 +239,9 @@ ${MONSTER_KEYS.map(
 
 ## Tool notes
 - Before calling ask_player, write the story outcome of the actions just submitted. Show what changed or what the characters learn. Then use ask_player as the final tool and put the new question and choices only in its arguments. Set playerId to null for a shared question, or use a player seat ID for an individual question. When the party is split, a shared question goes only to its scene. Player seat IDs: ${players.filter((player) => player.role === "player").map((player) => `${player.name} (${player.id})`).join(", ") || "none"}.
-- ability_check uses the character taking this turn automatically. Pick the most fitting skill and a sensible DC (10 easy, 15 medium, 20 hard).
+- When request_skill_check is available, use it for a player's exploration skill check. Pass the acting character ID, the most fitting skill, a short reason safe to announce to the group, and a base DC (10 easy, 15 medium, 20 hard). The table announces the check aloud as part of the narration. Stop and wait for the result before narrating success or failure. When that tool is unavailable, use ability_check for immediate skill resolution.
 - saving_throw rolls a d20 save for the acting hero against a DC (traps, hazards, monster effects). Use cast_spell instead when resolving a spell that forces a save.
-- For ability_check and saving_throw, give the base DC. The tools apply the campaign difficulty and report the final DC.
+- For skill checks and saving_throw, give the base DC. The rules engine applies the campaign difficulty and reports the final DC.
 - attack is for the current hero only and requires valid combatant ids. Use ids exactly as listed above.
 - Use the engine's recorded Hide and Search results. A creature that hasn't found a hidden opponent cannot act as if it knows where that opponent is.
 - cast_spell is for a known spell only. It spends the slot and rolls the spell attack, save, damage or healing. Target ids come from the party or combat roster; healing spells default to the caster. For Shatter and Fireball, use a center zone id from a positioned encounter. Allies and the caster can be affected, so establish where the player wants to aim before resolving. Object damage and scenery are adjudicated separately. Never roll spell damage yourself.

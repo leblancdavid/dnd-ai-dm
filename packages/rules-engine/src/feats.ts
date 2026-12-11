@@ -7,7 +7,7 @@
 
 import type { AbilityScores, FeatKey, Skill } from "@dnd/shared";
 import { abilityModifier } from "./dice";
-import { SKILL_ABILITY } from "./skills";
+import { skillCheckModifier } from "./skills";
 
 export interface Feat {
   key: FeatKey;
@@ -82,17 +82,10 @@ export function passiveSkillScore(
   },
   skill: Skill,
 ): number {
-  const ability = SKILL_ABILITY[skill];
-  const proficient = character.skills.includes(skill);
   const observant = character.feats?.includes("observant") ?? false;
   const featBonus =
     observant && (skill === "perception" || skill === "investigation")
       ? (FEATS.observant.passiveBonus ?? 0)
       : 0;
-  return (
-    10 +
-    abilityModifier(character.abilities[ability]) +
-    (proficient ? character.proficiencyBonus : 0) +
-    featBonus
-  );
+  return 10 + skillCheckModifier(character, skill) + featBonus;
 }

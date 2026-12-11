@@ -7,6 +7,8 @@ import {
   type CampaignPlayView,
   type ChatMessage,
   type DmEvent,
+  type Skill,
+  type SkillCheckRound,
   type ToolEvent,
 } from "@dnd/shared";
 import { rollDice } from "@dnd/rules-engine";
@@ -20,11 +22,16 @@ export interface DmTurnResult {
   toolEvents: ToolEvent[];
 }
 
+interface SkillActions {
+  skillActions?: { characterId: string; playerId: string; text: string }[];
+  recordedChecks?: SkillCheckRound["results"];
+}
+
 /**
  * Runs one DM turn. With OpenAI this streams multi-step tool calling; in mock
  * mode it streams canned prose so the table can be tested without a key.
  */
-export async function runDmTurn(args: {
+export async function runDmTurn(args: SkillActions & {
   history: ChatMessage[];
   plan?: CampaignPlan | null;
   progress?: CampaignPlayView["progress"];
@@ -69,7 +76,7 @@ export async function runDmTurn(args: {
   const stream = env.dmMode === "chatgpt"
     ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2])
     : streamText({
-      model: openai(env.model),
+      model: openai(env.model, { parallelToolCalls: false }),
       system,
       messages,
       tools: tools as never,
@@ -80,7 +87,7 @@ export async function runDmTurn(args: {
   let text = "";
   const toolEvents: ToolEvent[] = [];
   const pending = new Map<string, ToolEvent>();
-  const decisionCalls = new Set<string>();
+  const promptCalls = new Set<string>();
 
   for await (const raw of stream) {
     const part = raw as unknown as {
@@ -106,9 +113,9 @@ export async function runDmTurn(args: {
         break;
       }
       case "tool-call": {
-        // Directed questions are delivered only through the viewer's decision state.
-        if (part.toolName === "ask_player") {
-          if (part.toolCallId) decisionCalls.add(part.toolCallId);
+        // Player prompts are delivered through the viewer's decision state.
+        if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
+          if (part.toolCallId) promptCalls.add(part.toolCallId);
           break;
         }
         const event: ToolEvent = {
@@ -123,7 +130,8 @@ export async function runDmTurn(args: {
       }
       case "tool-result": {
         const value = part.result ?? part.output;
-        if (part.toolName === "ask_player" || (part.toolCallId && decisionCalls.delete(part.toolCallId))) {
+        if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
+          (part.toolCallId && promptCalls.delete(part.toolCallId))) {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
             return { text: text.trim(), toolEvents };
           }
@@ -228,20 +236,34 @@ function publicReferences(plan: CampaignPlan, history: ChatMessage[]): string {
 /* Mock mode                                                           */
 /* ------------------------------------------------------------------ */
 
-async function mockTurn(args: {
+async function mockTurn(args: SkillActions & {
   history: ChatMessage[];
   context: ToolContext;
+  tools: unknown;
   instruction?: string;
   decisionScope?: "individual" | "party";
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
   const { history, context, onEvent, instruction, decisionScope } = args;
+  const { request_skill_check: requestCheck } = args.tools as {
+    request_skill_check?: {
+      execute: (input: { characterId: string; skill: Skill; dc: number; reason: string }) => Promise<{ ok: boolean }>;
+    };
+  };
+  if (requestCheck) {
+    for (const action of args.skillActions ?? []) {
+      const skill = mockSkill(action.text);
+      if (!skill || args.recordedChecks?.some((check) => check.playerId === action.playerId && check.skill === skill)) continue;
+      const result = await requestCheck.execute({ characterId: action.characterId, skill, dc: 15, reason: action.text.slice(0, 200) });
+      if (result.ok) return { text: "", toolEvents: [] };
+    }
+  }
   const lastUser =
     [...history].reverse().find((message) => message.role === "user")?.content ??
     "";
 
   const toolEvents: ToolEvent[] = [];
-  if (decisionScope !== "party" && /\b(roll|attack|check|fight|hit|search|stealth|persuade|hide|sneak)\b/i.test(lastUser)) {
+  if (!requestCheck && decisionScope !== "party" && /\b(roll|attack|check|fight|hit|search|stealth|persuade|hide|sneak)\b/i.test(lastUser)) {
     const roll = rollDice(1, 20);
     const event: ToolEvent = {
       name: "roll_dice",
@@ -260,7 +282,9 @@ async function mockTurn(args: {
     partyNames
       ? `The lantern light catches the faces of ${partyNames} as the room seems to lean closer.`
       : "The room seems to lean closer, waiting for someone to decide.",
-    decisionScope === "party"
+    args.recordedChecks?.length
+      ? "(Mock DM) Your attempt is resolved. The bell under the marsh answers with a slow, patient toll."
+      : decisionScope === "party"
       ? "The party has answered. (Mock DM) The bell under the marsh answers with a slow, patient toll, and somewhere below the floorboards something shifts."
       : `[${speaker}] ${quoted}. (Mock DM) The bell under the marsh answers with a slow, patient toll, and somewhere below the floorboards something shifts.`,
     decisionScope ? "" : instruction
@@ -277,6 +301,13 @@ async function mockTurn(args: {
   }
 
   return { text: text.trim(), toolEvents };
+}
+
+function mockSkill(text: string): Skill | undefined {
+  // Simple fixtures for mock play. The live DM judges the approach and stakes.
+  if (/\b(?:cross|swim)\b.*\b(?:raging|swift|fast|flooded|rough)\b.*\b(?:river|current|water)\b|\bclimb\b.*\b(?:steep|slippery|sheer)\b/i.test(text)) return "athletics";
+  if (/\b(?:search|inspect|examine)\b.*\b(?:clue|clues|trap|hidden|scarf|markings)\b/i.test(text)) return "investigation";
+  if (/\b(?:tell|sense|see)\b.*\b(?:lying|truth|deceiving)\b/i.test(text)) return "insight";
 }
 
 function delay(ms: number): Promise<void> {

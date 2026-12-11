@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GearKeySchema } from "./equipment";
+import { SkillCheckSchema, SkillSchema, type Skill } from "./skills";
 
 export const RULESET = "srd-5.1";
 
@@ -207,6 +208,7 @@ export type RequestDecisionInput = z.infer<typeof RequestDecisionSchema>;
 export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true, suggestions: true });
 
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("roll") }),
   z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(3), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("custom"), content: z.string().trim().min(1).max(2000), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("pass") }),
@@ -219,11 +221,24 @@ const DecisionTimerSchema = z.union([
   z.object({ remainingMs: z.number().int().min(0).max(MAX_DECISION_SECONDS * 1000) }),
 ]);
 
+const SkillCheckRoundSchema = z.object({
+  actions: z.array(z.object({ playerId: key, text: z.string().min(1).max(2000) })).min(1),
+  results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string() })),
+  party: z.boolean(),
+  rotateScene: z.boolean(),
+});
+export type SkillCheckRound = z.infer<typeof SkillCheckRoundSchema>;
+
 const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
   id: key,
   automatic: z.literal(true).optional(),
   targeted: z.literal(true).optional(),
   timer: DecisionTimerSchema.optional(),
+  skillCheck: z.object({
+    check: SkillCheckSchema,
+    characterId: key,
+    round: SkillCheckRoundSchema,
+  }).optional(),
   partyPlayerIds: z.array(key).default([]),
   answers: z.array(z.object({
     playerId: key,
@@ -234,10 +249,13 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   const playerIds = decisionPlayerIds(decision);
   const eligible = new Set(playerIds);
   return eligible.size === playerIds.length && eligible.size > decision.answers.length
+    && (!decision.skillCheck || Boolean(decision.playerId && !decision.timer && !decision.automatic &&
+      !decision.suggestions.length && decision.skillCheck.round.actions.some(({ playerId }) => playerId === decision.playerId)))
     && (decision.playerId === null || decision.partyPlayerIds.length === 0)
     && new Set(decision.answers.map(({ playerId }) => playerId)).size === decision.answers.length
     && decision.answers.every(({ playerId, input, passedByHost }) =>
-      eligible.has(playerId)
+       eligible.has(playerId)
+      && (input.kind === "roll") === Boolean(decision.skillCheck)
       && (input.kind !== "suggestion" || input.index < decision.suggestions.length)
       && (!passedByHost || input.kind === "pass"));
 }, "Pending decisions must have distinct eligible responders and valid answers.");
@@ -257,6 +275,7 @@ export type PlayerDecisionView = {
   automatic?: true;
   scene?: string;
   timer?: z.infer<typeof DecisionTimerSchema> & { serverTime: number };
+  skillCheck?: { skill: Skill; modifier: number; advantage?: boolean; disadvantage?: boolean };
 };
 
 export const PartyScenesSchema = z.array(z.object({

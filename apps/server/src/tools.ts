@@ -7,8 +7,8 @@ import {
   EncounterPresetSchema,
   PartyScenesSchema,
   RequestDecisionSchema,
-  SKILLS,
   SKILL_LABELS,
+  SkillCheckSchema,
   type Ability,
   type Campaign,
   type CampaignDifficulty,
@@ -20,7 +20,7 @@ import {
   type PartyScenes,
   type Player,
   type RequestDecisionInput,
-  type Skill,
+  type SkillCheck,
 } from "@dnd/shared";
 import {
   BESTIARY,
@@ -33,7 +33,6 @@ import {
   SPELLS,
   SPELL_KEYS,
   abilityCheck,
-  abilityModifier,
   advanceTurn,
   automaticallyFailsCombatSave,
   awardXp,
@@ -86,6 +85,7 @@ import {
   resolveCombatDeathSave,
   savingThrow,
   savingThrowModifier,
+  skillCheckModifier,
   rageDamage,
   sneakAttackDice,
   sortByInitiative,
@@ -261,9 +261,26 @@ const EncounterMonstersSchema = z.array(z.object({
   kind: MonsterKeySchema,
   count: z.number().int().min(1).max(MAX_MONSTERS_PER_GROUP),
 })).min(1).max(MAX_ENCOUNTER_GROUPS);
-const SkillEnum = z.enum([...SKILLS] as [Skill, ...Skill[]]);
 const AbilityEnum = z.enum([...ABILITIES] as [Ability, ...Ability[]]);
 const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
+
+export function resolveSkillCheck(
+  character: Character, input: SkillCheck, difficulty?: CampaignDifficulty, combatant?: Combatant | null,
+) {
+  const { skill, dc: baseDc, reason, advantage, disadvantage } = input;
+  const modifier = skillCheckModifier(character, skill);
+  const dc = heroDifficultyClass(baseDc, difficulty);
+  const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage, disadvantage);
+  const check = abilityCheck({ modifier, dc, mode });
+  const natural = check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
+  return {
+    ok: true,
+    summary: `${character.name} — ${SKILL_LABELS[skill]} check for "${reason}": d20 ${check.natural}${natural}${formatModifier(modifier)} = ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
+    check,
+    modifier,
+    proficient: character.skills.includes(skill),
+  };
+}
 
 /* ------------------------------------------------------------------ */
 /* Tools                                                               */
@@ -276,6 +293,7 @@ export function buildTools(
   options?: {
     combatParty?: () => Character[];
     stageScenes?: (scenes: PartyScenes) => string | null;
+    stageSkillCheck?: (characterId: string, check: SkillCheck) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; inspiration?: { id: string; spend: boolean } };
   },
 ) {
@@ -409,6 +427,19 @@ export function buildTools(
   };
 
   return {
+    ...(options?.stageSkillCheck && {
+      request_skill_check: tool({
+        description: "Pause a submitted exploration action and prompt its player to roll a skill check. Use before narrating the outcome of an uncertain, consequential action. Call this tool by itself and wait for the player's roll.",
+        parameters: SkillCheckSchema.extend({
+          characterId: z.string().describe("The submitted action's acting character ID."),
+        }),
+        execute: async ({ characterId, ...check }) => {
+          if (ctx.combat?.active) return fail("Use the combat controls for combat checks.");
+          const error = options.stageSkillCheck!(characterId, check);
+          return error ? fail(error) : ok("The table is waiting for the player's roll.");
+        },
+      }),
+    }),
     ...(options && { set_party_scenes: tool({
       description: "Record the complete roster of separate locations after heroes actually split or regroup. Use player seat IDs. Pass an empty list when the party comes back together.",
       parameters: z.object({ scenes: PartyScenesSchema }),
@@ -450,46 +481,18 @@ export function buildTools(
 
     ability_check: tool({
       description:
-        "Roll a d20 ability check for the character taking this turn against a DC. Automatically adds the matching ability modifier and proficiency. Use for persuasion, stealth, investigation, perception, athletics, etc.",
-      parameters: z.object({
+        "Resolve a skill check immediately when request_skill_check is unavailable. Adds the matching ability modifier and proficiency.",
+      parameters: SkillCheckSchema.extend({
         characterId: z.string().optional().describe("Only for a party decision: the character attempting the check."),
-        skill: SkillEnum.describe("The skill being tested."),
-        dc: z
-          .number()
-          .int()
-          .min(1)
-          .max(30)
-          .describe("Difficulty class: 10 easy, 15 medium, 20 hard, 25 very hard."),
-        reason: z.string().describe("What the character is attempting, in one short phrase."),
-        advantage: z.boolean().optional().describe("True to roll with advantage."),
       }),
-      execute: async ({ characterId, skill, dc: baseDc, reason, advantage }) => {
+      execute: async ({ characterId, ...check }) => {
+        if (options?.stageSkillCheck && !ctx.combat?.active) return fail("Use request_skill_check so the player can roll.");
         const character = checkCharacter(characterId);
         if (!character) {
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the check." : "No eligible character for this check; use the acting character.");
         }
 
-        const ability = SKILL_ABILITY[skill];
-        const proficient = character.skills.includes(skill);
-        const modifier =
-          abilityModifier(character.abilities[ability]) +
-          (proficient ? character.proficiencyBonus : 0);
-        const dc = heroDifficultyClass(baseDc, ctx.difficulty);
-        const check = abilityCheck({
-          modifier,
-          dc,
-          mode: combatCheckMode(findCombatant(character.id), ability, advantage),
-        });
-        const style =
-          check.natural === 20
-            ? " (natural 20)"
-            : check.natural === 1
-              ? " (natural 1)"
-              : "";
-        return ok(
-          `${character.name} — ${SKILL_LABELS[skill]} check for "${reason}": d20 ${check.natural}${style} + ${modifier} = ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
-          { check, modifier, proficient },
-        );
+        return resolveSkillCheck(character, check, ctx.difficulty, findCombatant(character.id));
       },
     }),
 

@@ -182,6 +182,10 @@ function hasValidLinks(archive: Archive): boolean {
     || decisionPlayerIds(decision).some((id) => playersById.get(id)?.role !== "player"))) {
     return false;
   }
+  const check = decision?.skillCheck;
+  if (check && (charactersById.get(check.characterId)?.playerId !== decision.playerId ||
+    check.round.actions.some(({ playerId }) => playersById.get(playerId)?.role !== "player") ||
+    check.round.results.some(({ playerId }) => !check.round.actions.some((action) => action.playerId === playerId)))) return false;
   if (archive.play?.session.partyScenes?.some(({ playerIds }) =>
     playerIds.some((id) => playersById.get(id)?.role !== "player"))) return false;
   if (hosts.length !== 1 || hosts[0]?.characterId !== null) return false;
@@ -414,6 +418,17 @@ export function importCampaign(input: unknown) {
                 playerId: decision.playerId === null ? null : playerIds.get(decision.playerId)!,
                 partyPlayerIds: decision.partyPlayerIds.map((id) => playerIds.get(id)!),
                 answers: decision.answers.map((answer) => ({ ...answer, playerId: playerIds.get(answer.playerId)! })),
+                ...(decision.skillCheck && {
+                  skillCheck: {
+                    ...decision.skillCheck,
+                    characterId: characterIds.get(decision.skillCheck.characterId)!,
+                    round: {
+                      ...decision.skillCheck.round,
+                      actions: decision.skillCheck.round.actions.map((action) => ({ ...action, playerId: playerIds.get(action.playerId)! })),
+                      results: decision.skillCheck.round.results.map((result) => ({ ...result, playerId: playerIds.get(result.playerId)! })),
+                    },
+                  },
+                }),
                 timer: remainingMs === undefined ? undefined : archive.play.session.status === "paused"
                   ? { remainingMs }
                   : { endsAt: Date.now() + remainingMs },

@@ -945,6 +945,63 @@ describe("multiplayer turn loop", () => {
 });
 
 describe("campaign plans and session decisions", () => {
+  it("waits for each acting player to roll a skill check before resolving the round", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "a river outpost", tone: "tense", difficulty: "challenging" },
+    })).body as SessionResponse;
+    const join = async (name: string) => {
+      const response = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
+      const player = response.body as SessionResponse;
+      assert.equal((await api("POST", "/api/table/characters", {
+        token: player.token, body: { name, className: "fighter", ancestry: "Human" },
+      })).status, 200);
+      return player;
+    };
+    const ada = await join("Ada");
+    const bri = await join("Bri");
+    await startSession(host.token);
+    const initial = (await settled(ada.token)).play.session.decision!;
+    const answer = (token: string, id: string, body: unknown) =>
+      api("POST", `/api/table/decisions/${id}/answer`, { token, body });
+
+    assert.equal((await answer(ada.token, initial.id, { kind: "roll" })).status, 400);
+    assert.equal((await answer(ada.token, initial.id, { kind: "custom", content: "I swim across the raging river." })).status, 202);
+    assert.equal((await answer(bri.token, initial.id, { kind: "custom", content: "I inspect the scarf for clues." })).status, 202);
+    const crossing = await settled(ada.token);
+    const athletics = crossing.play.session.decision!;
+    assert.equal(athletics.skillCheck?.skill, "athletics");
+    assert.equal(athletics.playerId, ada.state.me.id);
+    const observer = await table(bri.token);
+    assert.equal(observer.play.session.decision?.skillCheck, undefined);
+    const announcement = observer.messages.at(-1)!;
+    assert.equal(announcement.authorName, "Dungeon Master");
+    assert.match(announcement.content, /Ada, roll for Athletics/);
+    assert.deepEqual(announcement.narration, [announcement.content]);
+    assert.equal(crossing.messages.flatMap(({ toolEvents }) => toolEvents).length, 0);
+    assert.equal((await answer(bri.token, athletics.id, { kind: "roll" })).status, 403);
+    assert.equal((await answer(ada.token, athletics.id, { kind: "custom", content: "I rolled a 20." })).status, 400);
+    assert.equal((await answer(ada.token, athletics.id, { kind: "roll" })).status, 202);
+    assert.equal((await answer(ada.token, athletics.id, { kind: "roll" })).status, 409);
+
+    const inspection = await settled(bri.token);
+    const investigation = inspection.play.session.decision!;
+    assert.equal(investigation.skillCheck?.skill, "investigation");
+    assert.equal(investigation.playerId, bri.state.me.id);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    assert.equal((restored.body as SessionResponse).state.play.session.decision?.skillCheck?.skill, "investigation");
+    assert.equal((await answer(bri.token, investigation.id, { kind: "roll" })).status, 202);
+
+    const finished = await settled(bri.token);
+    assert.equal(finished.play.session.decision?.skillCheck, undefined);
+    const rolls = finished.messages.flatMap(({ toolEvents }) => toolEvents).filter(({ name }) => name === "ability_check");
+    assert.equal(rolls.length, 2);
+    const result = rolls[0].result as { check: { natural: number; total: number }; modifier: number };
+    assert.equal(result.modifier, athletics.skillCheck?.modifier);
+    assert.equal(result.check.total, result.check.natural + result.modifier);
+  });
+
   it("pauses a timed prompt, restores the remaining time, and resolves without waiting for missed answers", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A collapsing bridge", tone: "tense" },

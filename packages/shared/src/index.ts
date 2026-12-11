@@ -11,10 +11,12 @@ import {
 import type { EncounterLayout, EncounterPreset } from "./encounter-layout";
 import { EquipmentSchema, GearKeySchema } from "./equipment";
 import type { NarrationClip } from "./narration";
+import { SkillSchema, type Skill } from "./skills";
 
 export * from "./campaign-play";
 export * from "./encounter-layout";
 export * from "./equipment";
+export * from "./skills";
 
 /* ------------------------------------------------------------------ */
 /* Abilities & skills                                                  */
@@ -49,29 +51,6 @@ export const DamageTypeSchema = z.enum([
   "piercing", "poison", "psychic", "radiant", "slashing", "thunder",
 ]);
 export type DamageType = z.infer<typeof DamageTypeSchema>;
-
-export const SKILLS = [
-  "acrobatics",
-  "animalHandling",
-  "arcana",
-  "athletics",
-  "deception",
-  "history",
-  "insight",
-  "intimidation",
-  "investigation",
-  "medicine",
-  "nature",
-  "perception",
-  "performance",
-  "persuasion",
-  "religion",
-  "sleightOfHand",
-  "stealth",
-  "survival",
-] as const;
-export type Skill = (typeof SKILLS)[number];
-export const SkillSchema = z.enum([...SKILLS] as [Skill, ...Skill[]]);
 
 export const SPELL_KEYS = [
   "fire_bolt",

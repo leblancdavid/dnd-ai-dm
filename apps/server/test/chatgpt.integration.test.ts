@@ -54,6 +54,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let revoked = false;
   let expectedModel = "gpt-6.1-terra";
   let heroId: string;
+  let lookoutId: string;
   let finishNarration = () => {};
   const narrationGate = new Promise<void>((resolve) => { finishNarration = resolve; });
   const disconnect = new AbortController();
@@ -177,6 +178,18 @@ test("connects a local host, refreshes the plan token, and generates and narrate
                 }),
               },
             ] } });
+        }
+        if (narrationRequests === 6) {
+          assert.ok(body.input[0].tools.some(({ name }: { name: string }) => name === "request_skill_check"));
+          return events({ type: "response.completed", response: { output: [{
+            type: "function_call", name: "request_skill_check", call_id: "scarf-check",
+            arguments: JSON.stringify({ characterId: lookoutId, skill: "investigation", dc: 15, reason: "Examine the scarf for clues" }),
+          }] } });
+        }
+        if (narrationRequests === 7) {
+          assert.match(body.instructions, /Investigation check for .*Examine the scarf for clues/);
+          return events({ type: "response.output_text.delta", delta: "You finish examining the scarf." },
+            { type: "response.completed", response: { output: [] } });
         }
         const roll = body.input.find(({ type }: { type: string }) => type === "function_call_output");
         assert.equal(roll.call_id, "test-roll");
@@ -414,6 +427,25 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(ferry.play.session.decision?.timer, undefined);
   assert.equal(outcome.messages.at(-1)?.content, "The ferryman hears the warning and helps secure the rope.");
   assert.deepEqual(outcome.messages.at(-1)?.narration, ["The ferryman hears the warning and helps secure the rope."]);
+
+  lookoutId = outcome.players.find(({ id }) => id === secondPlayer.state.me.id)!.characterId!;
+  const lookoutHeaders = { authorization: `Bearer ${secondPlayer.token}` };
+  assert.equal((await app.inject({
+    method: "POST", url: `/api/table/decisions/${outcome.play.session.decision.id}/answer`, headers: lookoutHeaders,
+    payload: { kind: "custom", content: "I inspect the scarf for clues." },
+  })).statusCode, 202);
+  const pending = await settled();
+  assert.equal(narrationRequests, 6);
+  assert.equal(pending.play.session.decision?.skillCheck?.skill, "investigation");
+  assert.equal(pending.play.session.decision?.timer, undefined);
+  assert.equal((await app.inject({
+    method: "POST", url: `/api/table/decisions/${pending.play.session.decision.id}/answer`, headers: lookoutHeaders,
+    payload: { kind: "roll" },
+  })).statusCode, 202);
+  const inspected = await settled();
+  assert.equal(narrationRequests, 7);
+  assert.equal(inspected.messages.at(-1)?.content, "You finish examining the scarf.");
+  assert.equal(inspected.messages.at(-2)?.toolEvents[0]?.name, "ability_check");
 
   const signedOut = await app.inject({ method: "POST", url: "/api/chatgpt/disconnect", headers: local });
   assert.deepEqual(signedOut.json(), { revoked: true });

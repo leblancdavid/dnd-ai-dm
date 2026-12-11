@@ -596,9 +596,9 @@ export function automaticallyFailsCombatSave(target: Combatant | null, ability: 
     (target.hp === 0 || target.conditions.some((condition) => failsPhysicalSaves.has(condition))));
 }
 
-export function combatCheckMode(actor: Combatant | null, ability: Ability, advantage = false): RollMode {
+export function combatCheckMode(actor: Combatant | null, ability: Ability, advantage = false, disadvantage = false): RollMode {
   advantage ||= ability === "str" && Boolean(actor?.rage);
-  const disadvantage = Boolean(actor?.conditions.some((condition) => condition === "poisoned" || condition === "exhausted"));
+  disadvantage ||= Boolean(actor?.conditions.some((condition) => condition === "poisoned" || condition === "exhausted"));
   return advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
 }
 

@@ -2320,6 +2320,36 @@ button:disabled {
   color: var(--text-soft);
 }
 
+.sheet-checks {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--ui-font, var(--sans));
+  font-size: 0.8125rem;
+}
+
+.sheet-checks caption {
+  padding: 8px 0;
+  text-align: left;
+  font-weight: 700;
+}
+
+.sheet-checks th,
+.sheet-checks td {
+  padding: 5px 3px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.sheet-checks thead {
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
+.sheet-checks td:last-child {
+  font-family: var(--mono);
+  color: var(--gold);
+}
+
 .spell-list {
   display: flex;
   flex-wrap: wrap;

@@ -34,6 +34,7 @@ import {
   RequestCombatSaveSchema,
   RecoveryInputSchema,
   RULESET,
+  SKILL_LABELS,
   SendMessageSchema,
   CombatReactionInputSchema,
   TakeFeatSchema,
@@ -61,6 +62,7 @@ import {
   type PlayerDecision,
   type RequestDecisionInput,
   type SessionResponse,
+  type SkillCheckRound,
   type CombatReactionInput,
   type TableEvent,
   type TableState,
@@ -117,6 +119,7 @@ import {
   rollCombatHide,
   savingThrow,
   savingThrowModifier,
+  skillCheckModifier,
   samePartyScene,
   spendCombatAction,
   spendBonusAction,
@@ -189,7 +192,7 @@ import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
 import { storyNarration } from "./story-narration";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
-import { buildTools, createToolContext } from "./tools";
+import { buildTools, createToolContext, resolveSkillCheck } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REACTION_PENDING = "Resolve the pending combat prompt first.";
@@ -456,6 +459,8 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
   const playerIds = decision ? decisionPlayerIds(decision) : [];
   const answered = new Set(decision?.answers.map(({ playerId }) => playerId));
   const canSeeQuestion = role === "dm" || playerIds.includes(viewerId);
+  const pendingCheck = canSeeQuestion ? decision?.skillCheck : undefined;
+  const checkingHero = pendingCheck && getCharacterById(pendingCheck.characterId);
   return {
     ruleset: RULESET,
     length: play.plan?.length ?? null,
@@ -473,6 +478,12 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
         suggestions: canSeeQuestion ? decision.suggestions : [],
         automatic: decision.automatic,
         scene: decision.scene,
+        skillCheck: pendingCheck && checkingHero ? {
+          skill: pendingCheck.check.skill,
+          modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill),
+          advantage: pendingCheck.check.advantage,
+          disadvantage: pendingCheck.check.disadvantage,
+        } : undefined,
         timer: canSeeQuestion && decision.timer ? { ...decision.timer, serverTime: Date.now() } : undefined,
       } : null,
     },
@@ -884,6 +895,7 @@ async function runTurnChain(
   scene?: string,
   rotateScene = false,
   answeredDecision?: PlayerDecision,
+  skillRound?: SkillCheckRound,
 ): Promise<void> {
   if (resolving.has(campaignId)) return;
   resolving.add(campaignId);
@@ -932,6 +944,7 @@ async function runTurnChain(
       },
     );
     let stagedDecision: RequestDecisionInput | undefined;
+    let stagedSkillCheck: PlayerDecision["skillCheck"];
 
     let stagedScenes: PartyScenes | undefined;
     const messageId = newId();
@@ -961,10 +974,14 @@ async function runTurnChain(
       context,
       onEvent,
     };
+    const skillActions = skillRound?.actions.flatMap((action) => {
+      const player = players.find(({ id }) => id === action.playerId);
+      return player?.characterId ? [{ ...action, characterId: player.characterId, name: player.name }] : [];
+    });
     const result = initialInstruction && await runDmTurn({
       ...turn,
       tools: buildTools(context, (input) => {
-        if (stagedDecision) return "A decision is already queued.";
+        if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
         const scenes = stagedScenes ?? play.session.partyScenes;
         const check = { ...play, session: { ...play.session, partyScenes: scenes } };
         if (!openDecision(check, input, players)) {
@@ -981,6 +998,19 @@ async function runTurnChain(
         return null;
       }, decisionScope === "party", {
         combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
+        ...(skillRound && !before?.active && {
+          stageSkillCheck: (characterId, check) => {
+            if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
+            const character = party.find(({ id }) => id === characterId);
+            const action = skillActions?.find((entry) => entry.characterId === characterId);
+            if (!character || character.hp <= 0 || !action) return "Choose a conscious hero with a submitted action in this round.";
+            if (skillRound.results.some(({ playerId, skill }) => playerId === action.playerId && skill === check.skill)) {
+              return "This hero already rolled this skill for the submitted action. Use the recorded result.";
+            }
+            stagedSkillCheck = { characterId, check, round: skillRound };
+            return null;
+          },
+        }),
         stageScenes: (scenes) => {
           if (!validSceneRoster(scenes, players)) return "Assign each player with a character to exactly one scene.";
           stagedScenes = scenes.length > 1 ? scenes : [];
@@ -989,6 +1019,11 @@ async function runTurnChain(
       }),
       instruction: [
         initialInstruction,
+        skillRound ? [
+          "For a consequential uncertain skill action, call request_skill_check by itself before narrating whether the action succeeds. This pauses the turn for that hero to roll. Do not call ask_player as a substitute for a roll.",
+          "Use only the submitted characters below for these checks. Resolve related parts of an action with one check when appropriate. Use recorded checks as final; do not repeat them or replay outcomes already narrated.",
+          JSON.stringify({ actions: skillActions, recordedChecks: skillRound.results }),
+        ].join("\n") : "",
         play.session.partyScenes?.length ? [
           `Recorded split: ${JSON.stringify(play.session.partyScenes)}.`,
           scene ? `Resolve only the submitted actions at ${scene}.` : "",
@@ -998,10 +1033,12 @@ async function runTurnChain(
         ].filter(Boolean).join(" ") : "",
       ].filter(Boolean).join("\n"),
       decisionScope,
+      skillActions,
+      recordedChecks: skillRound?.results,
     });
 
     let narration = result ? storyNarration(result.text) : [];
-    if (result && (answeredDecision || stagedDecision) && !narration.length) {
+    if (result && !stagedSkillCheck && (answeredDecision || stagedDecision || skillRound?.results.length) && !narration.length) {
       // A model can call ask_player without returning prose. Recover the
       // outcome without replaying tools that already changed game state.
       try {
@@ -1011,7 +1048,7 @@ async function runTurnChain(
           instruction: [
             initialInstruction,
             "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not call tools, repeat actions, invent roll results, or ask a question; the table handles the next decision.",
-            JSON.stringify(result.toolEvents),
+            JSON.stringify({ toolEvents: result.toolEvents, recordedChecks: skillRound?.results }),
           ].join("\n"),
         });
         narration = storyNarration(outcome.text);
@@ -1026,22 +1063,46 @@ async function runTurnChain(
     }
 
     let playback: Promise<void> | undefined;
-    if (result && (result.text || result.toolEvents.length > 0)) {
+    let checkPlay: CampaignPlay | undefined;
+    let checkAnnouncement: string | undefined;
+    if (stagedSkillCheck && !getCombat(campaignId)?.active) {
+      const current = getCampaignPlay(campaignId);
+      const { characterId, check } = stagedSkillCheck;
+      const hero = party.find(({ id }) => id === characterId);
+      if (stagedScenes) current.session.partyScenes = stagedScenes.length > 1 ? stagedScenes : undefined;
+      if (hero?.playerId && openDecision(current, {
+        playerId: hero.playerId,
+        question: check.reason,
+        suggestions: [],
+      }, getPlayers(campaignId))) {
+        current.session.decision!.skillCheck = stagedSkillCheck;
+        checkPlay = current;
+        const reason = /[.!?]$/.test(check.reason) ? check.reason : `${check.reason}.`;
+        checkAnnouncement = `${hero.name}, roll for ${SKILL_LABELS[check.skill]}: ${reason}`;
+      }
+    }
+    if (result && (result.text || result.toolEvents.length > 0 || checkAnnouncement)) {
+      const text = [result.text, checkAnnouncement].filter(Boolean).join("\n\n");
+      if (checkAnnouncement) narration.push(...storyNarration(checkAnnouncement));
       const message: ChatMessage = {
-        ...dmMessage(campaignId, result.text, narration),
+        ...dmMessage(campaignId, text, narration),
         id: messageId,
         toolEvents: result.toolEvents,
       };
-      insertMessage(message);
       playback = waitForNarration(message, getCampaignPlay(campaignId));
       if (playback) broadcastTurn(campaignId);
-      broadcast(campaignId, { type: "message", message });
-      autoIllustrate(message);
+      if (checkPlay) commitPlayUpdate(campaignId, checkPlay, message);
+      else {
+        insertMessage(message);
+        broadcast(campaignId, { type: "message", message });
+      }
+      if (result.text) autoIllustrate(message);
     }
     touchCampaign(campaignId);
     broadcastState(campaignId);
 
     if (playback) await playback;
+    if (checkPlay) return;
     runMonsterTurns(campaignId);
     if (scene || stagedScenes || stagedDecision) {
       const play = getCampaignPlay(campaignId);
@@ -1682,8 +1743,9 @@ app.delete("/api/table/decisions/:id", async (request, reply) => {
   if (expireDecision(campaignId, play)) {
     return reply.code(409).send({ error: "Time ran out before the decision could be withdrawn." });
   }
+  const subject = play.session.decision.skillCheck ? "skill check" : "decision";
   play.session.decision = null;
-  commitPlayUpdate(campaignId, play, dmMessage(campaignId, "The host withdrew the pending decision."));
+  commitPlayUpdate(campaignId, play, dmMessage(campaignId, `The host withdrew the pending ${subject}.`));
   syncAutomaticDecision(campaignId);
   return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
 });
@@ -1694,6 +1756,7 @@ function decisionAnswerText(decision: PlayerDecision, input: AnswerDecisionInput
     case "custom": return input.content;
     case "pass": return "I pass the spotlight.";
     case "nothing": return "I choose to do nothing.";
+    case "roll": return;
   }
 }
 
@@ -1726,6 +1789,28 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
   if (expireDecision(campaignId, play)) {
     return reply.code(409).send({ error: "Time ran out before this answer arrived." });
   }
+  if (decision.skillCheck) {
+    if (input.kind !== "roll") return reply.code(400).send({ error: "This prompt requires a skill roll." });
+    const { characterId, check, round } = decision.skillCheck;
+    const hero = getCharacterById(characterId);
+    if (!hero || hero.playerId !== playerId || hero.hp <= 0) {
+      return reply.code(409).send({ error: "This hero is no longer able to roll. Ask the host to withdraw the check." });
+    }
+    const result = resolveSkillCheck(hero, check, play.session.difficulty);
+    const { summary } = result;
+    const message = dmMessage(campaignId, `${hero.name} rolls ${SKILL_LABELS[check.skill]}.`);
+    message.toolEvents.push({ name: "ability_check", input: { characterId, ...check }, result });
+    play.session.decision = null;
+    commitPlayUpdate(campaignId, play, message);
+    void runTurnChain(
+      campaignId,
+      "Continue the submitted actions using the recorded checks. Narrate their consequences and resolve any other intentions that have not been resolved.",
+      playerId, round.party ? "party" : "individual", [], decision.scene, round.rotateScene, undefined,
+      { ...round, results: [...round.results, { playerId, skill: check.skill, summary }] },
+    );
+    return reply.code(202).send(playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role));
+  }
+  if (input.kind === "roll") return reply.code(400).send({ error: "No skill roll was requested." });
   if (decision.answers.some((answer) => answer.playerId === playerId)) {
     return reply.code(409).send({ error: "This player has already answered." });
   }
@@ -1782,6 +1867,8 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   commitPlayUpdate(campaignId, play, messages);
   const group = decision.playerId === null;
   const publicResponses = responses.filter(({ secret }) => !secret);
+  const actions = publicResponses.flatMap(({ kind, playerId, text, characterId }) =>
+    characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text }] : []);
   const secretActions = messages.filter(({ privateTo }) => privateTo);
   if (group || timeExpired || responses.some(({ kind }) => kind !== "pass")) {
     void runTurnChain(
@@ -1801,6 +1888,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
       decision.scene,
       group && !decision.targeted,
       decision,
+      actions.length ? { actions, results: [], party: group, rotateScene: group && !decision.targeted } : undefined,
     );
   } else {
     syncAutomaticDecision(campaignId);
@@ -2069,7 +2157,7 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
       .send({ error: "You cannot retire a character during combat." });
   }
   const decision = getCampaignPlay(auth.campaign.id).session.decision;
-  if (character.playerId && decision && (decision.automatic || decision.scene) &&
+  if (character.playerId && decision && (decision.automatic || decision.scene || decision.skillCheck) &&
     !emptyAutomaticDecision(decision) && decisionPlayerIds(decision).includes(character.playerId)) {
     return reply.code(409).send({ error: "Finish the current prompt before retiring this hero." });
   }
@@ -2353,7 +2441,8 @@ app.delete("/api/table/players/:id", async (request, reply) => {
   const combat = getCombat(auth.campaign.id);
   if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (combat?.active && combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
-  if ((session.decision && !emptyAutomaticDecision(session.decision) && decisionPlayerIds(session.decision).includes(id)) ||
+  if ((session.decision && !emptyAutomaticDecision(session.decision) &&
+    (decisionPlayerIds(session.decision).includes(id) || session.decision.skillCheck?.round.actions.some(({ playerId }) => playerId === id))) ||
     (session.status === "paused" && combat?.active)) {
     return reply.code(409).send({ error: "Resolve the player's pending decision or resume combat before removing the seat." });
   }

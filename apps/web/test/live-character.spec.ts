@@ -99,6 +99,41 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(speaker).toHaveAttribute("aria-pressed", "false");
 });
 
+test("an exploration check opens a roll dialog and uses the character sheet modifier", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A riverside inn", tone: "eerie" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Scout" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  await json(await request.post("/api/table/characters", {
+    headers, data: { name: "Scout", className: "fighter", ancestry: "Human" },
+  }));
+  await openTable(page, player);
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  }));
+  await page.getByRole("tab", { name: "Character" }).click();
+  const skills = page.getByRole("table", { name: "Skills", exact: true });
+  await expect(skills.getByRole("row")).toHaveCount(19);
+  await expect(page.getByRole("table", { name: "Saving throws" }).getByRole("row")).toHaveCount(7);
+  const modifier = await skills.getByRole("row", { name: /Athletics/ }).getByRole("cell").last().innerText();
+
+  const state = await json<TableState>(await request.get("/api/table", { headers }));
+  await json(await request.post(`/api/table/decisions/${state.play.session.decision!.id}/answer`, {
+    headers, data: { kind: "custom", content: "I swim across the raging river." },
+  }));
+  const roll = page.getByRole("dialog", { name: "Athletics check" });
+  await expect(roll).toBeVisible();
+  await expect(roll.getByText(`d20 ${modifier}`)).toBeVisible();
+  await page.reload();
+  await roll.getByRole("button", { name: "Roll Athletics" }).click();
+  await expect(roll).toBeHidden();
+  await page.getByRole("tab", { name: "Story" }).click();
+  await expect(page.getByText("Scout rolls Athletics.")).toBeVisible();
+});
+
 test("a local table reveals prose with DM audio and waits for it before showing prompts", async ({
   page: dm, browser, baseURL, request,
 }) => {
