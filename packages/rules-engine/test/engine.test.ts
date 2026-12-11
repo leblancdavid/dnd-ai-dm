@@ -348,7 +348,7 @@ describe("supplies and tactical effects", () => {
       characters: [character], monsters: [{ kind: "goblin", count: 2 }], rng: seq(0, 0.99, 0.9),
     });
     const prepared = () => true;
-    const warned = resolveMonsterTurn(combat, seq(0, 0.65), prepared);
+    const warned = resolveMonsterTurn(combat, seq(0.65), prepared);
     expect(warned?.state.pendingShield?.attack.total).toBe(18);
     expect(warned?.action).toBeNull();
     expect(advanceTurn(warned!.state).state).toBe(warned!.state);
@@ -358,7 +358,7 @@ describe("supplies and tactical effects", () => {
     const protectedHero = shielded!.state.combatants.find(({ id }) => id === character.id)!;
     expect(protectedHero.reactionSpent).toBe(true);
     expect(protectedHero.shielded).toBe(true);
-    const second = resolveMonsterTurn(shielded!.state, seq(0, 0.65), prepared);
+    const second = resolveMonsterTurn(shielded!.state, seq(0.65), prepared);
     expect(second?.state.pendingShield).toBeUndefined();
     expect(second?.action?.attack).toMatchObject({ hit: false, targetAc: character.ac + 5 });
     const actingHero = second!.state.combatants[second!.state.turnIndex];
@@ -1050,9 +1050,26 @@ describe("deterministic monster turns", () => {
     ],
   };
 
+  it("lets an acolyte spend a slot healing an ally and fall back to Sacred Flame when empty", () => {
+    const acolyte = { ...monsterCombatant, monsterKind: "acolyte", zoneId: "middle" };
+    const ally = { ...monsterCombatant, id: "ally", hp: 2, zoneId: "middle" };
+    const hero = { ...pcCombatant, zoneId: "party" };
+    const combat: CombatState = {
+      ...encounter, layout: encounterLayout("close-quarters"), combatants: [acolyte, ally, hero],
+    };
+    const healed = resolveMonsterTurn(combat, seq(0))!;
+    expect(healed.spell).toMatchObject({ spell: "cure_wounds", targetId: ally.id, targetHp: 5, slotLevel: 1 });
+    expect(healed.state.combatants[0].monsterSlotsUsed).toEqual([1]);
+
+    const depleted = { ...combat, combatants: [{ ...acolyte, monsterSlotsUsed: [3] }, ally, hero] };
+    const flame = resolveMonsterTurn(depleted, seq(0.5, 0), undefined, undefined, undefined, (_, ability) => ability === "dex" ? 2 : 0)!;
+    expect(flame.spell).toMatchObject({ spell: "sacred_flame", targetId: hero.id, slotLevel: 0, save: { dc: 12, total: 3 }, damage: 5 });
+    expect(flame.state.combatants[0].monsterSlotsUsed).toEqual([3]);
+  });
+
   it("rolls the attack, applies damage, and hands the turn back", () => {
-    // Target pick, attack d20 16 + 4 = 20 vs AC 16 (hit), damage 1d6+2 = 6.
-    const result = resolveMonsterTurn(encounter, seq(0.5, 0.75, 0.5));
+    // Attack d20 16 + 4 = 20 vs AC 16 (hit), damage 1d6+2 = 6.
+    const result = resolveMonsterTurn(encounter, seq(0.75, 0.5));
     expect(result).not.toBeNull();
     const turn = result as NonNullable<typeof result>;
     expect(turn.action?.damage).toBe(6);
@@ -1066,13 +1083,61 @@ describe("deterministic monster turns", () => {
 
   it("logs a miss without changing hit points", () => {
     // Attack d20 11 + 4 = 15 vs AC 16 (miss).
-    const result = resolveMonsterTurn(encounter, seq(0.5, 0.5));
+    const result = resolveMonsterTurn(encounter, seq(0.5));
     const turn = result as NonNullable<typeof result>;
     expect(turn.action?.damage).toBe(0);
     expect(turn.action?.targetHp).toBe(12);
     expect(turn.log).toContain("MISS");
     expect(turn.state.turnIndex).toBe(1);
     expect(turn.outcome).toBe("ongoing");
+  });
+
+  it("weighs finishing a wounded hero more heavily on Challenging than on Story or Standard", () => {
+    const wounded = { ...pcCombatant, hp: 3, ac: 19 };
+    const standing = { ...pcCombatant, id: "standing", ac: 14 };
+    const combat = { ...encounter, combatants: [monsterCombatant, wounded, standing] };
+
+    expect(resolveMonsterTurn(combat, seq(0), undefined, "story")?.action?.targetId).toBe(standing.id);
+    expect(resolveMonsterTurn(combat, seq(0), undefined, "standard")?.action?.targetId).toBe(standing.id);
+    expect(resolveMonsterTurn(combat, seq(0), undefined, "challenging")?.action?.targetId).toBe(wounded.id);
+  });
+
+  it("prefers a reachable shot to swinging at a heavily armored front line", () => {
+    const bandit = { ...monsterCombatant, monsterKind: "bandit", zoneId: "enemy" };
+    const guard = { ...pcCombatant, ac: 22, zoneId: "enemy" };
+    const exposed = { ...pcCombatant, id: "exposed", ac: 10, zoneId: "party" };
+    const combat: CombatState = {
+      ...encounter, layout: encounterLayout("open-approach"), combatants: [bandit, guard, exposed],
+    };
+
+    const result = resolveMonsterTurn(combat, seq(0.75, 0.75, 0))!;
+    expect(result.action).toMatchObject({ targetId: exposed.id, attack: { attack: { mode: "disadvantage" } } });
+    expect(result.log).toContain("Light Crossbow");
+  });
+
+  it("reselects a legal target for the second blow after the first hero falls", () => {
+    const giant = { ...monsterCombatant, monsterKind: "hill_giant" };
+    const wounded = { ...pcCombatant, hp: 5, ac: 10 };
+    const standing = { ...pcCombatant, id: "standing", ac: 25 };
+    const combat: CombatState = { ...encounter, combatants: [giant, standing, wounded] };
+
+    const first = resolveMonsterTurn(combat, seq(0.75, 0, 0, 0))!;
+    expect(first.action).toMatchObject({ targetId: wounded.id, downed: true });
+    const second = resolveMonsterTurn(first.state, seq(0))!;
+    expect(second.action?.targetId).toBe(standing.id);
+    expect(second.log).toContain("(2/2)");
+  });
+
+  it("aims a save spell at the more vulnerable hero", () => {
+    const acolyte = { ...monsterCombatant, monsterKind: "acolyte", zoneId: "enemy" };
+    const agile = { ...pcCombatant, zoneId: "party" };
+    const exposed = { ...agile, id: "exposed" };
+    const combat: CombatState = {
+      ...encounter, layout: encounterLayout("open-approach"), combatants: [acolyte, agile, exposed],
+    };
+    const result = resolveMonsterTurn(combat, seq(0, 0), undefined, "challenging", undefined,
+      (target) => target.id === agile.id ? 6 : 0)!;
+    expect(result.spell).toMatchObject({ spell: "sacred_flame", targetId: exposed.id });
   });
 
   it("lets a goblin Hide as a bonus action when fog prevents observers from seeing it", () => {
@@ -1082,7 +1147,7 @@ describe("deterministic monster turns", () => {
     const combat: CombatState = {
       ...encounter, layout: encounterLayout("shadowed-ruins"), combatants: [goblin, hero, lookout],
     };
-    const result = resolveMonsterTurn(combat, seq(0, 0, 0, 0.55))!;
+    const result = resolveMonsterTurn(combat, seq(0, 0, 0.55))!;
     expect(result.action?.attack.hit).toBe(false);
     expect(result.hide).toMatchObject({ roll: { total: 18 }, hiddenFrom: [hero.id] });
     expect(canTargetCombatant(result.state, hero, result.state.combatants[0])).toBe(false);
@@ -1124,7 +1189,7 @@ describe("deterministic monster turns", () => {
     const combat: CombatState = {
       ...encounter, layout: encounterLayout("close-quarters"), combatants: [wolf, hero],
     };
-    const saved = resolveMonsterTurn(combat, seq(0, 0.75, 0, 0, 0.4), undefined, undefined, undefined,
+    const saved = resolveMonsterTurn(combat, seq(0.75, 0, 0, 0.4), undefined, undefined, undefined,
       (_, ability) => ability === "str" ? 2 : 0)!;
     expect(saved.action?.knockdown).toMatchObject({ dc: 11, save: { total: 11, success: true } });
     expect(saved.state.combatants[1].conditions).not.toContain("prone");
@@ -1177,7 +1242,7 @@ describe("deterministic monster turns", () => {
         { ...pcCombatant, zoneId: "middle" },
       ],
     };
-    const waiting = resolveMonsterTurn(combat, seq(0, 0.75, 0.85), () => "shield")!;
+    const waiting = resolveMonsterTurn(combat, seq(0.75, 0.85), () => "shield")!;
     expect(waiting.state.pendingShield).toMatchObject({
       ranged: true, targetAc: 18, attack: { natural: 16, mode: "disadvantage" },
     });
@@ -1197,7 +1262,7 @@ describe("deterministic monster turns", () => {
         { ...pcCombatant, id: "pc-2", zoneId: "party" },
       ],
     };
-    const first = resolveMonsterTurn(combat, seq(0, 0, 0, 0, 0, 0, 0.45), undefined, undefined, undefined,
+    const first = resolveMonsterTurn(combat, seq(0, 0, 0, 0, 0, 0.45), undefined, undefined, undefined,
       (target) => target.id === "pc-2" ? 2 : 0)!;
     expect(first.breath?.damageRoll.rolls).toEqual([1, 1, 1, 1]);
     expect(first.breath?.targets.map(({ damage }) => damage)).toEqual([4, 2]);
@@ -1217,6 +1282,33 @@ describe("deterministic monster turns", () => {
     expect(resolveMonsterTurn(ready.state, seq(0, 0, 0, 0, 0))?.breath).toBeDefined();
   });
 
+  it("aims breath away from allies and can save it in favor of a bite", () => {
+    const dragon = { ...monsterCombatant, monsterKind: "dragon_wyrmling", zoneId: "middle" };
+    const mixedZone = { ...pcCombatant, zoneId: "enemy" };
+    const clearZone = { ...pcCombatant, id: "clear-zone", zoneId: "party" };
+    const ally = { ...monsterCombatant, id: "ally", hp: 15, maxHp: 15, zoneId: "enemy" };
+    const combat: CombatState = {
+      ...encounter, layout: encounterLayout("close-quarters"),
+      combatants: [dragon, mixedZone, clearZone, ally],
+    };
+    const aimed = resolveMonsterTurn(combat, seq())!;
+    expect(aimed.breath?.targets.map(({ targetId }) => targetId)).toEqual([clearZone.id]);
+    const mixedOnly = { ...combat, combatants: [dragon, mixedZone, ally] };
+    const conserved = resolveMonsterTurn(mixedOnly, seq())!;
+    expect(conserved.action?.targetId).toBe(mixedZone.id);
+    expect(conserved.breath).toBeUndefined();
+    expect(conserved.state.combatants[0].breathSpent).toBeUndefined();
+  });
+
+  it("conserves a recharge ability against a lone target on Story", () => {
+    const dragon = { ...monsterCombatant, monsterKind: "dragon_wyrmling" };
+    const hero = { ...pcCombatant, ac: 10 };
+    const combat: CombatState = { ...encounter, combatants: [dragon, hero] };
+
+    expect(resolveMonsterTurn(combat, seq(0), undefined, "story")?.action?.targetId).toBe(hero.id);
+    expect(resolveMonsterTurn(combat, seq(), undefined, "standard")?.breath).toBeDefined();
+  });
+
   it("gives the last dying hero a death save before combat can end in defeat", () => {
     const desperate: CombatState = {
       ...encounter,
@@ -1225,7 +1317,7 @@ describe("deterministic monster turns", () => {
         { ...pcCombatant, hp: 5, initiative: 12 },
       ],
     };
-    const result = resolveMonsterTurn(desperate, seq(0.5, 0.75, 0.5));
+    const result = resolveMonsterTurn(desperate, seq(0.75, 0.5));
     const turn = result as NonNullable<typeof result>;
     expect(turn.action?.downed).toBe(true);
     expect(turn.outcome).toBe("ongoing");

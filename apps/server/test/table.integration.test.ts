@@ -468,7 +468,7 @@ describe("multiplayer turn loop", () => {
     });
     assert.equal(forbidden.status, 403);
 
-    const rolls = [0.1, 0.2, 0.9, 0.95, 0, 0.8, 0];
+    const rolls = [0.1, 0.2, 0.9, 0.95, 0.8, 0];
     t.mock.method(Math, "random", () => rolls.shift() ?? 0);
     const started = await api("POST", "/api/table/combat/start", {
       token: hostToken,
@@ -1548,7 +1548,7 @@ describe("structured combat", () => {
     assert.equal((await change(host.token, "story")).status, 200);
     assert.equal((await table(player.token)).characters[0].hp, hero.hp);
 
-    const rolls = [0, 0.9, 0.2];
+    const rolls = [0.9, 0.2];
     t.mock.method(Math, "random", () => rolls.shift() ?? 0);
     assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
     const state = await table(player.token);
@@ -1588,7 +1588,7 @@ describe("structured combat", () => {
     const { saveCombat } = await import("../src/db");
     saveCombat(host.state.campaign.id, combat);
     const rolledNatural = wizard.ac - 3;
-    const rolls = [0, (rolledNatural - 0.5) / 20];
+    const rolls = [(rolledNatural - 0.5) / 20];
     t.mock.method(Math, "random", () => {
       assert.ok(rolls.length, "Do not reroll the attack or roll damage before the player responds");
       return rolls.shift()!;
@@ -1648,6 +1648,77 @@ describe("structured combat", () => {
     assert.match(passed.messages.at(-1)?.content ?? "", /passes on Shield.*HIT/);
   });
 
+  it("restores a cult fanatic's spell slots, concentration, and pending Inflict Wounds attack", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A ruined chapel", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const wizard = created.body as Character;
+    assert.equal((await api("POST", `/api/table/characters/${wizard.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["shield"] },
+    })).status, 200);
+    const initiative = [0, 0.99];
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "cult_fanatic", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const attackNatural = wizard.ac - 2;
+    const rolls = [0, 0.99, (attackNatural - 0.5) / 20];
+    t.mock.method(Math, "random", () => {
+      assert.ok(rolls.length, "Do not reroll an attack or charge its slot twice");
+      return rolls.shift()!;
+    });
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const opened = await table(owner.token);
+    const attacker = opened.combat?.combatants.find(({ kind }) => kind === "monster");
+    assert.deepEqual(attacker?.monsterSlotsUsed, [1]);
+    assert.equal(attacker?.concentration?.spell, "shield_of_faith");
+    assert.ok(opened.messages.some(({ toolEvents }) => toolEvents.some(({ name, input }) =>
+      name === "cast_spell" && (input as { spell: string }).spell === "shield_of_faith")));
+
+    const action = (body: object) => api("POST", "/api/table/combat/actions", {
+      token: owner.token, body: { ...body, turnId: combatTurn(opened.combat!).id },
+    });
+    assert.equal((await action({ kind: "dash" })).status, 200);
+    assert.equal((await action({ kind: "move", zoneId: "middle", expectedMovementSpent: 0 })).status, 200);
+    assert.equal((await action({ kind: "move", zoneId: "enemy", expectedMovementSpent: 20 })).status, 200);
+    assert.equal((await action({ kind: "end-turn" })).status, 200);
+    const waiting = await table(owner.token);
+    const pending = waiting.combat?.pendingShield;
+    assert.deepEqual(pending?.monsterSpell, { key: "inflict_wounds", slotLevel: 1 });
+    assert.deepEqual(waiting.combat?.combatants.find(({ kind }) => kind === "monster")?.monsterSlotsUsed, [2]);
+    assert.equal(rolls.length, 0);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201);
+    const copy = restored.body as SessionResponse;
+    const copiedAttack = copy.state.combat?.pendingShield;
+    assert.ok(copiedAttack);
+    assert.deepEqual(copiedAttack.attack, pending?.attack);
+    const copiedCaster = copy.state.combat?.combatants.find(({ id }) => id === copiedAttack.attackerId);
+    assert.equal(copiedCaster?.concentration?.targetId, copiedAttack.attackerId);
+    await startSession(copy.token);
+    rolls.push(0, 0, 0);
+    assert.equal((await api("POST", "/api/table/combat/reactions", {
+      token: copy.token, body: { id: copiedAttack.id, response: "pass" },
+    })).status, 200);
+    const after = await table(copy.token);
+    assert.equal(after.characters[0].hp, wizard.hp - 3);
+    assert.deepEqual(after.combat?.combatants.find(({ kind }) => kind === "monster")?.monsterSlotsUsed, [2]);
+    assert.match(after.messages.at(-1)?.content ?? "", /Inflict Wounds.*HIT for 3 damage/);
+    assert.deepEqual(rolls, []);
+  });
+
   it("saves per-creature surprise and skips first turns without offering a surprised wizard Shield", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A road through the woods", tone: "heroic" },
@@ -1669,7 +1740,7 @@ describe("structured combat", () => {
       token: mage.token, body: { spells: ["shield"] },
     })).status, 200);
     const initiative = [0, 0.99, 0.8, 0.6];
-    const rolls = [...initiative, 0.75, 0.8, 0];
+    const rolls = [...initiative, 0.8, 0];
     t.mock.method(Math, "random", () => {
       assert.ok(rolls.length, "Only the unsurprised goblin should roll an attack");
       return rolls.shift()!;
@@ -1830,7 +1901,7 @@ describe("structured combat", () => {
     });
     const { saveCombat } = await import("../src/db");
     saveCombat(host.state.campaign.id, combat);
-    const rolls = [0, 0, 0, 0.75]; // First slam misses; second slam hits and waits for Shield.
+    const rolls = [0, 0.75]; // First slam misses; second slam hits and waits for Shield.
     t.mock.method(Math, "random", () => {
       assert.ok(rolls.length, "Do not reroll or spend an extra attack");
       return rolls.shift()!;
@@ -2463,7 +2534,12 @@ describe("structured combat", () => {
       characters: [hero, fighter.hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => initiative.shift() ?? 0,
     });
     const { saveCombat } = await import("../src/db");
-    saveCombat(host.state.campaign.id, combat);
+    const ogre = combat.combatants.find(({ kind }) => kind === "monster")!;
+    saveCombat(host.state.campaign.id, {
+      ...combat,
+      combatants: combat.combatants.map((actor) => actor.id === fighter.hero.id
+        ? { ...actor, conditions: ["invisible"], hiding: { from: [ogre.id], stealth: 20 } } : actor),
+    });
     const random = t.mock.method(Math, "random", () => 0.75);
     assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
     const waiting = await table(rogue.token);

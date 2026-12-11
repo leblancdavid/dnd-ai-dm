@@ -294,6 +294,7 @@ export const PendingShieldReactionSchema = z.object({
   targetAc: z.number().int(),
   attack: AttackD20Schema,
   ranged: z.literal(true).optional(),
+  monsterSpell: z.object({ key: SpellKeySchema, slotLevel: z.number().int().min(1).max(9) }).optional(),
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
 
@@ -365,6 +366,7 @@ export interface Combatant {
   /** Bestiary key for monsters. */
   monsterKind?: string;
   breathSpent?: boolean;
+  monsterSlotsUsed?: number[];
   helpedBy?: string[];
   grapple?: z.infer<typeof GrappleSchema>;
   timedEffects?: z.infer<typeof TimedCombatEffectSchema>[];

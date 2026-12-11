@@ -3,7 +3,7 @@
  * a first session; swap in the full SRD 5.1 dataset later.
  */
 
-import type { Ability, Combatant, DamageType } from "@dnd/shared";
+import type { Ability, Combatant, DamageType, SpellKey } from "@dnd/shared";
 
 export interface MonsterAttack {
   attackBonus: number;
@@ -27,6 +27,15 @@ export interface MonsterBreath {
   recharge: number;
 }
 
+export interface MonsterSpellcasting {
+  level: number;
+  modifier: number;
+  dc: number;
+  attackBonus: number;
+  slots: readonly number[];
+  prepared: readonly SpellKey[];
+}
+
 export interface Monster extends MonsterAttack {
   key: string;
   name: string;
@@ -43,6 +52,7 @@ export interface Monster extends MonsterAttack {
   meleeReach?: number;
   meleeAttacks?: number;
   breath?: MonsterBreath;
+  spellcasting?: MonsterSpellcasting;
   /** Saving throw modifiers for the abilities that spells commonly target. */
   saves?: Partial<Record<Ability, number>>;
   packTactics?: boolean;
@@ -195,6 +205,21 @@ export const BESTIARY = {
     xp: 25,
     blurb: "A true believer with a curved dagger.",
     saves: { dex: 1, wis: 1 },
+  },
+  acolyte: {
+    key: "acolyte", name: "Acolyte", hp: 9, ac: 10, dex: 10, strength: 10, passivePerception: 12,
+    attackBonus: 2, damage: "1d4", damageType: "bludgeoning", meleeName: "Club", xp: 50,
+    saves: { wis: 2 },
+    spellcasting: { level: 1, modifier: 2, dc: 12, attackBonus: 4, slots: [3], prepared: ["cure_wounds", "sacred_flame"] },
+    blurb: "Casts Sacred Flame (DC 12 Dexterity) and can use its spell slots to heal wounded allies with Cure Wounds.",
+  },
+  cult_fanatic: {
+    key: "cult_fanatic", name: "Cult Fanatic", hp: 22, ac: 13, dex: 14, strength: 11, passivePerception: 11,
+    attackBonus: 4, damage: "1d4+2", damageType: "piercing", meleeName: "Dagger", meleeAttacks: 2, xp: 450,
+    rangedAttack: { name: "Dagger", attackBonus: 4, damage: "1d4+2", damageType: "piercing", range: 20, longRange: 60 },
+    saves: { dex: 2, con: 1, wis: 1, cha: 2 },
+    spellcasting: { level: 4, modifier: 1, dc: 11, attackBonus: 3, slots: [4, 3], prepared: ["shield_of_faith", "inflict_wounds", "sacred_flame"] },
+    blurb: "Makes two melee dagger attacks and casts Inflict Wounds, Sacred Flame, or Shield of Faith.",
   },
   dire_wolf: {
     key: "dire_wolf",

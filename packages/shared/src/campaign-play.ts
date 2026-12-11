@@ -306,10 +306,19 @@ export const CampaignDifficultySchema = z.enum(["story", "standard", "challengin
 export type CampaignDifficulty = z.infer<typeof CampaignDifficultySchema>;
 export const DEFAULT_CAMPAIGN_DIFFICULTY: CampaignDifficulty = "standard";
 export const CAMPAIGN_DIFFICULTIES = {
-  story: { label: "Story", heroDcModifier: -2, monsterDamagePercent: 75 },
-  standard: { label: "Standard", heroDcModifier: 0, monsterDamagePercent: 100 },
-  challenging: { label: "Challenging", heroDcModifier: 2, monsterDamagePercent: 125 },
-} satisfies Record<CampaignDifficulty, { label: string; heroDcModifier: number; monsterDamagePercent: number }>;
+  story: {
+    label: "Story", heroDcModifier: -2, monsterDamagePercent: 75,
+    monsterTactics: "Enemies are less likely to spend recharge abilities and don't single out wounded or concentrating heroes.",
+  },
+  standard: {
+    label: "Standard", heroDcModifier: 0, monsterDamagePercent: 100,
+    monsterTactics: "Enemies weigh hit odds, vulnerable targets, and friendly fire.",
+  },
+  challenging: {
+    label: "Challenging", heroDcModifier: 2, monsterDamagePercent: 125,
+    monsterTactics: "Enemies press openings, prioritizing chances to down heroes or break concentration.",
+  },
+} satisfies Record<CampaignDifficulty, { label: string; heroDcModifier: number; monsterDamagePercent: number; monsterTactics: string }>;
 
 const SessionRecapSchema = z.object({
   number: z.number().int().positive(),

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ABILITY_LABELS, type CampaignDifficulty, type Character, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
-import { SHIELD_AC_BONUS, characterWeapon, formatModifier, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+import { SHIELD_AC_BONUS, SPELLS, characterWeapon, formatModifier, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 
 interface Props {
   reaction: PendingCombatReaction;
@@ -52,12 +52,13 @@ export default function AttackReactionPanel({ reaction, target, attackerName, di
   const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
   const critical = reaction.attack.natural === 20;
   const stillHits = reaction.attack.total >= reaction.targetAc + SHIELD_AC_BONUS;
+  const incomingSpell = reaction.monsterSpell && SPELLS[reaction.monsterSpell.key].name;
 
   return (
     <section className="combat-actions" aria-label={label}>
       <strong>{label}</strong>
       <p>
-        {attackerName} rolled {reaction.attack.total} against {target.name}&rsquo;s AC {reaction.targetAc}.
+        {attackerName} rolled {reaction.attack.total}{incomingSpell ? ` with ${incomingSpell}` : ""} against {target.name}&rsquo;s AC {reaction.targetAc}.
         {shield && critical && " A natural 20 still hits through Shield."}
         {shield && !critical && stillHits && " This roll still hits through Shield."}
       </p>

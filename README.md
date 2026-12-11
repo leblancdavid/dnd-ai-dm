@@ -92,9 +92,12 @@ invent a roll or quietly heal a character.
   progress, and encounters and return the table to the lobby. Player seats and
   character sheets stay in place.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
-  characters, victory/defeat and manual end-combat. **Enemy turns are resolved
-  deterministically by the engine**, never by the model: the server rolls each
-  monster attack, applies it, and advances initiative automatically.
+  characters, victory/defeat and manual end-combat. **The rules engine runs enemy
+  tactics**: it weighs hit odds, cover, opportunities to down a hero or disrupt
+  concentration, and the risk of friendly fire. The server rolls and resolves
+  the chosen action automatically; no model call is needed. Story enemies use
+  recharge powers more sparingly, while Challenging enemies put more pressure
+  on vulnerable heroes.
 - **Monster stat blocks** — monsters in the initiative panel carry their attack
   bonus, damage dice, saving throws, XP and a one-line description, sourced from
   the shared bestiary. The host's summon panel and the DM prompt use the same

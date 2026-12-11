@@ -640,7 +640,7 @@ export default function TableView({ session, onLeave }: Props) {
   const withdrew = combat?.combatants.some(({ id, withdrawn }) => id === myCharacter?.id && withdrawn);
   const { session: campaignSession, openingArea } = state.play;
   const difficulty = campaignSession.difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY;
-  const { heroDcModifier, monsterDamagePercent } = CAMPAIGN_DIFFICULTIES[difficulty];
+  const { heroDcModifier, monsterDamagePercent, monsterTactics } = CAMPAIGN_DIFFICULTIES[difficulty];
   const streamMode = isDm && Boolean(campaignSession.streamMode);
   const decision = campaignSession.decision;
   const countdown = secondsLeft === null ? null :
@@ -1326,7 +1326,7 @@ export default function TableView({ session, onLeave }: Props) {
                 {heroDcModifier === 0
                   ? "Uses the usual DCs for hero ability checks and DM-called saves, and the usual monster attack damage."
                   : `${heroDcModifier > 0 ? "+" : ""}${heroDcModifier} to the DC of hero ability checks and DM-called saves, including traps. Monsters deal ${monsterDamagePercent}% of their rolled attack damage before rounding.`}
-                {" Changes take effect on upcoming rolls, even during an encounter."}
+                {` ${monsterTactics} Changes take effect on upcoming decisions and rolls, even during an encounter.`}
               </p>
             </section>
           )}

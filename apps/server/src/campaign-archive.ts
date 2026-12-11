@@ -25,7 +25,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
-import { attackHits, canEquipShield, canSeeCombatant, pendingCombatReaction, spendWeaponAttack, weaponForEquipment } from "@dnd/rules-engine";
+import { SPELLS, attackHits, canEquipShield, canSeeCombatant, monsterStats, pendingCombatReaction, spendWeaponAttack, weaponForEquipment } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -118,6 +118,7 @@ const ArchiveSchema = z.object({
       playerId: id.nullable().optional(),
       monsterKind: z.string().optional(),
       breathSpent: z.boolean().optional(),
+      monsterSlotsUsed: z.array(z.number().int().nonnegative().safe()).max(9).optional(),
       helpedBy: z.array(id).optional(),
       grapple: GrappleSchema.optional(),
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
@@ -234,6 +235,8 @@ function hasValidLinks(archive: Archive): boolean {
       !combat.combatants.some(({ id, kind }) => id === grapple.sourceId && kind === "pc")))) return false;
   if (combat?.combatants.some(({ timedEffects }) => timedEffects?.some(({ sourceId }) =>
     !combat.combatants.some(({ id }) => id === sourceId)))) return false;
+  if (combat?.combatants.some((actor) => actor.monsterSlotsUsed?.some((used, index) =>
+    used > (monsterStats(actor)?.spellcasting?.slots[index] ?? 0)))) return false;
 
   const reaction = pendingCombatReaction(combat);
   if (combat?.pendingShield && combat.pendingReaction) return false;
@@ -256,6 +259,11 @@ function hasValidLinks(archive: Archive): boolean {
       target?.kind !== "pc" || target.hp <= 0 || target.withdrawn || target.reactionSpent ||
       (kind === "shield" && (target.shielded || target.rage)) ||
       attack.total !== attack.natural + attack.modifier || !attackHits(attack, targetAc)) return false;
+    if (reaction.monsterSpell) {
+      const { key, slotLevel } = reaction.monsterSpell;
+      if (reaction.ranged || SPELLS[key].resolution !== "attack" || slotLevel < SPELLS[key].level ||
+        !monsterStats(attacker)?.spellcasting?.prepared.includes(key) || !(attacker.monsterSlotsUsed?.[slotLevel - 1] ?? 0)) return false;
+    }
     if (kind === "uncanny-dodge") {
       const rogue = charactersById.get(target.id);
       if (rogue?.className !== "rogue" || rogue.level < 5 ||
@@ -294,9 +302,13 @@ function hasValidLinks(archive: Archive): boolean {
     combat.combatants.every(({ id, hiding }) => !hiding ||
       (new Set(hiding.from).size === hiding.from.length && hiding.from.every((observerId) =>
         observerId !== id && combat.combatants.some((candidate) => candidate.id === observerId)))) &&
-    combat.combatants.every(({ id, concentration, kind, hp, withdrawn }) => !concentration ||
-      (kind === "pc" && hp > 0 && !withdrawn && (concentration.spell === "shield_of_faith"
-        ? combat.combatants.some(({ id }) => id === concentration.targetId) : concentration.targetId === id))) &&
+    combat.combatants.every((actor) => {
+      const { concentration } = actor;
+      return !concentration || (actor.hp > 0 && !actor.withdrawn &&
+        (actor.kind === "pc" || monsterStats(actor)?.spellcasting?.prepared.includes(concentration.spell)) &&
+        (concentration.spell === "shield_of_faith"
+          ? combat.combatants.some(({ id }) => id === concentration.targetId) : concentration.targetId === actor.id));
+    }) &&
     (!combat.active || (
       // Finished encounters may still mention heroes who have since retired.
       combat.turnIndex < combat.combatants.length &&

@@ -795,6 +795,10 @@ function persistMonsterTurn(
       const { monsterId, ...resolution } = result.hide;
       message.toolEvents.push({ name: "hide", input: { monsterId }, result: resolution });
     }
+    if (result.spell) {
+      const { monsterId, targetId, ...resolution } = result.spell;
+      message.toolEvents.push({ name: "cast_spell", input: { casterId: monsterId, targetId, spell: resolution.spell }, result: resolution });
+    }
     if (result.escape) {
       const { monsterId, ...resolution } = result.escape;
       message.toolEvents.push({ name: "escape_grapple", input: { monsterId }, result: resolution });
@@ -815,7 +819,7 @@ function persistMonsterTurn(
       message.toolEvents.push({
         name: pending.kind === "shield" ? "shield_trigger" : "uncanny_dodge_trigger",
         input: { attackerId: pending.attackerId, targetId: pending.targetId },
-        result: { attack: pending.attack, targetAc: pending.targetAc },
+        result: { attack: pending.attack, targetAc: pending.targetAc, monsterSpell: pending.monsterSpell },
       });
     }
     if (reaction) {
