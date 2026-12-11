@@ -1,4 +1,6 @@
+import AdventureIllustration from "./AdventureIllustration";
 import Brand from "./Brand";
+import ThemeSelect from "./ThemeSelect";
 
 interface Props {
   onHost: () => void;
@@ -10,24 +12,31 @@ export default function Landing({ onHost, onJoin }: Props) {
     <div className="page landing">
       <header className="topbar">
         <Brand />
-        <a className="ghost-button" href="#/rules">Rules wiki</a>
+        <div className="topbar-actions">
+          <ThemeSelect />
+          <a className="ghost-button" href="#/rules">Rules wiki</a>
+        </div>
       </header>
 
       <main className="landing-main">
         <section className="hero">
-          <p className="eyebrow">A tabletop engine with a mind of its own</p>
-          <h1>Every world needs a storyteller.</h1>
-          <p className="lede">
-            The host device runs the Dungeon Master and the game server. Everyone
-            else joins from their own phone or laptop with a short code. The DM
-            narrates, rolls real dice, tracks initiative, and remembers what
-            happened — while each player speaks and hears the story on their own
-            device.
-          </p>
+          <div className="hero-copy">
+            <p className="eyebrow">An AI Dungeon Master for your party</p>
+            <h1>Every world needs a storyteller.</h1>
+            <p className="lede">
+              Gather your party around an AI Dungeon Master that narrates the
+              adventure, rolls the dice, and keeps track of what happened.
+              Host on one device and let everyone else join with a short code.
+            </p>
+          </div>
+          <AdventureIllustration />
         </section>
 
         <section className="role-cards">
-          <button className="role-card role-dm" onClick={onHost}>
+          <button className="role-card" onClick={onHost}>
+            <svg className="role-icon" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor">
+              <path d="M16 9c-4-3-8-4-13-3v18c5-1 9 0 13 3 4-3 8-4 13-3V6c-5-1-9 0-13 3Zm0 0v18M7 11c2 0 4 1 6 2m-6 3c2 0 4 1 6 2m6-5c2-1 4-2 6-2m-6 7c2-1 4-2 6-2" />
+            </svg>
             <span className="role-kicker">Host device</span>
             <h2>Run a game</h2>
             <p>
@@ -38,6 +47,9 @@ export default function Landing({ onHost, onJoin }: Props) {
           </button>
 
           <button className="role-card role-player" onClick={onJoin}>
+            <svg className="role-icon" aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor">
+              <path d="m16 3 11 6v13l-11 7-11-7V9Zm0 0L9 19l18 3M5 9l18 10-7 10m11-20L9 19l7 10M5 22l18-3-7-16" />
+            </svg>
             <span className="role-kicker">Player device</span>
             <h2>Join a table</h2>
             <p>

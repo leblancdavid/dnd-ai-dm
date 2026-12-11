@@ -13,6 +13,7 @@ import type { StoredSession } from "../session";
 import { toStoredSession } from "../session";
 import { api } from "../api";
 import Brand from "./Brand";
+import ThemeSelect from "./ThemeSelect";
 import { ATMOSPHERE_IDEAS, CAMPAIGN_TEMPLATE_GROUPS, CAMPAIGN_TEMPLATES } from "./campaign-templates";
 
 interface Props {
@@ -126,9 +127,12 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     <div className="page form-page">
       <header className="topbar">
         <Brand compact />
-        <button type="button" className="ghost-button" onClick={onCancel} disabled={creating}>
-          ← Back
-        </button>
+        <div className="topbar-actions">
+          <ThemeSelect />
+          <button type="button" className="ghost-button" onClick={onCancel} disabled={creating}>
+            ← Back
+          </button>
+        </div>
       </header>
 
       <main className="form-main">

@@ -12,6 +12,7 @@ import JoinGame from "./components/JoinGame";
 import Landing from "./components/Landing";
 import NewCampaign from "./components/NewCampaign";
 import TableView from "./components/TableView";
+import ThemeSelect from "./components/ThemeSelect";
 
 const RulesReference = lazy(() => import("./components/RulesReference"));
 
@@ -71,6 +72,7 @@ export default function App() {
       <div className="page loading-page">
         <header className="topbar">
           <Brand compact />
+          <ThemeSelect />
         </header>
         <main className="loading-main">
           <h1>Restoring your seat…</h1>

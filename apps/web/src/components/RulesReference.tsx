@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { coverage, WIKI_CATEGORIES, WIKI_COUNTS, WIKI_SECTIONS, wikiUrl, type WikiCategory, type WikiEntry } from "../rules-wiki";
 import Brand from "./Brand";
+import ThemeSelect from "./ThemeSelect";
 import RichText from "./RichText";
 
 const pageSize = 25;
@@ -254,7 +255,10 @@ export default function RulesReference({ hash }: { hash: string }) {
     <div className="page">
       <header className="topbar">
         <Brand compact />
-        <a className="ghost-button" href="#/">Home</a>
+        <div className="topbar-actions">
+          <ThemeSelect />
+          <a className="ghost-button" href="#/">Home</a>
+        </div>
       </header>
       <main className="reference-main">
         <nav aria-label="Wiki sections" className="wiki-nav">

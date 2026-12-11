@@ -22,6 +22,7 @@ import { removeSession, saveSession, type StoredSession } from "../session";
 import { narrationSupported, playNarration, prepareNarration, stopNarration } from "../voice";
 import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
+import ThemeSelect from "./ThemeSelect";
 import CampaignPlanPanel from "./CampaignPlanPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
 import CampaignJournal from "./CampaignJournal";
@@ -368,9 +369,12 @@ export default function TableView({ session, onLeave }: Props) {
       <div className="page loading-page">
         <header className="topbar">
           <Brand compact />
-          <button type="button" className="ghost-button" onClick={onLeave}>
-            ← Leave
-          </button>
+          <div className="topbar-actions">
+            <ThemeSelect />
+            <button type="button" className="ghost-button" onClick={onLeave}>
+              ← Leave
+            </button>
+          </div>
         </header>
         <main className="loading-main">
           <span className="loading-sigil">20</span>
@@ -703,6 +707,7 @@ export default function TableView({ session, onLeave }: Props) {
               ? "Connecting"
               : "Reconnecting"}
         </span>
+        <ThemeSelect />
         {isDm && (
           <button
             type="button"

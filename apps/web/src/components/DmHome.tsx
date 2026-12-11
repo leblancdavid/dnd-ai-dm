@@ -9,6 +9,7 @@ import {
   type StoredSession,
 } from "../session";
 import Brand from "./Brand";
+import ThemeSelect from "./ThemeSelect";
 import ChatGptConnection from "./ChatGptConnection";
 
 interface Props {
@@ -136,6 +137,7 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
           ) : (
             <span className="status-badge">Checking server…</span>
           )}
+          <ThemeSelect />
           <button type="button" className="ghost-button" onClick={onBack}>
             ← Home
           </button>

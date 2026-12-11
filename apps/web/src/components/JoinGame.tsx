@@ -7,6 +7,7 @@ import {
 } from "../session";
 import { timeAgo } from "../format";
 import Brand from "./Brand";
+import ThemeSelect from "./ThemeSelect";
 
 interface Props {
   onJoined: (session: StoredSession) => void;
@@ -75,9 +76,12 @@ export default function JoinGame({ onJoined, onBack }: Props) {
     <div className="page form-page">
       <header className="topbar">
         <Brand compact />
-        <button type="button" className="ghost-button" onClick={onBack}>
-          ← Back
-        </button>
+        <div className="topbar-actions">
+          <ThemeSelect />
+          <button type="button" className="ghost-button" onClick={onBack}>
+            ← Back
+          </button>
+        </div>
       </header>
 
       <main className="form-main split-main">
