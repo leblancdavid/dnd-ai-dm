@@ -1119,6 +1119,11 @@ describe("campaign plans and session decisions", () => {
     }));
     const seat = (player: SessionResponse) => player.state.me.id;
     await startSession(host.token);
+    const setDisruption = (token: string, disruptiveActions: string) =>
+      api("PATCH", "/api/table/disruptive-actions", { token, body: { disruptiveActions } });
+    assert.equal((await setDisruption(ada.token, "redirect")).status, 403);
+    assert.equal((await setDisruption(host.token, "invalid")).status, 400);
+    assert.equal((await setDisruption(host.token, "redirect")).status, 200);
     const scenes = [
       { location: "the market", playerIds: [seat(ada), seat(bri), seat(dev)] },
       { location: "the wharf", playerIds: [seat(cal)] },
@@ -1151,6 +1156,7 @@ describe("campaign plans and session decisions", () => {
     assert.deepEqual((await prompt(cal)).playerIds, [seat(cal)]);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const restored = (await api("POST", "/api/campaigns/import", { body: backup.body })).body as SessionResponse;
+    assert.equal(restored.state.play.session.disruptiveActions, "redirect");
     assert.equal(restored.state.play.session.partyScenes?.[0]?.location, "the wharf");
     assert.deepEqual(restored.state.play.session.decision?.playerIds, [
       restored.state.players.find(({ name }) => name === "Cal")?.id,

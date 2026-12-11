@@ -23,6 +23,7 @@ import {
   CombatRulingInputSchema,
   DEFAULT_DECISION_SECONDS,
   DecisionTimeSecondsSchema,
+  DisruptiveActionsSchema,
   EndConcentrationSchema,
   EncounterPresetSchema,
   JoinGameSchema,
@@ -699,6 +700,10 @@ function persistCombat(campaignId: string, combat: CombatState): void {
 function combatOutcomeMessage(campaignId: string, outcome: "victory" | "defeat" | "retreat", state: CombatState): ChatMessage {
   if (outcome === "retreat") return dmMessage(campaignId, "**Retreat.** No heroes remain in the fight. Any downed heroes were left behind.");
   if (outcome === "defeat") return dmMessage(campaignId, "**Defeat.** The party is down, and combat ends.");
+  if (state.combatants.some(({ monsterKind }) => monsterKind === "bystander") &&
+    state.combatants.every(({ kind, monsterKind }) => kind === "pc" || monsterKind === "bystander")) {
+    return dmMessage(campaignId, "The confrontation ends.");
+  }
   const loot = rollEncounterLoot(state);
   const message = dmMessage(campaignId, "**Victory.** The last enemy falls, and combat ends.");
   if (loot) {
@@ -865,6 +870,7 @@ async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, playe
       ],
       plan: play.plan,
       progress: playView(play, actor.id, actor.role).progress,
+      disruptiveActions: play.session.disruptiveActions,
       context,
       tools: { ability_check, saving_throw, roll_dice },
       instruction: [
@@ -974,6 +980,7 @@ async function runTurnChain(
       history: getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
       plan: play.plan,
       progress: playView(play, actor.id, actor.role).progress,
+      disruptiveActions: play.session.disruptiveActions,
       context,
       onEvent,
     };
@@ -1001,6 +1008,7 @@ async function runTurnChain(
         return null;
       }, decisionScope === "party", {
         combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
+        redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
         ...(skillRound && !before?.active && {
           stageSkillCheck: (characterId, check) => {
             if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
@@ -1664,12 +1672,12 @@ app.post("/api/table/story/restart", async (request, reply) => {
     return reply.code(409).send({ error: "This campaign has no saved opening scene to restart from." });
   }
 
-  const { streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, storyRun = 1 } = play.session;
+  const { streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, disruptiveActions, storyRun = 1 } = play.session;
   const progress = campaignProgress(play);
   const startingQuest = progress.quests[0];
   const restarted: CampaignPlay = {
     plan: play.plan,
-    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds },
+    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, disruptiveActions },
     pendingOpening: opening.content,
     openingDecision: play.openingDecision ?? legacyOpeningDecision(opening.content),
   };
@@ -1719,6 +1727,22 @@ app.patch("/api/table/difficulty", async (request, reply) => {
   const play = getCampaignPlay(campaignId);
   play.session.difficulty = difficulty;
   commitPlayUpdate(campaignId, play, []);
+  return playView(play, auth.player.id, auth.player.role);
+});
+
+app.patch("/api/table/disruptive-actions", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can change how disruptive actions are handled." });
+  }
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "Wait for the current action to resolve before changing this setting." });
+  }
+  const { disruptiveActions } = z.object({ disruptiveActions: DisruptiveActionsSchema }).parse(request.body);
+  const play = getCampaignPlay(auth.campaign.id);
+  play.session.disruptiveActions = disruptiveActions;
+  commitPlayUpdate(auth.campaign.id, play, []);
   return playView(play, auth.player.id, auth.player.role);
 });
 

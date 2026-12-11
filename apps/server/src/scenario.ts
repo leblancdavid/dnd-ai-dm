@@ -51,7 +51,7 @@ export function usesSupportedMonsters(plan: CampaignPlan): boolean {
     if (kind !== "combat") return monsterKeys.length === 0 && !prep?.partyVariants.length;
     const rosters = [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)];
     return rosters.every((roster) =>
-      roster.length > 0 && roster.every(isMonsterKey) && (!prep || new Set(roster).size <= 3),
+      roster.length > 0 && roster.every((key) => key !== "bystander" && isMonsterKey(key)) && (!prep || new Set(roster).size <= 3),
     );
   });
 }

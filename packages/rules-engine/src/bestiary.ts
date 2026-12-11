@@ -28,6 +28,20 @@ export interface Monster {
 }
 
 export const BESTIARY = {
+  bystander: {
+    key: "bystander",
+    name: "Bystander",
+    passivePerception: 10,
+    hp: 4,
+    ac: 10,
+    dex: 10,
+    attackBonus: 0,
+    damage: "1d4",
+    damageType: "bludgeoning",
+    saves: {},
+    xp: 0,
+    blurb: "An ordinary noncombatant who tries to get away.",
+  },
   goblin: {
     key: "goblin",
     name: "Goblin",
@@ -258,7 +272,7 @@ export const BESTIARY = {
 } as const satisfies Record<string, Monster>;
 
 export type MonsterKey = keyof typeof BESTIARY;
-export const MONSTER_KEYS = Object.keys(BESTIARY) as MonsterKey[];
+export const MONSTER_KEYS = (Object.keys(BESTIARY) as MonsterKey[]).filter((key) => key !== "bystander");
 
 export function isMonsterKey(value: string): value is MonsterKey {
   return Object.hasOwn(BESTIARY, value);

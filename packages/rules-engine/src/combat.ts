@@ -72,7 +72,7 @@ export function sortByInitiative(combatants: Combatant[]): Combatant[] {
 
 export function startCombat(args: {
   characters: Character[];
-  monsters: { kind: MonsterKey; count: number }[];
+  monsters: { kind: MonsterKey; count: number; name?: string }[];
   rng?: Rng;
   layout?: EncounterLayout;
 }): CombatState {
@@ -97,6 +97,7 @@ export function startCombat(args: {
   for (const group of monsters) {
     for (let index = 0; index < group.count; index += 1) {
       const monster = createMonsterCombatant(group.kind, rng);
+      if (group.name) monster.name = group.name;
       combatants.push(layout ? { ...monster, zoneId: layout.enemyStart } : monster);
     }
   }
@@ -860,6 +861,12 @@ export function resolveMonsterTurn(
   if (!canTakeTurn(current)) {
     const advanced = advanceTurn(state);
     return { ...advanced, action: null, log: null };
+  }
+
+  if (current.monsterKind === "bystander") {
+    const combatants = state.combatants.map((combatant) =>
+      combatant.id === current.id ? { ...combatant, withdrawn: true } : combatant);
+    return { ...advanceTurn({ ...state, combatants }), action: null, log: `${current.name} flees the confrontation.` };
   }
 
   if (!current.monsterKind || !isMonsterKey(current.monsterKind)) {

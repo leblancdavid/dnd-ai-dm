@@ -292,6 +292,7 @@ export function buildTools(
   resolvingPartyDecision = false,
   options?: {
     combatParty?: () => Character[];
+    redirectDisruptiveActions?: boolean;
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; inspiration?: { id: string; spend: boolean } };
@@ -540,7 +541,7 @@ export function buildTools(
     }),
 
     assess_encounter: tool({
-      description: "Preview the adjusted XP, party thresholds and balanced roster for a proposed fight in the current scene.",
+      description: "Optionally preview the XP and balanced roster for an unestablished fight. This does not resolve an attack or start combat.",
       parameters: z.object({ monsters: EncounterMonstersSchema }),
       execute: async ({ monsters }) => {
         const party = sceneHeroes();
@@ -570,13 +571,22 @@ export function buildTools(
 
     start_combat: tool({
       description:
-        "Balance the requested monsters for the conscious heroes in the current scene, then roll initiative. Use assess_encounter before describing exact enemy numbers. Only call when no combat is active.",
+        "Start combat and roll initiative. Supply either monsters or a single named bystander the player can already reach. A bystander flees on their turn. For established monsters, set fixedRoster. Only call when no combat is active.",
       parameters: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
-        monsters: EncounterMonstersSchema.describe("Monster groups the fight is based on."),
+        monsters: EncounterMonstersSchema.optional().describe("Monster groups the fight is based on. Omit for a bystander."),
+        bystander: z.string().trim().min(1).max(80).optional()
+          .describe("Public name or familiar description of one reachable noncombatant; capitalize the first letter. Omit monsters and layout."),
+        fixedRoster: z.boolean().optional().describe("Keep the supplied kinds and counts exactly, subject to encounter limits."),
         layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
       }),
-      execute: async ({ reason, monsters, layout }) => {
+      execute: async ({ reason, monsters, bystander, layout, fixedRoster }) => {
+        if (bystander ? monsters || layout : !monsters) {
+          return fail("Choose either a single bystander without a layout or a monster roster.");
+        }
+        if (bystander && options?.redirectDisruptiveActions) {
+          return fail("The host has chosen to redirect attacks on bystanders. Leave the attempt unperformed and offer alternatives.");
+        }
         const combatParty = sceneHeroes();
         if (combatParty.length === 0) {
           return fail(
@@ -592,7 +602,14 @@ export function buildTools(
           );
         }
 
-        const encounter = balanceEncounter(combatParty, monsters, ctx.difficulty);
+        const roster = monsters ?? [{ kind: "bystander" as const, count: 1, name: bystander }];
+        const budget = encounterBudget(combatParty, ctx.difficulty);
+        const score = scoreEncounter(budget, roster);
+        if (monsters && fixedRoster && (score.count > MAX_ENCOUNTER_MONSTERS || score.adjustedXp >= budget.deadly ||
+          roster.some(({ kind }) => BESTIARY[kind].xp > budget.singleMonsterLimit))) {
+          return fail("The established roster exceeds the scene's encounter limits. Resolve the immediate situation without changing who is present.");
+        }
+        const encounter = bystander || fixedRoster ? { monsters: roster, score } : balanceEncounter(combatParty, roster, ctx.difficulty);
         if (!encounter) return fail("These monsters are too dangerous for the heroes in this scene. Choose weaker foes or let the heroes avoid combat.");
         const combat = startCombat({
           characters: combatParty,

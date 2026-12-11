@@ -49,6 +49,7 @@ import {
   resolveCombatDeathSave,
   resolvePlayerMove,
   resolveRetreat,
+  rollEncounterLoot,
   rollAbilitiesFor,
   rollAttack,
   rollCombatHide,
@@ -224,6 +225,25 @@ describe("supplies and tactical effects", () => {
     expect(resolveCombatDamage(skeleton, 5, false, seq(), "bludgeoning").damage).toBe(10);
     expect(resolveCombatDamage(shrub, 5, false, seq(), "piercing").damage).toBe(2);
     expect(resolveCombatDamage(shrub, 5, false, seq(), "fire").damage).toBe(10);
+  });
+
+  it("gives a bystander a real target in initiative and lets them flee without attacking", () => {
+    const state = startCombat({
+      characters: [character],
+      monsters: [{ kind: "bystander", count: 1, name: "The older woman" }],
+      rng: seq(0.99, 0),
+    });
+    const [hero, bystander] = state.combatants;
+    expect(bystander).toMatchObject({ name: "The older woman", hp: 4, ac: 10 });
+    expect(canTargetCombatant(state, hero, bystander)).toBe(true);
+    const target = resolveCombatDamage(bystander, 4, false, seq()).target;
+    expect(target.hp).toBe(0);
+    expect(rollEncounterLoot({ ...state, combatants: [hero, target] })).toBeNull();
+    const turn = resolveMonsterTurn(advanceTurn(state).state, () => {
+      throw new Error("The bystander should not roll an attack.");
+    });
+    expect(turn).toMatchObject({ action: null, log: "The older woman flees the confrontation.", state: { active: false } });
+    expect(turn?.state.combatants.find(({ id }) => id === bystander.id)?.withdrawn).toBe(true);
   });
 
   it("distinguishes fog, partial cover, and total cover from movement distance", () => {

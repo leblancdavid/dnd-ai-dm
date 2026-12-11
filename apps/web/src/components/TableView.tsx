@@ -3,6 +3,8 @@ import {
   CAMPAIGN_DIFFICULTIES,
   CampaignDifficultySchema,
   DEFAULT_CAMPAIGN_DIFFICULTY,
+  DEFAULT_DISRUPTIVE_ACTIONS,
+  DisruptiveActionsSchema,
   SKILL_LABELS,
   STORY_PAGE_SIZE,
   defaultNarratorVoice,
@@ -1312,6 +1314,31 @@ export default function TableView({ session, onLeave }: Props) {
             </section>
           )}
           {isDm && tab === "Settings" && <ChatGptModelPicker />}
+          {isDm && (
+            <section className="panel">
+              <header className="panel-head"><h2>Player actions</h2></header>
+              <label className="field">
+                <span>Disruptive actions</span>
+                <select
+                  value={campaignSession.disruptiveActions ?? DEFAULT_DISRUPTIVE_ACTIONS}
+                  disabled={busy || resolving || connection !== "live"}
+                  aria-describedby="disruptive-actions-help"
+                  onChange={(event) => {
+                    const mode = DisruptiveActionsSchema.parse(event.target.value);
+                    void runControl(() => api.setDisruptiveActions(session.token, mode));
+                  }}
+                >
+                  <option value="consequences">Allow with consequences</option>
+                  <option value="redirect">Redirect at the table</option>
+                </select>
+              </label>
+              <p id="disruptive-actions-help" className="muted">
+                {campaignSession.disruptiveActions === "redirect"
+                  ? "The DM declines unprovoked attacks on bystanders and attempts to sabotage fellow heroes, then offers alternatives."
+                  : "The DM allows unexpected actions and plays out what follows. Attacking another hero requires host approval."}
+              </p>
+            </section>
+          )}
           <section className="panel">
             <header className="panel-head"><h2>Narrator</h2></header>
             {isDm && (

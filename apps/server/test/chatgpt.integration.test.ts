@@ -143,6 +143,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             type: "response.completed",
             response: {
               output: [{
+                type: "function_call", name: "assess_encounter", call_id: "test-preview",
+                arguments: JSON.stringify({ monsters: [{ kind: "bandit", count: 1 }] }),
+              }, {
                 type: "function_call", name: "roll_dice", call_id: "test-roll",
                 arguments: JSON.stringify({ expression: "1d20", reason: "Search the ferry" }),
               }, {
@@ -191,7 +194,29 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({ type: "response.output_text.delta", delta: "You finish examining the scarf." },
             { type: "response.completed", response: { output: [] } });
         }
-        const roll = body.input.find(({ type }: { type: string }) => type === "function_call_output");
+        if (narrationRequests === 8) {
+          assert.match(body.instructions, /use the bystander argument/);
+          assert.match(body.instructions, /I swing my sword at the older woman/);
+          return events({ type: "response.completed", response: { output: [{
+            type: "function_call", name: "start_combat", call_id: "bystander-initiative",
+            arguments: JSON.stringify({ reason: "A confrontation on the wharf", bystander: "The older woman" }),
+          }] } });
+        }
+        if (narrationRequests === 9) {
+          const result = body.input.find((item: { call_id?: string; output?: string }) =>
+            item.call_id === "bystander-initiative" && "output" in item);
+          assert.ok(result);
+          const combat = JSON.parse(result.output).combat;
+          assert.deepEqual(combat.combatants.filter(({ kind }: { kind: string }) => kind === "monster")
+            .map(({ name }: { name: string }) => name), ["The older woman"]);
+          return events({ type: "response.output_text.delta", delta: "The older woman drops her basket and turns to run." },
+            { type: "response.completed", response: { output: [] } });
+        }
+        const preview = body.input.find((item: { call_id?: string; output?: string }) =>
+          item.call_id === "test-preview" && "output" in item);
+        assert.equal(JSON.parse(preview.output).ok, true);
+        const roll = body.input.find((item: { call_id?: string; output?: string }) =>
+          item.call_id === "test-roll" && "output" in item);
         assert.equal(roll.call_id, "test-roll");
         assert.equal(JSON.parse(roll.output).ok, true);
         await narrationGate;
@@ -341,6 +366,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
       const frame = await reader.read();
       assert.ok(!frame.done, "Expected damaged HP on the live feed");
       const event: TableEvent = JSON.parse(frame.value.data);
+      if (event.type === "tool-call" || event.type === "tool-result") assert.notEqual(event.name, "assess_encounter");
       if (event.type !== "state" || !event.characters.some(({ id, hp }) => id === heroId && hp === scout.hp - 3)) continue;
       const during = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
       assert.equal(during.turn.mode, "resolving");
@@ -362,6 +388,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const table = await settled();
   assert.equal(table.messages.at(-1)?.content, "You find the missing rope.");
   assert.equal(table.messages.at(-1)?.toolEvents[0]?.name, "roll_dice");
+  assert.ok(!table.messages.at(-1)?.toolEvents.some(({ name }) => name === "assess_encounter"));
   assert.equal(table.characters.find(({ id }) => id === heroId)?.hp, scout.hp - 3);
   assert.equal(refreshes, 1);
   assert.equal(narrationRequests, 2);
@@ -446,6 +473,15 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(narrationRequests, 7);
   assert.equal(inspected.messages.at(-1)?.content, "You finish examining the scarf.");
   assert.equal(inspected.messages.at(-2)?.toolEvents[0]?.name, "ability_check");
+
+  assert.equal((await app.inject({
+    method: "POST", url: `/api/table/decisions/${inspected.play.session.decision!.id}/answer`, headers: lookoutHeaders,
+    payload: { kind: "custom", content: "I swing my sword at the older woman." },
+  })).statusCode, 202);
+  const confrontation = await settled();
+  assert.equal(narrationRequests, 9);
+  assert.ok(confrontation.messages.some(({ content, toolEvents }) =>
+    content === "The older woman drops her basket and turns to run." && toolEvents.some(({ name }) => name === "start_combat")));
 
   const signedOut = await app.inject({ method: "POST", url: "/api/chatgpt/disconnect", headers: local });
   assert.deepEqual(signedOut.json(), { revoked: true });

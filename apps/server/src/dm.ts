@@ -6,6 +6,7 @@ import {
   type CampaignPlan,
   type CampaignPlayView,
   type ChatMessage,
+  type DisruptiveActions,
   type DmEvent,
   type Skill,
   type SkillCheckRound,
@@ -39,6 +40,7 @@ export async function runDmTurn(args: SkillActions & {
   tools: unknown;
   instruction?: string;
   decisionScope?: "individual" | "party";
+  disruptiveActions?: DisruptiveActions;
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
   if (env.mock) return mockTurn(args);
@@ -62,6 +64,7 @@ export async function runDmTurn(args: SkillActions & {
       players: context.players,
       party: context.party,
       combat: context.combat,
+      disruptiveActions: args.disruptiveActions,
     }),
     args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
     args.plan ? publicReferences(args.plan, history) : "",
@@ -113,6 +116,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-call": {
+        if (part.toolName === "assess_encounter") break;
         // Player prompts are delivered through the viewer's decision state.
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
           if (part.toolCallId) promptCalls.add(part.toolCallId);
@@ -129,6 +133,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-result": {
+        if (part.toolName === "assess_encounter") break;
         const value = part.result ?? part.output;
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {
@@ -197,7 +202,7 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
     JSON.stringify(blueprint),
     "This campaign was prepared before play. Its history, NPC motives, clues, encounters, and rewards are true in the world but are not automatically known to the party. Improvise reactions to player choices within the plan and use its detour guidance. Do not rewrite the plot or add new major arcs. Reveal information through play and respect outcomes already established in play.",
     size
-      ? `The adventuring roster has ${partySize} heroes. Combat monsterKeys use the closest prepared size (${size}); use them as the starting proposal unless established events changed it. Count repeated keys as separate creatures. assess_encounter and start_combat adjust the proposal for the current scene's conscious heroes and their levels. Use actual hero count for prepared per-hero rewards and noncombat party guidance.`
+      ? `The adventuring roster has ${partySize} heroes. Combat monsterKeys use the closest prepared size (${size}); use them as the starting proposal unless established events changed it. Count repeated keys as separate creatures. Balance unestablished rosters for the current scene's conscious heroes and their levels. Use actual hero count for prepared per-hero rewards and noncombat party guidance.`
       : "",
   ].filter(Boolean).join("\n");
 }

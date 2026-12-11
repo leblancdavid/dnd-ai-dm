@@ -14,6 +14,7 @@ import type {
   CombatActionInput,
   CombatRulingDraft,
   CombatRulingInput,
+  DisruptiveActions,
   EndConcentrationInput,
   JoinGameInput,
   NarrationClip,
@@ -219,6 +220,11 @@ export const api = {
       "/api/table/narration-settings",
       { method: "PATCH", body: JSON.stringify({ dmOnlyNarration }) },
       token,
+    ),
+
+  setDisruptiveActions: (token: string, disruptiveActions: DisruptiveActions) =>
+    request<CampaignPlayView>(
+      "/api/table/disruptive-actions", { method: "PATCH", body: JSON.stringify({ disruptiveActions }) }, token,
     ),
 
   updateProgress: (token: string, command: CampaignProgressCommand) =>

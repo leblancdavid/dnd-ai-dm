@@ -191,6 +191,10 @@ export const MAX_DECISION_SECONDS = 300;
 export const DEFAULT_DECISION_SECONDS = 30;
 export const DecisionTimeSecondsSchema = z.number().int().min(MIN_DECISION_SECONDS).max(MAX_DECISION_SECONDS);
 
+export const DisruptiveActionsSchema = z.enum(["consequences", "redirect"]);
+export type DisruptiveActions = z.infer<typeof DisruptiveActionsSchema>;
+export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
+
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),
   scene: z.string().trim().min(1).max(120).optional()
@@ -321,6 +325,7 @@ export const CampaignSessionSchema = z.object({
   dmOnlyNarration: z.boolean().optional(),
   difficulty: CampaignDifficultySchema.optional(),
   decisionTimeSeconds: DecisionTimeSecondsSchema.optional(),
+  disruptiveActions: DisruptiveActionsSchema.optional(),
   /** Split scenes in spotlight order, with the current scene first. */
   partyScenes: PartyScenesSchema.optional(),
 });

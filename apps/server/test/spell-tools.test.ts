@@ -134,7 +134,12 @@ interface Harness {
 
 function harness(
   party: Character[],
-  options: { actingId?: string | null; combat?: CombatState | null; difficulty?: ToolContext["difficulty"] } = {},
+  options: {
+    actingId?: string | null;
+    combat?: CombatState | null;
+    difficulty?: ToolContext["difficulty"];
+    redirectDisruptiveActions?: boolean;
+  } = {},
 ): Harness {
   let currentParty = party.map((character) => ({ ...character }));
   let currentCombat = options.combat ?? null;
@@ -168,11 +173,30 @@ function harness(
     },
   };
   return {
-    tools: buildTools(context),
+    tools: buildTools(context, undefined, false, { redirectDisruptiveActions: options.redirectDisruptiveActions }),
     party: () => currentParty,
     combat: () => currentCombat,
   };
 }
+
+it("keeps an established foe alone instead of scaling the encounter to two", async () => {
+  const party = [makeCharacter("fighter", "pc-1"), makeCharacter("rogue", "pc-2")];
+  const proposal = { reason: "A lone bandit attacks", monsters: [{ kind: "bandit", count: 1 }] };
+  const planned = harness(party);
+  const established = harness(party);
+  assert.equal((await run(planned.tools, "start_combat", proposal)).ok, true);
+  assert.equal((await run(established.tools, "start_combat", { ...proposal, fixedRoster: true })).ok, true);
+  assert.equal(planned.combat()?.combatants.filter(({ monsterKind }) => monsterKind === "bandit").length, 2);
+  assert.equal(established.combat()?.combatants.filter(({ monsterKind }) => monsterKind === "bandit").length, 1);
+});
+
+it("blocks bystander initiative when the host redirects disruptive player actions", async () => {
+  const { tools, combat } = harness([makeCharacter("fighter", "pc-1")], { redirectDisruptiveActions: true });
+  const result = await run(tools, "start_combat", { reason: "An unprovoked swing", bystander: "The older woman" });
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /redirect attacks on bystanders/);
+  assert.equal(combat(), null);
+});
 
 it("uses the adjusted DC to resolve hero checks and saves", async (t) => {
   const hero = makeCharacter("wizard", "pc-wizard");

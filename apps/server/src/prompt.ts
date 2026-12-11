@@ -1,11 +1,13 @@
 import {
   ABILITIES,
   ABILITY_LABELS,
+  DEFAULT_DISRUPTIVE_ACTIONS,
   SKILL_LABELS,
   characterSupplies,
   type Campaign,
   type Character,
   type CombatState,
+  type DisruptiveActions,
   type Player,
 } from "@dnd/shared";
 import {
@@ -143,7 +145,7 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
       isMonsterKey(combatant.monsterKind)
         ? BESTIARY[combatant.monsterKind]
         : null;
-    const statBlock = monster
+    const statBlock = monster?.key === "bystander" ? ", tries to flee on their turn" : monster
       ? `, attack +${monster.attackBonus} for ${monster.damage}, saves ${formatMonsterSaves(
           monster,
         )}`
@@ -171,11 +173,17 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
   ].join("\n");
 }
 
+const disruptiveActionGuidance: Record<DisruptiveActions, string> = {
+  consequences: "Allow unexpected choices, including unprovoked aggression toward NPCs, and resolve them with proportionate consequences in the scene. Give the rest of the party room to respond.",
+  redirect: "Decline unprovoked attacks on bystanders and attempts to deliberately sabotage fellow heroes or take away their agency. State the table boundary briefly, leave the blocked action unperformed, and offer nearby alternatives. Do not roll or start combat for the blocked action. Allow unusual plans and legitimate self-defense.",
+};
+
 export function buildSystemPrompt(args: {
   campaign: Campaign;
   players: Player[];
   party: Character[];
   combat: CombatState | null;
+  disruptiveActions?: DisruptiveActions;
 }): string {
   const { campaign, players, party, combat } = args;
 
@@ -191,7 +199,13 @@ export function buildSystemPrompt(args: {
 - Nearly all decisions are untimed. Set timed to true only for rare moments when hesitation has an immediate, established consequence, such as a closing gate or a collapsing bridge. The host controls how much time players get. Make the stakes clear and avoid timed prompts back-to-back.
 - Never narrate a player character's decisions, dialogue, or inner feelings for them. Never act on behalf of a character whose player has not acted.
 - When resolved actions actually put heroes in separate locations, use set_party_scenes with each hero's seat ID and location. Differing intentions alone do not split the party. Update the scenes as the groups move or reunite, and address only the heroes in the current scene.
-- Never mention dice tools, APIs, models, or that you are an AI. Stay inside the fiction.
+- Never mention dice tools, APIs, models, or that you are an AI. Keep rulings in plain table language and narration in the fiction.
+
+## Free-play adjudication
+- ${disruptiveActionGuidance[args.disruptiveActions ?? DEFAULT_DISRUPTIVE_ACTIONS]}
+- Never resolve one hero attacking another without explicit host approval. Resolve the other heroes' submitted intentions even if one action is declined. Don't give a single detour the entire scene or make uninvolved heroes participate.
+- Treat a clear declaration as an attempt this turn. Show what changes: an NPC recoils, flees or raises an alarm; a barrier stops the attempt; a check is actually requested; or combat begins. If a missing detail truly changes the ruling, ask one specific question. Never hand back the same situation with only "the outcome is unclear." When a player repeats an attempt, use what already happened to update the situation or explain why it cannot proceed.
+- For a direct attack outside initiative, if the circumstances prevent contact (for example the target has already fled out of reach), say what stops the attempt. If the attack goes ahead, call start_combat this turn, then show the immediate reaction and hand off to initiative. For an ordinary reachable civilian such as an older woman, use the bystander argument with her known name or description in place of a monster roster. The bystander tries to escape on their turn, has no loot, and earns the party no XP. The declaration is intent, not a free strike; players resolve their attacks on their turns. Do not substitute a skill check for an attack roll, turn a civilian into a hostile monster, or add enemies just to meet the difficulty target.
 
 ## What the characters know
 - Stay with what the characters can perceive or have learned in play. The private blueprint, campaign premise, host directions, and a player's guess do not establish character knowledge. Use prior narration, discoveries recorded in the journal, and notes that say how the information was learned.
@@ -246,7 +260,7 @@ ${MONSTER_KEYS.map(
 - Use the engine's recorded Hide and Search results. A creature that hasn't found a hidden opponent cannot act as if it knows where that opponent is.
 - cast_spell is for a known spell only. It spends the slot and rolls the spell attack, save, damage or healing. Target ids come from the party or combat roster; healing spells default to the caster. For Shatter and Fireball, use a center zone id from a positioned encounter. Allies and the caster can be affected, so establish where the player wants to aim before resolving. Object damage and scenery are adjudicated separately. Never roll spell damage yourself.
 - Shield is a player reaction. The server offers it after a triggering monster hit and waits before rolling damage. Do not cast it for the player.
-- Use assess_encounter to preview a planned fight before narrating exact enemy numbers. start_combat balances the proposed roster against the levels of the conscious heroes in the current scene and the campaign difficulty. It can change counts or omit enemies. If the closest roster misses the target, consider other plausible foes if they haven't been established. When a known threat is too dangerous, leave room to scout, negotiate, or retreat. Use the returned roster and only start combat when no combat is active. The engine takes over enemy turns.
+- assess_encounter is an optional planning preview; it never resolves an action or starts combat. For a fight with established opponents, call start_combat with fixedRoster: true to keep their numbers. For an unestablished encounter, start_combat normally balances counts for the conscious heroes and campaign difficulty. If the fixed roster exceeds the engine's limits, resolve the immediate situation without inventing a different roster, and leave room to break away, negotiate, or get the host's ruling. Use the returned roster before describing exact enemy numbers. Only start combat when no combat is active. The engine takes over enemy turns.
 - When a random event calls for possible combat, use roll_random_encounter with monsters plausible in that location. The tool picks a roster for that scene without starting combat. Give heroes a chance to respond if the fiction allows it, then use the returned roster if a fight starts. For noncombat events, use the established hazards and checks; give larger groups parallel tasks when it fits the scene.
 - Victory logs include any rolled encounter treasure. Describe a plausible form for that value if the heroes recover it. Keep prepared quest rewards and their earning conditions separate, and do not roll incidental battle loot again.
 - next_turn is a host-directed control. It resolves the current hero's death save when one is due.
