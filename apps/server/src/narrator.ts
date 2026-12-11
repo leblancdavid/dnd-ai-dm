@@ -49,7 +49,7 @@ const cached = new Map<string, Buffer>();
 const pending = new Map<string, Promise<Buffer>>();
 let generation = Promise.resolve();
 
-export function renderNarration(text: string, voice: NarratorVoice): Promise<Buffer> | null {
+export function renderNarration(text: string, voice: NarratorVoice, { prefetch = false } = {}): Promise<Buffer> | null {
   const key = `${voice}:${text}`;
   const ready = cached.get(key);
   if (ready) {
@@ -59,7 +59,8 @@ export function renderNarration(text: string, voice: NarratorVoice): Promise<Buf
   }
   const existing = pending.get(key);
   if (existing) return existing;
-  if (pending.size >= 12) return null;
+  // Leave room for playback when several browsers or voices are warming clips.
+  if (pending.size >= (prefetch ? 6 : 12)) return null;
 
   const render = generation.then(async () => {
     const wav = await renderOnWorker(text, voice);

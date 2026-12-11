@@ -673,10 +673,12 @@ export const ScenarioSchema = z.object({
   setting: z.string().describe("Where and when the story takes place"),
   tone: z.string().describe("The emotional register, e.g. grim, heroic, whimsical"),
   worldIntroduction: z.string().trim().min(1).max(1000)
-    .describe("One or two spoiler-free read-aloud paragraphs that establish the starting region through everyday life and local customs"),
+    .describe("Spoiler-free read-aloud prose that zooms from the world and continent through the country or territory to the starting region"),
   openingScene: z
     .string().trim().min(1)
-    .describe("Second-person read-aloud narration that lets the party arrive and take in their surroundings before one event introduces the immediate problem"),
+    .describe("Second-person read-aloud narration establishing the party's immediate surroundings and shared situation before character introductions"),
+  openingHook: z.string().trim().min(1)
+    .describe("The read-aloud event after the character introductions that introduces the immediate problem"),
   openingDecision: OpeningDecisionSchema.optional()
     .describe("One question and two to four suggested actions tied to the immediate opening scene"),
   quest: z.string().trim().min(1).max(300).describe("The immediate objective that starts the adventure"),
@@ -861,7 +863,7 @@ export type DmEvent =
 export type TableEvent =
   | { type: "snapshot"; state: TableState }
   | { type: "message"; message: ChatMessage }
-  | { type: "narration-draft"; messageId: string }
+  | { type: "narration-draft"; messageId: string; part: number }
   | { type: "narration-clip"; clip: NarrationClip; elapsedMs?: number }
   | { type: "scene-image"; messageId: string }
   | { type: "scene-images-expired"; messageIds: string[] }

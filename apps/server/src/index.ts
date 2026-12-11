@@ -220,7 +220,7 @@ import { narratorPreview, renderNarration } from "./narrator";
 import { generateSceneImage, SceneImageError, sceneImagesConfigured } from "./scene-image";
 import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
-import { storyNarration } from "./story-narration";
+import { openingBackdrop, openingHookSeparator, openingWithParty, storyNarration } from "./story-narration";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { buildTools, createToolContext, resolveSkillCheck } from "./tools";
 
@@ -374,8 +374,8 @@ function sharesNarration(session: CampaignPlay["session"]): boolean {
 }
 
 function waitForNarration(message: ChatMessage, play: CampaignPlay): Promise<void> | undefined {
-  const { campaignId, id: messageId } = message;
-  if (!message.narration?.length || !sharesNarration(play.session) ||
+  const { campaignId, id: messageId, narration } = message;
+  if (!narration?.length || !sharesNarration(play.session) ||
     ![...(connections.get(campaignId) ?? [])].some(({ narrator }) => narrator)) return;
 
   return new Promise((resolve) => {
@@ -385,7 +385,8 @@ function waitForNarration(message: ChatMessage, play: CampaignPlay): Promise<voi
       resolve();
     };
     // Fail open if the browser neither plays nor explicitly skips the passage.
-    const timeout = setTimeout(finish, 120_000);
+    const words = narration.join(" ").split(/\s+/).length;
+    const timeout = setTimeout(finish, Math.max(120_000, words * 500 + 30_000));
     timeout.unref();
     const draft = narrationDrafts.get(campaignId);
     sharedNarration.set(campaignId, { messageId, finish, clip: draft?.messageId === messageId ? draft.clip : undefined });
@@ -946,9 +947,10 @@ function disconnectPlayer(campaignId: string, playerId: string): void {
 
 const narrationDrafts = new Map<string, {
   messageId: string;
-  firstClip: string;
+  parts: string[];
   clip?: ActiveNarrationClip;
 }>();
+const narrationPrefetchParts = 4;
 
 type SecretAction = { message: ChatMessage; plannedCheck?: SkillCheckRound["actions"][number]["plannedCheck"] };
 
@@ -1061,18 +1063,22 @@ async function runTurnChain(
       // the DM is still streaming the rest of the turn.
       if (event.type === "tool-result") broadcastState(campaignId);
       broadcast(campaignId, event);
-      if (event.type !== "text" || narrationDrafts.has(campaignId)) return;
+      if (event.type !== "text") return;
+      const draft = narrationDrafts.get(campaignId);
+      if (draft && draft.parts.length >= narrationPrefetchParts) return;
       draftText += event.value;
       if (!event.value.includes("\n")) return;
 
       // Only prepare complete lines, so the cached clip matches the saved
       // narration even if the next text delta continues a paragraph.
       const completeText = draftText.slice(0, draftText.lastIndexOf("\n"));
-      const [firstClip] = storyNarration(completeText);
-      if (!firstClip) return;
-      narrationDrafts.set(campaignId, { messageId, firstClip });
-      broadcast(campaignId, { type: "narration-draft", messageId });
-      draftText = "";
+      const parts = storyNarration(completeText).slice(0, narrationPrefetchParts);
+      const previousCount = draft?.parts.length ?? 0;
+      if (parts.length <= previousCount) return;
+      narrationDrafts.set(campaignId, { ...draft, messageId, parts });
+      for (let part = previousCount; part < parts.length; part++) {
+        broadcast(campaignId, { type: "narration-draft", messageId, part });
+      }
     };
     const currentScene = play.session.partyScenes?.[0];
     const progress = campaignProgress(play);
@@ -1466,7 +1472,7 @@ async function createCampaign(
       session: { number: 1, status: "lobby", decision: null },
       pendingOpening: [
         "**The world**", scenario.worldIntroduction, "**Opening scene**", scenario.openingScene,
-      ].join("\n\n"),
+      ].join("\n\n") + openingHookSeparator + scenario.openingHook,
       ...(scenario.openingDecision && { openingDecision: scenario.openingDecision }),
       progress: {
         revision: 0,
@@ -1676,21 +1682,28 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   const sharedAudioError = { error: "Narration is playing from the DM’s screen." };
   if (audioIsShared()) return reply.code(403).send(sharedAudioError);
   const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
+  if ("opening" in source) {
+    const { pendingOpening } = getCampaignPlay(auth.campaign.id);
+    if (!prefetch || !pendingOpening) return reply.code(404).send({ error: "There is no story narration for this passage." });
+    const parts = storyNarration(openingBackdrop(pendingOpening)).slice(0, narrationPrefetchParts);
+    if (!parts.length) return reply.code(404).send({ error: "There is no story narration for this passage." });
+    for (const part of parts) {
+      void renderNarration(part, voice, { prefetch })?.catch((error) => request.log.warn(error, "Kokoro opening prefetch failed"));
+    }
+    return reply.code(202).send();
+  }
   const draft = prefetch || (auth.player.role === "dm" && sharedMode()) ? narrationDrafts.get(auth.campaign.id) : undefined;
   const saved = "messageId" in source ? getMessage(auth.campaign.id, source.messageId) : null;
   let text: string | undefined;
   if ("preview" in source) {
     text = narratorPreview;
-  } else if ("opening" in source) {
-    const { pendingOpening } = getCampaignPlay(auth.campaign.id);
-    if (prefetch && pendingOpening) [text] = storyNarration(pendingOpening);
   } else {
     text = saved ? (!saved.privateTo ? saved.narration?.[source.part] : undefined)
-      : draft?.messageId === source.messageId && source.part === 0 ? draft.firstClip : undefined;
+      : draft?.messageId === source.messageId && (prefetch || source.part === 0) ? draft.parts[source.part] : undefined;
   }
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
 
-  const audio = renderNarration(text, voice);
+  const audio = renderNarration(text, voice, { prefetch });
   if (!audio) return reply.code(503).send({ error: "The host’s narrator is busy. Try again in a moment." });
   if (prefetch) {
     // The playback request shares the same in-flight render, or gets the
@@ -1811,7 +1824,13 @@ app.patch("/api/table/session", async (request, reply) => {
       delete play.pendingOpening;
       play.openingDecision ??= play.pendingOpeningDecision ?? legacyOpeningDecision(pendingOpening);
       play.pendingOpeningDecision = play.openingDecision;
-      const opening = dmMessage(campaignId, pendingOpening, storyNarration(pendingOpening));
+      const characters = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
+      const party = getPlayers(campaignId).flatMap(({ role, characterId }) => {
+        const character = role === "player" && characterId ? characters.get(characterId) : undefined;
+        return character ? [character] : [];
+      });
+      const content = openingWithParty(pendingOpening, party);
+      const opening = dmMessage(campaignId, content, storyNarration(content));
       const playback = waitForNarration(opening, play);
       if (playback) {
         resolving.add(campaignId);
@@ -1913,7 +1932,7 @@ app.post("/api/table/story/restart", async (request, reply) => {
   const restarted: CampaignPlay = {
     plan: play.plan,
     session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, storyDetail, disruptiveActions },
-    pendingOpening: opening.content,
+    pendingOpening: openingWithParty(opening.content, []),
     openingDecision: play.openingDecision ?? legacyOpeningDecision(opening.content),
   };
   restarted.progress = {

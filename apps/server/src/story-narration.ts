@@ -1,4 +1,31 @@
-import { EXPLORATION_LABELS, isNarrationStatusHeading, storyNarrationParts, type ToolEvent } from "@dnd/shared";
+import { EXPLORATION_LABELS, isNarrationStatusHeading, storyNarrationParts, type Character, type ToolEvent } from "@dnd/shared";
+
+export const openingHookSeparator = "\n\n**The story begins**\n\n";
+const openingPartySeparator = "\n\n**The party**\n\n";
+
+export function openingBackdrop(opening: string): string {
+  const hook = opening.indexOf(openingHookSeparator);
+  const backdrop = hook < 0 ? opening : opening.slice(0, hook);
+  const party = backdrop.lastIndexOf(openingPartySeparator);
+  return party < 0 ? backdrop : backdrop.slice(0, party);
+}
+
+export function openingWithParty(opening: string, party: Character[]): string {
+  const hook = opening.indexOf(openingHookSeparator);
+  if (hook < 0) return opening;
+  const backdrop = openingBackdrop(opening);
+  if (!party.length) return backdrop + opening.slice(hook);
+
+  const introductions = party.map(({ name, ancestry, className }) => {
+    const identity = `${ancestry} ${className}`.replace(/\s+/g, " ");
+    const article = /^[aeiou]/i.test(identity) ? "an" : "a";
+    return `Here with you is ${name.replace(/\s+/g, " ")}, ${article} ${identity}.`;
+  });
+  return backdrop + openingPartySeparator + [
+    ...introductions,
+    "As you get your bearings, picture what the others can see your character doing.",
+  ].join("\n\n") + opening.slice(hook);
+}
 
 const legacyRulesLog = /(?:\b\d+ vs (?:AC|DC) \d+\b|\bends their turn\.$|\bDodges until the start of their next turn\.$|\bends concentration on\b|\bregains \d+ HP\b|\bmoves \d+ ft to\b)/i;
 const legacyJournalHeadings = new Set(Object.values(EXPLORATION_LABELS));

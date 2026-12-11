@@ -313,10 +313,12 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "narration-draft": {
-          setDraft((previous) => previous && { ...previous, messageId: event.messageId });
+          if (event.part === 0) {
+            setDraft((previous) => previous && { ...previous, messageId: event.messageId });
+          }
           if (readAloudRef.current && !sharedAudioRef.current) {
-            const source = { messageId: event.messageId, part: 0 };
-            if (narratesForTable) {
+            const source = { messageId: event.messageId, part: event.part };
+            if (narratesForTable && event.part === 0) {
               let supplySavedParts!: (parts: NarrationSource[]) => void;
               const continuation = new Promise<NarrationSource[]>((resolve) => { supplySavedParts = resolve; });
               const playback: NonNullable<typeof draftPlayback> = {

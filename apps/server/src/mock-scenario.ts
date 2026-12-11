@@ -123,14 +123,12 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
     setting,
     tone,
     worldIntroduction: [
+      "In the world of Estrel, the seas set the rhythm of life. On the continent of Veyra, the river country of Alderreach measures the seasons by how far its waters climb. In the lowlands of that country lies the Reedwater Marsh.",
       "On a clear day in the Reedwater Marsh, you can see the next village from the one you're standing in. Getting there is another matter. The towns sit on islands of high ground, linked by raised roads that vanish in a good rain.",
-      "Most families fish or ferry travelers. At dusk, they leave a lamp in a window facing the water, so anyone still out in a boat can tell where there's solid ground. On rainy nights, those little lights are often all you can see.",
+      "Most families fish or ferry travelers. At dusk they set lamps in their windows to guide boats to solid ground.",
     ].join("\n\n"),
-    openingScene: [
-      "By dusk, you're at a roadside inn with a blue lantern painted on its sign: the Drowned Lantern. Water drips off the eaves onto boots lined up to dry. Inside, the common room smells of peat smoke and onions.",
-      "Two ferrymen are mending a net beside the hearth, talking over the scrape of chairs. You have a dry place to sit and a clear view down the old road. A woman in a blue apron sets a lamp on the sill and stays at the window, watching.",
-      "A deep bell note rolls in from the marsh. For a heartbeat, the water outside runs backward. The ferrymen fall silent. The woman turns. “I'm Mara Vell. My brother followed that sound down the old road and hasn't come back. Please, find what's happening out there before the water reaches the houses. If you see him, bring him home.”",
-    ].join("\n\n"),
+    openingScene: "By dusk, you're sharing shelter from the rain at the Drowned Lantern, a roadside inn. The common room smells of peat smoke and onions. Two ferrymen mend a net by the hearth. A woman in a blue apron sets a lamp on the sill and watches the old road.",
+    openingHook: "A deep bell note rolls in from the marsh. For a heartbeat, the water outside runs backward. The ferrymen fall silent. The woman turns. “I'm Mara Vell. My brother followed that sound down the old road and hasn't come back. Please, find what's happening out there before the water reaches the houses. If you see him, bring him home.”",
     openingDecision: {
       question: "What do you do first?",
       suggestions: ["Ask Mara about her brother", "Check how quickly the road is flooding", "Follow the old road toward the bell"],

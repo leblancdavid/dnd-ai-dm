@@ -3249,6 +3249,11 @@ it("waits for the host and delivers the opening and resume to connected players"
   }));
   assert.equal((await table(host.token)).onlinePlayerIds.length, 2);
 
+  for (const [index, token] of playerTokens.entries()) {
+    assert.equal((await api("POST", "/api/table/characters", {
+      token, body: { name: `Marsh Hero ${index}`, className: "ranger", ancestry: "Elf", backstory: "A secret past." },
+    })).status, 200);
+  }
   await Promise.all([startSession(host.token), startSession(host.token)]);
   await Promise.all(readers.map(async (reader) => {
     const { play } = await nextEvent(reader, "campaign-play");
@@ -3256,9 +3261,11 @@ it("waits for the host and delivers the opening and resume to connected players"
     assert.equal(play.session.number, 1);
     assert.equal(play.openingArea?.name, "Drowned Lantern");
     const { message } = await nextEvent(reader, "message");
-    assert.match(message.content, /^\*\*The world\*\*[\s\S]*\*\*Opening scene\*\*/);
+    assert.match(message.content, /^\*\*The world\*\*[\s\S]*\*\*Opening scene\*\*[\s\S]*Marsh Hero 0, an Elf ranger[\s\S]*Marsh Hero 1, an Elf ranger[\s\S]*A deep bell note/);
     assert.ok(message.narration?.length);
-    assert.doesNotMatch(message.narration.join("\n"), /(^|\n)(The world|Opening scene)(\n|$)/i);
+    const spoken = message.narration.join("\n");
+    assert.match(spoken, /Drowned Lantern[\s\S]*Marsh Hero 0[\s\S]*Marsh Hero 1[\s\S]*A deep bell note/);
+    assert.doesNotMatch(spoken, /(^|\n)(The world|Opening scene|The party|The story begins)(\n|$)|A secret past\./i);
   }));
   assert.equal((await table(playerToken)).messages.length, 1);
 
@@ -3315,6 +3322,7 @@ it("waits for the host and delivers the opening and resume to connected players"
   })).status, 202);
   const [reader] = readers;
   const draft = await nextEvent(reader, "narration-draft");
+  assert.equal(draft.part, 0);
   const draftRequest = { voice: "bm_fable", source: { messageId: draft.messageId, part: 0 } };
   // A complete first passage can be prepared before the turn can be played.
   assert.ok(!(await table(playerToken)).messages.some(({ id }) => id === draft.messageId));
@@ -3323,6 +3331,9 @@ it("waits for the host and delivers the opening and resume to connected players"
     token: restored.token, body: { ...draftRequest, prefetch: true },
   })).status, 404);
   assert.ok((await nextEvent(reader, "text")).value.trim());
+  const nextDraft = await nextEvent(reader, "narration-draft");
+  assert.equal(nextDraft.messageId, draft.messageId);
+  assert.equal(nextDraft.part, 1);
   const saved = (await nextEvent(reader, "message")).message;
   assert.equal(saved.id, draft.messageId);
   assert.ok(saved.narration?.length);
@@ -3334,11 +3345,6 @@ it("waits for the host and delivers the opening and resume to connected players"
     }
   }
 
-  for (const [index, token] of playerTokens.entries()) {
-    assert.equal((await api("POST", "/api/table/characters", {
-      token, body: { name: `Hero ${index}`, className: "rogue", ancestry: "Human" },
-    })).status, 200);
-  }
   const round = (await table(host.token)).play.session.decision!;
   const secret = "I hide the amber key in my boot.";
   const answerUrl = `/api/table/decisions/${round.id}/answer`;

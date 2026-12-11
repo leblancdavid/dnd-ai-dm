@@ -280,11 +280,13 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   const allowOpeningAudio = Promise.withResolvers<void>();
   const allowTurnAudio = Promise.withResolvers<void>();
   const firstTurnRequest = Promise.withResolvers<boolean>();
+  const nextTurnPrefetch = Promise.withResolvers<string>();
   let openingId: string | undefined;
   let turnFirstRequests = 0;
   await dm.route("**/api/table/narration", async (route) => {
     const { source, prefetch } = route.request().postDataJSON();
     if (prefetch) {
+      if (source.messageId && source.part === 1) nextTurnPrefetch.resolve(source.messageId);
       await route.fulfill({ status: 202 });
       return;
     }
@@ -331,7 +333,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   for (const { viewer } of players) {
     await expect(viewer.getByText("The next prompt will appear after the DM’s narration.")).toBeVisible();
     await expect(viewer.getByText("Waiting for narration…")).toBeVisible();
-    await expect(viewer.getByText(/On a clear day in the Reedwater Marsh/)).toHaveCount(0);
+    await expect(viewer.getByText(/In the world of Estrel/)).toHaveCount(0);
     await expect(viewer.getByRole("region", { name: "What do you do first?" })).toBeHidden();
   }
   allowOpeningAudio.resolve();
@@ -351,6 +353,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   }));
   const waiting = await json<TableState>(await request.get("/api/table", { headers: players[0].headers }));
   expect(waiting.turn.narrationMessageId).toBe(waiting.messages.at(-1)?.id);
+  expect(await nextTurnPrefetch.promise).toBe(waiting.turn.narrationMessageId);
   expect(waiting.play.session.decision).toBeNull();
   expect((await request.post("/api/table/narration/finished", {
     headers: players[0].headers, data: { messageId: waiting.messages.at(-1)?.id },
