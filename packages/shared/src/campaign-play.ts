@@ -31,7 +31,13 @@ export const CAMPAIGN_SCOPE = {
 } as const;
 
 const monsterRoster = z.array(key).max(6);
-const milestone = z.object({ areaId: key, objective: detail });
+const skillChallenges = z.array(z.object({
+  trigger: detail.describe("The situation and hero's approach that make this check relevant."),
+  check: SkillCheckSchema.pick({ skill: true, dc: true, reason: true }),
+  success: detail.describe("What the heroes gain or can do differently on success."),
+  setback: detail.describe("A concrete cost or complication on failure and a way play can continue."),
+})).min(2).max(4).describe("Distinct opportunities for consequential skill checks on the act's main route.");
+const milestone = z.object({ areaId: key, objective: detail, skillChallenges: skillChallenges.optional() });
 const clue = z.object({ revelation: detail, discovery: detail, fallback: detail });
 const climax = z.object({
   encounterIndex: z.number().int().min(0).max(15).describe("Zero-based index of the final act's main-story combat encounter."),
@@ -102,7 +108,7 @@ export const CampaignBlueprintSchema = z.object({
 // Existing plans and backups may omit the new fields; generation must supply them.
 export const GeneratedBlueprintSchema = CampaignBlueprintSchema.extend({
   mainStory: CampaignBlueprintSchema.shape.mainStory.extend({
-    milestones: z.array(milestone.extend({ clue })).min(1).max(12),
+    milestones: z.array(milestone.extend({ clue, skillChallenges })).min(1).max(12),
     climax,
   }),
   encounters: z.array(encounter.extend({ prep: encounterPrep })).min(1).max(16),

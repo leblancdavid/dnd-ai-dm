@@ -2,6 +2,7 @@ import { CAMPAIGN_SCOPE, DEFAULT_STORY_LANGUAGE, type Scenario, type StoryLangua
 
 type Blueprint = Scenario["blueprint"];
 type Encounter = Blueprint["encounters"][number];
+type Milestone = Blueprint["mainStory"]["milestones"][number];
 type Scene = Omit<Encounter, "prep" | "monsterKeys"> & Pick<Encounter["prep"], "trigger" | "aftermath">;
 
 const openingAreas = [
@@ -22,7 +23,21 @@ const chapters = [
         discovery: "Reconstruct the route from Tern's chart.",
         fallback: "Watch on driftwood from the causeway: it grounds on the raised path.",
       },
-    },
+      skillChallenges: [
+        {
+          trigger: "A hero compares the torn chart with the poles visible from the watch hut.",
+          check: { skill: "investigation" as const, dc: 10, reason: "Reconstruct the route from the torn chart" },
+          success: "Find the raised route and its sheltered marker platform before the surge.",
+          setback: "The chart's edge is illegible. Watching the driftwood reveals the route, but the surge reaches it first.",
+        },
+        {
+          trigger: "A hero pushes across the raised path through the surge.",
+          check: { skill: "athletics" as const, dc: 15, reason: "Reach the stable bank against the surge" },
+          success: "Reach the bank before the sluice approach floods and secure a line for the others.",
+          setback: "The current forces the hero back to the marker platform. The party can wait there until the water recedes.",
+        },
+      ],
+    } satisfies Milestone,
     sideStory: { title: "The false markers", areaId: "watch", hook: "Tern needs witnesses to check the marker poles.", outcome: "Expose the false route or Tern posts a warning alone." },
     history: { event: "The flood watch was abandoned after a disputed warning.", presentDayImpact: "The old charts are useful but the town no longer follows them." },
     reward: { areaId: "watch", title: "Watcher’s cache", condition: "Help Tern mark the raised path.", loot: "Two lanterns and a vial of lamp oil." },
@@ -42,7 +57,21 @@ const chapters = [
         discovery: "Ivo reads the old sluice charter aloud.",
         fallback: "Ansel kept a copy of the charter in the inn.",
       },
-    },
+      skillChallenges: [
+        {
+          trigger: "A hero searches the disordered archive for the relief-channel charter.",
+          check: { skill: "investigation" as const, dc: 10, reason: "Find the relief-channel charter" },
+          success: "Present the instructions and the council's old duty to maintain the channel while the council is still in session.",
+          setback: "The meeting ends before the charter is found. Ansel has a copy, but recruiting workers now means canvassing them directly.",
+        },
+        {
+          trigger: "A hero asks skeptical mill owners to send workers despite the threat to the mill yard.",
+          check: { skill: "persuasion" as const, dc: 15, reason: "Win the mill owners' support" },
+          success: "The owners send workers who can clear the channel and move mill equipment before the surge.",
+          setback: "The owners keep their workers at the mill. Volunteers can clear the channel, but there is no time left to move the equipment.",
+        },
+      ],
+    } satisfies Milestone,
     sideStory: { title: "The locked stores", areaId: "hall", hook: "Ivo asks for help releasing winter stores to displaced families.", outcome: "Secure rations or leave Ivo to organize a smaller pantry." },
     history: { event: "The council diverted the relief channel to supply the mill.", presentDayImpact: "Opening the old channel saves streets but floods the mill yard." },
     reward: { areaId: "hall", title: "Council stores", condition: "Secure approval to open the stores.", loot: "One day's rations per hero and one healer's kit for the party." },
@@ -63,7 +92,21 @@ const chapters = [
         discovery: "Sella points it out from the landing.",
         fallback: "The path appears on the reverse of the relief-channel charter.",
       },
-    },
+      skillChallenges: [
+        {
+          trigger: "A hero tries to keep the ferry alongside the landing as its mooring frays.",
+          check: { skill: "athletics" as const, dc: 15, reason: "Hold the ferry against the current" },
+          success: "Keep the ferry stable long enough to secure a fresh line and finish boarding.",
+          setback: "The ferry drifts beyond boarding reach. Sella can guide the remaining families to the slower towpath.",
+        },
+        {
+          trigger: "A hero scouts through the willows to find and mark the higher landing before evacuees arrive.",
+          check: { skill: "survival" as const, dc: 10, reason: "Find the high approach through the willows" },
+          success: "Mark a route families can follow without waiting for a guide.",
+          setback: "The first trail leads to flooded ground. The charter shows the high route, but the first families must wait for someone to guide them.",
+        },
+      ],
+    } satisfies Milestone,
     sideStory: { title: "The ferrier’s log", areaId: "ferry", hook: "Sella wants a passenger ledger recovered from a half-sunk boat.", outcome: "Account for the households or leave Sella to ask at each shelter." },
     history: { event: "The ferry replaced a towpath cut into the old embankment.", presentDayImpact: "The path survives even when the ferry cannot cross." },
     reward: { areaId: "ferry", title: "Ferrier’s thanks", condition: "Recover the ledger.", loot: "12 silver pieces and a length of silk rope." },
@@ -188,6 +231,20 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
               discovery: "Read the diagram beside the sluice controls.",
               fallback: "Ansel explains the seal when asked, or the party can see the cracks close each time the bell rings.",
             },
+            skillChallenges: [
+              {
+                trigger: "A hero studies the vibrating fittings and how the cracks respond to each toll.",
+                check: { skill: "investigation", dc: 10, reason: "Trace what is stopping the bell from ringing freely" },
+                success: "Identify the final fitting that must stay in place, and show the goblins how close they are to breaking the seal.",
+                setback: "The fittings are hard to distinguish under the spray. The next toll exposes the closing cracks, but the surge makes the lower stair unsafe.",
+              },
+              {
+                trigger: "A hero bargains with the goblins to leave the last fitting while there is still a way out.",
+                check: { skill: "persuasion", dc: 15, reason: "Convince the scavengers to leave the final fitting" },
+                success: "They give up the fitting for safe passage, leaving time to free the bell before the surge.",
+                setback: "They insist on taking it. The party can intervene or reach the relief wheel from the upper landing and risk flooding the mill yard.",
+              },
+            ],
           },
         ],
         climax: {

@@ -6,7 +6,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { EventSourceParserStream } from "eventsource-parser/stream";
-import { CAMPAIGN_CREATION_STREAM, type CampaignCreationEvent, type Character, type SessionResponse, type TableEvent, type TableState } from "@dnd/shared";
+import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, type CampaignCreationEvent, type Character, type SessionResponse, type TableEvent, type TableState } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 
 const directory = mkdtempSync(path.join(tmpdir(), "lorekeeper-chatgpt-"));
@@ -43,6 +43,22 @@ function events(...items: object[]) {
     headers: { "content-type": "text/event-stream" },
   });
 }
+
+test("requires skill challenges on generated acts while accepting existing prepared campaigns", () => {
+  const scenario = mockScenario(brief);
+  assert.ok(ScenarioSchema.safeParse(scenario).success);
+  const { skillChallenges, ...milestone } = scenario.blueprint.mainStory.milestones[0];
+  const blueprint = {
+    ...scenario.blueprint,
+    mainStory: { ...scenario.blueprint.mainStory, milestones: [milestone] },
+  };
+  assert.ok(!ScenarioSchema.safeParse({ ...scenario, blueprint }).success);
+  assert.ok(CampaignPlanSchema.safeParse({
+    ...blueprint, ruleset: RULESET, length: brief.length, partyRange: brief.partyRange,
+  }).success);
+  scenario.blueprint.mainStory.milestones[0].skillChallenges = skillChallenges.slice(0, 1);
+  assert.ok(!ScenarioSchema.safeParse(scenario).success);
+});
 
 test("connects a local host, refreshes the plan token, and generates and narrates a campaign", async (t) => {
   const { publicKey, privateKey } = await generateKeyPair("RS256");
@@ -167,7 +183,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
          assert.ok(body.input[0].tools.some(({ name }: { name: string }) => name === "roll_dice"));
         if (narrationRequests === 1) {
-          const referenceLine = body.instructions.split("## Prior public references\n")[1].split("\n")[0];
+           const blueprint = JSON.parse(body.instructions.split("## Private campaign blueprint\n")[1].split("\n")[0]);
+           assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges, mockScenario(brief).blueprint.mainStory.milestones[0].skillChallenges);
+           const referenceLine = body.instructions.split("## Prior public references\n")[1].split("\n")[0];
           const { npcs, places } = JSON.parse(referenceLine);
           assert.deepEqual(npcs.map(({ name }: { name: string }) => name), ["Mara Vell"]);
           assert.match(npcs[0].excerpts[0], /I'm Mara Vell/);
