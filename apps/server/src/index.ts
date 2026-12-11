@@ -20,6 +20,7 @@ import {
   CampaignDifficultySchema,
   CampaignProgressCommandSchema,
   CombatActionSchema,
+  CombatRulingInputSchema,
   DEFAULT_DECISION_SECONDS,
   DecisionTimeSecondsSchema,
   EndConcentrationSchema,
@@ -175,6 +176,7 @@ import {
   importCampaign,
 } from "./campaign-archive";
 import { applyProgressCommand } from "./campaign-progress";
+import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn } from "./dm";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
@@ -396,6 +398,7 @@ function buildState(player: Player): TableState {
     onlinePlayerIds: onlinePlayerIds(campaign.id),
     play: playView(play, me.id, me.role),
     ...(me.role === "dm" && env.openaiKey && { sceneImagesEnabled: true }),
+    ...(me.role === "dm" && !env.mock && { combatRulingSuggestionsEnabled: true }),
     ...(me.role === "dm" && play.plan ? { plan: play.plan } : {}),
   };
 }
@@ -2182,7 +2185,7 @@ app.post("/api/table/combat/start", async (request, reply) => {
 app.post("/api/table/actions", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
-  const { content } = SendMessageSchema.parse(request.body);
+  const { content, turnId } = SendMessageSchema.parse(request.body);
   const campaignId = auth.campaign.id;
   const blocked = playBlocked(campaignId, auth.player.role === "dm");
   if (blocked) return reply.code(409).send({ error: blocked });
@@ -2197,6 +2200,9 @@ app.post("/api/table/actions", async (request, reply) => {
   if (pendingCombatReaction(pendingCombat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (pendingCombat?.active && pendingCombat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const turn = computeTurn(campaignId);
+  if (turnId && (!pendingCombat?.active || turnId !== combatTurn(pendingCombat).id)) {
+    return reply.code(409).send({ error: "That combat turn has already changed." });
+  }
   if (turn.mode === "exploration" && auth.player.role === "player") {
     return reply.code(409).send({ error: "Respond to the current free-play prompt to submit an action." });
   }
@@ -2228,6 +2234,24 @@ app.post("/api/table/actions", async (request, reply) => {
     toolEvents: [],
     createdAt: new Date().toISOString(),
   };
+  if (pendingCombat?.active && turn.mode === "combat" && auth.player.role === "player") {
+    const combat = pendingCombat;
+    const actor = currentCombatant(combat);
+    if (!actor || !canConcentrate(actor)) return reply.code(409).send({ error: "This hero cannot act right now." });
+    if (combat.turn?.proposal) return reply.code(409).send({ error: "Resolve or withdraw the current proposal first." });
+    inTransaction(() => {
+      saveCombat(campaignId, {
+        ...combat,
+        turn: { ...combatTurn(combat), proposal: { id: newId(), content } },
+      });
+      insertMessage(message);
+      touchCampaign(campaignId);
+    });
+    broadcastMessage(message);
+    broadcastState(campaignId);
+    return reply.code(202).send({ ok: true, turn });
+  }
+
   const play = getCampaignPlay(campaignId);
   if (emptyAutomaticDecision(play.session.decision)) {
     play.session.decision = null;
@@ -2238,12 +2262,6 @@ app.post("/api/table/actions", async (request, reply) => {
   }
   touchCampaign(campaignId);
 
-  // Free-text combat intent goes to the host. Only structured commands apply
-  // player combat mechanics or end the player's turn.
-  if (turn.mode === "combat" && auth.player.role === "player") {
-    return reply.code(202).send({ ok: true, turn });
-  }
-
   const instruction = `The host (${auth.player.name}) has sent a direction to the table: "${content}". Follow it while staying consistent with the fiction; resolve any required rolls with tools.`;
 
   void runTurnChain(
@@ -2252,6 +2270,100 @@ app.post("/api/table/actions", async (request, reply) => {
     auth.player.id,
   );
   return reply.code(202).send({ ok: true, turn: computeTurn(campaignId) });
+});
+
+app.post("/api/table/combat/rulings/suggest", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth || auth.player.role !== "dm") return unauthorized(reply);
+  if (env.mock) return reply.code(503).send({ error: "An AI provider is required for ruling suggestions." });
+  const { id } = z.object({ id: z.string().min(1).max(200) }).parse(request.body);
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  const combat = getCombat(campaignId);
+  const proposal = combat?.turn?.proposal;
+  const actor = combat && currentCombatant(combat);
+  const hero = actor && getCharacterById(actor.id);
+  if (!combat?.active || proposal?.id !== id || !hero) {
+    return reply.code(409).send({ error: "That combat proposal is no longer pending." });
+  }
+  try {
+    const draft = await suggestCombatRuling({
+      intent: proposal.content,
+      hero: { name: hero.name, className: hero.className, level: hero.level, skills: hero.skills },
+      encounter: combat.combatants.filter(({ hp, withdrawn }) => hp > 0 && !withdrawn)
+        .map(({ name, zoneId }) => {
+          const zone = combat.layout?.zones.find(({ id }) => id === zoneId);
+          return zone ? `${name} in ${zone.name}` : name;
+        }).join("; "),
+      recentStory: getMessages(campaignId).filter(({ narration, privateTo }) => !privateTo && narration?.length)
+        .slice(-3).map(({ narration }) => narration!.join(" ").slice(0, 600)),
+    });
+    if (getCombat(campaignId)?.turn?.proposal?.id !== id) {
+      return reply.code(409).send({ error: "That combat proposal is no longer pending." });
+    }
+    return draft;
+  } catch (error) {
+    request.log.warn({ err: error }, "Combat ruling suggestion failed");
+    return reply.code(502).send({ error: "The AI couldn't suggest a ruling. You can still rule manually." });
+  }
+});
+
+app.post("/api/table/combat/rulings", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const input = CombatRulingInputSchema.parse(request.body);
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  const combat = getCombat(campaignId);
+  const proposal = combat?.turn?.proposal;
+  const actor = combat && currentCombatant(combat);
+  if (!combat?.active || proposal?.id !== input.id || actor?.kind !== "pc") {
+    return reply.code(409).send({ error: "That combat proposal is no longer pending." });
+  }
+  const host = auth.player.role === "dm";
+  if (!host && (input.kind !== "dismiss" || actor.playerId !== auth.player.id)) {
+    return reply.code(403).send({ error: "Only the host can rule; only the host or proposing player can dismiss." });
+  }
+  if (resolving.has(campaignId) || pendingCombatReaction(combat) || combat.turn?.pendingAttack) {
+    return reply.code(409).send({ error: "Finish the pending combat prompt or action first." });
+  }
+  const character = getCharacterById(actor.id);
+  if (!character) return reply.code(409).send({ error: "This hero is no longer at the table." });
+
+  const applied = inTransaction(() => {
+    const next = input.kind === "dismiss"
+      ? {
+        ok: true as const,
+        state: { ...combat, turn: { ...combatTurn(combat), proposal: undefined } },
+        content: `${actor.name}'s proposal was ${host ? "dismissed by the host" : "withdrawn"}: ${input.reason}`,
+        result: { summary: host ? "Dismissed" : "Withdrawn" },
+      }
+      : resolveCombatRuling(combat, character, input, getCampaignPlay(campaignId).session.difficulty);
+    if (!next.ok) return next;
+    const outcome = combatOutcome(next.state);
+    const advanced = outcome !== "ongoing" || currentCombatant(next.state)?.hp === 0
+      ? advanceTurn(next.state) : { state: next.state, outcome };
+    persistCombat(campaignId, advanced.state);
+    const message = dmMessage(campaignId, next.content);
+    message.toolEvents = [{
+      name: "combat_ruling",
+      input: { ...input, intent: proposal.content, characterId: character.id, decidedBy: auth.player.name },
+      result: next.result,
+    }];
+    const messages = [message];
+    if (advanced.outcome !== "ongoing") messages.push(combatOutcomeMessage(campaignId, advanced.outcome, advanced.state));
+    for (const entry of messages) insertMessage(entry);
+    touchCampaign(campaignId);
+    return { ok: true as const, messages };
+  });
+  if (!applied.ok) return reply.code(409).send({ error: applied.error });
+  for (const message of applied.messages) broadcastMessage(message);
+  runMonsterTurns(campaignId);
+  broadcastState(campaignId);
+  broadcastTurn(campaignId);
+  return { ok: true, turn: computeTurn(campaignId) };
 });
 
 app.post("/api/table/combat/saves", async (request, reply) => {

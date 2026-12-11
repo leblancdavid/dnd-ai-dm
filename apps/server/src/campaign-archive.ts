@@ -339,6 +339,7 @@ export function importCampaign(input: unknown) {
         turn: {
           ...archive.combat.turn,
           id: newId(),
+          ...(archive.combat.turn.proposal && { proposal: { ...archive.combat.turn.proposal, id: newId() } }),
           ...(archive.combat.turn.opportunityPassed && {
             opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
           }),

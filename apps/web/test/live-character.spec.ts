@@ -80,6 +80,57 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(page.locator(".roll-result").filter({ hasText: /Save · d20/ })).toBeVisible();
 });
 
+test("a player proposes an improvised action and the host resolves it after reloading", async ({ page, browser, baseURL, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A ruined gatehouse", tone: "heroic" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const dmPage = await browser.newPage({ baseURL });
+  await dmPage.addInitScript(({ token, campaign, me }) => {
+    if (localStorage.getItem("lorekeeper.sessions.v1")) return;
+    localStorage.setItem("lorekeeper.sessions.v1", JSON.stringify([{
+      token, campaignId: campaign.id, campaignName: campaign.name, joinCode: campaign.joinCode,
+      role: me.role, playerName: me.name, playerId: me.id, updatedAt: campaign.updatedAt,
+    }]));
+    sessionStorage.setItem("lorekeeper.current.v1", token);
+  }, { token: host.token, campaign: host.state.campaign, me: host.state.me });
+  await dmPage.goto("/#/table");
+
+  await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
+  await page.getByLabel("Your name").fill("Ada");
+  const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
+  await page.getByRole("button", { name: "Join the table" }).click();
+  const { token } = await (await joined).json() as SessionResponse;
+  await json(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${token}` },
+    data: { name: "Ada", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: { monsters: [{ kind: "giant_rat", count: 1 }] },
+  }));
+
+  const composer = page.getByRole("textbox", { name: "What do you do?" });
+  await composer.fill("I drop the loose stone next to the giant rat.");
+  await page.getByRole("button", { name: "Act", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Withdraw proposal" })).toBeVisible();
+  await expect(composer).toBeDisabled();
+
+  const panel = dmPage.getByRole("region", { name: "Pending combat proposal" });
+  await expect(panel.getByText("I drop the loose stone next to the giant rat.")).toBeVisible();
+  await dmPage.reload();
+  await panel.getByLabel("Resolution").selectOption("ruling");
+  await panel.getByLabel("Outcome", { exact: true }).fill("The stone clips the giant rat.");
+  await panel.getByLabel("Apply damage").check();
+  await panel.getByLabel("Damage target").selectOption({ label: "Giant Rat" });
+  await panel.getByLabel("Damage amount").fill("2");
+  await panel.getByRole("button", { name: "Apply ruling" }).click();
+  await expect(panel).toBeHidden();
+  await expect(page.getByText(/The stone clips the giant rat.*2 bludgeoning damage/)).toBeVisible();
+  await expect(composer).toBeEnabled();
+  await dmPage.close();
+});
+
 test("open character sheets follow live progression, spell slots, and temporary armor", async ({ page: priestPage, browser, baseURL, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A roadside chapel", tone: "heroic" },

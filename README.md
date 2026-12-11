@@ -125,7 +125,10 @@ invent a roll or quietly heal a character.
   active hero's owner can choose a weapon attack or supported spell, select a
   target and slot where applicable, and explicitly end the turn. The server
   tracks actions and bonus-action spells and rejects stale or out-of-turn
-  commands. Free-text combat proposals go to the host for adjudication.
+  commands. Free-text combat proposals wait for a host ruling. The host can
+  ask the AI for an editable draft, then approve a check, saving throw, or
+  no-roll outcome. The engine logs the ruling and applies any action cost and
+  configured damage. Pending proposals survive reloads and backups.
 - **Per-device voice** — browser dictation and read-aloud; each player's audio
   stays on their own machine.
 - **Mock mode** — no API key needed. Canned narration lets you exercise the
@@ -362,6 +365,10 @@ suite verifies.
 - `DELETE /api/table/players/:id` — host removes a seat and unclaims its hero.
 - `POST /api/table/combat/start` — host starts a fight from chosen monsters.
 - `POST /api/table/actions` — submit a turn action (202; result arrives via SSE).
+- `POST /api/table/combat/rulings` — apply a host ruling to the pending proposal
+  or dismiss it. The proposing player can also withdraw it.
+- `POST /api/table/combat/rulings/suggest` — host-only AI draft for a pending
+  proposal. Drafting doesn't roll dice or change the encounter.
 - `POST /api/table/combat/actions` — active player attacks, casts a supported
   spell at a creature or zone, moves, Dashes, Disengages, Dodges, retreats, stabilizes an ally, rolls a
   death save, drinks a potion, uses Second Wind, or ends their turn using the

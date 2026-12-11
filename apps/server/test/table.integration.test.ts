@@ -439,6 +439,7 @@ describe("multiplayer turn loop", () => {
     const logged = await table(hostToken);
     assert.equal(logged.messages.at(-1)?.content, "I strike at the nearest goblin.");
     assert.equal(logged.turn.activePlayerId, actor.id);
+    assert.equal(logged.combat?.turn?.proposal?.content, "I strike at the nearest goblin.");
     const ended = await api("POST", "/api/table/combat/actions", {
       token: actor.token,
       body: { kind: "end-turn", turnId: beforeTurn },
@@ -449,6 +450,7 @@ describe("multiplayer turn loop", () => {
     assert.equal(after.turn.mode, "combat");
     assert.ok(after.turn.activePlayerId);
     assert.notEqual(combatTurn(after.combat).id, beforeTurn);
+    assert.equal(after.combat?.turn?.proposal, undefined);
 
     const current = after.combat?.combatants[after.combat.turnIndex];
     assert.equal(current?.kind, "pc");
@@ -1951,6 +1953,82 @@ describe("structured combat", () => {
     assert.equal(moved?.zoneId, "middle");
     assert.ok(moved.hp < monster.hp);
     assert.equal(after.combat?.turn?.action, null);
+  });
+
+  it("restores an improvised action and records one approved roll, action cost, and consequence", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A ruined gatehouse", tone: "heroic" },
+    })).body as SessionResponse;
+    const player = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: player.token, body: { name: "Ada", ancestry: "Human", className: "fighter", skills: ["athletics"] },
+    });
+    assert.equal(created.status, 200);
+    const hero = created.body as Character;
+    await startSession(host.token);
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "skeleton", count: 1 }], rng: () => 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, { ...combat, turnIndex: combat.combatants.findIndex(({ id }) => id === hero.id) });
+    const intent = "I pull the stone lintel down onto the skeleton.";
+    const submit = (turnId: string) => api("POST", "/api/table/actions", {
+      token: player.token, body: { content: intent, turnId },
+    });
+    assert.equal((await submit("previous-turn")).status, 409);
+    assert.equal((await submit(combatTurn(combat).id)).status, 202);
+    assert.equal((await submit(combatTurn(combat).id)).status, 409);
+    const waiting = await table(host.token);
+    const pending = waiting.combat?.turn?.proposal;
+    assert.ok(pending);
+    assert.equal(pending.content, intent);
+    assert.equal(waiting.combat?.turn?.action, null);
+    const random = t.mock.method(Math, "random", () => 0.75);
+    const rule = (token: string, body: unknown) => api("POST", "/api/table/combat/rulings", { token, body });
+    const approved = {
+      id: pending.id, kind: "check", ability: "str", skill: "athletics", dc: 12, spendAction: true,
+      success: "The lintel falls.", failure: "The lintel holds.",
+    };
+    assert.equal((await rule(player.token, approved)).status, 403);
+    const paused = await api("PATCH", "/api/table/session", { token: host.token, body: { status: "paused" } });
+    assert.equal(paused.status, 200);
+    assert.equal((await rule(host.token, approved)).status, 409);
+    const archive = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: archive.body });
+    assert.equal(imported.status, 201);
+    const restored = imported.body as SessionResponse;
+    const copy = restored.state.combat?.turn?.proposal;
+    const target = restored.state.combat?.combatants.find(({ kind }) => kind === "monster");
+    assert.ok(copy && target);
+    assert.equal(copy.content, intent);
+    assert.notEqual(copy.id, pending.id);
+    await startSession(restored.token);
+    const accepted = {
+      ...approved, id: copy.id,
+      damage: { targetId: target.id, amount: 3, type: "bludgeoning", on: "success" },
+    };
+    assert.equal((await rule(restored.token, { ...accepted, damage: { ...accepted.damage, targetId: "missing" } })).status, 409);
+    const beforeRoll = random.mock.callCount();
+    const responses = await Promise.all([rule(restored.token, accepted), rule(restored.token, accepted)]);
+    assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409]);
+    assert.equal(random.mock.callCount() - beforeRoll, 1);
+    const after = await table(restored.token);
+    assert.equal(after.combat?.turn?.proposal, undefined);
+    assert.equal(after.combat?.turn?.action, "other");
+    assert.equal(after.combat?.combatants.find(({ id }) => id === target.id)?.hp, target.hp - 6);
+    const ruling = after.messages.filter(({ toolEvents }) => toolEvents.some(({ name }) => name === "combat_ruling"));
+    assert.equal(ruling.length, 1);
+    assert.match(ruling[0].content, /Athletics check.*SUCCESS.*The lintel falls.*6 bludgeoning damage/);
+
+    await startSession(host.token);
+    const save = { ...approved, kind: "save", ability: "dex", dc: 30, spendAction: false };
+    assert.equal((await rule(host.token, {
+      ...save, damage: { targetId: hero.id, amount: 2, type: "bludgeoning", on: "failure" },
+    })).status, 200);
+    const original = await table(player.token);
+    assert.equal(original.combat?.turn?.action, null);
+    assert.equal(original.characters.find(({ id }) => id === hero.id)?.hp, hero.hp - 2);
+    assert.match(original.messages.at(-1)?.content ?? "", /Dexterity save.*FAILURE.*2 bludgeoning damage/);
   });
 
   it("restores a pending Uncanny Dodge and halves the hit without rolling the attack again", async (t) => {

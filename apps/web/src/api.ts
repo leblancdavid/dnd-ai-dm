@@ -11,6 +11,8 @@ import type {
   Character,
   ChatGptModelSettings,
   CombatActionInput,
+  CombatRulingDraft,
+  CombatRulingInput,
   EndConcentrationInput,
   JoinGameInput,
   NarrationSource,
@@ -369,10 +371,10 @@ export const api = {
       token,
     ),
 
-  sendAction: (token: string, content: string) =>
+  sendAction: (token: string, content: string, turnId?: string) =>
     request<{ ok: boolean; turn: TurnInfo }>(
       "/api/table/actions",
-      { method: "POST", body: JSON.stringify({ content }) },
+      { method: "POST", body: JSON.stringify({ content, turnId }) },
       token,
     ),
 
@@ -392,6 +394,12 @@ export const api = {
 
   requestCombatSave: (token: string, input: RequestCombatSaveInput) =>
     request<{ ok: boolean }>("/api/table/combat/saves", { method: "POST", body: JSON.stringify(input) }, token),
+
+  combatRuling: (token: string, input: CombatRulingInput) =>
+    request<{ ok: boolean; turn: TurnInfo }>("/api/table/combat/rulings", { method: "POST", body: JSON.stringify(input) }, token),
+
+  suggestCombatRuling: (token: string, id: string) =>
+    request<CombatRulingDraft>("/api/table/combat/rulings/suggest", { method: "POST", body: JSON.stringify({ id }) }, token),
 
   endConcentration: (token: string, input: EndConcentrationInput) =>
     request<{ ok: boolean }>(

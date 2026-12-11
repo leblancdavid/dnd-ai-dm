@@ -401,6 +401,39 @@ export interface CombatState {
 }
 
 const combatActionKind = z.enum(["other", "cantrip", "leveled-spell"]);
+const combatTargetId = z.string().min(1).max(200);
+export const CombatProposalSchema = z.object({
+  id: reactionId,
+  content: z.string().trim().min(1).max(2000),
+});
+export type CombatProposal = z.infer<typeof CombatProposalSchema>;
+
+const rulingText = z.string().trim().min(1).max(300);
+export const CombatRulingDraftSchema = z.object({
+  kind: z.enum(["check", "save", "ruling"]),
+  ability: AbilitySchema,
+  skill: SkillSchema.nullable(),
+  dc: z.number().int().min(1).max(30),
+  spendAction: z.boolean(),
+  success: rulingText,
+  failure: rulingText,
+});
+export type CombatRulingDraft = z.infer<typeof CombatRulingDraftSchema>;
+
+export const CombatRulingInputSchema = z.union([
+  z.object({ kind: z.literal("dismiss"), id: reactionId, reason: rulingText }),
+  CombatRulingDraftSchema.extend({
+    id: reactionId,
+    damage: z.object({
+      targetId: combatTargetId,
+      amount: z.number().int().min(1).max(200),
+      type: DamageTypeSchema,
+      on: z.enum(["success", "failure"]),
+    }).optional(),
+  }),
+]);
+export type CombatRulingInput = z.infer<typeof CombatRulingInputSchema>;
+
 export const CombatTurnSchema = z.object({
   id: z.string().min(1),
   action: combatActionKind.nullable(),
@@ -417,6 +450,7 @@ export const CombatTurnSchema = z.object({
   disengaged: z.boolean().optional(),
   attackedHostile: z.boolean().optional(),
   weaponAttacks: z.number().int().min(1).max(4).optional(),
+  proposal: CombatProposalSchema.optional(),
   pendingAttack: z.object({
     id: reactionId,
     targetId: z.string().min(1).max(200),
@@ -425,7 +459,6 @@ export const CombatTurnSchema = z.object({
 });
 export type CombatTurn = z.infer<typeof CombatTurnSchema>;
 
-const combatTargetId = z.string().min(1).max(200);
 export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId, reckless: z.boolean().optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
@@ -556,6 +589,8 @@ export interface TableState {
   play: CampaignPlayView;
   /** Present when the host can generate scene illustrations. */
   sceneImagesEnabled?: true;
+  /** Present when the host can ask the AI for a combat ruling draft. */
+  combatRulingSuggestionsEnabled?: true;
   /** Present only in the host's own snapshot. */
   plan?: CampaignPlan;
 }
@@ -696,6 +731,7 @@ export interface AwardXpResponse {
 
 export const SendMessageSchema = z.object({
   content: z.string().trim().min(1).max(2000),
+  turnId: z.string().min(1).optional(),
 });
 export type SendMessageInput = z.infer<typeof SendMessageSchema>;
 

@@ -30,6 +30,7 @@ import ChatGptModelPicker from "./ChatGptModelPicker";
 import SuppliesPanel from "./SuppliesPanel";
 import AttackReactionPanel from "./AttackReactionPanel";
 import CombatPromptDialog from "./CombatPromptDialog";
+import CombatRulingPanel from "./CombatRulingPanel";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
@@ -455,6 +456,7 @@ export default function TableView({ session, onLeave }: Props) {
   const myCombatant = combat?.combatants.find(({ id }) => id === myCharacter?.id);
   const pendingReaction = pendingCombatReaction(combat);
   const pendingAttack = combat?.turn?.pendingAttack;
+  const proposal = combat?.turn?.proposal;
   const reactionTarget = state.characters.find(({ id }) => id === pendingReaction?.targetId);
   const ownsReaction = reactionTarget?.playerId === state.me.id;
   const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
@@ -488,7 +490,7 @@ export default function TableView({ session, onLeave }: Props) {
   const visibleTabs = isDm ? tableTabs : tableTabs.filter((name) => name !== "Host");
   const canAct =
     !paused && !resolving && !pendingReaction && !pendingAttack &&
-    (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !needsDeathSave));
+    (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !needsDeathSave && !proposal));
   const inviteAddresses = inviteNetwork?.addresses ?? [];
   const selectedOrigin =
     inviteAddresses.find(({ origin }) => origin === inviteOrigin)?.origin ??
@@ -539,6 +541,10 @@ export default function TableView({ session, onLeave }: Props) {
     turnClass = isMyTurn ? "turn-your" : "turn-wait";
     turnKicker = "Bardic Inspiration";
     turnText = isMyTurn ? "Spend or keep your die to finish the attack." : `Waiting for ${current?.name ?? "the attacker"} to choose.`;
+  } else if (proposal && (isDm || isMyTurn)) {
+    turnClass = isDm ? "turn-dm" : "turn-wait";
+    turnKicker = "Ruling pending";
+    turnText = isDm ? `Review ${current?.name ?? "the active hero"}’s proposal.` : "Waiting for the host to rule on your proposal.";
   } else if (combat && current) {
     if (needsDeathSave) {
       turnClass = isMyTurn ? "turn-your" : "turn-wait";
@@ -566,6 +572,7 @@ export default function TableView({ session, onLeave }: Props) {
   let placeholder = myCharacter ? `What does ${myCharacter.name} do?` : "What do you do?";
   if (paused) placeholder = inLobby ? "Waiting for the host to start." : "The session is paused.";
   else if (resolving) placeholder = "The table is resolving…";
+  else if (proposal && isMyTurn) placeholder = "Your proposal is waiting for the host.";
   else if (!canAct) placeholder = "Waiting for your turn…";
   else if (isDm) placeholder = "Direct the scene, voice an NPC, or narrate a consequence…";
   else if (combat) placeholder = "Describe a different action to the host…";
@@ -574,7 +581,9 @@ export default function TableView({ session, onLeave }: Props) {
     ? isDm
       ? "You can also advance the turn from the initiative panel."
       : canAct
-        ? "Free text goes to the host for adjudication."
+        ? "Send an improvised action for the host to rule on."
+        : proposal && isMyTurn
+          ? "Ending your turn closes the pending proposal."
         : "Only the active hero acts during combat."
     : undefined;
 
@@ -582,7 +591,7 @@ export default function TableView({ session, onLeave }: Props) {
     setSending(true);
     setError(null);
     try {
-      await api.sendAction(session.token, content);
+      await api.sendAction(session.token, content, !isDm && combat ? combatTurn(combat).id : undefined);
       return true;
     } catch (caught) {
       setError(errorMessage(caught));
@@ -975,6 +984,28 @@ export default function TableView({ session, onLeave }: Props) {
                   }))}>
                   Resolve attack without spending the die
                 </button>
+              </div>
+            )}
+
+            {combat && current && proposal && isDm && (
+              <CombatRulingPanel
+                key={proposal.id}
+                proposal={proposal}
+                actorName={current.name}
+                targets={combat.combatants.filter(({ hp, withdrawn }) => hp > 0 && !withdrawn)}
+                disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
+                onResolve={(input) => void runControl(() => api.combatRuling(session.token, input))}
+                onSuggest={state.combatRulingSuggestionsEnabled ? () => api.suggestCombatRuling(session.token, proposal.id) : undefined}
+              />
+            )}
+            {proposal && isMyTurn && (
+              <div className="combat-actions">
+                <p>Waiting for a ruling: {proposal.content}</p>
+                <button type="button" className="ghost-button"
+                  disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
+                  onClick={() => void runControl(() => api.combatRuling(session.token, {
+                    kind: "dismiss", id: proposal.id, reason: "Player withdrew the action.",
+                  }))}>Withdraw proposal</button>
               </div>
             )}
 

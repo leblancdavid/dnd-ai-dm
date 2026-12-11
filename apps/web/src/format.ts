@@ -51,6 +51,7 @@ const TOOL_LABELS: Record<string, string> = {
   ability_check: "Ability check",
   saving_throw: "Saving throw",
   cast_spell: "Spell cast",
+  combat_ruling: "Combat ruling",
   start_combat: "Combat begins",
   spawn_monster: "Reinforcements",
   attack: "Attack",
