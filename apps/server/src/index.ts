@@ -1830,7 +1830,10 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
       playerId, round.party ? "party" : "individual", [], decision.scene, round.rotateScene, undefined,
       { ...round, results: [...round.results, { playerId, skill: check.skill, summary }] },
     );
-    return reply.code(202).send(playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role));
+    return reply.code(202).send({
+      ...playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role),
+      rollMessage: { id: message.id, toolEvents: message.toolEvents },
+    });
   }
   if (input.kind === "roll") return reply.code(400).send({ error: "No skill roll was requested." });
   if (decision.answers.some((answer) => answer.playerId === playerId)) {
@@ -2788,7 +2791,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     });
     broadcastMessage(message);
     broadcastState(campaignId);
-    return { ok: true, turn: computeTurn(campaignId) };
+    return { ok: true, turn: computeTurn(campaignId), rollMessage: { id: message.id, toolEvents: message.toolEvents } };
   }
   if (pending.kind === "opportunity") {
     if (input.response !== "pass" && input.response !== "opportunity-attack") {
@@ -2820,7 +2823,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     runMonsterTurns(campaignId);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
-    return { ok: true, turn: computeTurn(campaignId) };
+    const { id, toolEvents } = applied.message;
+    return { ok: true, turn: computeTurn(campaignId), rollMessage: { id, toolEvents } };
   }
   const response = input.response === "cast" ? "shield" : input.response;
   if (response !== "pass" && pending.kind !== response) {
@@ -3155,14 +3159,14 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       messages.push(combatOutcomeMessage(campaignId, outcome, outcomeState));
     }
     for (const entry of messages) insertMessage(entry);
-    return { messages };
+    return { messages, rollMessage: { id: message.id, toolEvents: message.toolEvents } };
   });
   if ("error" in applied) return reply.code(409).send({ error: applied.error });
   for (const message of applied.messages) broadcast(campaignId, { type: "message", message });
   runMonsterTurns(campaignId);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
-  return { ok: true, turn: computeTurn(campaignId) };
+  return { ok: true, turn: computeTurn(campaignId), rollMessage: applied.rollMessage };
 });
 
 app.post("/api/table/characters/:id/supplies", async (request, reply) => {

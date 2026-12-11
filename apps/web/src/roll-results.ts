@@ -1,10 +1,12 @@
-import { formatModifier } from "@dnd/rules-engine";
+import { formatModifier, parseDice } from "@dnd/rules-engine";
 import type { ToolEvent } from "@dnd/shared";
 
-interface DiceResult {
+export interface DiceResult {
   label: string;
   expression: string;
+  sides: number;
   faces: number[];
+  modifier: number;
   total: number;
   discarded?: number;
   mode?: "advantage" | "disadvantage";
@@ -19,7 +21,11 @@ function diceResult(label: string, value: unknown): DiceResult | undefined {
   if (!roll || typeof roll.total !== "number") return;
   if (typeof roll.expression === "string" && Array.isArray(roll.rolls) &&
     roll.rolls.every((face): face is number => typeof face === "number")) {
-    return { label, expression: roll.expression, faces: roll.rolls, total: roll.total };
+    const sides = typeof roll.sides === "number" ? roll.sides : parseDice(roll.expression)?.sides ?? 20;
+    return {
+      label, expression: roll.expression, sides, faces: roll.rolls,
+      modifier: roll.total - roll.rolls.reduce((sum, face) => sum + face, 0), total: roll.total,
+    };
   }
   if (typeof roll.natural !== "number" || typeof roll.modifier !== "number") return;
   const discarded = typeof roll.discarded === "number" ? roll.discarded : undefined;
@@ -27,7 +33,9 @@ function diceResult(label: string, value: unknown): DiceResult | undefined {
   return {
     label,
     expression: `${discarded === undefined ? "d20" : "2d20"}${formatModifier(roll.modifier)}`,
+    sides: 20,
     faces: [roll.natural],
+    modifier: roll.modifier,
     total: roll.total,
     discarded,
     mode,
@@ -45,7 +53,7 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
   };
 
   if (name === "death_save" && typeof data.natural === "number") {
-    dice.push({ label: "Death save", expression: "d20", faces: [data.natural], total: data.natural });
+    dice.push({ label: "Death save", expression: "d20", sides: 20, faces: [data.natural], modifier: 0, total: data.natural });
     return dice;
   }
 

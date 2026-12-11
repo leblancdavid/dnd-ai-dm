@@ -9,6 +9,7 @@ import type {
   CampaignPlayView,
   CampaignProgressCommand,
   Character,
+  ChatMessage,
   ChatGptModelSettings,
   CombatActionInput,
   CombatRulingDraft,
@@ -37,6 +38,8 @@ import type {
   UpdateCharacterInput,
   UseSuppliesInput,
 } from "@dnd/shared";
+
+type RollFeedback = { rollMessage?: Pick<ChatMessage, "id" | "toolEvents"> };
 
 function authHeaders(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
@@ -275,7 +278,7 @@ export const api = {
     ),
 
   answerDecision: (token: string, id: string, input: AnswerDecisionInput) =>
-    request<CampaignPlayView>(
+    request<CampaignPlayView & RollFeedback>(
       `/api/table/decisions/${encodeURIComponent(id)}/answer`,
       { method: "POST", body: JSON.stringify(input) },
       token,
@@ -409,14 +412,14 @@ export const api = {
     ),
 
   combatAction: (token: string, input: CombatActionInput) =>
-    request<{ ok: boolean; turn: TurnInfo }>(
+    request<{ ok: boolean; turn: TurnInfo } & RollFeedback>(
       "/api/table/combat/actions",
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),
 
   combatReaction: (token: string, input: CombatReactionInput) =>
-    request<{ ok: boolean; turn: TurnInfo }>(
+    request<{ ok: boolean; turn: TurnInfo } & RollFeedback>(
       "/api/table/combat/reactions",
       { method: "POST", body: JSON.stringify(input) },
       token,

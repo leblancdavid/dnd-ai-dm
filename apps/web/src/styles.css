@@ -1434,6 +1434,35 @@ button:disabled {
   background: rgba(0, 0, 0, 0.68);
 }
 
+.decision-dialog:has(.skill-roll-prompt) {
+  width: min(29rem, calc(100% - 24px));
+}
+
+.skill-roll-prompt {
+  display: grid;
+  gap: 18px;
+  margin-top: 10px;
+}
+
+.skill-roll-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.skill-roll-preview {
+  padding: 5px 9px;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-sm);
+  background: var(--gold-dim);
+  color: var(--gold-bright);
+  font: 600 0.83rem var(--mono);
+}
+
 .decision-question-row {
   display: flex;
   align-items: center;
@@ -1685,7 +1714,7 @@ button:disabled {
   animation: fade-in 0.28s ease both;
 }
 
-.message + .message {
+.message + .message-dm {
   border-top: 1px dashed var(--line);
 }
 
@@ -1785,14 +1814,15 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .narration-word {
-    animation: narration-word-in 180ms ease-out;
+  .narration-letter {
+    position: relative;
+    animation: narration-letter-in 120ms ease-out backwards;
   }
 }
 
-@keyframes narration-word-in {
-  from { opacity: 0.12; }
-  to { opacity: 1; }
+@keyframes narration-letter-in {
+  from { opacity: 0; top: 0.12em; }
+  to { opacity: 1; top: 0; }
 }
 
 .rich-text strong {
@@ -1821,11 +1851,7 @@ button:disabled {
   padding: 12px 16px;
   background: linear-gradient(180deg, var(--panel-2), var(--bg-2));
   border: 1px solid var(--line);
-  border-radius: 12px 12px 3px 12px;
-}
-
-.message-user + .message-user {
-  border-top: 1px solid var(--line);
+  border-radius: 12px;
 }
 
 .message-user .message-meta {
@@ -2012,15 +2038,112 @@ button:disabled {
   color: var(--muted);
 }
 
+.dice-overlay {
+  position: fixed;
+  z-index: 10;
+  inset-block-start: clamp(12px, 9dvh, 84px);
+  inset-inline: 0;
+  width: min(20rem, calc(100% - 24px));
+  margin-inline: auto;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius);
+  background: var(--material-grain), var(--panel);
+  box-shadow: var(--shadow);
+  text-align: center;
+  pointer-events: none;
+}
+
+.dice-overlay-title {
+  color: var(--gold-bright);
+  font: 600 1rem var(--ui-font);
+}
+
+.dice-stage {
+  display: grid;
+  place-items: center;
+  height: 108px;
+  background: radial-gradient(ellipse at 50% 84%, var(--gold-dim), transparent 55%);
+  perspective: 320px;
+}
+
+.dice-piece {
+  width: 90px;
+  overflow: visible;
+  filter: drop-shadow(0 6px 6px #0005);
+}
+
+.dice-shell { fill: var(--gold); }
+.dice-facet-light { fill: #fff3; }
+.dice-facet-dark { fill: #0004; }
+.dice-facet-front { fill: var(--gold-bright); }
+.dice-edges { fill: none; stroke: #0005; }
+
+.dice-piece text {
+  fill: light-dark(#281b0e, #24180d);
+  font: 700 26px var(--mono);
+}
+
+.dice-overlay-result {
+  min-height: 2.8rem;
+  color: var(--text);
+}
+
+.dice-result-label,
+.dice-discarded {
+  display: block;
+  color: var(--muted);
+  font: 0.74rem var(--ui-font);
+}
+
+.dice-equation {
+  display: block;
+  font: 600 1.17rem / 1.45 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.dice-equation strong { color: var(--gold-bright); }
+.dice-modifier { color: var(--text-soft); }
+
+.dice-extra {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.dice-extra .dice-equation { font-size: 0.83rem; }
+.dice-extra small { color: var(--muted); }
+
 @media (prefers-reduced-motion: no-preference) {
-  .message:last-child .roll-face {
-    animation: dice-land 220ms ease-out;
+  .dice-piece {
+    animation: dice-tumble 780ms ease-out both;
+  }
+
+  .dice-overlay-settled .dice-piece {
+    animation: dice-settle 180ms ease-out;
+  }
+
+  .dice-overlay-settled {
+    animation: dice-overlay-out 220ms ease-in 3380ms forwards;
   }
 }
 
-@keyframes dice-land {
-  from { transform: translateY(-3px) rotate(-12deg); opacity: 0.5; }
-  to { transform: none; opacity: 1; }
+@keyframes dice-tumble {
+  0% { transform: translate(-70px, -14px) rotateZ(-310deg) rotateX(290deg) scale(0.68); }
+  33% { transform: translate(-26px, 12px) rotateZ(-176deg) rotateX(180deg) scale(0.9); }
+  59% { transform: translate(20px, -13px) rotateZ(-72deg) rotateX(75deg); }
+  81% { transform: translate(12px, 6px) rotateZ(19deg) rotateX(-14deg); }
+  100% { transform: none; }
+}
+
+@keyframes dice-settle {
+  35% { transform: translateY(2px) scale(1.04, 0.96); }
+}
+
+@keyframes dice-overlay-out {
+  to { opacity: 0; transform: translateY(-6px); }
 }
 
 /* Composer */

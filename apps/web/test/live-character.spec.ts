@@ -193,8 +193,20 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
   await page.reload();
   await roll.getByRole("button", { name: "Roll Athletics" }).click();
   await expect(roll).toBeHidden();
+  const overlay = page.locator(".dice-overlay");
+  await expect(overlay.getByText("Rolling d20…")).toBeVisible();
+  const resolved = await json<TableState>(await request.get("/api/table", { headers }));
+  const check = resolved.messages.flatMap(({ toolEvents }) => toolEvents)
+    .findLast(({ name }) => name === "ability_check")?.result as {
+      check: { natural: number; modifier: number; total: number };
+    };
+  await expect(overlay.locator(".dice-piece text")).toHaveText(String(check.check.natural));
+  await expect(overlay.locator(".dice-equation strong").first()).toHaveText(String(check.check.total));
+  const adjustment = check.check.modifier;
+  await expect(overlay.locator(".dice-modifier").first()).toHaveText(`${adjustment < 0 ? "−" : "+"} ${Math.abs(adjustment)}`);
   await page.getByRole("tab", { name: "Story", exact: true }).click();
   await expect(page.getByText("Scout rolls Athletics.")).toBeVisible();
+  await expect(overlay).toBeHidden();
 });
 
 test("a local table reveals prose with DM audio and waits for it before showing prompts", async ({
@@ -269,7 +281,10 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   expect(await firstTurnRequest.promise).toBe(true);
   await Promise.all(players.map(async ({ viewer }) => {
     await expect(viewer.getByText(/^The lantern light catches(?: \S+){0,8}$/)).toBeVisible();
-    await expect(viewer.locator(".narration-word").first()).toHaveCSS("animation-name", "narration-word-in");
+    const letters = viewer.locator(".narration-letter");
+    await expect(letters.first()).toHaveText("T");
+    await expect(letters.nth(1)).toHaveCSS("animation-name", "narration-letter-in");
+    await expect(letters.nth(1)).not.toHaveCSS("animation-delay", "0s");
     await expect(viewer.getByText(/The bell under the marsh answers/)).toHaveCount(0);
     await expect(viewer.getByText("Waiting for the next passage…")).toBeVisible();
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeHidden();
@@ -410,6 +425,7 @@ test("enemy options update after moving into melee and spending an attack", asyn
   const attackMessage = afterAttack.messages.findLast(({ toolEvents }) =>
     toolEvents.some(({ name }) => name === "attack"));
   const attack = (attackMessage?.toolEvents[0].result as { attack: { attack: { natural: number; total: number } } }).attack.attack;
+  await expect(page.locator(".dice-overlay-settled .dice-piece text")).toHaveText(String(attack.natural));
   const attackDice = page.locator(".roll-result").filter({ hasText: /Attack · d20/ }).last();
   await expect(attackDice.locator(".roll-face")).toHaveText(String(attack.natural));
   await expect(attackDice.locator("strong")).toHaveText(`= ${attack.total}`);

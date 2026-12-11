@@ -12,6 +12,7 @@ import {
 import type {
   ChatMessage,
   CombatActionInput,
+  CombatReactionInput,
   NarrationClip,
   NarrationSource,
   NarratorVoice,
@@ -22,6 +23,7 @@ import type {
 import { combatArmorClass, combatTurn, encounterSceneParty, isDying, lifeAtZero, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
+import { toolDice, type DiceResult } from "../roll-results";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { narrationSupported, playNarration, prepareNarration, stopNarration } from "../voice";
 import AppearanceSettings from "./AppearanceSettings";
@@ -45,6 +47,7 @@ import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
 import DecisionPrompt from "./DecisionPrompt";
 import DecisionCountdown, { useDecisionCountdown } from "./DecisionCountdown";
+import DiceRollOverlay from "./DiceRollOverlay";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import LevelUpPanel from "./LevelUpPanel";
@@ -124,6 +127,8 @@ export default function TableView({ session, onLeave }: Props) {
   const [draft, setDraft] = useState<DraftTurn | null>(null);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [roll, setRoll] = useState<{ id: string; dice: DiceResult[] } | null>(null);
+  const dismissRoll = useCallback((id: string) => setRoll((current) => current?.id === id ? null : current), []);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
   const [readAloud, setReadAloud] = useState(loadReadAloud);
@@ -783,6 +788,24 @@ export default function TableView({ session, onLeave }: Props) {
     }
   };
 
+  const presentRoll = (message: Pick<ChatMessage, "id" | "toolEvents"> | undefined, label?: string) => {
+    if (!message) return;
+    const dice = message.toolEvents.flatMap(toolDice).filter(({ faces }) => faces.length > 0);
+    if (!dice.length) return;
+    if (label) dice[0] = { ...dice[0], label };
+    setRoll({ id: message.id, dice });
+  };
+
+  const takeCombatAction = (input: CombatActionInput) => runControl(async () => {
+    const { rollMessage } = await api.combatAction(session.token, input);
+    presentRoll(rollMessage);
+  });
+
+  const respondToReaction = (input: CombatReactionInput) => runControl(async () => {
+    const { rollMessage } = await api.combatReaction(session.token, input);
+    presentRoll(rollMessage);
+  });
+
   const restartStory = async () => {
     if (!window.confirm("Restart the story for everyone? This clears the story log, journal progress, and current encounter. Player seats and character sheets stay as they are. This cannot be undone without a backup.")) return;
     if (await runControl(() => api.restartStory(session.token))) setTab("Story");
@@ -793,7 +816,7 @@ export default function TableView({ session, onLeave }: Props) {
     <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
       <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} difficulty={difficulty}
         attackerName={current?.name ?? "The monster"} isOwner disabled={combatInputDisabled}
-        onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))} />
+        onRespond={(input) => void respondToReaction(input)} />
     </PromptDialog>
   ) : isMyTurn && pendingAttack && current?.inspiration ? (
     <PromptDialog key={pendingAttack.id} title="Spend Bardic Inspiration?" error={error}>
@@ -802,9 +825,9 @@ export default function TableView({ session, onLeave }: Props) {
         {[true, false].map((spend) => (
           <button key={String(spend)} className={spend ? "primary-button" : "ghost-button"} type="button"
             disabled={combatInputDisabled}
-            onClick={() => void runControl(() => api.combatAction(session.token, {
+            onClick={() => void takeCombatAction({
               kind: "finish-inspired-attack", turnId: combatTurn(combat).id, id: pendingAttack.id, spend,
-            }))}>{spend ? "Spend inspiration" : "Keep the die"}</button>
+            })}>{spend ? "Spend inspiration" : "Keep the die"}</button>
         ))}
       </div>
     </PromptDialog>
@@ -812,9 +835,9 @@ export default function TableView({ session, onLeave }: Props) {
     <PromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}>
       <p>{current.name} · {lifeLabel(lifeAtZero(current))} · d20</p>
       <button className="primary-button" type="button" disabled={combatInputDisabled}
-        onClick={() => void runControl(() => api.combatAction(session.token, {
+        onClick={() => void takeCombatAction({
           kind: "death-save", turnId: combatTurn(combat).id,
-        }))}>Roll death save</button>
+        })}>Roll death save</button>
     </PromptDialog>
   ) : null);
   const showPlayerPrompt = Boolean(isMyDecision && !combatPrompt && !paused && !resolving);
@@ -1118,18 +1141,26 @@ export default function TableView({ session, onLeave }: Props) {
         {combatPrompt}
         {showPlayerPrompt && decision && skillCheck && (
           <PromptDialog key={decision.id} title={`${skillLabel} check`} error={error}>
-            <p>{decision.question}</p>
-            <p className="muted small">
-              d20 {signed(skillCheck.modifier)}
-              {skillCheck.advantage && !skillCheck.disadvantage && " · Advantage"}
-              {skillCheck.disadvantage && !skillCheck.advantage && " · Disadvantage"}
-            </p>
-            <button type="button" className="primary-button" disabled={busy || connection !== "live"}
-              onClick={() => void runControl(() => api.answerDecision(session.token, decision.id, { kind: "roll" }))}>
-              Roll {skillLabel}
-            </button>
+            <div className="skill-roll-prompt">
+              <p>{decision.question}</p>
+              <div className="skill-roll-actions">
+                <span className="skill-roll-preview">
+                  d20 {signed(skillCheck.modifier)}
+                  {skillCheck.advantage && !skillCheck.disadvantage && " · Advantage"}
+                  {skillCheck.disadvantage && !skillCheck.advantage && " · Disadvantage"}
+                </span>
+                <button type="button" className="primary-button" disabled={busy || connection !== "live"}
+                  onClick={() => void runControl(async () => {
+                    const { rollMessage } = await api.answerDecision(session.token, decision.id, { kind: "roll" });
+                    presentRoll(rollMessage, `${skillLabel} check`);
+                  })}>
+                  {busy ? "Rolling…" : `Roll ${skillLabel}`}
+                </button>
+              </div>
+            </div>
           </PromptDialog>
         )}
+        {roll && <DiceRollOverlay key={roll.id} id={roll.id} rolls={roll.dice} onDismiss={dismissRoll} />}
 
         <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
           className={`table-layout${combat ? " table-layout-combat" : ""}`}>
@@ -1198,7 +1229,7 @@ export default function TableView({ session, onLeave }: Props) {
                 character={myCharacter}
                 combat={combat}
                 disabled={paused || resolving || busy || sending}
-                onAction={(input: CombatActionInput) => void runControl(() => api.combatAction(session.token, input))}
+                onAction={(input) => void takeCombatAction(input)}
               />
             )}
 
