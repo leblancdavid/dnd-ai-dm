@@ -643,6 +643,7 @@ export const NewCharacterSchema = z.object({
   name: z.string().trim().min(1).max(60),
   ancestry: z.string().trim().min(1).max(60),
   className: ClassNameSchema,
+  level: z.number().int().min(1).max(20).optional(),
   abilities: AbilityScoresSchema.optional(),
   abilityMethod: z.enum(["standard", "rolled", "point-buy"]).optional(),
   lineage: LineageSchema.optional(),

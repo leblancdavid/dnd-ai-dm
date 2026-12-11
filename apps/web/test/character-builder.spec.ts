@@ -1,0 +1,71 @@
+import { expect, test } from "@playwright/test";
+import type { Character, SessionResponse } from "@dnd/shared";
+
+test.use({
+  baseURL: async ({}, use) => {
+    await use(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}`);
+  },
+});
+
+test.beforeEach(async ({ page, request }) => {
+  const response = await request.post("/api/campaigns", {
+    data: { setting: "A roadside inn", tone: "heroic" },
+  });
+  expect(response.ok()).toBe(true);
+  const host: SessionResponse = await response.json();
+  await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
+  await page.getByLabel("Your name").fill("Robin");
+  await page.getByRole("button", { name: "Join the table" }).click();
+  await page.getByRole("tab", { name: "Character" }).click();
+});
+
+test("guided build preserves choices when going back and saves the reviewed character", async ({ page }) => {
+  const next = page.getByRole("button", { name: "Next", exact: true });
+  await expect(next).toBeDisabled();
+  await page.getByLabel("Name", { exact: true }).fill("Ash");
+  await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("rogue");
+  await next.click();
+  await page.getByText("Customize ability scores").click();
+  await page.getByLabel("Dexterity base score").selectOption("14");
+  await next.click();
+  await page.getByLabel("Backstory (optional)").fill("Looking for a missing sibling.");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByText("Customize ability scores").click();
+  await expect(page.getByLabel("Dexterity base score")).toHaveValue("14");
+  await next.click();
+  await expect(page.getByLabel("Backstory (optional)")).toHaveValue("Looking for a missing sibling.");
+  await next.click();
+  await expect(page.getByRole("heading", { name: "Step 4 of 4: Review" })).toBeFocused();
+  await expect(page.getByText(/Level 1 Human Rogue/)).toBeVisible();
+  await page.getByRole("button", { name: "Enter the story" }).click();
+  const sheet = page.locator(".sheet");
+  await expect(sheet.getByRole("heading", { name: "Ash" })).toBeVisible();
+  await sheet.getByText("Backstory", { exact: true }).click();
+  await expect(sheet.getByText("Looking for a missing sibling.")).toBeVisible();
+});
+
+test("quick build saves a higher-level caster without manual choices", async ({ page }) => {
+  await page.getByRole("button", { name: "Quick build", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("half_elf");
+  await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("wizard");
+  await page.getByRole("combobox", { name: "Starting level", exact: true }).selectOption("5");
+  const created = page.waitForResponse((response) =>
+    response.url().endsWith("/api/table/characters") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Create character", exact: true }).click();
+  const response = await created;
+  expect(response.ok(), await response.text()).toBe(true);
+  const character: Character = await response.json();
+  expect(character).toMatchObject({
+    name: "Half-Elf Wizard",
+    level: 5,
+    xp: 6500,
+    proficiencyBonus: 3,
+    asiTaken: 1,
+    abilities: { int: 18 },
+  });
+  expect(character.hp).toBe(character.maxHp);
+  expect(new Set(character.skills).size).toBe(4);
+  expect(character.preparedSpells.length).toBeGreaterThan(0);
+  await expect(page.locator(".sheet").getByRole("heading", { name: character.name })).toBeVisible();
+});

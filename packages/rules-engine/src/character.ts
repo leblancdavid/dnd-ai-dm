@@ -490,6 +490,7 @@ export function createCharacterDraft(input: {
   name: string;
   ancestry: string;
   className: ClassName;
+  level?: number;
   abilities?: Record<Ability, number>;
   lineage?: Lineage;
   classSkills?: Skill[];
@@ -509,16 +510,18 @@ export function createCharacterDraft(input: {
       for (const ability of lineage.abilityChoices) abilities[ability] += 1;
     }
   }
-  const maxHp = maxHpFor(preset, abilities, 1, [], lineage);
+  const xp = xpForLevel(input.level ?? 1);
+  const level = levelForXp(xp);
+  const maxHp = maxHpFor(preset, abilities, level, [], lineage);
   const ac = armorClassFor(preset, abilities, undefined, lineage);
 
-  return normalizePreparedSpells({
+  let draft: CharacterDraft = {
     name: input.name,
     ancestry: lineage ? LINEAGES[lineage.key].name : input.ancestry,
     ...(lineage && { lineage }),
     className: input.className,
-    level: 1,
-    xp: 0,
+    level,
+    xp,
     slotsUsed: [],
     preparedSpells: [],
     asiTaken: 0,
@@ -527,14 +530,30 @@ export function createCharacterDraft(input: {
     maxHp,
     hp: maxHp,
     ac,
-    proficiencyBonus: proficiencyBonus(1),
+    proficiencyBonus: proficiencyBonus(level),
     skills: [
       ...(input.classSkills ?? (lineage ? defaultClassSkills(input.className, lineage) : preset.skills)),
       ...lineageSkillChoices(lineage),
     ],
     notes: "",
     backstory: input.backstory ?? "",
-  });
+  };
+
+  // A higher-level starter spends improvements in the class's recommended order.
+  while (pendingAbilityIncreases(draft) > 0) {
+    const [first, second] = preset.abilityPriority.filter((ability) => draft.abilities[ability] < ABILITY_SCORE_MAX);
+    if (!first) break;
+    const choices: AbilityIncreaseChoice[] = draft.abilities[first] <= ABILITY_SCORE_MAX - 2
+      ? [{ ability: first, amount: 2 }]
+      : second ? [{ ability: first, amount: 1 }, { ability: second, amount: 1 }] : [];
+    if (choices.length === 0) break;
+    const result = applyAbilityIncrease(draft, choices);
+    if (!result.ok) break;
+    draft = result.character;
+  }
+
+  // Pick starting spells after improvements have set the final casting ability.
+  return normalizePreparedSpells({ ...draft, preparedSpells: [] });
 }
 
 /** The fields a saving throw needs from a character sheet. */
