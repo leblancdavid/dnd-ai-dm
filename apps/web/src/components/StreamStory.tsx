@@ -5,10 +5,12 @@ import StoryStream from "./StoryStream";
 interface Props {
   messages: ChatMessage[];
   combat: CombatState | null;
+  token: string;
+  canIllustrate?: boolean;
   children: ReactNode;
 }
 
-export default function StreamStory({ messages, combat, children }: Props) {
+export default function StreamStory({ messages, combat, token, canIllustrate, children }: Props) {
   // Use the saved narration used for read-aloud. The full log also contains
   // host directions, individual decision answers, and mechanical results.
   const story = messages.flatMap((message) =>
@@ -22,7 +24,7 @@ export default function StreamStory({ messages, combat, children }: Props) {
       <div className="story-column">
         {children}
         {story.length > 0
-          ? <StoryStream messages={story} draft={null} myPlayerId="" visible />
+          ? <StoryStream messages={story} draft={null} myPlayerId="" visible token={token} canIllustrate={canIllustrate} />
           : <p className="empty">Story narration will appear here.</p>}
       </div>
       {combat && (

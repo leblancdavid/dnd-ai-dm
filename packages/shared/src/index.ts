@@ -312,9 +312,26 @@ export const PendingShieldReactionSchema = z.object({
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
 
-export const PendingCombatReactionSchema = PendingShieldReactionSchema.extend({
+export const PendingAttackReactionSchema = PendingShieldReactionSchema.extend({
   kind: z.enum(["shield", "uncanny-dodge"]),
 });
+export type PendingAttackReaction = z.infer<typeof PendingAttackReactionSchema>;
+
+export const RequestCombatSaveSchema = z.object({
+  targetId: z.string().min(1).max(200),
+  ability: AbilitySchema,
+  dc: z.number().int().min(1).max(40),
+  reason: z.string().trim().min(1).max(200),
+});
+export type RequestCombatSaveInput = z.infer<typeof RequestCombatSaveSchema>;
+
+export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
+  PendingAttackReactionSchema,
+  RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
+  PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
+    kind: z.literal("opportunity"),
+  }),
+]);
 export type PendingCombatReaction = z.infer<typeof PendingCombatReactionSchema>;
 
 const reactionId = PendingShieldReactionSchema.shape.id;
@@ -325,7 +342,8 @@ export const ShieldReactionInputSchema = z.discriminatedUnion("response", [
 export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
 export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   z.object({ response: z.literal("uncanny-dodge"), id: reactionId }),
-);
+).or(z.object({ response: z.literal("roll-save"), id: reactionId }))
+  .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }));
 export type CombatReactionInput = z.infer<typeof CombatReactionInputSchema>;
 
 const roundNumber = z.number().int().positive().safe();
@@ -392,6 +410,8 @@ export const CombatTurnSchema = z.object({
   bonusSpell: z.boolean(),
   bonusActionUsed: z.boolean().optional(),
   movementSpent: z.number().int().nonnegative().optional(),
+  opportunityDestination: z.string().min(1).max(80).optional(),
+  opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
   dashed: z.boolean().optional(),
   extraDashes: z.number().int().min(1).max(2).optional(),
   disengaged: z.boolean().optional(),
@@ -505,6 +525,7 @@ export interface ChatMessage {
   privateTo?: string[];
   /** Spoken story excerpts in playback order. Empty for table announcements and rules logs. */
   narration?: string[];
+  hasSceneImage?: true;
   toolEvents: ToolEvent[];
   createdAt: string;
 }
@@ -533,6 +554,8 @@ export interface TableState {
   turn: TurnInfo;
   onlinePlayerIds: string[];
   play: CampaignPlayView;
+  /** Present when the host can generate scene illustrations. */
+  sceneImagesEnabled?: true;
   /** Present only in the host's own snapshot. */
   plan?: CampaignPlan;
 }
@@ -722,6 +745,7 @@ export type TableEvent =
   | { type: "snapshot"; state: TableState }
   | { type: "message"; message: ChatMessage }
   | { type: "narration-draft"; messageId: string }
+  | { type: "scene-image"; messageId: string }
   | { type: "turn"; turn: TurnInfo }
   | { type: "presence"; onlinePlayerIds: string[] }
   | { type: "campaign-play"; play: CampaignPlayView }

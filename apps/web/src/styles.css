@@ -1373,6 +1373,34 @@ button:disabled {
   padding: 8px 0 0;
 }
 
+.combat-enemy-options {
+  margin-bottom: 12px;
+}
+
+.combat-enemy-list,
+.combat-enemy-details ul {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.combat-enemy-toggle {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  text-align: left;
+}
+
+.combat-enemy-details {
+  padding: 8px 12px;
+  border-left: 1px solid var(--line);
+}
+
 .combat-movement {
   display: flex;
   flex-wrap: wrap;
@@ -1570,6 +1598,18 @@ button:disabled {
   color: var(--text);
   font-size: 16.5px;
   line-height: 1.68;
+}
+
+.scene-illustration {
+  margin-top: 12px;
+}
+
+.scene-illustration img {
+  display: block;
+  width: min(100%, 480px);
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
 
 .rich-text p + p {

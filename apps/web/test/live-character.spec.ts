@@ -12,6 +12,61 @@ async function json<T>(response: APIResponse): Promise<T> {
   return response.json();
 }
 
+test("enemy options update after moving into melee and spending an attack", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A barricaded road", tone: "heroic" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
+  await page.getByLabel("Your name").fill("Guard");
+  const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
+  await page.getByRole("button", { name: "Join the table" }).click();
+  const { token } = await (await joined).json() as SessionResponse;
+  const headers = { authorization: `Bearer ${token}` };
+  await json(await request.post("/api/table/characters", {
+    headers, data: { name: "Guard", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1 }] },
+  }));
+  const state = await json<TableState>(await request.get("/api/table", { headers }));
+  const target = state.combat?.combatants.find(({ kind }) => kind === "monster");
+  expect(target).toBeDefined();
+  // If the fighter won initiative, give the zombie one turn to reach the barricade.
+  if (target?.zoneId === "enemy") {
+    await json(await request.post("/api/table/combat/actions", {
+      headers, data: { kind: "end-turn", turnId: state.combat?.turn?.id },
+    }));
+  }
+
+  const enemies = page.getByRole("region", { name: "Enemy options" });
+  const zombie = enemies.getByRole("button", { name: /Zombie.*Barricade.*10 ft away/ });
+  await zombie.click();
+  await expect(enemies.getByText(/Out of range/)).toBeVisible();
+  await enemies.getByRole("button", { name: "Move to Barricade · 10 ft (20 ft movement)" }).click();
+  await expect(enemies.getByRole("button", { name: /Zombie.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
+  await enemies.getByRole("button", { name: /Choose Attack/ }).click();
+
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await expect(actions.getByRole("combobox", { name: "Target", exact: true })).toHaveValue(target!.id);
+  await actions.getByRole("button", { name: "Attack", exact: true }).click();
+  await expect(enemies.getByText(/Your action has already been used/)).toBeVisible();
+
+  await page.getByRole("tab", { name: "Character" }).click();
+  const prompt = page.getByRole("dialog", { name: "Saving throw" });
+  await json(await request.post("/api/table/combat/saves", {
+    headers: hostHeaders, data: { targetId: state.turn.activeCombatantId, ability: "dex", dc: 13, reason: "Falling rubble" },
+  }));
+  await expect(prompt.getByText("Falling rubble · DC 13")).toBeVisible();
+  await expect(prompt.getByText(/Your character sheet: d20/)).toBeVisible();
+  await prompt.getByRole("button", { name: "Roll saving throw" }).click();
+  await expect(prompt).toBeHidden();
+  await expect(page.getByRole("tab", { name: "Character" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "Story" }).click();
+  await expect(page.getByText(/Guard — Dexterity save for Falling rubble/)).toBeVisible();
+});
+
 test("open character sheets follow live progression, spell slots, and temporary armor", async ({ page: priestPage, browser, baseURL, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A roadside chapel", tone: "heroic" },

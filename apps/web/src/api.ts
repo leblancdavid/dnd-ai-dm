@@ -25,6 +25,7 @@ import type {
   SessionResponse,
   SessionStatus,
   CombatReactionInput,
+  RequestCombatSaveInput,
   StartCombatInput,
   TableState,
   TakeFeatInput,
@@ -35,6 +36,10 @@ import type {
 
 function authHeaders(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` };
+}
+
+function sceneImageUrl(messageId: string) {
+  return `/api/table/scene-images/${encodeURIComponent(messageId)}`;
 }
 
 async function request<T>(
@@ -159,6 +164,19 @@ export const api = {
     ),
 
   table: (token: string) => request<TableState>("/api/table", {}, token),
+
+  illustrateScene: async (token: string, messageId: string) => {
+    const response = await fetch(sceneImageUrl(messageId), {
+      method: "POST", headers: authHeaders(token),
+    });
+    await checkResponse(response);
+  },
+
+  sceneImage: async (token: string, messageId: string, signal: AbortSignal) => {
+    const response = await fetch(sceneImageUrl(messageId), { headers: authHeaders(token), signal });
+    await checkResponse(response);
+    return response.blob();
+  },
 
   prefetchNarration: async (token: string, voice: NarratorVoice, messageId: string) => {
     await requestNarration(token, voice, { messageId, part: 0 }, { prefetch: true });
@@ -366,6 +384,9 @@ export const api = {
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),
+
+  requestCombatSave: (token: string, input: RequestCombatSaveInput) =>
+    request<{ ok: boolean }>("/api/table/combat/saves", { method: "POST", body: JSON.stringify(input) }, token),
 
   endConcentration: (token: string, input: EndConcentrationInput) =>
     request<{ ok: boolean }>(

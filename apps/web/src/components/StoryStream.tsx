@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { ChatMessage, ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
 import RichText from "./RichText";
+import SceneIllustration from "./SceneIllustration";
 import ToolChip from "./ToolChip";
 
 export interface DraftTurn {
@@ -14,9 +15,11 @@ interface Props {
   draft: DraftTurn | null;
   myPlayerId: string;
   visible: boolean;
+  token: string;
+  canIllustrate?: boolean;
 }
 
-export default function StoryStream({ messages, draft, myPlayerId, visible }: Props) {
+export default function StoryStream({ messages, draft, myPlayerId, visible, token, canIllustrate }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const atOpening = messages.length <= 2 && !draft;
@@ -56,6 +59,9 @@ export default function StoryStream({ messages, draft, myPlayerId, visible }: Pr
                 </div>
               )}
               {message.content && <RichText text={message.content} />}
+              {(message.hasSceneImage || (canIllustrate && !message.privateTo && Boolean(message.narration?.length))) && (
+                <SceneIllustration token={token} messageId={message.id} hasImage={Boolean(message.hasSceneImage)} />
+              )}
             </article>
           );
         }

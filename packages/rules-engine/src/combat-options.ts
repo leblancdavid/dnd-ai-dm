@@ -1,0 +1,72 @@
+import type { Character, Combatant, CombatState } from "@dnd/shared";
+import { characterWeapon } from "./character";
+import {
+  canConcentrate,
+  combatTargetBlocker,
+  combatTurn,
+  pendingCombatReaction,
+  rangedAttackThreatened,
+  spendCombatAction,
+  spendWeaponAttack,
+} from "./combat";
+import { encounterEffectDistance } from "./encounter-layout";
+import { characterSpells, remainingSlots, spellRangeFeet, spellSlotsFor, supportsCombatSpell, type Spell } from "./spells";
+
+export function combatSpellSlotLevels(character: Character, spell: Spell): number[] {
+  if (!spell.level) return [];
+  return spellSlotsFor(character.className, character.level)
+    .map((_, index) => index + 1)
+    .filter((level) => level >= spell.level && remainingSlots(character, level) > 0);
+}
+
+/** The same target and turn checks used to submit a weapon attack or single-target spell. */
+export function combatEnemyActions(state: CombatState, character: Character, actor: Combatant, enemy: Combatant) {
+  const turn = combatTurn(state);
+  const weapon = characterWeapon(character);
+  const distance = encounterEffectDistance(state, actor, enemy);
+  const normalRange = weapon.range ?? 5;
+  const turnBlocker = pendingCombatReaction(state) ? "Finish the pending reaction first."
+    : !canConcentrate(actor) ? "You cannot take a combat action." : null;
+
+  const targetBlocker = (range: number | null, spell?: Spell) => {
+    const blocked = combatTargetBlocker(state, actor, enemy, spell);
+    if (blocked) return blocked;
+    if (distance !== null && (range === null || distance > range)) {
+      return range === null ? "No single-target range." : `Out of range (${range} ft max).`;
+    }
+    return null;
+  };
+
+  const attackBudget = spendWeaponAttack(turn, character);
+  const attackBlocker = turnBlocker ?? (attackBudget.ok ? null : attackBudget.error) ??
+    targetBlocker(weapon.longRange ?? normalRange);
+  const longRange = distance !== null && distance > normalRange;
+  const threatened = rangedAttackThreatened(state, actor);
+  return [
+    {
+      key: "attack",
+      name: `Attack · ${weapon.name}`,
+      cost: "Attack",
+      blocker: attackBlocker,
+      note: longRange ? "Long range imposes disadvantage."
+        : weapon.range && threatened ? "A nearby enemy imposes disadvantage." : null,
+    },
+    ...characterSpells(character)
+      .filter((spell) => supportsCombatSpell(spell) && !spell.areaRadiusFeet &&
+        spell.resolution !== "heal" && spell.resolution !== "ward")
+      .map((spell) => {
+        const budget = spendCombatAction(turn, spell);
+        const blocker = turnBlocker ?? (actor.rage ? "You cannot cast spells while raging." : null) ??
+          (budget.ok ? null : budget.error) ??
+          (spell.level && !combatSpellSlotLevels(character, spell).length ? "No spell slots available." : null) ??
+          targetBlocker(spellRangeFeet(spell), spell);
+        return {
+          key: spell.key,
+          name: spell.name,
+          cost: spell.castingTime,
+          blocker,
+          note: spell.attackType === "ranged" && threatened ? "A nearby enemy imposes disadvantage." : null,
+        };
+      }),
+  ];
+}

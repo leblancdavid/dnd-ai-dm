@@ -103,6 +103,67 @@ function findPlayer(players: Player[], id: string): Player {
   return player;
 }
 
+it("attaches a host-generated illustration to shared narration and restores it from a backup", async (test) => {
+  const { env } = await import("../src/env");
+  const { insertMessage } = await import("../src/db");
+  const base64 = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
+  const fetchImage = test.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.openai.com/v1/images/generations");
+    assert.match(String(init.body), /A lantern glows over the old bridge/);
+    assert.doesNotMatch(String(init.body), /secret|hidden passage/i);
+    return Response.json({ data: [{ b64_json: base64 }] });
+  });
+  const previousKey = env.openaiKey;
+  env.openaiKey = "test-image-key";
+  try {
+    const campaign = { name: "The Lantern Bridge", setting: "a river village", tone: "hopeful" };
+    const host = (await api("POST", "/api/campaigns", { body: campaign })).body as SessionResponse;
+    const player = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Iri" },
+    })).body as SessionResponse;
+    const otherHost = (await api("POST", "/api/campaigns", { body: campaign })).body as SessionResponse;
+    assert.equal(host.state.sceneImagesEnabled, true);
+    assert.equal(player.state.sceneImagesEnabled, undefined);
+    await startSession(host.token);
+
+    const passage: ChatMessage = {
+      id: randomUUID(), campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", content: "A lantern glows over the old bridge.",
+      narration: ["A lantern glows over the old bridge."], toolEvents: [], createdAt: new Date().toISOString(),
+    };
+    const privateId = randomUUID();
+    insertMessage(passage);
+    insertMessage({ ...passage, id: privateId, privateTo: [], narration: ["A hidden passage."] });
+    const url = `/api/table/scene-images/${passage.id}`;
+    assert.equal((await api("GET", url, { token: player.token })).status, 404);
+    assert.equal((await api("POST", url, { token: player.token })).status, 403);
+    assert.equal((await api("POST", `/api/table/scene-images/${privateId}`, { token: host.token })).status, 404);
+    assert.equal((await api("POST", url, { token: host.token })).status, 204);
+    assert.equal((await api("POST", url, { token: host.token })).status, 204);
+    assert.equal(fetchImage.mock.callCount(), 1);
+    assert.equal((await table(player.token)).messages.find(({ id }) => id === passage.id)?.hasSceneImage, true);
+    assert.equal((await api("GET", url, { token: otherHost.token })).status, 404);
+
+    async function assertImage(path: string, token: string) {
+      const image = await app.inject({ url: path, headers: { authorization: `Bearer ${token}` } });
+      assert.equal(image.statusCode, 200);
+      assert.equal(image.headers["content-type"], "image/webp");
+      assert.equal(image.rawPayload.toString("base64"), base64);
+    }
+    await assertImage(url, player.token);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = restored.body as SessionResponse;
+    const restoredPassage = copy.state.messages.find(({ hasSceneImage }) => hasSceneImage);
+    assert.ok(restoredPassage);
+    await assertImage(`/api/table/scene-images/${restoredPassage.id}`, copy.token);
+  } finally {
+    env.openaiKey = previousKey;
+  }
+});
+
 it("validates and restores ancestry and class choices for a new SRD character", async () => {
   const created = await api("POST", "/api/campaigns", {
     body: { name: "The Moonlit Archive", setting: "a forest city", tone: "hopeful" },
@@ -1843,6 +1904,55 @@ describe("structured combat", () => {
     assert.equal(final.characters.find(({ id }) => id === ally.hero.id)?.hp, 5);
   });
 
+  it("offers an opportunity attack before a moving monster leaves reach", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "An open road", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const join = async (name: string) => {
+      const { token } = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token, body: { name, className: "fighter", ancestry: "Human" },
+      });
+      return { token, hero: created.body as Character };
+    };
+    const scout = await join("Scout");
+    const guard = await join("Guard");
+    const combat = startCombat({
+      characters: [guard.hero, scout.hero], monsters: [{ kind: "zombie", count: 1 }],
+      layout: encounterLayout("open-approach"),
+    });
+    const monster = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const front = combat.combatants.find(({ id }) => id === guard.hero.id)!;
+    const near = combat.combatants.find(({ id }) => id === scout.hero.id)!;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, {
+      ...combat, turnIndex: 0, combatants: [front, monster, {
+        ...near, zoneId: "enemy", conditions: ["invisible"], hiding: { stealth: 20, from: [monster.id] },
+      }],
+    });
+    t.mock.method(Math, "random", () => 0.75);
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const waiting = await table(scout.token);
+    const prompt = waiting.combat?.pendingReaction;
+    assert.equal(prompt?.kind, "opportunity");
+    assert.equal(prompt.targetId, scout.hero.id);
+    assert.equal(waiting.combat?.combatants.find(({ id }) => id === monster.id)?.zoneId, "enemy");
+    const attack = (token: string) => api("POST", "/api/table/combat/reactions", {
+      token, body: { id: prompt.id, response: "opportunity-attack" },
+    });
+    assert.equal((await attack(guard.token)).status, 403);
+    assert.equal((await attack(scout.token)).status, 200);
+    assert.equal((await attack(scout.token)).status, 409);
+    const after = await table(scout.token);
+    const moved = after.combat?.combatants.find(({ id }) => id === monster.id);
+    assert.equal(moved?.zoneId, "middle");
+    assert.ok(moved.hp < monster.hp);
+    assert.equal(after.combat?.turn?.action, null);
+  });
+
   it("restores a pending Uncanny Dodge and halves the hit without rolling the attack again", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "An ogre den", tone: "heroic" },
@@ -1881,7 +1991,8 @@ describe("structured combat", () => {
     const restored = await api("POST", "/api/campaigns/import", { body: backedUp.body });
     assert.equal(restored.status, 201);
     const copy = (restored.body as SessionResponse).state.combat?.pendingReaction;
-    assert.deepEqual(copy?.attack, pending.attack);
+    assert.equal(copy?.kind, "uncanny-dodge");
+    assert.deepEqual(copy.attack, pending.attack);
     assert.notEqual(copy?.targetId, pending.targetId);
     assert.notEqual(copy?.id, pending.id);
     const react = (token: string, response: string) => api("POST", "/api/table/combat/reactions", {

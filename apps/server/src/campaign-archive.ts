@@ -31,6 +31,7 @@ import {
   getCampaignPlay,
   getMessages,
   getPlayers,
+  getSceneImage,
   inTransaction,
   insertCampaign,
   insertCharacter,
@@ -42,6 +43,7 @@ import {
   uniqueSeatCode,
 } from "./db";
 import { usesSupportedMonsters } from "./scenario";
+import { SceneImageSchema } from "./scene-image";
 
 export const CAMPAIGN_ARCHIVE_LIMIT = 20 * 1024 * 1024;
 
@@ -142,6 +144,7 @@ const ArchiveSchema = z.object({
     content: z.string(),
     privateTo: z.array(id).optional(),
     narration: z.array(z.string().min(1).max(280)).optional(),
+    sceneImage: SceneImageSchema.optional(),
     toolEvents: z.array(z.object({
       name: z.string(),
       input: z.unknown(),
@@ -152,7 +155,9 @@ const ArchiveSchema = z.object({
       result: result ?? null,
     }))),
     createdAt: timestamp,
-  })),
+  }).refine((message) => !message.sceneImage ||
+    (message.role === "assistant" && !message.privateTo && Boolean(message.narration?.length)),
+  "Scene illustrations must belong to shared DM narration.")),
 });
 
 type Archive = z.output<typeof ArchiveSchema>;
@@ -215,7 +220,18 @@ function hasValidLinks(archive: Archive): boolean {
 
   const reaction = pendingCombatReaction(combat);
   if (combat?.pendingShield && combat.pendingReaction) return false;
-  if (combat && reaction) {
+  if (combat && reaction?.kind === "save") {
+    if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
+      id === reaction.targetId && kind === "pc" && !withdrawn)) return false;
+  } else if (combat && reaction?.kind === "opportunity") {
+    const mover = combat.combatants[combat.turnIndex];
+    const hero = combat.combatants.find(({ id }) => id === reaction.targetId);
+    if (!combat.active || !combat.turn?.opportunityDestination ||
+      !combat.layout?.zones.some(({ id }) => id === combat.turn?.opportunityDestination) ||
+      mover?.id !== reaction.attackerId || mover.kind !== "monster" ||
+      mover.hp <= 0 || hero?.kind !== "pc" || hero.hp <= 0 || hero.withdrawn || hero.reactionSpent ||
+      !canSeeCombatant(combat, hero, mover)) return false;
+  } else if (combat && (reaction?.kind === "shield" || reaction?.kind === "uncanny-dodge")) {
     const { attackerId, targetId, attack, targetAc, kind } = reaction;
     const attacker = combat.combatants[combat.turnIndex];
     const target = combat.combatants.find(({ id }) => id === targetId);
@@ -230,6 +246,7 @@ function hasValidLinks(archive: Archive): boolean {
     }
   }
   const turn = combat?.turn;
+  if (turn?.opportunityPassed?.some((id) => !combat?.combatants.some((entry) => entry.kind === "pc" && entry.id === id))) return false;
   if (turn && ((turn.surgeAction && !turn.actionSurged) ||
     (turn.surgeWeaponAttacks && turn.surgeAction !== "other") || (turn.weaponAttacks && turn.action !== "other"))) return false;
   if (turn?.actionSurged && combat?.active) {
@@ -273,7 +290,7 @@ function hasValidLinks(archive: Archive): boolean {
   );
 }
 
-export function exportCampaign(campaign: Campaign): Archive {
+export function exportCampaign(campaign: Campaign): z.input<typeof ArchiveSchema> {
   const { joinCode: _joinCode, ...metadata } = campaign;
   return {
     version: 10,
@@ -283,7 +300,10 @@ export function exportCampaign(campaign: Campaign): Archive {
     players: getPlayers(campaign.id),
     characters: getCharacters(campaign.id),
     combat: getCombat(campaign.id),
-    messages: getMessages(campaign.id),
+    messages: getMessages(campaign.id).map(({ hasSceneImage, ...message }) => ({
+      ...message,
+      ...(hasSceneImage && { sceneImage: getSceneImage(campaign.id, message.id)?.toString("base64") }),
+    })),
   };
 }
 
@@ -319,6 +339,9 @@ export function importCampaign(input: unknown) {
         turn: {
           ...archive.combat.turn,
           id: newId(),
+          ...(archive.combat.turn.opportunityPassed && {
+            opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
+          }),
           ...(archive.combat.turn.pendingAttack && { pendingAttack: {
             ...archive.combat.turn.pendingAttack,
             id: newId(),
@@ -335,7 +358,11 @@ export function importCampaign(input: unknown) {
         },
       }),
       ...(archive.combat.pendingReaction && {
-        pendingReaction: {
+        pendingReaction: archive.combat.pendingReaction.kind === "save" ? {
+          ...archive.combat.pendingReaction,
+          id: newId(),
+          targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
+        } : {
           ...archive.combat.pendingReaction,
           id: newId(),
           attackerId: combatantIds.get(archive.combat.pendingReaction.attackerId)!,
@@ -416,7 +443,7 @@ export function importCampaign(input: unknown) {
         playerId: playerIds.get(character.playerId ?? "") ?? null,
       });
     }
-    for (const message of archive.messages) {
+    for (const { sceneImage, ...message } of archive.messages) {
       insertMessage({
         ...message,
         id: newId(),
@@ -426,7 +453,7 @@ export function importCampaign(input: unknown) {
           const restored = playerIds.get(id);
           return restored ? [restored] : [];
         }),
-      });
+      }, sceneImage);
     }
     if (!host) throw new Error("Campaign backup is missing its host.");
     return { ok: true, ...host } as const;

@@ -149,6 +149,7 @@ ensureColumn("messages", "author_id", "author_id TEXT");
 ensureColumn("messages", "author_name", "author_name TEXT");
 ensureColumn("messages", "narration_json", "narration_json TEXT");
 ensureColumn("messages", "private_to_json", "private_to_json TEXT");
+ensureColumn("messages", "scene_image", "scene_image BLOB");
 ensureColumn("players", "seat_code", "seat_code TEXT NOT NULL DEFAULT ''");
 
 db.exec(
@@ -258,6 +259,7 @@ function rowToMessage(row: Row): ChatMessage {
     authorName: nullableStr(row, "author_name"),
     content,
     ...(row.private_to_json !== null && { privateTo: parseJson<string[]>(row.private_to_json, []) }),
+    ...(row.has_scene_image === 1 && { hasSceneImage: true }),
     ...(role === "assistant" && {
       narration: row.narration_json === null ? legacyNarration(content, toolEvents) : parseJson<string[]>(row.narration_json, []),
     }),
@@ -617,25 +619,44 @@ export function updateCharacter(character: Character): void {
 /* Messages                                                            */
 /* ------------------------------------------------------------------ */
 
+const messageColumns = `id, campaign_id, role, author_id, author_name, content,
+  narration_json, tool_events_json, created_at, private_to_json,
+  scene_image IS NOT NULL AS has_scene_image`;
+
 export function getMessages(campaignId: string): ChatMessage[] {
   const rows = db
     .prepare(
-      "SELECT * FROM messages WHERE campaign_id = ? ORDER BY created_at ASC, rowid ASC",
+      `SELECT ${messageColumns} FROM messages WHERE campaign_id = ? ORDER BY created_at ASC, rowid ASC`,
     )
     .all(campaignId) as unknown as Row[];
   return rows.map(rowToMessage);
 }
 
 export function getMessage(campaignId: string, id: string): ChatMessage | null {
-  const row = db.prepare("SELECT * FROM messages WHERE id = ? AND campaign_id = ?").get(id, campaignId) as Row | undefined;
+  const row = db.prepare(`SELECT ${messageColumns} FROM messages WHERE id = ? AND campaign_id = ?`).get(id, campaignId) as Row | undefined;
   return row ? rowToMessage(row) : null;
 }
 
-export function insertMessage(message: ChatMessage): void {
+export function getSceneImage(campaignId: string, messageId: string): Buffer | null {
+  const row = db.prepare(
+    `SELECT scene_image FROM messages
+     WHERE id = ? AND campaign_id = ? AND role = 'assistant' AND private_to_json IS NULL`,
+  ).get(messageId, campaignId);
+  return row?.scene_image instanceof Uint8Array ? Buffer.from(row.scene_image) : null;
+}
+
+export function saveSceneImage(campaignId: string, messageId: string, image: Buffer): boolean {
+  const result = db.prepare(
+    "UPDATE messages SET scene_image = ? WHERE id = ? AND campaign_id = ? AND scene_image IS NULL",
+  ).run(image, messageId, campaignId);
+  return result.changes === 1;
+}
+
+export function insertMessage(message: ChatMessage, sceneImage?: Buffer): void {
   db.prepare(
     `INSERT INTO messages
-      (id, campaign_id, role, author_id, author_name, content, narration_json, tool_events_json, created_at, private_to_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      (id, campaign_id, role, author_id, author_name, content, narration_json, tool_events_json, created_at, private_to_json, scene_image)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.campaignId,
@@ -647,6 +668,7 @@ export function insertMessage(message: ChatMessage): void {
     JSON.stringify(message.toolEvents),
     message.createdAt,
     message.privateTo ? JSON.stringify(message.privateTo) : null,
+    sceneImage ?? null,
   );
 }
 

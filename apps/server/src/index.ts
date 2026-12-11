@@ -12,6 +12,7 @@ import Fastify, {
 } from "fastify";
 import { z, ZodError } from "zod";
 import {
+  ABILITY_LABELS,
   AbilityIncreaseSchema,
   AnswerDecisionSchema,
   AwardXpSchema,
@@ -29,6 +30,7 @@ import {
   PartyScenesSchema,
   PrepareSpellsSchema,
   RequestDecisionSchema,
+  RequestCombatSaveSchema,
   RecoveryInputSchema,
   RULESET,
   SendMessageSchema,
@@ -75,11 +77,14 @@ import {
   advanceTurn,
   applyAbilityIncrease,
   applyFeat,
+  automaticallyFailsCombatSave,
   awardXp,
   balanceEncounter,
   canConcentrate,
+  characterWeapon,
   combatActionTargets,
   combatOutcome,
+  combatSaveMode,
   combatTurn,
   classSkillOptions,
   createCharacterDraft,
@@ -88,6 +93,8 @@ import {
   equalLife,
   encounterLayout,
   encounterSceneParty,
+  formatModifier,
+  heroDifficultyClass,
   inspirationDie,
   inspirationTargets,
   layOnHands,
@@ -106,6 +113,8 @@ import {
   rollDeathSave,
   rollEncounterLoot,
   rollCombatHide,
+  savingThrow,
+  savingThrowModifier,
   samePartyScene,
   spendCombatAction,
   spendBonusAction,
@@ -140,6 +149,7 @@ import {
   getPlayerSeatCode,
   getPlayers,
   getSeats,
+  getSceneImage,
   inTransaction,
   insertCampaign,
   insertCharacter,
@@ -149,6 +159,7 @@ import {
   newId,
   saveCampaignPlay,
   saveCombat,
+  saveSceneImage,
   setPlayerCharacter,
   setPlayerName,
   setPlayerSeatCode,
@@ -167,6 +178,7 @@ import { applyProgressCommand } from "./campaign-progress";
 import { runDmTurn } from "./dm";
 import { env } from "./env";
 import { narratorPreview, renderNarration } from "./narrator";
+import { generateSceneImage } from "./scene-image";
 import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
 import { storyNarration } from "./story-narration";
@@ -174,7 +186,7 @@ import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { buildTools, createToolContext } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const REACTION_PENDING = "Resolve the pending attack reaction first.";
+const REACTION_PENDING = "Resolve the pending combat prompt first.";
 const ATTACK_PENDING = "Finish the pending Bardic Inspiration attack first.";
 
 // The SSE endpoint carries its bearer token in the query string because
@@ -355,6 +367,7 @@ function buildState(player: Player): TableState {
     turn: computeTurn(campaign.id),
     onlinePlayerIds: onlinePlayerIds(campaign.id),
     play: playView(play, me.id, me.role),
+    ...(me.role === "dm" && env.openaiKey && { sceneImagesEnabled: true }),
     ...(me.role === "dm" && play.plan ? { plan: play.plan } : {}),
   };
 }
@@ -636,7 +649,7 @@ function persistMonsterTurn(
       message.toolEvents.push({ name: "search", input: { observerId }, result: { roll, foundIds } });
     }
     const pending = pendingCombatReaction(result.state);
-    if (pending) {
+    if (pending?.kind === "shield" || pending?.kind === "uncanny-dodge") {
       message.toolEvents.push({
         name: pending.kind === "shield" ? "shield_trigger" : "uncanny_dodge_trigger",
         input: { attackerId: pending.attackerId, targetId: pending.targetId },
@@ -671,7 +684,10 @@ function resolveEnemyTurn(campaignId: string, combat: CombatState) {
     if (!character?.playerId) return undefined;
     if (character.className === "rogue" && character.level >= 5) return "uncanny-dodge";
     return shieldSpellSlots(character).length > 0 ? "shield" : undefined;
-  }, getCampaignPlay(campaignId).session.difficulty);
+  }, getCampaignPlay(campaignId).session.difficulty, (hero) => {
+    const character = getCharacterById(hero.id);
+    return Boolean(character?.playerId && !characterWeapon(character).range);
+  });
 }
 
 /**
@@ -1111,6 +1127,57 @@ app.get("/api/table", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
   return buildState(auth.player);
+});
+
+const sceneImageParams = z.object({ messageId: z.string().min(1).max(128) });
+const illustratingCampaigns = new Set<string>();
+
+app.get("/api/table/scene-images/:messageId", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const { messageId } = sceneImageParams.parse(request.params);
+  const campaignId = auth.campaign.id;
+  const image = getSceneImage(campaignId, messageId);
+  if (!image) return reply.code(404).send({ error: "There is no illustration for this passage." });
+  return reply.type("image/webp").header("Cache-Control", "private, no-store").send(image);
+});
+
+app.post("/api/table/scene-images/:messageId", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can illustrate a passage." });
+  }
+  if (!env.openaiKey) {
+    return reply.code(503).send({ error: "Set OPENAI_API_KEY on the server to generate illustrations." });
+  }
+
+  const { messageId } = sceneImageParams.parse(request.params);
+  const campaignId = auth.campaign.id;
+  const message = getMessage(campaignId, messageId);
+  if (message?.role !== "assistant" || message.privateTo || !message.narration?.length) {
+    return reply.code(404).send({ error: "There is no shared DM narration for this passage." });
+  }
+  if (message.hasSceneImage) return reply.code(204).send();
+  if (illustratingCampaigns.has(campaignId)) {
+    return reply.code(409).send({ error: "An illustration is already being generated for this table." });
+  }
+
+  illustratingCampaigns.add(campaignId);
+  try {
+    const image = await generateSceneImage(message.narration);
+    if (!saveSceneImage(campaignId, messageId, image)) {
+      if (getMessage(campaignId, messageId)?.hasSceneImage) return reply.code(204).send();
+      return reply.code(404).send({ error: "This passage is no longer available." });
+    }
+    broadcast(campaignId, { type: "scene-image", messageId });
+    return reply.code(204).send();
+  } catch (error) {
+    request.log.warn(error, "Scene image generation failed");
+    return reply.code(502).send({ error: "Couldn’t generate an illustration. Try again or check the server’s OpenAI Images access." });
+  } finally {
+    illustratingCampaigns.delete(campaignId);
+  }
 });
 
 const NarrationRequestSchema = z.object({
@@ -2143,6 +2210,26 @@ app.post("/api/table/actions", async (request, reply) => {
   return reply.code(202).send({ ok: true, turn: computeTurn(campaignId) });
 });
 
+app.post("/api/table/combat/saves", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth || auth.player.role !== "dm") return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  const combat = getCombat(campaignId);
+  if (!combat?.active || resolving.has(campaignId) || pendingCombatReaction(combat) || combat.turn?.pendingAttack) {
+    return reply.code(409).send({ error: "Wait for a combat turn with no pending prompt." });
+  }
+  const input = RequestCombatSaveSchema.parse(request.body);
+  const target = combat.combatants.find(({ id }) => id === input.targetId);
+  if (target?.kind !== "pc" || !target.playerId || target.withdrawn || target.hp <= 0) {
+    return reply.code(409).send({ error: "Choose a living player character in the encounter." });
+  }
+  saveCombat(campaignId, { ...combat, pendingReaction: { ...input, id: newId(), kind: "save" } });
+  broadcastState(campaignId);
+  return { ok: true };
+});
+
 app.post("/api/table/combat/reactions", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -2158,8 +2245,61 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
   }
   const character = getCharacterById(pending.targetId);
   if (!character || character.campaignId !== campaignId) return reply.code(409).send({ error: "The target is no longer at this table." });
-  if (character.playerId !== auth.player.id && !(auth.player.role === "dm" && input.response === "pass")) {
-    return reply.code(403).send({ error: "Only the targeted hero's owner can use the reaction. The host can pass on their behalf." });
+  const hostResponse = auth.player.role === "dm" && (input.response === "pass" || input.response === "roll-save");
+  if (character.playerId !== auth.player.id && !hostResponse) {
+    return reply.code(403).send({ error: "Only this hero's owner can choose a response. The host can pass on reactions or roll required saves." });
+  }
+  if (pending.kind === "save") {
+    if (input.response !== "roll-save") return reply.code(409).send({ error: "This prompt requires a saving throw." });
+    const target = combat.combatants.find(({ id }) => id === pending.targetId);
+    if (!target || target.withdrawn) return reply.code(409).send({ error: "That hero is no longer in this encounter." });
+    const dc = heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty);
+    const modifier = savingThrowModifier(character, pending.ability);
+    const save = automaticallyFailsCombatSave(target, pending.ability) ? null :
+      savingThrow({ modifier, dc, mode: combatSaveMode(target, pending.ability) });
+    const result = save ? `d20 ${save.natural}${formatModifier(modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}.`
+      : `automatically fails (DC ${dc}).`;
+    const message = dmMessage(campaignId, `${character.name} — ${ABILITY_LABELS[pending.ability]} save for ${pending.reason}: ${result}`);
+    message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save?.success ?? false } }];
+    inTransaction(() => {
+      saveCombat(campaignId, { ...combat, pendingReaction: undefined });
+      insertMessage(message);
+    });
+    broadcastMessage(message);
+    broadcastState(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
+  }
+  if (pending.kind === "opportunity") {
+    if (input.response !== "pass" && input.response !== "opportunity-attack") {
+      return reply.code(409).send({ error: "Choose whether to make the opportunity attack." });
+    }
+    const applied = inTransaction(() => {
+      let message: ChatMessage;
+      if (input.response === "pass") {
+        const turn = combatTurn(combat);
+        saveCombat(campaignId, {
+          ...combat, pendingReaction: undefined,
+          turn: { ...turn, opportunityPassed: [...(turn.opportunityPassed ?? []), character.id] },
+        });
+        message = dmMessage(campaignId, `${character.name} passes on the opportunity attack.`);
+      } else {
+        const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, character.id);
+        const tools = buildTools(context, undefined, false, { weaponAttack: { opportunity: true } });
+        const attack = { attackerId: character.id, targetId: pending.attackerId, reason: "opportunity attack" };
+        const result = tools.attack.resolve(attack);
+        if (!result.ok) return result;
+        message = dmMessage(campaignId, result.summary);
+        message.toolEvents = [{ name: "opportunity_attack", input: attack, result }];
+      }
+      insertMessage(message);
+      return { ok: true as const, message };
+    });
+    if (!applied.ok) return reply.code(409).send({ error: applied.error });
+    broadcastMessage(applied.message);
+    runMonsterTurns(campaignId);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
   }
   const response = input.response === "cast" ? "shield" : input.response;
   if (response !== "pass" && pending.kind !== response) {

@@ -58,6 +58,7 @@ import {
   isUndeadOrConstruct,
   monsterStats,
   canConcentrate,
+  canSeeCombatant,
   canTargetCombatant,
   combatArmorClass,
   combatAttackMode,
@@ -275,7 +276,7 @@ export function buildTools(
   options?: {
     combatParty?: () => Character[];
     stageScenes?: (scenes: PartyScenes) => string | null;
-    weaponAttack?: { reckless?: boolean; inspiration?: { id: string; spend: boolean } };
+    weaponAttack?: { reckless?: boolean; opportunity?: boolean; inspiration?: { id: string; spend: boolean } };
   },
 ) {
   const findCombatant = (id: string) =>
@@ -694,7 +695,14 @@ export function buildTools(
         if (target.hp <= 0 && !downedHero) return fail(`${target.name} is dead.`);
 
         const current = currentCombatant(combat);
-        if (current && current.id !== attacker.id) {
+        const opportunity = options?.weaponAttack?.opportunity;
+        const prompt = combat.pendingReaction;
+        if (!opportunity && pendingCombatReaction(combat)) return fail("Resolve the pending combat prompt first.");
+        if (opportunity && (prompt?.kind !== "opportunity" || prompt.targetId !== attacker.id ||
+          prompt.attackerId !== target.id || current?.id !== target.id)) {
+          return fail("That opportunity attack is no longer pending.");
+        }
+        if (!opportunity && current && current.id !== attacker.id) {
           return fail(
             `It is ${current.name}'s turn (${current.id}), not ${attacker.name}'s. Continue the current turn or call next_turn.`,
           );
@@ -712,10 +720,15 @@ export function buildTools(
         }
         const character = findCharacter(attacker.id);
         if (!character) return fail("No character sheet found for that combatant.");
-        const spent = spendWeaponAttack(inspirationChoice ? { ...turn, pendingAttack: undefined } : turn, character);
+        const spent = opportunity ? { ok: true as const, turn } :
+          spendWeaponAttack(inspirationChoice ? { ...turn, pendingAttack: undefined } : turn, character);
         if (!spent.ok) return fail(spent.error);
         const weapon = characterWeapon(character);
         const distance = encounterEffectDistance(combat, attacker, target);
+        if (opportunity && (attacker.reactionSpent || weapon.range || (distance ?? Infinity) > 5 ||
+          !canSeeCombatant(combat, attacker, target))) {
+          return fail("That opponent is not eligible for a melee opportunity attack.");
+        }
         const range = weapon.range ?? 5;
         if (distance !== null && distance > (weapon.longRange ?? range)) {
           return fail(`${target.name} is out of range for ${weapon.name}.`);
@@ -737,7 +750,7 @@ export function buildTools(
         const weaponName = weapon.name;
 
         const rolled = pending?.attack ?? rollD20(weapon.attackBonus, mode);
-        if (!pending && attacking.inspiration) {
+        if (!opportunity && !pending && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled } },
@@ -757,10 +770,12 @@ export function buildTools(
         const attackerAfter = clearMockery(revealCombatant({
           ...attacking,
           ...(inspiration && { inspiration: undefined }),
+          ...(opportunity && { reactionSpent: true }),
         }));
         const nextCombat: CombatState = {
           ...combat,
-          turn: { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
+          ...(opportunity && { pendingReaction: undefined }),
+          turn: opportunity ? turn : { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
           combatants: combat.combatants.map((combatant) =>
             combatant.id === wounded.id ? wounded : combatant.id === attacking.id ? attackerAfter : combatant,
           ),

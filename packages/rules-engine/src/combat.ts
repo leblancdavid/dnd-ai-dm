@@ -1,4 +1,4 @@
-import type { Ability, CampaignDifficulty, Character, Combatant, CombatConcentration, CombatState, CombatTurn, DamageType, EncounterLayout, PendingCombatReaction } from "@dnd/shared";
+import type { Ability, CampaignDifficulty, Character, Combatant, CombatConcentration, CombatState, CombatTurn, DamageType, EncounterLayout, PendingAttackReaction, PendingCombatReaction } from "@dnd/shared";
 import {
   abilityModifier,
   attackHits,
@@ -144,7 +144,10 @@ export function moveCombatant(state: CombatState, actor: Combatant, zoneId: stri
     ok: true,
     state: {
       ...placeCombatant(state, actor, zoneId),
-      turn: { ...turn, movementSpent: (turn.movementSpent ?? 0) + path.moveCost },
+      turn: {
+        ...turn, movementSpent: (turn.movementSpent ?? 0) + path.moveCost,
+        opportunityDestination: undefined, opportunityPassed: undefined,
+      },
     },
     feet: path.feet,
     destination: path.name,
@@ -230,15 +233,27 @@ function isCombatTarget(target: Combatant): boolean {
 export function combatActionTargets(state: CombatState, spell?: Spell): Combatant[] {
   const actor = currentCombatant(state);
   if (!actor || spell?.areaRadiusFeet) return [];
-  return state.combatants.filter((target) =>
-    isCombatTarget(target) && (spell?.resolution === "heal" || spell?.resolution === "ward" || target.id !== actor.id) &&
-    !(spell?.resolution === "heal" && isUndeadOrConstruct(target)) && canTargetCombatant(state, actor, target, spell),
-  );
+  return state.combatants.filter((target) => !combatTargetBlocker(state, actor, target, spell));
+}
+
+export function combatTargetBlocker(state: CombatState, source: Combatant, target: Combatant, spell?: Spell): string | null {
+  if (!isCombatTarget(target)) return "This combatant is no longer a target.";
+  if (spell?.resolution === "heal" && isUndeadOrConstruct(target)) return `${spell.name} cannot heal undead or constructs.`;
+  if (target.id === source.id && spell?.resolution !== "heal" && spell?.resolution !== "ward") {
+    return "Choose another creature.";
+  }
+  return targetingBlocker(state, source, target, spell);
 }
 
 export function canTargetCombatant(state: CombatState, source: Combatant, target: Combatant, spell?: Spell): boolean {
-  return hasClearPath(state, source, target) && !isHiddenFrom(target, source) &&
-    (!spell?.requiresSight || canSeeCombatant(state, source, target));
+  return !targetingBlocker(state, source, target, spell);
+}
+
+function targetingBlocker(state: CombatState, source: Combatant, target: Combatant, spell?: Spell): string | null {
+  if (isHiddenFrom(target, source)) return "Hidden from you.";
+  if (!hasClearPath(state, source, target)) return "Blocked by total cover.";
+  if (spell?.requiresSight && !canSeeCombatant(state, source, target)) return "You need to see the target.";
+  return null;
 }
 
 export function rangedAttackThreatened(state: CombatState, attacker: Combatant): boolean {
@@ -405,6 +420,14 @@ export function removeCombatant(
   }
 
   const next = { ...state, combatants };
+  const pending = pendingCombatReaction(state);
+  if (pending && (pending.targetId === combatantId || ("attackerId" in pending && pending.attackerId === combatantId))) {
+    next.pendingShield = undefined;
+    next.pendingReaction = undefined;
+  }
+  if (next.turn?.opportunityPassed?.includes(combatantId)) {
+    next.turn = { ...next.turn, opportunityPassed: next.turn.opportunityPassed.filter((id) => id !== combatantId) };
+  }
   const outcome = combatOutcome(next);
   if (outcome !== "ongoing") {
     return {
@@ -422,7 +445,7 @@ export function removeCombatant(
   const turnIndex = firstEligibleIndex(combatants, start);
   return {
     state: combatants[turnIndex]?.id === currentCombatant(state)?.id
-      ? { ...next, turnIndex, turn: combatTurn(state) }
+      ? { ...next, turnIndex, turn: next.turn ?? combatTurn(state) }
       : beginTurn(next, turnIndex),
     outcome: "ongoing",
     removed,
@@ -765,7 +788,18 @@ export function resolveRetreat(state: CombatState, actor: Combatant, rng = defau
   };
 }
 
-function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[]) {
+function heroOpportunityAttackers(state: CombatState, monster: Combatant, zoneId: string): Combatant[] {
+  if (!state.layout || combatTurn(state).disengaged) return [];
+  const next = { ...monster, zoneId };
+  const passed = combatTurn(state).opportunityPassed;
+  return state.combatants.filter((hero) =>
+    canUseAttackReaction(hero) && !passed?.includes(hero.id) && canSeeCombatant(state, hero, monster) &&
+    (encounterEffectDistance(state, hero, monster) ?? Infinity) <= MELEE_REACH &&
+    (encounterEffectDistance(state, hero, next) ?? Infinity) > MELEE_REACH,
+  );
+}
+
+function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[], offerOpportunity?: (hero: Combatant) => boolean) {
   const { layout } = state;
   if (!layout || !monster.zoneId) return { state, monster, moved: 0 };
   const nearest = heroes.reduce((best, candidate) =>
@@ -778,12 +812,27 @@ function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[
   let actor = monster;
   let moved = 0;
   while (actor.zoneId) {
+    const turn = combatTurn(nextState);
+    const paths = encounterDestinations(nextState, actor)
+      .filter(({ moveCost }) => moveCost <= remainingMovement(nextState, actor));
     const distance = zoneDistance(layout, actor.zoneId, targetZone);
-    if (!Number.isFinite(distance) || zoneDistance(layout, actor.zoneId, targetZone, true) <= MELEE_REACH) break;
-    const path = encounterDestinations(nextState, actor)
-      .filter(({ moveCost }) => moveCost <= remainingMovement(nextState, actor))
-      .find(({ feet, zoneId }) => feet + zoneDistance(layout, zoneId, targetZone) === distance);
+    const clearDistance = zoneDistance(layout, actor.zoneId, targetZone, true);
+    const path = turn.opportunityDestination ? paths.find(({ zoneId }) => zoneId === turn.opportunityDestination)
+      : paths.find(({ feet, zoneId }) => Number.isFinite(distance) && clearDistance > MELEE_REACH &&
+        feet + zoneDistance(layout, zoneId, targetZone) === distance);
     if (!path) break;
+    const reactor = offerOpportunity && heroOpportunityAttackers(nextState, actor, path.zoneId).find(offerOpportunity);
+    if (reactor) {
+      return {
+        state: {
+          ...nextState,
+          turn: { ...turn, opportunityDestination: path.zoneId },
+          pendingReaction: { kind: "opportunity" as const, id: randomId(), attackerId: actor.id, targetId: reactor.id },
+        },
+        monster: actor,
+        moved,
+      };
+    }
     const move = moveCombatant(nextState, actor, path.zoneId);
     if (!move.ok) break;
     nextState = updateHiding(move.state);
@@ -800,8 +849,9 @@ function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[
 export function resolveMonsterTurn(
   state: CombatState,
   rng: Rng = defaultRng,
-  offerReaction?: (target: Combatant) => PendingCombatReaction["kind"] | boolean | undefined,
+  offerReaction?: (target: Combatant) => PendingAttackReaction["kind"] | boolean | undefined,
   difficulty?: CampaignDifficulty,
+  offerOpportunity?: (hero: Combatant) => boolean,
 ): MonsterTurnResult | null {
   if (!state.active || pendingCombatReaction(state)) return null;
   const current = currentCombatant(state);
@@ -840,7 +890,12 @@ export function resolveMonsterTurn(
       log: `${current.name} Searches (${search.roll.total}) and ${result}.`,
     };
   }
-  const approach = approachHero(state, current, known);
+  const approach = approachHero(state, current, known, offerOpportunity);
+  if (approach.state.pendingReaction?.kind === "opportunity") {
+    const { targetId } = approach.state.pendingReaction;
+    const hero = approach.state.combatants.find(({ id }) => id === targetId);
+    return { state: approach.state, outcome: "ongoing", action: null, log: `${current.name} is about to leave ${hero?.name ?? "a hero"}’s reach.` };
+  }
   const inReach = approach.state.combatants.filter((target) => target.kind === "pc" && canTakeTurn(target) &&
     !isHiddenFrom(target, approach.monster) && (encounterEffectDistance(approach.state, approach.monster, target) ?? 0) <= MELEE_REACH,
   );
@@ -904,7 +959,8 @@ export function resolveAttackReaction(
 ): MonsterTurnResult | null {
   const pending = pendingCombatReaction(state);
   const attacker = currentCombatant(state);
-  if (!state.active || !pending || attacker?.id !== pending.attackerId || !attacker.monsterKind || !isMonsterKey(attacker.monsterKind)) return null;
+  if (!state.active || !pending || pending.kind === "save" || pending.kind === "opportunity" ||
+    attacker?.id !== pending.attackerId || !attacker.monsterKind || !isMonsterKey(attacker.monsterKind)) return null;
   const target = state.combatants.find(({ id }) => id === pending.targetId);
   if (!target || (response !== "pass" && (response !== pending.kind || !canUseAttackReaction(target)))) return null;
   if (response === "shield" && (target.rage || target.shielded)) return null;

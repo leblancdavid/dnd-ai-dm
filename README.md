@@ -81,6 +81,10 @@ invent a roll or quietly heal a character.
   short or long rest.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call.
+- **Scene illustrations** — with `OPENAI_API_KEY` configured, the host can
+  choose **Illustrate scene** under a public DM passage. OpenAI Images uses that
+  passage to generate artwork while play continues. Everyone sees the finished
+  image in the story feed, and it travels with the campaign backup.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
   characters, victory/defeat and manual end-combat. **Enemy turns are resolved
   deterministically by the engine**, never by the model: the server rolls each
@@ -261,7 +265,7 @@ rather than trusting the model.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | — | Enables AI campaign generation and live narration. |
+| `OPENAI_API_KEY` | — | Enables AI campaign generation, live narration, and on-demand scene illustrations via OpenAI Images. Image requests are billed separately from ChatGPT subscriptions. |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Any chat model that supports tool calls. |
 | `DM_MODE` | `auto` | `auto` = OpenAI when a key exists, else mock; `openai` = require a key; `mock` = always canned; `chatgpt` = host signs in to use their plan. |
 | `CHATGPT_MODEL` | automatic | Optional model slug override for `chatgpt` mode. Leave unset to use the host console or **Settings → ChatGPT model**. |

@@ -29,6 +29,7 @@ import CampaignJournal from "./CampaignJournal";
 import ChatGptModelPicker from "./ChatGptModelPicker";
 import SuppliesPanel from "./SuppliesPanel";
 import AttackReactionPanel from "./AttackReactionPanel";
+import CombatPromptDialog from "./CombatPromptDialog";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
@@ -43,6 +44,7 @@ import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
+import RequestCombatSave from "./RequestCombatSave";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
@@ -202,6 +204,14 @@ export default function TableView({ session, onLeave }: Props) {
             // A failed prefetch should never prevent playback of the saved reply.
             void api.prefetchNarration(session.token, narratorVoiceRef.current, event.messageId).catch(() => {});
           }
+          break;
+        }
+        case "scene-image": {
+          setState((previous) => previous && ({
+            ...previous,
+            messages: previous.messages.map((message) =>
+              message.id === event.messageId ? { ...message, hasSceneImage: true } : message),
+          }));
           break;
         }
         case "message": {
@@ -433,6 +443,8 @@ export default function TableView({ session, onLeave }: Props) {
   const pendingAttack = combat?.turn?.pendingAttack;
   const reactionTarget = state.characters.find(({ id }) => id === pendingReaction?.targetId);
   const ownsReaction = reactionTarget?.playerId === state.me.id;
+  const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
+    : pendingReaction?.kind === "opportunity" ? "Opportunity attack" : "Your reaction";
   const editingCharacter = editingCharacterId
     ? (state.characters.find(
         (character) => character.id === editingCharacterId,
@@ -499,8 +511,9 @@ export default function TableView({ session, onLeave }: Props) {
     turnText = "The Dungeon Master is rolling dice and narrating…";
   } else if (pendingReaction) {
     turnClass = ownsReaction ? "turn-your" : "turn-wait";
-    turnKicker = ownsReaction ? "Your reaction" : "Attack reaction";
-    turnText = ownsReaction ? "Use your reaction or let the hit resolve." : `Waiting for ${reactionTarget?.name ?? "the targeted hero"} to respond.`;
+    turnKicker = ownsReaction ? reactionTitle : "Combat prompt";
+    turnText = ownsReaction ? pendingReaction.kind === "save" ? "Roll your saving throw." : "Choose whether to use your reaction."
+      : `Waiting for ${reactionTarget?.name ?? "the targeted hero"} to respond.`;
   } else if (pendingAttack) {
     turnClass = isMyTurn ? "turn-your" : "turn-wait";
     turnKicker = "Bardic Inspiration";
@@ -571,6 +584,36 @@ export default function TableView({ session, onLeave }: Props) {
       setBusy(false);
     }
   };
+
+  const combatInputDisabled = paused || resolving || busy || connection !== "live";
+  const combatPrompt = !paused && combat && (pendingReaction && reactionTarget && ownsReaction ? (
+    <CombatPromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
+      <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} difficulty={difficulty}
+        attackerName={current?.name ?? "The monster"} isOwner disabled={combatInputDisabled}
+        onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))} />
+    </CombatPromptDialog>
+  ) : isMyTurn && pendingAttack && current?.inspiration ? (
+    <CombatPromptDialog key={pendingAttack.id} title="Spend Bardic Inspiration?" error={error}>
+      <p><strong>Attack roll: {pendingAttack.attack.total}.</strong> Add your d{current.inspiration.sides} before finding out whether it hits?</p>
+      <div className="decision-actions">
+        {[true, false].map((spend) => (
+          <button key={String(spend)} className={spend ? "primary-button" : "ghost-button"} type="button"
+            disabled={combatInputDisabled}
+            onClick={() => void runControl(() => api.combatAction(session.token, {
+              kind: "finish-inspired-attack", turnId: combatTurn(combat).id, id: pendingAttack.id, spend,
+            }))}>{spend ? "Spend inspiration" : "Keep the die"}</button>
+        ))}
+      </div>
+    </CombatPromptDialog>
+  ) : isMyTurn && needsDeathSave && current && !pendingReaction ? (
+    <CombatPromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}>
+      <p>{current.name} · {lifeLabel(lifeAtZero(current))}</p>
+      <button className="primary-button" type="button" disabled={combatInputDisabled}
+        onClick={() => void runControl(() => api.combatAction(session.token, {
+          kind: "death-save", turnId: combatTurn(combat).id,
+        }))}>Roll death save</button>
+    </CombatPromptDialog>
+  ) : null);
 
   const claimCharacter = (characterId: string) => {
     void runControl(() => api.claimCharacter(session.token, characterId));
@@ -742,7 +785,7 @@ export default function TableView({ session, onLeave }: Props) {
                   : paused ? "The session is paused."
                   : resolving ? "The Dungeon Master is resolving the scene…"
                   : decision ? decisionStatus
-                    : pendingReaction ? "Waiting for a player reaction."
+                    : pendingReaction ? "Waiting for a player to answer a combat prompt."
                      : pendingAttack ? "Waiting for a Bardic Inspiration choice."
                   : "Follow along here and play on your own device."}
               </span>
@@ -767,7 +810,8 @@ export default function TableView({ session, onLeave }: Props) {
               <button type="button" aria-label="Dismiss" onClick={() => { setStreamError(null); setError(null); }}>×</button>
             </div>
           )}
-          <StreamStory messages={state.messages.filter(({ privateTo }) => !privateTo)} combat={combat}>{narrationControls}</StreamStory>
+          <StreamStory messages={state.messages.filter(({ privateTo }) => !privateTo)} combat={combat}
+            token={session.token} canIllustrate={state.sceneImagesEnabled}>{narrationControls}</StreamStory>
         </main>
       </div>
     );
@@ -863,13 +907,14 @@ export default function TableView({ session, onLeave }: Props) {
           )}
         </div>
 
+        {combatPrompt}
         {decision && !decision.automatic && isMyDecision && (
           <DecisionDialog
             key={decision.id}
             decision={decision}
             status={decisionStatus}
             secondsLeft={secondsLeft}
-            open={!paused && !resolving && minimizedDecision !== decision.id}
+            open={!combatPrompt && !paused && !resolving && minimizedDecision !== decision.id}
             onMinimize={() => setMinimizedDecision(decision.id)}
             onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
           />
@@ -884,13 +929,16 @@ export default function TableView({ session, onLeave }: Props) {
               draft={draft}
               myPlayerId={state.me.id}
               visible={tab === "Story"}
+              token={session.token}
+              canIllustrate={state.sceneImagesEnabled}
             />
 
-            {pendingReaction && reactionTarget && (isDm || ownsReaction) && (
+            {pendingReaction && reactionTarget && isDm && !ownsReaction && (
               <AttackReactionPanel
                 key={pendingReaction.id}
                 reaction={pendingReaction}
                 target={reactionTarget}
+                difficulty={difficulty}
                 attackerName={current?.name ?? "The monster"}
                 isOwner={ownsReaction}
                 disabled={paused || resolving || busy}
@@ -909,22 +957,7 @@ export default function TableView({ session, onLeave }: Props) {
               </div>
             )}
 
-            {combat && isMyTurn && needsDeathSave && current && (
-              <div className="combat-actions">
-                <p>{lifeLabel(lifeAtZero(current))}</p>
-                <button
-                  className="primary-button"
-                  type="button"
-                  disabled={paused || resolving || busy}
-                  onClick={() => void runControl(() => api.combatAction(session.token, {
-                    kind: "death-save", turnId: combatTurn(combat).id,
-                  }))}
-                >
-                  Roll death save
-                </button>
-              </div>
-            )}
-            {combat && current?.id === myCharacter?.id && myCharacter && isMyTurn && !needsDeathSave && (
+            {combat && current?.id === myCharacter?.id && myCharacter && isMyTurn && !needsDeathSave && !pendingReaction && !pendingAttack && (
               <CombatActionsPanel
                 key={combatTurn(combat).id}
                 character={myCharacter}
@@ -957,6 +990,12 @@ export default function TableView({ session, onLeave }: Props) {
           {combat && (
             <aside className="sidebar" aria-label="Encounter">
               {combat.layout && <EncounterLayoutPanel combat={combat} />}
+              {isDm && (
+                <RequestCombatSave
+                  targets={combat.combatants.filter(({ kind, playerId, hp, withdrawn }) => kind === "pc" && playerId && hp > 0 && !withdrawn)}
+                  disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
+                  onRequest={(input) => void runControl(() => api.requestCombatSave(session.token, input))} />
+              )}
               <section className="panel">
                 <header className="panel-head"><h2>Initiative</h2></header>
                 <CombatTracker

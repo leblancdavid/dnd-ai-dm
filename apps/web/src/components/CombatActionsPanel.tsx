@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { characterSupplies, type Character, type CombatActionInput, type CombatState } from "@dnd/shared";
 import {
   actionSurgeRemaining,
   characterSpells,
   characterWeapon,
   combatActionTargets,
+  combatSpellSlotLevels,
   combatTurn,
   currentCombatant,
   encounterDestinations,
@@ -24,13 +25,13 @@ import {
   spellAreaOrigins,
   spellAreaTargets,
   spellRangeFeet,
-  spellSlotsFor,
   spendCombatAction,
   spendWeaponAttack,
   stabilizationTargets,
   supportsCombatSpell,
   weaponAttacksPerAction,
 } from "@dnd/rules-engine";
+import CombatEnemyOptions, { combatEnemyLabels } from "./CombatEnemyOptions";
 import LayOnHandsControls from "./LayOnHandsControls";
 
 interface Props {
@@ -47,8 +48,10 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const [destination, setDestination] = useState("");
   const [inspirationTarget, setInspirationTarget] = useState("");
   const [reckless, setReckless] = useState(false);
+  const actionField = useRef<HTMLSelectElement>(null);
   const turn = combatTurn(combat);
   const actor = currentCombatant(combat);
+  const enemyLabels = combatEnemyLabels(combat);
   const supplies = characterSupplies(character);
   const bonusUsed = turn.bonusSpell || turn.bonusActionUsed;
   const injured = actor && actor.hp < actor.maxHp;
@@ -85,13 +88,20 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const atExit = actor ? isEncounterExit(combat, actor) : false;
   const moveThreats = actor && path ? opportunityAttackers(combat, actor, path.zoneId) : [];
   const retreatThreats = actor && atExit ? opportunityAttackers(combat, actor, null) : [];
-  const slots = spell && spell.level > 0
-    ? spellSlotsFor(character.className, character.level)
-      .map((_, index) => index + 1)
-      .filter((level) => level >= spell.level && remainingSlots(character, level) > 0)
-    : [];
+  const slots = spell ? combatSpellSlotLevels(character, spell) : [];
   const slotLevel = slots.includes(chosenSlot) ? chosenSlot : slots[0];
   const noSlot = Boolean(spell && spell.level > 0 && slotLevel === undefined);
+
+  const chooseAction = (action: string, targetId = "") => {
+    setChoice(action);
+    setSelectionId(targetId);
+    setChosenSlot(0);
+  };
+
+  const moveTo = (zoneId: string) => {
+    setDestination("");
+    onAction({ kind: "move", turnId: turn.id, zoneId, expectedMovementSpent: turn.movementSpent ?? 0 });
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -108,21 +118,6 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       : { kind: "attack", turnId: turn.id, targetId: target.id, reckless: reckless && canBeReckless && !turn.weaponAttacks });
   };
 
-  const pending = turn.pendingAttack;
-  if (pending && actor?.inspiration) {
-    return (
-      <section className="combat-actions" aria-label="Spend Bardic Inspiration">
-        <p role="status"><strong>Attack roll: {pending.attack.total}.</strong> Add your d{actor.inspiration.sides} before finding out whether it hits?</p>
-        <div className="combat-action-buttons">
-          <button className="primary-button" type="button" disabled={disabled}
-            onClick={() => onAction({ kind: "finish-inspired-attack", turnId: turn.id, id: pending.id, spend: true })}>Spend inspiration</button>
-          <button className="ghost-button" type="button" disabled={disabled}
-            onClick={() => onAction({ kind: "finish-inspired-attack", turnId: turn.id, id: pending.id, spend: false })}>Keep the die</button>
-        </div>
-      </section>
-    );
-  }
-
   return (
     <form className="combat-actions" onSubmit={submit} aria-label="Combat actions">
       <div className="combat-action-status">
@@ -136,6 +131,15 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           {" · "}Bonus action {bonusUsed ? "used" : "available"}
         </span>
       </div>
+      {actor && (
+        <CombatEnemyOptions character={character} combat={combat} actor={actor} enemyLabels={enemyLabels}
+          disabled={disabled}
+          onChoose={(action, enemyId) => {
+            chooseAction(action, enemyId);
+            actionField.current?.focus();
+          }}
+          onMove={moveTo} />
+      )}
       <button
         className="ghost-button"
         type="button"
@@ -216,16 +220,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             </select>
           </label>
           <div className="combat-action-buttons">
-            <button className="ghost-button" type="button" disabled={disabled || !path} onClick={() => {
-              if (!path) return;
-              setDestination("");
-              onAction({
-                kind: "move",
-                turnId: turn.id,
-                zoneId: path.zoneId,
-                expectedMovementSpent: turn.movementSpent ?? 0,
-              });
-            }}>Move</button>
+            <button className="ghost-button" type="button" disabled={disabled || !path}
+              onClick={() => path && moveTo(path.zoneId)}>Move</button>
             <button className="ghost-button" type="button" disabled={disabled || !actionAvailable} onClick={() => onAction({ kind: "dash", turnId: turn.id })}>
               Dash (action)
             </button>
@@ -272,11 +268,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       <div className="combat-action-fields">
         <label className="field">
           <span>Action</span>
-          <select disabled={disabled} value={choice} onChange={(event) => {
-            setChoice(event.target.value);
-            setSelectionId("");
-            setChosenSlot(0);
-          }}>
+          <select ref={actionField} disabled={disabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
             <option value="attack">Attack · {weapon.name}</option>
             {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
             {spells.map((candidate) => (
@@ -308,7 +300,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
               <option value="">{targets.length ? "Choose a target" : "No eligible targets"}</option>
               {targetOptions.map(({ candidate, distance, inRange }) => (
                 <option key={candidate.id} value={candidate.id} disabled={!inRange}>
-                  {candidate.name}{candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · {candidate.hp}/{candidate.maxHp} HP
+                    {enemyLabels.get(candidate.id) ?? candidate.name}{candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · {candidate.hp}/{candidate.maxHp} HP
                   {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
                   {!inRange ? " (out of range)" : ""}
                 </option>

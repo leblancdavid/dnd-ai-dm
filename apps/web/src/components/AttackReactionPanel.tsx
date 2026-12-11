@@ -1,18 +1,51 @@
 import { useState } from "react";
-import type { Character, CombatReactionInput, PendingCombatReaction } from "@dnd/shared";
-import { SHIELD_AC_BONUS, remainingSlots, shieldSpellSlots } from "@dnd/rules-engine";
+import { ABILITY_LABELS, type CampaignDifficulty, type Character, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
+import { SHIELD_AC_BONUS, characterWeapon, formatModifier, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 
 interface Props {
   reaction: PendingCombatReaction;
   target: Character;
   attackerName: string;
+  difficulty: CampaignDifficulty;
   isOwner: boolean;
   disabled: boolean;
   onRespond: (input: CombatReactionInput) => void;
 }
 
-export default function AttackReactionPanel({ reaction, target, attackerName, isOwner, disabled, onRespond }: Props) {
+export default function AttackReactionPanel({ reaction, target, attackerName, difficulty, isOwner, disabled, onRespond }: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
+  if (reaction.kind === "save") {
+    return (
+      <section className="combat-actions" aria-label="Saving throw details">
+        <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save</strong>
+        <p>{reaction.reason} · DC {heroDifficultyClass(reaction.dc, difficulty)}</p>
+        <p>Your character sheet: d20 {formatModifier(savingThrowModifier(target, reaction.ability))}</p>
+        <button className="primary-button" type="button" disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response: "roll-save" })}>
+          {isOwner ? "Roll saving throw" : `Roll for ${target.name}`}
+        </button>
+      </section>
+    );
+  }
+  if (reaction.kind === "opportunity") {
+    const weapon = characterWeapon(target);
+    return (
+      <section className="combat-actions" aria-label="Opportunity attack details">
+        <p>{attackerName} is leaving {isOwner ? "your" : `${target.name}’s`} reach.</p>
+        {isOwner && <p>Spend your reaction to attack with {weapon.name} ({formatModifier(weapon.attackBonus)} to hit), or pass.</p>}
+        <div className="decision-actions">
+          {isOwner && (
+            <button className="primary-button" type="button" disabled={disabled || Boolean(weapon.range)}
+              onClick={() => onRespond({ id: reaction.id, response: "opportunity-attack" })}>Make opportunity attack</button>
+          )}
+          <button className="ghost-button" type="button" disabled={disabled}
+            onClick={() => onRespond({ id: reaction.id, response: "pass" })}>
+            {isOwner ? "Pass" : `Pass for ${target.name}`}
+          </button>
+        </div>
+      </section>
+    );
+  }
   const shield = reaction.kind === "shield";
   const label = shield ? "Shield reaction" : "Uncanny Dodge";
   const slots = isOwner && shield ? shieldSpellSlots(target) : [];
