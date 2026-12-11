@@ -165,6 +165,11 @@ export const api = {
 
   table: (token: string) => request<TableState>("/api/table", {}, token),
 
+  inviteAddresses: (token: string) =>
+    request<{ enabled: boolean; addresses: { name: string; origin: string }[] }>(
+      "/api/table/invite-addresses", {}, token,
+    ),
+
   illustrateScene: async (token: string, messageId: string) => {
     const response = await fetch(sceneImageUrl(messageId), {
       method: "POST", headers: authHeaders(token),

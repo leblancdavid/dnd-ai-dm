@@ -162,7 +162,8 @@ Lorekeeper, open [the local host console](http://127.0.0.1:8787/#/dm)
 (`http://127.0.0.1:5173/#/dm` in development), choose **Continue with ChatGPT**,
 and allow plan usage. Return to the host console and create a campaign. Player
 tabs join as usual; each player does not need a ChatGPT account. For players on
-other devices, replace `127.0.0.1` in the copied invite with the host's LAN IP.
+other devices, use the LAN hosting setup below. The host console can stay at
+`127.0.0.1`; the player invite uses the LAN address automatically.
 
 This uses OpenAI's local-app Sign in with ChatGPT flow and counts against the
 host's ChatGPT plan allowance. The connection is saved separately from campaigns
@@ -174,16 +175,44 @@ the models available to the connected account. Automatic selection favors
 **GPT-6.1 Terra** for responsive live play when the account offers it. The
 preference is saved per account and takes effect on the next request.
 
-### Production-style run
+### Host on your local network
+
+On the device that will run Lorekeeper, install the dependencies, then run:
 
 ```bash
+npm install
 npm run build
-npm start
+npm run start:lan
 ```
 
-The server serves the built client and API together on http://localhost:8787.
-It listens on all interfaces, so other devices on the LAN can open
-`http://<host-ip>:8787`.
+1. Open the **Host console** address printed in the terminal (normally
+   `http://127.0.0.1:8787/#/dm`) and create or open a campaign.
+2. Use **Copy player link** and send it to your group. The link includes the
+   server's LAN address and the table code. If the server has several network
+   adapters, select the one your players share in **Host → Invite the table**.
+   Players can also open the **Player address** from the terminal and enter
+   the table code manually.
+3. Players open the link in a browser on the same local IPv4 subnet as the
+   server. Their devices need no install. Keep the server running during play.
+
+The site, API, and live updates all use one inbound **TCP port** on the server
+device (`8787` by default, configurable with `PORT`). There is no router port
+forwarding or firewall setup on player devices. If Windows asks about Node.js,
+allow access on **Private networks**. If the firewall still blocks it, an
+administrator can add a rule in PowerShell (use your configured port if different):
+
+```powershell
+New-NetFirewallRule -DisplayName "Lorekeeper LAN" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8787 -Profile Private -RemoteAddress LocalSubnet
+```
+
+On macOS, allow incoming connections for Node.js if prompted. On Linux, if a
+firewall is enabled, allow the TCP port from your local subnet. If players
+still can't connect, check that they are on the same network segment; guest
+Wi-Fi often blocks device-to-device traffic. If the host changes networks or
+gets a new address, restart the server and copy a fresh link.
+
+LAN play uses HTTP. Use it on a trusted network. For play on just the server
+device, `npm start` serves the built app at `http://127.0.0.1:8787`.
 
 ## Playing with a group
 
@@ -283,7 +312,8 @@ SQLite file. Delete it to reset.
 | `npm run dev:server` | API only. |
 | `npm run dev:web` | Client only. |
 | `npm run build` | Typecheck all workspaces, build the client. |
-| `npm start` | Serve the built client and API. |
+| `npm start` | Serve the built client and API on the server device only. |
+| `npm run start:lan` | Serve the built client and API to the local network and print player addresses. |
 | `npm test` | Rules-engine unit tests plus the server integration suite. |
 | `npm run test:e2e` | Chromium multiplayer test against the built client (`npm run build` first). |
 | `npm run check` | Run the rules and server tests, typecheck and build the client, then run the Chromium test. |

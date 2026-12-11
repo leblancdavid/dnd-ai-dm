@@ -177,6 +177,7 @@ import {
 import { applyProgressCommand } from "./campaign-progress";
 import { runDmTurn } from "./dm";
 import { env } from "./env";
+import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, renderNarration } from "./narrator";
 import { generateSceneImage } from "./scene-image";
 import { generateScenario } from "./scenario";
@@ -208,7 +209,34 @@ export const app = Fastify({
   },
 });
 
-await app.register(cors, { origin: true });
+const lan = process.argv.includes("--lan") ? localNetwork() : null;
+
+function listeningPort() {
+  const address = app.server.address();
+  return address && typeof address !== "string" ? address.port : env.port;
+}
+
+if (lan) {
+  const allowedAddresses = ["localhost", "127.0.0.1", ...lan.addresses.map(({ address }) => address)];
+  app.addHook("onRequest", async (request, reply) => {
+    const peer = request.raw.socket.remoteAddress;
+    if (!peer || !lan.peers.check(peer)) {
+      return reply.code(403).send({ error: "Connect from the host's local network." });
+    }
+
+    const host = request.headers.host;
+    const { origin } = request.headers;
+    const port = listeningPort();
+    const allowed = allowedAddresses.some((address) => {
+      const allowedOrigin = httpOrigin(address, port);
+      return (host === `${address}:${port}` || `http://${host}` === allowedOrigin) &&
+        (!origin || origin === allowedOrigin);
+    });
+    if (!allowed) return reply.code(403).send({ error: "Use a Lorekeeper address shown on the host." });
+  });
+} else {
+  await app.register(cors, { origin: true });
+}
 
 app.setErrorHandler((error, request, reply) => {
   if (error instanceof ZodError) {
@@ -1579,6 +1607,22 @@ app.get("/api/table/export", async (request, reply) => {
     .send(backup);
 });
 
+app.get("/api/table/invite-addresses", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can list invite addresses." });
+  }
+  const port = listeningPort();
+  return {
+    enabled: Boolean(lan),
+    addresses: lan?.addresses.map(({ name, address }) => ({
+      name,
+      origin: httpOrigin(address, port),
+    })) ?? [],
+  };
+});
+
 app.get("/api/table/seat", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -2877,6 +2921,8 @@ if (existsSync(webDist)) {
     }
     return reply.sendFile("index.html");
   });
+} else if (lan) {
+  throw new Error("Run npm run build before starting a LAN server.");
 } else {
   app.log.info(
     "No web build found (apps/web/dist). In development use the Vite server.",
@@ -2906,14 +2952,22 @@ if (process.env.LOREKEEPER_NO_LISTEN !== "1") {
   }, 20_000);
   heartbeat.unref();
 
-  await app.listen({ port: env.port, host: "0.0.0.0" });
+  await app.listen({ port: env.port, host: lan ? "0.0.0.0" : "127.0.0.1" });
+  const port = listeningPort();
+  app.log.info(`Host console: ${httpOrigin("127.0.0.1", port)}/#/dm`);
+  if (lan) {
+    for (const { name, address } of lan.addresses) {
+      app.log.info(`Player address (${name}): ${httpOrigin(address, port)}/#/play`);
+    }
+    if (!lan.addresses.length) app.log.warn("No LAN address found. Connect to Wi-Fi or Ethernet and restart.");
+  }
 
   if (env.mock) {
     app.log.warn(
       "Running in MOCK mode: narration is canned. Set OPENAI_API_KEY in .env for the real DM.",
     );
   } else if (env.dmMode === "chatgpt") {
-    app.log.info(`ChatGPT mode: open http://127.0.0.1:${env.port}/#/dm on this machine to connect.`);
+    app.log.info("ChatGPT mode: use the host console address on this machine to connect.");
   } else {
     app.log.info(`Dungeon Master ready on model ${env.model}.`);
   }

@@ -116,6 +116,9 @@ export default function TableView({ session, onLeave }: Props) {
   const [changingStreamMode, setChangingStreamMode] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [copied, setCopied] = useState<"code" | "link" | "seat" | null>(null);
+  const [inviteNetwork, setInviteNetwork] =
+    useState<Awaited<ReturnType<typeof api.inviteAddresses>> | null>();
+  const [inviteOrigin, setInviteOrigin] = useState("");
   const [seatCode, setSeatCode] = useState<string | null>(
     session.seatCode ?? null,
   );
@@ -152,6 +155,16 @@ export default function TableView({ session, onLeave }: Props) {
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
+
+  useEffect(() => {
+    if (session.role !== "dm") return;
+    let active = true;
+    void api.inviteAddresses(session.token).then(
+      (network) => { if (active) setInviteNetwork(network); },
+      () => { if (active) setInviteNetwork(null); },
+    );
+    return () => { active = false; };
+  }, [session.role, session.token]);
 
   useEffect(() => {
     let active = true;
@@ -370,7 +383,8 @@ export default function TableView({ session, onLeave }: Props) {
       setCopied(kind);
       window.setTimeout(() => setCopied(null), 1600);
     } catch {
-      // Clipboard permissions may be denied; the value is still visible.
+      // Plain HTTP on a LAN does not generally have access to the clipboard API.
+      if (kind === "link") window.prompt("Copy this player link:", value);
     }
   };
 
@@ -475,7 +489,14 @@ export default function TableView({ session, onLeave }: Props) {
   const canAct =
     !paused && !resolving && !pendingReaction && !pendingAttack &&
     (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !needsDeathSave));
-  const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
+  const inviteAddresses = inviteNetwork?.addresses ?? [];
+  const selectedOrigin =
+    inviteAddresses.find(({ origin }) => origin === inviteOrigin)?.origin ??
+    inviteAddresses.find(({ origin }) => origin === window.location.origin)?.origin ??
+    inviteAddresses[0]?.origin;
+  const joinUrl = !inviteNetwork || (inviteNetwork.enabled && !selectedOrigin)
+    ? null
+    : `${selectedOrigin ?? window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
 
   const activePlayer = state.turn.activePlayerId
     ? state.players.find((player) => player.id === state.turn.activePlayerId) ?? null
@@ -878,7 +899,7 @@ export default function TableView({ session, onLeave }: Props) {
           {countdown}
           {isDm && paused && (
             <div className="topbar-actions">
-              {inLobby && (
+              {inLobby && joinUrl && (
                 <button type="button" className="ghost-button" onClick={() => void copy(joinUrl, "link")}>
                   {copied === "link" ? "Link copied" : "Copy player link"}
                 </button>
@@ -1132,13 +1153,34 @@ export default function TableView({ session, onLeave }: Props) {
                   ? "Code copied."
                   : "Players enter this code at the join screen."}
               </p>
-              <button
-                type="button"
-                className="ghost-button"
-                onClick={() => void copy(joinUrl, "link")}
-              >
-                {copied === "link" ? "Link copied" : "Copy player link"}
-              </button>
+              {inviteAddresses.length > 1 && (
+                <label className="field">
+                  <span>Player network</span>
+                  <select value={selectedOrigin} onChange={(event) => setInviteOrigin(event.target.value)}>
+                    {inviteAddresses.map(({ name, origin }) => (
+                      <option key={origin} value={origin}>{name} · {new URL(origin).hostname}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {joinUrl && (
+                <>
+                  <label className="field">
+                    <span>Player invite link</span>
+                    <input readOnly value={joinUrl} onFocus={(event) => event.currentTarget.select()} />
+                  </label>
+                  <button type="button" className="ghost-button" onClick={() => void copy(joinUrl, "link")}>
+                    {copied === "link" ? "Link copied" : "Copy player link"}
+                  </button>
+                </>
+              )}
+              <p className="muted small">
+                {inviteNetwork === undefined ? "Looking up player addresses…"
+                  : inviteNetwork === null ? "Could not look up LAN addresses. Use the player address printed on the server."
+                  : selectedOrigin ? "Share this link with players on the same local network."
+                  : inviteNetwork.enabled ? "No LAN address found. Connect the server to Wi-Fi or Ethernet and restart Lorekeeper."
+                  : <>For other devices, start Lorekeeper with <code>npm run start:lan</code>.</>}
+              </p>
             </section>
 
             <section className="panel">
