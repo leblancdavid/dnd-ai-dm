@@ -1183,9 +1183,13 @@ describe("campaign plans and session decisions", () => {
     }
     assert.equal((await prompt(ada)).question, null);
     assert.deepEqual((await prompt(cal)).playerIds, [seat(cal)]);
+    assert.equal((await api("PATCH", "/api/table/story-language", {
+      token: host.token, body: { storyLanguage: "children" },
+    })).status, 200);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const restored = (await api("POST", "/api/campaigns/import", { body: backup.body })).body as SessionResponse;
     assert.equal(restored.state.play.session.storyDetail, "rich");
+    assert.equal(restored.state.play.session.storyLanguage, "children");
     assert.equal(restored.state.play.session.disruptiveActions, "redirect");
     assert.equal(restored.state.play.session.partyScenes?.[0]?.location, "the wharf");
     assert.deepEqual(restored.state.play.session.decision?.playerIds, [
@@ -1342,6 +1346,7 @@ describe("campaign plans and session decisions", () => {
     assert.deepEqual(resumedSession, {
       status: "active",
       number: 2,
+      storyLanguage: "adult",
       decision,
     });
     assert.equal(recaps?.length, 1);
@@ -3339,7 +3344,7 @@ it("waits for the host and delivers the opening and resume to connected players"
   assert.equal(nextDraft.part, 1);
   const saved = (await nextEvent(reader, "message")).message;
   assert.equal(saved.id, draft.messageId);
-  assert.ok(saved.narration?.length);
+  assert.deepEqual(saved.narration?.slice(0, 2), [draft.text, nextDraft.text]);
   assert.equal((await nextEvent(readers[1], "message")).message.content, "Describe what happens near the inn.");
   assert.equal((await nextEvent(readers[1], "message")).message.id, saved.id);
   for (const connection of readers) {

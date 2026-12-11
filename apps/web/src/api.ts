@@ -33,6 +33,7 @@ import type {
   RequestCombatSaveInput,
   StartCombatInput,
   StoryDetail,
+  StoryLanguage,
   StoryPage,
   TableState,
   TakeFeatInput,
@@ -226,6 +227,11 @@ export const api = {
   setStoryDetail: (token: string, storyDetail: StoryDetail) =>
     request<CampaignPlayView>(
       "/api/table/story-detail", { method: "PATCH", body: JSON.stringify({ storyDetail }) }, token,
+    ),
+
+  setStoryLanguage: (token: string, storyLanguage: StoryLanguage) =>
+    request<CampaignPlayView>(
+      "/api/table/story-language", { method: "PATCH", body: JSON.stringify({ storyLanguage }) }, token,
     ),
 
   setDisruptiveActions: (token: string, disruptiveActions: DisruptiveActions) =>

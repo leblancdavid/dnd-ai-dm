@@ -5,10 +5,13 @@ import {
   DEFAULT_CAMPAIGN_DIFFICULTY,
   DEFAULT_DISRUPTIVE_ACTIONS,
   DEFAULT_STORY_DETAIL,
+  DEFAULT_STORY_LANGUAGE,
   DisruptiveActionsSchema,
   SKILL_LABELS,
+  STORY_LANGUAGE_LABELS,
   STORY_PAGE_SIZE,
   StoryDetailSchema,
+  StoryLanguageSchema,
   defaultNarratorVoice,
   isNarratorVoice,
   narratorVoiceGroups,
@@ -313,9 +316,11 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "narration-draft": {
-          if (event.part === 0) {
-            setDraft((previous) => previous && { ...previous, messageId: event.messageId });
-          }
+          setDraft((previous) => {
+            const narration = previous?.messageId === event.messageId ? [...(previous.narration ?? [])] : [];
+            narration[event.part] = event.text;
+            return { text: "", tools: [], ...previous, messageId: event.messageId, narration };
+          });
           if (readAloudRef.current && !sharedAudioRef.current) {
             const source = { messageId: event.messageId, part: event.part };
             if (narratesForTable && event.part === 0) {
@@ -682,11 +687,12 @@ export default function TableView({ session, onLeave }: Props) {
     ? state.players.find((player) => player.id === state.turn.activePlayerId) ?? null
     : null;
   const myScene = campaignSession.partyScenes?.find(({ playerIds }) => playerIds.includes(state.me.id));
+  const groupStatus = myScene && myScene.location !== decision?.scene ? `Your group: ${myScene.location}` : null;
   const decisionStatus = decision ? [
     decision.scene,
     ...tablePlayers.filter(({ id }) => decision.playerIds.includes(id))
       .map(({ id, name }) => `${name}: ${decision.waitingPlayerIds.includes(id) ? "waiting" : "answered"}`),
-    myScene && myScene.location !== decision.scene ? `Your group: ${myScene.location}` : null,
+    groupStatus,
   ].filter(Boolean).join(" · ") : "";
 
   let turnClass = "turn-free";
@@ -709,7 +715,17 @@ export default function TableView({ session, onLeave }: Props) {
   } else if (decision) {
     turnClass = isMyDecision ? "turn-your" : "turn-wait";
     turnKicker = isMyDecision ? "Your decision" : answeredDecision ? "Answer submitted" : "Decision pending";
-    turnText = decisionStatus;
+    if (isDm || isMyDecision) {
+      turnText = decisionStatus;
+    } else {
+      const responderNames = tablePlayers.filter(({ id }) => decision.waitingPlayerIds.includes(id))
+        .map(({ name }) => name);
+      const responders = new Intl.ListFormat("en").format(responderNames) || "the other players";
+      const waiting = decision.waitingPlayerIds.length
+        ? `Waiting for ${responders} to respond. No action needed from you.`
+        : "The DM is preparing the next prompt.";
+      turnText = groupStatus ? `${waiting} · ${groupStatus}` : waiting;
+    }
   } else if (resolving) {
     turnClass = "turn-resolving";
     turnKicker = "Resolving";
@@ -1380,6 +1396,23 @@ export default function TableView({ session, onLeave }: Props) {
                   </select>
                 </label>
                 <p id="story-detail-help" className="muted">Controls how much description and NPC dialogue the DM adds to upcoming story turns.</p>
+                <label className="field">
+                  <span>Story language</span>
+                  <select
+                    value={campaignSession.storyLanguage ?? DEFAULT_STORY_LANGUAGE}
+                    disabled={busy || resolving || connection !== "live"}
+                    aria-describedby="story-language-help"
+                    onChange={(event) => {
+                      const level = StoryLanguageSchema.parse(event.target.value);
+                      void runControl(() => api.setStoryLanguage(session.token, level));
+                    }}
+                  >
+                    {StoryLanguageSchema.options.map((level) => (
+                      <option key={level} value={level}>{STORY_LANGUAGE_LABELS[level]}</option>
+                    ))}
+                  </select>
+                </label>
+                <p id="story-language-help" className="muted">Changes the wording of new narration, dialogue, recaps, and choices. Existing story text stays as written.</p>
               </>
             )}
             {isDm && (

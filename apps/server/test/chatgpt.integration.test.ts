@@ -35,6 +35,7 @@ const ropeDiscovery = "The frayed end of the rope shows that someone cut it.";
 const brief = {
   name: "First test", setting: "A flooded village", tone: "Hopeful",
   length: "one-off", partyRange: { min: 2, max: 2 },
+  storyLanguage: "youth",
 } as const;
 
 function events(...items: object[]) {
@@ -52,6 +53,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let draftRequests = 0;
   let expectedBrief: { name: string; setting: string; tone: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
+  let narrationLanguage = /Write for younger readers/;
   let ferryRounds = 4;
   let splitScenes: { location: string; playerIds: string[] }[] = [];
   let revoked = false;
@@ -112,6 +114,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);
         if (body.text?.format.name === "session_recap") {
+          assert.match(body.instructions, /Write for younger readers/);
           const { transcript } = JSON.parse(body.input[0].content);
           assert.ok(transcript.some(({ text }: { text: string }) => text === ferryOutcome));
           return events({ type: "response.output_text.delta", delta: JSON.stringify({ recap: "You searched the ferry and found the missing rope." }) },
@@ -119,6 +122,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         if (body.text) {
           assert.equal(body.text.format.name, "campaign_plan");
+          assert.match(body.instructions, "scenarioPrompt" in expectedBrief ? /Write for adults/ : /Write for younger readers/);
           const briefLine = body.input[0].content.split("\n")[0];
           assert.deepEqual(JSON.parse(briefLine.slice("Creative brief: ".length)), expectedBrief);
           const draft = mockScenario(brief);
@@ -127,6 +131,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({ type: "response.output_text.delta", delta: JSON.stringify(draft) },
             { type: "response.completed", response: { output: [] } });
         }
+        assert.match(body.instructions, narrationLanguage);
         const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
           item.call_id === "unnecessary-check" && "output" in item);
         if (unnecessaryCheck) {
@@ -377,6 +382,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.ok(complete?.type === "complete");
   const host = complete.session;
   assert.equal(host.state.play.session.status, "lobby");
+  assert.equal(host.state.play.session.storyLanguage, "youth");
   questId = host.state.play.progress.quests[0].id;
   assert.deepEqual(host.state.messages, []);
   assert.doesNotMatch(host.state.campaign.summary, /Brother Ansel/);
@@ -554,8 +560,15 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(outcome.messages.at(-1)?.content, "The ferryman hears the warning and helps secure the rope.");
   assert.deepEqual(outcome.messages.at(-1)?.narration, ["The ferryman hears the warning and helps secure the rope."]);
   assert.equal((await app.inject({
-    method: "PATCH", url: "/api/table/story-detail", headers: hostHeaders, payload: { storyDetail: "rich" },
+     method: "PATCH", url: "/api/table/story-detail", headers: hostHeaders, payload: { storyDetail: "rich" },
   })).statusCode, 200);
+  const setStoryLanguage = (headers: { authorization: string }, storyLanguage: string) => app.inject({
+    method: "PATCH", url: "/api/table/story-language", headers, payload: { storyLanguage },
+  });
+  assert.equal((await setStoryLanguage(playerHeaders, "children")).statusCode, 403);
+  assert.equal((await setStoryLanguage(hostHeaders, "invalid")).statusCode, 400);
+  assert.equal((await setStoryLanguage(hostHeaders, "children")).statusCode, 200);
+  narrationLanguage = /Write for children who are early readers/;
   for (let round = 0; round < ferryRounds; round++) {
     const next = outcome.play.session.decision;
     assert.equal(next?.scene, "the ferry");
@@ -634,6 +647,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const restart = await app.inject({ method: "POST", url: "/api/table/story/restart", headers: hostHeaders });
   assert.equal(restart.statusCode, 204, restart.body);
   const restarted = (await app.inject({ url: "/api/table", headers: hostHeaders })).json<TableState>();
+  assert.equal(restarted.play.session.storyLanguage, "children");
   assert.equal(restarted.play.progress.quests[0].id, questId);
   assert.equal(restarted.play.progress.quests[0].status, "active");
   assert.equal(restarted.play.progress.quests[0].updates, undefined);

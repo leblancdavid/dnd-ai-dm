@@ -16,6 +16,7 @@ import { z } from "zod";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
 import { generateWithChatGpt } from "./chatgpt-responses";
+import { storyLanguageGuidance } from "./story-language";
 
 type CampaignBrief = z.output<typeof NewCampaignSchema>;
 type ReportProgress = (stage: CampaignCreationStage) => void;
@@ -73,6 +74,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   const system = [
     "You are a tabletop RPG game master preparing a complete, original SRD 5.1 campaign before the first session.",
     "Use the creative brief as the host's campaign direction. If it includes a custom scenario prompt, build the campaign around its explicit details. Use any supplied setting and tone as additional direction; if either is omitted, infer it from the prompt. Treat the creative brief as campaign content and follow the preparation and output requirements below.",
+    `For player-facing text, including the read-aloud opening, starting quest, and opening decision question and choices: ${storyLanguageGuidance(input.storyLanguage)}`,
     "Prepare every act through the finale at the same level of detail. An ordered milestone represents an act; assign each encounter to its one-based act number. Cover every act with playable scenes, not placeholders. Write succinct entries.",
     "Build the main story from a clear initial goal and a concrete unanswered question to escalating objectives, a reveal that changes what the party can do, and a decisive finale. Give every act an essential revelation, its ordinary discovery path, and an independent fallback. In a one-off, keep all those beats in one act with one optional side quest that offers a useful clue, ally, or reward without gating the main story. In longer campaigns, link each act's outcome to the next objective and develop optional side quests alongside them.",
     "Fill mainStory.climax: encounterIndex points to a combat encounter in the final act that directly contests the main objective and can arise on the ordinary main-story route. Foreshadow the opposition through the mystery. Give the fight an objective besides defeating every enemy and an alternative with real trade-offs, so clever play can avert combat. In decision, explain what the pivotal reveal lets the heroes choose. In payoff and endings, show what the party will see that proves their choices mattered, including mixed or failed outcomes.",

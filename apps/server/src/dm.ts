@@ -3,6 +3,7 @@ import { openai } from "@ai-sdk/openai";
 import { streamText, tool } from "ai";
 import {
   DEFAULT_STORY_DETAIL,
+  DEFAULT_STORY_LANGUAGE,
   QuestUpdateSchema,
   RecordQuestUpdateSchema,
   RecordStoryCheckpointSchema,
@@ -20,6 +21,7 @@ import {
   type Skill,
   type SkillCheckRound,
   type StoryDetail,
+  type StoryLanguage,
   type StoryStage,
   type ToolEvent,
 } from "@dnd/shared";
@@ -60,6 +62,7 @@ export async function runDmTurn(args: SkillActions & {
   instruction?: string;
   decisionScope?: "individual" | "party";
   storyDetail?: StoryDetail;
+  storyLanguage?: StoryLanguage;
   disruptiveActions?: DisruptiveActions;
   scene?: PartyScenes[number];
   recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
@@ -119,6 +122,7 @@ export async function runDmTurn(args: SkillActions & {
       party: context.party,
       combat: context.combat,
       storyDetail: args.storyDetail,
+      storyLanguage: args.storyLanguage,
       disruptiveActions: args.disruptiveActions,
     }),
     args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
@@ -316,6 +320,12 @@ function publicReferences(plan: CampaignPlan, history: ChatMessage[]): string {
 /* Mock mode                                                           */
 /* ------------------------------------------------------------------ */
 
+const mockBell = {
+  adult: "The bell under the marsh answers with a slow, patient toll",
+  youth: "The bell under the marsh rings slowly",
+  children: "You hear a bell ring under the marsh",
+} satisfies Record<StoryLanguage, string>;
+
 async function mockTurn(args: SkillActions & {
   history: ChatMessage[];
   context: ToolContext;
@@ -323,6 +333,7 @@ async function mockTurn(args: SkillActions & {
   instruction?: string;
   decisionScope?: "individual" | "party";
   storyDetail?: StoryDetail;
+  storyLanguage?: StoryLanguage;
   scene?: PartyScenes[number];
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
@@ -364,19 +375,28 @@ async function mockTurn(args: SkillActions & {
     .filter(({ playerId }) => !args.scene || (playerId && args.scene.playerIds.includes(playerId)))
     .map((character) => characterNarrationName(character, context.party)).join(", ");
   const quoted = lastUser.trim().replace(/[.!?]+$/, "");
+  const language = args.storyLanguage ?? DEFAULT_STORY_LANGUAGE;
+  const bell = mockBell[language];
+  const movement = language === "adult"
+    ? ", and somewhere below the floorboards something shifts."
+    : ". Something moves under the floor.";
   const narration = [
     args.storyDetail !== "concise" && (partyNames
-      ? `The lantern light catches the faces of ${partyNames} as the room seems to lean closer.`
-      : "The room seems to lean closer, waiting for someone to decide."),
+      ? (language === "adult" ? `The lantern light catches the faces of ${partyNames} as the room seems to lean closer.` : `The lamp lights up the faces of ${partyNames}.`)
+      : (language === "adult" ? "The room seems to lean closer, waiting for someone to decide." : "The room is quiet. Everyone waits.")),
     args.recordedChecks?.length
-      ? "(Mock DM) Your attempt is resolved. The bell under the marsh answers with a slow, patient toll."
+      ? `(Mock DM) ${language === "adult" ? "Your attempt is resolved. " : ""}${bell}.`
       : decisionScope === "party"
-      ? "The party has answered. (Mock DM) The bell under the marsh answers with a slow, patient toll, and somewhere below the floorboards something shifts."
-      : `[${speaker}] ${quoted}. (Mock DM) The bell under the marsh answers with a slow, patient toll, and somewhere below the floorboards something shifts.`,
+      ? `The party has answered. (Mock DM) ${bell}${movement}`
+      : `[${speaker}] ${quoted}. (Mock DM) ${bell}${movement}`,
     (args.storyDetail ?? DEFAULT_STORY_DETAIL) !== "concise" &&
-      "“Hear that?” a voice murmurs from the doorway. “The bell never rings just once.”",
+      (language === "adult"
+        ? "“Hear that?” a voice murmurs from the doorway. “The bell never rings just once.”"
+        : "Someone at the door speaks. “Did you hear that? It will ring again.”"),
     args.storyDetail === "rich" &&
-      "A second toll trembles through the floorboards. The smell of river mud rises through the cracks, and the voice at the door falls quiet.",
+      (language === "adult"
+        ? "A second toll trembles through the floorboards. The smell of river mud rises through the cracks, and the voice at the door falls quiet."
+        : "The bell rings again. The floor shakes. You smell mud. The person at the door goes quiet."),
     decisionScope ? "" : instruction
       ? `(${instruction})`
       : "Set OPENAI_API_KEY in .env for generated narration, real dice and combat. Until then, the scene holds its breath.",

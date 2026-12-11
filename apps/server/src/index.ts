@@ -41,6 +41,7 @@ import {
   RULESET,
   STORY_PAGE_SIZE,
   StoryDetailSchema,
+  StoryLanguageSchema,
   SKILL_LABELS,
   SendMessageSchema,
   CombatReactionInputSchema,
@@ -369,7 +370,7 @@ const sharedNarration = new Map<string, {
   clip?: ActiveNarrationClip;
 }>();
 
-function sharesNarration(session: CampaignPlay["session"]): boolean {
+function sharesNarration(session: Pick<CampaignPlay["session"], "dmOnlyNarration" | "streamMode">): boolean {
   return Boolean(session.dmOnlyNarration || session.streamMode);
 }
 
@@ -970,6 +971,7 @@ async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, playe
       plan: play.plan,
       progress: playView(play, actor.id, actor.role).progress,
       storyDetail: play.session.storyDetail,
+      storyLanguage: play.session.storyLanguage,
       disruptiveActions: play.session.disruptiveActions,
       context,
       tools: { ability_check, saving_throw, roll_dice },
@@ -1077,7 +1079,7 @@ async function runTurnChain(
       if (parts.length <= previousCount) return;
       narrationDrafts.set(campaignId, { ...draft, messageId, parts });
       for (let part = previousCount; part < parts.length; part++) {
-        broadcast(campaignId, { type: "narration-draft", messageId, part });
+        broadcast(campaignId, { type: "narration-draft", messageId, part, text: parts[part] });
       }
     };
     const currentScene = play.session.partyScenes?.[0];
@@ -1125,6 +1127,7 @@ async function runTurnChain(
       plan: play.plan,
       progress: { ...playView(play, actor.id, actor.role).progress, storyStages },
       storyDetail: play.session.storyDetail,
+      storyLanguage: play.session.storyLanguage,
       disruptiveActions: play.session.disruptiveActions,
       scene: currentScene,
       context,
@@ -1228,6 +1231,7 @@ async function runTurnChain(
       // A model can call ask_player without returning prose. Recover the
       // outcome without replaying tools that already changed game state.
       try {
+        draftText = "";
         const outcome = await runDmTurn({
           ...turn,
           tools: {},
@@ -1469,7 +1473,7 @@ async function createCampaign(
     insertCampaign(campaign, null);
     saveCampaignPlay(campaign.id, {
       plan,
-      session: { number: 1, status: "lobby", decision: null },
+      session: { number: 1, status: "lobby", decision: null, storyLanguage: input.storyLanguage },
       pendingOpening: [
         "**The world**", scenario.worldIntroduction, "**Opening scene**", scenario.openingScene,
       ].join("\n\n") + openingHookSeparator + scenario.openingHook,
@@ -1889,6 +1893,7 @@ app.patch("/api/table/session", async (request, reply) => {
           getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
           recap.partyDecision ? recap : { ...recap, pendingDecision: null },
           previousPause,
+          play.session.storyLanguage,
         );
         const updated = getCampaignPlay(campaignId);
         updated.session = { ...updated.session, number: number + 1, status };
@@ -1926,12 +1931,12 @@ app.post("/api/table/story/restart", async (request, reply) => {
     return reply.code(409).send({ error: "This campaign has no saved opening scene to restart from." });
   }
 
-  const { streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, storyDetail, disruptiveActions, storyRun = 1 } = play.session;
+  const { streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, storyDetail, storyLanguage, disruptiveActions, storyRun = 1 } = play.session;
   const progress = campaignProgress(play);
   const startingQuest = progress.quests[0];
   const restarted: CampaignPlay = {
     plan: play.plan,
-    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, storyDetail, disruptiveActions },
+    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, dmOnlyNarration, difficulty, decisionTimeSeconds, storyDetail, storyLanguage, disruptiveActions },
     pendingOpening: openingWithParty(opening.content, []),
     openingDecision: play.openingDecision ?? legacyOpeningDecision(opening.content),
   };
@@ -1993,6 +1998,22 @@ app.patch("/api/table/story-detail", async (request, reply) => {
   const { storyDetail } = z.object({ storyDetail: StoryDetailSchema }).parse(request.body);
   const play = getCampaignPlay(auth.campaign.id);
   play.session.storyDetail = storyDetail;
+  commitPlayUpdate(auth.campaign.id, play, []);
+  return playView(play, auth.player.id, auth.player.role);
+});
+
+app.patch("/api/table/story-language", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can change the story language." });
+  }
+  if (resolving.has(auth.campaign.id)) {
+    return reply.code(409).send({ error: "Wait for the current action to resolve before changing the story language." });
+  }
+  const { storyLanguage } = z.object({ storyLanguage: StoryLanguageSchema }).parse(request.body);
+  const play = getCampaignPlay(auth.campaign.id);
+  play.session.storyLanguage = storyLanguage;
   commitPlayUpdate(auth.campaign.id, play, []);
   return playView(play, auth.player.id, auth.player.role);
 });
@@ -2329,7 +2350,15 @@ app.get("/api/table/events", async (request, reply) => {
     state: buildState(auth.player),
   };
   raw.write(`data: ${JSON.stringify(snapshot)}\n\n`);
-  const playback = sharedNarration.get(campaignId)?.clip;
+  const savedPlayback = sharedNarration.get(campaignId);
+  const activeDraft = savedPlayback ? undefined : narrationDrafts.get(campaignId);
+  if (client.role === "player" && activeDraft?.clip && sharesNarration(snapshot.state.play.session)) {
+    for (const [part, text] of activeDraft.parts.entries()) {
+      const event: TableEvent = { type: "narration-draft", messageId: activeDraft.messageId, part, text };
+      raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    }
+  }
+  const playback = savedPlayback?.clip ?? activeDraft?.clip;
   if (client.role === "player" && playback) {
     const event: TableEvent = { type: "narration-clip", clip: playback.clip, elapsedMs: Date.now() - playback.startedAt };
     raw.write(`data: ${JSON.stringify(event)}\n\n`);

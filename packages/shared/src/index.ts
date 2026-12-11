@@ -2,9 +2,11 @@ import { z } from "zod";
 import {
   CampaignLengthSchema,
   DEFAULT_PARTY_RANGE,
+  DEFAULT_STORY_LANGUAGE,
   GeneratedBlueprintSchema,
   OpeningDecisionSchema,
   PartyRangeSchema,
+  StoryLanguageSchema,
   type CampaignPlan,
   type CampaignPlayView,
 } from "./campaign-play";
@@ -710,6 +712,7 @@ export const NewCampaignSchema = z.object({
   scenarioPrompt: z.string().trim().min(1).max(MAX_SCENARIO_PROMPT_LENGTH).optional(),
   dmName: z.string().trim().min(1).max(40).optional(),
   length: CampaignLengthSchema.default("one-off"),
+  storyLanguage: StoryLanguageSchema.default(DEFAULT_STORY_LANGUAGE),
   partyRange: PartyRangeSchema.default(DEFAULT_PARTY_RANGE),
 }).superRefine(({ scenarioPrompt, setting, tone }, ctx) => {
   if (scenarioPrompt) return;
@@ -863,7 +866,7 @@ export type DmEvent =
 export type TableEvent =
   | { type: "snapshot"; state: TableState }
   | { type: "message"; message: ChatMessage }
-  | { type: "narration-draft"; messageId: string; part: number }
+  | { type: "narration-draft"; messageId: string; part: number; text: string }
   | { type: "narration-clip"; clip: NarrationClip; elapsedMs?: number }
   | { type: "scene-image"; messageId: string }
   | { type: "scene-images-expired"; messageIds: string[] }

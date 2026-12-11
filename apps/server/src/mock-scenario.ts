@@ -1,4 +1,4 @@
-import { CAMPAIGN_SCOPE, type Scenario } from "@dnd/shared";
+import { CAMPAIGN_SCOPE, DEFAULT_STORY_LANGUAGE, type Scenario, type StoryLanguage } from "@dnd/shared";
 
 type Blueprint = Scenario["blueprint"];
 type Encounter = Blueprint["encounters"][number];
@@ -76,16 +76,33 @@ const chapters = [
   },
 ];
 
+const simplerOpenings = {
+  youth: {
+    worldIntroduction: "The seas shape life in Estrel. In Alderreach, a country on the continent of Veyra, people watch the rivers rise and fall with the seasons. In the Reedwater Marsh, villages sit on patches of high ground. Raised roads link them, but heavy rain can cover the roads. Most families fish or carry travelers by boat. At dusk, they put lamps in their windows to help boats find land.",
+    openingScene: "As night falls, you wait out the rain at the Drowned Lantern inn. Inside, you smell smoke and cooking onions. Two boatmen fix a net by the fire. A woman in a blue apron puts a lamp in the window and looks out at the old road.",
+    openingHook: "A low bell rings out in the marsh. For a moment, the water outside flows backward. The boatmen stop talking. The woman turns to you. “I'm Mara Vell. My brother followed that sound down the old road. He never came back. Please find out why the water is rising. If you find him, bring him home.”",
+    quest: "Find out how the bell is linked to the flood. Keep the water from reaching the town.",
+  },
+  children: {
+    worldIntroduction: "Estrel is a world with wide seas. Across one sea is a land called Veyra. In Veyra is a country called Alderreach. When it rains there, the rivers rise. In a wet part of Alderreach called the Reedwater Marsh, people build their homes on high ground. A big rain can hide the roads under water.\n\nMany people catch fish or row boats. At night they put lamps in their windows. The lights show boats where to stop.",
+    openingScene: "You wait for the rain to stop at an inn called the Drowned Lantern. An inn is a place where travelers can eat and sleep. You smell smoke and onions. Two people fix a fishing net by the fire. A woman in a blue apron puts a lamp in the window. She watches the old road.",
+    openingHook: "A bell rings far away. The water outside starts to flow backward. The room goes quiet. The woman turns to you. “I'm Mara Vell. My brother went to find that bell. He took the old road. He hasn't come home. Please find out why the water is rising. Can you bring my brother home?”",
+    quest: "Find out why the bell and the flood came together. Stop the water before it reaches the homes.",
+  },
+};
+
 export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> & {
   name?: string;
   length: keyof typeof CAMPAIGN_SCOPE;
   partyRange: { min: number; max: number };
+  storyLanguage?: StoryLanguage;
 }): Scenario {
   const {
     setting = "A roadside settlement in the Reedwater Marsh",
     tone = "Quietly haunting",
     length,
     partyRange: { min, max },
+    storyLanguage = DEFAULT_STORY_LANGUAGE,
   } = input;
   const scope = CAMPAIGN_SCOPE[length];
   const activeChapters = chapters.slice(0, scope.acts - 1);
@@ -129,12 +146,18 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
     ].join("\n\n"),
     openingScene: "By dusk, you're sharing shelter from the rain at the Drowned Lantern, a roadside inn. The common room smells of peat smoke and onions. Two ferrymen mend a net by the hearth. A woman in a blue apron sets a lamp on the sill and watches the old road.",
     openingHook: "A deep bell note rolls in from the marsh. For a heartbeat, the water outside runs backward. The ferrymen fall silent. The woman turns. “I'm Mara Vell. My brother followed that sound down the old road and hasn't come back. Please, find what's happening out there before the water reaches the houses. If you see him, bring him home.”",
+    quest: "Find what connects the bell to the flood and protect the town before the next surge.",
+    ...(storyLanguage !== "adult" && simplerOpenings[storyLanguage]),
     openingDecision: {
       question: "What do you do first?",
-      suggestions: ["Ask Mara about her brother", "Check how quickly the road is flooding", "Follow the old road toward the bell"],
-      suggestionChecks: [null, { skill: "survival", dc: 10, reason: "Estimate how quickly the road is flooding" }, null],
+      suggestions: storyLanguage === "children"
+        ? ["Ask Mara about her brother", "See how fast the water is rising", "Take the old road to look for the bell"]
+        : ["Ask Mara about her brother", "Check how quickly the road is flooding", "Follow the old road toward the bell"],
+      suggestionChecks: [null, {
+        skill: "survival", dc: 10,
+        reason: storyLanguage === "children" ? "See how fast the water is rising" : "Estimate how quickly the road is flooding",
+      }, null],
     },
-    quest: "Find what connects the bell to the flood and protect the town before the next surge.",
     hooks: [
       "The innkeeper's brother went to silence the bell and has not come back.",
       "A priest begs you not to touch the bell.",

@@ -209,6 +209,15 @@ export const StoryDetailSchema = z.enum(["concise", "balanced", "rich"]);
 export type StoryDetail = z.infer<typeof StoryDetailSchema>;
 export const DEFAULT_STORY_DETAIL: StoryDetail = "balanced";
 
+export const StoryLanguageSchema = z.enum(["adult", "youth", "children"]);
+export type StoryLanguage = z.infer<typeof StoryLanguageSchema>;
+export const DEFAULT_STORY_LANGUAGE: StoryLanguage = "adult";
+export const STORY_LANGUAGE_LABELS: Record<StoryLanguage, string> = {
+  adult: "Adult",
+  youth: "Youth",
+  children: "Children",
+};
+
 export const DisruptiveActionsSchema = z.enum(["consequences", "redirect"]);
 export type DisruptiveActions = z.infer<typeof DisruptiveActionsSchema>;
 export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
@@ -368,6 +377,7 @@ export const CampaignSessionSchema = z.object({
   difficulty: CampaignDifficultySchema.optional(),
   decisionTimeSeconds: DecisionTimeSecondsSchema.optional(),
   storyDetail: StoryDetailSchema.optional(),
+  storyLanguage: StoryLanguageSchema.optional(),
   disruptiveActions: DisruptiveActionsSchema.optional(),
   /** Split scenes in spotlight order, with the current scene first. */
   partyScenes: PartyScenesSchema.optional(),

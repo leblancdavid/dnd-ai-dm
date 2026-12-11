@@ -8,6 +8,24 @@ test.use({
   },
 });
 
+test("the host can choose a story language when creating a campaign and change it later", async ({ page }) => {
+  await page.goto("/#/dm/new");
+  const language = page.getByLabel("Story language");
+  await expect(language).toHaveValue("adult");
+  await language.selectOption("children");
+  await page.getByRole("button", { name: "Generate campaign" }).click();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(language).toHaveValue("children");
+
+  const saved = page.waitForResponse((response) =>
+    response.url().endsWith("/api/table/story-language") && response.request().method() === "PATCH");
+  await language.selectOption("youth");
+  expect((await saved).ok()).toBe(true);
+  await page.reload();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(language).toHaveValue("youth");
+});
+
 test("older story entries load on demand from the History tab", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A marsh inn", tone: "eerie" },
@@ -197,6 +215,8 @@ test("follows opening audio and resolves suggested and custom answers together",
   const suggestion = "Ask Mara about her brother";
   await opening.getByRole("button", { name: suggestion }).click();
   await expect(opening).toBeHidden();
+  await expect(page.locator(".turn-banner")).toContainText("Answer submitted");
+  await expect(page.locator(".turn-banner")).toContainText("Waiting for Lookout to respond. No action needed from you.");
   const waiting = await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }));
   const decision = waiting.play.session.decision!;
   expect(decision.waitingPlayerIds).toEqual([lookout.state.me.id]);
@@ -273,7 +293,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   page: dm, browser, baseURL, request,
 }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
-    data: { setting: "A marsh inn", tone: "eerie" },
+    data: { setting: "A marsh inn", tone: "eerie", storyLanguage: "children" },
   }));
   const hostHeaders = { authorization: `Bearer ${host.token}` };
   const wav = silentClip();
@@ -333,7 +353,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   for (const { viewer } of players) {
     await expect(viewer.getByText("The next prompt will appear after the DM’s narration.")).toBeVisible();
     await expect(viewer.getByText("Waiting for narration…")).toBeVisible();
-    await expect(viewer.getByText(/In the world of Estrel/)).toHaveCount(0);
+    await expect(viewer.getByText(/Estrel is a world with wide seas/)).toHaveCount(0);
     await expect(viewer.getByRole("region", { name: "What do you do first?" })).toBeHidden();
   }
   allowOpeningAudio.resolve();
@@ -342,17 +362,22 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   }
   expect(await firstTurnRequest.promise).toBe(true);
   await Promise.all(players.map(async ({ viewer }) => {
-    await expect(viewer.getByText(/^The lantern light catches(?: \S+){0,8}$/)).toBeVisible();
+    await expect(viewer.getByText(/^The lamp lights up(?: \S+){0,8}$/)).toBeVisible();
     const letters = viewer.locator(".narration-letter");
     await expect(letters.first()).toHaveText("T");
     await expect(letters.nth(1)).toHaveCSS("animation-name", "narration-letter-in");
     await expect(letters.nth(1)).toHaveCSS("animation-delay", "0s");
-    await expect(viewer.getByText(/The bell under the marsh answers/)).toHaveCount(0);
+    await expect(viewer.getByText(/You hear a bell ring under the marsh/)).toHaveCount(0);
     await expect(viewer.getByText("Waiting for the next passage…")).toBeVisible();
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeHidden();
   }));
   const waiting = await json<TableState>(await request.get("/api/table", { headers: players[0].headers }));
-  expect(waiting.turn.narrationMessageId).toBe(waiting.messages.at(-1)?.id);
+  const narratedTurn = waiting.messages.at(-1)!;
+  expect(waiting.turn.narrationMessageId).toBe(narratedTurn.id);
+  for (const { viewer } of players) {
+    const passage = viewer.locator(`[data-message-id="${narratedTurn.id}"] .rich-text`);
+    await expect(passage.locator("p")).toHaveText([narratedTurn.narration![0]]);
+  }
   expect(await nextTurnPrefetch.promise).toBe(waiting.turn.narrationMessageId);
   expect(waiting.play.session.decision).toBeNull();
   expect((await request.post("/api/table/narration/finished", {
@@ -362,6 +387,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   allowTurnAudio.resolve();
   for (const { viewer } of players) {
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeVisible();
+    await expect(viewer.getByText(/You hear a bell ring under the marsh/)).toBeVisible();
   }
   expect(playerAudioRequests).toBe(0);
   expect(turnFirstRequests).toBe(1);
@@ -373,6 +399,8 @@ test("a local table reveals prose with DM audio and waits for it before showing 
     headers: hostHeaders,
     data: { playerId: scout.id, question, suggestions: ["Check the cellar"], timed: true },
   }));
+  await expect(scout.viewer.locator(".turn-banner")).toContainText("Your decision");
+  await expect(lookout.viewer.locator(".turn-banner")).toContainText("Waiting for Scout to respond. No action needed from you.");
   await scout.viewer.getByRole("button", { name: "Go to prompt" }).click();
   const directed = scout.viewer.getByRole("region", { name: question });
   await expect(directed.getByRole("timer")).toBeVisible();
@@ -385,6 +413,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   await dm.getByRole("button", { name: "Read aloud", exact: true }).click();
   await directed.getByRole("button", { name: "Check the cellar" }).click();
   await expect(scout.viewer.getByRole("region", { name: "What do you do next?" })).toBeVisible();
+  await expect(lookout.viewer.locator(".turn-banner")).toContainText("Your decision");
   expect(turnFirstRequests).toBe(1);
   for (const { viewer } of players) await viewer.close();
 });

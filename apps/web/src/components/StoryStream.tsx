@@ -7,6 +7,7 @@ import ToolChip from "./ToolChip";
 
 export interface DraftTurn {
   messageId?: string;
+  narration?: string[];
   text: string;
   tools: ToolEvent[];
 }
@@ -195,7 +196,7 @@ export default function StoryStream({
         );
       })}
 
-      {draft && (draft.text || draft.tools.length > 0) && (
+      {draft && (draft.text || draft.narration?.length || draft.tools.length > 0) && (
         <article className="message message-dm message-draft" data-message-id={draft.messageId}>
           <header className="message-meta">
             <span className="dm-sigil" aria-hidden="true">
@@ -213,7 +214,7 @@ export default function StoryStream({
           )}
           {pacedDraft ? (
             <NarratedPassage
-              parts={storyNarrationParts(draft.text).map(({ text }) => text)}
+              parts={draft.narration ?? []}
               clip={part && part.messageId === draft.messageId ? part : null}
               onReveal={!part || part.messageId === draft.messageId ? followLatest : undefined}
             />

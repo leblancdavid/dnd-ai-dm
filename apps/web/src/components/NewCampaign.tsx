@@ -4,9 +4,12 @@ import {
   CAMPAIGN_LENGTH_LABELS,
   CampaignLengthSchema,
   DEFAULT_PARTY_RANGE,
+  DEFAULT_STORY_LANGUAGE,
   MAX_CAMPAIGN_PLAYERS,
   MAX_SCENARIO_PROMPT_LENGTH,
   MIN_CAMPAIGN_PLAYERS,
+  STORY_LANGUAGE_LABELS,
+  StoryLanguageSchema,
   type CampaignCreationStage,
 } from "@dnd/shared";
 import type { StoredSession } from "../session";
@@ -47,6 +50,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [customBrief, setCustomBrief] = useState({ setting: "", tone: "", premise: "" });
   const [dmName, setDmName] = useState("");
   const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
+  const [storyLanguage, setStoryLanguage] = useState(DEFAULT_STORY_LANGUAGE);
   const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
   const [maxPlayers, setMaxPlayers] = useState(String(DEFAULT_PARTY_RANGE.max));
   const [stage, setStage] = useState<CampaignCreationStage | "starting" | null>(null);
@@ -114,6 +118,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         scenarioPrompt: isCustom ? prompt : undefined,
         dmName: dmName.trim() || undefined,
         length,
+        storyLanguage,
         partyRange,
       }, setStage);
       onCreated(toStoredSession(state, token, seatCode));
@@ -220,6 +225,23 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               ))}
             </select>
           </label>
+
+          <label className="field">
+            <span>Story language</span>
+            <select
+              value={storyLanguage}
+              onChange={(event) => setStoryLanguage(StoryLanguageSchema.parse(event.target.value))}
+              aria-describedby="new-story-language-help"
+              disabled={creating}
+            >
+              {StoryLanguageSchema.options.map((level) => (
+                <option key={level} value={level}>{STORY_LANGUAGE_LABELS[level]}</option>
+              ))}
+            </select>
+          </label>
+          <p id="new-story-language-help" className="muted small">
+            Youth uses familiar words and shorter sentences. Children uses everyday words and very short sentences.
+          </p>
 
           <div className="campaign-party-range">
             <label className="field">

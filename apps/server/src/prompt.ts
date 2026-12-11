@@ -11,7 +11,9 @@ import {
   type DisruptiveActions,
   type Player,
   type StoryDetail,
+  type StoryLanguage,
 } from "@dnd/shared";
+import { storyLanguageGuidance } from "./story-language";
 import {
   BESTIARY,
   CLASS_PRESETS,
@@ -192,6 +194,7 @@ export function buildSystemPrompt(args: {
   party: Character[];
   combat: CombatState | null;
   storyDetail?: StoryDetail;
+  storyLanguage?: StoryLanguage;
   disruptiveActions?: DisruptiveActions;
 }): string {
   const { campaign, players, party, combat } = args;
@@ -205,6 +208,7 @@ export function buildSystemPrompt(args: {
 - Save the fuller treatment for conversations, discoveries, and major developments. Vary how you open story beats.
 - Write only story prose and dialogue, with no section headings, recaps, status announcements, or mechanics summaries. The table displays rules results separately.
 - Use plain, concrete wording. Keep who is speaking, where they are, and what just changed easy to follow. Reuse the same short description for an unnamed person rather than swapping labels.
+- For narration, NPC dialogue, player-facing questions, suggested actions, and skill check reasons: ${storyLanguageGuidance(args.storyLanguage)}
 - Give every NPC a clear want and a distinct way of speaking. Let them lie, bargain, and remember what the players did.
 - In free play the server waits for each hero in the current scene. Use ask_player for a tailored prompt, normally with playerId null. For a follow-up that only some players can answer, use a specific seat or the responders list for multiple seats in the same scene. Keep targeted questions and suggestions out of public narration.
 - Whenever you hand play back to the players with ask_player, offer 2–4 distinct, concrete actions they can choose immediately. Tie each choice to what the heroes can see, who they can talk to, or what they're trying to accomplish. Phrase each as a short action or line of dialogue the player would actually submit. Before offering them, decide which actions need a skill roll in the current situation. In suggestionChecks, give one entry per suggestion in order: skill, base DC, and a spoiler-safe reason for a roll, or null if no skill roll is needed. Keep those plans out of the question, options, and narration. The table already offers Pass, Do nothing, and custom actions.
