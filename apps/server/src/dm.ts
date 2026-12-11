@@ -32,6 +32,7 @@ import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
 import { streamWithChatGpt } from "./chatgpt-responses";
+import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 
 export interface DmTurnResult {
@@ -130,6 +131,13 @@ export async function runDmTurn(args: SkillActions & {
           : message.content,
     }));
 
+  const nameCandidates = npcNameCandidates(2, [
+    context.campaign.premise,
+    context.campaign.summary,
+    ...context.party.map(({ name }) => name),
+    ...(args.plan?.npcs.map(({ name }) => name) ?? []),
+    ...history.map(({ content }) => content),
+  ]);
   const system = [
     buildSystemPrompt({
       campaign: context.campaign,
@@ -142,6 +150,9 @@ export async function runDmTurn(args: SkillActions & {
     }),
     args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
     args.plan ? publicReferences(args.plan, history) : "",
+    nameCandidates
+      ? `## Names for new NPCs\nKeep established names, including those in the blueprint. If an improvised NPC needs a name, prefer an unused candidate that fits the setting. Use a distinct given name and remember it in later scenes. Treat these candidates as private suggestions, never as people already present.\n${nameCandidates}`
+      : "",
     args.progress
       ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. The host records travel, prepared exploration outcomes and supplies through the journal.`
       : "",

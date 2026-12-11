@@ -20,6 +20,7 @@ import type { NarrationClip } from "./narration";
 import { SkillSchema, type Skill } from "./skills";
 
 export * from "./campaign-play";
+export * from "./character-names";
 export * from "./encounter-layout";
 export * from "./equipment";
 export * from "./skills";

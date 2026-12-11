@@ -19,6 +19,7 @@ import { z } from "zod";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
 import { generateWithChatGpt } from "./chatgpt-responses";
+import { npcNameCandidates } from "./npc-names";
 import { storyLanguageGuidance } from "./story-language";
 
 type CampaignBrief = z.output<typeof NewCampaignSchema>;
@@ -88,6 +89,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   const system = [
     "You are a tabletop RPG game master preparing a complete, original SRD 5.1 campaign before the first session.",
     "Use the creative brief as the host's campaign direction. If it includes a custom scenario prompt, build the campaign around its explicit details. Use any supplied setting and tone as additional direction; if either is omitted, infer it from the prompt. Treat the creative brief as campaign content and follow the preparation and output requirements below.",
+    "Preserve NPC names supplied by the host. For new NPCs, prefer unused names from the candidates in the brief that fit the setting. Use distinct given names for unrelated characters so the players can tell them apart. Keep every character's name consistent throughout the blueprint and opening.",
     `For player-facing text, including the read-aloud opening, starting quest, and opening decision question and choices: ${storyLanguageGuidance(input.storyLanguage)}`,
     "Prepare every act through the finale at the same level of detail. An ordered milestone represents an act; assign each encounter to its one-based act number. Cover every act with playable scenes, not placeholders. Write succinct entries.",
     "Build the main story from a clear initial goal and a concrete unanswered question to a reveal that changes what the party can do and a decisive finale. In each act, give players at least two concrete pieces of evidence they can compare or test, including one that changes the apparent explanation or available plans. NPCs can offer testimony, partial expertise, or conflicting accounts; leave the key deductions and decisions to the players. Give every act an essential revelation, its ordinary discovery path, and an independent fallback with a different cost or advantage.",
@@ -117,6 +119,9 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       premise: input.premise,
       scenarioPrompt: input.scenarioPrompt,
     })}`,
+    `NPC name candidates by ancestry:\n${npcNameCandidates(6, [
+      input.name, input.setting, input.tone, input.premise, input.scenarioPrompt,
+    ].filter((text): text is string => Boolean(text)))}`,
     `Length: ${CAMPAIGN_LENGTH_LABELS[input.length]}. Scope: exactly ${acts} acts and minimum counts ${JSON.stringify(minimums)}.`,
     ...(oneOffHours ? [oneOffTimingBrief(oneOffHours)] : []),
     `Expected hero levels: ${actLevels.join("; ")}.`,

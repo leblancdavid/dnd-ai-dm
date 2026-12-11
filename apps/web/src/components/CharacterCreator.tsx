@@ -6,6 +6,7 @@ import {
   LINEAGE_KEYS,
   SKILLS,
   SKILL_LABELS,
+  randomCharacterName,
   type Ability,
   type AbilityScores,
   type CharacterProfile,
@@ -30,7 +31,6 @@ import {
   walkingSpeedFor,
 } from "@dnd/rules-engine";
 import { api } from "../api";
-import { randomCharacterName } from "../character-names";
 import { characterProfileAppearance, randomCharacterProfile } from "../character-profiles";
 import { mod, signed } from "../format";
 import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
