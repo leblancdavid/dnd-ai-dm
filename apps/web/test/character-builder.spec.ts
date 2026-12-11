@@ -46,10 +46,15 @@ test("guided build preserves choices when going back and saves the reviewed char
 
 test("quick build saves a higher-level caster without manual choices", async ({ page }) => {
   await page.getByRole("button", { name: "Quick build", exact: true }).click();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveCount(0);
+  const name = page.getByLabel("Name", { exact: true });
+  await expect(name).toHaveValue(/^\S+ \S+$/);
+  const humanName = await name.inputValue();
   await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("half_elf");
+  await expect(name).not.toHaveValue(humanName);
+  const halfElfName = await name.inputValue();
   await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("wizard");
   await page.getByRole("combobox", { name: "Starting level", exact: true }).selectOption("5");
+  await expect(name).toHaveValue(halfElfName);
   const created = page.waitForResponse((response) =>
     response.url().endsWith("/api/table/characters") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Create character", exact: true }).click();
@@ -57,7 +62,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   expect(response.ok(), await response.text()).toBe(true);
   const character: Character = await response.json();
   expect(character).toMatchObject({
-    name: "Half-Elf Wizard",
+    name: halfElfName,
     level: 5,
     xp: 6500,
     proficiencyBonus: 3,
@@ -68,4 +73,20 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   expect(new Set(character.skills).size).toBe(4);
   expect(character.preparedSpells.length).toBeGreaterThan(0);
   await expect(page.locator(".sheet").getByRole("heading", { name: character.name })).toBeVisible();
+});
+
+test("quick build rerolls names and saves an edited name", async ({ page }) => {
+  await page.getByRole("button", { name: "Quick build", exact: true }).click();
+  const name = page.getByLabel("Name", { exact: true });
+  const original = await name.inputValue();
+  await page.getByRole("button", { name: "Random name", exact: true }).click();
+  await expect(name).not.toHaveValue(original);
+  await expect(name).toHaveValue(/^\S+ \S+$/);
+  await name.fill("");
+  await expect(page.getByRole("button", { name: "Create character", exact: true })).toBeDisabled();
+  await name.fill("Ash Voss");
+  await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("high_elf");
+  await expect(name).toHaveValue("Ash Voss");
+  await page.getByRole("button", { name: "Create character", exact: true }).click();
+  await expect(page.locator(".sheet").getByRole("heading", { name: "Ash Voss" })).toBeVisible();
 });

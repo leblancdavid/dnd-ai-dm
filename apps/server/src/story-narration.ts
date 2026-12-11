@@ -27,6 +27,14 @@ export function openingWithParty(opening: string, party: Character[]): string {
   ].join("\n\n") + opening.slice(hook);
 }
 
+export function characterNarrationName(character: Character, party: Character[]): string {
+  const firstName = (name: string) => name.trim().split(/\s+/, 1)[0];
+  const first = firstName(character.name);
+  const shared = party.some((other) =>
+    other.id !== character.id && firstName(other.name).toLowerCase() === first.toLowerCase());
+  return shared ? character.name : first;
+}
+
 const legacyRulesLog = /(?:\b\d+ vs (?:AC|DC) \d+\b|\bends their turn\.$|\bDodges until the start of their next turn\.$|\bends concentration on\b|\bregains \d+ HP\b|\bmoves \d+ ft to\b)/i;
 const legacyJournalHeadings = new Set(Object.values(EXPLORATION_LABELS));
 

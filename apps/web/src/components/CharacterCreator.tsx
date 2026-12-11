@@ -29,6 +29,7 @@ import {
   walkingSpeedFor,
 } from "@dnd/rules-engine";
 import { api } from "../api";
+import { randomCharacterName } from "../character-names";
 import { mod, signed } from "../format";
 
 const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
@@ -47,7 +48,8 @@ export default function CharacterCreator({ token, playerName }: Props) {
   const [quick, setQuick] = useState(false);
   const [step, setStep] = useState(0);
   const stepHeading = useRef<HTMLHeadingElement>(null);
-  const [name, setName] = useState("");
+  const [name, setName] = useState<string>();
+  const [generatedName, setGeneratedName] = useState(() => randomCharacterName("human"));
   const [level, setLevel] = useState(1);
   const [lineageKey, setLineageKey] = useState<Lineage["key"] | "custom">("human");
   const [customAncestry, setCustomAncestry] = useState("");
@@ -72,6 +74,7 @@ export default function CharacterCreator({ token, playerName }: Props) {
     : assigned ?? (method === "rolled" ? rolls[className] : undefined) ?? standardArrayFor(preset);
 
   const ancestryChoice = quick && lineageKey === "custom" ? "human" : lineageKey;
+  const displayName = name ?? (quick ? generatedName : "");
   const [firstBonus, secondBonus] = preset.abilityPriority.filter((ability) => ability !== "cha");
   const lineage: Lineage | undefined = ancestryChoice === "custom" ? undefined
     : ancestryChoice === "half_elf" ? {
@@ -84,7 +87,7 @@ export default function CharacterCreator({ token, playerName }: Props) {
   const classSkills = (quick ? undefined : skillPicks) ?? defaultClassSkills(className, lineage);
   const skillOptions = classSkillOptions(className, lineage);
   const input = {
-    name: quick ? `${ancestry} ${preset.label}` : name.trim(),
+    name: displayName.trim(),
     ancestry,
     className,
     level,
@@ -158,26 +161,34 @@ export default function CharacterCreator({ token, playerName }: Props) {
       <h3 className="creator-step" tabIndex={-1} ref={stepHeading}>
         {quick ? "Quick build" : `Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}
       </h3>
-      {quick && <p className="muted small">We’ll give your character a name, recommended scores and skills, starting gear, and spells if they cast. You can rename them from the character sheet.</p>}
+      {quick && <p className="muted small">Keep the suggested name, roll a new one, or enter your own. We’ll set up your scores, skills, starting gear, and any spells.</p>}
 
       {(quick || step === 0) && <>
         <fieldset className="class-fieldset field-grid" disabled={submitting} aria-label="Character basics">
-          {!quick && (
+          <div className={quick ? "creator-name" : undefined}>
             <label className="field">
               <span>Name</span>
               <input
-                value={name}
+                value={displayName}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="Kaelen Voss"
                 maxLength={60}
                 required
               />
             </label>
-          )}
+            {quick && (
+              <button type="button" className="chip" onClick={() => {
+                setGeneratedName(randomCharacterName(ancestryChoice === "custom" ? "human" : ancestryChoice, displayName.trim()));
+                setName(undefined);
+              }}>Random name</button>
+            )}
+          </div>
           <label className="field">
             <span>Ancestry</span>
             <select value={ancestryChoice} onChange={(event) => {
-              setLineageKey(event.target.value as typeof lineageKey);
+              const next = event.target.value as typeof lineageKey;
+              setLineageKey(next);
+              setGeneratedName(randomCharacterName(next === "custom" ? "human" : next));
               setSkillPicks(undefined);
             }}>
               {LINEAGE_KEYS.map((key) => (
@@ -343,7 +354,7 @@ export default function CharacterCreator({ token, playerName }: Props) {
       </>}
 
       {(quick || atReview) && <>
-        <p><strong>{preview.name}</strong> · Level {preview.level}{!quick && ` ${ancestry} ${preset.label}`}</p>
+        <p>{preview.name && <><strong>{preview.name}</strong> · </>}Level {preview.level} {ancestry} {preset.label}</p>
         <dl className="preview-stats">
           <div><dt>Hit points</dt><dd>{preview.maxHp}</dd></div>
           <div><dt>Armor class</dt><dd>{preview.ac}</dd></div>

@@ -200,6 +200,7 @@ export function buildSystemPrompt(args: {
 
 ## Narrative voice
 - Narrate in second person and present tense, addressing the party as a group or the acting character by name.
+- Introduce player characters by their full character names. In later narration and decision prompts, normally use their first names. Use their full names when needed for clarity, such as when two heroes share a first name.
 - ${storyDetailGuidance[args.storyDetail ?? DEFAULT_STORY_DETAIL]} Keep quick actions and urgent moments brief. When the scene changes, establish where the party is and what is immediately happening before introducing new names or leads. Build each beat on the party's last action or the situation already in play.
 - Save the fuller treatment for conversations, discoveries, and major developments. Vary how you open story beats.
 - Write only story prose and dialogue, with no section headings, recaps, status announcements, or mechanics summaries. The table displays rules results separately.

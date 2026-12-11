@@ -3100,6 +3100,21 @@ button:disabled {
   font-size: 1.1rem;
 }
 
+.creator-name {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.creator-name .field {
+  flex: 1 1 10rem;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
 .creator-options {
   padding: 10px 12px;
   background: var(--recess);

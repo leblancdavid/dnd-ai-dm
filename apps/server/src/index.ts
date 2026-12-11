@@ -220,7 +220,7 @@ import { narratorPreview, renderNarration } from "./narrator";
 import { generateSceneImage, SceneImageError, sceneImagesConfigured } from "./scene-image";
 import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
-import { openingBackdrop, openingHookSeparator, openingWithParty, storyNarration } from "./story-narration";
+import { characterNarrationName, openingBackdrop, openingHookSeparator, openingWithParty, storyNarration } from "./story-narration";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { buildTools, createToolContext, resolveSkillCheck } from "./tools";
 
@@ -1332,7 +1332,7 @@ async function runTurnChain(
         current.session.decision!.skillCheck = stagedSkillCheck;
         checkPlay = current;
         const reason = /[.!?]$/.test(check.reason) ? check.reason : `${check.reason}.`;
-        checkAnnouncement = `${hero.name}, roll for ${SKILL_LABELS[check.skill]}: ${reason}`;
+        checkAnnouncement = `${characterNarrationName(hero, party)}, roll for ${SKILL_LABELS[check.skill]}: ${reason}`;
       }
     }
     if (finalResult.text || finalResult.toolEvents.length > 0 || checkAnnouncement) {

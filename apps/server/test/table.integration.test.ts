@@ -991,14 +991,16 @@ describe("campaign plans and session decisions", () => {
       const response = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
       const player = response.body as SessionResponse;
       assert.equal((await api("POST", "/api/table/characters", {
-        token: player.token, body: { name, className: "fighter", ancestry: "Human" },
+        token: player.token, body: { name: `${name} Reed`, className: "fighter", ancestry: "Human" },
       })).status, 200);
       return player;
     };
     const ada = await join("Ada");
     const bri = await join("Bri");
     await startSession(host.token);
-    const initial = (await settled(ada.token)).play.session.decision!;
+    const opened = await settled(ada.token);
+    assert.match(opened.messages[0].narration!.join(" "), /Ada Reed.*Bri Reed/);
+    const initial = opened.play.session.decision!;
     const answer = (token: string, id: string, body: unknown) =>
       api("POST", `/api/table/decisions/${id}/answer`, { token, body });
 
@@ -1033,6 +1035,7 @@ describe("campaign plans and session decisions", () => {
 
     const finished = await settled(bri.token);
     assert.equal(finished.play.session.decision?.skillCheck, undefined);
+    assert.match(finished.messages.at(-1)!.narration!.join(" "), /faces of Ada, Bri as/);
     const rolls = finished.messages.flatMap(({ toolEvents }) => toolEvents).filter(({ name }) => name === "ability_check");
     assert.equal(rolls.length, 2);
     const result = rolls[0].result as { check: { natural: number; total: number }; modifier: number };

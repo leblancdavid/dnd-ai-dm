@@ -28,7 +28,7 @@ import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
 import { streamWithChatGpt } from "./chatgpt-responses";
-import { storyNarration } from "./story-narration";
+import { characterNarrationName, storyNarration } from "./story-narration";
 
 export interface DmTurnResult {
   text: string;
@@ -362,7 +362,7 @@ async function mockTurn(args: SkillActions & {
   const speaker = context.actor.name;
   const partyNames = context.party
     .filter(({ playerId }) => !args.scene || (playerId && args.scene.playerIds.includes(playerId)))
-    .map((character) => character.name).join(", ");
+    .map((character) => characterNarrationName(character, context.party)).join(", ");
   const quoted = lastUser.trim().replace(/[.!?]+$/, "");
   const narration = [
     args.storyDetail !== "concise" && (partyNames
