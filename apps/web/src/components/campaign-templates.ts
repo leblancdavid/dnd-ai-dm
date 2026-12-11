@@ -8,6 +8,16 @@ interface CampaignTemplate {
 
 export const CAMPAIGN_TEMPLATE_GROUPS: { name: string; templates: CampaignTemplate[] }[] = [
   {
+    name: "Christmas",
+    templates: [
+      {
+        id: "missing-christmas-star", name: "The Missing Christmas Star",
+        setting: "Snowbound Hollybrook on Christmas Eve", tone: "Cozy, whimsical, and hopeful",
+        premise: "As carolers gather for the tree lighting, the star atop Hollybrook's Christmas tree vanishes. Without its light, the gift sleigh can't find its way through the blizzard. A trail of bright ribbon leads to an abandoned toy workshop, where someone has lit a fire for the first time in years. Find the star before midnight and discover why someone needed its light more than the village did.",
+      },
+    ],
+  },
+  {
     name: "Roads, rivers, and frontiers",
     templates: [
       {

@@ -5,6 +5,7 @@ export const themes = {
   feywood: "Feywood · Dark",
   moonstone: "Moonstone · Dark",
   rosekeep: "Rosekeep · Light",
+  christmas: "Christmas · Dark",
 } as const;
 
 export const themeStorageKey = "lorekeeper.theme";

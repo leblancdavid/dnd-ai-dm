@@ -119,6 +119,29 @@
   --blue: #495981;
 }
 
+:root[data-theme="christmas"] {
+  color-scheme: dark;
+  --bg: #101b17;
+  --bg-2: #15231c;
+  --panel: #1c2d24;
+  --panel-2: #26392d;
+  --panel-3: #304538;
+  --recess: #131f19;
+  --line: #3d5143;
+  --line-bright: #69806d;
+  --text: #fff5e6;
+  --text-soft: #e9ddcb;
+  --muted: #bdc5b6;
+  --gold: #e4c17e;
+  --gold-bright: #ffe2a6;
+  --accent-start: #a23448;
+  --accent-end: #7d2234;
+  --accent-text: #fff5e6;
+  --ember: #f197a1;
+  --green: #a4d7ad;
+  --blue: #aad8df;
+}
+
 :root[data-heading-font="cinzel"] {
   --text-font: "Cinzel", var(--serif);
 }
