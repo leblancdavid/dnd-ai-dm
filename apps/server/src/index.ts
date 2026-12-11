@@ -49,6 +49,8 @@ import {
   UpdatePlayerSchema,
   UseSuppliesSchema,
   campaignProgress,
+  campaignStoryStages,
+  STORY_STAGE_PERCENT,
   characterSupplies,
   decisionPlayerIds,
   fixSentenceSpacing,
@@ -61,6 +63,7 @@ import {
   type CampaignPlay,
   type CampaignPlayView,
   type CampaignProgress,
+  type StoryStage,
   type Character,
   type ChatMessage,
   type CombatState,
@@ -521,6 +524,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
       quests: hideOpening ? [] : progress.quests,
       elapsedMinutes: progress.elapsedMinutes,
       exploration: progress.exploration,
+      ...(role === "dm" && play.plan && { storyStages: campaignStoryStages(play.plan, progress) }),
     },
   };
 }
@@ -1054,7 +1058,25 @@ async function runTurnChain(
     };
     const currentScene = play.session.partyScenes?.[0];
     const progress = campaignProgress(play);
+    const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     let updatedProgress: CampaignProgress | undefined;
+    const recordStoryCheckpoint = storyStages?.some((stage) => stage !== "resolved")
+      ? (index: number, stage: StoryStage) => {
+          const previous = storyStages[index];
+          if (previous === undefined) return { ok: false as const, error: "Choose an existing act from the plan." };
+          if (previous && STORY_STAGE_PERCENT[previous] >= STORY_STAGE_PERCENT[stage]) {
+            return { ok: false as const, error: "This act is already at or beyond that stage." };
+          }
+          const current = updatedProgress ?? progress;
+          updatedProgress = {
+            ...current,
+            revision: current.revision + 1,
+            storyCheckpoints: [...(current.storyCheckpoints ?? []).filter((entry) => entry.index !== index), { index, stage }],
+          };
+          storyStages[index] = stage;
+          return { ok: true as const };
+        }
+      : undefined;
     const recordQuestUpdate = progress.quests.some(({ status }) => status === "active")
       ? (questId: string, update: QuestUpdate) => {
           const result = addQuestUpdate(updatedProgress ?? progress, questId, update);
@@ -1066,7 +1088,7 @@ async function runTurnChain(
     const turn = {
       history: getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
       plan: play.plan,
-      progress: playView(play, actor.id, actor.role).progress,
+      progress: { ...playView(play, actor.id, actor.role).progress, storyStages },
       storyDetail: play.session.storyDetail,
       disruptiveActions: play.session.disruptiveActions,
       scene: currentScene,
@@ -1085,6 +1107,7 @@ async function runTurnChain(
     const result = initialInstruction && await runDmTurn({
       ...turn,
       recordQuestUpdate,
+      recordStoryCheckpoint,
       tools: buildTools(context, (input, handoff) => {
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
         const scenes = stagedScenes ?? play.session.partyScenes;
@@ -1170,6 +1193,7 @@ async function runTurnChain(
           ...turn,
           tools: {},
           recordQuestUpdate,
+          recordStoryCheckpoint,
           instruction: [
             initialInstruction,
             "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not repeat actions, invent roll results, or ask a question; the table handles the next decision.",

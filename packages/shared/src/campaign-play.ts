@@ -389,6 +389,18 @@ const ExplorationEntrySchema = z.object({
   mechanicalResult: z.string().max(300).optional(),
 });
 export type ExplorationEntry = z.infer<typeof ExplorationEntrySchema>;
+// Stages are ordered so an act can advance without counting the same beat twice.
+export const StoryStageSchema = z.enum(["lead", "discovery", "climax", "resolved"]);
+export type StoryStage = z.infer<typeof StoryStageSchema>;
+export const STORY_STAGE_PERCENT: Record<StoryStage, number> = {
+  lead: 25,
+  discovery: 50,
+  climax: 75,
+  resolved: 100,
+};
+const StoryCheckpointSchema = z.object({ index: entryIndex, stage: StoryStageSchema });
+export const RecordStoryCheckpointSchema = StoryCheckpointSchema.extend({ text: QuestUpdateSchema.shape.text });
+
 export const MAX_CAMPAIGN_QUESTS = 100;
 export const CampaignProgressSchema = z.object({
   revision: progressRevision,
@@ -398,6 +410,7 @@ export const CampaignProgressSchema = z.object({
   quests: z.array(QuestSchema).max(MAX_CAMPAIGN_QUESTS),
   elapsedMinutes: z.number().int().nonnegative().safe().default(0),
   exploration: z.array(ExplorationEntrySchema).max(68).default([]),
+  storyCheckpoints: z.array(StoryCheckpointSchema).max(12).optional(),
 });
 export type CampaignProgress = z.infer<typeof CampaignProgressSchema>;
 
@@ -489,6 +502,11 @@ export const CampaignPlaySchema = z.object({
     !seen.has(areaId) || explorationSource(plan, kind, index)?.areaId !== areaId)) {
     ctx.addIssue({ code: "custom", path: ["progress", "exploration"], message: "Exploration records must reference distinct entries in visited areas." });
   }
+  const checkpoints = progress.storyCheckpoints ?? [];
+  if (new Set(checkpoints.map(({ index }) => index)).size !== checkpoints.length ||
+    checkpoints.some(({ index }) => !plan?.mainStory.milestones[index])) {
+    ctx.addIssue({ code: "custom", path: ["progress", "storyCheckpoints"], message: "Story checkpoints must reference distinct main-story milestones." });
+  }
 });
 export type CampaignPlay = z.infer<typeof CampaignPlaySchema>;
 
@@ -510,6 +528,20 @@ export function campaignProgress(play: CampaignPlay): CampaignProgress {
   };
 }
 
+export function campaignStoryStages(plan: CampaignPlan, progress: CampaignProgress): (StoryStage | null)[] {
+  return plan.mainStory.milestones.map((_, index) => {
+    const recorded = progress.storyCheckpoints?.find((entry) => entry.index === index)?.stage;
+    if (recorded === "resolved" || progress.exploration.some((entry) => entry.index === index && entry.kind === "milestone")) {
+      return "resolved";
+    }
+    if ((!recorded || recorded === "lead") &&
+      progress.exploration.some((entry) => entry.index === index && entry.kind === "clue")) {
+      return "discovery";
+    }
+    return recorded ?? null;
+  });
+}
+
 export type CampaignPlayView = {
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;
@@ -523,5 +555,6 @@ export type CampaignPlayView = {
     quests: CampaignQuest[];
     elapsedMinutes: number;
     exploration: ExplorationEntry[];
+    storyStages?: (StoryStage | null)[];
   };
 };

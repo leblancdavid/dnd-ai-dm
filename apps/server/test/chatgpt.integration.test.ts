@@ -127,7 +127,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         ++narrationRequests;
          if (narrationRequests === 5) {
-          assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name), ["record_quest_update"]);
+           assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name), ["record_quest_update", "record_story_checkpoint"]);
           assert.match(body.instructions, /Write the missing public narrative outcome/);
           assert.match(body.instructions, /Secure the rope/);
           assert.match(body.instructions, /Warn the ferryman/);
@@ -180,12 +180,20 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             type: "function_call", name: "record_quest_update", call_id,
             arguments: JSON.stringify({ questId, kind: "discovery", text }),
           });
+          const checkpoint = (call_id: string, index: number, stage: string, text: string) => ({
+            type: "function_call", name: "record_story_checkpoint", call_id,
+            arguments: JSON.stringify({ index, stage, text }),
+          });
           return events({ type: "response.output_text.delta", delta: `${ropeDiscovery} The ferry begins to drift.` }, {
             type: "response.completed",
             response: { output: [
               updateCall("test-hidden-note", "Brother Ansel plans to betray the party."),
               updateCall("test-public-note", ropeDiscovery),
               updateCall("test-duplicate-note", ropeDiscovery),
+              checkpoint("test-unrevealed-checkpoint", 0, "resolved", "The bell is sealed."),
+              checkpoint("test-missing-act", 1, "discovery", ropeDiscovery),
+              checkpoint("test-checkpoint", 0, "discovery", ropeDiscovery),
+              checkpoint("test-earlier-stage", 0, "lead", ropeDiscovery),
               {
                 type: "function_call", name: "ask_player", call_id: "test-decision",
                 arguments: JSON.stringify({ playerId: null, question: "How do you handle the drifting ferry?", suggestions: [] }),
@@ -483,10 +491,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
    assert.equal(waiting.messages.at(-1)?.content, `${ropeDiscovery} The ferry begins to drift.`);
    assert.deepEqual(waiting.messages.at(-1)?.toolEvents, []);
    const expectedUpdates = [{ kind: "discovery", text: ropeDiscovery }];
-   assert.deepEqual(waiting.play.progress.quests[0].updates, expectedUpdates);
+    assert.deepEqual(waiting.play.progress.quests[0].updates, expectedUpdates);
+    assert.deepEqual(waiting.play.progress.storyStages, ["discovery"]);
    const playerJournal = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
    assert.deepEqual(playerJournal.play.progress.quests[0].updates, expectedUpdates);
-   assert.equal(playerJournal.play.progress.revision, table.play.progress.revision + 1);
+    assert.equal(playerJournal.play.progress.storyStages, undefined);
+    assert.equal(playerJournal.play.progress.revision, table.play.progress.revision + 2);
   const answer = (token: string, content: string) => app.inject({
     method: "POST", url: `/api/table/decisions/${prompt.id}/answer`,
     headers: { authorization: `Bearer ${token}` }, payload: { kind: "custom", content },
@@ -569,6 +579,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const restarted = (await app.inject({ url: "/api/table", headers: hostHeaders })).json<TableState>();
   assert.equal(restarted.play.progress.quests[0].id, questId);
   assert.equal(restarted.play.progress.quests[0].updates, undefined);
+  assert.deepEqual(restarted.play.progress.storyStages, [null]);
 
   const signedOut = await app.inject({ method: "POST", url: "/api/chatgpt/disconnect", headers: local });
   assert.deepEqual(signedOut.json(), { revoked: true });

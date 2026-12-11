@@ -2842,11 +2842,13 @@ describe("campaign journal", () => {
     assert.equal((await pause("paused")).status, 200);
     assert.equal((await use(drink)).status, 409);
     const paused = await table(player.token);
+    const hostProgress = (await table(host.token)).play.progress;
+    assert.deepEqual(hostProgress.storyStages, [null, "discovery"]);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(imported.status, 201);
     const restored = (imported.body as SessionResponse).state;
-    assert.deepEqual(restored.play.progress, paused.play.progress);
+    assert.deepEqual(restored.play.progress, hostProgress);
     assert.deepEqual(restored.play.session.recaps, paused.play.session.recaps);
     assert.deepEqual(restored.characters[0].supplies, paused.characters[0].supplies);
     assert.equal((await pause("active")).status, 200);
@@ -2895,7 +2897,7 @@ describe("campaign journal", () => {
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(imported.status, 201);
-    assert.deepEqual((imported.body as SessionResponse).state.play.progress, live);
+    assert.deepEqual((imported.body as SessionResponse).state.play.progress, { ...live, storyStages: [null] });
   });
 });
 

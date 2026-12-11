@@ -416,8 +416,29 @@ test("only the DM can restart the story and return connected players to the lobb
   await expect(feed.getByText("Opening scene", { exact: true })).toBeVisible();
   await expect(feed.getByText(/Find the ferryman/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Restart story" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Campaign progress" })).toHaveCount(0);
   expect((await request.post("/api/table/story/restart", { headers })).status()).toBe(403);
   await dm.getByRole("tab", { name: "Host" }).click();
+  const storyProgress = dm.getByRole("progressbar", { name: "Main story estimate" });
+  const mapProgress = dm.getByRole("progressbar", { name: "Map exploration" });
+  await expect(storyProgress).toHaveAttribute("value", "0");
+  await expect(mapProgress).toHaveAttribute("value", "1");
+  let revision = before.play.progress.revision + 1;
+  for (const command of [
+    { kind: "travel", areaId: "marsh" },
+    { kind: "travel", areaId: "bell" },
+    { kind: "exploration", entry: "clue", index: 0 },
+  ]) {
+    await json(await request.patch("/api/table/progress", { headers: hostHeaders, data: { ...command, revision } }));
+    revision++;
+  }
+  await expect(storyProgress).toHaveAttribute("value", "50");
+  await expect(mapProgress).toHaveAttribute("value", "3");
+  await json(await request.patch("/api/table/progress", {
+    headers: hostHeaders,
+    data: { kind: "exploration", entry: "milestone", index: 0, revision, note: "The freed bell holds the seal." },
+  }));
+  await expect(storyProgress).toHaveAttribute("value", "100");
   const restart = dm.getByRole("button", { name: "Restart story" });
   dm.once("dialog", (dialog) => dialog.dismiss());
   await restart.click();

@@ -5,6 +5,7 @@ import {
   DEFAULT_STORY_DETAIL,
   QuestUpdateSchema,
   RecordQuestUpdateSchema,
+  RecordStoryCheckpointSchema,
   encounterMonsters,
   fixSentenceSpacing,
   plannedPartySize,
@@ -18,6 +19,7 @@ import {
   type Skill,
   type SkillCheckRound,
   type StoryDetail,
+  type StoryStage,
   type ToolEvent,
 } from "@dnd/shared";
 import { rollDice } from "@dnd/rules-engine";
@@ -60,11 +62,12 @@ export async function runDmTurn(args: SkillActions & {
   disruptiveActions?: DisruptiveActions;
   scene?: PartyScenes[number];
   recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
+  recordStoryCheckpoint?: (index: number, stage: StoryStage) => { ok: true } | { ok: false; error: string };
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
   if (env.mock) return mockTurn(args);
 
-  const { history, context, instruction, onEvent, recordQuestUpdate } = args;
+  const { history, context, instruction, onEvent, recordQuestUpdate, recordStoryCheckpoint } = args;
   let text = "";
   const tools = {
     ...(args.tools as Record<string, unknown>),
@@ -79,6 +82,19 @@ export async function runDmTurn(args: SkillActions & {
             return { ok: false, error: "Use an excerpt from the public story already narrated this turn." };
           }
           return recordQuestUpdate(questId, note.data);
+        },
+      }),
+    }),
+    ...(recordStoryCheckpoint && {
+      record_story_checkpoint: tool({
+        description: "Privately advance a prepared main-story act. Pass its zero-based milestone index and a short excerpt from the public outcome just narrated that demonstrates the new stage.",
+        parameters: RecordStoryCheckpointSchema,
+        execute: async ({ index, stage, text: excerpt }) => {
+          const note = storyNarration(excerpt).join(" ");
+          if (!note || !storyNarration(text).join(" ").includes(note)) {
+            return { ok: false, error: "Use an excerpt from the public story already narrated this turn." };
+          }
+          return recordStoryCheckpoint(index, stage);
         },
       }),
     }),
@@ -113,6 +129,12 @@ export async function runDmTurn(args: SkillActions & {
       "## Quest journal",
       "After narrating a meaningful discovery, actionable lead, or completed step toward an active quest, use record_quest_update with the quest ID above. Do this as progress happens, even within a single act or one-off. Include setbacks if they change what the party knows or can do next.",
       "Use one or two self-contained sentences from the public outcome as the excerpt. Make the relevant fact clear in the narration first. Record only what was actually revealed or accomplished in play; preserve uncertainty in rumors. Skip routine actions, pending rolls, repeated facts, private information and future plans. Call record_quest_update after narrating the outcome and before calling ask_player.",
+    ].join("\n") : "",
+    recordStoryCheckpoint ? [
+      "## Main-story checkpoints",
+      "After narrating a concrete advance in a prepared milestone, call record_story_checkpoint before ask_player. The storyStages above are indexed in the same order as mainStory.milestones. Record only a stage beyond what's already recorded for that act:",
+      "lead: the party has acted on a concrete lead toward the act's objective. discovery: the pivotal clue or an equivalent breakthrough is established. climax: the party has reached the act's decisive confrontation or choice. resolved: the objective's outcome has been settled in play, including an alternate or failed ending.",
+      "For the final act, use resolved only when the main conflict has reached an actual ending. Do not advance for elapsed time, routine turns, side quests, pending checks, or attempted actions with unknown outcomes. Do not force play to follow the plan to reach a checkpoint.",
     ].join("\n") : "",
     instruction ? `## This turn\n${instruction}` : "",
     storyBeatFocus[randomInt(storyBeatFocus.length)],
@@ -165,7 +187,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-call": {
-        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update") break;
+        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update" || part.toolName === "record_story_checkpoint") break;
         // Player prompts are delivered through the viewer's decision state.
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
           if (part.toolCallId) promptCalls.add(part.toolCallId);
@@ -183,7 +205,7 @@ export async function runDmTurn(args: SkillActions & {
       }
       case "tool-result": {
         afterTool = true;
-        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update") break;
+        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update" || part.toolName === "record_story_checkpoint") break;
         const value = part.result ?? part.output;
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {

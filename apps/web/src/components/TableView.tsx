@@ -36,6 +36,7 @@ import Brand from "./Brand";
 import ThemeSelect from "./ThemeSelect";
 import TypographySelect from "./TypographySelect";
 import CampaignPlanPanel from "./CampaignPlanPanel";
+import CampaignProgressPanel from "./CampaignProgressPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
 import CampaignJournal from "./CampaignJournal";
 import ChatGptModelPicker from "./ChatGptModelPicker";
@@ -1453,6 +1454,13 @@ export default function TableView({ session, onLeave }: Props) {
 
         {isDm && (
           <section id="view-Host" role="tabpanel" aria-labelledby="tab-Host" hidden={tab !== "Host"} className="table-panels">
+            {!inLobby && state.plan && state.play.progress.storyStages && (
+              <CampaignProgressPanel
+                stages={state.play.progress.storyStages}
+                visitedAreas={state.play.progress.areas.length}
+                totalAreas={state.plan.areas.length}
+              />
+            )}
             <CampaignSessionPanel
               session={campaignSession}
               players={tablePlayers}
