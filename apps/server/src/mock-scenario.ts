@@ -134,6 +134,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
     openingDecision: {
       question: "What do you do first?",
       suggestions: ["Ask Mara about her brother", "Check how quickly the road is flooding", "Follow the old road toward the bell"],
+      suggestionChecks: [null, { skill: "survival", dc: 10, reason: "Estimate how quickly the road is flooding" }, null],
     },
     quest: "Follow the bell to look for Mara's brother before the old road floods.",
     hooks: [

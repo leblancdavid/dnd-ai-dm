@@ -35,7 +35,7 @@ export interface DmTurnResult {
 }
 
 interface SkillActions {
-  skillActions?: { characterId: string; playerId: string; text: string }[];
+  skillActions?: (SkillCheckRound["actions"][number] & { characterId: string })[];
   recordedChecks?: SkillCheckRound["results"];
 }
 
@@ -331,9 +331,11 @@ async function mockTurn(args: SkillActions & {
   };
   if (requestCheck) {
     for (const action of args.skillActions ?? []) {
-      const skill = mockSkill(action.text);
+      if (action.plannedCheck === null) continue;
+      const skill = action.plannedCheck?.skill ?? mockSkill(action.text);
       if (!skill || args.recordedChecks?.some((check) => check.playerId === action.playerId && check.skill === skill)) continue;
-      const result = await requestCheck.execute({ characterId: action.characterId, skill, dc: 15, reason: action.text.slice(0, 200) });
+      const { dc, reason } = action.plannedCheck ?? { dc: 15, reason: action.text.slice(0, 200) };
+      const result = await requestCheck.execute({ characterId: action.characterId, skill, dc, reason });
       if (result.ok) return { text: "", toolEvents: [] };
     }
   }

@@ -125,6 +125,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({ type: "response.output_text.delta", delta: draft },
             { type: "response.completed", response: { output: [] } });
         }
+        const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
+          item.call_id === "unnecessary-check" && "output" in item);
+        if (unnecessaryCheck) {
+          assert.equal(JSON.parse(unnecessaryCheck.output).ok, false);
+          assert.match(unnecessaryCheck.output, /planned without a skill roll/);
+          return events({ type: "response.output_text.delta", delta: "The ferryman braces the rope against the rail." },
+            { type: "response.completed", response: { output: [] } });
+        }
         ++narrationRequests;
          if (narrationRequests === 5) {
            assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name), ["record_quest_update", "record_story_checkpoint"]);
@@ -144,7 +152,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               arguments: JSON.stringify({
                 playerId: null, scene: "the wharf", question: "What do you do by the mooring post?",
                 sceneHandoff: "You're still watching the mooring post. The rope draws tight against it.",
-                suggestions: ["Brace the mooring post", "Call to the ferryman", "Step back from the rope"], timed: true,
+                 suggestions: ["Inspect the scarf for clues", "Call to the ferryman", "Step back from the rope"], timed: true,
+                 suggestionChecks: [{ skill: "investigation", dc: 15, reason: "Examine the scarf for clues" }, null, null],
               }),
             }] },
           });
@@ -196,7 +205,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               checkpoint("test-earlier-stage", 0, "lead", ropeDiscovery),
               {
                 type: "function_call", name: "ask_player", call_id: "test-decision",
-                arguments: JSON.stringify({ playerId: null, question: "How do you handle the drifting ferry?", suggestions: [] }),
+                 arguments: JSON.stringify({ playerId: null, question: "How do you handle the drifting ferry?", suggestions: [], suggestionChecks: [] }),
               },
             ] },
           });
@@ -214,26 +223,35 @@ test("connects a local host, refreshes the plan token, and generates and narrate
                 type: "function_call", name: "ask_player", call_id: "test-scene-prompt",
                 arguments: JSON.stringify({
                    playerId: null, scene: "the ferry", question: "What do you do with the rope?",
-                   suggestions: [],
+                    suggestions: ["Hand the ferryman the loose end", "Call to the wharf"], suggestionChecks: [null, null],
                 }),
               },
             ] } });
         }
-        if (narrationRequests >= 6 && narrationRequests < 5 + ferryRounds) {
+        if (narrationRequests === 6) {
+          assert.match(body.instructions, /"text":"Hand the ferryman the loose end","plannedCheck":null/);
+          return events({ type: "response.completed", response: { output: [{
+            type: "function_call", name: "request_skill_check", call_id: "unnecessary-check",
+            arguments: JSON.stringify({ characterId: heroId, skill: "athletics", dc: 10, reason: "Hand over the rope" }),
+          }] } });
+        }
+         if (narrationRequests > 6 && narrationRequests < 5 + ferryRounds) {
            assert.match(body.instructions, /4–6 short paragraphs/);
            assert.match(body.instructions, /Resolve only the submitted actions at the ferry/);
            return events({ type: "response.output_text.delta", delta: "The ferryman braces the rope against the rail." },
              { type: "response.completed", response: { output: [] } });
          }
         if (narrationRequests === 6 + ferryRounds) {
-          assert.ok(body.input[0].tools.some(({ name }: { name: string }) => name === "request_skill_check"));
+           assert.ok(body.input[0].tools.some(({ name }: { name: string }) => name === "request_skill_check"));
+           assert.match(body.instructions, /"plannedCheck":\{"skill":"investigation","dc":15,"reason":"Examine the scarf for clues"\}/);
           return events({ type: "response.completed", response: { output: [{
             type: "function_call", name: "request_skill_check", call_id: "scarf-check",
             arguments: JSON.stringify({ characterId: lookoutId, skill: "investigation", dc: 15, reason: "Examine the scarf for clues" }),
           }] } });
         }
          if (narrationRequests === 7 + ferryRounds) {
-          assert.match(body.instructions, /Investigation check for .*Examine the scarf for clues/);
+           assert.match(body.instructions, /Investigation check for .*Examine the scarf for clues/);
+           assert.match(body.instructions, /"plannedCheck":\{"skill":"investigation","dc":15,"reason":"Examine the scarf for clues"\}/);
           return events({ type: "response.output_text.delta", delta: "You finish examining the scarf." },
             { type: "response.completed", response: { output: [] } });
          }
@@ -518,9 +536,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     assert.equal(next?.scene, "the ferry");
     assert.equal((await app.inject({
       method: "POST", url: `/api/table/decisions/${next.id}/answer`, headers: playerHeaders,
-      payload: { kind: "nothing" },
+       payload: round === 0 ? { kind: "suggestion", index: 0 } : { kind: "custom", content: "I ask the ferryman if he needs anything else." },
     })).statusCode, 202);
-    outcome = await settled();
+     outcome = await settled();
+     assert.equal(outcome.play.session.decision?.skillCheck, undefined);
     if (round === 0) {
       const target = getCampaignPlay(host.state.campaign.id).session.spotlightTarget;
       assert.ok(target && target >= 2 && target <= 4);
@@ -531,7 +550,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(outcome.play.session.partyScenes?.[0].location, "the wharf");
   assert.equal(outcome.play.session.decision?.question, "What do you do by the mooring post?");
   assert.deepEqual(outcome.play.session.decision?.suggestions, [
-    "Brace the mooring post", "Call to the ferryman", "Step back from the rope",
+    "Inspect the scarf for clues", "Call to the ferryman", "Step back from the rope",
   ]);
   assert.deepEqual(outcome.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
   assert.ok(outcome.play.session.decision?.timer && "endsAt" in outcome.play.session.decision.timer);
@@ -550,7 +569,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const lookoutHeaders = { authorization: `Bearer ${secondPlayer.token}` };
   assert.equal((await app.inject({
     method: "POST", url: `/api/table/decisions/${outcome.play.session.decision.id}/answer`, headers: lookoutHeaders,
-    payload: { kind: "custom", content: "I inspect the scarf for clues." },
+     payload: { kind: "suggestion", index: 0 },
   })).statusCode, 202);
   const pending = await settled();
   assert.equal(narrationRequests, 6 + ferryRounds);
@@ -558,6 +577,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(pending.play.session.decision?.timer, undefined);
   assert.equal((await app.inject({
     method: "POST", url: `/api/table/decisions/${pending.play.session.decision.id}/answer`, headers: lookoutHeaders,
+  assert.ok(!("suggestionChecks" in outcome.play.session.decision!));
     payload: { kind: "roll" },
   })).statusCode, 202);
   const inspected = await settled();

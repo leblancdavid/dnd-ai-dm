@@ -589,8 +589,8 @@ function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessa
   if (character) broadcastState(campaignId);
 }
 
-function decisionSuggestions({ suggestions, skillCheck }: PlayerDecision): string[] {
-  if (skillCheck || suggestions.length >= 3) return suggestions;
+function decisionSuggestions({ suggestions, suggestionChecks, skillCheck }: PlayerDecision): string[] {
+  if (skillCheck || suggestionChecks?.length || suggestions.length >= 3) return suggestions;
   const fallback = [
     "Look around for clues or danger",
     "Check for a way forward or a safe exit",
@@ -601,7 +601,7 @@ function decisionSuggestions({ suggestions, skillCheck }: PlayerDecision): strin
 }
 
 function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: Player[], automatic = false): boolean {
-  const { responders, timed, timeLimitSeconds, ...prompt } = input;
+  const { responders, timed, timeLimitSeconds, suggestionChecks, ...prompt } = input;
   const seconds = timeLimitSeconds ?? (timed ? play.session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS : undefined);
   const requested = new Set(responders);
   const eligible = players.filter(({ role }) => role === "player");
@@ -624,6 +624,7 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
     ...(automatic && { automatic: true }),
     ...(responders && { targeted: true }),
     ...(scene && { scene: scene.location }),
+    ...(suggestionChecks?.length && { suggestionChecks }),
     ...(seconds !== undefined && { timer: { endsAt: Date.now() + seconds * 1000 } }),
   };
   delete play.pendingOpeningDecision;
@@ -692,6 +693,7 @@ function updateAutomaticDecision(campaignId: string, play: CampaignPlay): boolea
   }, players, true);
   return Boolean(existing || play.session.decision);
 }
+    suggestionChecks: prompt?.suggestionChecks,
 
 function syncAutomaticDecision(campaignId: string): void {
   if (resolving.has(campaignId)) return;
@@ -934,7 +936,9 @@ const narrationDrafts = new Map<string, {
   clip?: ActiveNarrationClip;
 }>();
 
-async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, players: Player[], party: Character[], action: ChatMessage) {
+type SecretAction = { message: ChatMessage; plannedCheck?: SkillCheckRound["actions"][number]["plannedCheck"] };
+
+async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, players: Player[], party: Character[], { message: action, plannedCheck }: SecretAction) {
   const actor = players.find(({ id }) => id === action.authorId);
   if (!actor) return;
   let text: string;
@@ -954,9 +958,9 @@ async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, playe
       context,
       tools: { ability_check, saving_throw, roll_dice },
       instruction: [
-        "Resolve only this player's secret intent in a private reply. Use Stealth or Sleight of Hand when appropriate; secrecy does not guarantee success.",
+        "Resolve only this player's secret intent in a private reply. Use the plannedCheck if present (null means no skill roll), unless the situation has materially changed. Otherwise, call for a check only if the intent is possible, uncertain, and has meaningful stakes. Secrecy alone does not require a roll or guarantee success.",
         "Describe what this character perceives. If the action would affect another character or change shared game state, explain what needs host adjudication without applying it.",
-        JSON.stringify(action.content),
+        JSON.stringify({ intent: action.content, plannedCheck }),
       ].join("\n"),
       decisionScope: "individual",
       onEvent: () => {},
@@ -980,7 +984,7 @@ async function runTurnChain(
   initialInstruction: string | null,
   initiatorId: string | null = null,
   decisionScope?: "individual" | "party",
-  secretActions: ChatMessage[] = [],
+  secretActions: SecretAction[] = [],
   scene?: string,
   rotateScene = false,
   answeredDecision?: PlayerDecision,
@@ -1138,7 +1142,7 @@ async function runTurnChain(
         combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
         ...(skillRound && !before?.active && {
-          stageSkillCheck: (characterId, check) => {
+          stageSkillCheck: (characterId, check, changedCircumstances) => {
             if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
             const character = party.find(({ id }) => id === characterId);
             const action = skillActions?.find((entry) => entry.characterId === characterId);
@@ -1166,8 +1170,11 @@ async function runTurnChain(
         initialInstruction,
         skillRound ? [
           "For a consequential uncertain skill action, call request_skill_check by itself before narrating whether the action succeeds. This pauses the turn for that hero to roll. Do not call ask_player as a substitute for a roll.",
-          "Use only the submitted characters below for these checks. Resolve related parts of an action with one check when appropriate. Use recorded checks as final; do not repeat them or replay outcomes already narrated.",
+          "Use only the submitted characters below for these checks. A single check can cover related parts of one hero's action. For simultaneous independent searches, request each outstanding Perception check in turn before revealing their shared outcome or moving the scene forward, even if the first roll succeeds. Use recorded checks as final; do not repeat them or replay outcomes already narrated. In the outcome, show what each lookout noticed or how the helper aided the search.",
           JSON.stringify({ actions: skillActions, recordedChecks: skillRound.results }),
+            if (action.plannedCheck === null && !changedCircumstances) {
+              return "This choice was planned without a skill roll. Resolve it directly unless a specific change makes success uncertain and consequential.";
+            }
         ].join("\n") : "",
         play.session.partyScenes?.length ? [
           `Recorded split: ${JSON.stringify(play.session.partyScenes)}.`,
@@ -1190,6 +1197,7 @@ async function runTurnChain(
       // outcome without replaying tools that already changed game state.
       try {
         const outcome = await runDmTurn({
+          "Use each action's plannedCheck when present: use its skill and base DC, or resolve directly if it is null. Reassess only if the combined actions or current fiction materially change the original ruling. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For custom actions and choices without a plan, default to resolving directly; roll only if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
           ...turn,
           tools: {},
           recordQuestUpdate,
@@ -2001,6 +2009,9 @@ app.delete("/api/table/decisions/:id", async (request, reply) => {
   if (play.session.status !== "active" || resolving.has(campaignId)) {
     return reply.code(409).send({ error: "Withdraw the decision during active free play." });
   }
+  if (input.suggestionChecks && input.suggestionChecks.length !== input.suggestions.length) {
+    return reply.code(400).send({ error: "Provide one suggestionChecks entry per suggestion." });
+  }
   if (expireDecision(campaignId, play)) {
     return reply.code(409).send({ error: "Time ran out before the decision could be withdrawn." });
   }
@@ -2134,9 +2145,11 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   commitPlayUpdate(campaignId, play, messages);
   const group = decision.playerId === null;
   const publicResponses = responses.filter(({ secret }) => !secret);
-  const actions = publicResponses.flatMap(({ kind, playerId, text, characterId }) =>
-    characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text }] : []);
-  const secretActions = messages.filter(({ privateTo }) => privateTo);
+      plannedCheck: answer.input.kind === "suggestion" ? decision.suggestionChecks?.[answer.input.index] : undefined,
+  const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck }) =>
+    characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck }] : []);
+  const secretActions = responses.flatMap(({ secret, plannedCheck }, index) =>
+    secret ? [{ message: messages[index], plannedCheck }] : []);
   if (group || timeExpired || responses.some(({ kind }) => kind !== "pass")) {
     void runTurnChain(
       campaignId,

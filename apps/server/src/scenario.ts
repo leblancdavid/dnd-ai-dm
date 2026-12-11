@@ -34,6 +34,9 @@ export async function generateScenario(
 }
 
 function preparePlan(input: CampaignBrief, scenario: Scenario) {
+  if (!scenario.openingDecision?.suggestionChecks?.length) {
+    throw new Error("Provide an opening decision with a skill check plan for each suggestion.");
+  }
   const plan = CampaignPlanSchema.parse({
     ...scenario.blueprint,
     ruleset: RULESET,
@@ -81,6 +84,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Put the opening question in openingDecision, separate from openingScene. Include two to four short, distinct actions the players could take immediately based on what they know. Phrase them as intentions, without promising success. Players can also write their own answer. Do not assume their choices or invent personal backstories. Keep unrevealed names and secrets out of public material, including the starting quest and opening area's description. Use consistent names and geography.",
   ].join("\n");
   const brief = [
+    "Plan skill checks for the opening choices in openingDecision.suggestionChecks. Provide one entry per suggestion in the same order. Default to null: ordinary actions, obvious information, or attempts with no meaningful uncertainty need no roll, and all entries can be null. Use a skill, base DC (10 easy, 15 medium, 20 hard), and spoiler-safe reason only when success and failure would meaningfully differ. Keep the mechanics out of the public question and choices.",
     `Creative brief: ${JSON.stringify({
       name: input.name,
       setting: input.setting,

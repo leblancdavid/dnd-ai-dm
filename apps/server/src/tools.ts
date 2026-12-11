@@ -303,7 +303,7 @@ export function buildTools(
     combatParty?: () => Character[];
     redirectDisruptiveActions?: boolean;
     stageScenes?: (scenes: PartyScenes) => string | null;
-    stageSkillCheck?: (characterId: string, check: SkillCheck) => string | null;
+    stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; inspiration?: { id: string; spend: boolean } };
   },
 ) {
@@ -441,14 +441,16 @@ export function buildTools(
         parameters: SkillCheckSchema.extend({
           characterId: z.string().describe("The submitted action's acting character ID."),
         }),
-        execute: async ({ characterId, ...check }) => {
+        execute: async ({ characterId, changedCircumstances, ...check }) => {
           if (ctx.combat?.active) return fail("Use the combat controls for combat checks.");
-          const error = options.stageSkillCheck!(characterId, check);
+          const error = options.stageSkillCheck!(characterId, check, changedCircumstances);
           return error ? fail(error) : ok("The table is waiting for the player's roll.");
         },
       }),
     }),
     ...(options && { set_party_scenes: tool({
+          changedCircumstances: z.string().trim().min(1).max(300).optional()
+            .describe("Only if this choice was planned as no-roll: the specific change in the fiction that now makes success uncertain and consequential."),
       description: "Record the complete roster of separate locations after heroes actually split or regroup. Use player seat IDs. Pass an empty list when the party comes back together.",
       parameters: z.object({ scenes: PartyScenesSchema }),
       execute: async ({ scenes }) => {
@@ -458,7 +460,7 @@ export function buildTools(
       },
     }) }),
     ask_player: tool({
-      description: "In free play, ask a question with two to four concrete, distinct actions that fit the current situation. Target one seat or a group in the same scene. Use after resolving the current action, then wait.",
+      description: "In free play, ask a question with two to four concrete actions. Plan each suggestion's skill check or no-roll outcome before offering it. Target one seat or group in the same scene. Use after resolving the current action, then wait.",
       parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
         sceneHandoff: z.string().trim().min(1).max(600).optional()
           .describe("Only for a scheduled cut: brief narration from the incoming group's perspective, before its question."),
@@ -469,12 +471,14 @@ export function buildTools(
         const error = stageDecision(input, sceneHandoff);
         return error ? fail(error) : ok("The table will wait for the requested answers.");
       },
+        suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
     }),
     roll_dice: tool({
       description:
         "Roll dice for an outcome not covered by another tool, such as whether a random event occurs, weather, or environmental damage. Returns the individual dice and total.",
       parameters: z.object({
         expression: z.string().describe('Dice expression such as "2d6+3" or "1d20".'),
+        if (input.suggestionChecks.length !== input.suggestions.length) return fail("Provide one suggestionChecks entry per suggestion.");
         reason: z.string().describe("What the roll is for, in one short phrase."),
       }),
       execute: async ({ expression, reason }) => {

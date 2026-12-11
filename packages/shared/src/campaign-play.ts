@@ -216,7 +216,11 @@ export const RequestDecisionSchema = z.object({
     .describe("Override the campaign's response time for this prompt in seconds."),
 });
 export type RequestDecisionInput = z.infer<typeof RequestDecisionSchema>;
-export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true, suggestions: true });
+const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true });
+
+export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true, suggestions: true, suggestionChecks: true })
+  .refine(({ suggestions, suggestionChecks }) => !suggestionChecks || suggestionChecks.length === suggestions.length,
+    "Provide one suggestionChecks entry per suggestion.");
 
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("roll") }),
@@ -224,6 +228,9 @@ export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("custom"), content: z.string().trim().min(1).max(2000), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("pass") }),
   z.object({ kind: z.literal("nothing") }),
+  suggestionChecks: z.array(PlannedSkillCheckSchema.nullable()).max(4)
+    .describe("Private skill check plan in suggestions order: one check with base DC or null for no skill roll, per suggestion.")
+    .optional(),
 ]);
 export type AnswerDecisionInput = z.infer<typeof AnswerDecisionSchema>;
 
@@ -233,7 +240,11 @@ const DecisionTimerSchema = z.union([
 ]);
 
 const SkillCheckRoundSchema = z.object({
-  actions: z.array(z.object({ playerId: key, text: z.string().min(1).max(2000) })).min(1),
+  actions: z.array(z.object({
+    playerId: key,
+    text: z.string().min(1).max(2000),
+    plannedCheck: PlannedSkillCheckSchema.nullable().optional(),
+  })).min(1),
   results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string() })),
   party: z.boolean(),
   rotateScene: z.boolean(),
@@ -259,7 +270,8 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
 }).refine((decision) => {
   const playerIds = decisionPlayerIds(decision);
   const eligible = new Set(playerIds);
-  return eligible.size === playerIds.length && eligible.size > decision.answers.length
+  return (!decision.suggestionChecks?.length || decision.suggestionChecks.length === decision.suggestions.length)
+    && eligible.size === playerIds.length && eligible.size > decision.answers.length
     && (!decision.skillCheck || Boolean(decision.playerId && !decision.timer && !decision.automatic &&
       !decision.suggestions.length && decision.skillCheck.round.actions.some(({ playerId }) => playerId === decision.playerId)))
     && (decision.playerId === null || decision.partyPlayerIds.length === 0)
