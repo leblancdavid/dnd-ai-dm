@@ -35,6 +35,7 @@ import type { ToolContext } from "./tools";
 import { streamWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
+import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 
 export interface DmTurnResult {
   text: string;
@@ -81,6 +82,7 @@ export async function runDmTurn(args: SkillActions & {
   recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
   recordStoryCheckpoint?: (index: number, stage: StoryStage, questStatus: FinalQuestStatus) => { ok: true } | { ok: false; error: string };
   onEvent: (event: DmEvent) => void;
+  onScene?: (description: string) => void;
 }): Promise<DmTurnResult> {
   if (env.mock) return mockTurn(args);
 
@@ -168,6 +170,9 @@ export async function runDmTurn(args: SkillActions & {
     args.conclusion
       ? "This campaign has concluded. Treat the recorded result as final and any further requested scenes as epilogue. Do not reopen the main crisis."
       : "",
+    args.onScene
+      ? `## Scene illustrations\nWhen the party actually enters a visually distinct place (even within the same area), or the setting changes dramatically, start the new scene with one line in this exact format: ${sceneCuePrefix} one or two short sentences describing the visible setting and focal action]]\nPut the cue on its own line, right before the paragraph that establishes that scene. Describe only what that paragraph reveals, with no hidden clues, future outcomes, or private knowledge. Be specific about the place and what the heroes can see. Use at most one cue per turn. Skip the cue for ordinary actions, dialogue, checks, minor movement, or plans to go somewhere the heroes have not reached. Continue with normal prose immediately after the cue.`
+      : "",
     recordQuestUpdate ? [
       "## Quest journal",
       "After narrating a meaningful discovery, actionable lead, or completed step toward an active quest, use record_quest_update with the quest ID above. Do this as progress happens, even within a single act or one-off. Include setbacks if they change what the party knows or can do next.",
@@ -181,7 +186,7 @@ export async function runDmTurn(args: SkillActions & {
     ].join("\n") : "",
     instruction ? `## This turn\n${instruction}` : "",
     args.partyResponses?.length
-      ? "Open with a brief story beat covering every public response supplied for this round. Name each acting hero and describe their declared, observable action or attempt in a short clause or sentence. Cover distinct actions even when they happen together. Show deliberate inaction without inventing a motive; a pass simply yields the spotlight and assigns no in-world action. Don't disclose hidden motives or private choices, or imply an uncertain action succeeds. Give this beat before requesting any checks or moving on to consequences. Use the character's name where available, or the seat name if there is no character."
+      ? "Open with a brief story beat covering every public response supplied for this round. Name each acting hero (normally by first name, or use the seat name if they have no character) and cover distinct observable actions even when they happen together. When an outcome is already known, combine the action and its outcome rather than telling the same beat twice. Show deliberate inaction without inventing a motive; a pass simply yields the spotlight and assigns no in-world action. Don't disclose hidden motives or private choices, or imply an uncertain action succeeds. Describe uncertain attempts before requesting checks."
       : storyBeatFocus[randomInt(storyBeatFocus.length)],
   ]
     .filter(Boolean)
@@ -202,6 +207,19 @@ export async function runDmTurn(args: SkillActions & {
   const pending = new Map<string, ToolEvent>();
   const promptCalls = new Set<string>();
   let afterTool = false;
+  const prose = sceneCueStream((delta) => {
+    // A new response after a tool can start without leading whitespace.
+    // Deltas within a response can split words.
+    const needsSpace = afterTool && /[.!?][”’"')\]]*$/.test(text) && /^[\p{L}“‘"']/u.test(delta);
+    const value = needsSpace ? ` ${delta}` : delta;
+    afterTool = false;
+    text += value;
+    onEvent({ type: "text", value });
+  }, args.onScene);
+  const finish = () => {
+    prose.endResponse();
+    return { text: fixSentenceSpacing(text.trim()), toolEvents };
+  };
 
   for await (const raw of stream) {
     const part = raw as unknown as {
@@ -219,16 +237,7 @@ export async function runDmTurn(args: SkillActions & {
 
     switch (part.type) {
       case "text-delta": {
-        const delta = part.textDelta ?? part.text ?? "";
-        if (delta) {
-          // A new response after a tool can start at the next sentence
-          // without leading whitespace. Deltas within a response can split words.
-          const needsSpace = afterTool && /[.!?][”’"')\]]*$/.test(text) && /^[\p{L}“‘"']/u.test(delta);
-          const value = needsSpace ? ` ${delta}` : delta;
-          afterTool = false;
-          text += value;
-          onEvent({ type: "text", value });
-        }
+        prose.push(part.textDelta ?? part.text ?? "");
         break;
       }
       case "tool-call": {
@@ -249,11 +258,12 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-result": {
+        prose.endResponse();
         afterTool = true;
         const value = part.result ?? part.output;
         if (part.toolName === "record_story_checkpoint") {
           if (value && typeof value === "object" && "concluded" in value && value.concluded === true) {
-            return { text: fixSentenceSpacing(text.trim()), toolEvents };
+            return finish();
           }
           break;
         }
@@ -261,7 +271,7 @@ export async function runDmTurn(args: SkillActions & {
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
-            return { text: fixSentenceSpacing(text.trim()), toolEvents };
+            return finish();
           }
           break;
         }
@@ -287,7 +297,7 @@ export async function runDmTurn(args: SkillActions & {
           name: part.toolName ?? "tool",
           result: value,
         });
-        if (combatLeadIn) return { text: fixSentenceSpacing(text.trim()), toolEvents };
+        if (combatLeadIn) return finish();
         // Tools may have changed HP, combat or the party; push fresh state.
         onEvent({
           type: "state",
@@ -307,7 +317,7 @@ export async function runDmTurn(args: SkillActions & {
     }
   }
 
-  return { text: fixSentenceSpacing(text.trim()), toolEvents };
+  return finish();
 }
 
 function campaignBlueprint(plan: CampaignPlan, partySize: number): string {

@@ -52,7 +52,7 @@ export default function SceneIllustration({ token, messageId }: Props) {
 
   return url && (
     <div className="scene-illustration" hidden={!loaded}>
-      <img src={url} alt="AI-generated illustration of the scene described above."
+      <img src={url} alt="AI-generated illustration of this scene."
         width={1536} height={1024} decoding="async"
         onLoad={() => setLoaded(true)} onError={() => setUrl(null)} />
     </div>

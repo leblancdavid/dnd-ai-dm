@@ -83,9 +83,10 @@ invent a roll or quietly heal a character.
   dice/rule tool cards so the table can audit every call. Read aloud is on by
   default; the speaker on the Story tab toggles it.
 - **Scene illustrations** — when [local Stable Diffusion](#local-scene-illustrations)
-  or OpenAI Images is configured, the opening scene is illustrated automatically.
-  The host can choose **Illustrate passage** for later public narration. Images are
-  shared with the table for 24 hours and are omitted from new campaign backups.
+  or OpenAI Images is configured, Lorekeeper illustrates openings and major scene
+  changes in the background. Art appears beside the story as soon as it’s ready,
+  including during read-aloud. The host can also choose **Illustrate passage**.
+  Images are shared for 24 hours and omitted from new campaign backups.
 - **Story history** — the live table keeps the latest 80 entries. The **History**
   tab loads older entries on demand, and campaign backups include the full log.
 - **Restart story** — from the Host tab, the DM can clear the story log, journal
@@ -349,15 +350,15 @@ fees. For Windows with an NVIDIA GPU:
    `SCENE_IMAGE_LOCAL_URL=http://127.0.0.1:1234` in Lorekeeper’s `.env` and
    restart Lorekeeper. An existing WebUI-compatible server with
    `/sdapi/v1/txt2img` works too.
-4. Lorekeeper automatically illustrates a new opening scene. For existing
+4. Lorekeeper automatically illustrates openings and major scene changes. For existing
    public DM narration, sign in as the host and choose **Illustrate passage**.
    ChatGPT sign-in enables narration; illustrations still need the local
    server configured above or an `OPENAI_API_KEY`.
 
 The local server generates 768×512 images. Lorekeeper stores them as compact
 WebP images and reuses them for everyone at the table. The first image may take
-longer while the model loads. A scene has no illustration if generation is busy
-or fails. A configured local server is used even when an OpenAI key is present.
+longer while the model loads. Local image requests queue while the server is busy
+and narration continues. A configured local server is used even when an OpenAI key is present.
 Narration still uses the configured `DM_MODE`.
 
 ## Scripts

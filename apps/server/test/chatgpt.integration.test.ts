@@ -21,6 +21,7 @@ process.env.LOCALAPPDATA = directory;
 process.env.PORT = "8787";
 const { app } = await import("../src/index");
 const { getCampaignPlay, insertMessage } = await import("../src/db");
+const { env } = await import("../src/env");
 after(async () => {
   await app.close();
   rmSync(directory, { recursive: true, force: true });
@@ -82,14 +83,20 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let questId: string;
   let finishNarration = () => {};
   const narrationGate = new Promise<void>((resolve) => { finishNarration = resolve; });
+  let finishResponse = () => {};
+  const responseGate = new Promise<void>((resolve) => { finishResponse = resolve; });
   const disconnect = new AbortController();
   const connect = globalThis.fetch;
   t.after(() => {
     finishNarration();
+    finishResponse();
     disconnect.abort();
   });
   t.mock.method(globalThis, "fetch", async (url: URL | string, init?: RequestInit) => {
     switch (String(url)) {
+      case `${resource}/images/generations`:
+        assert.match(String(init?.body), /A foggy ferry deck/);
+        return Response.json({ data: [{ b64_json: "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA" }] });
       case `${issuer}/.well-known/jwks.json`:
         return Response.json({ keys: [key] });
       case `${issuer}/.well-known/openid-configuration`:
@@ -350,9 +357,18 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(roll.call_id, "test-roll");
         assert.equal(JSON.parse(roll.output).ok, true);
         await narrationGate;
-        return events({ type: "response.output_text.delta", delta: "You f" },
-          { type: "response.output_text.delta", delta: "ind the missing rope." },
-          { type: "response.completed", response: { output: [] } });
+        return new Response(new ReadableStream({
+          async start(controller) {
+            const encoder = new TextEncoder();
+            const send = (item: object) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(item)}\r\n\r\n`));
+            send({ type: "response.output_text.delta", delta: "[[sc" });
+            send({ type: "response.output_text.delta", delta: "ene: A foggy ferry deck.]]\nYou f" });
+            send({ type: "response.output_text.delta", delta: "ind the missing rope." });
+            await responseGate;
+            send({ type: "response.completed", response: { output: [] } });
+            controller.close();
+          },
+        }));
       }
       default:
         throw new Error(`Unexpected fetch: ${String(url)}`);
@@ -490,6 +506,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.ok(round?.automatic);
   assert.equal(round.question, mockScenario(brief).openingDecision?.question);
   assert.deepEqual(round.suggestions, mockScenario(brief).openingDecision?.suggestions);
+  env.openaiKey = "test-image-key";
+  let illustratedMessageId: string | undefined;
   const action = await app.inject({
     method: "POST", url: `/api/table/decisions/${round.id}/answer`, remoteAddress: "192.168.1.2",
     headers: playerHeaders,
@@ -514,12 +532,22 @@ test("connects a local host, refreshes the plan token, and generates and narrate
       assert.ok(!frame.done, "Expected narration to continue after the tool call");
       const event: TableEvent = JSON.parse(frame.value.data);
       assert.notEqual(event.type, "message", "Expected a text delta before the completed message");
-      if (event.type !== "text") continue;
-      assert.equal(event.value, " You f");
-      break;
+      if (event.type === "text") assert.match(event.value, /^( You f|ind the missing rope\.)$/);
+      if (event.type === "scene-image") {
+        assert.equal(event.draft, true);
+        illustratedMessageId = event.messageId;
+        const during = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
+        assert.equal(during.turn.mode, "resolving");
+        assert.ok(!during.messages.some(({ id }) => id === event.messageId));
+        const image = await app.inject({ url: `/api/table/scene-images/${event.messageId}`, headers: playerHeaders });
+        assert.equal(image.statusCode, 200);
+        break;
+      }
     }
   } finally {
     finishNarration();
+    finishResponse();
+    env.openaiKey = "";
     disconnect.abort();
   }
   const settled = async () => {
@@ -532,6 +560,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   };
   const table = await settled();
   assert.equal(table.messages.at(-1)?.content, ferryOutcome);
+  assert.equal(table.messages.at(-1)?.id, illustratedMessageId);
+  assert.equal(table.messages.at(-1)?.hasSceneImage, true);
   assert.deepEqual(table.messages.at(-1)?.narration, [ferryOutcome]);
   assert.equal(table.messages.at(-1)?.toolEvents[0]?.name, "roll_dice");
   assert.ok(!table.messages.at(-1)?.toolEvents.some(({ name }) => name === "assess_encounter"));

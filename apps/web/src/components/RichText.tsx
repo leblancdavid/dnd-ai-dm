@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import { storyParagraphs } from "@dnd/shared";
 
 const INLINE = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
@@ -23,7 +23,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
  * Renders narration as paragraphs with a tiny subset of markdown:
  * **bold**, *italic* and `code`. Newlines are preserved inside paragraphs.
  */
-export default function RichText({ text }: { text: string }) {
+function RichText({ text }: { text: string }) {
   const paragraphs = storyParagraphs(text);
   if (paragraphs.length === 0) return null;
 
@@ -45,3 +45,6 @@ export default function RichText({ text }: { text: string }) {
     </div>
   );
 }
+
+// Saved passages keep the same text while the latest DM passage streams.
+export default memo(RichText);

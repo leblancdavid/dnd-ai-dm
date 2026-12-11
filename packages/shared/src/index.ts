@@ -946,7 +946,7 @@ export type TableEvent =
   | { type: "message"; message: ChatMessage; updated?: boolean }
   | { type: "narration-draft"; messageId: string; part: number; text: string }
   | { type: "narration-clip"; clip: NarrationClip; elapsedMs?: number }
-  | { type: "scene-image"; messageId: string }
+  | { type: "scene-image"; messageId: string; draft?: true }
   | { type: "scene-images-expired"; messageIds: string[] }
   | { type: "turn"; turn: TurnInfo }
   | { type: "presence"; onlinePlayerIds: string[] }

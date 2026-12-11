@@ -1768,6 +1768,7 @@ button:disabled {
   overflow-y: auto;
   padding: 10px 26px 22px;
   overflow-anchor: none;
+  container-type: inline-size;
 }
 
 .message {
@@ -1868,6 +1869,21 @@ button:disabled {
   border: 1px solid var(--gold-line);
   border-radius: 10px;
   box-shadow: 0 0 0 2px var(--panel), 0 0 0 3px var(--line-bright);
+}
+
+@container (min-width: 570px) {
+  .illustrated-passage:has(.scene-illustration:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  .illustrated-passage > .scene-illustration {
+    position: sticky;
+    top: 10px;
+    margin-top: 0;
+  }
 }
 
 .rich-text p + p {

@@ -13,7 +13,7 @@ import {
   type StoryDetail,
   type StoryLanguage,
 } from "@dnd/shared";
-import { storyLanguageGuidance } from "./story-language";
+import { sceneClarityGuidance, storyLanguageGuidance } from "./story-language";
 import {
   BESTIARY,
   CLASS_PRESETS,
@@ -183,6 +183,8 @@ const storyDetailGuidance: Record<StoryDetail, string> = {
   rich: "Usually use 4–6 short paragraphs for a substantial beat. Layer in sensory details, reactions and atmosphere that reveal what matters. Let NPCs speak in distinct voices, with brief exchanges between NPCs or meaningful pauses where appropriate. Leave space for the players to reply.",
 };
 
+const monsterKeys = MONSTER_KEYS.join(", ");
+
 const disruptiveActionGuidance: Record<DisruptiveActions, string> = {
   consequences: "Allow unexpected choices, including unprovoked aggression toward NPCs, and resolve them with proportionate consequences in the scene. Give the rest of the party room to respond.",
   redirect: "Decline unprovoked attacks on bystanders and attempts to deliberately sabotage fellow heroes or take away their agency. State the table boundary briefly, leave the blocked action unperformed, and offer nearby alternatives. Do not roll or start combat for the blocked action. Allow unusual plans and legitimate self-defense.",
@@ -208,6 +210,7 @@ export function buildSystemPrompt(args: {
 - Save the fuller treatment for conversations, discoveries, and major developments. Vary how you open story beats.
 - Write only story prose and dialogue, with no section headings, recaps, status announcements, or mechanics summaries. The table displays rules results separately.
 - Use plain, concrete wording. Keep who is speaking, where they are, and what just changed easy to follow. Reuse the same short description for an unnamed person rather than swapping labels.
+- ${sceneClarityGuidance}
 - For narration, NPC dialogue, player-facing questions, suggested actions, and skill check reasons: ${storyLanguageGuidance(args.storyLanguage)}
 - Give every NPC a clear want and a distinct way of speaking. Let them lie, bargain, and remember what the players did.
 - In free play the server waits for each hero in the current scene. Use ask_player for a tailored prompt, normally with playerId null. For a follow-up that only some players can answer, use a specific seat or the responders list for multiple seats in the same scene. Keep targeted questions and suggestions out of public narration.
@@ -268,12 +271,7 @@ ${partyBlock(party, players)}
 ${combatBlock(combat, players)}
 
 ## Available monsters for start_combat and spawn_monster
-${MONSTER_KEYS.map(
-  (key) =>
-    `${key} (${BESTIARY[key].name}: HP ${BESTIARY[key].hp}, AC ${BESTIARY[key].ac}, attack +${BESTIARY[key].attackBonus} for ${BESTIARY[key].damage}, saves ${formatMonsterSaves(
-      BESTIARY[key],
-    )}, ${BESTIARY[key].xp} XP)`,
-).join(", ")}
+${monsterKeys}
 
 ## Tool notes
 - Before calling ask_player, write the story outcome of the actions just submitted. Show what changed or what the characters learn. Then use ask_player as the final tool and put the new question and choices only in its arguments. Set playerId to null for a shared question, or use a player seat ID for an individual question. When the party is split, a shared question goes only to its scene. Player seat IDs: ${players.filter((player) => player.role === "player").map((player) => `${player.name} (${player.id})`).join(", ") || "none"}.

@@ -8,6 +8,7 @@ import ToolChip from "./ToolChip";
 export interface DraftTurn {
   messageId?: string;
   narration?: string[];
+  hasSceneImage?: boolean;
   text: string;
   tools: ToolEvent[];
 }
@@ -105,7 +106,8 @@ export default function StoryStream({
   const { part, queued, sharedMessageId, paceDraft, resolving } = playback;
   const pacedDraft = Boolean(draft && paceDraft);
   const paced = pacedDraft || Boolean(sharedMessageId) || queued.size > 0;
-  const waitingForDraft = resolving && !draft && !paced;
+  const hasDraftContent = Boolean(draft && (draft.text || draft.narration?.length || draft.tools.length));
+  const waitingForDraft = resolving && !hasDraftContent && !paced;
   const followLatest = useCallback((passage?: HTMLElement) => {
     const element = feed.current;
     if (!element || !visible || !pinned.current) return;
@@ -148,6 +150,7 @@ export default function StoryStream({
         if (message.role === "assistant") {
           const narration = message.narration ?? [];
           const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
+          const illustrated = showImages && message.hasSceneImage;
           return (
             <article key={message.id} className="message message-dm" data-message-id={message.id}>
               <header className="message-meta">
@@ -165,15 +168,17 @@ export default function StoryStream({
                   ))}
                 </div>
               )}
-              {narrating ? (
-                <NarratedPassage
-                  parts={narration} clip={part?.messageId === message.id ? part : null}
-                  onReveal={!part || part.messageId === message.id ? followLatest : undefined}
-                />
-              ) : message.content && <RichText text={message.content} />}
-              {!narrating && showImages && message.hasSceneImage && (
-                <SceneIllustration token={token} messageId={message.id} />
-              )}
+              <div className={illustrated ? "illustrated-passage" : undefined}>
+                <div>
+                  {narrating ? (
+                    <NarratedPassage
+                      parts={narration} clip={part?.messageId === message.id ? part : null}
+                      onReveal={!part || part.messageId === message.id ? followLatest : undefined}
+                    />
+                  ) : message.content && <RichText text={message.content} />}
+                </div>
+                {illustrated && <SceneIllustration token={token} messageId={message.id} />}
+              </div>
               {!narrating && canIllustrate && !message.hasSceneImage && !message.privateTo && narration.length > 0 && (
                 <IllustratePassage token={token} messageId={message.id} />
               )}
@@ -196,7 +201,7 @@ export default function StoryStream({
         );
       })}
 
-      {draft && (draft.text || draft.narration?.length || draft.tools.length > 0) && (
+      {draft && hasDraftContent && (
         <article className="message message-dm message-draft" data-message-id={draft.messageId}>
           <header className="message-meta">
             <span className="dm-sigil" aria-hidden="true">
@@ -212,17 +217,24 @@ export default function StoryStream({
               ))}
             </div>
           )}
-          {pacedDraft ? (
-            <NarratedPassage
-              parts={draft.narration ?? []}
-              clip={part && part.messageId === draft.messageId ? part : null}
-              onReveal={!part || part.messageId === draft.messageId ? followLatest : undefined}
-            />
-          ) : draft.text ? (
-            <RichText text={narrationOnly ? storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n") : fixSentenceSpacing(draft.text)} />
-          ) : (
-            <StoryWaiting label="The Dungeon Master is thinking…" />
-          )}
+          <div className={showImages && draft.hasSceneImage ? "illustrated-passage" : undefined}>
+            <div>
+              {pacedDraft ? (
+                <NarratedPassage
+                  parts={draft.narration ?? []}
+                  clip={part && part.messageId === draft.messageId ? part : null}
+                  onReveal={!part || part.messageId === draft.messageId ? followLatest : undefined}
+                />
+              ) : draft.text ? (
+                <RichText text={narrationOnly ? storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n") : fixSentenceSpacing(draft.text)} />
+              ) : (
+                <StoryWaiting label="The Dungeon Master is thinking…" />
+              )}
+            </div>
+            {showImages && draft.hasSceneImage && draft.messageId && (
+              <SceneIllustration token={token} messageId={draft.messageId} />
+            )}
+          </div>
         </article>
       )}
       {waitingForDraft && <StoryWaiting label="The Dungeon Master is thinking…" />}

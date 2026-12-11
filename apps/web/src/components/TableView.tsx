@@ -353,6 +353,12 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "scene-image": {
+          if (event.draft) {
+            setDraft((previous) => ({
+              text: "", tools: [], ...previous, messageId: event.messageId, hasSceneImage: true,
+            }));
+            break;
+          }
           setState((previous) => previous && ({
             ...previous,
             messages: previous.messages.map((message) =>
