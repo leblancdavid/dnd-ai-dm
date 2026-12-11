@@ -7,10 +7,12 @@ import {
   CombatTurnSchema,
   EncounterLayoutSchema,
   GuidingLightSchema,
+  InspirationSchema,
   PendingShieldReactionSchema,
   LifeStateSchema,
   MAX_DECISION_SECONDS,
   LineageSchema,
+  RageSchema,
   FeatKeySchema,
   SkillSchema,
   SpellKeySchema,
@@ -19,7 +21,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
-import { attackHits } from "@dnd/rules-engine";
+import { attackHits, spendWeaponAttack } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -118,6 +120,10 @@ const ArchiveSchema = z.object({
       withdrawn: z.boolean().optional(),
       reactionSpent: z.boolean().optional(),
       shielded: z.boolean().optional(),
+      rage: RageSchema.optional(),
+      tookDamage: z.boolean().optional(),
+      reckless: z.boolean().optional(),
+      inspiration: InspirationSchema.optional(),
       guidingLight: GuidingLightSchema.optional(),
       concentration: CombatConcentrationSchema.optional(),
     })),
@@ -180,7 +186,9 @@ function hasValidLinks(archive: Archive): boolean {
   )) return false;
   if (characters.some(({ hp, life }) => hp > 0 && life)) return false;
   if (characters.some(({ className, level, supplies }) => supplies &&
-    (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter")))) return false;
+    (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter") ||
+      (supplies.rageSpent && className !== "barbarian") ||
+      (supplies.inspirationSpent && className !== "bard")))) return false;
 
   if (combat?.layout) {
     const zones = new Set(combat.layout.zones.map(({ id }) => id));
@@ -201,11 +209,24 @@ function hasValidLinks(archive: Archive): boolean {
       target?.kind !== "pc" || target.hp <= 0 || target.withdrawn || target.reactionSpent || target.shielded ||
       attack.total !== attack.natural + attack.modifier || !attackHits(attack, targetAc)) return false;
   }
+  if (combat?.turn?.pendingAttack) {
+    const { targetId, attack } = combat.turn.pendingAttack;
+    const attacker = combat.combatants[combat.turnIndex];
+    const target = combat.combatants.find(({ id }) => id === targetId);
+    const character = attacker && charactersById.get(attacker.id);
+    if (!combat.active || combat.pendingShield || attacker?.kind !== "pc" || !character ||
+      !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character).ok ||
+      !attacker.inspiration || attacker.inspiration.expiresRound <= combat.round || attacker.hp <= 0 ||
+      !target || target.withdrawn || target.id === attacker.id || target.life?.status === "dead" ||
+      (target.kind === "monster" && target.hp <= 0) || attack.total !== attack.natural + attack.modifier) return false;
+  }
 
   return !combat || (
     uniqueIds(combat.combatants) &&
-    combat.combatants.every(({ hp, maxHp, kind, life }) =>
-      hp <= maxHp && (!life || (hp === 0 && kind === "pc")),
+    combat.combatants.every(({ hp, maxHp, kind, life, rage, inspiration, id }) =>
+      hp <= maxHp && (!life || (hp === 0 && kind === "pc")) &&
+      (!rage || (kind === "pc" && hp > 0 && (!combat.active || charactersById.get(id)?.className === "barbarian"))) &&
+      (!inspiration || kind === "pc"),
     ) &&
     combat.combatants.every(({ guidingLight }) => !guidingLight ||
       combat.combatants.some(({ id }) => id === guidingLight.sourceId)) &&
@@ -264,7 +285,17 @@ export function importCampaign(input: unknown) {
     ));
     const combat = archive.combat && {
       ...archive.combat,
-      ...(archive.combat.turn && { turn: { ...archive.combat.turn, id: newId() } }),
+      ...(archive.combat.turn && {
+        turn: {
+          ...archive.combat.turn,
+          id: newId(),
+          ...(archive.combat.turn.pendingAttack && { pendingAttack: {
+            ...archive.combat.turn.pendingAttack,
+            id: newId(),
+            targetId: combatantIds.get(archive.combat.turn.pendingAttack.targetId)!,
+          } }),
+        },
+      }),
       ...(archive.combat.pendingShield && {
         pendingShield: {
           ...archive.combat.pendingShield,

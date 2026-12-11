@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   ABILITIES,
   ABILITY_LABELS,
+  DamageTypeSchema,
   EncounterPresetSchema,
   PartyScenesSchema,
   RequestDecisionSchema,
@@ -15,6 +16,7 @@ import {
   type Combatant,
   type CombatState,
   type CombatTurn,
+  type DamageType,
   type PartyScenes,
   type Player,
   type RequestDecisionInput,
@@ -30,6 +32,7 @@ import {
   abilityCheck,
   abilityModifier,
   advanceTurn,
+  automaticallyFailsCombatSave,
   awardXp,
   createMonsterCombatant,
   currentCombatant,
@@ -50,6 +53,7 @@ import {
   canConcentrate,
   combatArmorClass,
   combatAttackMode,
+  combatCheckMode,
   combatSaveMode,
   combatTurn,
   encounterCoverBonus,
@@ -57,13 +61,18 @@ import {
   encounterLayout,
   parseDice,
   rollAttack,
+  rollD20,
+  rollDice,
   rollExpression,
   randomId,
   resolveCombatDamage,
+  resolveRolledAttack,
   resolveSpellBurst,
   resolveCombatDeathSave,
   savingThrow,
   savingThrowModifier,
+  rageDamage,
+  sneakAttackDice,
   sortByInitiative,
   spellAttackBonus,
   spellDamageExpression,
@@ -75,6 +84,7 @@ import {
   spellcastingModifier,
   spendSpellSlot,
   spendCombatAction,
+  spendWeaponAttack,
   restoreSpellSlots,
   recoverLongRestSupplies,
   startCombat,
@@ -237,8 +247,9 @@ export function buildTools(
   stageDecision?: (input: RequestDecisionInput) => string | null,
   resolvingPartyDecision = false,
   options?: {
-    combatParty: () => Character[];
-    stageScenes: (scenes: PartyScenes) => string | null;
+    combatParty?: () => Character[];
+    stageScenes?: (scenes: PartyScenes) => string | null;
+    weaponAttack?: { reckless?: boolean; inspiration?: { id: string; spend: boolean } };
   },
 ) {
   const findCombatant = (id: string) =>
@@ -271,19 +282,21 @@ export function buildTools(
     hp: number;
     maxHp: number;
     downed: boolean;
+    damage?: number;
     life?: Character["life"];
     concentration?: ConcentrationCheck;
   }
 
   /** Applies damage to a combatant in combat, or a hero outside it. */
   const damageTarget = (
-    targetId: string, amount: number, critical = false, afterDamage?: (target: Combatant) => Combatant,
+    targetId: string, amount: number, critical = false, damageType?: DamageType, afterDamage?: (target: Combatant) => Combatant,
   ): TargetState | null => {
     const combat = ctx.combat;
     if (combat?.active) {
       const target = findCombatant(targetId);
       if (!target) return null;
-      const { target: damaged, concentration } = resolveCombatDamage(target, amount, critical);
+      if (combat.turn?.pendingAttack) return null;
+      const { target: damaged, concentration, damage } = resolveCombatDamage(target, amount, critical, undefined, damageType);
       const wounded = afterDamage ? afterDamage(damaged) : damaged;
       ctx.saveCombat({
         ...combat,
@@ -296,6 +309,7 @@ export function buildTools(
         hp: wounded.hp,
         maxHp: wounded.maxHp,
         downed: wounded.hp === 0,
+        damage,
         life: wounded.life,
         concentration,
       };
@@ -304,7 +318,7 @@ export function buildTools(
     if (!character) return null;
     const wounded = damageHero(character, amount, critical);
     ctx.saveCharacter(wounded);
-    return { name: wounded.name, hp: wounded.hp, maxHp: wounded.maxHp, downed: wounded.hp === 0, life: wounded.life };
+    return { name: wounded.name, hp: wounded.hp, maxHp: wounded.maxHp, downed: wounded.hp === 0, life: wounded.life, damage: amount };
   };
 
   /** Restores hit points to a combatant in combat, or a hero outside it. */
@@ -371,7 +385,7 @@ export function buildTools(
       parameters: z.object({ scenes: PartyScenesSchema }),
       execute: async ({ scenes }) => {
         if (ctx.combat?.active) return fail("Finish combat before changing exploration scenes.");
-        const error = options.stageScenes(scenes);
+        const error = options.stageScenes?.(scenes);
         return error ? fail(error) : ok("Party scenes recorded.");
       },
     }) }),
@@ -435,7 +449,7 @@ export function buildTools(
         const check = abilityCheck({
           modifier,
           dc,
-          mode: advantage ? "advantage" : "normal",
+          mode: combatCheckMode(findCombatant(character.id), ability, advantage),
         });
         const style =
           check.natural === 20
@@ -475,10 +489,16 @@ export function buildTools(
         const proficient =
           CLASS_PRESETS[character.className].saveProficiencies.includes(ability);
         const dc = heroDifficultyClass(baseDc, ctx.difficulty);
+        const target = findCombatant(character.id);
+        if (automaticallyFailsCombatSave(target, ability)) {
+          return ok(`${character.name} automatically fails the ${ABILITY_LABELS[ability]} save for "${reason}" (DC ${dc}).`,
+            { save: null, dc, success: false, modifier, proficient });
+        }
+        const mode = combatSaveMode(target, ability);
         const save = savingThrow({
           modifier,
           dc,
-          mode: advantage ? "advantage" : combatSaveMode(findCombatant(character.id), ability),
+          mode: advantage ? mode === "disadvantage" ? "normal" : "advantage" : mode,
         });
         return ok(
           `${character.name} — ${ABILITY_LABELS[ability]} save for "${reason}": d20 ${save.natural} + ${modifier} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}${proficient ? " (proficient)" : ""}`,
@@ -505,7 +525,7 @@ export function buildTools(
         layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
       }),
       execute: async ({ reason, monsters, layout }) => {
-        const combatParty = options?.combatParty() ?? ctx.party;
+        const combatParty = options?.combatParty?.() ?? ctx.party;
         if (combatParty.length === 0) {
           return fail(
             "No player characters exist yet. Ask the players to create their characters first.",
@@ -598,6 +618,7 @@ export function buildTools(
         }
         const attacker = findCombatant(attackerId);
         const target = findCombatant(targetId);
+        if (attackerId === targetId) return fail("Choose another creature to attack.");
         if (!attacker) {
           return fail(
             `Unknown attacker "${attackerId}". Valid ids: ${combat.combatants.map((c) => c.id).join(", ")}.`,
@@ -608,7 +629,7 @@ export function buildTools(
             `Unknown target "${targetId}". Valid ids: ${combat.combatants.map((c) => c.id).join(", ")}.`,
           );
         }
-        if (attacker.hp <= 0) return fail(`${attacker.name} is down and cannot act.`);
+        if (!canConcentrate(attacker)) return fail(`${attacker.name} cannot act.`);
         const downedHero = target.kind === "pc" && target.hp === 0 && lifeAtZero(target)?.status !== "dead";
         if (target.hp <= 0 && !downedHero) return fail(`${target.name} is dead.`);
 
@@ -623,10 +644,16 @@ export function buildTools(
             "Enemy attacks are resolved automatically by the rules engine. Do not roll for monsters; narrate the engine's result instead.",
           );
         }
-        const spent = spendCombatAction(combatTurn(combat));
-        if (!spent.ok) return fail(spent.error);
+        const turn = combatTurn(combat);
+        const pending = turn.pendingAttack;
+        const inspirationChoice = options?.weaponAttack?.inspiration;
+        if (inspirationChoice && (!pending || inspirationChoice.id !== pending.id || pending.targetId !== targetId || !attacker.inspiration)) {
+          return fail("That attack is no longer waiting for Bardic Inspiration.");
+        }
         const character = findCharacter(attacker.id);
         if (!character) return fail("No character sheet found for that combatant.");
+        const spent = spendWeaponAttack(inspirationChoice ? { ...turn, pendingAttack: undefined } : turn, character);
+        if (!spent.ok) return fail(spent.error);
         const weapon = characterWeapon(character);
         const distance = encounterDistance(combat, attacker, target);
         const range = weapon.range ?? 5;
@@ -634,51 +661,59 @@ export function buildTools(
           return fail(`${target.name} is out of range for ${weapon.name}.`);
         }
         const longRange = distance !== null && distance > range;
-        const hasAdvantage = advantage || downedHero;
-        const mode = combatAttackMode(attacker, target, hasAdvantage, longRange || weapon.heavyDisadvantage);
-        const modifier = weapon.modifier;
+        const strengthMelee = weapon.ability === "str" && !weapon.range;
+        const reckless = options?.weaponAttack?.reckless;
+        if (reckless && (turn.weaponAttacks || character.className !== "barbarian" || character.level < 2 || !strengthMelee)) {
+          return fail("Declare Reckless Attack on your first attack as a level 2 barbarian using a Strength-based melee weapon.");
+        }
+        const attacking = reckless ? { ...attacker, reckless: true } : attacker;
+        const hasAdvantage = advantage || downedHero || (strengthMelee && attacking.reckless);
+        const mode = combatAttackMode(attacker, target, hasAdvantage, longRange || weapon.heavyDisadvantage, distance ?? range);
+        const modifier = weapon.modifier + (strengthMelee && attacking.rage ? rageDamage(character.level) : 0);
         const parsed = parseDice(weapon.damage);
         if (!parsed) return fail("The weapon has an invalid damage expression.");
         const damage = `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
         const weaponName = weapon.name;
 
-        const outcome = rollAttack({
-          attackBonus: weapon.attackBonus,
-          targetAc: combatArmorClass(combat, target, attacker),
-          damage,
-          mode,
-          criticalOnHit: downedHero && (distance ?? range) <= 5,
-        });
-        const label = reason ? ` (${reason})` : "";
-        const afterAttack = clearGuidingLight(target);
-
-        if (!outcome.hit) {
+        const rolled = pending?.attack ?? rollD20(weapon.attackBonus, mode);
+        if (!pending && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
-            turn: spent.turn,
-            combatants: combat.combatants.map((combatant) => combatant.id === target.id ? afterAttack : combatant),
+            turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled } },
+            combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? attacking : candidate),
           });
-          return ok(
-            `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${outcome.targetAc} — MISS.`,
-            { attack: outcome, targetHp: target.hp, targetMaxHp: target.maxHp },
-          );
+          return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true });
         }
-
-        const dealt = outcome.damage?.total ?? 0;
-        const { target: wounded, concentration } = resolveCombatDamage(afterAttack, dealt, outcome.critical);
+        const inspiration = inspirationChoice?.spend && attacking.inspiration ? rollDice(1, attacking.inspiration.sides) : null;
+        const attackRoll = inspiration ? { ...rolled, total: rolled.total + inspiration.total, modifier: rolled.modifier + inspiration.total } : rolled;
+        const outcome = resolveRolledAttack(attackRoll, combatArmorClass(combat, target, attacking), damage, undefined, downedHero && (distance ?? range) <= 5);
+        const label = reason ? ` (${reason})` : "";
+        const afterAttack = clearGuidingLight(target);
+        const dice = outcome.hit ? sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), outcome.attack.mode) : 0;
+        const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6) : null;
+        const dealt = Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0));
+        const { target: wounded, concentration, damage: appliedDamage } = resolveCombatDamage(afterAttack, dealt, outcome.critical, undefined, weapon.damageType);
+        const attackerAfter = inspiration ? { ...attacking, inspiration: undefined } : attacking;
         const nextCombat: CombatState = {
           ...combat,
-          turn: spent.turn,
+          turn: { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
           combatants: combat.combatants.map((combatant) =>
-            combatant.id === wounded.id ? wounded : combatant,
+            combatant.id === wounded.id ? wounded : combatant.id === attacking.id ? attackerAfter : combatant,
           ),
         };
         ctx.saveCombat(nextCombat);
 
-        return ok(
-          `${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total} vs AC ${outcome.targetAc} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} damage. ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.life ? ` and is ${wounded.life.status}` : wounded.hp === 0 ? " and is down" : ""}.${describeConcentration(target.name, concentration)}`,
+        const inspirationNote = inspiration ? ` (includes ${inspiration.total} from Bardic Inspiration)` : "";
+        const sneakNote = sneakAttack ? `, including ${sneakAttack.total} Sneak Attack before reductions` : "";
+        const result = outcome.hit
+          ? `HIT${outcome.critical ? " (CRITICAL)" : ""} for ${appliedDamage} damage${sneakNote}. ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.life ? ` and is ${wounded.life.status}` : wounded.hp === 0 ? " and is down" : ""}.${describeConcentration(target.name, concentration)}`
+          : "MISS.";
+        return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote} vs AC ${outcome.targetAc} — ${result}`,
           {
             attack: outcome,
+            ...(inspiration && { inspiration }),
+            ...(sneakAttack && { sneakAttack }),
+            damage: appliedDamage,
             targetHp: wounded.hp,
             targetMaxHp: wounded.maxHp,
             downed: wounded.hp === 0,
@@ -697,14 +732,16 @@ export function buildTools(
           .string()
           .describe("Combatant id, or the character id when outside combat."),
         amount: z.number().int().min(0).max(200).describe("Damage dealt."),
+        damageType: DamageTypeSchema.optional().describe("Damage type, if known. Used for effects such as Rage resistance."),
         reason: z.string().describe("Source of the damage."),
       }),
-      execute: async ({ targetId, amount, reason }) => {
-        const wounded = damageTarget(targetId, amount);
+      execute: async ({ targetId, amount, damageType, reason }) => {
+        if (ctx.combat?.turn?.pendingAttack) return fail("Finish the pending attack roll first.");
+        const wounded = damageTarget(targetId, amount, false, damageType);
         if (!wounded) return fail(`Unknown target "${targetId}". Valid ids: ${validTargetIds()}.`);
         const status = wounded.life ? ` (${wounded.life.status})` : wounded.downed ? " (down)" : "";
         return ok(
-          `${reason}: ${wounded.name} takes ${amount} damage and is at ${wounded.hp}/${wounded.maxHp}${status}.${describeConcentration(wounded.name, wounded.concentration)}`,
+          `${reason}: ${wounded.name} takes ${wounded.damage} damage and is at ${wounded.hp}/${wounded.maxHp}${status}.${describeConcentration(wounded.name, wounded.concentration)}`,
           { targetHp: wounded.hp, targetMaxHp: wounded.maxHp, life: wounded.life, concentration: wounded.concentration },
         );
       },
@@ -721,6 +758,7 @@ export function buildTools(
         reason: z.string().describe("Source of the healing."),
       }),
       execute: async ({ targetId, amount, reason }) => {
+        if (ctx.combat?.turn?.pendingAttack) return fail("Finish the pending attack roll first.");
         const before = ctx.combat?.active ? findCombatant(targetId) : findCharacter(targetId);
         const restored = healTarget(targetId, amount);
         if (!restored || !before) return fail("Choose a living target; healing cannot revive the dead.");
@@ -792,6 +830,7 @@ export function buildTools(
             );
           }
           if (!current || !canConcentrate(current)) return fail("The caster cannot act on this turn.");
+          if (current.rage) return fail("A raging character cannot cast spells.");
           const spent = spendCombatAction(combatTurn(combat), spell);
           if (!spent.ok) return fail(spent.error);
           spentTurn = spent.turn;
@@ -942,7 +981,7 @@ export function buildTools(
             attackBonus: bonus,
             targetAc: ac,
             damage: damageExpression,
-            mode: combatAttackMode(current, defender, advantage || downedHero),
+            mode: combatAttackMode(current, defender, advantage || downedHero, false, distance ?? spellRangeFeet(spell)),
             criticalOnHit: downedHero && (distance ?? spellRangeFeet(spell) ?? Infinity) <= 5,
           });
           if (!outcome.hit) {
@@ -959,7 +998,7 @@ export function buildTools(
           }
           const dealt = outcome.damage?.total ?? 0;
           let effect = "";
-          const hit = damageTarget(target, dealt, outcome.critical, (damaged) => {
+          const hit = damageTarget(target, dealt, outcome.critical, spell.damageType, (damaged) => {
             const cleared = clearGuidingLight(damaged);
             if (!combat || (cleared.hp === 0 && cleared.kind === "monster") || lifeAtZero(cleared)?.status === "dead") return cleared;
             if (spell.key === "shocking_grasp") {
@@ -978,7 +1017,7 @@ export function buildTools(
           });
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
           return finish(
-            `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total} vs AC ${ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${dealt} ${spell.damageType ?? ""} damage. ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${effect}${describeConcentration(hit.name, hit.concentration)}${slotNote}`,
+            `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total} vs AC ${ac} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${hit.damage} ${spell.damageType ?? ""} damage. ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${effect}${describeConcentration(hit.name, hit.concentration)}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -1004,15 +1043,16 @@ export function buildTools(
           const cover = combat && attacker && defender && ability === "dex" && spell.key !== "sacred_flame"
             ? encounterCoverBonus(combat, attacker, defender)
             : 0;
-          const save = savingThrow({
+          const save = automaticallyFailsCombatSave(defender, ability) ? null : savingThrow({
             modifier: targetSaveModifier(target, ability) + cover,
             dc,
             mode: combatSaveMode(defender, ability),
           });
-          const saveNote = `${ABILITY_LABELS[ability].toUpperCase()} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`;
-          let dealt = damage.total;
-          if (save.success) dealt = spell.halfOnSave ? Math.floor(damage.total / 2) : 0;
-          const hit = dealt > 0 ? damageTarget(target, dealt) : null;
+          const saveNote = save
+            ? `${ABILITY_LABELS[ability]} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`
+            : `${ABILITY_LABELS[ability]} save automatically fails (DC ${dc})`;
+          const dealt = save?.success ? (spell.halfOnSave ? Math.floor(damage.total / 2) : 0) : damage.total;
+          const hit = dealt > 0 ? damageTarget(target, dealt, false, spell.damageType) : null;
           const targetName =
             hit?.name ??
             (ctx.combat?.active
@@ -1020,7 +1060,7 @@ export function buildTools(
               : findCharacter(target)?.name) ??
             "the target";
           const stateLine = hit
-             ? ` ${targetName} takes ${dealt} ${spell.damageType ?? ""} damage and is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.`
+            ? ` ${targetName} takes ${hit.damage} ${spell.damageType ?? ""} damage and is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.`
             : ` ${targetName} takes no damage.`;
           return finish(
             `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${describeConcentration(targetName, hit?.concentration)}${slotNote}`,
@@ -1028,7 +1068,7 @@ export function buildTools(
               spell: spell.key,
               slotLevel: slotUsed,
               save,
-              damage: dealt,
+              damage: hit?.damage ?? 0,
               targetHp: hit?.hp ?? null,
               targetMaxHp: hit?.maxHp ?? null,
               life: hit?.life,
@@ -1042,10 +1082,10 @@ export function buildTools(
           if (!damage) {
             return fail(`Could not roll the damage for ${spell.name}.`);
           }
-          const hit = damageTarget(target, damage.total);
+          const hit = damageTarget(target, damage.total, false, spell.damageType);
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
           return finish(
-            `${caster.name} casts ${spell.name} at ${hit.name} for ${damage.total} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${describeConcentration(hit.name, hit.concentration)}${slotNote}`,
+            `${caster.name} casts ${spell.name} at ${hit.name} for ${hit.damage} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name} is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.${describeConcentration(hit.name, hit.concentration)}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -1103,7 +1143,7 @@ export function buildTools(
           lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
         }
         return ok(
-          `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. Spell slots, eligible Hit Dice, and Second Wind restored.`,
+          `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. Spell slots, eligible Hit Dice, and class resources restored.`,
           { characterIds: resting.map((character) => character.id) },
         );
       },
@@ -1117,6 +1157,7 @@ export function buildTools(
         if (ctx.actor.role !== "dm") return fail("Players end their own turn using End turn.");
         const combat = ctx.combat;
         if (!combat?.active) return fail("There is no active combat.");
+        if (combat.turn?.pendingAttack) return fail("Finish the pending attack roll first.");
 
         const currentCombatantResult = currentCombatant(combat);
         if (currentCombatantResult?.kind === "monster") {

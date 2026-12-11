@@ -427,6 +427,7 @@ export default function TableView({ session, onLeave }: Props) {
     state.characters.find((character) => character.playerId === state.me.id) ??
     null;
   const pendingShield = combat?.pendingShield;
+  const pendingAttack = combat?.turn?.pendingAttack;
   const reactionTarget = state.characters.find(({ id }) => id === pendingShield?.targetId);
   const ownsReaction = reactionTarget?.playerId === state.me.id;
   const editingCharacter = editingCharacterId
@@ -457,7 +458,7 @@ export default function TableView({ session, onLeave }: Props) {
   const resolving = state.turn.mode === "resolving";
   const visibleTabs = isDm ? tableTabs : tableTabs.filter((name) => name !== "Host");
   const canAct =
-    !paused && !resolving && !pendingShield &&
+    !paused && !resolving && !pendingShield && !pendingAttack &&
     (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !needsDeathSave));
   const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
 
@@ -497,6 +498,10 @@ export default function TableView({ session, onLeave }: Props) {
     turnClass = ownsReaction ? "turn-your" : "turn-wait";
     turnKicker = ownsReaction ? "Your reaction" : "Shield reaction";
     turnText = ownsReaction ? "Cast Shield or let the hit resolve." : `Waiting for ${reactionTarget?.name ?? "the targeted hero"} to respond.`;
+  } else if (pendingAttack) {
+    turnClass = isMyTurn ? "turn-your" : "turn-wait";
+    turnKicker = "Bardic Inspiration";
+    turnText = isMyTurn ? "Spend or keep your die to finish the attack." : `Waiting for ${current?.name ?? "the attacker"} to choose.`;
   } else if (combat && current) {
     if (needsDeathSave) {
       turnClass = isMyTurn ? "turn-your" : "turn-wait";
@@ -798,7 +803,8 @@ export default function TableView({ session, onLeave }: Props) {
                   : paused ? "The session is paused."
                   : resolving ? "The Dungeon Master is resolving the scene…"
                   : decision ? decisionStatus
-                  : pendingShield ? "Waiting for a player reaction."
+                   : pendingShield ? "Waiting for a player reaction."
+                     : pendingAttack ? "Waiting for a Bardic Inspiration choice."
                   : "Follow along here and play on your own device."}
               </span>
             </div>
@@ -810,7 +816,7 @@ export default function TableView({ session, onLeave }: Props) {
               </button>
             )}
             {combat && !paused && (
-              <button type="button" className="ghost-button" disabled={busy || resolving || Boolean(pendingShield) || connection !== "live"}
+               <button type="button" className="ghost-button" disabled={busy || resolving || Boolean(pendingShield || pendingAttack) || connection !== "live"}
                 onClick={() => void runControl(() => api.advanceTurn(session.token))}>
                 Advance turn
               </button>
@@ -951,6 +957,17 @@ export default function TableView({ session, onLeave }: Props) {
                 disabled={paused || resolving || busy}
                 onRespond={(input) => void runControl(() => api.shieldReaction(session.token, input))}
               />
+            )}
+            {combat && isDm && pendingAttack && (
+              <div className="combat-actions">
+                <p>{current?.name} rolled {pendingAttack.attack.total} and can spend Bardic Inspiration.</p>
+                <button className="ghost-button" type="button" disabled={paused || resolving || busy}
+                  onClick={() => void runControl(() => api.combatAction(session.token, {
+                    kind: "finish-inspired-attack", turnId: combatTurn(combat).id, id: pendingAttack.id, spend: false,
+                  }))}>
+                  Resolve attack without spending the die
+                </button>
+              </div>
             )}
 
             {combat && isMyTurn && needsDeathSave && current && (

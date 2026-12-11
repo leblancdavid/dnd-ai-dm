@@ -42,6 +42,12 @@ export const ABILITY_LABELS: Record<Ability, string> = {
   cha: "Charisma",
 };
 
+export const DamageTypeSchema = z.enum([
+  "acid", "bludgeoning", "cold", "fire", "force", "lightning", "necrotic",
+  "piercing", "poison", "psychic", "radiant", "slashing", "thunder",
+]);
+export type DamageType = z.infer<typeof DamageTypeSchema>;
+
 export const SKILLS = [
   "acrobatics",
   "animalHandling",
@@ -174,6 +180,8 @@ export const CharacterSuppliesSchema = z.object({
   healingPotions: z.number().int().min(0).max(99),
   hitDiceSpent: z.number().int().min(0).max(20),
   secondWindSpent: z.boolean().optional(),
+  rageSpent: z.number().int().min(0).max(6).optional(),
+  inspirationSpent: z.number().int().nonnegative().safe().optional(),
   equipment: EquipmentSchema.optional(),
 });
 export type CharacterSupplies = z.infer<typeof CharacterSuppliesSchema>;
@@ -275,18 +283,20 @@ export const EndConcentrationSchema = CombatConcentrationSchema.pick({ id: true 
 });
 export type EndConcentrationInput = z.infer<typeof EndConcentrationSchema>;
 
+const AttackD20Schema = z.object({
+  natural: z.number().int().min(1).max(20),
+  discarded: z.number().int().min(1).max(20).nullable(),
+  modifier: z.number().int(),
+  total: z.number().int(),
+  mode: z.enum(["normal", "advantage", "disadvantage"]),
+});
+
 export const PendingShieldReactionSchema = z.object({
   id: z.string().min(1).max(200),
   attackerId: z.string().min(1).max(200),
   targetId: z.string().min(1).max(200),
   targetAc: z.number().int(),
-  attack: z.object({
-    natural: z.number().int().min(1).max(20),
-    discarded: z.number().int().min(1).max(20).nullable(),
-    modifier: z.number().int(),
-    total: z.number().int(),
-    mode: z.enum(["normal", "advantage", "disadvantage"]),
-  }),
+  attack: AttackD20Schema,
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
 
@@ -296,6 +306,13 @@ export const ShieldReactionInputSchema = z.discriminatedUnion("response", [
   z.object({ response: z.literal("pass"), id: reactionId }),
 ]);
 export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
+
+const roundNumber = z.number().int().positive().safe();
+export const RageSchema = z.object({ expiresRound: roundNumber, persistent: z.boolean().optional() });
+export const InspirationSchema = z.object({
+  sides: z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]),
+  expiresRound: roundNumber,
+});
 
 export interface Combatant {
   id: string;
@@ -320,6 +337,10 @@ export interface Combatant {
   /** A reaction spent or unavailable until the combatant's next turn begins. */
   reactionSpent?: boolean;
   shielded?: boolean;
+  rage?: z.infer<typeof RageSchema>;
+  tookDamage?: boolean;
+  reckless?: boolean;
+  inspiration?: z.infer<typeof InspirationSchema>;
 }
 
 export interface CombatState {
@@ -340,13 +361,23 @@ export const CombatTurnSchema = z.object({
   bonusActionUsed: z.boolean().optional(),
   movementSpent: z.number().int().nonnegative().optional(),
   dashed: z.boolean().optional(),
+  extraDashes: z.number().int().min(1).max(2).optional(),
   disengaged: z.boolean().optional(),
+  attackedHostile: z.boolean().optional(),
+  weaponAttacks: z.number().int().min(1).max(4).optional(),
+  pendingAttack: z.object({
+    id: reactionId,
+    targetId: z.string().min(1).max(200),
+    attack: AttackD20Schema,
+  }).optional(),
 });
 export type CombatTurn = z.infer<typeof CombatTurnSchema>;
 
 const combatTargetId = z.string().min(1).max(200);
 export const CombatActionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId, reckless: z.boolean().optional() }),
+  z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
+  z.object({ kind: z.literal("inspire"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("spell"),
     turnId: z.string().min(1),
@@ -370,10 +401,12 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     zoneId: z.string().min(1).max(80),
     expectedMovementSpent: z.number().int().nonnegative(),
   }),
-  z.object({ kind: z.literal("dash"), turnId: z.string().min(1) }),
-  z.object({ kind: z.literal("disengage"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("dash"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
+  z.object({ kind: z.literal("disengage"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("rage"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("end-rage"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("drink-potion"), turnId: z.string().min(1) }),
   z.object({
     kind: z.literal("retreat"),

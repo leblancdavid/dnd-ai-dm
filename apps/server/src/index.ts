@@ -71,6 +71,7 @@ import {
   applyAbilityIncrease,
   applyFeat,
   awardXp,
+  canConcentrate,
   combatActionTargets,
   combatOutcome,
   combatTurn,
@@ -80,6 +81,8 @@ import {
   describeDeathSave,
   equalLife,
   encounterLayout,
+  inspirationDie,
+  inspirationTargets,
   isDying,
   lifeAtZero,
   prepareSpells,
@@ -92,6 +95,8 @@ import {
   resolveShieldReaction,
   rollDeathSave,
   spendCombatAction,
+  spendBonusAction,
+  spendClassUse,
   spendSpellSlot,
   shieldSpellSlots,
   startCombat,
@@ -156,6 +161,7 @@ import { buildTools, createToolContext } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SHIELD_PENDING = "Resolve the pending Shield reaction first.";
+const ATTACK_PENDING = "Finish the pending Bardic Inspiration attack first.";
 
 // The SSE endpoint carries its bearer token in the query string because
 // EventSource cannot set headers. Strip query strings from request logs so
@@ -1648,6 +1654,7 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
   }
   const combat = getCombat(auth.campaign.id);
   if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (combat?.active && combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   if (!isHost && combat?.active) {
     return reply
       .code(409)
@@ -1937,6 +1944,7 @@ app.delete("/api/table/players/:id", async (request, reply) => {
   const { session } = getCampaignPlay(auth.campaign.id);
   const combat = getCombat(auth.campaign.id);
   if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (combat?.active && combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   if ((session.decision && !emptyAutomaticDecision(session.decision) && decisionPlayerIds(session.decision).includes(id)) ||
     (session.status === "paused" && combat?.active)) {
     return reply.code(409).send({ error: "Resolve the player's pending decision or resume combat before removing the seat." });
@@ -2031,7 +2039,9 @@ app.post("/api/table/actions", async (request, reply) => {
       .send({ error: "The table is resolving the current turn. Wait a moment." });
   }
 
-  if (getCombat(campaignId)?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  const pendingCombat = getCombat(campaignId);
+  if (pendingCombat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (pendingCombat?.active && pendingCombat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const turn = computeTurn(campaignId);
   if (turn.mode === "exploration" && auth.player.role === "player") {
     return reply.code(409).send({ error: "Respond to the current free-play prompt to submit an action." });
@@ -2142,6 +2152,7 @@ app.post("/api/table/combat/concentration/end", async (request, reply) => {
   if (resolving.has(campaignId)) return reply.code(409).send({ error: "Wait for the current action to resolve." });
   const combat = getCombat(campaignId);
   if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (combat?.active && combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const caster = combat?.combatants.find(({ id }) => id === characterId);
   if (!combat?.active || caster?.concentration?.id !== id) {
     return reply.code(409).send({ error: "That spell is no longer active." });
@@ -2163,7 +2174,9 @@ app.post("/api/table/combat/concentration/end", async (request, reply) => {
 app.post("/api/table/combat/actions", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
-  if (auth.player.role !== "player") {
+  const input = CombatActionSchema.parse(request.body);
+  const hostPass = auth.player.role === "dm" && input.kind === "finish-inspired-attack" && !input.spend;
+  if (auth.player.role !== "player" && !hostPass) {
     return reply.code(403).send({ error: "Only the active player can take a combat action." });
   }
   const campaignId = auth.campaign.id;
@@ -2172,7 +2185,6 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   if (resolving.has(campaignId)) {
     return reply.code(409).send({ error: "The turn is still resolving." });
   }
-  const input = CombatActionSchema.parse(request.body);
   const combat = getCombat(campaignId);
   if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
   const actor = combat ? currentCombatant(combat) : null;
@@ -2181,14 +2193,19 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   if (
     actor.kind !== "pc" ||
     character?.campaignId !== campaignId ||
-    character.playerId !== auth.player.id
+    (character.playerId !== auth.player.id && !hostPass)
   ) {
     return reply.code(403).send({ error: `It is ${actor.name}'s turn.` });
   }
   if (input.turnId !== combatTurn(combat).id) {
     return reply.code(409).send({ error: "That turn has already changed." });
   }
+  const pending = combat.turn?.pendingAttack;
+  if (pending && input.kind !== "finish-inspired-attack") return reply.code(409).send({ error: ATTACK_PENDING });
   if (actor.withdrawn || (actor.hp <= 0 && input.kind !== "death-save")) {
+    return reply.code(409).send({ error: "This character cannot take a combat action." });
+  }
+  if (input.kind !== "death-save" && input.kind !== "end-turn" && !canConcentrate(actor)) {
     return reply.code(409).send({ error: "This character cannot take a combat action." });
   }
 
@@ -2248,15 +2265,47 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         });
       }
       message = dmMessage(campaignId, departure.log);
+    } else if (input.kind === "rage" || input.kind === "end-rage" || input.kind === "inspire") {
+      const spent = spendBonusAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      if (input.kind === "inspire") {
+        const target = inspirationTargets(combat, actor).find(({ id }) => id === input.targetId);
+        if (!target) return { error: "Choose another conscious ally who can hear you within 60 feet and has no inspiration die." };
+        const updated = spendClassUse(character, "inspiration");
+        if (!updated) return { error: "No Bardic Inspiration uses are available." };
+        const sides = inspirationDie(character.level);
+        updateCharacter(updated);
+        persistCombat(campaignId, {
+          ...combat,
+          turn: spent.turn,
+          combatants: combat.combatants.map((candidate) => candidate.id === target.id
+            ? { ...candidate, inspiration: { sides, expiresRound: combat.round + 100 } } : candidate),
+        });
+        message = dmMessage(campaignId, `${actor.name} gives ${target.name} a d${sides} Bardic Inspiration die.`);
+      } else {
+        const starting = input.kind === "rage";
+        if (starting === Boolean(actor.rage)) {
+          return { error: starting ? "This character is already raging." : "This character is not raging." };
+        }
+        if (starting) {
+          const updated = spendClassUse(character, "rage");
+          if (!updated) return { error: "No Rage uses are available." };
+          if (updated !== character) updateCharacter(updated);
+        }
+        persistCombat(campaignId, {
+          ...combat,
+          turn: spent.turn,
+          combatants: combat.combatants.map((candidate) => candidate.id === actor.id
+            ? { ...candidate,
+              rage: starting ? { expiresRound: combat.round + 10, persistent: character.level >= 15 } : undefined,
+              ...(starting && { concentration: undefined }),
+            } : candidate),
+        });
+        message = dmMessage(campaignId, `${actor.name} ${starting ? "enters a Rage" : "ends their Rage"}.`);
+      }
     } else if (input.kind === "second-wind" || input.kind === "drink-potion") {
       const currentTurn = combatTurn(combat);
-      const secondWind = input.kind === "second-wind";
-      if (secondWind && (currentTurn.bonusActionUsed || currentTurn.bonusSpell)) {
-        return { error: "Your bonus action has already been used." };
-      }
-      const spent = secondWind
-        ? { ok: true as const, turn: { ...currentTurn, bonusActionUsed: true } }
-        : spendCombatAction(currentTurn);
+      const spent = input.kind === "second-wind" ? spendBonusAction(currentTurn) : spendCombatAction(currentTurn);
       if (!spent.ok) return { error: spent.error };
       const result = useSupplies(character, { kind: input.kind, revision: characterSupplies(character).revision });
       if (!result.ok) return { error: result.error };
@@ -2284,14 +2333,22 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       message = dmMessage(campaignId, `${actor.name} Dodges until the start of their next turn.`);
     } else if (input.kind === "dash" || input.kind === "disengage") {
       if (!combat.layout) return { error: "Dash and Disengage require a positioned encounter." };
-      const spent = spendCombatAction(combatTurn(combat));
+      if (input.bonus && (character.className !== "rogue" || character.level < 2)) {
+        return { error: "Cunning Action requires a level 2 rogue." };
+      }
+      const spent = input.bonus ? spendBonusAction(combatTurn(combat)) : spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      const turn = input.kind === "dash" ? { ...spent.turn, dashed: true } : { ...spent.turn, disengaged: true };
+      const turn = input.kind === "dash"
+        ? { ...spent.turn, dashed: true, ...(spent.turn.dashed && { extraDashes: 1 }) }
+        : { ...spent.turn, disengaged: true };
       persistCombat(campaignId, { ...combat, turn });
       message = dmMessage(campaignId, input.kind === "dash"
         ? `${actor.name} uses Dash, gaining additional movement this turn.`
         : `${actor.name} Disengages; their movement will not provoke opportunity attacks this turn.`);
     } else {
+      if (input.kind === "finish-inspired-attack" && (!pending || pending.id !== input.id)) {
+        return { error: "That attack is no longer waiting for Bardic Inspiration." };
+      }
       const spell = input.kind === "spell" || input.kind === "area-spell" ? SPELLS[input.spell] : undefined;
       if (spell && !supportsCombatSpell(spell)) {
         return { error: `${spell.name} needs DM adjudication. Describe your intent to the host.` };
@@ -2299,16 +2356,22 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (Boolean(spell?.areaRadiusFeet) !== (input.kind === "area-spell")) {
         return { error: spell?.areaRadiusFeet ? "Choose a center zone for this spell." : "This spell does not target a zone." };
       }
-      if (input.kind !== "area-spell" && !combatActionTargets(combat, spell).some(({ id }) => id === input.targetId)) {
+      const targetId = input.kind === "finish-inspired-attack" ? pending?.targetId
+        : input.kind === "area-spell" ? undefined : input.targetId;
+      if (input.kind !== "area-spell" && !combatActionTargets(combat, spell).some(({ id }) => id === targetId)) {
         return { error: "Choose a valid target for this action." };
       }
       const context = createToolContext(
         auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, actor.id,
       );
-      const tools = buildTools(context);
-      const name = input.kind === "attack" ? "attack" : "cast_spell";
-      const result = input.kind === "attack"
-        ? tools.attack.resolve({ attackerId: actor.id, targetId: input.targetId })
+      const tools = buildTools(context, undefined, false, {
+        weaponAttack: input.kind === "finish-inspired-attack" ? { inspiration: { id: input.id, spend: input.spend } }
+          : input.kind === "attack" ? { reckless: input.reckless } : undefined,
+      });
+      const weaponAttack = input.kind === "attack" || input.kind === "finish-inspired-attack";
+      const name = weaponAttack ? "attack" : "cast_spell";
+      const result = weaponAttack
+        ? tools.attack.resolve({ attackerId: actor.id, targetId: targetId! })
         : tools.cast_spell.resolve({
           spell: input.spell,
           slotLevel: input.slotLevel,
@@ -2361,8 +2424,10 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const hpRestored = result.target.hp - character.hp;
   const regainedWind = "regainedSecondWind" in result && result.regainedSecondWind;
   const regainedPact = "regainedPactSlots" in result && result.regainedPactSlots;
-  const healing = input.kind !== "equip" && (hpRestored > 0 || (!regainedWind && !regainedPact)) ? ` and regains ${hpRestored} HP` : "";
-  const recovery = regainedWind ? " Second Wind is available again." : regainedPact ? " Pact Magic slots are restored." : "";
+  const regainedInspiration = "regainedInspiration" in result && result.regainedInspiration;
+  const healing = input.kind !== "equip" && (hpRestored > 0 || (!regainedWind && !regainedPact && !regainedInspiration)) ? ` and regains ${hpRestored} HP` : "";
+  const recovery = regainedWind ? " Second Wind is available again." : regainedPact ? " Pact Magic slots are restored."
+    : regainedInspiration ? " Bardic Inspiration uses are restored." : "";
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
     toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored } }],
@@ -2449,6 +2514,7 @@ app.post("/api/table/advance", async (request, reply) => {
   }
 
   if (combat.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const current = currentCombatant(combat);
   if (current?.kind === "monster") {
     const result = resolveEnemyTurn(auth.campaign.id, combat);

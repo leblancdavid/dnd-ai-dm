@@ -9,17 +9,23 @@ import {
   encounterDestinations,
   encounterDistance,
   isEncounterExit,
+  inspirationDie,
+  inspirationTargets,
+  inspirationUses,
   opportunityAttackers,
   remainingMovement,
   remainingSlots,
   RETREAT_MOVEMENT_FEET,
+  rageUses,
   spellAreaOrigins,
   spellAreaTargets,
   spellRangeFeet,
   spellSlotsFor,
   spendCombatAction,
+  spendWeaponAttack,
   stabilizationTargets,
   supportsCombatSpell,
+  weaponAttacksPerAction,
 } from "@dnd/rules-engine";
 
 interface Props {
@@ -34,6 +40,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const [selectionId, setSelectionId] = useState("");
   const [chosenSlot, setChosenSlot] = useState(0);
   const [destination, setDestination] = useState("");
+  const [inspirationTarget, setInspirationTarget] = useState("");
+  const [reckless, setReckless] = useState(false);
   const turn = combatTurn(combat);
   const actor = currentCombatant(combat);
   const supplies = characterSupplies(character);
@@ -47,9 +55,15 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const origins = actor && areaSpell ? spellAreaOrigins(combat, actor, areaSpell) : [];
   const origin = origins.find(({ id }) => id === selectionId);
   const areaTargets = origin && areaSpell ? spellAreaTargets(combat, origin.id, areaSpell) : [];
-  const budget = spendCombatAction(turn, spell);
+  const budget = choice === "attack" ? spendWeaponAttack(turn, character) : spendCombatAction(turn, spell);
   const targets = stabilize ? allies : combatActionTargets(combat, spell);
   const weapon = characterWeapon(character);
+  const canBeReckless = character.className === "barbarian" && character.level >= 2 && weapon.ability === "str" && !weapon.range;
+  const cunningAction = character.className === "rogue" && character.level >= 2;
+  const bardTargets = character.className === "bard" && actor ? inspirationTargets(combat, actor) : [];
+  const bardTarget = bardTargets.find(({ id }) => id === inspirationTarget);
+  const bardUses = Math.max(0, inspirationUses(character) - (supplies.inspirationSpent ?? 0));
+  const rageRemaining = Math.max(0, rageUses(character.level) - (supplies.rageSpent ?? 0));
   const range = stabilize ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
   const targetOptions = targets.map((candidate) => {
     const distance = actor ? encounterDistance(combat, actor, candidate) : null;
@@ -73,7 +87,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (disabled || !budget.ok || noSlot) return;
+    if (disabled || !budget.ok || noSlot || (spell && actor?.rage)) return;
     if (areaSpell && origin) {
       onAction({ kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel });
       return;
@@ -83,14 +97,33 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       ? { kind: "stabilize", turnId: turn.id, targetId: target.id }
       : spell
       ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel }
-      : { kind: "attack", turnId: turn.id, targetId: target.id });
+      : { kind: "attack", turnId: turn.id, targetId: target.id, reckless: reckless && canBeReckless && !turn.weaponAttacks });
   };
+
+  const pending = turn.pendingAttack;
+  if (pending && actor?.inspiration) {
+    return (
+      <section className="combat-actions" aria-label="Spend Bardic Inspiration">
+        <p role="status"><strong>Attack roll: {pending.attack.total}.</strong> Add your d{actor.inspiration.sides} before finding out whether it hits?</p>
+        <div className="combat-action-buttons">
+          <button className="primary-button" type="button" disabled={disabled}
+            onClick={() => onAction({ kind: "finish-inspired-attack", turnId: turn.id, id: pending.id, spend: true })}>Spend inspiration</button>
+          <button className="ghost-button" type="button" disabled={disabled}
+            onClick={() => onAction({ kind: "finish-inspired-attack", turnId: turn.id, id: pending.id, spend: false })}>Keep the die</button>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <form className="combat-actions" onSubmit={submit} aria-label="Combat actions">
       <div className="combat-action-status">
         <strong>Combat actions</strong>
-        <span>Action {turn.action ? "used" : "available"} · Bonus action {bonusUsed ? "used" : "available"}</span>
+        <span>
+          {turn.weaponAttacks && weaponAttacksPerAction(character) > 1
+            ? `Attacks ${turn.weaponAttacks}/${weaponAttacksPerAction(character)}`
+            : `Action ${turn.action ? "used" : "available"}`} · Bonus action {bonusUsed ? "used" : "available"}
+        </span>
       </div>
       <button
         className="ghost-button"
@@ -109,6 +142,28 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
           {supplies.secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind (bonus action)"}
         </button>
+      )}
+      {character.className === "barbarian" && (
+        <button className="ghost-button" type="button" disabled={disabled || bonusUsed || (!actor?.rage && rageRemaining === 0)}
+          onClick={() => onAction({ kind: actor?.rage ? "end-rage" : "rage", turnId: turn.id })}>
+          {actor?.rage ? "End Rage (bonus action)" : `Rage (bonus action · ${Number.isFinite(rageRemaining) ? rageRemaining : "unlimited"} left)`}
+        </button>
+      )}
+      {character.className === "bard" && (
+        <div className="combat-action-fields">
+          <label className="field">
+            <span>Bardic Inspiration · d{inspirationDie(character.level)} · {bardUses} left</span>
+            <select value={bardTarget?.id ?? ""} disabled={disabled || bonusUsed || !bardUses || !bardTargets.length}
+              onChange={(event) => setInspirationTarget(event.target.value)}>
+              <option value="">{bardTargets.length ? "Choose an ally" : "No eligible allies"}</option>
+              {bardTargets.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !bardUses || !bardTarget}
+            onClick={() => bardTarget && onAction({ kind: "inspire", turnId: turn.id, targetId: bardTarget.id })}>
+            Inspire (bonus action)
+          </button>
+        </div>
       )}
       {zone && (
         <div className="combat-movement">
@@ -147,6 +202,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             >
               Disengage (action)
             </button>
+            {cunningAction && (
+              <>
+                <button className="ghost-button" type="button" disabled={disabled || bonusUsed}
+                  onClick={() => onAction({ kind: "dash", turnId: turn.id, bonus: true })}>Dash (Cunning Action)</button>
+                <button className="ghost-button" type="button" disabled={disabled || bonusUsed || turn.disengaged}
+                  onClick={() => onAction({ kind: "disengage", turnId: turn.id, bonus: true })}>Disengage (Cunning Action)</button>
+              </>
+            )}
             {atExit && (
               <button
                 className="ghost-button"
@@ -182,12 +245,19 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             <option value="attack">Attack · {weapon.name}</option>
             {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
             {spells.map((candidate) => (
-              <option key={candidate.key} value={candidate.key} disabled={Boolean(candidate.areaRadiusFeet && !combat.layout)}>
+              <option key={candidate.key} value={candidate.key} disabled={Boolean(actor?.rage || (candidate.areaRadiusFeet && !combat.layout))}>
                 {candidate.name} · {candidate.areaRadiusFeet && !combat.layout ? "requires positioned combat" : candidate.castingTime}
               </option>
             ))}
           </select>
         </label>
+        {choice === "attack" && canBeReckless && !turn.weaponAttacks && (
+          <label>
+            <input type="checkbox" checked={reckless} disabled={disabled || !budget.ok}
+              onChange={(event) => setReckless(event.target.checked)} />
+            {" "}Reckless Attack (advantage on this attack; incoming attacks have advantage until your next turn)
+          </label>
+        )}
         {areaSpell ? (
           <label className="field">
             <span>Center zone</span>
@@ -233,7 +303,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       )}
       {!budget.ok && <p className="muted small">{budget.error}</p>}
       <div className="decision-actions combat-action-buttons">
-        <button className="primary-button" type="submit" disabled={disabled || !budget.ok || (!target && !origin) || noSlot}>
+        <button className="primary-button" type="submit" disabled={disabled || !budget.ok || (!target && !origin) || noSlot || Boolean(spell && actor?.rage)}>
           {stabilize ? "Stabilize" : spell ? "Cast spell" : "Attack"}
         </button>
         <button className="ghost-button" type="button" disabled={disabled} onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>

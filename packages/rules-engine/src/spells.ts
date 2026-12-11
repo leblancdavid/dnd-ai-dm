@@ -5,7 +5,7 @@
  * utility spells are left to the DM's narration.
  */
 
-import type { Ability, ClassName, Lineage } from "@dnd/shared";
+import type { Ability, ClassName, DamageType, Lineage } from "@dnd/shared";
 import { SPELL_KEYS, type SpellKey } from "@dnd/shared";
 import {
   abilityModifier,
@@ -40,7 +40,7 @@ export interface Spell {
   saveAbility?: Ability;
   /** Damage dice at the spell's base level, e.g. "1d10". */
   damage?: string;
-  damageType?: string;
+  damageType?: DamageType;
   /** A successful save halves the damage instead of negating it. */
   halfOnSave?: boolean;
   /** Healing dice at the spell's base level. */

@@ -1521,6 +1521,123 @@ describe("structured combat", () => {
     assert.deepEqual(live.combat?.combatants.find(({ id }) => id === hero.id)?.conditions, ["dodging"]);
   });
 
+  it("holds an inspired attack before damage, restores the roll from backup, and applies Sneak Attack", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A dungeon gate", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const join = async (name: string, className: "bard" | "rogue") => {
+      const player = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token: player.token, body: { name, className, ancestry: "Human" },
+      });
+      assert.equal(created.status, 200);
+      return { token: player.token, hero: created.body as Character };
+    };
+    const bard = await join("Bri", "bard");
+    const rogue = await join("Rio", "rogue");
+    const leveled = await api("POST", `/api/table/characters/${rogue.hero.id}/xp`, {
+      token: host.token, body: { amount: 300 },
+    });
+    assert.equal(leveled.status, 200);
+    const initiative = [0.99, 0.6, 0];
+    const combat = startCombat({
+      characters: [bard.hero, (leveled.body as { character: Character }).character],
+      monsters: [{ kind: "ogre", count: 1 }], layout: encounterLayout("close-quarters"),
+      rng: () => initiative.shift() ?? 0,
+    });
+    for (const hero of combat.combatants.filter(({ kind }) => kind === "pc")) hero.zoneId = "middle";
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (token: string, body: unknown) => api("POST", "/api/table/combat/actions", { token, body });
+    const bardTurn = combatTurn(combat).id;
+    assert.equal((await act(bard.token, { kind: "inspire", turnId: bardTurn, targetId: bard.hero.id })).status, 409);
+    assert.equal((await act(bard.token, { kind: "inspire", turnId: bardTurn, targetId: rogue.hero.id })).status, 200);
+    assert.equal((await act(bard.token, { kind: "end-turn", turnId: bardTurn })).status, 200);
+    const rogueCombat = (await table(rogue.token)).combat!;
+    const turnId = combatTurn(rogueCombat).id;
+    const ogre = rogueCombat.combatants.find(({ kind }) => kind === "monster")!;
+    assert.equal((await act(rogue.token, { kind: "dash", turnId, bonus: true })).status, 200);
+
+    const rolls = [0.2, 0.99, 0, 0];
+    const random = t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    assert.equal((await act(rogue.token, { kind: "attack", turnId, targetId: ogre.id })).status, 200);
+    const held = await table(rogue.token);
+    const pending = held.combat?.turn?.pendingAttack;
+    assert.ok(pending);
+    assert.equal(random.mock.callCount(), 1);
+    assert.equal(held.combat?.combatants.find(({ id }) => id === ogre.id)?.hp, ogre.hp);
+    assert.equal((await act(rogue.token, { kind: "end-turn", turnId })).status, 409);
+    const finish = { kind: "finish-inspired-attack", turnId, id: pending.id, spend: true };
+    assert.equal((await act(host.token, finish)).status, 403);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201);
+    const copied = (restored.body as SessionResponse).state.combat!;
+    assert.deepEqual(copied.turn?.pendingAttack?.attack, pending.attack);
+    assert.equal(copied.turn?.pendingAttack?.targetId, copied.combatants.find(({ kind }) => kind === "monster")?.id);
+    assert.notEqual(copied.turn?.pendingAttack?.id, pending.id);
+
+    assert.equal((await act(rogue.token, finish)).status, 200);
+    assert.equal((await act(rogue.token, finish)).status, 409);
+    const resolved = await table(rogue.token);
+    assert.equal(random.mock.callCount(), 4);
+    assert.equal(resolved.combat?.turn?.pendingAttack, undefined);
+    assert.equal(resolved.combat?.combatants.find(({ id }) => id === rogue.hero.id)?.inspiration, undefined);
+    assert.equal(resolved.combat?.combatants.find(({ id }) => id === ogre.id)?.hp, ogre.hp - 4);
+    assert.equal(resolved.characters.find(({ id }) => id === bard.hero.id)?.supplies?.inspirationSpent, 1);
+    assert.ok(resolved.messages.some(({ content }) => content.includes("1 Sneak Attack")));
+  });
+
+  it("applies Reckless Attack, Rage damage, and Extra Attack through the normal attack actions", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A ruined watchtower", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const player = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: player.token, body: { name: "Ada", className: "barbarian", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const leveled = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+      token: host.token, body: { amount: 6_500 },
+    });
+    assert.equal(leveled.status, 200);
+    const hero = (leveled.body as { character: Character }).character;
+    const initiative = [0.99, 0];
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => initiative.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0.7);
+    const turnId = combatTurn(combat).id;
+    const ogre = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const act = (body: object) => api("POST", "/api/table/combat/actions", { token: player.token, body: { ...body, turnId } });
+    assert.equal((await act({ kind: "rage" })).status, 200);
+    assert.equal((await act({ kind: "rage" })).status, 409);
+    assert.equal((await act({ kind: "attack", targetId: ogre.id, reckless: true })).status, 200);
+    assert.equal((await act({ kind: "attack", targetId: ogre.id, reckless: true })).status, 409);
+    assert.equal((await act({ kind: "attack", targetId: ogre.id })).status, 200);
+    assert.equal((await act({ kind: "attack", targetId: ogre.id })).status, 409);
+    const after = await table(player.token);
+    assert.equal(after.combat?.combatants.find(({ id }) => id === ogre.id)?.hp, ogre.hp - 26);
+    assert.equal(after.combat?.turn?.weaponAttacks, 2);
+    assert.equal(after.combat?.combatants.find(({ id }) => id === hero.id)?.reckless, true);
+    assert.equal((await act({ kind: "end-turn" })).status, 200);
+    const next = await table(player.token);
+    const actor = next.combat?.combatants.find(({ id }) => id === hero.id);
+    assert.ok(actor?.rage);
+    assert.equal(actor?.reckless, undefined);
+    assert.equal(actor?.hp, hero.hp - 8);
+    assert.equal(next.characters[0].supplies?.rageSpent, 1);
+  });
+
   it("validates targets, spends separate turn resources once, and restores the budget from a backup", async () => {
     const hostResult = await api("POST", "/api/campaigns", {
       body: { setting: "A ruined watchtower", tone: "heroic" },

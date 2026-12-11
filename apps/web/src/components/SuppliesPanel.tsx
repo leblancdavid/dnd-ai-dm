@@ -10,10 +10,11 @@ interface Props {
 
 export default function SuppliesPanel({ character, disabled, onUse }: Props) {
   const [dice, setDice] = useState(1);
-  const { revision, healingPotions, hitDiceSpent, secondWindSpent, equipment } = characterSupplies(character);
+  const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, equipment } = characterSupplies(character);
   const remaining = Math.max(0, character.level - hitDiceSpent);
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
-  const hasShortRestRecovery = secondWindSpent || (character.className === "warlock" && character.slotsUsed.some((used) => used > 0));
+  const hasShortRestRecovery = secondWindSpent || (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
+    (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent));
   const minimumDice = hasShortRestRecovery ? 0 : 1;
   const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || hasShortRestRecovery);
   const diceToSpend = canHeal ? Math.min(remaining, Math.max(minimumDice, dice)) : 0;

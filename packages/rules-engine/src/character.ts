@@ -1,4 +1,4 @@
-import { SKILLS, type Ability, type Character, type ClassName, type CharacterSupplies, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
+import { SKILLS, type Ability, type Character, type ClassName, type CharacterSupplies, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
 import { abilityModifier, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus } from "./feats";
 import { maxSpellLevelFor, normalizePreparedSpells } from "./spells";
@@ -6,6 +6,7 @@ import { LINEAGES, lineageSkillChoices } from "./lineages";
 
 export interface WeaponPreset {
   name: string;
+  damageType: DamageType;
   /** Base damage dice without the ability modifier, e.g. "1d8". */
   damage: string;
   ability: Ability;
@@ -24,15 +25,15 @@ export interface ArmorPreset {
 }
 
 const WEAPONS = {
-  quarterstaff: { name: "Quarterstaff (one-handed)", damage: "1d6", ability: "str" },
-  rapier: { name: "Rapier", damage: "1d8", ability: "dex", finesse: true },
-  club: { name: "Club", damage: "1d4", ability: "str" },
-  dagger: { name: "Dagger", damage: "1d4", ability: "dex", finesse: true },
-  mace: { name: "Mace", damage: "1d6", ability: "str" },
-  scimitar: { name: "Scimitar", damage: "1d6", ability: "dex", finesse: true },
-  shortsword: { name: "Shortsword", damage: "1d6", ability: "dex", finesse: true },
-  longsword: { name: "Longsword (one-handed)", damage: "1d8", ability: "str" },
-  warhammer: { name: "Warhammer (one-handed)", damage: "1d8", ability: "str" },
+  quarterstaff: { name: "Quarterstaff (one-handed)", damage: "1d6", damageType: "bludgeoning", ability: "str" },
+  rapier: { name: "Rapier", damage: "1d8", damageType: "piercing", ability: "dex", finesse: true },
+  club: { name: "Club", damage: "1d4", damageType: "bludgeoning", ability: "str" },
+  dagger: { name: "Dagger", damage: "1d4", damageType: "piercing", ability: "dex", finesse: true },
+  mace: { name: "Mace", damage: "1d6", damageType: "bludgeoning", ability: "str" },
+  scimitar: { name: "Scimitar", damage: "1d6", damageType: "slashing", ability: "dex", finesse: true },
+  shortsword: { name: "Shortsword", damage: "1d6", damageType: "piercing", ability: "dex", finesse: true },
+  longsword: { name: "Longsword (one-handed)", damage: "1d8", damageType: "slashing", ability: "str" },
+  warhammer: { name: "Warhammer (one-handed)", damage: "1d8", damageType: "bludgeoning", ability: "str" },
 } satisfies Record<NonNullable<Equipment["weapon"]>, WeaponPreset>;
 
 const MEDIUM_ARMOR_CLASSES: ClassName[] = ["fighter", "barbarian", "ranger", "cleric", "paladin", "druid"];
@@ -120,7 +121,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["str", "con"],
     skills: ["athletics", "intimidation"],
     armor: { base: 16, addDex: false },
-    weapon: { name: "Longsword", damage: "1d8", ability: "str" },
+    weapon: { name: "Longsword", damage: "1d8", damageType: "slashing", ability: "str" },
     asiLevels: [4, 6, 8, 12, 14, 16, 19],
     blurb: "A disciplined warrior in chain mail. Durable and dependable in a fight.",
   },
@@ -146,7 +147,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["int", "wis"],
     skills: ["arcana", "history", "investigation"],
     armor: { base: 10, addDex: true },
-    weapon: { name: "Fire Bolt", damage: "1d10", ability: "int", range: 120 },
+    weapon: { name: "Fire Bolt", damage: "1d10", damageType: "fire", ability: "int", range: 120 },
     spellcasting: "int",
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "A scholar of the arcane with a fragile body and a devastating mind.",
@@ -174,7 +175,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["str", "dex"],
     skills: ["survival", "nature", "perception"],
     armor: { base: 12, addDex: true },
-    weapon: { name: "Longbow", damage: "1d8", ability: "dex", range: 150, longRange: 600, heavy: true },
+    weapon: { name: "Longbow", damage: "1d8", damageType: "piercing", ability: "dex", range: 150, longRange: 600, heavy: true },
     spellcasting: "wis",
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "A wilderness hunter who reads tracks, terrain and the moods of beasts.",
@@ -188,7 +189,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["str", "con"],
     skills: ["athletics", "survival", "intimidation"],
     armor: { base: 10, addDex: true, addCon: true },
-    weapon: { name: "Greataxe", damage: "1d12", ability: "str", heavy: true },
+    weapon: { name: "Greataxe", damage: "1d12", damageType: "slashing", ability: "str", heavy: true },
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "Unarmoured fury. The biggest hit die and the loudest entrance.",
   },
@@ -224,7 +225,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     abilityPriority: ["str", "cha", "con", "wis", "dex", "int"],
     saveProficiencies: ["wis", "cha"], skills: ["athletics", "persuasion"],
     armor: { base: 16, addDex: false },
-    weapon: { name: "Longsword", damage: "1d8", ability: "str" },
+    weapon: { name: "Longsword", damage: "1d8", damageType: "slashing", ability: "str" },
     spellcasting: "cha", asiLevels: [4, 8, 12, 16, 19],
     blurb: "An armored champion who gains divine magic with experience.",
   },

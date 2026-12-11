@@ -243,6 +243,7 @@ ${MONSTER_KEYS.map(
 - start_combat includes only the heroes in the current scene; only call it when no combat is active. The engine takes over any monster turns that follow.
 - next_turn is a host-directed control. It resolves the current hero's death save when one is due.
 - long_rest restores HP and slots only for heroes who start a rest with at least 1 HP. Resolve any dying heroes before attempting to rest.
+- If a weapon attack is waiting for Bardic Inspiration, leave the attack unresolved. The player decides whether to spend the die before the engine determines the outcome. Do not narrate a hit, a miss, or damage while the roll is pending.
 - award_xp grants experience to one hero or the whole party and recomputes levels automatically. Use it after a fight or milestone, never during combat.
 - roll_dice is for things the other tools do not cover (loot, random events, environmental effects).
 - remember appends a witnessed or learned fact to the campaign continuity notes.`;

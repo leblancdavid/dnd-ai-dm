@@ -14,6 +14,7 @@ export interface Monster {
   attackBonus: number;
   /** Damage dice including the flat modifier, e.g. "1d6+2". */
   damage: string;
+  damageType: "bludgeoning" | "piercing" | "slashing";
   /** Saving throw modifiers for the abilities that spells commonly target. */
   saves?: Partial<Record<Ability, number>>;
   packTactics?: boolean;
@@ -30,6 +31,7 @@ export const BESTIARY = {
     dex: 14,
     attackBonus: 4,
     damage: "1d6+2",
+    damageType: "slashing",
     xp: 50,
     blurb: "Small, cunning, and dangerous in numbers.",
     saves: { dex: 2 },
@@ -42,6 +44,7 @@ export const BESTIARY = {
     dex: 15,
     attackBonus: 4,
     damage: "2d4+2",
+    damageType: "piercing",
     xp: 50,
     blurb: "Pack Tactics: advantage against a target within 5 feet of an active ally in a positioned encounter.",
     packTactics: true,
@@ -55,6 +58,7 @@ export const BESTIARY = {
     dex: 12,
     attackBonus: 3,
     damage: "1d6+1",
+    damageType: "slashing",
     xp: 25,
     blurb: "A desperate opportunist with a blade.",
     saves: { dex: 1 },
@@ -67,6 +71,7 @@ export const BESTIARY = {
     dex: 14,
     attackBonus: 4,
     damage: "1d6+2",
+    damageType: "piercing",
     xp: 50,
     blurb: "Restless bones driven by old magic.",
     saves: { dex: 2, con: 2 },
@@ -79,6 +84,7 @@ export const BESTIARY = {
     dex: 6,
     attackBonus: 3,
     damage: "1d6+1",
+    damageType: "bludgeoning",
     xp: 50,
     blurb: "Slow, relentless, and hard to put down.",
     saves: { con: 3, wis: -1 },
@@ -91,6 +97,7 @@ export const BESTIARY = {
     dex: 14,
     attackBonus: 4,
     damage: "1d4+2",
+    damageType: "piercing",
     xp: 25,
     blurb: "Pack Tactics: advantage against a target within 5 feet of an active ally in a positioned encounter.",
     packTactics: true,
@@ -104,6 +111,7 @@ export const BESTIARY = {
     dex: 12,
     attackBonus: 3,
     damage: "1d6+1",
+    damageType: "piercing",
     xp: 25,
     blurb: "A true believer with a curved dagger.",
     saves: { dex: 1, wis: 1 },
@@ -116,6 +124,7 @@ export const BESTIARY = {
     dex: 15,
     attackBonus: 5,
     damage: "2d6+3",
+    damageType: "piercing",
     xp: 200,
     blurb: "Pack Tactics: advantage against a target within 5 feet of an active ally in a positioned encounter.",
     packTactics: true,
@@ -129,6 +138,7 @@ export const BESTIARY = {
     dex: 8,
     attackBonus: 6,
     damage: "2d8+4",
+    damageType: "bludgeoning",
     xp: 450,
     blurb: "A brute that hits like a falling tree.",
     saves: { con: 3, wis: -1 },
@@ -141,6 +151,7 @@ export const BESTIARY = {
     dex: 10,
     attackBonus: 4,
     damage: "1d10+2",
+    damageType: "piercing",
     xp: 450,
     blurb: "Young, proud, and already breathing fire.",
     saves: { dex: 2, con: 3, wis: 1 },

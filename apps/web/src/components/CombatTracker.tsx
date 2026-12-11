@@ -85,6 +85,9 @@ export default function CombatTracker({
                   </span>
                   <span>AC {ac}{warded ? " (Shield of Faith)" : ""}</span>
                   {combatant.shielded && <span className="conditions">Shield</span>}
+                  {combatant.rage && <span className="conditions">Raging</span>}
+                  {combatant.reckless && <span className="conditions">Reckless</span>}
+                  {combatant.inspiration && <span className="conditions">Inspiration d{combatant.inspiration.sides}</span>}
                   {combatant.conditions.length > 0 && (
                     <span className="conditions">
                       {combatant.conditions.join(", ")}
@@ -100,7 +103,7 @@ export default function CombatTracker({
                   <button
                     className="ghost-button"
                     type="button"
-                    disabled={busy || Boolean(combat.pendingShield)}
+                    disabled={busy || Boolean(combat.pendingShield || combat.turn?.pendingAttack)}
                     onClick={() => onEndConcentration({ id: concentration.id, characterId: combatant.id })}
                   >
                     End concentration
@@ -131,7 +134,7 @@ export default function CombatTracker({
             type="button"
             className="ghost-button"
             onClick={onAdvance}
-            disabled={busy || Boolean(combat.pendingShield)}
+            disabled={busy || Boolean(combat.pendingShield || combat.turn?.pendingAttack)}
           >
             {current?.kind === "pc" && isDying(current) ? "Roll death save" : "Advance turn"}
           </button>

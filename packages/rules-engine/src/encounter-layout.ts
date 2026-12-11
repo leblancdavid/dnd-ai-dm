@@ -83,8 +83,12 @@ export function encounterSpeed(actor: Combatant): number {
 }
 
 export function remainingMovement(state: CombatState, actor: Combatant): number {
+  if (actor.conditions.some((condition) => ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"].includes(condition))) {
+    return 0;
+  }
   const speed = encounterSpeed(actor);
-  return Math.max(0, speed * (state.turn?.dashed ? 2 : 1) - (state.turn?.movementSpent ?? 0));
+  const dashes = state.turn?.dashed ? 1 + (state.turn.extraDashes ?? 0) : 0;
+  return Math.max(0, speed * (1 + dashes) - (state.turn?.movementSpent ?? 0));
 }
 
 export const RETREAT_MOVEMENT_FEET = 5;

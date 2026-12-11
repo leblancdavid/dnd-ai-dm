@@ -53,24 +53,26 @@ export function useSupplies(character: Character, input: UseSuppliesInput, rng: 
     return { ok: false as const, error: "That hero doesn't have enough Hit Dice left." };
   }
   const regainedPactSlots = character.className === "warlock" && character.slotsUsed.some((used) => used > 0);
-  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots) {
+  const regainedInspiration = character.className === "bard" && character.level >= 5 && (next.inspirationSpent ?? 0) > 0;
+  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
   const regainedSecondWind = next.secondWindSpent;
   if (regainedSecondWind) next.secondWindSpent = false;
+  if (regainedInspiration) next.inspirationSpent = 0;
   const modifier = abilityModifier(character.abilities.con);
   const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
   const healing = roll?.rolls.reduce((total, die) => total + Math.max(0, die + modifier), 0) ?? 0;
   const rested = regainedPactSlots ? restoreSpellSlots(character) : character;
   const target = healHero({ ...rested, supplies: next }, healing);
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
-  return { ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action, regainedSecondWind, regainedPactSlots };
+  return { ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action, regainedSecondWind, regainedPactSlots, regainedInspiration };
 }
 
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
-  if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent) return character;
+  if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent && !supplies.inspirationSpent) return character;
   return {
     ...character,
     supplies: {
@@ -78,6 +80,8 @@ export function recoverLongRestSupplies(character: Character): Character {
       revision: supplies.revision + 1,
       hitDiceSpent: Math.max(0, supplies.hitDiceSpent - Math.max(1, Math.floor(character.level / 2))),
       ...(supplies.secondWindSpent && { secondWindSpent: false }),
+      ...(supplies.rageSpent && { rageSpent: 0 }),
+      ...(supplies.inspirationSpent && { inspirationSpent: 0 }),
     },
   };
 }

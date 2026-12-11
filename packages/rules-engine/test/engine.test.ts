@@ -16,6 +16,7 @@ import {
   CLASS_PRESETS,
   combatAttackMode,
   combatArmorClass,
+  combatCheckMode,
   combatSaveMode,
   combatTurn,
   FEATS,
@@ -78,6 +79,7 @@ import {
   spellSaveDC,
   spellSlotsFor,
   spendSpellSlot,
+  spendWeaponAttack,
   useSupplies,
   type Rng,
   type MonsterKey,
@@ -163,6 +165,57 @@ describe("SRD character builds", () => {
 });
 
 describe("supplies and tactical effects", () => {
+  it("applies Rage to Strength rolls and physical damage, and ends it on an inactive turn", () => {
+    const barbarian: Character = { ...character, className: "barbarian", hp: 14, maxHp: 14 };
+    const state = startCombat({
+      characters: [barbarian], monsters: [{ kind: "goblin", count: 1 }], rng: seq(0.99, 0),
+    });
+    const [hero, monster] = state.combatants;
+    const rager = { ...hero, rage: { expiresRound: 11 } };
+    expect(combatCheckMode(rager, "str")).toBe("advantage");
+    expect(combatSaveMode(rager, "str")).toBe("advantage");
+    expect(resolveCombatDamage(rager, 7, false, seq(), "fire").damage).toBe(7);
+    const hit = resolveCombatDamage(rager, 7, false, seq(), "slashing");
+    expect(hit.damage).toBe(3);
+    expect(hit.target.hp).toBe(11);
+    expect(resolveCombatDamage(rager, 28, false, seq(), "piercing").target.rage).toBeUndefined();
+
+    const quiet = { ...state, combatants: [rager, monster] };
+    expect(advanceTurn(quiet).state.combatants[0].rage).toBeUndefined();
+    const attacked = { ...quiet, turn: { ...combatTurn(quiet), attackedHostile: true } };
+    expect(advanceTurn(attacked).state.combatants[0].rage).toEqual(rager.rage);
+    const afterDamage = advanceTurn({ ...state, combatants: [hit.target, monster] }).state;
+    expect(afterDamage.combatants[0].rage).toEqual(rager.rage);
+    expect(afterDamage.combatants[0].tookDamage).toBeUndefined();
+  });
+
+  it("limits Extra Attack to the Attack action and resets the count on the next turn", () => {
+    const fighter = { ...character, level: 5 };
+    const state = startCombat({
+      characters: [fighter], monsters: [{ kind: "goblin", count: 1 }], rng: seq(0.99, 0),
+    });
+    const first = spendWeaponAttack(combatTurn(state), fighter);
+    if (!first.ok) throw new Error(first.error);
+    const second = spendWeaponAttack(first.turn, fighter);
+    if (!second.ok) throw new Error(second.error);
+    expect(second.turn.weaponAttacks).toBe(2);
+    expect(spendWeaponAttack(second.turn, fighter).ok).toBe(false);
+    expect(spendWeaponAttack({ ...combatTurn(state), action: "other" }, fighter).ok).toBe(false);
+    const nextHero = advanceTurn(advanceTurn({ ...state, turn: second.turn }).state).state;
+    expect(combatTurn(nextHero).weaponAttacks).toBeUndefined();
+  });
+
+  it("restores spent Inspiration on a short rest only from level 5", () => {
+    const bard: Character = {
+      ...character, className: "bard", level: 4,
+      supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, inspirationSpent: 1 },
+    };
+    expect(useSupplies(bard, { kind: "short-rest", revision: 0, hitDice: 0 }).ok).toBe(false);
+    const rested = useSupplies({ ...bard, level: 5 }, { kind: "short-rest", revision: 0, hitDice: 0 });
+    expect(rested.ok && rested.target.supplies?.inspirationSpent).toBe(0);
+    expect(recoverLongRestSupplies(bard).supplies?.inspirationSpent).toBe(0);
+  });
+
   it("keeps Shield active against the next monster and expires it when the hero's turn begins", () => {
     const combat = startCombat({
       characters: [character], monsters: [{ kind: "goblin", count: 2 }], rng: seq(0, 0.99, 0.9),
