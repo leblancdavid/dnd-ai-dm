@@ -49,6 +49,8 @@ export function initials(name: string): string {
 const TOOL_LABELS: Record<string, string> = {
   roll_dice: "Rolled dice",
   ability_check: "Ability check",
+  saving_throw: "Saving throw",
+  cast_spell: "Spell cast",
   start_combat: "Combat begins",
   spawn_monster: "Reinforcements",
   attack: "Attack",

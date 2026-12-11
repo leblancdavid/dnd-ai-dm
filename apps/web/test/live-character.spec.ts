@@ -50,8 +50,20 @@ test("enemy options update after moving into melee and spending an attack", asyn
 
   const actions = page.getByRole("form", { name: "Combat actions" });
   await expect(actions.getByRole("combobox", { name: "Target", exact: true })).toHaveValue(target!.id);
-  await actions.getByRole("button", { name: "Attack", exact: true }).click();
+  const rollAttack = actions.getByRole("button", { name: "Roll attack", exact: true });
+  await expect(rollAttack).toHaveAccessibleDescription(/Dice: d20[+-]\d+ to hit · 1d\d+[+-]\d+ damage on hit/);
+  const attackResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/api/table/combat/actions") && response.request().postDataJSON()?.kind === "attack");
+  await rollAttack.click();
+  expect((await attackResponse).ok()).toBe(true);
   await expect(enemies.getByText(/Your action has already been used/)).toBeVisible();
+  const afterAttack = await json<TableState>(await request.get("/api/table", { headers }));
+  const attackMessage = afterAttack.messages.findLast(({ toolEvents }) =>
+    toolEvents.some(({ name }) => name === "attack"));
+  const attack = (attackMessage?.toolEvents[0].result as { attack: { attack: { natural: number; total: number } } }).attack.attack;
+  const attackDice = page.locator(".roll-result").filter({ hasText: /Attack · d20/ }).last();
+  await expect(attackDice.locator(".roll-face")).toHaveText(String(attack.natural));
+  await expect(attackDice.locator("strong")).toHaveText(`= ${attack.total}`);
 
   await page.getByRole("tab", { name: "Character" }).click();
   const prompt = page.getByRole("dialog", { name: "Saving throw" });
@@ -65,6 +77,7 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(page.getByRole("tab", { name: "Character" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Story" }).click();
   await expect(page.getByText(/Guard — Dexterity save for Falling rubble/)).toBeVisible();
+  await expect(page.locator(".roll-result").filter({ hasText: /Save · d20/ })).toBeVisible();
 });
 
 test("open character sheets follow live progression, spell slots, and temporary armor", async ({ page: priestPage, browser, baseURL, request }) => {

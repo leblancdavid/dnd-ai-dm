@@ -628,7 +628,7 @@ export default function TableView({ session, onLeave }: Props) {
     </CombatPromptDialog>
   ) : isMyTurn && needsDeathSave && current && !pendingReaction ? (
     <CombatPromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}>
-      <p>{current.name} · {lifeLabel(lifeAtZero(current))}</p>
+      <p>{current.name} · {lifeLabel(lifeAtZero(current))} · d20</p>
       <button className="primary-button" type="button" disabled={combatInputDisabled}
         onClick={() => void runControl(() => api.combatAction(session.token, {
           kind: "death-save", turnId: combatTurn(combat).id,

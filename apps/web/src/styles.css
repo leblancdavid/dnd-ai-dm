@@ -1711,6 +1711,7 @@ button:disabled {
 
 .tool-chip summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 11px;
@@ -1789,6 +1790,49 @@ button:disabled {
 
 .tool-failed .tool-name {
   color: var(--blood);
+}
+
+.roll-preview strong,
+.roll-result strong {
+  color: var(--gold);
+}
+
+.roll-results {
+  display: grid;
+  flex-basis: 100%;
+  gap: 5px;
+}
+
+.roll-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.roll-face {
+  min-width: 1.5rem;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--recess);
+  text-align: center;
+}
+
+.roll-discarded {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .message:last-child .roll-face {
+    animation: dice-land 220ms ease-out;
+  }
+}
+
+@keyframes dice-land {
+  from { transform: translateY(-3px) rotate(-12deg); opacity: 0.5; }
+  to { transform: none; opacity: 1; }
 }
 
 /* Composer */

@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from "react";
-import { characterSupplies, type Character, type CombatActionInput, type CombatState } from "@dnd/shared";
+import { useId, useRef, useState, type FormEvent } from "react";
+import { ABILITY_LABELS, characterSupplies, type Character, type CombatActionInput, type CombatState } from "@dnd/shared";
 import {
   actionSurgeRemaining,
   characterSpells,
@@ -10,6 +10,7 @@ import {
   currentCombatant,
   encounterDestinations,
   encounterEffectDistance,
+  formatModifier,
   hidingObservers,
   isEncounterExit,
   inspirationDie,
@@ -18,21 +19,54 @@ import {
   layOnHandsRemaining,
   layOnHandsTargets,
   opportunityAttackers,
+  parseDice,
+  rageDamage,
   remainingMovement,
   remainingSlots,
   RETREAT_MOVEMENT_FEET,
   rageUses,
   spellAreaOrigins,
   spellAreaTargets,
+  spellAttackBonus,
+  spellcastingModifier,
+  spellDamageExpression,
+  spellHealingExpression,
   spellRangeFeet,
   spendCombatAction,
   spendWeaponAttack,
   stabilizationTargets,
   supportsCombatSpell,
   weaponAttacksPerAction,
+  type Spell,
 } from "@dnd/rules-engine";
 import CombatEnemyOptions, { combatEnemyLabels } from "./CombatEnemyOptions";
 import LayOnHandsControls from "./LayOnHandsControls";
+
+function actionDice(
+  character: Character,
+  weapon: ReturnType<typeof characterWeapon>,
+  spell: Spell | undefined,
+  slotLevel: number,
+  raging: boolean,
+  stabilize: boolean,
+) {
+  if (stabilize) return "d20 Medicine check";
+  if (!spell) {
+    const damage = parseDice(weapon.damage);
+    const rageBonus = raging && weapon.ability === "str" && !weapon.range ? rageDamage(character.level) : 0;
+    const onHit = damage ? ` · ${damage.count}d${damage.sides}${formatModifier(weapon.modifier + rageBonus)} damage on hit` : "";
+    return `d20${formatModifier(weapon.attackBonus)} to hit${onHit}`;
+  }
+  const healing = spellHealingExpression(spell, slotLevel, spellcastingModifier(character) ?? 0);
+  if (healing) return `${healing} healing`;
+  const damage = spellDamageExpression(spell, character.level, slotLevel);
+  if (spell.resolution === "attack") {
+    const onHit = damage ? ` · ${damage} damage on hit` : "";
+    return `d20${formatModifier(spellAttackBonus(character) ?? 0)} to hit${onHit}`;
+  }
+  if (spell.saveAbility) return `Target ${ABILITY_LABELS[spell.saveAbility]} save (d20)${damage ? ` · ${damage} damage roll` : ""}`;
+  return damage ? `${damage} damage` : null;
+}
 
 interface Props {
   character: Character;
@@ -49,6 +83,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const [inspirationTarget, setInspirationTarget] = useState("");
   const [reckless, setReckless] = useState(false);
   const actionField = useRef<HTMLSelectElement>(null);
+  const dicePreviewId = useId();
   const turn = combatTurn(combat);
   const actor = currentCombatant(combat);
   const enemyLabels = combatEnemyLabels(combat);
@@ -91,6 +126,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const slots = spell ? combatSpellSlotLevels(character, spell) : [];
   const slotLevel = slots.includes(chosenSlot) ? chosenSlot : slots[0];
   const noSlot = Boolean(spell && spell.level > 0 && slotLevel === undefined);
+  const dice = noSlot ? null : actionDice(character, weapon, spell, slotLevel ?? 0, Boolean(actor?.rage), stabilize);
 
   const chooseAction = (action: string, targetId = "") => {
     setChoice(action);
@@ -329,9 +365,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         </p>
       )}
       {!budget.ok && <p className="muted small">{budget.error}</p>}
+      {dice && <p className="roll-preview small" id={dicePreviewId}><strong>Dice:</strong> {dice}</p>}
       <div className="decision-actions combat-action-buttons">
-        <button className="primary-button" type="submit" disabled={disabled || !budget.ok || (!target && !origin) || noSlot || Boolean(spell && actor?.rage)}>
-          {stabilize ? "Stabilize" : spell ? "Cast spell" : "Attack"}
+        <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
+          disabled={disabled || !budget.ok || (!target && !origin) || noSlot || Boolean(spell && actor?.rage)}>
+          {stabilize ? "Roll Medicine check" : spell ? "Cast spell" : "Roll attack"}
         </button>
         <button className="ghost-button" type="button" disabled={disabled} onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
           End turn

@@ -645,6 +645,16 @@ export function spellDamageRoll(
   return rollExpression(expression, rng);
 }
 
+export function spellHealingExpression(
+  spell: Spell,
+  slotLevel: number,
+  castingModifier: number,
+): string | null {
+  if (!spell.heal) return null;
+  const extra = Math.max(0, slotLevel - spell.level) * (spell.upcastDice ?? 0);
+  return diceExpression(spell.heal, extra, castingModifier);
+}
+
 /** Healing dice for a cast, adding the caster's spellcasting modifier. */
 export function spellHealingRoll(
   spell: Spell,
@@ -652,9 +662,8 @@ export function spellHealingRoll(
   castingModifier: number,
   rng: Rng = defaultRng,
 ): Roll | null {
-  if (!spell.heal) return null;
-  const extra = Math.max(0, slotLevel - spell.level) * (spell.upcastDice ?? 0);
-  return rollExpression(diceExpression(spell.heal, extra, castingModifier), rng);
+  const expression = spellHealingExpression(spell, slotLevel, castingModifier);
+  return expression ? rollExpression(expression, rng) : null;
 }
 
 /** Slots still available at a spell level. */

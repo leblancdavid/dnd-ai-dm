@@ -9,6 +9,7 @@ import {
   type DmEvent,
   type ToolEvent,
 } from "@dnd/shared";
+import { rollDice } from "@dnd/rules-engine";
 import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
@@ -241,11 +242,11 @@ async function mockTurn(args: {
 
   const toolEvents: ToolEvent[] = [];
   if (decisionScope !== "party" && /\b(roll|attack|check|fight|hit|search|stealth|persuade|hide|sneak)\b/i.test(lastUser)) {
-    const natural = 1 + Math.floor(Math.random() * 20);
+    const roll = rollDice(1, 20);
     const event: ToolEvent = {
       name: "roll_dice",
       input: { expression: "1d20", reason: "mock check" },
-      result: { ok: true, summary: `Rolled ${natural} on a d20 (mock).` },
+      result: { ok: true, summary: `Rolled ${roll.total} on a d20 (mock).`, roll },
     };
     toolEvents.push(event);
     onEvent({ type: "tool-call", name: event.name, input: event.input });

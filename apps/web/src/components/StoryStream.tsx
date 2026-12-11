@@ -35,7 +35,7 @@ export default function StoryStream({ messages, draft, myPlayerId, visible, toke
     const element = feed.current;
     if (!element || !visible || !pinned.current) return;
     element.scrollTop = atOpening ? 0 : element.scrollHeight;
-  }, [visible, atOpening, messages.length, draft?.text, draft?.tools.length]);
+  }, [visible, atOpening, messages.length, draft?.text, draft?.tools]);
 
   return (
     <div className="story-feed" ref={feed} onScroll={onScroll}>

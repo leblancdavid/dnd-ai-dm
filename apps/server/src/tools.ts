@@ -756,7 +756,7 @@ export function buildTools(
             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled } },
             combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? clearMockery(attacking) : candidate),
           });
-          return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true });
+          return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true, attack: rolled });
         }
         const inspiration = inspirationChoice?.spend && attacking.inspiration ? rollDice(1, attacking.inspiration.sides) : null;
         const attackRoll = inspiration ? { ...rolled, total: rolled.total + inspiration.total, modifier: rolled.modifier + inspiration.total } : rolled;
@@ -1176,6 +1176,7 @@ export function buildTools(
               spell: spell.key,
               slotLevel: slotUsed,
               save,
+              damageRoll: damage,
               damage: hit?.damage ?? 0,
               targetHp: hit?.hp ?? null,
               targetMaxHp: hit?.maxHp ?? null,
