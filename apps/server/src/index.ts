@@ -181,7 +181,7 @@ import { runDmTurn } from "./dm";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, renderNarration } from "./narrator";
-import { generateSceneImage } from "./scene-image";
+import { generateSceneImage, SceneImageError, sceneImagesConfigured } from "./scene-image";
 import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
 import { storyNarration } from "./story-narration";
@@ -397,7 +397,7 @@ function buildState(player: Player): TableState {
     turn: computeTurn(campaign.id),
     onlinePlayerIds: onlinePlayerIds(campaign.id),
     play: playView(play, me.id, me.role),
-    ...(me.role === "dm" && env.openaiKey && { sceneImagesEnabled: true }),
+    ...(me.role === "dm" && sceneImagesConfigured() && { sceneImagesEnabled: true }),
     ...(me.role === "dm" && !env.mock && { combatRulingSuggestionsEnabled: true }),
     ...(me.role === "dm" && play.plan ? { plan: play.plan } : {}),
   };
@@ -1162,6 +1162,7 @@ app.get("/api/table", async (request, reply) => {
 
 const sceneImageParams = z.object({ messageId: z.string().min(1).max(128) });
 const illustratingCampaigns = new Set<string>();
+let illustratingLocally = false;
 
 app.get("/api/table/scene-images/:messageId", async (request, reply) => {
   const auth = authenticate(request);
@@ -1179,10 +1180,6 @@ app.post("/api/table/scene-images/:messageId", async (request, reply) => {
   if (auth.player.role !== "dm") {
     return reply.code(403).send({ error: "Only the host can illustrate a passage." });
   }
-  if (!env.openaiKey) {
-    return reply.code(503).send({ error: "Set OPENAI_API_KEY on the server to generate illustrations." });
-  }
-
   const { messageId } = sceneImageParams.parse(request.params);
   const campaignId = auth.campaign.id;
   const message = getMessage(campaignId, messageId);
@@ -1190,11 +1187,19 @@ app.post("/api/table/scene-images/:messageId", async (request, reply) => {
     return reply.code(404).send({ error: "There is no shared DM narration for this passage." });
   }
   if (message.hasSceneImage) return reply.code(204).send();
+  if (!sceneImagesConfigured()) {
+    return reply.code(503).send({ error: "Set SCENE_IMAGE_LOCAL_URL or OPENAI_API_KEY on the server to generate illustrations." });
+  }
   if (illustratingCampaigns.has(campaignId)) {
     return reply.code(409).send({ error: "An illustration is already being generated for this table." });
   }
+  const useLocalImages = Boolean(env.sceneImageLocalUrl);
+  if (useLocalImages && illustratingLocally) {
+    return reply.code(409).send({ error: "The local image server is illustrating another scene. Try again when it finishes." });
+  }
 
   illustratingCampaigns.add(campaignId);
+  if (useLocalImages) illustratingLocally = true;
   try {
     const image = await generateSceneImage(message.narration);
     if (!saveSceneImage(campaignId, messageId, image)) {
@@ -1205,8 +1210,12 @@ app.post("/api/table/scene-images/:messageId", async (request, reply) => {
     return reply.code(204).send();
   } catch (error) {
     request.log.warn(error, "Scene image generation failed");
-    return reply.code(502).send({ error: "Couldn’t generate an illustration. Try again or check the server’s OpenAI Images access." });
+    if (error instanceof SceneImageError) {
+      return reply.code(error.status).send({ error: error.message });
+    }
+    return reply.code(500).send({ error: "Couldn’t save the scene illustration. Try again." });
   } finally {
+    if (useLocalImages) illustratingLocally = false;
     illustratingCampaigns.delete(campaignId);
   }
 });

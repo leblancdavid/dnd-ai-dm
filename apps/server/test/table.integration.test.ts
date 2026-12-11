@@ -114,7 +114,9 @@ it("attaches a host-generated illustration to shared narration and restores it f
     return Response.json({ data: [{ b64_json: base64 }] });
   });
   const previousKey = env.openaiKey;
+  const previousLocalUrl = env.sceneImageLocalUrl;
   env.openaiKey = "test-image-key";
+  env.sceneImageLocalUrl = "";
   try {
     const campaign = { name: "The Lantern Bridge", setting: "a river village", tone: "hopeful" };
     const host = (await api("POST", "/api/campaigns", { body: campaign })).body as SessionResponse;
@@ -161,6 +163,63 @@ it("attaches a host-generated illustration to shared narration and restores it f
     await assertImage(`/api/table/scene-images/${restoredPassage.id}`, copy.token);
   } finally {
     env.openaiKey = previousKey;
+    env.sceneImageLocalUrl = previousLocalUrl;
+  }
+});
+
+it("uses local scene generation without a key and retries locally after an outage", async (test) => {
+  const { env } = await import("../src/env");
+  const { insertMessage } = await import("../src/db");
+  const { default: sharp } = await import("sharp");
+  const png = await sharp({
+    create: { width: 768, height: 512, channels: 3, background: "navy" },
+  }).png().toBuffer();
+  const previousKey = env.openaiKey;
+  const previousLocalUrl = env.sceneImageLocalUrl;
+  env.openaiKey = "";
+  env.sceneImageLocalUrl = "http://127.0.0.1:1234";
+
+  let online = false;
+  const fetchImage = test.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "http://127.0.0.1:1234/sdapi/v1/txt2img");
+    assert.equal(new Headers(init.headers).has("authorization"), false);
+    assert.match(String(init.body), /Moonlight on the harbor/);
+    if (!online) throw new TypeError("fetch failed");
+    return Response.json({ images: [png.toString("base64")] });
+  });
+
+  try {
+    const campaign = { name: "The Harbor", setting: "a port town", tone: "hopeful" };
+    const host = (await api("POST", "/api/campaigns", { body: campaign })).body as SessionResponse;
+    assert.equal(host.state.sceneImagesEnabled, true);
+    const messageId = randomUUID();
+    insertMessage({
+      id: messageId, campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", content: "Moonlight on the harbor.",
+      narration: ["Moonlight on the harbor."], toolEvents: [], createdAt: new Date().toISOString(),
+    });
+    const url = `/api/table/scene-images/${messageId}`;
+    const auth = { token: host.token };
+    env.openaiKey = "unused-cloud-key";
+    const failed = await api("POST", url, auth);
+    assert.equal(failed.status, 502);
+    assert.match(JSON.stringify(failed.body), /SCENE_IMAGE_LOCAL_URL/);
+    assert.equal(fetchImage.mock.callCount(), 1);
+    assert.equal((await api("GET", url, auth)).status, 404);
+
+    online = true;
+    env.openaiKey = "";
+    assert.equal((await api("POST", url, auth)).status, 204);
+    assert.equal((await api("POST", url, auth)).status, 204);
+    assert.equal(fetchImage.mock.callCount(), 2);
+    const image = await app.inject({ url, headers: { authorization: `Bearer ${host.token}` } });
+    assert.equal(image.statusCode, 200);
+    assert.equal(image.headers["content-type"], "image/webp");
+    const { format, width, height } = await sharp(image.rawPayload).metadata();
+    assert.deepEqual({ format, width, height }, { format: "webp", width: 768, height: 512 });
+  } finally {
+    env.openaiKey = previousKey;
+    env.sceneImageLocalUrl = previousLocalUrl;
   }
 });
 

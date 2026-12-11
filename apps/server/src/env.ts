@@ -20,6 +20,7 @@ const openaiKey = process.env.OPENAI_API_KEY?.trim() ?? "";
 export const env = {
   port: Number(process.env.PORT ?? 8787),
   openaiKey,
+  sceneImageLocalUrl: process.env.SCENE_IMAGE_LOCAL_URL?.trim() ?? "",
   model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
   chatGptModel: process.env.CHATGPT_MODEL?.trim() ?? "",
   dmMode,

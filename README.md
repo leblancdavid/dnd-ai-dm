@@ -81,10 +81,10 @@ invent a roll or quietly heal a character.
   short or long rest.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call.
-- **Scene illustrations** — with `OPENAI_API_KEY` configured, the host can
-  choose **Illustrate scene** under a public DM passage. OpenAI Images uses that
-  passage to generate artwork while play continues. Everyone sees the finished
-  image in the story feed, and it travels with the campaign backup.
+- **Scene illustrations** — the host can choose **Illustrate scene** under a
+  public DM passage when [local Stable Diffusion](#local-scene-illustrations)
+  or OpenAI Images is configured. Play can continue during generation.
+  Everyone sees the saved image, and it travels with the campaign backup.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
   characters, victory/defeat and manual end-combat. **Enemy turns are resolved
   deterministically by the engine**, never by the model: the server rolls each
@@ -299,6 +299,7 @@ rather than trusting the model.
 | --- | --- | --- |
 | `OPENAI_API_KEY` | — | Enables AI campaign generation, live narration, and on-demand scene illustrations via OpenAI Images. Image requests are billed separately from ChatGPT subscriptions. |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Any chat model that supports tool calls. |
+| `SCENE_IMAGE_LOCAL_URL` | — | Base URL of a local Stable Diffusion WebUI-compatible server. When set, all scene images use this server. |
 | `DM_MODE` | `auto` | `auto` = OpenAI when a key exists, else mock; `openai` = require a key; `mock` = always canned; `chatgpt` = host signs in to use their plan. |
 | `CHATGPT_MODEL` | automatic | Optional model slug override for `chatgpt` mode. Leave unset to use the host console or **Settings → ChatGPT model**. |
 | `PORT` | `8787` | API and production client port. |
@@ -306,6 +307,32 @@ rather than trusting the model.
 
 Campaigns, players, characters, messages and combat state live in that single
 SQLite file. Delete it to reset.
+
+### Local scene illustrations
+
+Run an image model on the machine hosting Lorekeeper to avoid per-image API
+fees. For Windows with an NVIDIA GPU:
+
+1. Download the Windows CUDA build of
+   [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases)
+   and extract its matching CUDA runtime archive alongside `sd-server.exe`.
+2. Download the
+   [Stable Diffusion 1.5 checkpoint](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/blob/main/v1-5-pruned-emaonly.safetensors)
+   and start the server from the folder you extracted:
+
+   ```powershell
+   .\sd-server.exe --listen-ip 127.0.0.1 --listen-port 1234 -m "C:\path\to\v1-5-pruned-emaonly.safetensors"
+   ```
+
+3. Set `SCENE_IMAGE_LOCAL_URL=http://127.0.0.1:1234` in Lorekeeper’s `.env`,
+   restart Lorekeeper, then click **Illustrate scene** under a shared DM passage.
+   An existing WebUI-compatible server with `/sdapi/v1/txt2img` works too.
+
+The local server generates one 768×512 image per click. Lorekeeper stores it as
+a compact WebP and reuses it for everyone at the table. The first request may
+take longer while the model loads. If the local server is offline or its model
+fails, the host sees an error instead of incurring an OpenAI charge. Narration
+still uses the configured `DM_MODE`.
 
 ## Scripts
 
