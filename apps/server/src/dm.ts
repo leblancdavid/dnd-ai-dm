@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { openai } from "@ai-sdk/openai";
 import { streamText } from "ai";
 import {
@@ -31,6 +32,13 @@ interface SkillActions {
   skillActions?: { characterId: string; playerId: string; text: string }[];
   recordedChecks?: SkillCheckRound["results"];
 }
+
+const storyBeatFocus = [
+  "When it fits, let a short line of NPC dialogue carry the beat.",
+  "When it fits, open with an observable reaction to the players' actions.",
+  "When it fits, lead with a sensory detail that tells players something useful about the scene.",
+  "When it fits, open with the immediate consequence and let the atmosphere follow.",
+];
 
 /**
  * Runs one DM turn. With OpenAI this streams multi-step tool calling; in mock
@@ -79,6 +87,7 @@ export async function runDmTurn(args: SkillActions & {
       ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. The host records these changes and awards supplies through the journal.`
       : "",
     instruction ? `## This turn\n${instruction}` : "",
+    storyBeatFocus[randomInt(storyBeatFocus.length)],
   ]
     .filter(Boolean)
     .join("\n\n");

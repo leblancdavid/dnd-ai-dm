@@ -1017,9 +1017,14 @@ async function runTurnChain(
       const player = players.find(({ id }) => id === action.playerId);
       return player?.characterId ? [{ ...action, characterId: player.characterId, name: player.name }] : [];
     });
+    const scheduledHandoff = scene && scene === currentScene?.location && !before?.active &&
+      play.session.spotlightTarget !== undefined &&
+      (play.session.spotlightRounds ?? 0) + Number(rotateScene) >= play.session.spotlightTarget
+      ? play.session.partyScenes?.[1] : undefined;
+    let stagedHandoff: string | undefined;
     const result = initialInstruction && await runDmTurn({
       ...turn,
-      tools: buildTools(context, (input) => {
+      tools: buildTools(context, (input, handoff) => {
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
         const scenes = stagedScenes ?? play.session.partyScenes;
         const check = { ...play, session: { ...play.session, partyScenes: scenes } };
@@ -1027,7 +1032,13 @@ async function runTurnChain(
           return "Choose an eligible player seat or a recorded scene with players.";
         }
         const next = check.session.decision!;
-        if (next.scene !== scenes?.[0]?.location) {
+        if (handoff && (!scheduledHandoff || next.scene !== scheduledHandoff.location ||
+          input.playerId !== null || input.responders ||
+          !sameSceneGroup(currentScene, scenes?.[0]) || !sameSceneGroup(scheduledHandoff, scenes?.[1]) ||
+          !storyNarration(handoff).length)) {
+          return "Only include sceneHandoff for a scheduled cut to the next whole group. Otherwise, ask the current scene without it.";
+        }
+        if (!handoff && next.scene !== scenes?.[0]?.location) {
           return "Only prompt heroes in the current scene. The table handles scene handoffs.";
         }
         if (answeredDecision && next.scene === answeredDecision.scene &&
@@ -1037,6 +1048,7 @@ async function runTurnChain(
           return "These players already answered that question. Resolve their actions and ask only about a new situation.";
         }
         stagedDecision = input;
+        stagedHandoff = handoff;
         return null;
       }, decisionScope === "party", {
         combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
@@ -1076,7 +1088,10 @@ async function runTurnChain(
         play.session.partyScenes?.length ? [
           `Recorded split: ${JSON.stringify(play.session.partyScenes)}.`,
           scene ? `Resolve only the submitted actions at ${scene}.` : "",
-          "Stay with the current group. The table schedules handoffs and will ask for a separate transition when it is time to cut away.",
+          scheduledHandoff ? [
+            `A cut to ${JSON.stringify(scheduledHandoff)} is due once this group's actions are resolved, unless combat starts, the scene groups change, or an immediate targeted follow-up is needed.`,
+            "Stream only the current group's outcome as story prose. Then call ask_player with playerId null and the incoming scene's exact location. In sceneHandoff, write 1–3 sentences reminding the incoming heroes of their established immediate goal and what they can see happening now. The table adds the transition line. Stay in their perspective, don't resolve new actions, and put their question and choices only in the tool arguments.",
+          ].join(" ") : "Stay with the current group. The table schedules handoffs.",
         ].filter(Boolean).join(" ") : "",
       ].filter(Boolean).join("\n"),
       decisionScope,
@@ -1135,9 +1150,9 @@ async function runTurnChain(
         `The scene shifts to ${incoming.location}, where we find ${heroes}.`,
       ];
       const bridge = openings[randomInt(openings.length)];
-      stagedDecision = undefined;
-      let handoffText = "";
-      if (!env.mock) {
+      let handoffText = stagedHandoff ?? "";
+      if (!handoffText) stagedDecision = undefined;
+      if (!handoffText && !env.mock) {
         try {
           const { ask_player } = buildTools(context, (input) => {
             if (input.playerId !== null || input.responders || (input.scene && input.scene !== incoming.location)) {

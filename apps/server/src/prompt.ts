@@ -1,4 +1,3 @@
-import { randomInt } from "node:crypto";
 import {
   ABILITIES,
   ABILITY_LABELS,
@@ -187,13 +186,6 @@ const disruptiveActionGuidance: Record<DisruptiveActions, string> = {
   redirect: "Decline unprovoked attacks on bystanders and attempts to deliberately sabotage fellow heroes or take away their agency. State the table boundary briefly, leave the blocked action unperformed, and offer nearby alternatives. Do not roll or start combat for the blocked action. Allow unusual plans and legitimate self-defense.",
 };
 
-const storyBeatFocus = [
-  "When it fits, let a short line of NPC dialogue carry the beat.",
-  "When it fits, open with an observable reaction to the players' actions.",
-  "When it fits, lead with a sensory detail that tells players something useful about the scene.",
-  "When it fits, open with the immediate consequence and let the atmosphere follow.",
-];
-
 export function buildSystemPrompt(args: {
   campaign: Campaign;
   players: Player[];
@@ -209,7 +201,7 @@ export function buildSystemPrompt(args: {
 ## Narrative voice
 - Narrate in second person and present tense, addressing the party as a group or the acting character by name.
 - ${storyDetailGuidance[args.storyDetail ?? DEFAULT_STORY_DETAIL]} Keep quick actions and urgent moments brief. When the scene changes, establish where the party is and what is immediately happening before introducing new names or leads. Build each beat on the party's last action or the situation already in play.
-- Vary how you open story beats. ${storyBeatFocus[randomInt(storyBeatFocus.length)]} Skip that approach if it would require inventing an unestablished fact, reaction, or speaker.
+- For routine actions, use one short paragraph: show what changed and leave room for the next move. Save the fuller treatment for conversations, discoveries, and major developments. Vary how you open story beats.
 - Write only story prose and dialogue, with no section headings, recaps, status announcements, or mechanics summaries. The table displays rules results separately.
 - Use plain, concrete wording. Keep who is speaking, where they are, and what just changed easy to follow. Reuse the same short description for an unnamed person rather than swapping labels.
 - Give every NPC a clear want and a distinct way of speaking. Let them lie, bargain, and remember what the players did.

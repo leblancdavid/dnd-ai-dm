@@ -288,7 +288,7 @@ export function resolveSkillCheck(
 
 export function buildTools(
   ctx: ToolContext,
-  stageDecision?: (input: RequestDecisionInput) => string | null,
+  stageDecision?: (input: RequestDecisionInput, sceneHandoff?: string) => string | null,
   resolvingPartyDecision = false,
   options?: {
     combatParty?: () => Character[];
@@ -452,11 +452,14 @@ export function buildTools(
     }) }),
     ask_player: tool({
       description: "In free play, ask a question with two to four concrete, distinct actions that fit the current situation. Target one seat or a group in the same scene. Use after resolving the current action, then wait.",
-      parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }),
-      execute: async (input) => {
+      parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
+        sceneHandoff: z.string().trim().min(1).max(600).optional()
+          .describe("Only for a scheduled cut: brief narration from the incoming group's perspective, before its question."),
+      }),
+      execute: async ({ sceneHandoff, ...input }) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
         if (!stageDecision) return fail("No decision can be opened right now.");
-        const error = stageDecision(input);
+        const error = stageDecision(input, sceneHandoff);
         return error ? fail(error) : ok("The table will wait for the requested answers.");
       },
     }),
