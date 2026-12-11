@@ -31,6 +31,7 @@ import {
 } from "@dnd/rules-engine";
 import { api } from "../api";
 import { randomCharacterName } from "../character-names";
+import { characterProfileAppearance, randomCharacterProfile } from "../character-profiles";
 import { mod, signed } from "../format";
 import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
 
@@ -65,7 +66,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [rolls, setRolls] = useState<Partial<Record<ClassName, AbilityScores>>>({});
   const [assigned, setAssigned] = useState<AbilityScores>();
   const [backstory, setBackstory] = useState("");
-  const [profile, setProfile] = useState<CharacterProfile>({});
+  const [profileDraft, setProfileDraft] = useState<CharacterProfile>({});
+  const [appearanceVariant, setAppearanceVariant] = useState<number>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,6 +81,10 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     : assigned ?? (method === "rolled" ? rolls[className] : undefined) ?? standardArrayFor(preset);
 
   const ancestryChoice = quick && lineageKey === "custom" ? "human" : lineageKey;
+  const profile = appearanceVariant === undefined ? profileDraft : {
+    ...profileDraft,
+    appearance: characterProfileAppearance(ancestryChoice, appearanceVariant),
+  };
   const displayName = name ?? (quick ? generatedName : "");
   const [firstBonus, secondBonus] = preset.abilityPriority.filter((ability) => ability !== "cha");
   const lineage: Lineage | undefined = ancestryChoice === "custom" ? undefined
@@ -107,6 +113,18 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const weapon = characterWeapon(preview);
   const validBasics = Boolean(input.name && ancestry);
   const atReview = step === STEPS.length - 1;
+
+  const updateProfile = (next: CharacterProfile) => {
+    if (next.appearance !== profile.appearance) setAppearanceVariant(undefined);
+    setProfileDraft(next);
+  };
+
+  const rollProfile = () => {
+    if (submitting) return;
+    const rolled = randomCharacterProfile(ancestryChoice, profile);
+    setAppearanceVariant(rolled.appearanceVariant);
+    setProfileDraft({ background: rolled.background });
+  };
 
   const changeMode = (nextQuick: boolean) => {
     if (quick === nextQuick) return;
@@ -238,7 +256,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
       {quick && (
         <details className="creator-options">
           <summary>Character profile (optional)</summary>
-          <CharacterProfileFields profile={profile} onChange={setProfile} />
+          <CharacterProfileFields profile={profile} onChange={updateProfile} onRandomize={rollProfile} />
         </details>
       )}
 
@@ -356,7 +374,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
             ))}
           </div>
         </details>
-        <CharacterProfileFields profile={profile} onChange={setProfile} />
+        <CharacterProfileFields profile={profile} onChange={updateProfile} onRandomize={rollProfile} />
         <label className="field">
           <span>Backstory (optional)</span>
           <textarea

@@ -29,6 +29,8 @@ test("guided build preserves choices when going back and saves the reviewed char
   await page.getByText("Customize ability scores").click();
   await page.getByLabel("Dexterity base score").selectOption("14");
   await next.click();
+  await page.getByRole("button", { name: "Random profile", exact: true }).click();
+  await expect(page.getByLabel("Appearance (optional)")).not.toHaveValue("");
   await page.getByLabel("Appearance (optional)").fill("A silver clasp holds their cloak.");
   await page.getByLabel("Public background (optional)").fill("They worked on the river ferries.");
   await page.getByLabel("Backstory (optional)").fill("Looking for a missing sibling.");
@@ -82,6 +84,48 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   expect(new Set(character.skills).size).toBe(4);
   expect(character.preparedSpells.length).toBeGreaterThan(0);
   await expect(page.locator(".sheet").getByRole("heading", { name: character.name })).toBeVisible();
+});
+
+test("random profiles follow ancestry while preserving player edits", async ({ page, request }) => {
+  await joinBuilder(page, request);
+  await page.getByRole("button", { name: "Quick build", exact: true }).click();
+  const ancestry = page.getByRole("combobox", { name: "Ancestry", exact: true });
+  await ancestry.selectOption("dragonborn");
+  await page.getByText("Character profile (optional)", { exact: true }).click();
+  const randomize = page.getByRole("button", { name: "Random profile", exact: true });
+  const appearance = page.getByLabel("Appearance (optional)");
+  const background = page.getByLabel("Public background (optional)");
+
+  await randomize.click();
+  await expect(appearance).toHaveValue(/scales|muzzle/i);
+  await expect(background).not.toHaveValue("");
+  const firstAppearance = await appearance.inputValue();
+  const firstBackground = await background.inputValue();
+  await randomize.click();
+  await expect(appearance).not.toHaveValue(firstAppearance);
+  await expect(background).not.toHaveValue(firstBackground);
+
+  await background.fill("They repair old musical instruments.");
+  await ancestry.selectOption("tiefling");
+  await expect(appearance).toHaveValue(/horn/i);
+  await expect(background).toHaveValue("They repair old musical instruments.");
+
+  await appearance.fill("Their scarf is covered in tiny stars.");
+  await ancestry.selectOption("high_elf");
+  await expect(appearance).toHaveValue("Their scarf is covered in tiny stars.");
+  await randomize.click();
+  await expect(appearance).toHaveValue(/pointed ear/i);
+  const rolledAppearance = await appearance.inputValue();
+  const rolledBackground = await background.inputValue();
+  const created = page.waitForResponse((response) =>
+    response.url().endsWith("/api/table/characters") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Create character", exact: true }).click();
+  const response = await created;
+  expect(response.ok(), await response.text()).toBe(true);
+  expect(await response.json()).toMatchObject({
+    lineage: { key: "high_elf" },
+    profile: { appearance: rolledAppearance, background: rolledBackground },
+  });
 });
 
 test("quick build rerolls names and saves an edited name", async ({ page, request }) => {
