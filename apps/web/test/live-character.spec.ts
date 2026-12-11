@@ -1,10 +1,43 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
+import { STORY_PAGE_SIZE } from "@dnd/shared";
 import type { Character, SessionResponse, TableState } from "@dnd/shared";
 
 test.use({
   baseURL: async ({}, use) => {
     await use(`http://127.0.0.1:${process.env.LOREKEEPER_TEST_PORT}`);
   },
+});
+
+test("older story entries load on demand from the History tab", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` },
+    data: { status: "active" },
+  }));
+  const backup = await json<Record<string, unknown>>(await request.get("/api/table/export", {
+    headers: { authorization: `Bearer ${host.token}` },
+  }));
+  const messages = Array.from({ length: STORY_PAGE_SIZE + 1 }, (_, index) => ({
+    id: `entry-${index}`, campaignId: host.state.campaign.id, role: "assistant",
+    authorId: null, authorName: "Dungeon Master", content: `Log entry ${index}`,
+    toolEvents: [], createdAt: new Date().toISOString(),
+  }));
+  const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", {
+    data: { ...backup, messages },
+  }));
+  await openTable(page, restored);
+  await expect(page.getByText(`Log entry ${STORY_PAGE_SIZE}`, { exact: true })).toBeAttached();
+  await expect(page.getByText("Log entry 0", { exact: true })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "History" }).click();
+  await page.getByRole("button", { name: "Older entries" }).click();
+  await expect(page.getByText("Log entry 0", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Older entries" })).toBeDisabled();
+  await page.getByRole("button", { name: "Newer entries" }).click();
+  await expect(page.getByRole("button", { name: "Newer entries" })).toBeDisabled();
+  await expect(page.locator("#view-History").getByText(`Log entry ${STORY_PAGE_SIZE}`, { exact: true })).toBeVisible();
 });
 
 async function json<T>(response: APIResponse): Promise<T> {
