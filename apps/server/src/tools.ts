@@ -607,9 +607,11 @@ export function buildTools(
 
     start_combat: tool({
       description:
-        "Start combat and roll initiative. Supply either monsters or a single named bystander the player can already reach. A bystander flees on their turn. For established monsters, set fixedRoster. Only call when no combat is active.",
+        "Start combat and roll initiative. Include a public leadIn so players know what turns the scene into a fight. Supply either monsters or a single reachable bystander. For established monsters, set fixedRoster. Only call when no combat is active.",
       parameters: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
+        leadIn: z.string().trim().min(1).max(500).optional()
+          .describe("Write 1–3 new sentences of public story: an observable cue, the immediate stakes, and what tips this moment into combat. Stop before any blows land. Do not reveal hidden attackers or unconfirmed numbers."),
         monsters: EncounterMonstersSchema.optional().describe("Monster groups the fight is based on. Omit for a bystander."),
         bystander: z.string().trim().min(1).max(80).optional()
           .describe("Public name or familiar description of one reachable noncombatant; capitalize the first letter. Omit monsters and layout."),
@@ -621,7 +623,7 @@ export function buildTools(
         ambushBy: AmbushSideSchema.optional()
           .describe("Roll Stealth against passive Perception when this whole side is attempting an ambush. Omit manual surprise."),
       }),
-      execute: async ({ reason, monsters, bystander, layout, fixedRoster, surprise, ambushBy }) => {
+      execute: async ({ reason, leadIn, monsters, bystander, layout, fixedRoster, surprise, ambushBy }) => {
         if (bystander ? monsters || layout : !monsters) {
           return fail("Choose either a single bystander without a layout or a monster roster.");
         }
@@ -677,7 +679,7 @@ export function buildTools(
           .join("; ");
         return ok(
           `Combat begins (${reason}). ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}Initiative: ${order}. First in initiative: ${first?.name} (${first?.id}).`,
-          { combat, encounter, ...(ambush && { ambush: { checks: ambush.checks, defenders: ambush.defenders } }) },
+          { combat, encounter, ...(leadIn && { leadIn }), ...(ambush && { ambush: { checks: ambush.checks, defenders: ambush.defenders } }) },
         );
       },
     }),

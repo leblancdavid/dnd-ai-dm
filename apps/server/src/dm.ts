@@ -275,11 +275,19 @@ export async function runDmTurn(args: SkillActions & {
             result: value,
           });
         }
+        const combatLeadIn = part.toolName === "start_combat" && value && typeof value === "object" &&
+          "ok" in value && value.ok && "leadIn" in value && typeof value.leadIn === "string" ? value.leadIn : undefined;
+        if (combatLeadIn) {
+          const passage = `${text.trim() ? "\n\n" : ""}${combatLeadIn}\n\n`;
+          text += passage;
+          onEvent({ type: "text", value: passage });
+        }
         onEvent({
           type: "tool-result",
           name: part.toolName ?? "tool",
           result: value,
         });
+        if (combatLeadIn) return { text: fixSentenceSpacing(text.trim()), toolEvents };
         // Tools may have changed HP, combat or the party; push fresh state.
         onEvent({
           type: "state",
@@ -327,7 +335,7 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
     "This campaign was prepared before play. Its history, NPC motives, clues, encounters, and rewards are true in the world but are not automatically known to the party. Improvise reactions to player choices within the plan and use its detour guidance. Do not rewrite the plot or add new major arcs. Reveal information through play and respect outcomes already established in play.",
     "Use the current milestone's skillChallenges where present. When a trigger is plausible from the current scene, put the evidence, resistance, or hazard in view. For an offered action that matches the challenge, use its check in suggestionChecks; for a submitted custom action that matches, request the check before narrating what happens. Adjust the skill or base DC to a genuinely different approach or changed circumstances. Use success or setback to change the fiction after the roll. Treat these as opportunities, not required steps, and adjudicate other consequential attempts even if they aren't planned.",
     "When a scene stalls or wraps up, look to the relevant milestone, encounter aftermath, or detour guidance for what the characters can observe next. Use an essential clue's prepared fallback when its ordinary route was missed and the fallback fits what has happened. Let side work end without making it a prerequisite. If the party has already achieved the objective or settled it another way, show the resulting outcome rather than replaying the prepared route.",
-    "Keep the immediate main-story objective and its stakes apparent in the fiction. Let discoveries change the party's options. Offer side quests alongside a visible main route. When the party reaches a prepared main-story encounter's trigger, show the opposition and what it threatens. If the heroes meet active resistance and combat follows, call start_combat with the prepared roster as the starting point. Use mainStory.climax when available and show the visible consequences of the party's choices.",
+    "Keep the immediate main-story objective and its stakes apparent in the fiction. Let discoveries change the party's options. Offer side quests alongside a visible main route. When the party reaches a prepared encounter's setup, show its warning signs and give players a decision if there is still time to act. Once the trigger brings active resistance, call start_combat with a public leadIn and the prepared roster as the starting point. Use mainStory.climax when available and show the visible consequences of the party's choices.",
     pacing
       ? `Aim for about ${plan.oneOffHours} hour(s) of real table play. Use oneOffRoute as the normal progression: opening (~${pacing.opening} min), ${pacing.beats.map(({ kind, minutes }) => `${kind} (~${minutes} min)`).join(", ")}, then payoff (~${pacing.payoff} min). These are planning estimates, not timers. Use the history and recorded progress to continue from the last unresolved beat. Present each puzzle's situation and observable clues, then pause for a real player decision before revealing the result. Reward a working solution immediately and use a fallback if a puzzle stalls or the party takes another route. Put prepared battle objectives and terrain into play so decisions matter during combat. When progress is quick, give established consequences and tactical choices room to play out; when play is slow, make the next clue or trade-off clearer and trim optional scenes. Never delay an earned success to fill time or replay a beat the party already resolved or bypassed.`
       : "",

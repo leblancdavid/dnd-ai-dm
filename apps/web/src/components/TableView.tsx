@@ -371,7 +371,7 @@ export default function TableView({ session, onLeave }: Props) {
         }
         case "message": {
           setState((previous) =>
-            previous
+            previous && (!event.updated || previous.messages.some(({ id }) => id === event.message.id))
               ? {
                   ...previous,
                   messages: upsertMessage(previous.messages, event.message),
@@ -379,7 +379,7 @@ export default function TableView({ session, onLeave }: Props) {
               : previous,
           );
           if (event.message.role === "assistant") {
-            setDraft(null);
+            if (!event.updated) setDraft(null);
             const messageId = event.message.id;
             const acknowledge = narratesForTable ? () => acknowledgeNarration(messageId) : undefined;
             const playback = draftPlayback?.messageId === messageId ? draftPlayback : undefined;

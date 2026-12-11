@@ -200,6 +200,7 @@ import {
   newId,
   saveCampaignPlay,
   saveCombat,
+  saveMessageNarration,
   saveSceneImage,
   setPlayerCharacter,
   setPlayerName,
@@ -217,6 +218,7 @@ import {
   importCampaign,
 } from "./campaign-archive";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
+import { combatScene, defaultCombatLeadIn, narrateCombat } from "./combat-narration";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type PartyDecisionResponse } from "./dm";
 import { env } from "./env";
@@ -759,6 +761,60 @@ function persistCombat(campaignId: string, combat: CombatState): void {
   saveCombat(campaignId, combat.active ? combat : null);
 }
 
+function insertCombatMessage(message: ChatMessage): void {
+  if (env.mock) message.narration = storyNarration(message.content);
+  insertMessage(message);
+}
+
+type CombatBeat = { message: ChatMessage; scene: ReturnType<typeof combatScene> };
+const combatNarrationQueues = new Map<string, CombatBeat[]>();
+
+function publishCombatMessages(messages: ChatMessage[], combat: CombatState): void {
+  for (const message of messages) broadcastMessage(message);
+  if (env.mock || !messages.length) return;
+  const campaignId = messages[0].campaignId;
+  const scene = combatScene(combat);
+  const beats = messages.map((message) => ({ message, scene }));
+  const queue = combatNarrationQueues.get(campaignId);
+  if (queue) {
+    queue.push(...beats);
+  } else {
+    combatNarrationQueues.set(campaignId, beats);
+    // Hero and automatic enemy turns resolve synchronously. Gather them into
+    // one request while publishing the dice results and controls immediately.
+    queueMicrotask(() => void drainCombatNarration(campaignId, beats));
+  }
+}
+
+async function drainCombatNarration(campaignId: string, queue: CombatBeat[]): Promise<void> {
+  try {
+    while (queue.length) {
+      const batch = queue.splice(0, 12);
+      const recentStory = getStoryPage(campaignId, null, 15, batch[0].message.id).messages
+        .filter(({ narration }) => narration?.length)
+        .slice(-3).map(({ narration }) => narration!.join(" ").slice(0, 600));
+      const language = getCampaignPlay(campaignId).session.storyLanguage;
+      const prose = await narrateCombat(batch.map(({ message, scene }) => ({ result: message.content, scene })),
+        recentStory, language).catch((error) => {
+        app.log.warn(error, "Combat narration unavailable");
+        return new Map<number, string>();
+      });
+      for (const [index, { message }] of batch.entries()) {
+        const beat = prose.get(index);
+        const narration = (beat && storyNarration(beat)) || [];
+        const updated = narration.length
+          ? { ...message, content: `${beat}\n\n${message.content}`, narration }
+          : { ...message, narration: storyNarration(message.content) };
+        if (saveMessageNarration(updated)) broadcast(campaignId, { type: "message", message: updated, updated: true });
+      }
+    }
+  } catch (error) {
+    app.log.error(error, "Could not save combat narration");
+  } finally {
+    combatNarrationQueues.delete(campaignId);
+  }
+}
+
 function combatOutcomeMessage(campaignId: string, outcome: "victory" | "defeat" | "retreat", state: CombatState): ChatMessage {
   if (outcome === "retreat") return dmMessage(campaignId, "**Retreat.** No heroes remain in the fight. Any downed heroes were left behind.");
   if (outcome === "defeat") return dmMessage(campaignId, "**Defeat.** The party is down, and combat ends.");
@@ -767,7 +823,7 @@ function combatOutcomeMessage(campaignId: string, outcome: "victory" | "defeat" 
     return dmMessage(campaignId, "The confrontation ends.");
   }
   const loot = rollEncounterLoot(state);
-  const message = dmMessage(campaignId, "**Victory.** The last enemy falls, and combat ends.");
+  const message = dmMessage(campaignId, "**Victory.** No enemies remain in the fight.");
   if (loot) {
     const gold = Math.floor(loot.silverValue / 10);
     const silver = loot.silverValue % 10;
@@ -864,9 +920,9 @@ function persistMonsterTurn(
   inTransaction(() => {
     if (reaction?.updatedCaster) updateCharacter(reaction.updatedCaster);
     persistCombat(campaignId, result.state);
-    for (const message of messages) insertMessage(message);
+    for (const message of messages) insertCombatMessage(message);
   });
-  for (const message of messages) broadcast(campaignId, { type: "message", message });
+  publishCombatMessages(messages, result.state);
 }
 
 function conditionSaveMessage(campaignId: string, saves: MonsterTurnResult["conditionSaves"]): ChatMessage | null {
@@ -1025,6 +1081,7 @@ async function runTurnChain(
   broadcastTurn(campaignId);
   broadcastState(campaignId);
 
+  let openingCombat: string | undefined;
   try {
     const campaign = getCampaign(campaignId);
     if (!campaign) return;
@@ -1073,9 +1130,18 @@ async function runTurnChain(
     const messageId = newId();
     let draftText = "";
     const onEvent = (event: DmEvent) => {
+      if (event.type === "tool-call" && event.name === "start_combat") return;
+      if (event.type === "tool-result" && event.name === "start_combat" && !before?.active &&
+        event.result && typeof event.result === "object" && "ok" in event.result && event.result.ok) {
+        openingCombat = "leadIn" in event.result && typeof event.result.leadIn === "string"
+          ? event.result.leadIn : defaultCombatLeadIn;
+      }
+      // Save and publish the opening story before revealing the encounter or
+      // letting the first enemy act. Its initiative record is in the saved message.
+      if (openingCombat && (event.type === "state" || (event.type === "tool-result" && event.name === "start_combat"))) return;
       // Tools have finished saving their results; publish those changes while
       // the DM is still streaming the rest of the turn.
-      if (event.type === "tool-result") broadcastState(campaignId);
+      if (event.type === "tool-result" && !openingCombat) broadcastState(campaignId);
       broadcast(campaignId, event);
       if (event.type !== "text") return;
       const draft = narrationDrafts.get(campaignId);
@@ -1242,6 +1308,10 @@ async function runTurnChain(
 
     const finalResult = result || { text: "", toolEvents: [] };
     let narration = result ? storyNarration(result.text) : [];
+    if (openingCombat && !narration.length) {
+      finalResult.text = openingCombat;
+      narration = storyNarration(openingCombat);
+    }
     if (result && !stagedSkillCheck && (answeredDecision || stagedDecision || skillRound?.results.length) && !narration.length) {
       // A model can call ask_player without returning prose. Recover the
       // outcome without replaying tools that already changed game state.
@@ -1374,6 +1444,7 @@ async function runTurnChain(
         insertMessage(message);
         broadcast(campaignId, { type: "message", message });
       }
+      openingCombat = undefined;
     } else if (scenePlay) {
       commitPlayUpdate(campaignId, scenePlay, []);
     }
@@ -1391,6 +1462,12 @@ async function runTurnChain(
     }
   } catch (error) {
     app.log.error(error);
+    if (openingCombat && getCombat(campaignId)?.active) {
+      const opening = dmMessage(campaignId, openingCombat, storyNarration(openingCombat));
+      insertMessage(opening);
+      broadcastMessage(opening);
+      runAutomaticTurns(campaignId);
+    }
     broadcast(campaignId, { type: "error", message: errorMessage(error) });
   } finally {
     narrationDrafts.delete(campaignId);
@@ -2897,10 +2974,11 @@ app.post("/api/table/combat/start", async (request, reply) => {
   const order = combat.combatants
     .map((combatant) => `${combatant.name} (${combatant.initiative}${combatant.surprised ? ", surprised" : ""})`)
     .join(", ");
-  const opening = dmMessage(
-    auth.campaign.id,
-    `**Combat begins${input.reason ? ` — ${input.reason}` : ""}.** ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}Initiative: ${order}.`,
-  );
+  const reason = input.reason?.trim();
+  const leadIn = reason ? `${reason}${/[.!?]$/.test(reason) ? "" : "."}` : defaultCombatLeadIn;
+  const opening = dmMessage(auth.campaign.id,
+    `${leadIn}\n\n**Combat begins.** ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}Initiative: ${order}.`,
+    storyNarration(leadIn));
   if (ambush) opening.toolEvents = [{
     name: "ambush", input: { side: input.ambushBy }, result: { checks: ambush.checks, defenders: ambush.defenders },
   }];
@@ -3090,12 +3168,12 @@ app.post("/api/table/combat/rulings", async (request, reply) => {
     }];
     const messages = [message];
     if (advanced.outcome !== "ongoing") messages.push(combatOutcomeMessage(campaignId, advanced.outcome, advanced.state));
-    for (const entry of messages) insertMessage(entry);
+    for (const entry of messages) insertCombatMessage(entry);
     touchCampaign(campaignId);
-    return { ok: true as const, messages };
+    return { ok: true as const, messages, state: advanced.state };
   });
   if (!applied.ok) return reply.code(409).send({ error: applied.error });
-  for (const message of applied.messages) broadcastMessage(message);
+  publishCombatMessages(applied.messages, applied.state);
   runAutomaticTurns(campaignId);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
@@ -3155,9 +3233,9 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save?.success ?? false } }];
     inTransaction(() => {
       saveCombat(campaignId, { ...combat, pendingReaction: undefined });
-      insertMessage(message);
+      insertCombatMessage(message);
     });
-    broadcastMessage(message);
+    publishCombatMessages([message], combat);
     broadcastState(campaignId);
     return { ok: true, turn: computeTurn(campaignId), rollMessage: { id: message.id, toolEvents: message.toolEvents } };
   }
@@ -3183,11 +3261,11 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
         message = dmMessage(campaignId, result.summary);
         message.toolEvents = [{ name: "opportunity_attack", input: attack, result }];
       }
-      insertMessage(message);
+      insertCombatMessage(message);
       return { ok: true as const, message };
     });
     if (!applied.ok) return reply.code(409).send({ error: applied.error });
-    broadcastMessage(applied.message);
+    publishCombatMessages([applied.message], getCombat(campaignId) ?? combat);
     runAutomaticTurns(campaignId);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
@@ -3242,15 +3320,16 @@ app.post("/api/table/combat/concentration/end", async (request, reply) => {
     return reply.code(409).send({ error: "That spell is no longer active." });
   }
   const message = dmMessage(campaignId, `${caster.name} ends concentration on ${SPELLS[caster.concentration.spell].name}.`);
+  const next = {
+    ...combat,
+    combatants: combat.combatants.map((candidate) =>
+      candidate.id === characterId ? { ...candidate, concentration: undefined } : candidate),
+  };
   inTransaction(() => {
-    persistCombat(campaignId, {
-      ...combat,
-      combatants: combat.combatants.map((candidate) =>
-        candidate.id === characterId ? { ...candidate, concentration: undefined } : candidate),
-    });
-    insertMessage(message);
+    persistCombat(campaignId, next);
+    insertCombatMessage(message);
   });
-  broadcast(campaignId, { type: "message", message });
+  publishCombatMessages([message], next);
   broadcastState(campaignId);
   return { ok: true };
 });
@@ -3594,11 +3673,11 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     if (outcome !== "ongoing") {
       messages.push(combatOutcomeMessage(campaignId, outcome, outcomeState));
     }
-    for (const entry of messages) insertMessage(entry);
-    return { messages, rollMessage: { id: message.id, toolEvents: message.toolEvents } };
+    for (const entry of messages) insertCombatMessage(entry);
+    return { messages, state: outcomeState, rollMessage: { id: message.id, toolEvents: message.toolEvents } };
   });
   if ("error" in applied) return reply.code(409).send({ error: applied.error });
-  for (const message of applied.messages) broadcast(campaignId, { type: "message", message });
+  publishCombatMessages(applied.messages, applied.state);
   runAutomaticTurns(campaignId);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
@@ -3762,9 +3841,9 @@ app.post("/api/table/advance", async (request, reply) => {
       if (save.outcome !== "ongoing") messages.push(combatOutcomeMessage(auth.campaign.id, save.outcome, save.state));
       inTransaction(() => {
         persistCombat(auth.campaign.id, save.state);
-        for (const message of messages) insertMessage(message);
+        for (const message of messages) insertCombatMessage(message);
       });
-      for (const message of messages) broadcast(auth.campaign.id, { type: "message", message });
+      publishCombatMessages(messages, save.state);
     }
   } else {
     const { state, outcome, conditionSaves } = advanceTurn(combat);
@@ -3772,9 +3851,9 @@ app.post("/api/table/advance", async (request, reply) => {
       : combatOutcomeMessage(auth.campaign.id, outcome, state);
     inTransaction(() => {
       persistCombat(auth.campaign.id, state);
-      if (message) insertMessage(message);
+      if (message) insertCombatMessage(message);
     });
-    if (message) broadcast(auth.campaign.id, { type: "message", message });
+    if (message) publishCombatMessages([message], state);
   }
 
   // Keep handing enemy turns to the engine until a hero is up again.

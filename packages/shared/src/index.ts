@@ -485,6 +485,14 @@ export interface Combatant {
   mockeryExpiresRound?: number;
 }
 
+export function combatantReadiness({ hp, maxHp, withdrawn }: Pick<Combatant, "hp" | "maxHp" | "withdrawn">): string {
+  if (withdrawn) return "Retreated";
+  if (hp <= 0) return "Down";
+  if (hp >= maxHp) return "Unhurt";
+  if (hp <= maxHp / 4) return "Badly wounded";
+  return "Wounded";
+}
+
 export interface CombatState {
   active: boolean;
   round: number;
@@ -935,7 +943,7 @@ export type DmEvent =
 /** Everything a connected client can receive on the campaign event stream. */
 export type TableEvent =
   | { type: "snapshot"; state: TableState }
-  | { type: "message"; message: ChatMessage }
+  | { type: "message"; message: ChatMessage; updated?: boolean }
   | { type: "narration-draft"; messageId: string; part: number; text: string }
   | { type: "narration-clip"; clip: NarrationClip; elapsedMs?: number }
   | { type: "scene-image"; messageId: string }

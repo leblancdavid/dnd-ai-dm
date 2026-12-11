@@ -268,11 +268,11 @@ export default function StartCombatPanel({
         )}
       </details>
       <label className="field">
-        <span>Battle cry (optional)</span>
+        <span>Opening narration (optional)</span>
         <input
           value={reason}
           onChange={(event) => setReason(event.target.value)}
-          placeholder="Ambush on the forest road"
+          placeholder="A warning whistle cuts through the trees."
           maxLength={120}
         />
       </label>

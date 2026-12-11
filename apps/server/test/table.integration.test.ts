@@ -496,7 +496,10 @@ describe("multiplayer turn loop", () => {
       state.turn.activePlayerId ?? "",
     );
     assert.ok(activePlayer.characterId);
-    assert.ok(state.messages.some(({ toolEvents }) => toolEvents.some(({ name }) => name === "attack")));
+    const opening = state.messages.findIndex(({ narration }) => narration?.includes("They crawl out of the marsh."));
+    const attack = state.messages.findIndex(({ toolEvents }) => toolEvents.some(({ name }) => name === "attack"));
+    assert.ok(opening >= 0 && attack > opening);
+    assert.ok(state.messages[attack].narration?.length);
   });
 
   it("refuses a hero who does not own the active turn", async () => {

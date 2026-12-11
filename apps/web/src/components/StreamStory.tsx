@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { ChatMessage, CombatState } from "@dnd/shared";
+import { combatantReadiness, type ChatMessage, type CombatState } from "@dnd/shared";
+import { combatConditions } from "@dnd/rules-engine";
 import StoryStream, { type DraftTurn, type StoryPlayback } from "./StoryStream";
 
 interface Props {
@@ -39,12 +40,16 @@ export default function StreamStory({ messages, combat, token, playback, draft, 
               <span className="panel-count">Round {combat.round}</span>
             </header>
             <ol className="combat-list">
-              {combat.combatants.map(({ id, name, withdrawn }, index) => {
+              {combat.combatants.map((fighter, index) => {
                 const current = index === combat.turnIndex;
+                const position = combat.layout?.zones.find(({ id }) => id === fighter.zoneId)?.name;
+                const status = [combatantReadiness(fighter), position, ...combatConditions(fighter)].filter(Boolean).join(" · ");
                 return (
-                  <li key={id} className={`combatant${current ? " current" : ""}`} aria-current={current || undefined}>
-                    <strong className="combatant-main">{name}</strong>
-                    {withdrawn && <span className="muted small">Retreated</span>}
+                  <li key={fighter.id} className={`combatant${current ? " current" : ""}`} aria-current={current || undefined}>
+                    <div className="combatant-main">
+                      <strong>{fighter.name}</strong>
+                      <div className="muted small">{status}</div>
+                    </div>
                     {current && <span className="turn-tag">Turn</span>}
                   </li>
                 );

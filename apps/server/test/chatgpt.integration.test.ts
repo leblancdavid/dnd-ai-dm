@@ -139,6 +139,20 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({ type: "response.output_text.delta", delta: JSON.stringify({ recap: "You searched the ferry and found the missing rope." }) },
             { type: "response.completed", response: { output: [] } });
         }
+        if (body.text?.format.name === "combat_narration") {
+          const { actions } = JSON.parse(body.input[0].content) as {
+            actions: { result: string; scene: { combatants: { name: string; footing: string }[] } }[];
+          };
+          const dodge = actions.findIndex(({ result }) => result.includes("Dodges"));
+          if (dodge >= 0) {
+            assert.ok(actions[dodge].scene.combatants.some(({ name, footing }) =>
+              name === "The older woman" && footing === "Unhurt"));
+          }
+          return events({
+            type: "response.output_text.delta",
+            delta: JSON.stringify({ beats: dodge < 0 ? [] : [{ action: dodge, prose: "Lookout shifts their weight, ready to duck aside." }] }),
+          }, { type: "response.completed", response: { output: [] } });
+        }
         if (body.text) {
           assert.equal(body.text.format.name, "campaign_plan");
           assert.match(body.instructions, "scenarioPrompt" in expectedBrief ? /Write for adults/ : /Write for younger readers/);
@@ -296,20 +310,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, /I swing my sword at the older woman/);
           return events({ type: "response.completed", response: { output: [{
             type: "function_call", name: "start_combat", call_id: "bystander-initiative",
-            arguments: JSON.stringify({ reason: "A confrontation on the wharf", bystander: "The older woman" }),
+             arguments: JSON.stringify({
+               reason: "A confrontation on the wharf", bystander: "The older woman",
+               leadIn: "The older woman clutches her basket when she sees your sword. There's nowhere to step back.",
+               surprise: { heroIds: [], monsterIndices: [0] },
+             }),
           }] } });
         }
-        if (narrationRequests === 9 + ferryRounds) {
-          const result = body.input.find((item: { call_id?: string; output?: string }) =>
-            item.call_id === "bystander-initiative" && "output" in item);
-          assert.ok(result);
-          const combat = JSON.parse(result.output).combat;
-          assert.deepEqual(combat.combatants.filter(({ kind }: { kind: string }) => kind === "monster")
-            .map(({ name }: { name: string }) => name), ["The older woman"]);
-          return events({ type: "response.output_text.delta", delta: "The older woman drops her basket and turns to run." },
-            { type: "response.completed", response: { output: [] } });
-         }
-         if (narrationRequests === 10 + ferryRounds) {
+          if (narrationRequests === 9 + ferryRounds) {
             assert.match(body.instructions, /narrate a short epilogue in a separate closing paragraph/);
             return events({ type: "response.output_text.delta", delta: `${bellEnding}\n\n${bellEpilogue}` }, {
               type: "response.completed", response: { output: [
@@ -324,7 +332,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
              ] },
            });
         }
-         if (narrationRequests === 11 + ferryRounds) {
+          if (narrationRequests === 10 + ferryRounds) {
             const results = new Map(body.input.filter(({ type }: { type: string }) => type === "function_call_output")
               .map(({ call_id, output }: { call_id: string; output: string }) => [call_id, JSON.parse(output).error]));
             assert.match(String(results.get("missing-quest-status")), /whether the starting quest was completed or failed/);
@@ -661,14 +669,29 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     payload: { kind: "custom", content: "I swing my sword at the older woman." },
   })).statusCode, 202);
   const confrontation = await settled();
-  assert.equal(narrationRequests, 9 + ferryRounds);
-  assert.ok(confrontation.messages.some(({ content, toolEvents }) =>
-    content === "The older woman drops her basket and turns to run." && toolEvents.some(({ name }) => name === "start_combat")));
+  assert.equal(narrationRequests, 8 + ferryRounds);
+  assert.deepEqual(confrontation.combat?.combatants.filter(({ kind }) => kind === "monster")
+    .map(({ name }) => name), ["The older woman"]);
+  assert.ok(confrontation.messages.some(({ narration, toolEvents }) =>
+    narration?.[0] === "The older woman clutches her basket when she sees your sword. There's nowhere to step back." &&
+    toolEvents.some(({ name }) => name === "start_combat")));
 
-  if (confrontation.combat?.active) {
-    const ended = await app.inject({ method: "POST", url: "/api/table/end-combat", headers: hostHeaders });
-    assert.equal(ended.statusCode, 200, ended.body);
+  assert.ok(confrontation.combat?.turn);
+  const dodge = await app.inject({
+    method: "POST", url: "/api/table/combat/actions", headers: lookoutHeaders,
+    payload: { kind: "dodge", turnId: confrontation.combat.turn.id },
+  });
+  assert.equal(dodge.statusCode, 200, dodge.body);
+  const dodgeId = dodge.json().rollMessage.id;
+  let dodgeNarration: string[] | undefined;
+  for (let attempt = 0; attempt < 50 && !dodgeNarration?.length; attempt++) {
+    const current = await settled();
+    dodgeNarration = current.messages.find(({ id }) => id === dodgeId)?.narration;
+    if (!dodgeNarration?.length) await new Promise((resolve) => setTimeout(resolve, 20));
   }
+  assert.deepEqual(dodgeNarration, ["Lookout shifts their weight, ready to duck aside."]);
+  const ended = await app.inject({ method: "POST", url: "/api/table/end-combat", headers: hostHeaders });
+  assert.equal(ended.statusCode, 200, ended.body);
   assert.equal((await app.inject({
     method: "POST", url: "/api/table/actions", headers: hostHeaders,
     payload: { content: "Show the consequences of freeing the bell." },

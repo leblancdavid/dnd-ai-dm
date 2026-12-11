@@ -679,6 +679,12 @@ export function getMessage(campaignId: string, id: string): ChatMessage | null {
   return row ? rowToMessage(row) : null;
 }
 
+export function saveMessageNarration(message: ChatMessage): boolean {
+  return db.prepare(
+    "UPDATE messages SET content = ?, narration_json = ? WHERE campaign_id = ? AND id = ?",
+  ).run(message.content, JSON.stringify(message.narration), message.campaignId, message.id).changes === 1;
+}
+
 export function getSceneImage(campaignId: string, messageId: string): Buffer | null {
   const row = db.prepare(
     `SELECT scene_image FROM messages

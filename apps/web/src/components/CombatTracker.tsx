@@ -1,4 +1,4 @@
-import type { CombatState, EndConcentrationInput, Player } from "@dnd/shared";
+import { combatantReadiness, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
 import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
@@ -60,6 +60,7 @@ export default function CombatTracker({
           );
           const concentration = combatant.concentration;
           const conditions = combatConditions(combatant);
+          const position = combat.layout?.zones.find(({ id }) => id === combatant.zoneId)?.name;
           const ac = combatArmorClass(combat, combatant);
           const warded = ac > combatant.ac + (combatant.shielded ? SHIELD_AC_BONUS : 0);
 
@@ -85,6 +86,8 @@ export default function CombatTracker({
                   <span>
                     {combatant.hp}/{combatant.maxHp} HP
                   </span>
+                  {combatant.kind === "monster" && <span>{combatantReadiness(combatant)}</span>}
+                  {position && <span>{position}</span>}
                   <span>AC {ac}{warded ? " (Shield of Faith)" : ""}</span>
                   {combatant.shielded && <span className="conditions">Shield</span>}
                   {combatant.surprised && <span className="conditions">Surprised</span>}
@@ -98,10 +101,10 @@ export default function CombatTracker({
                       {conditions.join(", ")}
                     </span>
                   )}
-                  {combatant.hp === 0 && (
-                    <span className="downed">{combatant.kind === "pc" ? lifeLabel(lifeAtZero(combatant)) : "down"}</span>
+                  {combatant.kind === "pc" && combatant.hp === 0 && (
+                    <span className="downed">{lifeLabel(lifeAtZero(combatant))}</span>
                   )}
-                  {combatant.withdrawn && <span className="conditions">retreated</span>}
+                  {combatant.kind === "pc" && combatant.withdrawn && <span className="conditions">retreated</span>}
                    {combatant.temporaryHp && <span className="conditions">{combatant.temporaryHp.amount} temporary HP</span>}
                    {combatant.heroism?.length ? <span className="conditions">Heroism</span> : null}
                    {combatant.poisonProtectionExpiresRound !== undefined && <span className="conditions">Protected from poison</span>}
