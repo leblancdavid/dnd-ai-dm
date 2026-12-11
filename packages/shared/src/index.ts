@@ -611,6 +611,7 @@ export interface SeatInfo {
 
 export interface StartCombatInput {
   monsters: { kind: string; count: number }[];
+  balance?: boolean;
   reason?: string;
   layout?: EncounterPreset;
 }

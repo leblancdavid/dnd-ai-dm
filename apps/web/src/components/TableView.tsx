@@ -15,7 +15,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { combatArmorClass, combatTurn, isDying, lifeAtZero, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, samePartyScene } from "@dnd/rules-engine";
+import { combatArmorClass, combatTurn, encounterSceneParty, isDying, lifeAtZero, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel } from "../format";
 import { removeSession, saveSession, type StoredSession } from "../session";
@@ -1116,7 +1116,8 @@ export default function TableView({ session, onLeave }: Props) {
                   token={session.token}
                   disabled={resolving || paused || decisionBlocksHost}
                   plan={state.plan}
-                  partySize={campaignSession.partyScenes?.[0]?.playerIds.length ?? state.characters.length}
+                  party={encounterSceneParty(campaignSession.partyScenes, state.characters)}
+                  difficulty={campaignSession.difficulty}
                   onStarted={() => setError(null)}
                   onError={setError}
                 />

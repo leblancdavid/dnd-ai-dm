@@ -1223,6 +1223,50 @@ describe("session introductions", () => {
 });
 
 describe("structured combat", () => {
+  it("balances for the current scene and records defeated-enemy loot once on victory", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A forest road", tone: "heroic" },
+    })).body as SessionResponse;
+    const [scout, lookout] = await Promise.all(["Ada", "Bri"].map(async (name) => {
+      const player = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      assert.equal((await api("POST", "/api/table/characters", {
+        token: player.token, body: { name, className: "fighter", ancestry: "Human" },
+      })).status, 200);
+      return player;
+    }));
+    await startSession(host.token);
+    assert.equal((await api("PATCH", "/api/table/party-scenes", {
+      token: host.token,
+      body: [
+        { location: "the road", playerIds: [scout.state.me.id] },
+        { location: "the lookout", playerIds: [lookout.state.me.id] },
+      ],
+    })).status, 200);
+    assert.equal((await api("PATCH", "/api/table/difficulty", {
+      token: host.token, body: { difficulty: "story" },
+    })).status, 200);
+
+    const initiative = [0.99, 0];
+    t.mock.method(Math, "random", () => initiative.shift() ?? 0.99);
+    assert.equal((await api("POST", "/api/table/combat/start", {
+      token: host.token, body: { balance: true, monsters: [{ kind: "bandit", count: 6 }] },
+    })).status, 200);
+    const live = (await table(host.token)).combat!;
+    assert.equal(live.combatants.length, 2);
+    const enemy = live.combatants.find(({ kind }) => kind === "monster")!;
+    const attack = () => api("POST", "/api/table/combat/actions", {
+      token: scout.token, body: { kind: "attack", turnId: combatTurn(live).id, targetId: enemy.id },
+    });
+    assert.equal((await attack()).status, 200);
+    assert.equal((await attack()).status, 409);
+    const ended = await table(host.token);
+    assert.equal(ended.combat, null);
+    const loot = ended.messages.flatMap(({ toolEvents }) => toolEvents.filter(({ name }) => name === "encounter_loot"));
+    assert.deepEqual(loot.map(({ result }) => result), [{ defeatedXp: 25, roll: 6, silverValue: 10 }]);
+  });
+
   it("lets only the host change difficulty during an encounter and preserves it in backups", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A forest road", tone: "heroic" },

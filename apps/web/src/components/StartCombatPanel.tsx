@@ -3,13 +3,22 @@ import {
   EncounterPresetSchema,
   encounterMonsters,
   plannedPartySize,
+  type CampaignDifficulty,
   type CampaignPlan,
+  type Character,
   type EncounterPreset,
 } from "@dnd/shared";
 import {
   BESTIARY,
+  MAX_ENCOUNTER_GROUPS,
+  MAX_ENCOUNTER_MONSTERS,
+  MAX_MONSTERS_PER_GROUP,
   MONSTER_KEYS,
+  balanceEncounter,
+  encounterBudget,
   formatMonsterSaves,
+  randomEncounter,
+  scoreEncounter,
 } from "@dnd/rules-engine";
 import { api } from "../api";
 
@@ -17,7 +26,8 @@ interface Props {
   token: string;
   disabled?: boolean;
   plan?: CampaignPlan;
-  partySize: number;
+  party: Character[];
+  difficulty?: CampaignDifficulty;
   onStarted: () => void;
   onError: (message: string) => void;
 }
@@ -35,7 +45,8 @@ export default function StartCombatPanel({
   token,
   disabled = false,
   plan,
-  partySize,
+  party,
+  difficulty,
   onStarted,
   onError,
 }: Props) {
@@ -44,10 +55,18 @@ export default function StartCombatPanel({
   const [layout, setLayout] = useState<EncounterPreset | "">("close-quarters");
   const [starting, setStarting] = useState(false);
   const [selectedEncounter, setSelectedEncounter] = useState("");
+  const [balance, setBalance] = useState(true);
 
-  const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
+  const monsters = MONSTER_KEYS.flatMap((kind) => counts[kind] ? [{ kind, count: counts[kind]! }] : []);
+  const budget = encounterBudget(party, difficulty);
+  const proposed = scoreEncounter(budget, monsters);
+  const allowedRoster = monsters.length <= MAX_ENCOUNTER_GROUPS && proposed.count <= MAX_ENCOUNTER_MONSTERS;
+  const balanced = balance && allowedRoster && monsters.length > 0 ? balanceEncounter(party, monsters, difficulty) : null;
+  const canStart = !starting && !disabled && allowedRoster && budget.heroes > 0 &&
+    proposed.count > 0 && (!balance || balanced !== null);
+  const partySize = party.length;
   const range = plan?.partyRange;
-  const rosterSize = range && plannedPartySize(range, partySize);
+  const rosterSize = range ? plannedPartySize(range, partySize) : partySize;
   const selected = selectedEncounter !== "" ? plan?.encounters[Number(selectedEncounter)] : undefined;
 
   const loadRoster = () => {
@@ -60,19 +79,27 @@ export default function StartCombatPanel({
   };
 
   const setCount = (kind: string, value: number) => {
-    const clamped = Math.max(0, Math.min(12, Math.floor(value) || 0));
+    const clamped = Math.max(0, Math.min(MAX_MONSTERS_PER_GROUP, Math.floor(value) || 0));
     setCounts((previous) => ({ ...previous, [kind]: clamped }));
   };
 
+  const rollRoster = () => {
+    const encounter = randomEncounter(party, difficulty);
+    if (!encounter) return;
+    setCounts(Object.fromEntries(encounter.monsters.map(({ kind, count }) => [kind, count])));
+    setBalance(true);
+  };
+
+  const scoreLabel = ({ difficulty, adjustedXp }: ReturnType<typeof scoreEncounter>) =>
+    `${difficulty} · ${adjustedXp} adjusted XP`;
+
   const start = async () => {
-    if (total === 0 || starting || disabled) return;
-    const monsters = MONSTER_KEYS.filter((kind) => (counts[kind] ?? 0) > 0).map(
-      (kind) => ({ kind, count: counts[kind] ?? 0 }),
-    );
+    if (!canStart) return;
     setStarting(true);
     try {
       await api.startCombat(token, {
         monsters,
+        balance,
         reason: reason.trim() || undefined,
         layout: layout || undefined,
       });
@@ -93,7 +120,7 @@ export default function StartCombatPanel({
         and enemy turns are resolved automatically.
       </p>
 
-      {plan && rosterSize && (
+      {plan && rosterSize > 0 && (
         <>
           <label className="field">
             <span>Prepared encounter</span>
@@ -110,6 +137,32 @@ export default function StartCombatPanel({
             Load {rosterSize}-hero roster
           </button>
         </>
+      )}
+
+      <button type="button" className="ghost-button" onClick={rollRoster} disabled={disabled || !budget.heroes}>
+        Roll random roster
+      </button>
+
+      <label>
+        <input type="checkbox" checked={balance} onChange={(event) => setBalance(event.target.checked)} />
+        Balance enemy counts for this scene
+      </label>
+      {budget.heroes > 0 ? (
+        <p className="muted small">
+          {budget.heroes} conscious {budget.heroes === 1 ? "hero" : "heroes"} · Target: {budget.target} ({budget.minimum} to under {budget.ceiling} adjusted XP).
+          {proposed.count > 0 && ` Selected: ${scoreLabel(proposed)}.`}
+        </p>
+      ) : (
+        <p className="muted small">Combat needs at least one conscious hero in this scene.</p>
+      )}
+      {!allowedRoster && <p className="small">Choose at most {MAX_ENCOUNTER_GROUPS} kinds and {MAX_ENCOUNTER_MONSTERS} monsters.</p>}
+      {balance && allowedRoster && proposed.count > 0 && budget.heroes > 0 && (
+        <p className="small" aria-live="polite">
+          {balanced
+            ? `Balanced roster: ${balanced.monsters.map(({ kind, count }) => `${count} × ${BESTIARY[kind].name}`).join(", ")} (${scoreLabel(balanced.score)}).`
+            : "No suitable fight with these enemies. Choose weaker foes or turn off balancing to use the exact roster."}
+          {balanced && balanced.score.difficulty !== budget.target && " These enemies cannot reach the target difficulty."}
+        </p>
       )}
 
       <ul className="monster-picker">
@@ -133,7 +186,7 @@ export default function StartCombatPanel({
                 className="monster-count"
                 type="number"
                 min={0}
-                max={12}
+                max={MAX_MONSTERS_PER_GROUP}
                 value={count}
                 onChange={(event) => setCount(kind, Number(event.target.value))}
                 aria-label={`${monster.name} count`}
@@ -169,13 +222,13 @@ export default function StartCombatPanel({
         type="button"
         className="primary-button"
         onClick={() => void start()}
-        disabled={starting || disabled || total === 0}
+        disabled={!canStart}
       >
         {starting
           ? "Rolling initiative…"
-          : total === 0
+          : proposed.count === 0
             ? "Select enemies"
-            : `Start combat (${total})`}
+            : `Start combat (${balanced?.score.count ?? proposed.count})`}
       </button>
     </div>
   );

@@ -245,11 +245,13 @@ ${MONSTER_KEYS.map(
 - Use the engine's recorded Hide and Search results. A creature that hasn't found a hidden opponent cannot act as if it knows where that opponent is.
 - cast_spell is for a known spell only. It spends the slot and rolls the spell attack, save, damage or healing. Target ids come from the party or combat roster; healing spells default to the caster. For Shatter and Fireball, use a center zone id from a positioned encounter. Allies and the caster can be affected, so establish where the player wants to aim before resolving. Object damage and scenery are adjudicated separately. Never roll spell damage yourself.
 - Shield is a player reaction. The server offers it after a triggering monster hit and waits before rolling damage. Do not cast it for the player.
-- start_combat includes only the heroes in the current scene; only call it when no combat is active. The engine takes over any monster turns that follow.
+- Use assess_encounter to preview a planned fight before narrating exact enemy numbers. start_combat balances the proposed roster against the levels of the conscious heroes in the current scene and the campaign difficulty. It can change counts or omit enemies. If the closest roster misses the target, consider other plausible foes if they haven't been established. When a known threat is too dangerous, leave room to scout, negotiate, or retreat. Use the returned roster and only start combat when no combat is active. The engine takes over enemy turns.
+- When a random event calls for possible combat, use roll_random_encounter with monsters plausible in that location. The tool picks a roster for that scene without starting combat. Give heroes a chance to respond if the fiction allows it, then use the returned roster if a fight starts. For noncombat events, use the established hazards and checks; give larger groups parallel tasks when it fits the scene.
+- Victory logs include any rolled encounter treasure. Describe a plausible form for that value if the heroes recover it. Keep prepared quest rewards and their earning conditions separate, and do not roll incidental battle loot again.
 - next_turn is a host-directed control. It resolves the current hero's death save when one is due.
 - long_rest restores HP and slots only for heroes who start a rest with at least 1 HP. Resolve any dying heroes before attempting to rest.
 - If a weapon attack is waiting for Bardic Inspiration, leave the attack unresolved. The player decides whether to spend the die before the engine determines the outcome. Do not narrate a hit, a miss, or damage while the roll is pending.
 - award_xp grants experience to one hero or the whole party and recomputes levels automatically. Use it after a fight or milestone, never during combat.
-- roll_dice is for things the other tools do not cover (loot, random events, environmental effects).
+- roll_dice is for outcomes the other tools do not cover, such as whether an event occurs and environmental effects.
 - remember appends a witnessed or learned fact to the campaign continuity notes.`;
 }

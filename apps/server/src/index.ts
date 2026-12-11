@@ -63,6 +63,9 @@ import {
   type TurnInfo,
 } from "@dnd/shared";
 import {
+  MAX_ENCOUNTER_GROUPS,
+  MAX_ENCOUNTER_MONSTERS,
+  MAX_MONSTERS_PER_GROUP,
   MONSTER_KEYS,
   CLASS_SKILL_CHOICES,
   POINT_BUY_BUDGET,
@@ -73,6 +76,7 @@ import {
   applyAbilityIncrease,
   applyFeat,
   awardXp,
+  balanceEncounter,
   canConcentrate,
   combatActionTargets,
   combatOutcome,
@@ -83,6 +87,7 @@ import {
   describeDeathSave,
   equalLife,
   encounterLayout,
+  encounterSceneParty,
   inspirationDie,
   inspirationTargets,
   layOnHands,
@@ -99,6 +104,7 @@ import {
   resolveRetreat,
   resolveAttackReaction,
   rollDeathSave,
+  rollEncounterLoot,
   rollCombatHide,
   samePartyScene,
   spendCombatAction,
@@ -217,11 +223,15 @@ function errorMessage(error: unknown): string {
 
 const MonsterGroupSchema = z.object({
   kind: z.enum(MONSTER_KEYS as [MonsterKey, ...MonsterKey[]]),
-  count: z.number().int().min(1).max(6),
+  count: z.number().int().min(1).max(MAX_MONSTERS_PER_GROUP),
 });
 
 const StartCombatSchema = z.object({
-  monsters: z.array(MonsterGroupSchema).min(1).max(3),
+  monsters: z.array(MonsterGroupSchema).min(1).max(MAX_ENCOUNTER_GROUPS).refine(
+    (groups) => groups.reduce((total, { count }) => total + count, 0) <= MAX_ENCOUNTER_MONSTERS,
+    `Choose at most ${MAX_ENCOUNTER_MONSTERS} monsters.`,
+  ),
+  balance: z.boolean().optional(),
   reason: z.string().trim().max(200).optional(),
   layout: EncounterPresetSchema.optional(),
 });
@@ -573,21 +583,24 @@ function validSceneRoster(scenes: PartyScenes, players: Player[]): boolean {
   return ids.size === heroes.length && heroes.every(({ id }) => ids.has(id));
 }
 
-function sceneParty(scenes: PartyScenes | undefined, party: Character[]): Character[] {
-  const scene = scenes?.[0];
-  return scene ? party.filter(({ playerId }) => playerId && scene.playerIds.includes(playerId)) : party;
-}
-
 function persistCombat(campaignId: string, combat: CombatState): void {
   syncPartyHp(campaignId, combat);
   saveCombat(campaignId, combat.active ? combat : null);
 }
 
-function combatOutcomeMessage(outcome: "victory" | "defeat" | "retreat"): string {
-  if (outcome === "retreat") return "**Retreat.** No heroes remain in the fight. Any downed heroes were left behind.";
-  return outcome === "victory"
-    ? "**Victory.** The last enemy falls, and combat ends."
-    : "**Defeat.** The party is down, and combat ends.";
+function combatOutcomeMessage(campaignId: string, outcome: "victory" | "defeat" | "retreat", state: CombatState): ChatMessage {
+  if (outcome === "retreat") return dmMessage(campaignId, "**Retreat.** No heroes remain in the fight. Any downed heroes were left behind.");
+  if (outcome === "defeat") return dmMessage(campaignId, "**Defeat.** The party is down, and combat ends.");
+  const loot = rollEncounterLoot(state);
+  const message = dmMessage(campaignId, "**Victory.** The last enemy falls, and combat ends.");
+  if (loot) {
+    const gold = Math.floor(loot.silverValue / 10);
+    const silver = loot.silverValue % 10;
+    const value = [gold && `${gold} gp`, silver && `${silver} sp`].filter(Boolean).join(" and ");
+    message.content += ` Encounter loot: treasure worth **${value}** for the party.`;
+    message.toolEvents.push({ name: "encounter_loot", input: {}, result: loot });
+  }
+  return message;
 }
 
 function deathSaveMessage(campaignId: string, save: NonNullable<ReturnType<typeof resolveCombatDeathSave>>): ChatMessage {
@@ -642,7 +655,7 @@ function persistMonsterTurn(
     messages.push(message);
   }
   if (result.outcome !== "ongoing") {
-    messages.push(dmMessage(campaignId, combatOutcomeMessage(result.outcome)));
+    messages.push(combatOutcomeMessage(campaignId, result.outcome, result.state));
   }
   inTransaction(() => {
     if (reaction?.updatedCaster) updateCharacter(reaction.updatedCaster);
@@ -807,6 +820,14 @@ async function runTurnChain(
       actor,
       actingCharacterId,
       play.session.difficulty,
+      (state) => {
+        const message = combatOutcomeMessage(campaignId, "victory", state);
+        inTransaction(() => {
+          persistCombat(campaignId, { ...state, active: false });
+          insertMessage(message);
+        });
+        broadcast(campaignId, { type: "message", message });
+      },
     );
     let stagedDecision: RequestDecisionInput | undefined;
 
@@ -828,7 +849,7 @@ async function runTurnChain(
         stagedDecision = input;
         return null;
       }, decisionScope === "party", {
-        combatParty: () => sceneParty(stagedScenes ?? play.session.partyScenes, party),
+        combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
         stageScenes: (scenes) => {
           if (!validSceneRoster(scenes, players)) return "Assign each player with a character to exactly one scene.";
           stagedScenes = scenes.length > 1 ? scenes : [];
@@ -2011,7 +2032,8 @@ app.post("/api/table/combat/start", async (request, reply) => {
   }
 
   const input = StartCombatSchema.parse(request.body);
-  const party = sceneParty(getCampaignPlay(auth.campaign.id).session.partyScenes, getCharacters(auth.campaign.id));
+  const session = getCampaignPlay(auth.campaign.id).session;
+  const party = encounterSceneParty(session.partyScenes, getCharacters(auth.campaign.id));
   if (party.length === 0) {
     return reply.code(400).send({ error: "No player characters exist yet." });
   }
@@ -2021,12 +2043,13 @@ app.post("/api/table/combat/start", async (request, reply) => {
       .send({ error: "Every player character is down; combat cannot start." });
   }
 
+  const encounter = input.balance ? balanceEncounter(party, input.monsters, session.difficulty) : null;
+  if (input.balance && !encounter) {
+    return reply.code(400).send({ error: "No suitable roster with these enemies. Choose weaker foes or use an exact roster." });
+  }
   const combat = startCombat({
     characters: party,
-    monsters: input.monsters.map((group) => ({
-      kind: group.kind,
-      count: group.count,
-    })),
+    monsters: encounter?.monsters ?? input.monsters,
     layout: input.layout ? encounterLayout(input.layout) : undefined,
   });
   persistCombat(auth.campaign.id, combat);
@@ -2042,7 +2065,7 @@ app.post("/api/table/combat/start", async (request, reply) => {
 
   // If the enemies won initiative, resolve their opening turns immediately.
   runMonsterTurns(auth.campaign.id);
-  return { ok: true, turn: computeTurn(auth.campaign.id) };
+  return { ok: true, turn: computeTurn(auth.campaign.id), encounter };
 });
 
 app.post("/api/table/actions", async (request, reply) => {
@@ -2240,11 +2263,13 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   const applied = inTransaction(() => {
     const messages: ChatMessage[] = [];
     let message: ChatMessage;
+    let outcomeState = combat;
     let outcome = combatOutcome(combat);
     if (input.kind === "death-save") {
       const saved = resolveCombatDeathSave(combat);
       if (!saved) return { error: "This character does not need a death saving throw." };
       outcome = saved.outcome;
+      outcomeState = saved.state;
       persistCombat(campaignId, saved.state);
       message = deathSaveMessage(campaignId, saved);
     } else if (input.kind === "stabilize") {
@@ -2269,6 +2294,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     } else if (input.kind === "end-turn") {
       const advanced = advanceTurn(combat);
       outcome = advanced.outcome;
+      outcomeState = advanced.state;
       persistCombat(campaignId, advanced.state);
       message = dmMessage(campaignId, `${actor.name} ends their turn.`);
     } else if (input.kind === "move" || input.kind === "retreat") {
@@ -2281,6 +2307,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         : resolveRetreat(combat, actor, undefined, difficulty);
       if (!departure.ok) return { error: departure.error };
       outcome = departure.outcome;
+      outcomeState = departure.state;
       persistCombat(campaignId, departure.state);
       for (const { action, log } of departure.reactions) {
         messages.push({
@@ -2454,6 +2481,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         });
       if (!result.ok) return { error: result.error };
       const updated = context.combat ?? combat;
+      outcomeState = updated;
       outcome = combatOutcome(updated);
       if (outcome !== "ongoing") persistCombat(campaignId, { ...updated, active: false });
       message = {
@@ -2463,7 +2491,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     }
     messages.push(message);
     if (outcome !== "ongoing") {
-      messages.push(dmMessage(campaignId, combatOutcomeMessage(outcome)));
+      messages.push(combatOutcomeMessage(campaignId, outcome, outcomeState));
     }
     for (const entry of messages) insertMessage(entry);
     return { messages };
@@ -2630,7 +2658,7 @@ app.post("/api/table/advance", async (request, reply) => {
     const save = resolveCombatDeathSave(combat);
     if (save) {
       const messages = [deathSaveMessage(auth.campaign.id, save)];
-      if (save.outcome !== "ongoing") messages.push(dmMessage(auth.campaign.id, combatOutcomeMessage(save.outcome)));
+      if (save.outcome !== "ongoing") messages.push(combatOutcomeMessage(auth.campaign.id, save.outcome, save.state));
       inTransaction(() => {
         persistCombat(auth.campaign.id, save.state);
         for (const message of messages) insertMessage(message);
@@ -2639,10 +2667,12 @@ app.post("/api/table/advance", async (request, reply) => {
     }
   } else {
     const { state, outcome } = advanceTurn(combat);
-    persistCombat(auth.campaign.id, state);
-    if (outcome !== "ongoing") {
-      insertDmMessage(auth.campaign.id, combatOutcomeMessage(outcome));
-    }
+    const message = outcome === "ongoing" ? null : combatOutcomeMessage(auth.campaign.id, outcome, state);
+    inTransaction(() => {
+      persistCombat(auth.campaign.id, state);
+      if (message) insertMessage(message);
+    });
+    if (message) broadcast(auth.campaign.id, { type: "message", message });
   }
 
   // Keep handing enemy turns to the engine until a hero is up again.

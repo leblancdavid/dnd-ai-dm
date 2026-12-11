@@ -188,7 +188,7 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
     JSON.stringify(blueprint),
     "This campaign was prepared before play. Its history, NPC motives, clues, encounters, and rewards are true in the world but are not automatically known to the party. Improvise reactions to player choices within the plan and use its detour guidance. Do not rewrite the plot or add new major arcs. Reveal information through play and respect outcomes already established in play.",
     size
-      ? `The adventuring roster has ${partySize} heroes. Combat monsterKeys are already selected for ${size}, the closest prepared party size. Use that roster for planned combat unless established events changed it; count duplicate keys as separate creatures. Use actual hero count for per-hero rewards and the noncombat party guidance.`
+      ? `The adventuring roster has ${partySize} heroes. Combat monsterKeys use the closest prepared size (${size}); use them as the starting proposal unless established events changed it. Count repeated keys as separate creatures. assess_encounter and start_combat adjust the proposal for the current scene's conscious heroes and their levels. Use actual hero count for prepared per-hero rewards and noncombat party guidance.`
       : "",
   ].filter(Boolean).join("\n");
 }

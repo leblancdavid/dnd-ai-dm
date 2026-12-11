@@ -25,6 +25,9 @@ import {
 import {
   BESTIARY,
   CLASS_PRESETS,
+  MAX_ENCOUNTER_GROUPS,
+  MAX_ENCOUNTER_MONSTERS,
+  MAX_MONSTERS_PER_GROUP,
   MONSTER_KEYS,
   SKILL_ABILITY,
   SPELLS,
@@ -34,6 +37,7 @@ import {
   advanceTurn,
   automaticallyFailsCombatSave,
   awardXp,
+  balanceEncounter,
   createMonsterCombatant,
   currentCombatant,
   damageHero,
@@ -58,11 +62,13 @@ import {
   combatArmorClass,
   combatAttackMode,
   combatCheckMode,
+  combatOutcome,
   combatSaveMode,
   combatTurn,
   encounterCoverBonus,
   encounterEffectDistance,
   encounterLayout,
+  encounterBudget,
   parseDice,
   pendingCombatReaction,
   rollAttack,
@@ -70,6 +76,7 @@ import {
   rollDice,
   rollExpression,
   randomId,
+  randomEncounter,
   rangedAttackThreatened,
   resolveCombatDamage,
   revealCombatant,
@@ -81,6 +88,7 @@ import {
   rageDamage,
   sneakAttackDice,
   sortByInitiative,
+  scoreEncounter,
   spellAttackBonus,
   spellDamageExpression,
   maxSpellLevelFor,
@@ -133,12 +141,13 @@ export function createToolContext(
   actor: Player,
   actingCharacterId: string | null,
   difficulty?: CampaignDifficulty,
+  onVictory?: (combat: CombatState) => void,
 ): ToolContext {
   let currentCampaign = { ...campaign };
   let currentParty = party.map((character) => ({ ...character }));
   let currentCombat = getCombat(campaign.id);
 
-  const syncPartyFromCombat = (combat: CombatState | null) => {
+  const syncPartyFromCombat = (combat: CombatState | null, persist = true) => {
     if (!combat) return;
     for (const combatant of combat.combatants) {
       if (combatant.kind !== "pc") continue;
@@ -149,7 +158,7 @@ export function createToolContext(
       if (existing && (existing.hp !== combatant.hp || !equalLife(existing, combatant))) {
         const updated = { ...existing, hp: combatant.hp, life: combatant.life };
         currentParty[index] = updated;
-        updateCharacter(updated);
+        if (persist) updateCharacter(updated);
       }
     }
   };
@@ -176,6 +185,12 @@ export function createToolContext(
       return currentCombat;
     },
     saveCombat(combat) {
+      if (onVictory && currentCombat?.active && combat && combatOutcome(combat) === "victory") {
+        onVictory(combat);
+        syncPartyFromCombat(combat, false);
+        currentCombat = null;
+        return;
+      }
       syncPartyFromCombat(combat);
       currentCombat = combat;
       dbSaveCombat(currentCampaign.id, combat);
@@ -241,6 +256,10 @@ function message(error: unknown): string {
 const MonsterKeySchema = z.enum(
   MONSTER_KEYS as [MonsterKey, ...MonsterKey[]],
 );
+const EncounterMonstersSchema = z.array(z.object({
+  kind: MonsterKeySchema,
+  count: z.number().int().min(1).max(MAX_MONSTERS_PER_GROUP),
+})).min(1).max(MAX_ENCOUNTER_GROUPS);
 const SkillEnum = z.enum([...SKILLS] as [Skill, ...Skill[]]);
 const AbilityEnum = z.enum([...ABILITIES] as [Ability, ...Ability[]]);
 const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -264,6 +283,8 @@ export function buildTools(
 
   const findCharacter = (id: string) =>
     ctx.party.find((character) => character.id === id) ?? null;
+  const sceneHeroes = () => (options?.combatParty?.() ?? ctx.party)
+    .map((character) => findCharacter(character.id) ?? character);
 
   const checkCharacter = (characterId?: string) => {
     if (!characterId) return ctx.actingCharacter;
@@ -408,7 +429,7 @@ export function buildTools(
     }),
     roll_dice: tool({
       description:
-        "Roll dice for an outcome not covered by ability_check or attack, such as loot, random events, weather or environmental damage. Returns the individual dice and total.",
+        "Roll dice for an outcome not covered by another tool, such as whether a random event occurs, weather, or environmental damage. Returns the individual dice and total.",
       parameters: z.object({
         expression: z.string().describe('Dice expression such as "2d6+3" or "1d20".'),
         reason: z.string().describe("What the roll is for, in one short phrase."),
@@ -514,25 +535,45 @@ export function buildTools(
       },
     }),
 
+    assess_encounter: tool({
+      description: "Preview the adjusted XP, party thresholds and balanced roster for a proposed fight in the current scene.",
+      parameters: z.object({ monsters: EncounterMonstersSchema }),
+      execute: async ({ monsters }) => {
+        const party = sceneHeroes();
+        const budget = encounterBudget(party, ctx.difficulty);
+        if (!budget.heroes) return fail("There are no conscious heroes in the current scene.");
+        const proposed = scoreEncounter(budget, monsters);
+        const balanced = balanceEncounter(party, monsters, ctx.difficulty);
+        return ok(`Proposed encounter: ${proposed.difficulty} (${proposed.adjustedXp} adjusted XP). Target: ${budget.target} (${budget.minimum}–${budget.ceiling - 0.5} adjusted XP).`,
+          { budget, proposed, balanced });
+      },
+    }),
+
+    roll_random_encounter: tool({
+      description: "Roll a level-appropriate random combat encounter for the current scene. Returns a roster without starting combat; players may still have a chance to avoid it.",
+      parameters: z.object({
+        monsterPool: z.array(MonsterKeySchema).min(1).max(MONSTER_KEYS.length).optional()
+          .describe("Only monsters plausible in this location. Omit only if any bestiary creature could fit."),
+      }),
+      execute: async ({ monsterPool }) => {
+        if (ctx.combat?.active) return fail("Combat is already active.");
+        const encounter = randomEncounter(sceneHeroes(), ctx.difficulty, monsterPool);
+        if (!encounter) return fail("No suitable roster for the conscious heroes in this scene. Try other plausible monsters or a noncombat event.");
+        const roster = encounter.monsters.map(({ kind, count }) => `${count} × ${BESTIARY[kind].name}`).join(", ");
+        return ok(`Random encounter: ${roster} (${encounter.score.difficulty}, ${encounter.score.adjustedXp} adjusted XP).`, encounter);
+      },
+    }),
+
     start_combat: tool({
       description:
-        "Begin combat with the heroes in the current scene and the requested monsters. Roll initiative and set the first turn. Only call when no combat is active.",
+        "Balance the requested monsters for the conscious heroes in the current scene, then roll initiative. Use assess_encounter before describing exact enemy numbers. Only call when no combat is active.",
       parameters: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
-        monsters: z
-          .array(
-            z.object({
-              kind: MonsterKeySchema.describe("Monster key from the available list."),
-              count: z.number().int().min(1).max(6).describe("How many of this monster."),
-            }),
-          )
-          .min(1)
-          .max(3)
-          .describe("Monster groups that join the fight."),
+        monsters: EncounterMonstersSchema.describe("Monster groups the fight is based on."),
         layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
       }),
       execute: async ({ reason, monsters, layout }) => {
-        const combatParty = options?.combatParty?.() ?? ctx.party;
+        const combatParty = sceneHeroes();
         if (combatParty.length === 0) {
           return fail(
             "No player characters exist yet. Ask the players to create their characters first.",
@@ -547,12 +588,11 @@ export function buildTools(
           );
         }
 
+        const encounter = balanceEncounter(combatParty, monsters, ctx.difficulty);
+        if (!encounter) return fail("These monsters are too dangerous for the heroes in this scene. Choose weaker foes or let the heroes avoid combat.");
         const combat = startCombat({
           characters: combatParty,
-          monsters: monsters.map((monster) => ({
-            kind: monster.kind,
-            count: monster.count,
-          })),
+          monsters: encounter.monsters,
           layout: layout ? encounterLayout(layout) : undefined,
         });
         ctx.saveCombat(combat);
@@ -566,14 +606,14 @@ export function buildTools(
           .join("; ");
         return ok(
           `Combat begins (${reason}). Initiative: ${order}. First turn: ${first?.name} (${first?.id}).`,
-          { combat },
+          { combat, encounter },
         );
       },
     }),
 
     spawn_monster: tool({
       description:
-        "Add one or more monsters to an active combat and re-sort initiative. Use for reinforcements or summons.",
+        "Add reinforcements and re-sort initiative only if the encounter remains below deadly. The budget includes enemies already defeated.",
       parameters: z.object({
         kind: MonsterKeySchema.describe("Monster key from the available list."),
         count: z.number().int().min(1).max(6).describe("How many to add."),
@@ -584,6 +624,17 @@ export function buildTools(
           return fail("There is no active combat. Call start_combat first.");
         }
         if (pendingCombatReaction(combat)) return fail("Resolve the pending attack reaction first.");
+        const heroes = combat.combatants.flatMap((combatant) => {
+          const hero = combatant.kind === "pc" && !combatant.withdrawn ? findCharacter(combatant.id) : null;
+          return hero ? [{ level: hero.level, hp: combatant.hp }] : [];
+        });
+        const budget = encounterBudget(heroes, ctx.difficulty);
+        const monsters = combat.combatants.flatMap(({ kind, monsterKind }) =>
+          kind === "monster" && monsterKind && isMonsterKey(monsterKind) ? [{ kind: monsterKind, count: 1 }] : []);
+        const score = scoreEncounter(budget, [...monsters, { kind, count }]);
+        if (score.count > MAX_ENCOUNTER_MONSTERS || BESTIARY[kind].xp > budget.singleMonsterLimit || score.adjustedXp >= budget.deadly) {
+          return fail("Those reinforcements would exceed this scene's encounter budget.");
+        }
         const additions = Array.from({ length: count }, () => {
           const monster = createMonsterCombatant(kind);
           return combat.layout ? { ...monster, zoneId: combat.layout.enemyStart } : monster;
@@ -1227,7 +1278,8 @@ export function buildTools(
         }
 
         if (outcome !== "ongoing") {
-          ctx.saveCombat(null);
+          if (outcome === "victory") ctx.saveCombat(next);
+          if (ctx.combat) ctx.saveCombat(null);
           return ok(
             outcome === "victory"
               ? "Victory — every enemy is down. Combat ends."
