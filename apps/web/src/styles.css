@@ -142,6 +142,29 @@
   --blue: #aad8df;
 }
 
+:root[data-theme="christmas-light"] {
+  color-scheme: light;
+  --bg: #e6eee5;
+  --bg-2: #f0f3e9;
+  --panel: #fff9ed;
+  --panel-2: #eef2e6;
+  --panel-3: #dee8da;
+  --recess: #e4ebdf;
+  --line: #c4d0bf;
+  --line-bright: #788d78;
+  --text: #21362b;
+  --text-soft: #384c3f;
+  --muted: #4e6254;
+  --gold: #77531b;
+  --gold-bright: #694415;
+  --accent-start: #a23448;
+  --accent-end: #7d2234;
+  --accent-text: #fff5e6;
+  --ember: #93344a;
+  --green: #35634a;
+  --blue: #315b66;
+}
+
 :root[data-heading-font="cinzel"] {
   --text-font: "Cinzel", var(--serif);
 }

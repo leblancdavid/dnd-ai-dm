@@ -1,9 +1,11 @@
+import ThemeSelect from "./ThemeSelect";
 import TypographySelect from "./TypographySelect";
 
 export default function AppearanceSettings({ canStream }: { canStream: boolean }) {
   return (
     <section className="panel">
       <header className="panel-head"><h2>Appearance</h2></header>
+      <ThemeSelect compact={false} />
       <TypographySelect preference="headingFont" />
       <TypographySelect preference="fontSize" />
       {canStream && <TypographySelect preference="streamFontSize" />}
