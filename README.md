@@ -333,9 +333,10 @@ SQLite file. Delete it to reset.
 Run an image model on the machine hosting Lorekeeper to avoid per-image API
 fees. For Windows with an NVIDIA GPU:
 
-1. Download the Windows CUDA build of
-   [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases)
-   and extract its matching CUDA runtime archive alongside `sd-server.exe`.
+1. Download and extract a Windows build of
+   [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases).
+   The Vulkan build works with a Vulkan-capable GPU. If you use the CUDA build,
+   also extract its matching CUDA runtime archive alongside `sd-server.exe`.
 2. Download the
    [Stable Diffusion 1.5 checkpoint](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/blob/main/v1-5-pruned-emaonly.safetensors)
    and start the server from the folder you extracted:
@@ -344,9 +345,14 @@ fees. For Windows with an NVIDIA GPU:
    .\sd-server.exe --listen-ip 127.0.0.1 --listen-port 1234 -m "C:\path\to\v1-5-pruned-emaonly.safetensors"
    ```
 
-3. Set `SCENE_IMAGE_LOCAL_URL=http://127.0.0.1:1234` in Lorekeeper’s `.env`
-   and restart Lorekeeper. Images appear under new shared DM passages as they finish.
-   An existing WebUI-compatible server with `/sdapi/v1/txt2img` works too.
+3. Leave the image server running while you use Lorekeeper. Set
+   `SCENE_IMAGE_LOCAL_URL=http://127.0.0.1:1234` in Lorekeeper’s `.env` and
+   restart Lorekeeper. An existing WebUI-compatible server with
+   `/sdapi/v1/txt2img` works too.
+4. Lorekeeper automatically illustrates a new opening scene. For existing
+   public DM narration, sign in as the host and choose **Illustrate passage**.
+   ChatGPT sign-in enables narration; illustrations still need the local
+   server configured above or an `OPENAI_API_KEY`.
 
 The local server generates 768×512 images. Lorekeeper stores them as compact
 WebP images and reuses them for everyone at the table. The first image may take
