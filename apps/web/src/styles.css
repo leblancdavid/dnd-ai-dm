@@ -1816,12 +1816,12 @@ button:disabled {
 @media (prefers-reduced-motion: no-preference) {
   .narration-letter {
     position: relative;
-    animation: narration-letter-in 120ms ease-out backwards;
+    animation: narration-letter-in 180ms ease-out backwards;
   }
 }
 
 @keyframes narration-letter-in {
-  from { opacity: 0; top: 0.12em; }
+  from { opacity: 0; top: 0.06em; }
   to { opacity: 1; top: 0; }
 }
 

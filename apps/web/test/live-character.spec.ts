@@ -296,7 +296,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
     const letters = viewer.locator(".narration-letter");
     await expect(letters.first()).toHaveText("T");
     await expect(letters.nth(1)).toHaveCSS("animation-name", "narration-letter-in");
-    await expect(letters.nth(1)).not.toHaveCSS("animation-delay", "0s");
+    await expect(letters.nth(1)).toHaveCSS("animation-delay", "0s");
     await expect(viewer.getByText(/The bell under the marsh answers/)).toHaveCount(0);
     await expect(viewer.getByText("Waiting for the next passage…")).toBeVisible();
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeHidden();

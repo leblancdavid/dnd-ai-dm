@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fixSentenceSpacing, storyNarrationParts, type ChatMessage, type NarrationClip, type ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
 import RichText from "./RichText";
@@ -63,15 +63,12 @@ function NarratedPassage({ parts, clip, onReveal }: {
 
   const elapsed = clip ? (sample?.clip === clip ? sample.elapsed : clip.elapsedMs()) : 0;
   const activeText = clip ? parts[clip.part] : undefined;
-  const words = useMemo(() => Array.from((activeText ?? "").matchAll(/(\S+)(\s*)/g), ([, word, spacing]) => ({
-    letters: Array.from(narrationLetters.segment(word), ({ segment }) => segment),
-    spacing,
-  })), [activeText]);
-  // Clips have no word timestamps. Estimate from their duration and build up a
-  // small visual lead so the first few words don't all appear at once.
-  const wordMs = clip ? clip.durationMs / Math.max(1, words.length) : Infinity;
-  const revealTime = Math.min(elapsed * 1.8, elapsed + 240);
-  const revealed = Math.min(words.length, 1 + Math.floor(revealTime / wordMs));
+  const letters = useMemo(() =>
+    Array.from(narrationLetters.segment(activeText ?? ""), ({ segment }) => segment), [activeText]);
+  // Spread letters across the clip so the reveal keeps moving between words.
+  // Finish a little early so the last letters have time to fade in.
+  const typingMs = clip ? Math.max(1, clip.durationMs - Math.min(240, clip.durationMs * 0.1)) : Infinity;
+  const revealed = Math.min(letters.length, 1 + Math.floor(elapsed * letters.length / typingMs));
   const waiting = !clip || elapsed >= clip.durationMs;
   const completed = clip ? parts.slice(0, clip.part) : [];
   useLayoutEffect(() => {
@@ -84,19 +81,9 @@ function NarratedPassage({ parts, clip, onReveal }: {
         {completed.map((text, part) => <p key={part}>{text}</p>)}
         {revealed > 0 && (
           <p key={clip?.part}>
-            {words.slice(0, revealed).map(({ letters, spacing }, index) => {
-              const letterDelay = Math.min(22, Math.min(100, wordMs / 2) / letters.length);
-              return (
-                <Fragment key={index}>
-                  {letters.map((letter, letterIndex) => (
-                    <span key={letterIndex} className="narration-letter" style={{ animationDelay: `${letterIndex * letterDelay}ms` }}>
-                      {letter}
-                    </span>
-                  ))}
-                  {index < revealed - 1 && spacing}
-                </Fragment>
-              );
-            })}
+            {letters.slice(0, revealed).map((letter, index) => letter.trim()
+              ? <span key={index} className="narration-letter">{letter}</span>
+              : letter)}
           </p>
         )}
       </div>
