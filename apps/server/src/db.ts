@@ -150,11 +150,14 @@ ensureColumn("messages", "author_name", "author_name TEXT");
 ensureColumn("messages", "narration_json", "narration_json TEXT");
 ensureColumn("messages", "private_to_json", "private_to_json TEXT");
 ensureColumn("messages", "scene_image", "scene_image BLOB");
+ensureColumn("messages", "scene_image_saved_at", "scene_image_saved_at INTEGER");
 ensureColumn("players", "seat_code", "seat_code TEXT NOT NULL DEFAULT ''");
 
-db.exec(
-  "CREATE INDEX IF NOT EXISTS idx_players_seat ON players(campaign_id, seat_code);",
-);
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_players_seat ON players(campaign_id, seat_code);
+  CREATE INDEX IF NOT EXISTS idx_messages_scene_images ON messages(scene_image_saved_at)
+    WHERE scene_image IS NOT NULL;
+`);
 
 backfillSeatCodes();
 
@@ -623,6 +626,9 @@ const messageColumns = `id, campaign_id, role, author_id, author_name, content,
   narration_json, tool_events_json, created_at, private_to_json,
   scene_image IS NOT NULL AS has_scene_image`;
 
+export const sceneImageLifetimeMs = 24 * 60 * 60 * 1000;
+const sceneImageSavedAt = "coalesce(scene_image_saved_at, unixepoch(created_at) * 1000, 0)";
+
 export function deleteCampaignMessages(campaignId: string): void {
   db.prepare("DELETE FROM messages WHERE campaign_id = ?").run(campaignId);
 }
@@ -636,6 +642,24 @@ export function getMessages(campaignId: string): ChatMessage[] {
   return rows.map(rowToMessage);
 }
 
+export function getStoryPage(campaignId: string, viewer: Pick<Player, "id" | "role"> | null, limit: number, before?: string) {
+  const visible = viewer?.role === "dm" ? "" : viewer
+    ? `AND (private_to_json IS NULL OR EXISTS (
+         SELECT 1 FROM json_each(private_to_json) WHERE value = ?
+       ))`
+    : "AND private_to_json IS NULL";
+  const cursor = before ? `AND (created_at, rowid) < (
+    SELECT created_at, rowid FROM messages WHERE campaign_id = ? AND id = ? ${visible}
+  )` : "";
+  const visibilityArgs = viewer && viewer.role !== "dm" ? [viewer.id] : [];
+  const rows = db.prepare(
+    `SELECT ${messageColumns} FROM messages WHERE campaign_id = ? ${visible} ${cursor}
+     ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+  ).all(campaignId, ...visibilityArgs, ...(before ? [campaignId, before, ...visibilityArgs] : []), limit + 1) as unknown as Row[];
+  const page = rows.slice(0, limit).reverse().map(rowToMessage);
+  return { messages: page, olderCursor: rows.length > limit ? page[0]!.id : null };
+}
+
 export function getMessage(campaignId: string, id: string): ChatMessage | null {
   const row = db.prepare(`SELECT ${messageColumns} FROM messages WHERE id = ? AND campaign_id = ?`).get(id, campaignId) as Row | undefined;
   return row ? rowToMessage(row) : null;
@@ -644,16 +668,25 @@ export function getMessage(campaignId: string, id: string): ChatMessage | null {
 export function getSceneImage(campaignId: string, messageId: string): Buffer | null {
   const row = db.prepare(
     `SELECT scene_image FROM messages
-     WHERE id = ? AND campaign_id = ? AND role = 'assistant' AND private_to_json IS NULL`,
-  ).get(messageId, campaignId);
+     WHERE id = ? AND campaign_id = ? AND role = 'assistant' AND private_to_json IS NULL
+       AND ${sceneImageSavedAt} > ?`,
+  ).get(messageId, campaignId, Date.now() - sceneImageLifetimeMs);
   return row?.scene_image instanceof Uint8Array ? Buffer.from(row.scene_image) : null;
 }
 
 export function saveSceneImage(campaignId: string, messageId: string, image: Buffer): boolean {
   const result = db.prepare(
-    "UPDATE messages SET scene_image = ? WHERE id = ? AND campaign_id = ? AND scene_image IS NULL",
-  ).run(image, messageId, campaignId);
+    "UPDATE messages SET scene_image = ?, scene_image_saved_at = ? WHERE id = ? AND campaign_id = ? AND scene_image IS NULL",
+  ).run(image, Date.now(), messageId, campaignId);
   return result.changes === 1;
+}
+
+export function expireSceneImages(now = Date.now()): { campaign_id: string; id: string }[] {
+  return db.prepare(
+    `UPDATE messages SET scene_image = NULL, scene_image_saved_at = NULL
+     WHERE scene_image IS NOT NULL AND ${sceneImageSavedAt} <= ?
+     RETURNING campaign_id, id`,
+  ).all(now - sceneImageLifetimeMs) as { campaign_id: string; id: string }[];
 }
 
 export function insertMessage(message: ChatMessage, sceneImage?: Buffer): void {

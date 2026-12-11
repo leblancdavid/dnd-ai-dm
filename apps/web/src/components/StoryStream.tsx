@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { storyNarrationParts, type ChatMessage, type NarrationClip, type ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
 import RichText from "./RichText";
-import SceneIllustration from "./SceneIllustration";
+import SceneIllustration, { IllustratePassage } from "./SceneIllustration";
 import ToolChip from "./ToolChip";
 
 export interface DraftTurn {
@@ -29,6 +29,8 @@ interface Props {
   token: string;
   playback: StoryPlayback;
   narrationOnly?: boolean;
+  canIllustrate?: boolean;
+  showImages?: boolean;
 }
 
 function StoryWaiting({ label }: { label: string }) {
@@ -59,29 +61,39 @@ function NarratedPassage({ parts, clip, onReveal }: {
 
   const elapsed = clip ? (sample?.clip === clip ? sample.elapsed : clip.elapsedMs()) : 0;
   const activeText = clip ? parts[clip.part] : undefined;
-  const words = activeText?.match(/\S+\s*/g) ?? [];
+  const words = useMemo(() => [...(activeText ?? "").matchAll(/(\S+)(\s*)/g)], [activeText]);
   // The audio provides the clip duration; distribute words across that duration.
   const revealed = clip
     ? Math.min(words.length, Math.max(1, Math.ceil(words.length * elapsed / clip.durationMs))) : 0;
   const waiting = !clip || elapsed >= clip.durationMs;
-  const visibleText = words.slice(0, revealed).join("").trimEnd();
   const completed = clip ? parts.slice(0, clip.part) : [];
   useLayoutEffect(() => {
     if (passage.current) onReveal?.(passage.current);
-  }, [onReveal, clip?.part, completed.length, visibleText, waiting]);
+  }, [onReveal, clip?.part, completed.length, revealed, waiting]);
 
   return (
     <div ref={passage}>
       <div className="rich-text">
         {completed.map((text, part) => <p key={part}>{text}</p>)}
-        {visibleText && <p key={clip?.part}>{visibleText}</p>}
+        {revealed > 0 && (
+          <p key={clip?.part}>
+            {words.slice(0, revealed).map(([, word, spacing], index) => (
+              <Fragment key={index}>
+                <span className="narration-word">{word}</span>
+                {index < revealed - 1 && spacing}
+              </Fragment>
+            ))}
+          </p>
+        )}
       </div>
       {waiting && <StoryWaiting label={clip ? "Waiting for the next passage…" : "Waiting for narration…"} />}
     </div>
   );
 }
 
-export default function StoryStream({ messages, draft, myPlayerId, visible, token, playback, narrationOnly }: Props) {
+export default function StoryStream({
+  messages, draft, myPlayerId, visible, token, playback, narrationOnly, canIllustrate, showImages = true,
+}: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const autoScrollTop = useRef(0);
@@ -157,8 +169,11 @@ export default function StoryStream({ messages, draft, myPlayerId, visible, toke
                   onReveal={!part || part.messageId === message.id ? followLatest : undefined}
                 />
               ) : message.content && <RichText text={message.content} />}
-              {!narrating && message.hasSceneImage && (
+              {!narrating && showImages && message.hasSceneImage && (
                 <SceneIllustration token={token} messageId={message.id} />
+              )}
+              {!narrating && canIllustrate && !message.hasSceneImage && !message.privateTo && narration.length > 0 && (
+                <IllustratePassage token={token} messageId={message.id} />
               )}
             </article>
           );

@@ -34,6 +34,7 @@ import {
   RequestCombatSaveSchema,
   RecoveryInputSchema,
   RULESET,
+  STORY_PAGE_SIZE,
   SKILL_LABELS,
   SendMessageSchema,
   CombatReactionInputSchema,
@@ -149,6 +150,7 @@ import {
   getCombat,
   getMessage,
   getMessages,
+  getStoryPage,
   getPlayerById,
   getPlayerBySeatCode,
   getPlayerByToken,
@@ -156,6 +158,7 @@ import {
   getPlayers,
   getSeats,
   getSceneImage,
+  expireSceneImages,
   inTransaction,
   insertCampaign,
   insertCharacter,
@@ -431,7 +434,7 @@ function buildState(player: Player): TableState {
     players: getPlayers(campaign.id),
     characters: getCharacters(campaign.id),
     combat: getCombat(campaign.id),
-    messages: getMessages(campaign.id).filter(({ privateTo }) => canReadMessage(me.id, me.role, privateTo)),
+    messages: getStoryPage(campaign.id, me, STORY_PAGE_SIZE).messages,
     turn: computeTurn(campaign.id),
     onlinePlayerIds: onlinePlayerIds(campaign.id),
     play: playView(play, me.id, me.role),
@@ -968,7 +971,7 @@ async function runTurnChain(
       draftText = "";
     };
     const turn = {
-      history: getMessages(campaignId).filter(({ privateTo }) => !privateTo),
+      history: getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
       plan: play.plan,
       progress: playView(play, actor.id, actor.role).progress,
       context,
@@ -1096,7 +1099,6 @@ async function runTurnChain(
         insertMessage(message);
         broadcast(campaignId, { type: "message", message });
       }
-      if (result.text) autoIllustrate(message);
     }
     touchCampaign(campaignId);
     broadcastState(campaignId);
@@ -1321,6 +1323,13 @@ app.get("/api/table", async (request, reply) => {
   return buildState(auth.player);
 });
 
+app.get("/api/table/story/history", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const { before } = z.object({ before: z.string().min(1).max(128).optional() }).parse(request.query);
+  return getStoryPage(auth.campaign.id, auth.player, STORY_PAGE_SIZE, before);
+});
+
 const sceneImageParams = z.object({ messageId: z.string().min(1).max(128) });
 const illustratingCampaigns = new Set<string>();
 let illustratingLocally = false;
@@ -1367,7 +1376,19 @@ async function illustratePassage(message: ChatMessage | null): Promise<void> {
   }
 }
 
-function autoIllustrate(message: ChatMessage): void {
+function cleanUpSceneImages() {
+  const expiredByCampaign = new Map<string, string[]>();
+  for (const { campaign_id, id } of expireSceneImages()) {
+    const messageIds = expiredByCampaign.get(campaign_id) ?? [];
+    messageIds.push(id);
+    expiredByCampaign.set(campaign_id, messageIds);
+  }
+  for (const [campaignId, messageIds] of expiredByCampaign) {
+    broadcast(campaignId, { type: "scene-images-expired", messageIds });
+  }
+}
+
+function illustrateOpening(message: ChatMessage): void {
   if (!message.narration?.length || !sceneImagesConfigured()) return;
   void illustratePassage(message).catch((error) => {
     if (error instanceof SceneImageError && (error.status === 409 || error.status === 404)) return;
@@ -1383,6 +1404,7 @@ app.post("/api/table/scene-images/:messageId", async (request, reply) => {
   }
   const { messageId } = sceneImageParams.parse(request.params);
   try {
+    cleanUpSceneImages();
     await illustratePassage(getMessage(auth.campaign.id, messageId));
     return reply.code(204).send();
   } catch (error) {
@@ -1567,7 +1589,7 @@ app.patch("/api/table/session", async (request, reply) => {
         resolving.delete(campaignId);
         broadcastTurn(campaignId);
       }).catch((error) => app.log.error(error, "Could not open the first decision"));
-      autoIllustrate(opening);
+      illustrateOpening(opening);
     }
     return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
   }
@@ -1603,7 +1625,7 @@ app.patch("/api/table/session", async (request, reply) => {
       try {
         const previousPause = recaps?.find((entry) => entry.number === number - 1)?.pausedAt;
         const summary = await describeSessionRecap(
-          getMessages(campaignId).filter(({ privateTo }) => !privateTo),
+          getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
           recap.partyDecision ? recap : { ...recap, pendingDecision: null },
           previousPause,
         );
@@ -3384,11 +3406,15 @@ if (existsSync(webDist)) {
   );
 }
 
+let sceneImageCleanup: ReturnType<typeof setInterval>;
 app.addHook("onReady", async () => {
   for (const { id } of listCampaigns()) scheduleDecisionTimer(id, getCampaignPlay(id));
+  cleanUpSceneImages();
+  sceneImageCleanup = setInterval(cleanUpSceneImages, 60_000).unref();
 });
 app.addHook("onClose", async () => {
   for (const id of decisionTimers.keys()) clearDecisionTimer(id);
+  clearInterval(sceneImageCleanup);
 });
 
 // Tests import the app and drive it with app.inject, so they skip the listener,

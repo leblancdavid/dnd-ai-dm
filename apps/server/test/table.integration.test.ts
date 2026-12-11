@@ -11,6 +11,7 @@ import type {
   Player,
   SeatInfo,
   SessionResponse,
+  StoryPage,
   TableEvent,
   TableState,
 } from "@dnd/shared";
@@ -22,6 +23,7 @@ import {
   encounterMonsters,
   plannedPartySize,
   RULESET,
+  STORY_PAGE_SIZE,
 } from "@dnd/shared";
 import { combatArmorClass, combatTurn, encounterLayout, pendingAbilityIncreases, startCombat } from "@dnd/rules-engine";
 
@@ -105,9 +107,9 @@ function findPlayer(players: Player[], id: string): Player {
   return player;
 }
 
-it("automatically illustrates the shared opening and restores its image from a backup", async (test) => {
+it("automatically illustrates the shared opening and omits scene images from backups", async (test) => {
   const { env } = await import("../src/env");
-  const { insertMessage } = await import("../src/db");
+  const { expireSceneImages, insertMessage, sceneImageLifetimeMs } = await import("../src/db");
   const base64 = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
   let finishImage!: () => void;
   const imageGate = new Promise<void>((resolve) => { finishImage = resolve; });
@@ -163,14 +165,50 @@ it("automatically illustrates the shared opening and restores its image from a b
     const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(restored.status, 201, JSON.stringify(restored.body));
     const copy = restored.body as SessionResponse;
-    const restoredPassage = copy.state.messages.find(({ hasSceneImage }) => hasSceneImage);
+    const restoredPassage = copy.state.messages.find(({ content }) => content === passage.content);
     assert.ok(restoredPassage);
-    await assertImage(`/api/table/scene-images/${restoredPassage.id}`, copy.token);
+    assert.equal(restoredPassage.hasSceneImage, undefined);
+    assert.equal((await api("GET", `/api/table/scene-images/${restoredPassage.id}`, { token: copy.token })).status, 404);
+
+    assert.ok(expireSceneImages(Date.now() + sceneImageLifetimeMs).some(({ id }) => id === passage.id));
+    assert.equal((await api("GET", url, { token: player.token })).status, 404);
+    assert.equal((await table(player.token)).messages.find(({ id }) => id === passage.id)?.content, passage.content);
   } finally {
     finishImage();
     env.openaiKey = previousKey;
     env.sceneImageLocalUrl = previousLocalUrl;
   }
+});
+
+it("loads a bounded live log and pages older entries with seat privacy intact", async () => {
+  const { insertMessage } = await import("../src/db");
+  const host = (await api("POST", "/api/campaigns", { body: { setting: "A marsh", tone: "hopeful" } })).body as SessionResponse;
+  const player = (await api("POST", "/api/join", {
+    body: { code: host.state.campaign.joinCode, name: "Iri" },
+  })).body as SessionResponse;
+  const createdAt = new Date().toISOString();
+  const publicIds = Array.from({ length: STORY_PAGE_SIZE + 5 }, () => randomUUID());
+  for (const [index, id] of publicIds.entries()) {
+    const message: ChatMessage = {
+      id, campaignId: host.state.campaign.id, role: "assistant", authorId: null,
+      authorName: "Dungeon Master", content: `Entry ${index}`, toolEvents: [], createdAt,
+    };
+    insertMessage(message);
+    if (index === 3) insertMessage({ ...message, id: randomUUID(), privateTo: [], content: "Host-only note" });
+  }
+
+  assert.deepEqual((await table(player.token)).messages.map(({ id }) => id), publicIds.slice(-STORY_PAGE_SIZE));
+  const url = "/api/table/story/history";
+  const recent = (await api("GET", url, { token: player.token })).body as StoryPage;
+  assert.equal(recent.olderCursor, publicIds[5]);
+  const older = (await api("GET", `${url}?before=${recent.olderCursor}`, { token: player.token })).body as StoryPage;
+  assert.deepEqual(older.messages.map(({ id }) => id), publicIds.slice(0, 5));
+  assert.equal(older.olderCursor, null);
+  const hostOlder = (await api("GET", `${url}?before=${recent.olderCursor}`, { token: host.token })).body as StoryPage;
+  assert.ok(hostOlder.messages.some(({ content }) => content === "Host-only note"));
+
+  const backup = (await api("GET", "/api/table/export", { token: host.token })).body as { messages: ChatMessage[] };
+  assert.equal(backup.messages.length, publicIds.length + 1);
 });
 
 it("uses local scene generation without a key and retries locally after an outage", async (test) => {

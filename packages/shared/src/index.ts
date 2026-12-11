@@ -544,6 +544,13 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+export const STORY_PAGE_SIZE = 80;
+
+export interface StoryPage {
+  messages: ChatMessage[];
+  olderCursor: string | null;
+}
+
 /* ------------------------------------------------------------------ */
 /* Turn ownership & table state                                        */
 /* ------------------------------------------------------------------ */
@@ -768,6 +775,7 @@ export type TableEvent =
   | { type: "narration-draft"; messageId: string }
   | { type: "narration-clip"; clip: NarrationClip; elapsedMs?: number }
   | { type: "scene-image"; messageId: string }
+  | { type: "scene-images-expired"; messageIds: string[] }
   | { type: "turn"; turn: TurnInfo }
   | { type: "presence"; onlinePlayerIds: string[] }
   | { type: "campaign-play"; play: CampaignPlayView }

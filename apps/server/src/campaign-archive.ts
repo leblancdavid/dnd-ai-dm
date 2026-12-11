@@ -31,7 +31,6 @@ import {
   getCampaignPlay,
   getMessages,
   getPlayers,
-  getSceneImage,
   inTransaction,
   insertCampaign,
   insertCharacter,
@@ -304,10 +303,7 @@ export function exportCampaign(campaign: Campaign): z.input<typeof ArchiveSchema
     players: getPlayers(campaign.id),
     characters: getCharacters(campaign.id),
     combat: getCombat(campaign.id),
-    messages: getMessages(campaign.id).map(({ hasSceneImage, ...message }) => ({
-      ...message,
-      ...(hasSceneImage && { sceneImage: getSceneImage(campaign.id, message.id)?.toString("base64") }),
-    })),
+    messages: getMessages(campaign.id).map(({ hasSceneImage, ...message }) => message),
   };
 }
 

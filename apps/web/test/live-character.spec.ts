@@ -42,6 +42,36 @@ function silentClip(durationMs = 250) {
   return wav;
 }
 
+test("app and stream text sizes are independent and the selected font applies across routes", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  await openTable(page, host);
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByLabel("App font").selectOption("uncial");
+  await page.getByLabel("App text size").selectOption("115");
+  await page.getByLabel("Stream text size").selectOption("130");
+  await expect(page.locator("html")).toHaveCSS("font-size", "18.4px");
+  await expect(page.getByRole("tab", { name: "Settings" })).toHaveCSS("font-family", /^"Uncial Antiqua"/);
+
+  await page.getByRole("button", { name: "Stream mode", exact: true }).click();
+  await expect(page.getByLabel("Stream text size")).toHaveValue("130");
+  await expect(page.locator("html")).toHaveCSS("font-size", "20.8px");
+  await page.getByLabel("Stream text size").selectOption("150");
+  await expect(page.locator("html")).toHaveCSS("font-size", "24px");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+  await page.reload();
+  await expect(page.getByLabel("Stream text size")).toHaveValue("150");
+  await page.getByRole("button", { name: "Exit stream mode" }).click();
+  await expect(page.locator("html")).toHaveCSS("font-size", "18.4px");
+
+  await page.goto("/#/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("font-family", /^"Uncial Antiqua"/);
+  await expect(page.locator(".hero-copy .lede")).toHaveCSS("font-family", /^"Uncial Antiqua"/);
+});
+
 test("follows opening audio and resolves suggested and custom answers together", async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 640 });
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
@@ -130,7 +160,7 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
   await page.reload();
   await roll.getByRole("button", { name: "Roll Athletics" }).click();
   await expect(roll).toBeHidden();
-  await page.getByRole("tab", { name: "Story" }).click();
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
   await expect(page.getByText("Scout rolls Athletics.")).toBeVisible();
 });
 
@@ -171,7 +201,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   await dm.getByRole("tab", { name: "Settings" }).click();
   await dm.getByLabel("Narration playback").selectOption("dm");
   await expect(dm.getByText("Player devices stay silent.", { exact: false })).toBeVisible();
-  await dm.getByRole("tab", { name: "Story" }).click();
+  await dm.getByRole("tab", { name: "Story", exact: true }).click();
   let playerAudioRequests = 0;
   const players = await Promise.all(["Scout", "Lookout"].map(async (name) => {
     const session = await json<SessionResponse>(await request.post("/api/join", {
@@ -206,6 +236,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   expect(await firstTurnRequest.promise).toBe(true);
   await Promise.all(players.map(async ({ viewer }) => {
     await expect(viewer.getByText(/^The lantern light catches(?: \S+){0,8}$/)).toBeVisible();
+    await expect(viewer.locator(".narration-word").first()).toHaveCSS("animation-name", "narration-word-in");
     await expect(viewer.getByText(/The bell under the marsh answers/)).toHaveCount(0);
     await expect(viewer.getByText("Waiting for the next passage…")).toBeVisible();
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeHidden();
@@ -360,7 +391,7 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await prompt.getByRole("button", { name: "Roll saving throw" }).click();
   await expect(prompt).toBeHidden();
   await expect(page.getByRole("tab", { name: "Character" })).toHaveAttribute("aria-selected", "true");
-  await page.getByRole("tab", { name: "Story" }).click();
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
   await expect(page.getByText(/Guard — Dexterity save for Falling rubble/)).toBeVisible();
   await expect(page.locator(".roll-result").filter({ hasText: /Save · d20/ })).toBeVisible();
 });

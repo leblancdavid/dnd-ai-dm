@@ -27,35 +27,70 @@ export function restoreTheme() {
   }
 }
 
-export const headingFonts = {
-  classic: "Classic serif",
-  cinzel: "Cinzel · Chiseled capitals",
-  uncial: "Uncial Antiqua · Illuminated manuscript",
+const fontSizes = {
+  "90": "90%",
+  "100": "100% (default)",
+  "115": "115%",
+  "130": "130%",
+  "150": "150%",
+};
+
+export const typographyPreferences = {
+  headingFont: {
+    label: "App font",
+    defaultValue: "classic",
+    options: {
+      classic: "Classic serif",
+      cinzel: "Cinzel · Chiseled capitals",
+      uncial: "Uncial Antiqua · Illuminated manuscript",
+    },
+  },
+  fontSize: { label: "App text size", defaultValue: "100", options: fontSizes },
+  streamFontSize: { label: "Stream text size", defaultValue: "100", options: fontSizes },
 } as const;
 
-export const headingFontStorageKey = "lorekeeper.headingFont";
+export type TypographyPreference = keyof typeof typographyPreferences;
 
-export function isHeadingFontStorageEvent(event: StorageEvent) {
-  return event.storageArea === localStorage && (event.key === headingFontStorageKey || event.key === null);
+export function typographyStorageKey(preference: TypographyPreference) {
+  return `lorekeeper.${preference}`;
 }
 
-export function applyHeadingFont(value: string | null) {
-  if (value && value !== "classic" && Object.hasOwn(headingFonts, value)) {
-    document.documentElement.dataset.headingFont = value;
-    return value;
-  }
+function applyTypography(preference: TypographyPreference, value: string | null) {
+  const { defaultValue, options } = typographyPreferences[preference];
+  const selected = value && Object.hasOwn(options, value) ? value : defaultValue;
+  const root = document.documentElement;
 
-  delete document.documentElement.dataset.headingFont;
-  return "classic";
+  root.dataset[preference] = selected;
+  if (preference === "fontSize") root.style.setProperty("--app-text-scale", String(Number(selected) / 100));
+  if (preference === "streamFontSize") root.style.setProperty("--stream-text-scale", String(Number(selected) / 100));
+  return selected;
 }
 
-export function restoreHeadingFont() {
+export function saveTypography(preference: TypographyPreference, value: string) {
+  const selected = applyTypography(preference, value);
   try {
-    applyHeadingFont(localStorage.getItem(headingFontStorageKey));
+    localStorage.setItem(typographyStorageKey(preference), selected);
+  } catch {
+    // Keep the selection for this page when storage is unavailable.
+  }
+  return selected;
+}
+
+export function restoreTypography() {
+  const preferences = Object.keys(typographyPreferences) as TypographyPreference[];
+  try {
+    for (const preference of preferences) {
+      applyTypography(preference, localStorage.getItem(typographyStorageKey(preference)));
+    }
     window.addEventListener("storage", (event) => {
-      if (isHeadingFontStorageEvent(event)) applyHeadingFont(event.newValue);
+      if (event.storageArea !== localStorage) return;
+      for (const preference of preferences) {
+        if (event.key === typographyStorageKey(preference) || event.key === null) {
+          applyTypography(preference, event.newValue);
+        }
+      }
     });
   } catch {
-    // Use the classic headings when storage is unavailable.
+    // Defaults are also defined in CSS.
   }
 }

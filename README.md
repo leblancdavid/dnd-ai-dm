@@ -82,10 +82,12 @@ invent a roll or quietly heal a character.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call. Read aloud is on by
   default; the speaker on the Story tab toggles it.
-- **Scene illustrations** — public DM passages can receive images automatically
-  when [local Stable Diffusion](#local-scene-illustrations) or OpenAI Images is
-  configured. Play continues during generation, and saved images appear for
-  everyone and travel with campaign backups.
+- **Scene illustrations** — when [local Stable Diffusion](#local-scene-illustrations)
+  or OpenAI Images is configured, the opening scene is illustrated automatically.
+  The host can choose **Illustrate passage** for later public narration. Images are
+  shared with the table for 24 hours and are omitted from new campaign backups.
+- **Story history** — the live table keeps the latest 80 entries. The **History**
+  tab loads older entries on demand, and campaign backups include the full log.
 - **Restart story** — from the Host tab, the DM can clear the story log, journal
   progress, and encounters and return the table to the lobby. Player seats and
   character sheets stay in place.

@@ -4,6 +4,7 @@ import {
   CampaignDifficultySchema,
   DEFAULT_CAMPAIGN_DIFFICULTY,
   SKILL_LABELS,
+  STORY_PAGE_SIZE,
   defaultNarratorVoice,
   isNarratorVoice,
   narratorVoiceGroups,
@@ -23,10 +24,11 @@ import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { narrationSupported, playNarration, prepareNarration, stopNarration } from "../voice";
+import AppearanceSettings from "./AppearanceSettings";
 import AwardXpPanel from "./AwardXpPanel";
 import Brand from "./Brand";
 import ThemeSelect from "./ThemeSelect";
-import AppearanceSettings from "./AppearanceSettings";
+import TypographySelect from "./TypographySelect";
 import CampaignPlanPanel from "./CampaignPlanPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
 import CampaignJournal from "./CampaignJournal";
@@ -53,6 +55,7 @@ import RequestCombatSave from "./RequestCombatSave";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
+import StoryHistory from "./StoryHistory";
 import StoryStream, { type DraftTurn, type StoryPlayback, type TimedClip } from "./StoryStream";
 import StreamStory from "./StreamStory";
 
@@ -62,7 +65,7 @@ interface Props {
 }
 
 type Connection = "connecting" | "live" | "reconnecting";
-const tableTabs = ["Story", "Character", "Journal", "Host", "Settings"] as const;
+const tableTabs = ["Story", "History", "Character", "Journal", "Host", "Settings"] as const;
 const narratorVoiceKey = "lorekeeper.narratorVoice";
 const readAloudKey = "lorekeeper.readAloud";
 
@@ -95,7 +98,7 @@ function errorMessage(error: unknown): string {
 
 function upsertMessage(messages: ChatMessage[], next: ChatMessage): ChatMessage[] {
   const index = messages.findIndex((message) => message.id === next.id);
-  if (index < 0) return [...messages, next];
+  if (index < 0) return [...messages, next].slice(-STORY_PAGE_SIZE);
   const copy = [...messages];
   copy[index] = next;
   return copy;
@@ -335,6 +338,15 @@ export default function TableView({ session, onLeave }: Props) {
             ...previous,
             messages: previous.messages.map((message) =>
               message.id === event.messageId ? { ...message, hasSceneImage: true } : message),
+          }));
+          break;
+        }
+        case "scene-images-expired": {
+          const expired = new Set(event.messageIds);
+          setState((previous) => previous && ({
+            ...previous,
+            messages: previous.messages.map((message) =>
+              expired.has(message.id) ? { ...message, hasSceneImage: undefined } : message),
           }));
           break;
         }
@@ -948,6 +960,7 @@ export default function TableView({ session, onLeave }: Props) {
               : "Reconnecting"}
         </span>
         <ThemeSelect />
+        {streamMode && <TypographySelect preference="streamFontSize" compact />}
         {isDm && (
           <button
             type="button"
@@ -1130,6 +1143,7 @@ export default function TableView({ session, onLeave }: Props) {
               visible={tab === "Story"}
               token={session.token}
               playback={storyPlayback}
+              canIllustrate={state.sceneImagesEnabled}
             />
 
             {!narrating && pendingReaction && reactionTarget && isDm && !ownsReaction && (
@@ -1233,8 +1247,12 @@ export default function TableView({ session, onLeave }: Props) {
           )}
         </section>
 
+        <section id="view-History" role="tabpanel" aria-labelledby="tab-History" hidden={tab !== "History"} className="table-panels">
+          {tab === "History" && <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id} />}
+        </section>
+
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
-          {isDm && <AppearanceSettings />}
+          <AppearanceSettings canStream={isDm} />
           {isDm && (
             <section className="panel">
               <header className="panel-head"><h2>Campaign difficulty</h2></header>

@@ -30,6 +30,7 @@ import type {
   CombatReactionInput,
   RequestCombatSaveInput,
   StartCombatInput,
+  StoryPage,
   TableState,
   TakeFeatInput,
   TurnInfo,
@@ -178,6 +179,12 @@ export const api = {
     await checkResponse(response);
     return response.blob();
   },
+  illustratePassage: async (token: string, messageId: string) => {
+    const response = await fetch(sceneImageUrl(messageId), { method: "POST", headers: authHeaders(token) });
+    await checkResponse(response);
+  },
+  storyPage: (token: string, before: string | null, signal: AbortSignal) =>
+    request<StoryPage>(`/api/table/story/history${before ? `?before=${encodeURIComponent(before)}` : ""}`, { signal }, token),
 
   prefetchNarration: async (token: string, voice: NarratorVoice, source: NarrationSource | { opening: true }) => {
     await requestNarration(token, voice, source, { prefetch: true });
