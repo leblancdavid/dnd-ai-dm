@@ -10,6 +10,7 @@ import {
   encounterMonsters,
   fixSentenceSpacing,
   plannedPartySize,
+  storyNarrationParts,
   type CampaignPlan,
   type CampaignPlayView,
   type ChatMessage,
@@ -57,6 +58,7 @@ export async function runDmTurn(args: SkillActions & {
   history: ChatMessage[];
   plan?: CampaignPlan | null;
   progress?: CampaignPlayView["progress"];
+  conclusion?: CampaignPlayView["conclusion"];
   context: ToolContext;
   tools: unknown;
   instruction?: string;
@@ -91,14 +93,26 @@ export async function runDmTurn(args: SkillActions & {
     }),
     ...(recordStoryCheckpoint && {
       record_story_checkpoint: tool({
-        description: "Advance a main-story act using its zero-based milestone index and a short excerpt from the public outcome just narrated. When resolving the final act, also record whether the starting quest was completed or failed.",
+        description: "Advance a main-story act using its zero-based milestone index and a short excerpt from the public outcome just narrated. For the final act's resolution, also quote the narrated epilogue and record whether the starting quest was completed or failed.",
         parameters: RecordStoryCheckpointSchema,
-        execute: async ({ index, stage, text: excerpt, questStatus }) => {
+        execute: async ({ index, stage, text: excerpt, epilogue, questStatus }) => {
           const note = storyNarration(excerpt).join(" ");
-          if (!note || !storyNarration(text).join(" ").includes(note)) {
+          const narration = storyNarrationParts(text);
+          if (!note || !narration.map((part) => part.text).join(" ").includes(note)) {
             return { ok: false, error: "Use an excerpt from the public story already narrated this turn." };
           }
-          return recordStoryCheckpoint(index, stage, questStatus);
+          const finalResolution = stage === "resolved" && index === (args.plan?.mainStory.milestones.length ?? 0) - 1;
+          if (finalResolution) {
+            const closingParagraph = narration.at(-1)?.paragraph;
+            const outcome = narration.filter((part) => part.paragraph !== closingParagraph).map((part) => part.text).join(" ");
+            const aftermath = narration.filter((part) => part.paragraph === closingParagraph).map((part) => part.text).join(" ");
+            const closingNote = storyNarration(epilogue ?? "").join(" ");
+            if (!outcome.includes(note) || !closingNote || !aftermath.includes(closingNote)) {
+              return { ok: false, error: "Narrate the outcome, then a separate closing paragraph about what happens afterward. Quote the outcome in text and the closing paragraph in epilogue." };
+            }
+          }
+          const result = recordStoryCheckpoint(index, stage, questStatus);
+          return { ...result, concluded: result.ok && finalResolution && Boolean(questStatus) };
         },
       }),
     }),
@@ -130,6 +144,9 @@ export async function runDmTurn(args: SkillActions & {
     args.progress
       ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. The host records travel, prepared exploration outcomes and supplies through the journal.`
       : "",
+    args.conclusion
+      ? "This campaign has concluded. Treat the recorded result as final and any further requested scenes as epilogue. Do not reopen the main crisis."
+      : "",
     recordQuestUpdate ? [
       "## Quest journal",
       "After narrating a meaningful discovery, actionable lead, or completed step toward an active quest, use record_quest_update with the quest ID above. Do this as progress happens, even within a single act or one-off. Include setbacks if they change what the party knows or can do next.",
@@ -139,7 +156,7 @@ export async function runDmTurn(args: SkillActions & {
       "## Main-story checkpoints",
       "After narrating a concrete advance in a prepared milestone, call record_story_checkpoint before ask_player. The storyStages above are indexed in the same order as mainStory.milestones. Record only a stage beyond what's already recorded for that act:",
       "lead: the party has acted on a concrete lead toward the act's objective. discovery: the pivotal clue or an equivalent breakthrough is established. climax: the party has reached the act's decisive confrontation or choice. resolved: the objective's outcome has been settled in play, including an alternate or failed ending.",
-      "For the final act, first tell the party plainly, in the fiction, what they achieved or lost and show a consequence they can observe. If the objective was already settled in earlier narration but the ending was missed, give that payoff now rather than reopening the objective. Then record resolved and set questStatus to completed if they accomplished the starting quest, or failed if that opportunity is over and they did not. Record it even if optional mysteries or side quests remain. Do not advance for elapsed time, routine turns, pending checks, or attempted actions with unknown outcomes.",
+       "For the final act, state plainly whether the party achieved the main goal or the attempt failed. Then narrate a short epilogue in a separate closing paragraph: move forward to a concrete moment that shows how the party's choices changed life for a person or place they know. Resolve a relevant loose end if the fiction supports it, without deciding the heroes' futures for them or introducing a new hook. If the objective was already settled, give the payoff rather than reopening it. After the epilogue, call record_story_checkpoint with stage resolved, questStatus completed or failed, text quoted from the outcome, and epilogue quoted from the closing paragraph. The table displays the result, so leave status labels out of the story. End without ask_player. Do not advance for elapsed time, routine turns, pending checks, or attempted actions with unknown outcomes.",
     ].join("\n") : "",
     instruction ? `## This turn\n${instruction}` : "",
     storyBeatFocus[randomInt(storyBeatFocus.length)],
@@ -210,8 +227,14 @@ export async function runDmTurn(args: SkillActions & {
       }
       case "tool-result": {
         afterTool = true;
-        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update" || part.toolName === "record_story_checkpoint") break;
         const value = part.result ?? part.output;
+        if (part.toolName === "record_story_checkpoint") {
+          if (value && typeof value === "object" && "concluded" in value && value.concluded === true) {
+            return { text: fixSentenceSpacing(text.trim()), toolEvents };
+          }
+          break;
+        }
+        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update") break;
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
@@ -280,7 +303,10 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
     "This campaign was prepared before play. Its history, NPC motives, clues, encounters, and rewards are true in the world but are not automatically known to the party. Improvise reactions to player choices within the plan and use its detour guidance. Do not rewrite the plot or add new major arcs. Reveal information through play and respect outcomes already established in play.",
     "Use the current milestone's skillChallenges where present. When a trigger is plausible from the current scene, put the evidence, resistance, or hazard in view. For an offered action that matches the challenge, use its check in suggestionChecks; for a submitted custom action that matches, request the check before narrating what happens. Adjust the skill or base DC to a genuinely different approach or changed circumstances. Use success or setback to change the fiction after the roll. Treat these as opportunities, not required steps, and adjudicate other consequential attempts even if they aren't planned.",
     "When a scene stalls or wraps up, look to the relevant milestone, encounter aftermath, or detour guidance for what the characters can observe next. Use an essential clue's prepared fallback when its ordinary route was missed and the fallback fits what has happened. Let side work end without making it a prerequisite. If the party has already achieved the objective or settled it another way, show the resulting outcome rather than replaying the prepared route.",
-    "Keep the immediate main-story objective and its stakes apparent in the fiction. Let discoveries change the party's options. Offer side quests alongside a visible main route. When the party reaches a prepared main-story encounter's trigger, show the opposition and what it threatens. If the heroes meet active resistance and combat follows, call start_combat with the prepared roster as the starting point. Let bargaining, bypassing, retreat, or another viable plan change the outcome. In the finale, use mainStory.climax when available: its linked encounter is on the main route, and its decision and payoff should make the consequences visible whether the heroes fight or not.",
+    "Keep the immediate main-story objective and its stakes apparent in the fiction. Let discoveries change the party's options. Offer side quests alongside a visible main route. When the party reaches a prepared main-story encounter's trigger, show the opposition and what it threatens. If the heroes meet active resistance and combat follows, call start_combat with the prepared roster as the starting point. Use mainStory.climax when available and show the visible consequences of the party's choices.",
+    plan.length === "one-off" && plan.mainStory.climax?.requiredBattle
+      ? "This one-off has a required final battle. Foreshadow requiredBattle.opposition early and use its escalation when time passes or the party takes another route. Honor successful diplomacy, investigation, stealth, and preparations: show what changes for the battle using requiredBattle.leverage. When the linked foe contests the objective, call start_combat with its prepared roster adjusted for established choices. Play the battle through the combat controls; do not settle it in a skill check, bargain, NPC action, or narrated shortcut. Do not narrate the main objective as achieved or record the quest completed before the party wins that confrontation in combat. The heroes can retreat or abandon the goal; respect that choice and show its cost. Once the battle settles the threat, show the payoff without inventing another fight."
+      : "Let bargaining, bypassing, retreat, or another viable plan change the outcome, including averting the final battle.",
     size
       ? `The adventuring roster has ${partySize} heroes. Combat monsterKeys use the closest prepared size (${size}); use them as the starting proposal unless established events changed it. Count repeated keys as separate creatures. Balance unestablished rosters for the current scene's conscious heroes and their levels. Use actual hero count for prepared per-hero rewards and noncombat party guidance.`
       : "",

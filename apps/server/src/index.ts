@@ -49,6 +49,7 @@ import {
   UpdateCharacterSchema,
   UpdatePlayerSchema,
   UseSuppliesSchema,
+  campaignConclusion,
   campaignEntryLevel,
   campaignProgress,
   campaignStoryStages,
@@ -499,6 +500,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
   return {
     ruleset: RULESET,
     length: play.plan?.length ?? null,
+    conclusion: hideOpening ? undefined : campaignConclusion(play, progress),
     levelRange: play.plan?.levelRange,
     entryLevel: campaignEntryLevel(play, progress),
     openingArea: area && !hideOpening ? { name: area.name, description: area.description } : null,
@@ -679,7 +681,7 @@ function expireDecision(campaignId: string, play: CampaignPlay): boolean {
 function updateAutomaticDecision(campaignId: string, play: CampaignPlay): boolean {
   const existing = play.session.decision;
   if (play.session.status !== "active" || (existing && !emptyAutomaticDecision(existing))) return false;
-  if (getCombat(campaignId)?.active) {
+  if (getCombat(campaignId)?.active || campaignConclusion(play)) {
     const changed = Boolean(existing || play.pendingOpeningDecision);
     play.session.decision = null;
     delete play.pendingOpeningDecision;
@@ -1087,6 +1089,7 @@ async function runTurnChain(
     };
     const currentScene = play.session.partyScenes?.[0];
     const progress = campaignProgress(play);
+    const conclusion = campaignConclusion(play, progress);
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     let updatedProgress: CampaignProgress | undefined;
     const recordStoryCheckpoint = storyStages?.some((stage) => stage !== "resolved")
@@ -1129,6 +1132,7 @@ async function runTurnChain(
       history: getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
       plan: play.plan,
       progress: { ...playView(play, actor.id, actor.role).progress, storyStages },
+      conclusion,
       storyDetail: play.session.storyDetail,
       storyLanguage: play.session.storyLanguage,
       disruptiveActions: play.session.disruptiveActions,
@@ -1257,12 +1261,13 @@ async function runTurnChain(
       }
     }
 
+    const justConcluded = !conclusion && updatedProgress && campaignConclusion(play, updatedProgress);
     let nextScenes = stagedScenes ?? play.session.partyScenes;
     const sameSpotlight = sameSceneGroup(currentScene, nextScenes?.[0]);
     let spotlightRounds = sameSpotlight ? play.session.spotlightRounds ?? 0 : 0;
     let spotlightTarget = sameSpotlight ? play.session.spotlightTarget : undefined;
     const completedSceneBeat = scene && scene === currentScene?.location &&
-      sameSpotlight && !stagedSkillCheck &&
+      sameSpotlight && !stagedSkillCheck && !justConcluded &&
       (!initialInstruction || narration.length > 0) && !getCombat(campaignId)?.active;
     if (completedSceneBeat && rotateScene) {
       spotlightTarget ??= randomInt(MIN_SPLIT_SCENE_ROUNDS, MAX_SPLIT_SCENE_ROUNDS + 1);
@@ -1369,7 +1374,7 @@ async function runTurnChain(
     if (playback) await playback;
     if (checkPlay) return;
     runAutomaticTurns(campaignId);
-    if (stagedDecision && !getCombat(campaignId)?.active) {
+    if (stagedDecision && !justConcluded && !getCombat(campaignId)?.active) {
       const play = getCampaignPlay(campaignId);
       if (play.session.status === "active" && !play.session.decision && openDecision(play, stagedDecision, getPlayers(campaignId))) {
         commitPlayUpdate(campaignId, play, []);

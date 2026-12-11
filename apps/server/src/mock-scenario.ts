@@ -149,16 +149,25 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
   } = input;
   const scope = CAMPAIGN_SCOPE[length];
   const activeChapters = chapters.slice(0, scope.acts - 1);
-  const goblins = (players: number) => Array.from({ length: Math.ceil(players / 2) }, () => "goblin");
+  const oneOff = length === "one-off";
+  const opponents = (players: number) => Array.from({ length: Math.ceil(players / 2) }, () => oneOff ? "skeleton" : "goblin");
   const encounters: Encounter[] = [
     {
       areaId: "bell", kind: "combat", setup: "Goblins are prying bronze fittings off the bell, unaware that the last fitting holds the seal.", objective: "Keep the bell intact long enough to restore the seal or reach the relief wheel.",
-      monsterKeys: goblins(min), alternatives: "Show the goblins how each toll closes the cracks and offer them safe passage if they stop, or take the upper landing to divert the flood without retrieving the stolen bronze.",
+      alternatives: "Show the goblins how each toll closes the cracks and offer them safe passage if they stop, or take the upper landing to divert the flood without retrieving the stolen bronze.",
+      ...(oneOff && {
+        setup: "Skeletons rise from the cracked seal and wedge the bell's clapper. They turn their bows on anyone who approaches the bell or relief wheel.",
+        objective: "Defeat the skeletons before they tear away the final fitting, then restore the seal or divert the flood.",
+        alternatives: "Close in from the lower stair to shield the final fitting, or fight from the upper landing's cover to reach the relief wheel.",
+      }),
+      monsterKeys: opponents(min),
       prep: {
-        act: scope.acts, trigger: "The party reaches the bell chamber and the goblins resist any attempt to stop them stripping the fittings.", aftermath: "If the goblins are driven off or persuaded, the heroes can free the bell; if they bypass the chamber, the wheel remains within reach as the surge rises.",
+        act: scope.acts,
+        trigger: oneOff ? "When the party approaches either control, the skeletons open fire and one reaches for the final fitting." : "The party reaches the bell chamber and the goblins resist any attempt to stop them stripping the fittings.",
+        aftermath: oneOff ? "Defeating the skeletons secures the controls; if the party retreats, the skeletons break the seal and the flood reaches the streets." : "If the goblins are driven off or persuaded, the heroes can free the bell; if they bypass the chamber, the wheel remains within reach as the surge rises.",
         partyVariants: Array.from({ length: max - min }, (_, index) => {
           const players = min + index + 1;
-          return { players, monsterKeys: goblins(players) };
+          return { players, monsterKeys: opponents(players) };
         }),
       },
     },
@@ -220,7 +229,9 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         ...activeChapters.map(({ route }) => route),
       ],
       mainStory: {
-        conflict: "The drowned bell is both a warning and a seal on the vault; the failing seal sends water toward the town.",
+        conflict: oneOff
+          ? "The drowned bell seals a burial vault. The dead inside are forcing it silent to break free and drive the flood into town."
+          : "The drowned bell is both a warning and a seal on the vault; the failing seal sends water toward the town.",
         stakes: "The next major surge threatens the lower streets and could collapse the bell chamber.",
         milestones: [
           ...activeChapters.map(({ milestone }) => milestone),
@@ -235,10 +246,15 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
               {
                 trigger: "A hero studies the vibrating fittings and how the cracks respond to each toll.",
                 check: { skill: "investigation", dc: 10, reason: "Trace what is stopping the bell from ringing freely" },
-                success: "Identify the final fitting that must stay in place, and show the goblins how close they are to breaking the seal.",
+                success: oneOff ? "Identify the fitting the skeletons are working to break and the low stone rail that gives cover when defending it." : "Identify the final fitting that must stay in place, and show the goblins how close they are to breaking the seal.",
                 setback: "The fittings are hard to distinguish under the spray. The next toll exposes the closing cracks, but the surge makes the lower stair unsafe.",
               },
-              {
+              oneOff ? {
+                trigger: "A hero asks Ansel to leave his vigil and help open the upper sluice stair.",
+                check: { skill: "persuasion", dc: 10, reason: "Win Ansel's help opening the upper stair" },
+                success: "Ansel opens the upper stair so the party can start the fight on the covered landing.",
+                setback: "Ansel stays to organize the evacuation. The party can use the exposed lower stair.",
+              } : {
                 trigger: "A hero bargains with the goblins to leave the last fitting while there is still a way out.",
                 check: { skill: "persuasion", dc: 15, reason: "Convince the scavengers to leave the final fitting" },
                 success: "They give up the fitting for safe passage, leaving time to free the bell before the surge.",
@@ -251,10 +267,17 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           encounterIndex: 0,
           decision: "The party can protect the bell and restore its seal, or open the relief channel from the upper landing at the cost of flooding the mill yard.",
           payoff: "Show the party where the surge goes: the river falls below the doorsteps, rushes into the mill yard, or forces the people they warned to flee to high ground.",
+          ...(oneOff && {
+            requiredBattle: {
+              opposition: "The drowned dead are bound to break the bell seal. They neither bargain nor flee and attack anyone trying to use either control.",
+              leverage: "Ansel can open the upper stair to give the party cover near the wheel. Examining the bell reveals a second covered position from which to defend the final fitting.",
+              escalation: "As the water rises, the skeletons wedge the clapper and begin wrenching off the final fitting. They contest both stairs. If nobody stops them, the seal breaks and the streets flood.",
+            },
+          }),
         },
         endings: [
-          "If the party frees the bell before the surge, its seal holds and the town keeps its warning.",
-          "If the party opens the relief wheel, the mill yard floods but the lower streets are spared.",
+          oneOff ? "If the party destroys the skeletons and frees the bell before the surge, the seal holds and the town keeps its warning." : "If the party frees the bell before the surge, its seal holds and the town keeps its warning.",
+          oneOff ? "If the party defeats the skeletons and opens the relief wheel, the mill yard floods but the lower streets are spared." : "If the party opens the relief wheel, the mill yard floods but the lower streets are spared.",
           "If neither succeeds, the vault collapses; whoever the party warned can escape to higher ground.",
         ],
       },
@@ -268,14 +291,16 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         ...activeChapters.map(({ npc }) => npc),
       ],
       encounters,
-      detourGuidance: "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
+      detourGuidance: oneOff
+        ? "Travelers report bones climbing from the flood and carry evacuation warnings. If the heroes abandon the chamber, the seal breaks; evacuation can save people but leaves the streets flooded and the drowned dead loose."
+        : "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
       preparation: {
         history: [
           { event: "A prior flood buried the town's bronze warning bell beneath the marsh.", presentDayImpact: "Its builders turned the buried bell into a seal, and Ansel's order still maintains it." },
           ...activeChapters.map(({ history }) => history),
         ],
         puzzles: [
-          { areaId: "bell", title: "Three water marks", setup: "Three symbols hang over the relief wheel.", clues: "The diagram shows drizzle, rain, then flood.", solution: "Press the symbols in rising water order.", fallback: "The emergency lever opens the relief channel slowly while the party gets clear." },
+          { areaId: "bell", title: "Three water marks", setup: "Three symbols hang over the relief wheel.", clues: "The diagram shows drizzle, rain, then flood.", solution: "Press the symbols in rising water order.", fallback: oneOff ? "Once the party drives the skeletons from the controls, the emergency lever opens the relief channel slowly, flooding the mill yard first." : "The emergency lever opens the relief channel slowly while the party gets clear." },
           { areaId: "hall", title: "The sluice charter", setup: "The archive index uses old street names.", clues: "A painted map links the old names to current ones.", solution: "Look for the lower streets under their old name, Reed Row.", fallback: "Ask Ivo to find the charter or borrow Ansel's copy." },
           { areaId: "ferry", title: "The towpath signs", setup: "Three mooring signs point in different directions.", clues: "Only the uphill post bears the ferrier's carved heron.", solution: "Follow the heron post to the higher landing.", fallback: "Sella can guide the party or they can follow the high bank." },
         ].slice(0, scope.puzzles),

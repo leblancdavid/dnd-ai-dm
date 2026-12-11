@@ -32,6 +32,8 @@ const resource = "https://api.openai.com/v1";
 const clientId = "oaiapp_lorekeeper_test";
 const ferryOutcome = "You lean into the mist. You find the missing rope.";
 const ropeDiscovery = "The frayed end of the rope shows that someone cut it.";
+const bellEnding = "You free the bell. As it rings, the surge recedes below the town's doorsteps.";
+const bellEpilogue = "The next morning, Mara opens the inn and sets her lamp on the sill. For the first time in days, the ferrymen come in with dry boots.";
 const brief = {
   name: "First test", setting: "A flooded village", tone: "Hopeful",
   length: "one-off", partyRange: { min: 2, max: 2 },
@@ -144,6 +146,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           const draft = mockScenario(brief);
           if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
           if (draftRequests === 2) assert.match(body.input[0].content, /Link the climax to a combat encounter in the final act/);
+          if (draftRequests === 3) delete draft.blueprint.mainStory.climax.requiredBattle;
+          if (draftRequests === 4) assert.match(body.input[0].content, /Fill mainStory\.climax\.requiredBattle for a one-off/);
           return events({ type: "response.output_text.delta", delta: JSON.stringify(draft) },
             { type: "response.completed", response: { output: [] } });
         }
@@ -185,6 +189,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         if (narrationRequests === 1) {
            const blueprint = JSON.parse(body.instructions.split("## Private campaign blueprint\n")[1].split("\n")[0]);
            assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges, mockScenario(brief).blueprint.mainStory.milestones[0].skillChallenges);
+           assert.deepEqual(blueprint.mainStory.climax.requiredBattle, mockScenario(brief).blueprint.mainStory.climax.requiredBattle);
+           assert.match(body.instructions, /This one-off has a required final battle/);
            const referenceLine = body.instructions.split("## Prior public references\n")[1].split("\n")[0];
           const { npcs, places } = JSON.parse(referenceLine);
           assert.deepEqual(npcs.map(({ name }: { name: string }) => name), ["Mara Vell"]);
@@ -297,28 +303,31 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             .map(({ name }: { name: string }) => name), ["The older woman"]);
           return events({ type: "response.output_text.delta", delta: "The older woman drops her basket and turns to run." },
             { type: "response.completed", response: { output: [] } });
-        }
-        if (narrationRequests === 10 + ferryRounds) {
-           const text = "You free the bell. As it rings, the surge recedes below the town's doorsteps.";
-           return events({ type: "response.output_text.delta", delta: text }, {
-             type: "response.completed", response: { output: [
-               {
-                 type: "function_call", name: "record_story_checkpoint", call_id: "missing-quest-status",
-                 arguments: JSON.stringify({ index: 0, stage: "resolved", text }),
-               },
-               {
-                 type: "function_call", name: "record_story_checkpoint", call_id: "final-quest-status",
-                 arguments: JSON.stringify({ index: 0, stage: "resolved", text, questStatus: "completed" }),
-               },
+         }
+         if (narrationRequests === 10 + ferryRounds) {
+            assert.match(body.instructions, /narrate a short epilogue in a separate closing paragraph/);
+            return events({ type: "response.output_text.delta", delta: `${bellEnding}\n\n${bellEpilogue}` }, {
+              type: "response.completed", response: { output: [
+                {
+                  type: "function_call", name: "record_story_checkpoint", call_id: "missing-quest-status",
+                  arguments: JSON.stringify({ index: 0, stage: "resolved", text: bellEnding, epilogue: bellEpilogue }),
+                },
+                {
+                  type: "function_call", name: "record_story_checkpoint", call_id: "wrong-epilogue",
+                  arguments: JSON.stringify({ index: 0, stage: "resolved", text: bellEnding, epilogue: bellEnding, questStatus: "completed" }),
+                },
              ] },
            });
         }
-        if (narrationRequests === 11 + ferryRounds) {
-           const results = new Map(body.input.filter(({ type }: { type: string }) => type === "function_call_output")
-             .map(({ call_id, output }: { call_id: string; output: string }) => [call_id, JSON.parse(output).ok]));
-           assert.equal(results.get("missing-quest-status"), false);
-           assert.equal(results.get("final-quest-status"), true);
-           return events({ type: "response.completed", response: { output: [] } });
+         if (narrationRequests === 11 + ferryRounds) {
+            const results = new Map(body.input.filter(({ type }: { type: string }) => type === "function_call_output")
+              .map(({ call_id, output }: { call_id: string; output: string }) => [call_id, JSON.parse(output).error]));
+            assert.match(String(results.get("missing-quest-status")), /whether the starting quest was completed or failed/);
+            assert.match(String(results.get("wrong-epilogue")), /separate closing paragraph/);
+            return events({ type: "response.completed", response: { output: [{
+              type: "function_call", name: "record_story_checkpoint", call_id: "final-quest-status",
+              arguments: JSON.stringify({ index: 0, stage: "resolved", text: bellEnding, epilogue: bellEpilogue, questStatus: "completed" }),
+            }] } });
         }
         const preview = body.input.find((item: { call_id?: string; output?: string }) =>
           item.call_id === "test-preview" && "output" in item);
@@ -416,6 +425,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(customCampaign.setting, brief.setting);
   assert.equal(customCampaign.tone, brief.tone);
   assert.equal(customCampaign.premise, mockScenario(brief).premise);
+  assert.equal(draftRequests, 4);
 
   const joined = await app.inject({
     method: "POST", url: "/api/join", remoteAddress: "192.168.1.2",
@@ -661,6 +671,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const ending = await settled();
   assert.deepEqual(ending.play.progress.storyStages, ["resolved"]);
   assert.equal(ending.play.progress.quests[0].status, "completed");
+  assert.equal(ending.play.conclusion, "completed");
+  assert.equal(ending.play.session.decision, null);
+  const playerEnding = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
+  assert.equal(playerEnding.play.conclusion, "completed");
+  assert.deepEqual(playerEnding.messages.at(-1)?.narration, [bellEnding, bellEpilogue]);
 
   const restart = await app.inject({ method: "POST", url: "/api/table/story/restart", headers: hostHeaders });
   assert.equal(restart.statusCode, 204, restart.body);
@@ -668,6 +683,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(restarted.play.session.storyLanguage, "children");
   assert.equal(restarted.play.progress.quests[0].id, questId);
   assert.equal(restarted.play.progress.quests[0].status, "active");
+  assert.equal(restarted.play.conclusion, undefined);
   assert.equal(restarted.play.progress.quests[0].updates, undefined);
   assert.deepEqual(restarted.play.progress.storyStages, [null]);
 

@@ -670,6 +670,14 @@ export default function TableView({ session, onLeave }: Props) {
     paceDraft: readAloud || sharedAudio,
     resolving: resolving && !narrating,
   };
+  const campaignResult = !resolving && !narrating && !queuedNarration.size && state.play.conclusion && (
+    <section className="panel" role="status">
+      <header className="panel-head">
+        <h2>{state.play.conclusion === "completed" ? "Campaign complete — Success" : "Campaign concluded — Failed"}</h2>
+      </header>
+      <p>{state.play.conclusion === "completed" ? "The party achieved the main objective." : "The party’s attempt to achieve the main objective failed."}</p>
+    </section>
+  );
   const visibleTabs = isDm ? tableTabs : tableTabs.filter((name) => name !== "Host");
   const canAct =
     !paused && !resolving && !pendingReaction && !pendingAttack &&
@@ -1070,7 +1078,7 @@ export default function TableView({ session, onLeave }: Props) {
             </div>
           )}
           <StreamStory key={campaignSession.storyRun} messages={state.messages.filter(({ privateTo }) => !privateTo)}
-            combat={combat} draft={draft} playback={storyPlayback} token={session.token}>{narrationControls}</StreamStory>
+            combat={combat} draft={draft} playback={storyPlayback} token={session.token} footer={campaignResult}>{narrationControls}</StreamStory>
         </main>
       </div>
     );
@@ -1210,6 +1218,7 @@ export default function TableView({ session, onLeave }: Props) {
               playback={storyPlayback}
               canIllustrate={state.sceneImagesEnabled}
             />
+            {campaignResult}
 
             {!narrating && pendingReaction && reactionTarget && isDm && !ownsReaction && (
               <AttackReactionPanel

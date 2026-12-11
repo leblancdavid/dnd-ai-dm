@@ -50,6 +50,11 @@ const climax = z.object({
   encounterIndex: z.number().int().min(0).max(15).describe("Zero-based index of the final act's main-story combat encounter."),
   decision: detail.describe("What the revelation lets the heroes decide, with meaningful trade-offs."),
   payoff: detail.describe("What the heroes can see afterward that shows how their choices changed the outcome."),
+  requiredBattle: z.object({
+    opposition: detail.describe("The established hostile force that must be defeated in battle to achieve the main objective, and why it will not stand down."),
+    leverage: detail.describe("How earlier choices can change the fight's starting conditions, allies, or risks."),
+    escalation: detail.describe("What the same foe does if the heroes delay, bypass its position, or abandon the objective."),
+  }).optional().describe("Required for new one-offs; omit for longer campaigns."),
 });
 const encounter = z.object({
   areaId: key,
@@ -454,6 +459,8 @@ export const STORY_STAGE_PERCENT: Record<StoryStage, number> = {
 const StoryCheckpointSchema = z.object({ index: entryIndex, stage: StoryStageSchema });
 export const RecordStoryCheckpointSchema = StoryCheckpointSchema.extend({
   text: QuestUpdateSchema.shape.text,
+  epilogue: QuestUpdateSchema.shape.text.optional()
+    .describe("For final resolution only: quote a sentence from the separate closing paragraph showing what happens afterward."),
   questStatus: z.enum(["completed", "failed"]).optional()
     .describe("For final resolution only: whether the starting quest was accomplished or failed in play."),
 });
@@ -600,6 +607,12 @@ export function campaignStoryStages(plan: CampaignPlan, progress: CampaignProgre
   });
 }
 
+export function campaignConclusion(play: CampaignPlay, progress = campaignProgress(play)): "completed" | "failed" | undefined {
+  if (!play.plan || campaignStoryStages(play.plan, progress).at(-1) !== "resolved") return undefined;
+  const status = progress.quests[0]?.status;
+  return status === "completed" || status === "failed" ? status : undefined;
+}
+
 export function campaignActLevel({ min, max }: CampaignLevelRange, actIndex: number, actCount: number): number {
   if (actCount <= 1) return min;
   return min + Math.round((max - min) * Math.min(actIndex, actCount - 1) / (actCount - 1));
@@ -617,6 +630,7 @@ export function campaignEntryLevel(play: CampaignPlay, progress = campaignProgre
 export type CampaignPlayView = {
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;
+  conclusion?: ReturnType<typeof campaignConclusion>;
   levelRange?: CampaignLevelRange;
   entryLevel?: number;
   openingArea: { name: string; description: string } | null;

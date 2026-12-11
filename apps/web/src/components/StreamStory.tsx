@@ -9,9 +9,10 @@ interface Props {
   playback: StoryPlayback;
   draft: DraftTurn | null;
   children: ReactNode;
+  footer?: ReactNode;
 }
 
-export default function StreamStory({ messages, combat, token, playback, draft, children }: Props) {
+export default function StreamStory({ messages, combat, token, playback, draft, children, footer }: Props) {
   // Use the saved narration used for read-aloud. The full log also contains
   // host directions, individual decision answers, and mechanical results.
   const story = messages.flatMap((message) =>
@@ -28,6 +29,7 @@ export default function StreamStory({ messages, combat, token, playback, draft, 
           ? <StoryStream messages={story} draft={draft ? { ...draft, tools: [] } : null}
               myPlayerId="" visible token={token} playback={playback} narrationOnly />
           : <p className="empty">Story narration will appear here.</p>}
+        {footer}
       </div>
       {combat && (
         <aside className="sidebar" aria-label="Encounter">
