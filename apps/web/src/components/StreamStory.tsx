@@ -6,13 +6,12 @@ interface Props {
   messages: ChatMessage[];
   combat: CombatState | null;
   token: string;
-  canIllustrate?: boolean;
   speaking: SpokenPart | null;
   draft: DraftTurn | null;
   children: ReactNode;
 }
 
-export default function StreamStory({ messages, combat, token, canIllustrate, speaking, draft, children }: Props) {
+export default function StreamStory({ messages, combat, token, speaking, draft, children }: Props) {
   // Use the saved narration used for read-aloud. The full log also contains
   // host directions, individual decision answers, and mechanical results.
   const story = messages.flatMap((message) =>
@@ -28,7 +27,7 @@ export default function StreamStory({ messages, combat, token, canIllustrate, sp
         {children}
         {story.length > 0 || draftText
           ? <StoryStream messages={story} draft={draftText ? { text: draftText, tools: [] } : null}
-              myPlayerId="" visible token={token} canIllustrate={canIllustrate} speaking={speaking} narrationOnly />
+              myPlayerId="" visible token={token} speaking={speaking} narrationOnly />
           : <p className="empty">Story narration will appear here.</p>}
       </div>
       {combat && (

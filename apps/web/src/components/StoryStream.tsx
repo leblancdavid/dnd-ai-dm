@@ -18,12 +18,11 @@ interface Props {
   myPlayerId: string;
   visible: boolean;
   token: string;
-  canIllustrate?: boolean;
   speaking: SpokenPart | null;
   narrationOnly?: boolean;
 }
 
-export default function StoryStream({ messages, draft, myPlayerId, visible, token, canIllustrate, speaking, narrationOnly }: Props) {
+export default function StoryStream({ messages, draft, myPlayerId, visible, token, speaking, narrationOnly }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const autoScrollTop = useRef(0);
@@ -85,8 +84,8 @@ export default function StoryStream({ messages, draft, myPlayerId, visible, toke
                 </div>
               )}
               {message.content && <RichText text={message.content} />}
-              {(message.hasSceneImage || (canIllustrate && !message.privateTo && Boolean(message.narration?.length))) && (
-                <SceneIllustration token={token} messageId={message.id} hasImage={Boolean(message.hasSceneImage)} />
+              {message.hasSceneImage && (
+                <SceneIllustration token={token} messageId={message.id} />
               )}
             </article>
           );

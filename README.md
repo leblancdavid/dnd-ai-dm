@@ -80,11 +80,15 @@ invent a roll or quietly heal a character.
   play and spend Hit Dice on a short rest. Fighters can use Second Wind once per
   short or long rest.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
-  dice/rule tool cards so the table can audit every call.
-- **Scene illustrations** — the host can choose **Illustrate scene** under a
-  public DM passage when [local Stable Diffusion](#local-scene-illustrations)
-  or OpenAI Images is configured. Play can continue during generation.
-  Everyone sees the saved image, and it travels with the campaign backup.
+  dice/rule tool cards so the table can audit every call. Read aloud is on by
+  default; the speaker on the Story tab toggles it.
+- **Scene illustrations** — public DM passages can receive images automatically
+  when [local Stable Diffusion](#local-scene-illustrations) or OpenAI Images is
+  configured. Play continues during generation, and saved images appear for
+  everyone and travel with campaign backups.
+- **Restart story** — from the Host tab, the DM can clear the story log, journal
+  progress, and encounters and return the table to the lobby. Player seats and
+  character sheets stay in place.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
   characters, victory/defeat and manual end-combat. **Enemy turns are resolved
   deterministically by the engine**, never by the model: the server rolls each
@@ -324,15 +328,15 @@ fees. For Windows with an NVIDIA GPU:
    .\sd-server.exe --listen-ip 127.0.0.1 --listen-port 1234 -m "C:\path\to\v1-5-pruned-emaonly.safetensors"
    ```
 
-3. Set `SCENE_IMAGE_LOCAL_URL=http://127.0.0.1:1234` in Lorekeeper’s `.env`,
-   restart Lorekeeper, then click **Illustrate scene** under a shared DM passage.
+3. Set `SCENE_IMAGE_LOCAL_URL=http://127.0.0.1:1234` in Lorekeeper’s `.env`
+   and restart Lorekeeper. Images appear under new shared DM passages as they finish.
    An existing WebUI-compatible server with `/sdapi/v1/txt2img` works too.
 
-The local server generates one 768×512 image per click. Lorekeeper stores it as
-a compact WebP and reuses it for everyone at the table. The first request may
-take longer while the model loads. If the local server is offline or its model
-fails, the host sees an error instead of incurring an OpenAI charge. Narration
-still uses the configured `DM_MODE`.
+The local server generates 768×512 images. Lorekeeper stores them as compact
+WebP images and reuses them for everyone at the table. The first image may take
+longer while the model loads. A scene has no illustration if generation is busy
+or fails. A configured local server is used even when an OpenAI key is present.
+Narration still uses the configured `DM_MODE`.
 
 ## Scripts
 

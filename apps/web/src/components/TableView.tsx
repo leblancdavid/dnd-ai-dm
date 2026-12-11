@@ -61,6 +61,16 @@ interface Props {
 type Connection = "connecting" | "live" | "reconnecting";
 const tableTabs = ["Story", "Character", "Journal", "Host", "Settings"] as const;
 const narratorVoiceKey = "lorekeeper.narratorVoice";
+const readAloudKey = "lorekeeper.readAloud";
+
+function loadReadAloud(): boolean {
+  if (!narrationSupported()) return false;
+  try {
+    return localStorage.getItem(readAloudKey) !== "off";
+  } catch {
+    return true;
+  }
+}
 
 function loadNarratorVoice(): NarratorVoice {
   try {
@@ -111,7 +121,8 @@ export default function TableView({ session, onLeave }: Props) {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
   const [minimizedDecision, setMinimizedDecision] = useState<string | null>(null);
-  const [readAloud, setReadAloud] = useState(false);
+  const [readAloud, setReadAloud] = useState(loadReadAloud);
+  const [waitingForAudio, setWaitingForAudio] = useState(false);
   const [narrationError, setNarrationError] = useState<string | null>(null);
   const [preparingNarration, setPreparingNarration] = useState(false);
   const [speaking, setSpeaking] = useState<SpokenPart | null>(null);
@@ -129,20 +140,39 @@ export default function TableView({ session, onLeave }: Props) {
     null,
   );
 
-  const readAloudRef = useRef(false);
+  const readAloudRef = useRef(readAloud);
+  const sharedAudioRef = useRef(false);
   const narratorVoiceRef = useRef(narratorVoice);
   const spokenRef = useRef<Set<string>>(new Set());
+  const storyRunRef = useRef<number>();
   const sessionRef = useRef(session);
   const previousSession = useRef<{ status: TableState["play"]["session"]["status"]; number: number } | null>(null);
   const sessionStatus = state?.play.session.status;
   const sessionNumber = state?.play.session.number;
+  const sharedAudio = state?.me.role === "player" && Boolean(state.play.session.streamMode);
   const secondsLeft = useDecisionCountdown(state?.play.session.decision?.timer);
 
   useEffect(() => {
-    if (readAloud && sessionStatus === "lobby") {
+    if (readAloud && !sharedAudio && sessionStatus === "lobby") {
       void api.prefetchNarration(session.token, narratorVoice, { opening: true }).catch(() => {});
     }
-  }, [narratorVoice, readAloud, session.token, sessionStatus]);
+  }, [narratorVoice, readAloud, session.token, sessionStatus, sharedAudio]);
+
+  useEffect(() => {
+    if (!readAloud || sharedAudio) return;
+    // Browser autoplay rules can require a click or keypress before audio can start.
+    const stopListening = () => {
+      window.removeEventListener("click", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+    };
+    function unlock() {
+      void prepareNarration().then(stopListening, () => {});
+    }
+    window.addEventListener("click", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    if (navigator.userActivation?.hasBeenActive) unlock();
+    return stopListening;
+  }, [readAloud, sharedAudio]);
 
   const onNarrationPart = useCallback((source: NarrationSource | null) => {
     setSpeaking(source && "messageId" in source ? source : null);
@@ -182,12 +212,13 @@ export default function TableView({ session, onLeave }: Props) {
   useEffect(() => {
     let active = true;
 
-    const mutePlayerNarration = (enabled: boolean | undefined, role: StoredSession["role"]) => {
-      if (!enabled || role === "dm") return;
-      readAloudRef.current = false;
-      stopNarration();
-      setReadAloud(false);
-      setNarrationError(null);
+    const syncSharedAudio = (enabled: boolean | undefined, role: StoredSession["role"]) => {
+      const shared = Boolean(enabled) && role === "player";
+      if (shared && !sharedAudioRef.current) {
+        stopNarration();
+        setNarrationError(null);
+      }
+      sharedAudioRef.current = shared;
     };
 
     const syncStoredSession = (snapshot: TableState) => {
@@ -217,7 +248,15 @@ export default function TableView({ session, onLeave }: Props) {
     const handle = (event: TableEvent) => {
       switch (event.type) {
         case "snapshot": {
-          mutePlayerNarration(event.state.play.session.streamMode, event.state.me.role);
+          syncSharedAudio(event.state.play.session.streamMode, event.state.me.role);
+          const storyRun = event.state.play.session.storyRun ?? 1;
+          if (storyRunRef.current !== undefined && storyRun !== storyRunRef.current) {
+            stopNarration();
+            spokenRef.current.clear();
+            setDraft(null);
+            setMinimizedDecision(null);
+          }
+          storyRunRef.current = storyRun;
           setState(event.state);
           setConnection("live");
           setLoadError(null);
@@ -226,7 +265,7 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "narration-draft": {
-          if (readAloudRef.current) {
+          if (readAloudRef.current && !sharedAudioRef.current) {
             // A failed prefetch should never prevent playback of the saved reply.
             void api.prefetchNarration(session.token, narratorVoiceRef.current, { messageId: event.messageId, part: 0 }).catch(() => {});
           }
@@ -254,11 +293,13 @@ export default function TableView({ session, onLeave }: Props) {
             if (
               event.message.narration?.length &&
               readAloudRef.current &&
+              !sharedAudioRef.current &&
               !spokenRef.current.has(event.message.id)
             ) {
               spokenRef.current.add(event.message.id);
               playNarration(session.token, narratorVoiceRef.current, narrationSources(event.message), {
-                queue: true, onPreparing: setPreparingNarration, onError: onNarrationError, onPart: onNarrationPart,
+                queue: true, onPreparing: setPreparingNarration, onWaitingForAudio: setWaitingForAudio,
+                onError: onNarrationError, onPart: onNarrationPart,
               });
             }
           }
@@ -288,7 +329,7 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "campaign-play": {
-          mutePlayerNarration(event.play.session.streamMode, sessionRef.current.role);
+          syncSharedAudio(event.play.session.streamMode, sessionRef.current.role);
           setState((previous) =>
             previous ? { ...previous, play: event.play } : previous,
           );
@@ -486,7 +527,6 @@ export default function TableView({ session, onLeave }: Props) {
   const difficulty = campaignSession.difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY;
   const { heroDcModifier, monsterDamagePercent } = CAMPAIGN_DIFFICULTIES[difficulty];
   const streamMode = isDm && Boolean(campaignSession.streamMode);
-  const sharedAudio = !isDm && Boolean(campaignSession.streamMode);
   const decision = campaignSession.decision;
   const countdown = secondsLeft === null ? null :
     <DecisionCountdown seconds={secondsLeft} paused={campaignSession.status === "paused"} />;
@@ -627,6 +667,11 @@ export default function TableView({ session, onLeave }: Props) {
     }
   };
 
+  const restartStory = async () => {
+    if (!window.confirm("Restart the story for everyone? This clears the story log, journal progress, and current encounter. Player seats and character sheets stay as they are. This cannot be undone without a backup.")) return;
+    if (await runControl(() => api.restartStory(session.token))) setTab("Story");
+  };
+
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
   const combatPrompt = !paused && combat && (pendingReaction && reactionTarget && ownsReaction ? (
     <CombatPromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
@@ -698,6 +743,11 @@ export default function TableView({ session, onLeave }: Props) {
     readAloudRef.current = enabled;
     setReadAloud(enabled);
     setNarrationError(null);
+    try {
+      localStorage.setItem(readAloudKey, enabled ? "on" : "off");
+    } catch {
+      // The selection still applies on this page when storage is unavailable.
+    }
     if (!enabled) {
       stopNarration();
       return;
@@ -712,16 +762,13 @@ export default function TableView({ session, onLeave }: Props) {
     }
     spokenRef.current.add(latest.id);
     playNarration(session.token, narratorVoice, narrationSources(latest), {
-      onPreparing: setPreparingNarration, onError: onNarrationError, onPart: onNarrationPart,
+      onPreparing: setPreparingNarration, onWaitingForAudio: setWaitingForAudio,
+      onError: onNarrationError, onPart: onNarrationPart,
     });
   };
 
   const toggleStreamMode = async () => {
     const enabled = !streamMode;
-    // Unlock browser audio in the click handler so new narration can play on the TV.
-    const audioReady = enabled && narrationSupported() && !readAloudRef.current
-      ? prepareNarration().then(() => null, errorMessage)
-      : null;
     setChangingStreamMode(true);
     setStreamError(null);
     setError(null);
@@ -732,14 +779,6 @@ export default function TableView({ session, onLeave }: Props) {
         play: { ...previous.play, session: { ...previous.play.session, streamMode: enabled } },
       });
       if (enabled) setTab("Story");
-      if (audioReady) {
-        readAloudRef.current = true;
-        setReadAloud(true);
-        setNarrationError(null);
-        void audioReady.then((message) => {
-          if (message && readAloudRef.current) onNarrationError(message);
-        });
-      }
     } catch (caught) {
       setStreamError(errorMessage(caught));
     } finally {
@@ -754,21 +793,29 @@ export default function TableView({ session, onLeave }: Props) {
     });
   };
 
-  const narrationStatus = narrationError ?? (preparingNarration ? "Preparing audio on the host…" : null);
+  const narrationStatus = narrationError ?? (waitingForAudio ? "Click or press a key to start narration."
+    : preparingNarration ? "Preparing audio on the host…" : null);
   const narrationControls = sharedAudio ? (
     <div className="story-narration"><p role="status">Stream mode is on. Listen for narration from the DM’s screen.</p></div>
   ) : narrationSupported() && (
     <div className="story-narration">
       <button
         type="button"
-        className={`ghost-button${readAloud ? " active" : ""}`}
+        className={`ghost-button icon-toggle${readAloud ? " active" : ""}`}
+        aria-label="Read aloud"
+        aria-pressed={readAloud}
+        title={readAloud ? "Mute narration" : "Turn on narration"}
         onClick={toggleReadAloud}
       >
-        {readAloud ? "Stop reading aloud" : "Read aloud"}
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M11 4 5 9H2v6h3l6 5z" />
+          {readAloud ? <path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />
+            : <path d="m16 9 6 6m0-6-6 6" />}
+        </svg>
       </button>
       <p role="status">{streamMode && narrationError
-        ? "Audio couldn’t play. Select Read aloud to try again."
-        : narrationStatus ?? (readAloud ? "New DM passages will be read aloud." : "")}</p>
+        ? "Audio couldn’t play. Select the speaker to try again."
+        : narrationStatus}</p>
     </div>
   );
 
@@ -852,8 +899,8 @@ export default function TableView({ session, onLeave }: Props) {
               <button type="button" aria-label="Dismiss" onClick={() => { setStreamError(null); setError(null); }}>×</button>
             </div>
           )}
-          <StreamStory messages={state.messages.filter(({ privateTo }) => !privateTo)} combat={combat} draft={draft} speaking={speaking}
-            token={session.token} canIllustrate={state.sceneImagesEnabled}>{narrationControls}</StreamStory>
+          <StreamStory key={campaignSession.storyRun} messages={state.messages.filter(({ privateTo }) => !privateTo)}
+            combat={combat} draft={draft} speaking={speaking} token={session.token}>{narrationControls}</StreamStory>
         </main>
       </div>
     );
@@ -967,12 +1014,12 @@ export default function TableView({ session, onLeave }: Props) {
           <div className="story-column">
             {narrationControls}
             <StoryStream
+              key={campaignSession.storyRun}
               messages={state.messages}
               draft={draft}
               myPlayerId={state.me.id}
               visible={tab === "Story"}
               token={session.token}
-              canIllustrate={state.sceneImagesEnabled}
               speaking={speaking}
             />
 
@@ -1131,7 +1178,7 @@ export default function TableView({ session, onLeave }: Props) {
                     Preview voice
                   </button>
                 </div>
-                <p role="status" className="muted">{narrationStatus ?? "Read aloud on the Story tab plays story and dialogue only."}</p>
+                <p role="status" className="muted">{narrationStatus ?? "Use the speaker on the Story tab to turn story and dialogue audio on or off."}</p>
               </>
             ) : (
               <p className="muted">Speech playback is unavailable in this browser.</p>
@@ -1172,6 +1219,14 @@ export default function TableView({ session, onLeave }: Props) {
               onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
               onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
             />
+            {state.plan && !inLobby && (
+              <section className="panel">
+                <header className="panel-head"><h2>Restart story</h2></header>
+                <p className="muted small">Return everyone to the lobby to replay the opening. Player seats and character sheets are kept.</p>
+                <button type="button" className="ghost-button danger" disabled={busy || sending || resolving || connection !== "live"}
+                  onClick={() => void restartStory()}>Restart story</button>
+              </section>
+            )}
             {state.plan && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
             {!combat && (
               <RecoveryPanel

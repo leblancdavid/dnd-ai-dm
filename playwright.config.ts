@@ -9,6 +9,8 @@ export default defineConfig({
     env: {
       DB_PATH: "../../data/playwright.db",
       DM_MODE: "mock",
+      OPENAI_API_KEY: "",
+      SCENE_IMAGE_LOCAL_URL: "",
       LOG_LEVEL: "info",
       LOREKEEPER_NO_LISTEN: "0",
       PORT: "0",

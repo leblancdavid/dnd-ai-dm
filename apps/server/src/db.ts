@@ -376,7 +376,7 @@ export function saveCampaignPlay(id: string, play: CampaignPlay): void {
 }
 
 export function deleteCampaign(id: string): void {
-  db.prepare("DELETE FROM messages WHERE campaign_id = ?").run(id);
+  deleteCampaignMessages(id);
   db.prepare("DELETE FROM characters WHERE campaign_id = ?").run(id);
   db.prepare("DELETE FROM players WHERE campaign_id = ?").run(id);
   db.prepare("DELETE FROM campaigns WHERE id = ?").run(id);
@@ -622,6 +622,10 @@ export function updateCharacter(character: Character): void {
 const messageColumns = `id, campaign_id, role, author_id, author_name, content,
   narration_json, tool_events_json, created_at, private_to_json,
   scene_image IS NOT NULL AS has_scene_image`;
+
+export function deleteCampaignMessages(campaignId: string): void {
+  db.prepare("DELETE FROM messages WHERE campaign_id = ?").run(campaignId);
+}
 
 export function getMessages(campaignId: string): ChatMessage[] {
   const rows = db

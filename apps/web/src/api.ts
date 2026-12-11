@@ -172,13 +172,6 @@ export const api = {
       "/api/table/invite-addresses", {}, token,
     ),
 
-  illustrateScene: async (token: string, messageId: string) => {
-    const response = await fetch(sceneImageUrl(messageId), {
-      method: "POST", headers: authHeaders(token),
-    });
-    await checkResponse(response);
-  },
-
   sceneImage: async (token: string, messageId: string, signal: AbortSignal) => {
     const response = await fetch(sceneImageUrl(messageId), { headers: authHeaders(token), signal });
     await checkResponse(response);
@@ -214,6 +207,12 @@ export const api = {
       { method: "PATCH", body: JSON.stringify({ status }) },
       token,
     ),
+
+  restartStory: async (token: string) => {
+    await checkResponse(await fetch("/api/table/story/restart", {
+      method: "POST", headers: authHeaders(token),
+    }));
+  },
 
   setStreamMode: (token: string, enabled: boolean) =>
     request<{ enabled: boolean }>(

@@ -12,6 +12,18 @@ async function json<T>(response: APIResponse): Promise<T> {
   return response.json();
 }
 
+async function openHost(page: Page, host: SessionResponse) {
+  await page.addInitScript(({ token, campaign, me }) => {
+    if (localStorage.getItem("lorekeeper.sessions.v1")) return;
+    localStorage.setItem("lorekeeper.sessions.v1", JSON.stringify([{
+      token, campaignId: campaign.id, campaignName: campaign.name, joinCode: campaign.joinCode,
+      role: me.role, playerName: me.name, playerId: me.id, updatedAt: campaign.updatedAt,
+    }]));
+    sessionStorage.setItem("lorekeeper.current.v1", token);
+  }, { token: host.token, campaign: host.state.campaign, me: host.state.me });
+  await page.goto("/#/table");
+}
+
 test("follows opening audio and resolves suggested and custom answers together", async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 640 });
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
@@ -19,20 +31,6 @@ test("follows opening audio and resolves suggested and custom answers together",
   }));
   const hostHeaders = { authorization: `Bearer ${host.token}` };
   const code = host.state.campaign.joinCode;
-  await page.goto(`/#/play?code=${code}`);
-  await page.getByLabel("Your name").fill("Scout");
-  const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
-  await page.getByRole("button", { name: "Join the table" }).click();
-  const scout = await (await joined).json() as SessionResponse;
-  const lookout = await json<SessionResponse>(await request.post("/api/join", { data: { code, name: "Lookout" } }));
-  const lookoutHeaders = { authorization: `Bearer ${lookout.token}` };
-  for (const player of [scout, lookout]) {
-    await json(await request.post("/api/table/characters", {
-      headers: { authorization: `Bearer ${player.token}` },
-      data: { name: player.state.me.name, className: "fighter", ancestry: "Human" },
-    }));
-  }
-
   // Short silent clips exercise real Web Audio playback without downloading Kokoro.
   const wav = Buffer.alloc(44 + 8000);
   wav.write("RIFF", 0);
@@ -52,13 +50,33 @@ test("follows opening audio and resolves suggested and custom answers together",
     else await route.fulfill({ contentType: "audio/wav", body: wav });
   });
   const warmup = page.waitForRequest((req) => req.url().endsWith("/api/table/narration") && req.postDataJSON().source.opening);
-  await page.getByRole("button", { name: "Read aloud", exact: true }).click();
+  await page.goto(`/#/play?code=${code}`);
+  await page.getByLabel("Your name").fill("Scout");
+  const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
+  await page.getByRole("button", { name: "Join the table" }).click();
+  const scout = await (await joined).json() as SessionResponse;
+  const lookout = await json<SessionResponse>(await request.post("/api/join", { data: { code, name: "Lookout" } }));
+  const lookoutHeaders = { authorization: `Bearer ${lookout.token}` };
+  for (const player of [scout, lookout]) {
+    await json(await request.post("/api/table/characters", {
+      headers: { authorization: `Bearer ${player.token}` },
+      data: { name: player.state.me.name, className: "fighter", ancestry: "Human" },
+    }));
+  }
+  const speaker = page.getByRole("button", { name: "Read aloud", exact: true });
+  await expect(speaker).toHaveAttribute("aria-pressed", "true");
   await warmup;
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
 
   const feed = page.locator(".story-feed");
   await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   const opening = page.getByRole("region", { name: "What do you do first?" });
+  const privacy = opening.getByRole("button", { name: "Send action privately to the DM" });
+  await expect(privacy).toHaveAttribute("aria-pressed", "false");
+  await privacy.click();
+  await expect(opening.getByRole("button", { name: "Send secret action" })).toBeVisible();
+  await privacy.click();
+  await expect(privacy).toHaveAttribute("aria-pressed", "false");
   const suggestion = "Ask Mara about her brother";
   await opening.getByRole("button", { name: suggestion }).click();
   await expect(opening).toBeHidden();
@@ -71,6 +89,61 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(feed.getByText(suggestion, { exact: true })).toBeVisible();
   await expect(feed.getByText("I watch the road from the window.", { exact: true })).toBeVisible();
   await expect(feed.locator("article:not(.message-draft)").getByText(/The party has answered/)).toBeVisible();
+  await speaker.click();
+  await page.reload();
+  await expect(speaker).toHaveAttribute("aria-pressed", "false");
+});
+
+test("only the DM can restart the story and return connected players to the lobby", async ({ page, browser, baseURL, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const dm = await browser.newPage({ baseURL });
+  for (const viewer of [page, dm]) {
+    await viewer.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  }
+  await openHost(dm, host);
+  await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
+  await page.getByLabel("Your name").fill("Scout");
+  const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
+  await page.getByRole("button", { name: "Join the table" }).click();
+  const { token } = await (await joined).json() as SessionResponse;
+  const headers = { authorization: `Bearer ${token}` };
+  const scout = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Scout", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  const before = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  await json(await request.patch("/api/table/progress", {
+    headers: hostHeaders,
+    data: { kind: "add-quest", revision: before.play.progress.revision, title: "Find the ferryman" },
+  }));
+
+  const feed = page.locator(".story-feed");
+  await expect(feed.getByText("Opening scene", { exact: true })).toBeVisible();
+  await expect(feed.getByText(/Find the ferryman/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restart story" })).toHaveCount(0);
+  expect((await request.post("/api/table/story/restart", { headers })).status()).toBe(403);
+  await dm.getByRole("tab", { name: "Host" }).click();
+  const restart = dm.getByRole("button", { name: "Restart story" });
+  dm.once("dialog", (dialog) => dialog.dismiss());
+  await restart.click();
+  await expect(restart).toBeVisible();
+  dm.once("dialog", (dialog) => dialog.accept());
+  await restart.click();
+  await expect(feed.getByText("Opening scene", { exact: true })).toBeHidden();
+  const reset = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(reset.play.session.status).toBe("lobby");
+  expect(reset.play.session.decision).toBeNull();
+  expect(reset.messages).toEqual([]);
+  expect(reset.characters).toEqual([scout]);
+  await dm.getByRole("button", { name: "Start session", exact: true }).click();
+  await expect(feed.getByText("Opening scene", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ask Mara about her brother" })).toBeVisible();
+  const replay = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(replay.play.progress.quests).toEqual(before.play.progress.quests);
+  await dm.close();
 });
 
 test("enemy options update after moving into melee and spending an attack", async ({ page, request }) => {
@@ -147,15 +220,7 @@ test("a player proposes an improvised action and the host resolves it after relo
   }));
   const hostHeaders = { authorization: `Bearer ${host.token}` };
   const dmPage = await browser.newPage({ baseURL });
-  await dmPage.addInitScript(({ token, campaign, me }) => {
-    if (localStorage.getItem("lorekeeper.sessions.v1")) return;
-    localStorage.setItem("lorekeeper.sessions.v1", JSON.stringify([{
-      token, campaignId: campaign.id, campaignName: campaign.name, joinCode: campaign.joinCode,
-      role: me.role, playerName: me.name, playerId: me.id, updatedAt: campaign.updatedAt,
-    }]));
-    sessionStorage.setItem("lorekeeper.current.v1", token);
-  }, { token: host.token, campaign: host.state.campaign, me: host.state.me });
-  await dmPage.goto("/#/table");
+  await openHost(dmPage, host);
 
   await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
   await page.getByLabel("Your name").fill("Ada");

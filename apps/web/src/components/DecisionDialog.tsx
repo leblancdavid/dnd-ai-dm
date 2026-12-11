@@ -48,15 +48,24 @@ export default function DecisionDialog({ decision, open, status, secondsLeft, on
 
   const answerForm = (
     <>
-      <p id="decision-question" className="decision-question">{decision.question}</p>
+      <div className="decision-question-row">
+        <p id="decision-question" className="decision-question">{decision.question}</p>
+        <button type="button" className={`ghost-button icon-toggle${secret ? " active" : ""}`}
+          aria-label="Send action privately to the DM" aria-pressed={secret}
+          title={secret ? "Private to the DM. Click to share with the table." : "Shared with the table. Click to make private."}
+          disabled={sending || !canAnswer} onClick={() => setSecret(!secret)}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="5" y="10" width="14" height="10" rx="2" />
+            <path d={secret ? "M8 10V7a4 4 0 0 1 8 0v3" : "M8 10V7a4 4 0 0 1 7.6-1.7"} />
+            <path d="M12 14v2" />
+          </svg>
+        </button>
+      </div>
       {secondsLeft != null && (
         <p><DecisionCountdown seconds={secondsLeft} paused={Boolean(decision.timer && "remainingMs" in decision.timer)} /></p>
       )}
       {!decision.automatic && <p className="muted small" role="status">{status}</p>}
-      <label className="small">
-        <input type="checkbox" checked={secret} disabled={sending || !canAnswer} onChange={(event) => setSecret(event.target.checked)} />
-        {" "}Send action privately to the DM
-      </label>
+      {secret && <p className="muted small">Your action will go privately to the DM.</p>}
       <div className="decision-options">
         {decision.suggestions.map((suggestion, index) => (
           <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}

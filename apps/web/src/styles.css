@@ -389,6 +389,18 @@ button:disabled {
   background: var(--gold-dim);
 }
 
+.icon-toggle {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+.icon-toggle svg {
+  width: 20px;
+  height: 20px;
+}
+
 .ghost-button.danger:hover:not(:disabled) {
   border-color: var(--blood);
   color: var(--blood);
@@ -1286,6 +1298,13 @@ button:disabled {
 }
 
 .decision-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.decision-question-row {
   display: flex;
   align-items: center;
   justify-content: space-between;

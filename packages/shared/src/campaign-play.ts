@@ -294,6 +294,7 @@ const SessionRecapSchema = z.object({
 
 export const CampaignSessionSchema = z.object({
   number: z.number().int().positive(),
+  storyRun: z.number().int().positive().safe().optional(),
   status: SessionStatusSchema,
   decision: DecisionSchema.nullable(),
   recaps: z.array(SessionRecapSchema).max(30).optional(),
@@ -401,6 +402,7 @@ export const CampaignPlaySchema = z.object({
   progress: CampaignProgressSchema.optional(),
   pendingOpening: z.string().trim().min(1).optional(),
   pendingOpeningDecision: OpeningDecisionSchema.optional(),
+  openingDecision: OpeningDecisionSchema.optional(),
 }).superRefine(({ plan, session, progress, pendingOpening }, ctx) => {
   if (session.status === "lobby"
     ? !plan || !pendingOpening || session.number !== 1 || session.decision || session.recaps?.length

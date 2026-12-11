@@ -127,6 +127,7 @@ export function playNarration(
   options: {
     queue?: boolean;
     onPreparing: (preparing: boolean) => void;
+    onWaitingForAudio?: (waiting: boolean) => void;
     onError: (message: string) => void;
     onPart?: (source: NarrationSource | null) => void;
   },
@@ -138,15 +139,19 @@ export function playNarration(
       controller: new AbortController(),
       reset: () => {
         options.onPreparing(false);
+        options.onWaitingForAudio?.(false);
         options.onPart?.(null);
       },
     };
     activePlayback = playback;
     const { signal } = playback.controller;
     try {
-      options.onPreparing(true);
-      const context = await prepareNarration();
+      const ready = prepareNarration();
+      if (audioContext?.state !== "running") options.onWaitingForAudio?.(true);
+      const context = await ready;
       signal.throwIfAborted();
+      options.onWaitingForAudio?.(false);
+      options.onPreparing(true);
       const clips: Promise<AudioBuffer>[] = [];
       const bufferClip = (source: NarrationSource) => {
         const clip = api.narration(token, voice, source, signal).then((bytes) => context.decodeAudioData(bytes));

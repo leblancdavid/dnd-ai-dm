@@ -134,6 +134,7 @@ import {
 } from "@dnd/rules-engine";
 import {
   deleteCampaign,
+  deleteCampaignMessages,
   deleteCharacter,
   deletePlayer,
   getCampaign,
@@ -168,6 +169,7 @@ import {
   touchCampaign,
   uniqueJoinCode,
   uniqueSeatCode,
+  updateCampaignSummary,
   updateCharacter,
 } from "./db";
 import {
@@ -994,6 +996,7 @@ async function runTurnChain(
       };
       insertMessage(message);
       broadcast(campaignId, { type: "message", message });
+      autoIllustrate(message);
     }
     touchCampaign(campaignId);
     broadcastState(campaignId);
@@ -1118,7 +1121,7 @@ async function createCampaign(
         "**The world**", scenario.worldIntroduction, "**Opening scene**", scenario.openingScene,
         scenario.openingDecision?.question,
       ].filter(Boolean).join("\n\n"),
-      ...(scenario.openingDecision && { pendingOpeningDecision: scenario.openingDecision }),
+      ...(scenario.openingDecision && { openingDecision: scenario.openingDecision }),
       progress: {
         revision: 0,
         currentAreaId: plan.openingAreaId,
@@ -1230,28 +1233,21 @@ app.get("/api/table/scene-images/:messageId", async (request, reply) => {
   return reply.type("image/webp").header("Cache-Control", "private, no-store").send(image);
 });
 
-app.post("/api/table/scene-images/:messageId", async (request, reply) => {
-  const auth = authenticate(request);
-  if (!auth) return unauthorized(reply);
-  if (auth.player.role !== "dm") {
-    return reply.code(403).send({ error: "Only the host can illustrate a passage." });
-  }
-  const { messageId } = sceneImageParams.parse(request.params);
-  const campaignId = auth.campaign.id;
-  const message = getMessage(campaignId, messageId);
+async function illustratePassage(message: ChatMessage | null): Promise<void> {
   if (message?.role !== "assistant" || message.privateTo || !message.narration?.length) {
-    return reply.code(404).send({ error: "There is no shared DM narration for this passage." });
+    throw new SceneImageError("There is no shared DM narration for this passage.", 404);
   }
-  if (message.hasSceneImage) return reply.code(204).send();
+  if (message.hasSceneImage) return;
   if (!sceneImagesConfigured()) {
-    return reply.code(503).send({ error: "Set SCENE_IMAGE_LOCAL_URL or OPENAI_API_KEY on the server to generate illustrations." });
+    throw new SceneImageError("Set SCENE_IMAGE_LOCAL_URL or OPENAI_API_KEY on the server to generate illustrations.", 503);
   }
+  const { id: messageId, campaignId } = message;
   if (illustratingCampaigns.has(campaignId)) {
-    return reply.code(409).send({ error: "An illustration is already being generated for this table." });
+    throw new SceneImageError("An illustration is already being generated for this table.", 409);
   }
   const useLocalImages = Boolean(env.sceneImageLocalUrl);
   if (useLocalImages && illustratingLocally) {
-    return reply.code(409).send({ error: "The local image server is illustrating another scene. Try again when it finishes." });
+    throw new SceneImageError("The local image server is illustrating another scene. Try again when it finishes.", 409);
   }
 
   illustratingCampaigns.add(campaignId);
@@ -1259,10 +1255,33 @@ app.post("/api/table/scene-images/:messageId", async (request, reply) => {
   try {
     const image = await generateSceneImage(message.narration);
     if (!saveSceneImage(campaignId, messageId, image)) {
-      if (getMessage(campaignId, messageId)?.hasSceneImage) return reply.code(204).send();
-      return reply.code(404).send({ error: "This passage is no longer available." });
+      if (getMessage(campaignId, messageId)?.hasSceneImage) return;
+      throw new SceneImageError("This passage is no longer available.", 404);
     }
     broadcast(campaignId, { type: "scene-image", messageId });
+  } finally {
+    if (useLocalImages) illustratingLocally = false;
+    illustratingCampaigns.delete(campaignId);
+  }
+}
+
+function autoIllustrate(message: ChatMessage): void {
+  if (!message.narration?.length || !sceneImagesConfigured()) return;
+  void illustratePassage(message).catch((error) => {
+    if (error instanceof SceneImageError && (error.status === 409 || error.status === 404)) return;
+    app.log.warn(error, "Automatic scene illustration failed");
+  });
+}
+
+app.post("/api/table/scene-images/:messageId", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can illustrate a passage." });
+  }
+  const { messageId } = sceneImageParams.parse(request.params);
+  try {
+    await illustratePassage(getMessage(auth.campaign.id, messageId));
     return reply.code(204).send();
   } catch (error) {
     request.log.warn(error, "Scene image generation failed");
@@ -1270,9 +1289,6 @@ app.post("/api/table/scene-images/:messageId", async (request, reply) => {
       return reply.code(error.status).send({ error: error.message });
     }
     return reply.code(500).send({ error: "Couldn’t save the scene illustration. Try again." });
-  } finally {
-    if (useLocalImages) illustratingLocally = false;
-    illustratingCampaigns.delete(campaignId);
   }
 });
 
@@ -1382,9 +1398,12 @@ app.patch("/api/table/session", async (request, reply) => {
       if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
       play.session.status = status;
       delete play.pendingOpening;
-      play.pendingOpeningDecision ??= legacyOpeningDecision(pendingOpening);
+      play.openingDecision ??= play.pendingOpeningDecision ?? legacyOpeningDecision(pendingOpening);
+      play.pendingOpeningDecision = play.openingDecision;
       updateAutomaticDecision(campaignId, play);
-      commitPlayUpdate(campaignId, play, dmMessage(campaignId, pendingOpening, storyNarration(pendingOpening)));
+      const opening = dmMessage(campaignId, pendingOpening, storyNarration(pendingOpening));
+      commitPlayUpdate(campaignId, play, opening);
+      autoIllustrate(opening);
     }
     return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
   }
@@ -1439,6 +1458,52 @@ app.patch("/api/table/session", async (request, reply) => {
     }
   }
   return playView(play, auth.player.id, auth.player.role);
+});
+
+app.post("/api/table/story/restart", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can restart the story." });
+  }
+  const { id: campaignId } = auth.campaign;
+  if (resolving.has(campaignId)) {
+    return reply.code(409).send({ error: "Wait for the current action to resolve." });
+  }
+  const play = getCampaignPlay(campaignId);
+  if (play.session.status === "lobby") return reply.code(204).send();
+  const opening = getMessages(campaignId).find(({ role, privateTo, content }) =>
+    role === "assistant" && !privateTo && /^\*\*(?:The world|Opening scene)\*\*\r?\n/i.test(content));
+  if (!play.plan || !opening) {
+    return reply.code(409).send({ error: "This campaign has no saved opening scene to restart from." });
+  }
+
+  const { streamMode, difficulty, decisionTimeSeconds, storyRun = 1 } = play.session;
+  const progress = campaignProgress(play);
+  const startingQuest = progress.quests[0];
+  const restarted: CampaignPlay = {
+    plan: play.plan,
+    session: { number: 1, storyRun: storyRun + 1, status: "lobby", decision: null, streamMode, difficulty, decisionTimeSeconds },
+    pendingOpening: opening.content,
+    openingDecision: play.openingDecision ?? legacyOpeningDecision(opening.content),
+  };
+  restarted.progress = {
+    ...campaignProgress(restarted),
+    revision: progress.revision + 1,
+    quests: startingQuest ? [{ ...startingQuest, status: "active" }] : [],
+  };
+  inTransaction(() => {
+    deleteCampaignMessages(campaignId);
+    saveCombat(campaignId, null);
+    saveCampaignPlay(campaignId, restarted);
+    updateCampaignSummary(campaignId, startingQuest ? `Quest: ${startingQuest.title}` : "");
+  });
+  clearDecisionTimer(campaignId);
+  broadcast(campaignId, ({ playerId }) => {
+    const player = getPlayerById(playerId);
+    return player ? { type: "snapshot", state: buildState(player) } : null;
+  });
+  return reply.code(204).send();
 });
 
 app.patch("/api/table/decision-settings", async (request, reply) => {

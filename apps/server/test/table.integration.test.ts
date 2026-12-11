@@ -29,6 +29,8 @@ import { combatArmorClass, combatTurn, encounterLayout, pendingAbilityIncreases,
 // flags at module load. The test run uses a throwaway database and mock
 // narration, never the developer's data or an OpenAI key.
 process.env.DM_MODE = "mock";
+process.env.OPENAI_API_KEY = "";
+process.env.SCENE_IMAGE_LOCAL_URL = "";
 process.env.LOG_LEVEL = "silent";
 process.env.LOREKEEPER_NO_LISTEN = "1";
 process.env.DB_PATH = path.join(
@@ -103,14 +105,17 @@ function findPlayer(players: Player[], id: string): Player {
   return player;
 }
 
-it("attaches a host-generated illustration to shared narration and restores it from a backup", async (test) => {
+it("automatically illustrates the shared opening and restores its image from a backup", async (test) => {
   const { env } = await import("../src/env");
   const { insertMessage } = await import("../src/db");
   const base64 = "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
+  let finishImage!: () => void;
+  const imageGate = new Promise<void>((resolve) => { finishImage = resolve; });
   const fetchImage = test.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.equal(url, "https://api.openai.com/v1/images/generations");
-    assert.match(String(init.body), /A lantern glows over the old bridge/);
+    assert.match(String(init.body), /Drowned Lantern/);
     assert.doesNotMatch(String(init.body), /secret|hidden passage/i);
+    await imageGate;
     return Response.json({ data: [{ b64_json: base64 }] });
   });
   const previousKey = env.openaiKey;
@@ -128,19 +133,19 @@ it("attaches a host-generated illustration to shared narration and restores it f
     assert.equal(player.state.sceneImagesEnabled, undefined);
     await startSession(host.token);
 
-    const passage: ChatMessage = {
-      id: randomUUID(), campaignId: host.state.campaign.id, role: "assistant",
-      authorId: null, authorName: "Dungeon Master", content: "A lantern glows over the old bridge.",
-      narration: ["A lantern glows over the old bridge."], toolEvents: [], createdAt: new Date().toISOString(),
-    };
+    const passage = (await table(player.token)).messages[0];
     const privateId = randomUUID();
-    insertMessage(passage);
     insertMessage({ ...passage, id: privateId, privateTo: [], narration: ["A hidden passage."] });
     const url = `/api/table/scene-images/${passage.id}`;
     assert.equal((await api("GET", url, { token: player.token })).status, 404);
     assert.equal((await api("POST", url, { token: player.token })).status, 403);
     assert.equal((await api("POST", `/api/table/scene-images/${privateId}`, { token: host.token })).status, 404);
-    assert.equal((await api("POST", url, { token: host.token })).status, 204);
+    assert.equal(fetchImage.mock.callCount(), 1);
+    finishImage();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      if ((await table(player.token)).messages[0]?.hasSceneImage) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     assert.equal((await api("POST", url, { token: host.token })).status, 204);
     assert.equal(fetchImage.mock.callCount(), 1);
     assert.equal((await table(player.token)).messages.find(({ id }) => id === passage.id)?.hasSceneImage, true);
@@ -162,6 +167,7 @@ it("attaches a host-generated illustration to shared narration and restores it f
     assert.ok(restoredPassage);
     await assertImage(`/api/table/scene-images/${restoredPassage.id}`, copy.token);
   } finally {
+    finishImage();
     env.openaiKey = previousKey;
     env.sceneImageLocalUrl = previousLocalUrl;
   }
