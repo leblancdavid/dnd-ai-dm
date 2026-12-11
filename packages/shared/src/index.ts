@@ -220,6 +220,15 @@ export function characterSupplies(character: Pick<Character, "supplies">): Chara
   return character.supplies ?? { revision: 0, healingPotions: 0, hitDiceSpent: 0 };
 }
 
+export const MAX_CHARACTER_PROFILE_LENGTH = 300;
+const profileText = z.string().trim().max(MAX_CHARACTER_PROFILE_LENGTH).optional();
+export const CharacterProfileSchema = z.object({
+  appearance: profileText,
+  background: profileText,
+}).transform(({ appearance, background }) =>
+  appearance || background ? { ...(appearance && { appearance }), ...(background && { background }) } : undefined);
+export type CharacterProfile = NonNullable<z.output<typeof CharacterProfileSchema>>;
+
 export interface Character {
   id: string;
   campaignId: string;
@@ -257,6 +266,7 @@ export interface Character {
   skills: Skill[];
   notes: string;
   backstory: string;
+  profile?: CharacterProfile;
   createdAt: string;
 }
 
@@ -776,16 +786,18 @@ export const NewCharacterSchema = z.object({
   lineage: LineageSchema.optional(),
   classSkills: z.array(SkillSchema).optional(),
   backstory: z.string().trim().max(2000).optional(),
+  profile: CharacterProfileSchema.optional(),
 });
-export type NewCharacterInput = z.infer<typeof NewCharacterSchema>;
+export type NewCharacterInput = z.input<typeof NewCharacterSchema>;
 
 export const UpdateCharacterSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   ancestry: z.string().trim().min(1).max(60).optional(),
   backstory: z.string().trim().max(2000).optional(),
   notes: z.string().trim().max(2000).optional(),
+  profile: CharacterProfileSchema.optional(),
 });
-export type UpdateCharacterInput = z.infer<typeof UpdateCharacterSchema>;
+export type UpdateCharacterInput = z.input<typeof UpdateCharacterSchema>;
 
 export const AwardXpSchema = z.object({
   amount: z.number().int().min(1).max(100_000),

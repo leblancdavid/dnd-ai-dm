@@ -1,6 +1,7 @@
 import {
   AbilityScoresSchema,
   CampaignPlaySchema,
+  CharacterProfileSchema,
   CharacterSuppliesSchema,
   ClassNameSchema,
   CombatConcentrationSchema,
@@ -103,6 +104,7 @@ const ArchiveSchema = z.object({
     skills: z.array(SkillSchema),
     notes: z.string(),
     backstory: z.string(),
+    profile: CharacterProfileSchema.optional(),
     createdAt: timestamp,
   })),
   combat: z.object({

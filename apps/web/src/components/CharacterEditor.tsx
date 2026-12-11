@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
-import type { Character } from "@dnd/shared";
+import type { Character, CharacterProfile } from "@dnd/shared";
 import { api } from "../api";
 import { ANCESTRIES } from "../ancestries";
+import { CharacterProfileFields } from "./CharacterProfile";
 
 interface Props {
   token: string;
@@ -25,6 +26,7 @@ export default function CharacterEditor({
   const [name, setName] = useState(character.name);
   const [ancestry, setAncestry] = useState(character.ancestry);
   const [backstory, setBackstory] = useState(character.backstory);
+  const [profile, setProfile] = useState<CharacterProfile>(character.profile ?? {});
   const [notes, setNotes] = useState(character.notes);
   const [saving, setSaving] = useState(false);
 
@@ -32,6 +34,8 @@ export default function CharacterEditor({
     name.trim() !== character.name ||
     ancestry.trim() !== character.ancestry ||
     backstory.trim() !== character.backstory ||
+    (profile.appearance?.trim() ?? "") !== (character.profile?.appearance ?? "") ||
+    (profile.background?.trim() ?? "") !== (character.profile?.background ?? "") ||
     notes.trim() !== character.notes;
 
   const submit = async (event: FormEvent) => {
@@ -43,6 +47,7 @@ export default function CharacterEditor({
         name: name.trim(),
         ancestry: ancestry.trim(),
         backstory: backstory.trim(),
+        profile,
         notes: notes.trim(),
       });
       onSaved();
@@ -84,6 +89,7 @@ export default function CharacterEditor({
         </label>
       </div>
 
+      <CharacterProfileFields profile={profile} onChange={setProfile} />
       <label className="field">
         <span>Backstory</span>
         <textarea

@@ -16,10 +16,16 @@ export function openingWithParty(opening: string, party: Character[]): string {
   const backdrop = openingBackdrop(opening);
   if (!party.length) return backdrop + opening.slice(hook);
 
-  const introductions = party.map(({ name, ancestry, className }) => {
+  const introductions = party.map(({ name, ancestry, className, profile }) => {
     const identity = `${ancestry} ${className}`.replace(/\s+/g, " ");
     const article = /^[aeiou]/i.test(identity) ? "an" : "a";
-    return `Here with you is ${name.replace(/\s+/g, " ")}, ${article} ${identity}.`;
+    const details = [profile?.appearance, profile?.background]
+      .filter((detail): detail is string => Boolean(detail))
+      .map((detail) => {
+        const line = detail.replace(/\s+/g, " ").trim();
+        return /[.!?…]["'”’)]*$/.test(line) ? line : `${line}.`;
+      });
+    return [`Here with you is ${name.replace(/\s+/g, " ")}, ${article} ${identity}.`, ...details].join(" ");
   });
   return backdrop + openingPartySeparator + [
     ...introductions,

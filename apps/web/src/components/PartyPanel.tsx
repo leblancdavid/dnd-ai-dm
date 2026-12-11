@@ -1,4 +1,5 @@
 import type { Character, Player } from "@dnd/shared";
+import { CharacterProfileDetails } from "./CharacterProfile";
 
 interface Props {
   characters: Character[];
@@ -74,6 +75,7 @@ export default function PartyPanel({
               {active ? " · acting now" : ""}
               {character.hp === 0 ? " · down" : ""}
             </p>
+            <CharacterProfileDetails profile={character.profile} />
             {(canClaim || canEdit || canRemove) && (
               <div className="party-actions">
                 {canClaim && (

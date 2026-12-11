@@ -87,6 +87,7 @@ db.exec(`
     skills_json TEXT NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
     backstory TEXT NOT NULL DEFAULT '',
+    profile_json TEXT,
     created_at TEXT NOT NULL
   );
 
@@ -126,6 +127,7 @@ ensureColumn("characters", "xp", "xp INTEGER NOT NULL DEFAULT 0");
 ensureColumn("characters", "life_json", "life_json TEXT");
 ensureColumn("characters", "supplies_json", "supplies_json TEXT");
 ensureColumn("characters", "lineage_json", "lineage_json TEXT");
+ensureColumn("characters", "profile_json", "profile_json TEXT");
 ensureColumn(
   "characters",
   "slots_used_json",
@@ -216,6 +218,7 @@ function rowToCharacter(row: Row): Character {
   const life = parseJson<LifeState | null>(row.life_json, null);
   const supplies = parseJson<CharacterSupplies | null>(row.supplies_json, null);
   const lineage = parseJson<Character["lineage"]>(row.lineage_json, undefined);
+  const profile = parseJson<Character["profile"]>(row.profile_json, undefined);
   return {
     id: str(row, "id"),
     campaignId: str(row, "campaign_id"),
@@ -247,6 +250,7 @@ function rowToCharacter(row: Row): Character {
     skills: parseJson<Skill[]>(row.skills_json, []),
     notes: str(row, "notes"),
     backstory: str(row, "backstory"),
+    ...(profile && { profile }),
     createdAt: str(row, "created_at"),
   };
 }
@@ -560,8 +564,8 @@ export function insertCharacter(character: Character): void {
   db.prepare(
     `INSERT INTO characters
       (id, campaign_id, player_id, name, ancestry, class_name, level, xp, slots_used_json, prepared_spells_json, asi_taken, feats_json, abilities_json,
-       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, created_at, lineage_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, profile_json, created_at, lineage_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     character.id,
     character.campaignId,
@@ -585,6 +589,7 @@ export function insertCharacter(character: Character): void {
     JSON.stringify(character.skills),
     character.notes,
     character.backstory,
+    character.profile ? JSON.stringify(character.profile) : null,
     character.createdAt,
     character.lineage ? JSON.stringify(character.lineage) : null,
   );
@@ -599,7 +604,7 @@ export function updateCharacter(character: Character): void {
     `UPDATE characters SET
       player_id = ?, name = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, prepared_spells_json = ?, asi_taken = ?, feats_json = ?, abilities_json = ?,
        max_hp = ?, hp = ?, life_json = ?, supplies_json = ?, ac = ?, proficiency_bonus = ?, skills_json = ?,
-      notes = ?, backstory = ?
+       notes = ?, backstory = ?, profile_json = ?
      WHERE id = ?`,
   ).run(
     character.playerId,
@@ -622,6 +627,7 @@ export function updateCharacter(character: Character): void {
     JSON.stringify(character.skills),
     character.notes,
     character.backstory,
+    character.profile ? JSON.stringify(character.profile) : null,
     character.id,
   );
 }

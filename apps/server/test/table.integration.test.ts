@@ -3320,9 +3320,14 @@ it("waits for the host and delivers the opening and resume to connected players"
 
   for (const [index, token] of playerTokens.entries()) {
     assert.equal((await api("POST", "/api/table/characters", {
-      token, body: { name: `Marsh Hero ${index}`, className: "ranger", ancestry: "Elf", backstory: "A secret past." },
+      token, body: {
+        name: `Marsh Hero ${index}`, className: "ranger", ancestry: "Elf", backstory: "A secret past.",
+        ...(index === 0 && { profile: { appearance: "  A green cloak hangs from their shoulders  ", background: "They grew up on a ferry." } }),
+      },
     })).status, 200);
   }
+  const profile = { appearance: "A green cloak hangs from their shoulders", background: "They grew up on a ferry." };
+  assert.deepEqual((await table(playerTokens[1])).characters.find(({ name }) => name === "Marsh Hero 0")?.profile, profile);
   await Promise.all([startSession(host.token), startSession(host.token)]);
   await Promise.all(readers.map(async (reader) => {
     const { play } = await nextEvent(reader, "campaign-play");
@@ -3334,9 +3339,14 @@ it("waits for the host and delivers the opening and resume to connected players"
     assert.ok(message.narration?.length);
     const spoken = message.narration.join("\n");
     assert.match(spoken, /Drowned Lantern[\s\S]*Marsh Hero 0[\s\S]*Marsh Hero 1[\s\S]*A deep bell note/);
+    assert.match(spoken, /Marsh Hero 0, an Elf ranger\. A green cloak hangs from their shoulders\. They grew up on a ferry\.[\s\S]*Marsh Hero 1/);
     assert.doesNotMatch(spoken, /(^|\n)(The world|Opening scene|The party|The story begins)(\n|$)|A secret past\./i);
   }));
   assert.equal((await table(playerToken)).messages.length, 1);
+  const profileBackup = await api("GET", "/api/table/export", { token: host.token });
+  const restoredProfile = await api("POST", "/api/campaigns/import", { body: profileBackup.body });
+  assert.equal(restoredProfile.status, 201);
+  assert.deepEqual((restoredProfile.body as SessionResponse).state.characters.find(({ name }) => name === "Marsh Hero 0")?.profile, profile);
 
   assert.equal((await setStatus("paused")).status, 200);
   assert.equal((await table(playerToken)).play.session.status, "paused");

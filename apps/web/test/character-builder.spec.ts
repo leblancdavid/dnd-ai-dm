@@ -29,6 +29,8 @@ test("guided build preserves choices when going back and saves the reviewed char
   await page.getByText("Customize ability scores").click();
   await page.getByLabel("Dexterity base score").selectOption("14");
   await next.click();
+  await page.getByLabel("Appearance (optional)").fill("A silver clasp holds their cloak.");
+  await page.getByLabel("Public background (optional)").fill("They worked on the river ferries.");
   await page.getByLabel("Backstory (optional)").fill("Looking for a missing sibling.");
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByText("Customize ability scores").click();
@@ -41,6 +43,9 @@ test("guided build preserves choices when going back and saves the reviewed char
   await page.getByRole("button", { name: "Enter the story" }).click();
   const sheet = page.locator(".sheet");
   await expect(sheet.getByRole("heading", { name: "Ash" })).toBeVisible();
+  await sheet.getByText("Character profile", { exact: true }).click();
+  await expect(sheet.getByText(/A silver clasp holds their cloak/)).toBeVisible();
+  await expect(sheet.getByText(/They worked on the river ferries/)).toBeVisible();
   await sheet.getByText("Backstory", { exact: true }).click();
   await expect(sheet.getByText("Looking for a missing sibling.")).toBeVisible();
 });
@@ -92,6 +97,20 @@ test("quick build rerolls names and saves an edited name", async ({ page, reques
   await name.fill("Ash Voss");
   await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("high_elf");
   await expect(name).toHaveValue("Ash Voss");
+  await page.getByText("Character profile (optional)", { exact: true }).click();
+  await page.getByLabel("Appearance (optional)").fill("Their boots are flecked with silver paint.");
   await page.getByRole("button", { name: "Create character", exact: true }).click();
-  await expect(page.locator(".sheet").getByRole("heading", { name: "Ash Voss" })).toBeVisible();
+  const sheet = page.locator(".sheet");
+  await expect(sheet.getByRole("heading", { name: "Ash Voss" })).toBeVisible();
+  await sheet.getByText("Character profile", { exact: true }).click();
+  await expect(sheet.getByText(/Their boots are flecked with silver paint/)).toBeVisible();
+
+  await sheet.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByLabel("Appearance (optional)").fill("");
+  await page.getByLabel("Public background (optional)").fill("They used to paint stage scenery.");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  const partyProfile = page.locator(".party-member").filter({ hasText: "Ash Voss" });
+  await partyProfile.getByText("Character profile", { exact: true }).click();
+  await expect(partyProfile.getByText(/They used to paint stage scenery/)).toBeVisible();
+  await expect(partyProfile.getByText(/silver paint/)).toHaveCount(0);
 });

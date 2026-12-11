@@ -25,6 +25,7 @@ import {
   xpToNextLevel,
 } from "@dnd/rules-engine";
 import { lifeLabel, mod, signed } from "../format";
+import { CharacterProfileDetails } from "./CharacterProfile";
 
 interface Props {
   character: Character;
@@ -292,6 +293,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
         </div>
       )}
 
+      <CharacterProfileDetails profile={character.profile} />
       {character.backstory && (
         <details className="sheet-backstory">
           <summary>Backstory</summary>

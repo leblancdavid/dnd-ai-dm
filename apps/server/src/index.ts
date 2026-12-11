@@ -2437,6 +2437,7 @@ app.post("/api/table/characters", async (request, reply) => {
     campaignId: auth.campaign.id,
     playerId: auth.player.id,
     ...draft,
+    ...(input.profile && { profile: input.profile }),
     createdAt: new Date().toISOString(),
   };
   insertCharacter(character);
@@ -2573,6 +2574,7 @@ app.patch("/api/table/characters/:id", async (request, reply) => {
     ...(input.ancestry !== undefined ? { ancestry: input.ancestry } : {}),
     ...(input.backstory !== undefined ? { backstory: input.backstory } : {}),
     ...(input.notes !== undefined ? { notes: input.notes } : {}),
+    ...("profile" in input ? { profile: input.profile } : {}),
   };
   updateCharacter(updated);
 

@@ -8,6 +8,7 @@ import {
   SKILL_LABELS,
   type Ability,
   type AbilityScores,
+  type CharacterProfile,
   type ClassName,
   type Lineage,
   type Skill,
@@ -31,6 +32,7 @@ import {
 import { api } from "../api";
 import { randomCharacterName } from "../character-names";
 import { mod, signed } from "../format";
+import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
 
 const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
 const STEPS = ["Basics", "Ability scores", "Skills & story", "Review"] as const;
@@ -63,6 +65,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [rolls, setRolls] = useState<Partial<Record<ClassName, AbilityScores>>>({});
   const [assigned, setAssigned] = useState<AbilityScores>();
   const [backstory, setBackstory] = useState("");
+  const [profile, setProfile] = useState<CharacterProfile>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -98,6 +101,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     lineage,
     classSkills,
     backstory: quick ? undefined : backstory.trim() || undefined,
+    profile,
   };
   const preview = createCharacterDraft(input);
   const weapon = characterWeapon(preview);
@@ -231,6 +235,12 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
         </fieldset>
         <p className="muted small">{preset.blurb}{entryLevel === undefined && " Level 1 is a good starting point for new players."}</p>
       </>}
+      {quick && (
+        <details className="creator-options">
+          <summary>Character profile (optional)</summary>
+          <CharacterProfileFields profile={profile} onChange={setProfile} />
+        </details>
+      )}
 
       {!quick && step === 1 && <>
         <p className="muted small">Use the recommended scores for your class or customize them below.</p>
@@ -346,6 +356,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
             ))}
           </div>
         </details>
+        <CharacterProfileFields profile={profile} onChange={setProfile} />
         <label className="field">
           <span>Backstory (optional)</span>
           <textarea
@@ -353,7 +364,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
             onChange={(event) => setBackstory(event.target.value)}
             rows={3}
             maxLength={2000}
-            placeholder="A debt, a vow, a name you left behind…"
+            placeholder="More about your hero's past. This won't be read at the opening."
           />
         </label>
       </>}
@@ -373,6 +384,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           {preview.preparedSpells.length > 0 && (
             <p className="muted small">Starting spells: {preview.preparedSpells.map((key) => SPELLS[key].name).join(", ")}.</p>
           )}
+          <CharacterProfileDetails profile={profile} />
           {backstory.trim() && <p className="muted small creator-backstory">{backstory.trim()}</p>}
         </>}
         {preview.asiTaken > 0 && <p className="muted small">Starting ability improvements are assigned automatically for your class.</p>}
