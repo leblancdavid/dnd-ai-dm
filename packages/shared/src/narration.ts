@@ -59,6 +59,23 @@ export function storyParagraphs(text: string): string[] {
   return text.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
 }
 
+export function fixSentenceSpacing(text: string): string {
+  // Keep URLs, email addresses, and code intact. Only repair obvious prose
+  // joins; periods inside numbers, abbreviations, and lowercase names are common.
+  const literal = /(`+[^`\n]+`+|(?:https?:\/\/|www\.)[^\s<>()]+|[\w.+-]+@[\w.-]+\.[a-z]{2,})/gi;
+  const missingSpace = /\p{Ll}[.!?]+[”’"')\]]*(?=[“‘"']?\p{Lu}(?:\p{Ll}|\b))/gu;
+  return text.split(literal).map((part, index) => {
+    if (index % 2) return part;
+    return part.replace(missingSpace, (ending: string, offset: number) => {
+      // A straight double quote can open the next sentence or close this one.
+      if (ending.endsWith('"') && (part.slice(0, offset).split('"').length - 1) % 2 === 0) {
+        return `${ending.slice(0, -1)} "`;
+      }
+      return `${ending} `;
+    });
+  }).join("");
+}
+
 /** Extract spoken clips and retain their position in the displayed prose. */
 export function storyNarrationParts(content: string): { text: string; paragraph: number }[] {
   const parts: { text: string; paragraph: number }[] = [];
@@ -73,7 +90,7 @@ export function storyNarrationParts(content: string): { text: string; paragraph:
       if (fenced || !block || /^#{1,6}\s/.test(block) || /^(?:[-*_]\s*){3,}$/.test(block)) continue;
 
       const mockMarker = block.indexOf("(Mock DM)");
-      const text = (mockMarker >= 0 ? block.slice(mockMarker + "(Mock DM)".length) : block)
+      const text = fixSentenceSpacing(mockMarker >= 0 ? block.slice(mockMarker + "(Mock DM)".length) : block)
         .replace(/^\s*(?:>\s*)+/, "")
         .replace(/^\s*(?:[-+*]|\d+[.)])\s+/, "")
         .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")

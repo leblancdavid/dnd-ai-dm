@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { CampaignSessionSchema } from "@dnd/shared";
+import { CampaignSessionSchema, fixSentenceSpacing } from "@dnd/shared";
 import type {
   AbilityScores,
   Campaign,
@@ -254,18 +254,25 @@ function rowToMessage(row: Row): ChatMessage {
   const role = str(row, "role") === "user" ? "user" : "assistant";
   const content = str(row, "content");
   const toolEvents = parseJson<ToolEvent[]>(row.tool_events_json, []);
+  let narration: string[] | undefined;
+  let displayContent = content;
+  if (role === "assistant") {
+    narration = row.narration_json === null ? legacyNarration(content, toolEvents) : parseJson<string[]>(row.narration_json, []);
+    if (narration.length) {
+      displayContent = fixSentenceSpacing(content);
+      if (displayContent !== content && row.narration_json !== null) narration = narration.map(fixSentenceSpacing);
+    }
+  }
   return {
     id: str(row, "id"),
     campaignId: str(row, "campaign_id"),
     role,
     authorId: nullableStr(row, "author_id"),
     authorName: nullableStr(row, "author_name"),
-    content,
+    content: displayContent,
     ...(row.private_to_json !== null && { privateTo: parseJson<string[]>(row.private_to_json, []) }),
     ...(row.has_scene_image === 1 && { hasSceneImage: true }),
-    ...(role === "assistant" && {
-      narration: row.narration_json === null ? legacyNarration(content, toolEvents) : parseJson<string[]>(row.narration_json, []),
-    }),
+    ...(narration && { narration }),
     toolEvents,
     createdAt: str(row, "created_at"),
   };

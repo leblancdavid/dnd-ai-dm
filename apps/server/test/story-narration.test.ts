@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { fixSentenceSpacing } from "@dnd/shared";
 import { legacyNarration, storyNarration } from "../src/story-narration";
 
 it("keeps action and dialogue while stripping formatted headings and status lines", () => {
@@ -22,4 +23,15 @@ it("does not read legacy pause and resume messages, including recap prose", () =
   assert.deepEqual(legacyNarration("**The world**\n\nRain falls.\n\n**Opening scene**\n\n“Are you lost?”"), [
     "Rain falls.", "“Are you lost?”",
   ]);
+});
+
+it("restores sentence spacing in spoken prose without changing intentional punctuation", () => {
+  const prose = "“Let’s find that roof,” she says quietly.The neighbor calls, “Wait!”Then the door opens.";
+  const corrected = "“Let’s find that roof,” she says quietly. The neighbor calls, “Wait!” Then the door opens.";
+  assert.deepEqual(storyNarration(prose), [corrected]);
+  assert.equal(fixSentenceSpacing(corrected), corrected);
+  assert.equal(fixSentenceSpacing('She steps back."Run!"The door opens.'), 'She steps back. "Run!" The door opens.');
+
+  const literals = "Dr. Vell rolls 1d20. The beam is 2.5 feet wide.\n\nSee https://example.org/Go.Next or `door.Open()`.";
+  assert.equal(fixSentenceSpacing(literals), literals);
 });

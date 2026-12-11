@@ -1105,6 +1105,7 @@ describe("campaign plans and session decisions", () => {
   });
 
   it("targets split scenes and specific responders, rotates the spotlight, and reunites the party", async () => {
+    const { getCampaignPlay } = await import("../src/db");
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A riverside market", tone: "mysterious" },
     })).body as SessionResponse;
@@ -1119,6 +1120,11 @@ describe("campaign plans and session decisions", () => {
     }));
     const seat = (player: SessionResponse) => player.state.me.id;
     await startSession(host.token);
+    const setDetail = (token: string, storyDetail: string) =>
+      api("PATCH", "/api/table/story-detail", { token, body: { storyDetail } });
+    assert.equal((await setDetail(ada.token, "rich")).status, 403);
+    assert.equal((await setDetail(host.token, "invalid")).status, 400);
+    assert.equal((await setDetail(host.token, "rich")).status, 200);
     const setDisruption = (token: string, disruptiveActions: string) =>
       api("PATCH", "/api/table/disruptive-actions", { token, body: { disruptiveActions } });
     assert.equal((await setDisruption(ada.token, "redirect")).status, 403);
@@ -1147,15 +1153,36 @@ describe("campaign plans and session decisions", () => {
     assert.deepEqual((await prompt(bri)).waitingPlayerIds, [seat(bri)]);
     assert.equal((await answer(bri, subset.id)).status, 202);
     await settled(host.token);
-    const market = await prompt(ada);
-    assert.equal(market.scene, "the market");
-    assert.equal(market.playerIds.length, 3);
-    for (const player of [ada, bri, dev]) assert.equal((await answer(player, market.id)).status, 202);
-    await settled(host.token);
+    let target = 4;
+    for (let round = 1; round <= target; round += 1) {
+      const market = await prompt(ada);
+      assert.equal(market.scene, "the market");
+      assert.equal(market.playerIds.length, 3);
+      assert.equal((await prompt(cal)).question, null);
+      for (const player of [ada, bri, dev]) assert.equal((await answer(player, market.id)).status, 202);
+      const state = await settled(host.token);
+      const savedTarget = getCampaignPlay(host.state.campaign.id).session.spotlightTarget;
+      if (round === 1) {
+        assert.ok(savedTarget && savedTarget >= 2 && savedTarget <= 4);
+        target = savedTarget;
+      }
+      const passage = state.messages.at(-1)?.narration?.join("\n") ?? "";
+      assert.match(passage, /the voice at the door falls quiet/);
+      if (round < target) {
+        assert.equal(savedTarget, target);
+        assert.doesNotMatch(passage, /the wharf.*Cal/);
+        assert.equal(state.play.session.spotlightRounds, round);
+      } else {
+        assert.match(passage, /the wharf.*Cal\./);
+        assert.equal(savedTarget, undefined);
+        assert.equal(state.play.session.spotlightRounds, undefined);
+      }
+    }
     assert.equal((await prompt(ada)).question, null);
     assert.deepEqual((await prompt(cal)).playerIds, [seat(cal)]);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const restored = (await api("POST", "/api/campaigns/import", { body: backup.body })).body as SessionResponse;
+    assert.equal(restored.state.play.session.storyDetail, "rich");
     assert.equal(restored.state.play.session.disruptiveActions, "redirect");
     assert.equal(restored.state.play.session.partyScenes?.[0]?.location, "the wharf");
     assert.deepEqual(restored.state.play.session.decision?.playerIds, [
@@ -1354,6 +1381,8 @@ describe("campaign plans and session decisions", () => {
     const decision = (await table(ada.token)).play.session.decision;
     assert.ok(decision);
     assert.equal(decision.question, question);
+    assert.equal(decision.suggestions.length, 3);
+    assert.equal(decision.suggestions[0], option);
     assert.deepEqual(new Set(decision.waitingPlayerIds), new Set([ada, bri, cal].map(({ state }) => state.me.id)));
 
     const answerUrl = `${decisions}/${decision.id}/answer`;
@@ -1361,7 +1390,7 @@ describe("campaign plans and session decisions", () => {
     assert.equal(late.state.play.session.decision?.question, null);
     assert.equal((await api("POST", answerUrl, { token: late.token, body: { kind: "pass" } })).status, 403);
     const answer = (token: string, body: unknown) => api("POST", answerUrl, { token, body });
-    assert.equal((await answer(ada.token, { kind: "suggestion", index: 2 })).status, 400);
+    assert.equal((await answer(ada.token, { kind: "suggestion", index: 3 })).status, 400);
     assert.equal((await answer(ada.token, { kind: "suggestion", index: 0 })).status, 202);
     assert.equal((await answer(ada.token, { kind: "nothing" })).status, 409);
     assert.equal((await answer(bri.token, { kind: "custom", content: custom })).status, 202);

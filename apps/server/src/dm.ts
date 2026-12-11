@@ -1,15 +1,19 @@
 import { openai } from "@ai-sdk/openai";
 import { streamText } from "ai";
 import {
+  DEFAULT_STORY_DETAIL,
   encounterMonsters,
+  fixSentenceSpacing,
   plannedPartySize,
   type CampaignPlan,
   type CampaignPlayView,
   type ChatMessage,
   type DisruptiveActions,
   type DmEvent,
+  type PartyScenes,
   type Skill,
   type SkillCheckRound,
+  type StoryDetail,
   type ToolEvent,
 } from "@dnd/shared";
 import { rollDice } from "@dnd/rules-engine";
@@ -40,7 +44,9 @@ export async function runDmTurn(args: SkillActions & {
   tools: unknown;
   instruction?: string;
   decisionScope?: "individual" | "party";
+  storyDetail?: StoryDetail;
   disruptiveActions?: DisruptiveActions;
+  scene?: PartyScenes[number];
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
   if (env.mock) return mockTurn(args);
@@ -64,6 +70,7 @@ export async function runDmTurn(args: SkillActions & {
       players: context.players,
       party: context.party,
       combat: context.combat,
+      storyDetail: args.storyDetail,
       disruptiveActions: args.disruptiveActions,
     }),
     args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
@@ -91,6 +98,7 @@ export async function runDmTurn(args: SkillActions & {
   const toolEvents: ToolEvent[] = [];
   const pending = new Map<string, ToolEvent>();
   const promptCalls = new Set<string>();
+  let afterTool = false;
 
   for await (const raw of stream) {
     const part = raw as unknown as {
@@ -110,8 +118,13 @@ export async function runDmTurn(args: SkillActions & {
       case "text-delta": {
         const delta = part.textDelta ?? part.text ?? "";
         if (delta) {
-          text += delta;
-          onEvent({ type: "text", value: delta });
+          // A new response after a tool can start at the next sentence
+          // without leading whitespace. Deltas within a response can split words.
+          const needsSpace = afterTool && /[.!?][”’"')\]]*$/.test(text) && /^[\p{L}“‘"']/u.test(delta);
+          const value = needsSpace ? ` ${delta}` : delta;
+          afterTool = false;
+          text += value;
+          onEvent({ type: "text", value });
         }
         break;
       }
@@ -133,12 +146,13 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-result": {
+        afterTool = true;
         if (part.toolName === "assess_encounter") break;
         const value = part.result ?? part.output;
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
-            return { text: text.trim(), toolEvents };
+            return { text: fixSentenceSpacing(text.trim()), toolEvents };
           }
           break;
         }
@@ -176,7 +190,7 @@ export async function runDmTurn(args: SkillActions & {
     }
   }
 
-  return { text: text.trim(), toolEvents };
+  return { text: fixSentenceSpacing(text.trim()), toolEvents };
 }
 
 function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
@@ -247,6 +261,8 @@ async function mockTurn(args: SkillActions & {
   tools: unknown;
   instruction?: string;
   decisionScope?: "individual" | "party";
+  storyDetail?: StoryDetail;
+  scene?: PartyScenes[number];
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
   const { history, context, onEvent, instruction, decisionScope } = args;
@@ -281,17 +297,23 @@ async function mockTurn(args: SkillActions & {
   }
 
   const speaker = context.actor.name;
-  const partyNames = context.party.map((character) => character.name).join(", ");
+  const partyNames = context.party
+    .filter(({ playerId }) => !args.scene || (playerId && args.scene.playerIds.includes(playerId)))
+    .map((character) => character.name).join(", ");
   const quoted = lastUser.trim().replace(/[.!?]+$/, "");
   const narration = [
-    partyNames
+    args.storyDetail !== "concise" && (partyNames
       ? `The lantern light catches the faces of ${partyNames} as the room seems to lean closer.`
-      : "The room seems to lean closer, waiting for someone to decide.",
+      : "The room seems to lean closer, waiting for someone to decide."),
     args.recordedChecks?.length
       ? "(Mock DM) Your attempt is resolved. The bell under the marsh answers with a slow, patient toll."
       : decisionScope === "party"
       ? "The party has answered. (Mock DM) The bell under the marsh answers with a slow, patient toll, and somewhere below the floorboards something shifts."
       : `[${speaker}] ${quoted}. (Mock DM) The bell under the marsh answers with a slow, patient toll, and somewhere below the floorboards something shifts.`,
+    (args.storyDetail ?? DEFAULT_STORY_DETAIL) !== "concise" &&
+      "“Hear that?” a voice murmurs from the doorway. “The bell never rings just once.”",
+    args.storyDetail === "rich" &&
+      "A second toll trembles through the floorboards. The smell of river mud rises through the cracks, and the voice at the door falls quiet.",
     decisionScope ? "" : instruction
       ? `(${instruction})`
       : "Set OPENAI_API_KEY in .env for generated narration, real dice and combat. Until then, the scene holds its breath.",

@@ -13,6 +13,7 @@ interface Props {
 export default function DecisionPrompt({ decision, hidden, secondsLeft, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
   const [secret, setSecret] = useState(false);
+  const [showCustomAction, setShowCustomAction] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const canAnswer = !hidden && secondsLeft !== 0;
 
@@ -60,16 +61,24 @@ export default function DecisionPrompt({ decision, hidden, secondsLeft, onAnswer
         ))}
       </div>
       <div className="decision-actions">
+        {!showCustomAction && (
+          <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => setShowCustomAction(true)}>
+            Choose my own action
+          </button>
+        )}
         <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
         <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "pass" })}>Pass</button>
       </div>
-      <Composer
-        disabled={!canAnswer}
-        sending={sending}
-        placeholder="Type or dictate what you want to do…"
-        submitLabel={secret ? "Send secret action" : "Submit answer"}
-        onSend={(content) => submit({ kind: "custom", content })}
-      />
+      {showCustomAction && (
+        <Composer
+          autoFocus
+          disabled={!canAnswer}
+          sending={sending}
+          placeholder="Type or dictate what you want to do…"
+          submitLabel={secret ? "Send secret action" : "Submit answer"}
+          onSend={(content) => submit({ kind: "custom", content })}
+        />
+      )}
       {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   );

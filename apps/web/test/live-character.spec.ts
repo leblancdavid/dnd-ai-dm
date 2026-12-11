@@ -142,6 +142,7 @@ test("follows opening audio and resolves suggested and custom answers together",
   const privacy = opening.getByRole("button", { name: "Send action privately to the DM" });
   await expect(privacy).toHaveAttribute("aria-pressed", "false");
   await privacy.click();
+  await opening.getByRole("button", { name: "Choose my own action" }).click();
   await expect(opening.getByRole("button", { name: "Send secret action" })).toBeVisible();
   await privacy.click();
   await expect(privacy).toHaveAttribute("aria-pressed", "false");
@@ -158,6 +159,17 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(feed.getByText("I watch the road from the window.", { exact: true })).toBeVisible();
   await expect(feed.locator("article:not(.message-draft)").getByText(/The party has answered/)).toBeVisible();
   await speaker.click();
+  const nextPrompt = page.getByRole("region", { name: "What do you do next?" });
+  await expect(nextPrompt).toBeVisible();
+  await expect(nextPrompt.getByRole("textbox")).toBeHidden();
+  const fallback = "Look around for clues or danger";
+  await nextPrompt.getByRole("button", { name: fallback }).click();
+  await expect(nextPrompt).toBeHidden();
+  const next = (await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }))).play.session.decision!;
+  await json(await request.post(`/api/table/decisions/${next.id}/answer`, {
+    headers: lookoutHeaders, data: { kind: "pass" },
+  }));
+  await expect(feed.getByText(fallback, { exact: true })).toBeVisible();
   await page.reload();
   await expect(speaker).toHaveAttribute("aria-pressed", "false");
 });
@@ -314,6 +326,8 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   const directed = scout.viewer.getByRole("region", { name: question });
   await expect(directed.getByRole("timer")).toBeVisible();
   await expect(directed.getByRole("button", { name: "Check the cellar" })).toBeVisible();
+  await expect(directed.getByRole("textbox")).toBeHidden();
+  await directed.getByRole("button", { name: "Choose my own action" }).click();
   await expect(directed.getByRole("textbox")).toBeVisible();
   await expect(scout.viewer.getByRole("dialog")).toHaveCount(0);
   await expect(lookout.viewer.getByRole("region", { name: question })).toHaveCount(0);

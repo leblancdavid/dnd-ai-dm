@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { storyNarrationParts, type ChatMessage, type NarrationClip, type ToolEvent } from "@dnd/shared";
+import { fixSentenceSpacing, storyNarrationParts, type ChatMessage, type NarrationClip, type ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
 import RichText from "./RichText";
 import SceneIllustration, { IllustratePassage } from "./SceneIllustration";
@@ -231,7 +231,7 @@ export default function StoryStream({
               onReveal={!part || part.messageId === draft.messageId ? followLatest : undefined}
             />
           ) : draft.text ? (
-            <RichText text={narrationOnly ? storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n") : draft.text} />
+            <RichText text={narrationOnly ? storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n") : fixSentenceSpacing(draft.text)} />
           ) : (
             <StoryWaiting label="The Dungeon Master is thinking…" />
           )}

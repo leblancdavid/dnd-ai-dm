@@ -4,9 +4,11 @@ import {
   CampaignDifficultySchema,
   DEFAULT_CAMPAIGN_DIFFICULTY,
   DEFAULT_DISRUPTIVE_ACTIONS,
+  DEFAULT_STORY_DETAIL,
   DisruptiveActionsSchema,
   SKILL_LABELS,
   STORY_PAGE_SIZE,
+  StoryDetailSchema,
   defaultNarratorVoice,
   isNarratorVoice,
   narratorVoiceGroups,
@@ -1341,6 +1343,27 @@ export default function TableView({ session, onLeave }: Props) {
           )}
           <section className="panel">
             <header className="panel-head"><h2>Narrator</h2></header>
+            {isDm && (
+              <>
+                <label className="field">
+                  <span>Story detail</span>
+                  <select
+                    value={campaignSession.storyDetail ?? DEFAULT_STORY_DETAIL}
+                    disabled={busy || resolving || connection !== "live"}
+                    aria-describedby="story-detail-help"
+                    onChange={(event) => {
+                      const detail = StoryDetailSchema.parse(event.target.value);
+                      void runControl(() => api.setStoryDetail(session.token, detail));
+                    }}
+                  >
+                    <option value="concise">Concise</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="rich">Rich</option>
+                  </select>
+                </label>
+                <p id="story-detail-help" className="muted">Controls how much description and NPC dialogue the DM adds to upcoming story turns.</p>
+              </>
+            )}
             {isDm && (
               <label className="field">
                 <span>Narration playback</span>

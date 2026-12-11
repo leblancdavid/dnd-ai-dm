@@ -191,9 +191,16 @@ export const MAX_DECISION_SECONDS = 300;
 export const DEFAULT_DECISION_SECONDS = 30;
 export const DecisionTimeSecondsSchema = z.number().int().min(MIN_DECISION_SECONDS).max(MAX_DECISION_SECONDS);
 
+export const StoryDetailSchema = z.enum(["concise", "balanced", "rich"]);
+export type StoryDetail = z.infer<typeof StoryDetailSchema>;
+export const DEFAULT_STORY_DETAIL: StoryDetail = "balanced";
+
 export const DisruptiveActionsSchema = z.enum(["consequences", "redirect"]);
 export type DisruptiveActions = z.infer<typeof DisruptiveActionsSchema>;
 export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
+
+export const MIN_SPLIT_SCENE_ROUNDS = 2;
+export const MAX_SPLIT_SCENE_ROUNDS = 4;
 
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),
@@ -325,9 +332,12 @@ export const CampaignSessionSchema = z.object({
   dmOnlyNarration: z.boolean().optional(),
   difficulty: CampaignDifficultySchema.optional(),
   decisionTimeSeconds: DecisionTimeSecondsSchema.optional(),
+  storyDetail: StoryDetailSchema.optional(),
   disruptiveActions: DisruptiveActionsSchema.optional(),
   /** Split scenes in spotlight order, with the current scene first. */
   partyScenes: PartyScenesSchema.optional(),
+  spotlightRounds: z.number().int().min(0).max(MAX_SPLIT_SCENE_ROUNDS).optional(),
+  spotlightTarget: z.number().int().min(MIN_SPLIT_SCENE_ROUNDS).max(MAX_SPLIT_SCENE_ROUNDS).optional(),
 });
 export type CampaignSession = z.infer<typeof CampaignSessionSchema>;
 
@@ -483,7 +493,7 @@ export type CampaignPlayView = {
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;
   openingArea: { name: string; description: string } | null;
-  session: Omit<CampaignSession, "decision"> & { decision: PlayerDecisionView | null };
+  session: Omit<CampaignSession, "decision" | "spotlightTarget"> & { decision: PlayerDecisionView | null };
   progress: {
     revision: number;
     currentAreaId: string | null;

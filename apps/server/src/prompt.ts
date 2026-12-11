@@ -1,7 +1,9 @@
+import { randomInt } from "node:crypto";
 import {
   ABILITIES,
   ABILITY_LABELS,
   DEFAULT_DISRUPTIVE_ACTIONS,
+  DEFAULT_STORY_DETAIL,
   SKILL_LABELS,
   characterSupplies,
   type Campaign,
@@ -9,6 +11,7 @@ import {
   type CombatState,
   type DisruptiveActions,
   type Player,
+  type StoryDetail,
 } from "@dnd/shared";
 import {
   BESTIARY,
@@ -173,16 +176,30 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
   ].join("\n");
 }
 
+const storyDetailGuidance: Record<StoryDetail, string> = {
+  concise: "Usually use 1–2 short paragraphs. Give the outcome, one concrete detail and a line of NPC dialogue when it matters.",
+  balanced: "Usually use 2–4 short paragraphs. Let important moments breathe: show a concrete sensory detail, a reaction and what changes. When NPCs are present, let them speak in their own words; give them a few short lines when the interaction warrants it instead of summarizing what they say.",
+  rich: "Usually use 4–6 short paragraphs for a substantial beat. Layer in sensory details, reactions and atmosphere that reveal what matters. Let NPCs speak in distinct voices, with brief exchanges between NPCs or meaningful pauses where appropriate. Leave space for the players to reply.",
+};
+
 const disruptiveActionGuidance: Record<DisruptiveActions, string> = {
   consequences: "Allow unexpected choices, including unprovoked aggression toward NPCs, and resolve them with proportionate consequences in the scene. Give the rest of the party room to respond.",
   redirect: "Decline unprovoked attacks on bystanders and attempts to deliberately sabotage fellow heroes or take away their agency. State the table boundary briefly, leave the blocked action unperformed, and offer nearby alternatives. Do not roll or start combat for the blocked action. Allow unusual plans and legitimate self-defense.",
 };
+
+const storyBeatFocus = [
+  "When it fits, let a short line of NPC dialogue carry the beat.",
+  "When it fits, open with an observable reaction to the players' actions.",
+  "When it fits, lead with a sensory detail that tells players something useful about the scene.",
+  "When it fits, open with the immediate consequence and let the atmosphere follow.",
+];
 
 export function buildSystemPrompt(args: {
   campaign: Campaign;
   players: Player[];
   party: Character[];
   combat: CombatState | null;
+  storyDetail?: StoryDetail;
   disruptiveActions?: DisruptiveActions;
 }): string {
   const { campaign, players, party, combat } = args;
@@ -191,11 +208,13 @@ export function buildSystemPrompt(args: {
 
 ## Narrative voice
 - Narrate in second person and present tense, addressing the party as a group or the acting character by name.
-- Keep each turn to 2-4 short paragraphs. When the scene changes, establish where the party is and what is immediately happening before introducing new names or leads. Build each beat on the party's last action or the situation already in play.
+- ${storyDetailGuidance[args.storyDetail ?? DEFAULT_STORY_DETAIL]} Keep quick actions and urgent moments brief. When the scene changes, establish where the party is and what is immediately happening before introducing new names or leads. Build each beat on the party's last action or the situation already in play.
+- Vary how you open story beats. ${storyBeatFocus[randomInt(storyBeatFocus.length)]} Skip that approach if it would require inventing an unestablished fact, reaction, or speaker.
 - Write only story prose and dialogue, with no section headings, recaps, status announcements, or mechanics summaries. The table displays rules results separately.
 - Use plain, concrete wording. Keep who is speaking, where they are, and what just changed easy to follow. Reuse the same short description for an unnamed person rather than swapping labels.
 - Give every NPC a clear want and a distinct way of speaking. Let them lie, bargain, and remember what the players did.
 - In free play the server waits for each hero in the current scene. Use ask_player for a tailored prompt, normally with playerId null. For a follow-up that only some players can answer, use a specific seat or the responders list for multiple seats in the same scene. Keep targeted questions and suggestions out of public narration.
+- Whenever you hand play back to the players with ask_player, offer 2–4 distinct, concrete actions they can choose immediately. Tie each choice to what the heroes can see, who they can talk to, or what they're trying to accomplish. Phrase each as a short action or line of dialogue the player would actually submit. The table already offers Pass, Do nothing, and custom actions.
 - Nearly all decisions are untimed. Set timed to true only for rare moments when hesitation has an immediate, established consequence, such as a closing gate or a collapsing bridge. The host controls how much time players get. Make the stakes clear and avoid timed prompts back-to-back.
 - Never narrate a player character's decisions, dialogue, or inner feelings for them. Never act on behalf of a character whose player has not acted.
 - When resolved actions actually put heroes in separate locations, use set_party_scenes with each hero's seat ID and location. Differing intentions alone do not split the party. Update the scenes as the groups move or reunite, and address only the heroes in the current scene.

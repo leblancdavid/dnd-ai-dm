@@ -32,6 +32,7 @@ import type {
   CombatReactionInput,
   RequestCombatSaveInput,
   StartCombatInput,
+  StoryDetail,
   StoryPage,
   TableState,
   TakeFeatInput,
@@ -220,6 +221,11 @@ export const api = {
       "/api/table/narration-settings",
       { method: "PATCH", body: JSON.stringify({ dmOnlyNarration }) },
       token,
+    ),
+
+  setStoryDetail: (token: string, storyDetail: StoryDetail) =>
+    request<CampaignPlayView>(
+      "/api/table/story-detail", { method: "PATCH", body: JSON.stringify({ storyDetail }) }, token,
     ),
 
   setDisruptiveActions: (token: string, disruptiveActions: DisruptiveActions) =>
