@@ -15,6 +15,10 @@ export function isDying(target: Vitality): boolean {
   return lifeAtZero(target)?.status === "dying";
 }
 
+export function stabilizeHero<T extends Vitality>(target: T): T | null {
+  return isDying(target) ? { ...target, life: { status: "stable" } } : null;
+}
+
 export function equalLife(left: Vitality, right: Vitality): boolean {
   const a = lifeAtZero(left);
   const b = lifeAtZero(right);
@@ -81,7 +85,7 @@ export function tryStabilize<T extends Vitality>(
   const roll = rollD20(modifier, "normal", rng);
   const dc = 10;
   const success = roll.total >= dc;
-  const next: T = success ? { ...target, life: { status: "stable" } } : target;
+  const next = success ? stabilizeHero(target) ?? target : target;
   return { roll, dc, success, target: next };
 }
 

@@ -11,7 +11,7 @@ import type {
   CombatState,
   Player,
 } from "@dnd/shared";
-import { advanceTurn, BESTIARY, createCharacterDraft, encounterLayout, resolveMonsterTurn } from "@dnd/rules-engine";
+import { advanceTurn, BESTIARY, combatAttackMode, createCharacterDraft, encounterLayout, remainingMovement, resolveMonsterTurn } from "@dnd/rules-engine";
 
 // Tools open the same SQLite module as the server, so point it at a throwaway
 // database before importing them. No listener or real narration is involved.
@@ -294,6 +294,52 @@ describe("cast_spell tool", () => {
     assert.equal(damage.ok, true);
     assert.match(damage.summary ?? "", /loses concentration on Shield of Faith .*DC 10/);
     assert.equal(h.combat()?.combatants[0].concentration, undefined);
+  });
+
+  it("slows a Ray of Frost target until the caster's next turn begins", async (t) => {
+    const wizard = makeCharacter("wizard", "pc-wizard");
+    const combat = combatWith(wizard);
+    combat.combatants[1] = { ...combat.combatants[1], hp: 30, maxHp: 30 };
+    const casting = harness([wizard], { actingId: wizard.id, combat });
+    t.mock.method(Math, "random", () => 0.75);
+    const result = await run(casting.tools, "cast_spell", { spell: "ray_of_frost", targetId: "mon-1" });
+    assert.equal(result.ok, true);
+    const slowed = advanceTurn(casting.combat()!).state;
+    assert.equal(remainingMovement(slowed, slowed.combatants[1]), 20);
+    const nextTurn = advanceTurn(slowed).state;
+    assert.equal(nextTurn.combatants[1].timedEffects, undefined);
+    assert.equal(remainingMovement(advanceTurn(nextTurn).state, nextTurn.combatants[1]), 30);
+  });
+
+  it("uses Spare the Dying to stabilize at 0 HP without spending a slot", async () => {
+    const cleric = makeCharacter("cleric", "pc-cleric");
+    const fallen = makeCharacter("fighter", "pc-fighter", { hp: 0, life: { status: "dying", successes: 1, failures: 2 } });
+    const combat = combatWith(cleric);
+    combat.combatants.push({ ...combatWith(fallen).combatants[0], life: fallen.life, conditions: ["unconscious"] });
+    const h = harness([cleric, fallen], { actingId: cleric.id, combat });
+    assert.equal((await run(h.tools, "cast_spell", { spell: "spare_the_dying", targetId: cleric.id })).ok, false);
+    assert.equal((await run(h.tools, "cast_spell", { spell: "spare_the_dying", targetId: fallen.id })).ok, true);
+    const stabilized = h.combat()!.combatants.find(({ id }) => id === fallen.id);
+    assert.equal(stabilized?.hp, 0);
+    assert.deepEqual(stabilized?.life, { status: "stable" });
+    assert.deepEqual(h.party()[0].slotsUsed, []);
+    assert.equal(h.combat()?.turn?.action, "cantrip");
+  });
+
+  it("enforces Blur's self target and ends its disadvantage if the caster loses concentration", async (t) => {
+    const wizard = makeCharacter("wizard", "pc-wizard", { level: 3, preparedSpells: ["blur"] });
+    const casting = harness([wizard], { actingId: wizard.id, combat: combatWith(wizard) });
+    assert.equal((await run(casting.tools, "cast_spell", { spell: "blur", targetId: "mon-1" })).ok, false);
+    assert.deepEqual(casting.party()[0].slotsUsed, []);
+    assert.equal((await run(casting.tools, "cast_spell", { spell: "blur" })).ok, true);
+    const blurred = casting.combat()!;
+    assert.equal(blurred.combatants[0].concentration?.expiresRound, 11);
+    assert.equal(combatAttackMode(blurred.combatants[1], blurred.combatants[0], false, false, 5, blurred), "disadvantage");
+    t.mock.method(Math, "random", () => 0);
+    const damaged = await run(casting.tools, "apply_damage", { targetId: wizard.id, amount: 1, reason: "Falling stone" });
+    assert.match(damaged.summary ?? "", /loses concentration on Blur/);
+    const broken = casting.combat()!;
+    assert.equal(combatAttackMode(broken.combatants[1], broken.combatants[0], false, false, 5, broken), "normal");
   });
 
   it("marks a Guiding Bolt target until an attack consumes the effect or the caster's next turn ends", async (t) => {

@@ -13,18 +13,22 @@ import {
   formatModifier,
   hidingObservers,
   isEncounterExit,
+  isConcentratingOn,
   inspirationDie,
   inspirationTargets,
   inspirationUses,
   layOnHandsRemaining,
   layOnHandsTargets,
+  maneuverTargets,
+  nearbyEnemies,
   opportunityAttackers,
   parseDice,
   rageDamage,
   remainingMovement,
   remainingSlots,
-  RETREAT_MOVEMENT_FEET,
+  retreatMovementCost,
   rageUses,
+  shoveDestinations,
   spellAreaOrigins,
   spellAreaTargets,
   spellAttackBonus,
@@ -35,6 +39,7 @@ import {
   spendCombatAction,
   spendWeaponAttack,
   stabilizationTargets,
+  standUpCost,
   supportsCombatSpell,
   weaponAttacksPerAction,
   type Spell,
@@ -80,6 +85,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const [selectionId, setSelectionId] = useState("");
   const [chosenSlot, setChosenSlot] = useState(0);
   const [destination, setDestination] = useState("");
+  const [pushZone, setPushZone] = useState("");
   const [inspirationTarget, setInspirationTarget] = useState("");
   const [reckless, setReckless] = useState(false);
   const actionField = useRef<HTMLSelectElement>(null);
@@ -92,32 +98,43 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const injured = actor && actor.hp < actor.maxHp;
   const spells = characterSpells(character).filter(supportsCombatSpell);
   const stabilize = choice === "stabilize";
+  const shove = choice === "shove";
+  const grapple = choice === "grapple";
+  const help = choice === "help";
   const allies = actor ? stabilizationTargets(combat, actor) : [];
   const spell = spells.find(({ key }) => key === choice);
+  const selfSpell = spell?.range === "self";
   const areaSpell = spell?.areaRadiusFeet ? spell : undefined;
   const origins = actor && areaSpell ? spellAreaOrigins(combat, actor, areaSpell) : [];
   const origin = origins.find(({ id }) => id === selectionId);
   const areaTargets = origin && areaSpell ? spellAreaTargets(combat, origin.id, areaSpell) : [];
-  const budget = choice === "attack" ? spendWeaponAttack(turn, character) : spendCombatAction(turn, spell);
+  const budget = choice === "attack" || shove || grapple ? spendWeaponAttack(turn, character) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok;
-  const targets = stabilize ? allies : combatActionTargets(combat, spell);
+  const targets = stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
+    : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell);
   const weapon = characterWeapon(character);
+  const heldTarget = actor && combat.combatants.find(({ grapple }) => grapple?.sourceId === actor.id);
+  const handsBlocked = Boolean(choice === "attack" && weapon.twoHanded && heldTarget);
   const canBeReckless = character.className === "barbarian" && character.level >= 2 && weapon.ability === "str" && !weapon.range;
   const cunningAction = character.className === "rogue" && character.level >= 2;
+  const expeditiousDash = actor && isConcentratingOn(actor, "expeditious_retreat");
   const canHide = Boolean(actor && hidingObservers(combat, actor).length);
   const bardTargets = character.className === "bard" && actor ? inspirationTargets(combat, actor) : [];
   const bardTarget = bardTargets.find(({ id }) => id === inspirationTarget);
   const bardUses = Math.max(0, inspirationUses(character) - (supplies.inspirationSpent ?? 0));
   const rageRemaining = Math.max(0, rageUses(character.level) - (supplies.rageSpent ?? 0));
   const surgeRemaining = actionSurgeRemaining(character);
-  const range = stabilize ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
+  const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
   const targetOptions = targets.map((candidate) => {
     const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
     return { candidate, distance, inRange: distance === null || (range !== null && distance <= range) };
   });
-  const target = targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === selectionId)?.candidate;
+  const target = targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === (selfSpell ? actor?.id : selectionId))?.candidate;
+  const pushOptions = shove && actor && target ? shoveDestinations(combat, actor, target) : [];
+  const pushDestination = pushOptions.find(({ zoneId }) => zoneId === pushZone)?.zoneId;
   const destinations = actor ? encounterDestinations(combat, actor) : [];
   const movement = actor ? remainingMovement(combat, actor) : 0;
+  const retreatCost = actor ? retreatMovementCost(actor) : 0;
   const path = destinations.find(({ zoneId, moveCost }) => zoneId === destination && moveCost <= movement);
   const zone = combat.layout?.zones.find(({ id }) => id === actor?.zoneId);
   const atExit = actor ? isEncounterExit(combat, actor) : false;
@@ -126,12 +143,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const slots = spell ? combatSpellSlotLevels(character, spell) : [];
   const slotLevel = slots.includes(chosenSlot) ? chosenSlot : slots[0];
   const noSlot = Boolean(spell && spell.level > 0 && slotLevel === undefined);
-  const dice = noSlot ? null : actionDice(character, weapon, spell, slotLevel ?? 0, Boolean(actor?.rage), stabilize);
+  const dice = noSlot || help ? null : shove || grapple ? "Athletics vs. target Athletics or Acrobatics"
+    : actionDice(character, weapon, spell, slotLevel ?? 0, Boolean(actor?.rage), stabilize);
 
   const chooseAction = (action: string, targetId = "") => {
     setChoice(action);
     setSelectionId(targetId);
     setChosenSlot(0);
+    setPushZone("");
   };
 
   const moveTo = (zoneId: string) => {
@@ -141,12 +160,17 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (disabled || !budget.ok || noSlot || (spell && actor?.rage)) return;
+    if (disabled || !budget.ok || noSlot || handsBlocked || (spell && actor?.rage)) return;
     if (areaSpell && origin) {
       onAction({ kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel });
       return;
     }
     if (!target) return;
+    if (shove || grapple || help) {
+      onAction(shove ? { kind: "shove", turnId: turn.id, targetId: target.id, zoneId: pushDestination }
+        : { kind: grapple ? "grapple" : "help", turnId: turn.id, targetId: target.id });
+      return;
+    }
     onAction(stabilize
       ? { kind: "stabilize", turnId: turn.id, targetId: target.id }
       : spell
@@ -184,6 +208,22 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       >
         Dodge (action)
       </button>
+      <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
+        onClick={() => onAction({ kind: "search", turnId: turn.id })}>
+        Search (action)
+      </button>
+      {actor?.conditions.includes("prone") && (
+        <button className="ghost-button" type="button" disabled={disabled || movement < standUpCost(combat, actor)}
+          onClick={() => onAction({ kind: "stand", turnId: turn.id })}>
+          Stand up ({standUpCost(combat, actor)} ft of movement)
+        </button>
+      )}
+      {heldTarget && (
+        <button className="ghost-button" type="button" disabled={disabled}
+          onClick={() => onAction({ kind: "release-grapple", turnId: turn.id, targetId: heldTarget.id })}>
+          Release {heldTarget.name}
+        </button>
+      )}
       <div className="combat-action-buttons">
         <button className="ghost-button" type="button" disabled={disabled || !actionAvailable || !canHide}
           onClick={() => onAction({ kind: "hide", turnId: turn.id })}>
@@ -269,10 +309,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             >
               Disengage (action)
             </button>
+            {(cunningAction || expeditiousDash) && (
+              <button className="ghost-button" type="button" disabled={disabled || bonusUsed}
+                onClick={() => onAction({ kind: "dash", turnId: turn.id, bonus: true })}>
+                Dash ({cunningAction ? "Cunning Action" : "Expeditious Retreat"})
+              </button>
+            )}
             {cunningAction && (
               <>
-                <button className="ghost-button" type="button" disabled={disabled || bonusUsed}
-                  onClick={() => onAction({ kind: "dash", turnId: turn.id, bonus: true })}>Dash (Cunning Action)</button>
                 <button className="ghost-button" type="button" disabled={disabled || bonusUsed || turn.disengaged}
                   onClick={() => onAction({ kind: "disengage", turnId: turn.id, bonus: true })}>Disengage (Cunning Action)</button>
               </>
@@ -281,14 +325,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
               <button
                 className="ghost-button"
                 type="button"
-                disabled={disabled || movement < RETREAT_MOVEMENT_FEET}
+                disabled={disabled || movement < retreatCost}
                 onClick={() => onAction({
                   kind: "retreat",
                   turnId: turn.id,
                   expectedMovementSpent: turn.movementSpent ?? 0,
                 })}
               >
-                Retreat ({RETREAT_MOVEMENT_FEET} ft)
+                Retreat ({retreatCost} ft of movement)
               </button>
             )}
           </div>
@@ -305,7 +349,12 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         <label className="field">
           <span>Action</span>
           <select ref={actionField} disabled={disabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
-            <option value="attack">Attack · {weapon.name}</option>
+             <option value="attack">Attack · {weapon.name}</option>
+             <option value="shove">Shove · replaces one attack</option>
+             <option value="grapple" disabled={Boolean(heldTarget || supplies.equipment?.shield)}>
+               Grapple · {heldTarget || supplies.equipment?.shield ? "requires a free hand" : "replaces one attack"}
+             </option>
+             <option value="help">Help · give an ally advantage</option>
             {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
             {spells.map((candidate) => (
               <option key={candidate.key} value={candidate.key} disabled={Boolean(actor?.rage || (candidate.areaRadiusFeet && !combat.layout))}>
@@ -332,7 +381,10 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         ) : (
           <label className="field">
             <span>Target</span>
-            <select disabled={disabled || !targets.length} value={target?.id ?? ""} onChange={(event) => setSelectionId(event.target.value)} required>
+            <select disabled={disabled || !targets.length} value={target?.id ?? ""} onChange={(event) => {
+              setSelectionId(event.target.value);
+              setPushZone("");
+            }} required>
               <option value="">{targets.length ? "Choose a target" : "No eligible targets"}</option>
               {targetOptions.map(({ candidate, distance, inRange }) => (
                 <option key={candidate.id} value={candidate.id} disabled={!inRange}>
@@ -341,6 +393,15 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
                   {!inRange ? " (out of range)" : ""}
                 </option>
               ))}
+            </select>
+          </label>
+        )}
+        {pushOptions.length > 0 && (
+          <label className="field">
+            <span>Shove outcome on success</span>
+            <select value={pushDestination ?? ""} disabled={disabled} onChange={(event) => setPushZone(event.target.value)}>
+              <option value="">Knock prone</option>
+              {pushOptions.map(({ zoneId, name }) => <option key={zoneId} value={zoneId}>Push to {name}</option>)}
             </select>
           </label>
         )}
@@ -365,11 +426,12 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         </p>
       )}
       {!budget.ok && <p className="muted small">{budget.error}</p>}
+      {handsBlocked && <p className="muted small">Release your grapple to attack with {weapon.name}.</p>}
       {dice && <p className="roll-preview small" id={dicePreviewId}><strong>Dice:</strong> {dice}</p>}
       <div className="decision-actions combat-action-buttons">
         <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
-          disabled={disabled || !budget.ok || (!target && !origin) || noSlot || Boolean(spell && actor?.rage)}>
-          {stabilize ? "Roll Medicine check" : spell ? "Cast spell" : "Roll attack"}
+          disabled={disabled || !budget.ok || (!target && !origin) || noSlot || handsBlocked || Boolean(spell && actor?.rage)}>
+          {stabilize ? "Roll Medicine check" : shove ? "Roll shove" : grapple ? "Roll grapple" : help ? "Help" : spell ? "Cast spell" : "Roll attack"}
         </button>
         <button className="ghost-button" type="button" disabled={disabled} onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
           End turn

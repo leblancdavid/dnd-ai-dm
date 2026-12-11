@@ -86,6 +86,7 @@ export default function CombatTracker({
                   </span>
                   <span>AC {ac}{warded ? " (Shield of Faith)" : ""}</span>
                   {combatant.shielded && <span className="conditions">Shield</span>}
+                  {combatant.surprised && <span className="conditions">Surprised</span>}
                   {combatant.rage && <span className="conditions">Raging</span>}
                   {combatant.reckless && <span className="conditions">Reckless</span>}
                   {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}
@@ -101,6 +102,9 @@ export default function CombatTracker({
                   )}
                   {combatant.withdrawn && <span className="conditions">retreated</span>}
                   {concentration && <span className="conditions">Concentrating: {SPELLS[concentration.spell].name}</span>}
+                  {combatant.timedEffects?.some(({ spell }) => spell === "ray_of_frost") && (
+                    <span className="conditions">Ray of Frost: −10 ft speed</span>
+                  )}
                 </div>
                 {concentration && (isDm || combatant.playerId === viewerId) && (
                   <button

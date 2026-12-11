@@ -21,6 +21,7 @@ import {
   combatCheckMode,
   combatSaveMode,
   combatTurn,
+  consumeAttackAdvantages,
   FEATS,
   createCharacterDraft,
   damageHero,
@@ -37,14 +38,19 @@ import {
   levelForXp,
   maxHpFor,
   moveCombatant,
+  remainingMovement,
+  opportunityAttackers,
   parseDice,
   passiveSkillScore,
   pendingAbilityIncreases,
   pointBuyCost,
   proficiencyBonus,
   removeCombatant,
+  resolveAmbush,
   resolveMonsterTurn,
+  resolveManeuver,
   resolveShieldReaction,
+  resolveSurprisedTurn,
   resolveCombatDamage,
   resolveCombatDeathSave,
   resolvePlayerMove,
@@ -56,6 +62,8 @@ import {
   rollDice,
   rollDeathSave,
   rollExpression,
+  searchForHidden,
+  standUp,
   startCombat,
   recoverStableHero,
   recoverLongRestSupplies,
@@ -1001,6 +1009,36 @@ describe("combat", () => {
   });
 });
 
+describe("surprise", () => {
+  it("compares every defender's passive Perception to the lowest ambusher and respects Alert", () => {
+    const scout = { ...character, id: "scout", name: "Scout", abilities: { ...character.abilities, wis: 16 }, skills: ["perception" as const] };
+    const fighter = { ...character, id: "fighter", name: "Fighter", abilities: { ...character.abilities, wis: 8 }, skills: [] };
+    const lookout: Character = { ...fighter, id: "lookout", name: "Lookout", feats: ["alert"] };
+    const heroes = [scout, fighter, lookout];
+    const encounter = startCombat({ characters: heroes, monsters: [{ kind: "goblin", count: 2 }], rng: seq(0, 0, 0, 0.9, 0.8) });
+    const ambush = resolveAmbush(encounter, heroes, "monsters", seq(0.99, 0.2))!;
+    expect(ambush.checks.map(({ roll }) => roll.total)).toEqual([26, 11]);
+    expect(ambush.defenders.filter(({ surprised }) => surprised).map(({ id }) => id)).toEqual([fighter.id]);
+    const surprised = ambush.state.combatants.findIndex(({ id }) => id === fighter.id);
+    const next = resolveSurprisedTurn({ ...ambush.state, turnIndex: surprised })!;
+    expect(next.log).toContain("Fighter is surprised");
+    expect(next.state.combatants[surprised].surprised).toBeUndefined();
+  });
+
+  it("blocks a surprised monster's opportunity attack only until its first turn ends", () => {
+    const encounter = startCombat({
+      characters: [character], monsters: [{ kind: "goblin", count: 1 }],
+      layout: { ...encounterLayout("close-quarters"), enemyStart: "middle" },
+      surprise: { heroIds: [], monsterIndices: [0] },
+      rng: seq(0.99, 0),
+    });
+    expect(opportunityAttackers(encounter, encounter.combatants[0], "exit")).toHaveLength(0);
+    const skipped = resolveMonsterTurn(advanceTurn(encounter).state)!;
+    expect(skipped.action).toBeNull();
+    expect(opportunityAttackers(skipped.state, skipped.state.combatants[0], "exit")).toHaveLength(1);
+  });
+});
+
 describe("deterministic monster turns", () => {
   const encounter: CombatState = {
     active: true,
@@ -1037,6 +1075,148 @@ describe("deterministic monster turns", () => {
     expect(turn.outcome).toBe("ongoing");
   });
 
+  it("lets a goblin Hide as a bonus action when fog prevents observers from seeing it", () => {
+    const goblin = { ...monsterCombatant, zoneId: "middle" };
+    const hero = { ...pcCombatant, zoneId: "enemy", passivePerception: 13 };
+    const lookout = { ...pcCombatant, id: "lookout", zoneId: "party", passivePerception: 20 };
+    const combat: CombatState = {
+      ...encounter, layout: encounterLayout("shadowed-ruins"), combatants: [goblin, hero, lookout],
+    };
+    const result = resolveMonsterTurn(combat, seq(0, 0, 0, 0.55))!;
+    expect(result.action?.attack.hit).toBe(false);
+    expect(result.hide).toMatchObject({ roll: { total: 18 }, hiddenFrom: [hero.id] });
+    expect(canTargetCombatant(result.state, hero, result.state.combatants[0])).toBe(false);
+    const found = searchForHidden(result.state, hero, seq(0.95));
+    expect(found.state.combatants[0].hiding).toBeUndefined();
+  });
+
+  it("uses Nimble Escape to Disengage before leaving a hero's reach", () => {
+    const goblin = { ...monsterCombatant, zoneId: "enemy" };
+    const hidden: Combatant = {
+      ...pcCombatant, zoneId: "enemy", conditions: ["invisible"], hiding: { stealth: 20, from: [goblin.id] },
+    };
+    const visible = { ...pcCombatant, id: "guard", zoneId: "party" };
+    const combat: CombatState = {
+      ...encounter, layout: encounterLayout("open-approach"), combatants: [goblin, hidden, visible],
+    };
+    const result = resolveMonsterTurn(combat, seq(), undefined, undefined, () => true)!;
+    expect(result.state.pendingReaction).toBeUndefined();
+    expect(result.state.combatants[0].zoneId).toBe("middle");
+    expect(result.log).toContain("Nimble Escape to Disengage");
+  });
+
+  it("lets Undead Fortitude prevent lethal damage unless it was radiant or critical", () => {
+    const zombie = { ...monsterCombatant, monsterKind: "zombie", hp: 8 };
+    const saved = resolveCombatDamage(zombie, 8, false, seq(0.75), "fire");
+    expect(saved).toMatchObject({ target: { hp: 1, conditions: [] }, fortitude: { dc: 13, modifier: 3, success: true } });
+    expect(resolveCombatDamage(zombie, 8, false, seq(0), "fire")).toMatchObject({
+      target: { hp: 0, conditions: ["dead"] }, fortitude: { success: false },
+    });
+    const noRoll = () => { throw new Error("This damage should not roll Undead Fortitude."); };
+    expect(resolveCombatDamage(zombie, 8, false, noRoll, "radiant").target.hp).toBe(0);
+    expect(resolveCombatDamage(zombie, 8, true, noRoll, "slashing").target.hp).toBe(0);
+    expect(resolveCombatDamage(zombie, 99, false, noRoll, "poison").target.hp).toBe(8);
+  });
+
+  it("uses the hero's Strength save against a wolf bite and recalculates crawling after an opportunity attack", () => {
+    const wolf = { ...monsterCombatant, monsterKind: "wolf", zoneId: "middle" };
+    const hero = { ...pcCombatant, zoneId: "party" };
+    const combat: CombatState = {
+      ...encounter, layout: encounterLayout("close-quarters"), combatants: [wolf, hero],
+    };
+    const saved = resolveMonsterTurn(combat, seq(0, 0.75, 0, 0, 0.4), undefined, undefined, undefined,
+      (_, ability) => ability === "str" ? 2 : 0)!;
+    expect(saved.action?.knockdown).toMatchObject({ dc: 11, save: { total: 11, success: true } });
+    expect(saved.state.combatants[1].conditions).not.toContain("prone");
+
+    const heroTurn = { ...combat, turnIndex: 1, turn: { ...combatTurn(combat), movementSpent: 15 } };
+    const move = resolvePlayerMove(heroTurn, hero, "exit", seq(0.75, 0, 0, 0));
+    if (!move.ok) throw new Error(move.error);
+    expect(move.state.combatants[0].reactionSpent).toBe(true);
+    expect(move.state.combatants[1]).toMatchObject({ zoneId: "party", conditions: ["prone"] });
+    expect(move.state.turn?.movementSpent).toBe(15);
+  });
+
+  it("uses wyrmling blindsight through fog and against Blur, but not through total cover", () => {
+    const dragon = { ...monsterCombatant, monsterKind: "dragon_wyrmling", zoneId: "enemy" };
+    const hero: Combatant = {
+      ...pcCombatant, zoneId: "middle",
+      concentration: { id: "blur-1", spell: "blur", targetId: pcCombatant.id, expiresRound: 11, saveModifier: 2 },
+    };
+    const combat: CombatState = { ...encounter, layout: encounterLayout("shadowed-ruins"), combatants: [dragon, hero] };
+    expect(canSeeCombatant(combat, dragon, hero)).toBe(true);
+    expect(combatAttackMode(dragon, hero, false, false, 5, combat)).toBe("normal");
+    expect(canSeeCombatant(combat, dragon, { ...hero, zoneId: "exit" })).toBe(false);
+    const distant = { ...hero, zoneId: "party" };
+    expect(combatAttackMode(dragon, distant, false, false, 15, combat)).toBe("disadvantage");
+  });
+
+  it("lets a hill giant multiattack from 10 feet and react when a hero leaves that reach", () => {
+    const giant = { ...monsterCombatant, name: "Hill Giant", monsterKind: "hill_giant", zoneId: "enemy" };
+    const hero = { ...pcCombatant, zoneId: "party" };
+    const combat: CombatState = {
+      ...encounter, layout: encounterLayout("close-quarters"), combatants: [giant, hero],
+    };
+    const first = resolveMonsterTurn(combat, seq(0, 0))!;
+    expect(first.log).toContain("Greatclub (1/2)");
+    expect(first.state.combatants[0].zoneId).toBe("enemy");
+    expect(resolveMonsterTurn(first.state, seq(0, 0))?.state.turnIndex).toBe(1);
+
+    const heroTurn = { ...combat, turnIndex: 1 };
+    expect(opportunityAttackers(heroTurn, hero, "middle")).toEqual([]);
+    expect(opportunityAttackers(heroTurn, hero, "exit")).toMatchObject([{ kind: "hill_giant" }]);
+  });
+
+  it("uses a bandit's crossbow at long range, retaining cover and the weapon through Shield", () => {
+    const layout = encounterLayout("barricaded-approach");
+    const combat: CombatState = {
+      ...encounter,
+      layout: { ...layout, paths: layout.paths.map((path) => ({ ...path, feet: 100 })) },
+      combatants: [
+        { ...monsterCombatant, monsterKind: "bandit", zoneId: "enemy" },
+        { ...pcCombatant, zoneId: "middle" },
+      ],
+    };
+    const waiting = resolveMonsterTurn(combat, seq(0, 0.75, 0.85), () => "shield")!;
+    expect(waiting.state.pendingShield).toMatchObject({
+      ranged: true, targetAc: 18, attack: { natural: 16, mode: "disadvantage" },
+    });
+    expect(waiting.state.combatants[0].zoneId).toBe("enemy");
+    const resolved = resolveShieldReaction(waiting.state, false, seq(0.5))!;
+    expect(resolved.action?.attack.damage?.expression).toBe("1d8+1");
+    expect(resolved.log).toContain("Light Crossbow");
+  });
+
+  it("rolls breath damage once per zone and only attempts recharge once per turn", () => {
+    const combat: CombatState = {
+      ...encounter,
+      layout: encounterLayout("close-quarters"),
+      combatants: [
+        { ...monsterCombatant, monsterKind: "dragon_wyrmling", zoneId: "enemy" },
+        { ...pcCombatant, zoneId: "party" },
+        { ...pcCombatant, id: "pc-2", zoneId: "party" },
+      ],
+    };
+    const first = resolveMonsterTurn(combat, seq(0, 0, 0, 0, 0, 0, 0.45), undefined, undefined, undefined,
+      (target) => target.id === "pc-2" ? 2 : 0)!;
+    expect(first.breath?.damageRoll.rolls).toEqual([1, 1, 1, 1]);
+    expect(first.breath?.targets.map(({ damage }) => damage)).toEqual([4, 2]);
+    expect(first.state.combatants[0].breathSpent).toBe(true);
+
+    const next = advanceTurn(advanceTurn(first.state).state).state;
+    const failed = resolveMonsterTurn(next, seq(0.5))!;
+    expect(failed.recharge).toMatchObject({ roll: { total: 4 }, recharged: false });
+    const bite = resolveMonsterTurn(failed.state, seq(0, 0))!;
+    expect(bite.recharge).toBeUndefined();
+    expect(bite.breath).toBeUndefined();
+    expect(bite.action?.attack.hit).toBe(false);
+
+    const following = advanceTurn(advanceTurn(bite.state).state).state;
+    const ready = resolveMonsterTurn(following, seq(0.75))!;
+    expect(ready.recharge).toMatchObject({ roll: { total: 5 }, recharged: true });
+    expect(resolveMonsterTurn(ready.state, seq(0, 0, 0, 0, 0))?.breath).toBeDefined();
+  });
+
   it("gives the last dying hero a death save before combat can end in defeat", () => {
     const desperate: CombatState = {
       ...encounter,
@@ -1061,6 +1241,69 @@ describe("deterministic monster turns", () => {
   it("only acts for monsters", () => {
     expect(resolveMonsterTurn({ ...encounter, turnIndex: 1 })).toBeNull();
     expect(resolveMonsterTurn({ ...encounter, active: false })).toBeNull();
+  });
+});
+
+describe("player combat maneuvers", () => {
+  const fighter: Character = { ...character, id: pcCombatant.id, className: "fighter", level: 5 };
+  const target = { ...monsterCombatant, zoneId: "middle" };
+  const actor = { ...pcCombatant, zoneId: "party" };
+  const encounter: CombatState = {
+    active: true, round: 1, turnIndex: 0, layout: encounterLayout("close-quarters"), combatants: [actor, target],
+  };
+
+  it("spends one attack each on a push and a knockdown, including Extra Attack", () => {
+    const pushed = resolveManeuver(encounter, actor, fighter, "shove", target.id, "enemy", seq(0.99, 0));
+    expect(pushed).toMatchObject({ ok: true, success: true, state: { turn: { weaponAttacks: 1 } } });
+    if (!pushed.ok) throw new Error(pushed.error);
+    expect(pushed.state.combatants[1]).toMatchObject({ zoneId: "enemy", conditions: [] });
+    const move = resolvePlayerMove(pushed.state, actor, "middle");
+    if (!move.ok) throw new Error(move.error);
+    const knocked = resolveManeuver(move.state, move.state.combatants[0], fighter, "shove", target.id, undefined, seq(0.99, 0));
+    expect(knocked).toMatchObject({ ok: true, success: true, state: { turn: { weaponAttacks: 2 } } });
+    if (!knocked.ok) throw new Error(knocked.error);
+    expect(knocked.state.combatants[1].conditions).toContain("prone");
+    expect(resolveManeuver(knocked.state, knocked.state.combatants[0], fighter, "shove", target.id)).toMatchObject({ ok: false });
+
+    const monstersTurn = advanceTurn(knocked.state).state;
+    const stood = standUp(monstersTurn, monstersTurn.combatants[1]);
+    expect(stood?.turn?.movementSpent).toBe(15);
+    expect(stood?.combatants[1].conditions).not.toContain("prone");
+  });
+
+  it("drags a grappled enemy at half speed and lets it escape on its turn", () => {
+    const result = resolveManeuver(encounter, actor, fighter, "grapple", target.id, undefined, seq(0.99, 0));
+    if (!result.ok) throw new Error(result.error);
+    expect(result.state.combatants[1].conditions).toContain("grappled");
+    expect(remainingMovement(result.state, actor)).toBe(15);
+    const moved = resolvePlayerMove(result.state, actor, "exit");
+    if (!moved.ok) throw new Error(moved.error);
+    expect(moved.reactions).toEqual([]);
+    expect(moved.state.combatants.map(({ zoneId }) => zoneId)).toEqual(["exit", "exit"]);
+
+    const escaped = resolveMonsterTurn(advanceTurn(moved.state).state, seq(0.99, 0));
+    expect(escaped?.escape?.success).toBe(true);
+    expect(escaped?.state.combatants[1].grapple).toBeUndefined();
+    expect(escaped?.state.combatants[1].conditions).not.toContain("grappled");
+  });
+
+  it("consumes Help on the next ally attack and expires unused Help at the helper's next turn", () => {
+    const ally = { ...actor, id: "pc-2" };
+    const distracted = { ...target, helpedBy: [actor.id] };
+    const state = { ...encounter, combatants: [actor, ally, distracted] };
+    expect(combatAttackMode(actor, distracted, false, false, 5, state)).toBe("normal");
+    expect(combatAttackMode(ally, distracted, false, false, 5, state)).toBe("advantage");
+    expect(consumeAttackAdvantages(state, ally, distracted).helpedBy).toBeUndefined();
+    expect(advanceTurn({ ...state, turnIndex: 2 }).state.combatants[2].helpedBy).toBeUndefined();
+  });
+
+  it("reveals a hidden creature only to the hero who successfully Searches", () => {
+    const ally = { ...actor, id: "pc-2" };
+    const hidden = { ...target, hiding: { stealth: 11, from: [actor.id, ally.id] } };
+    const result = searchForHidden({ ...encounter, combatants: [actor, ally, hidden] }, actor, seq(0.45), 2);
+    expect(result.roll.total).toBe(12);
+    expect(result.found).toEqual([hidden]);
+    expect(result.state.combatants[2].hiding?.from).toEqual([ally.id]);
   });
 });
 

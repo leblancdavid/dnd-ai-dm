@@ -5,6 +5,8 @@ import {
   ClassNameSchema,
   CombatConcentrationSchema,
   CombatTurnSchema,
+  GrappleSchema,
+  TimedCombatEffectSchema,
   EncounterLayoutSchema,
   GuidingLightSchema,
   HidingSchema,
@@ -115,6 +117,13 @@ const ArchiveSchema = z.object({
       kind: z.enum(["pc", "monster"]),
       playerId: id.nullable().optional(),
       monsterKind: z.string().optional(),
+      breathSpent: z.boolean().optional(),
+      helpedBy: z.array(id).optional(),
+      grapple: GrappleSchema.optional(),
+      timedEffects: z.array(TimedCombatEffectSchema).optional(),
+      surprised: z.boolean().optional(),
+      alert: z.boolean().optional(),
+      passivePerception: z.number().int().safe().optional(),
       speed: z.number().int().positive().optional(),
       ...health,
       life: LifeStateSchema.optional(),
@@ -220,6 +229,11 @@ function hasValidLinks(archive: Archive): boolean {
   } else if (combat?.combatants.some(({ withdrawn }) => withdrawn)) {
     return false;
   }
+  if (combat?.combatants.some(({ kind, grapple, conditions }) => grapple &&
+    (kind !== "monster" || !conditions.includes("grappled") ||
+      !combat.combatants.some(({ id, kind }) => id === grapple.sourceId && kind === "pc")))) return false;
+  if (combat?.combatants.some(({ timedEffects }) => timedEffects?.some(({ sourceId }) =>
+    !combat.combatants.some(({ id }) => id === sourceId)))) return false;
 
   const reaction = pendingCombatReaction(combat);
   if (combat?.pendingShield && combat.pendingReaction) return false;
@@ -280,8 +294,9 @@ function hasValidLinks(archive: Archive): boolean {
     combat.combatants.every(({ id, hiding }) => !hiding ||
       (new Set(hiding.from).size === hiding.from.length && hiding.from.every((observerId) =>
         observerId !== id && combat.combatants.some((candidate) => candidate.id === observerId)))) &&
-    combat.combatants.every(({ concentration, kind, hp, withdrawn }) => !concentration ||
-      (kind === "pc" && hp > 0 && !withdrawn && combat.combatants.some(({ id }) => id === concentration.targetId))) &&
+    combat.combatants.every(({ id, concentration, kind, hp, withdrawn }) => !concentration ||
+      (kind === "pc" && hp > 0 && !withdrawn && (concentration.spell === "shield_of_faith"
+        ? combat.combatants.some(({ id }) => id === concentration.targetId) : concentration.targetId === id))) &&
     (!combat.active || (
       // Finished encounters may still mention heroes who have since retired.
       combat.turnIndex < combat.combatants.length &&
@@ -373,6 +388,11 @@ export function importCampaign(input: unknown) {
       combatants: archive.combat.combatants.map((combatant) => ({
         ...combatant,
         id: combatantIds.get(combatant.id)!,
+        helpedBy: combatant.helpedBy?.map((id) => combatantIds.get(id)).filter((id): id is string => id !== undefined),
+        grapple: combatant.grapple
+          ? { ...combatant.grapple, sourceId: combatantIds.get(combatant.grapple.sourceId)! }
+          : undefined,
+        timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
         guidingLight: combatant.guidingLight && combatantIds.has(combatant.guidingLight.sourceId)
           ? { ...combatant.guidingLight, sourceId: combatantIds.get(combatant.guidingLight.sourceId)! }
           : undefined,

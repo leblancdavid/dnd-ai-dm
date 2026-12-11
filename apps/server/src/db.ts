@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { CampaignSessionSchema, fixSentenceSpacing } from "@dnd/shared";
+import { updateGrapples } from "@dnd/rules-engine";
 import type {
   AbilityScores,
   Campaign,
@@ -343,7 +344,7 @@ export function insertCampaign(campaign: Campaign, combat: CombatState | null): 
     campaign.premise,
     campaign.summary,
     campaign.joinCode,
-    combat ? JSON.stringify(combat) : null,
+    combat ? JSON.stringify(updateGrapples(combat)) : null,
     campaign.createdAt,
     campaign.updatedAt,
   );
@@ -531,7 +532,7 @@ export function saveCombat(campaignId: string, combat: CombatState | null): void
   db.prepare(
     "UPDATE campaigns SET combat_json = ?, updated_at = ? WHERE id = ?",
   ).run(
-    combat ? JSON.stringify(combat) : null,
+    combat ? JSON.stringify(updateGrapples(combat)) : null,
     new Date().toISOString(),
     campaignId,
   );

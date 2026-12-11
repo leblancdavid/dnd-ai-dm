@@ -57,7 +57,7 @@ type CatalogEntry = { category: WikiCategory; entry: WikiEntry };
 function WikiBrowse({ category, initial }: { category?: WikiCategory; initial: URLSearchParams }) {
   const section = category ? WIKI_SECTIONS[category] : undefined;
   const facets = section?.facets ?? [];
-  const canFilterSupport = category === "spells" || category === "equipment" || category === "magicItems";
+  const canFilterSupport = category === "spells" || category === "monsters" || category === "equipment" || category === "magicItems";
   const [query, setQuery] = useState(initial.get("q") ?? "");
   const [filters, setFilters] = useState<Record<string, string>>(() => {
     const keys = facets.map(({ key }) => key);
@@ -129,7 +129,7 @@ function WikiBrowse({ category, initial }: { category?: WikiCategory; initial: U
   return (
     <>
       <h1>{section?.title ?? "D&D rules wiki"}</h1>
-      <p className="muted">{section?.description ?? "Look up SRD 5.1 (2014) rules, spells, equipment, classes, and ancestry traits."}</p>
+      <p className="muted">{section?.description ?? "Look up SRD 5.1 (2014) rules, spells, monsters, equipment, classes, and ancestry traits."}</p>
       <label className="field wiki-search">
         <span>{section ? `Search ${section.title.toLowerCase()}` : "Search the wiki"}</span>
         <input type="search" value={query} onChange={(event) => update(event.target.value, filters)}

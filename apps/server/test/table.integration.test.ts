@@ -1648,6 +1648,218 @@ describe("structured combat", () => {
     assert.match(passed.messages.at(-1)?.content ?? "", /passes on Shield.*HIT/);
   });
 
+  it("saves per-creature surprise and skips first turns without offering a surprised wizard Shield", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A road through the woods", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const addHero = async (name: string, className: "wizard" | "fighter") => {
+      const { token } = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token, body: { name, className, ancestry: "Human" },
+      });
+      assert.equal(created.status, 200);
+      return { token, hero: created.body as Character };
+    };
+    const mage = await addHero("Ada", "wizard");
+    const guard = await addHero("Bri", "fighter");
+    assert.equal((await api("POST", `/api/table/characters/${mage.hero.id}/prepared-spells`, {
+      token: mage.token, body: { spells: ["shield"] },
+    })).status, 200);
+    const initiative = [0, 0.99, 0.8, 0.6];
+    const rolls = [...initiative, 0.75, 0.8, 0];
+    t.mock.method(Math, "random", () => {
+      assert.ok(rolls.length, "Only the unsurprised goblin should roll an attack");
+      return rolls.shift()!;
+    });
+    const start = (surprise: object) => api("POST", "/api/table/combat/start", {
+      token: host.token, body: { monsters: [{ kind: "goblin", count: 2 }], surprise },
+    });
+    assert.equal((await start({ heroIds: [mage.hero.id], monsterIndices: [2] })).status, 400);
+    assert.equal((await start({ heroIds: [mage.hero.id], monsterIndices: [0] })).status, 200);
+    const opened = await table(guard.token);
+    assert.equal(opened.turn.activeCombatantId, guard.hero.id);
+    assert.equal(opened.combat?.combatants.filter(({ surprised }) => surprised).length, 2);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201);
+    assert.equal((restored.body as SessionResponse).state.combat?.combatants.filter(({ surprised }) => surprised).length, 2);
+    assert.equal((await api("POST", "/api/table/combat/actions", {
+      token: guard.token, body: { kind: "end-turn", turnId: combatTurn(opened.combat!).id },
+    })).status, 200);
+    assert.deepEqual(rolls, []);
+    const after = await table(mage.token);
+    assert.equal(after.combat?.round, 2);
+    assert.equal(after.combat?.pendingShield, undefined);
+    assert.equal(after.turn.activeCombatantId, guard.hero.id);
+    assert.ok(after.combat?.combatants.every(({ surprised }) => !surprised));
+    assert.equal(after.characters.find(({ id }) => id === mage.hero.id)?.hp, mage.hero.hp - 3);
+    assert.equal(after.messages.filter(({ content }) => content.includes("is surprised and cannot act")).length, 2);
+  });
+
+  it("casts Expeditious Retreat and Ray of Frost together, restores their state, and unlocks a later bonus Dash", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "An exposed bridge", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const wizard = created.body as Character;
+    assert.equal((await api("POST", `/api/table/characters/${wizard.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["expeditious_retreat"] },
+    })).status, 200);
+    const initiative = [0.99, 0];
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "zombie", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0,
+    });
+    const enemy = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+
+    const action = (body: object, turnId = combatTurn(combat).id) => api("POST", "/api/table/combat/actions", {
+      token: owner.token, body: { ...body, turnId },
+    });
+    const retreat = { kind: "spell", spell: "expeditious_retreat", slotLevel: 1 };
+    assert.equal((await action({ ...retreat, targetId: enemy.id })).status, 409);
+    assert.equal((await action({ ...retreat, targetId: wizard.id })).status, 200);
+    assert.equal((await action({ kind: "dash", bonus: true })).status, 409);
+    t.mock.method(Math, "random", () => 0.75);
+    assert.equal((await action({ kind: "spell", spell: "ray_of_frost", targetId: enemy.id })).status, 200);
+    const afterCasts = await table(owner.token);
+    assert.equal(afterCasts.combat?.turn?.dashed, true);
+    assert.deepEqual(afterCasts.characters[0].slotsUsed, [1]);
+    assert.equal(afterCasts.combat?.combatants.find(({ id }) => id === enemy.id)?.timedEffects?.[0]?.sourceId, wizard.id);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201);
+    const copy = (restored.body as SessionResponse).state;
+    const copiedHero = copy.combat?.combatants.find(({ kind }) => kind === "pc");
+    assert.equal(copiedHero?.concentration?.spell, "expeditious_retreat");
+    assert.equal(copiedHero.concentration.targetId, copy.characters[0].id);
+    assert.equal(copy.combat?.combatants.find(({ kind }) => kind === "monster")?.timedEffects?.[0]?.sourceId, copiedHero.id);
+
+    assert.equal((await action({ kind: "end-turn" })).status, 200);
+    const next = await table(owner.token);
+    assert.equal(next.combat?.round, 2);
+    const zombie = next.combat?.combatants.find(({ id }) => id === enemy.id);
+    assert.equal(zombie?.zoneId, "enemy");
+    assert.equal(zombie?.timedEffects, undefined);
+    const nextId = combatTurn(next.combat!).id;
+    assert.equal((await action({ kind: "dash", bonus: true }, nextId)).status, 200);
+    assert.equal((await action({ kind: "dash" }, nextId)).status, 200);
+    assert.equal((await table(owner.token)).combat?.turn?.extraDashes, 1);
+  });
+
+  it("saves a player's grapple, remaps its holder in backups, and releases it without using another attack", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A cramped passage", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "fighter", ancestry: "Human", skills: ["athletics"] },
+    });
+    assert.equal(created.status, 200);
+    const fighter = created.body as Character;
+    const initiative = [0.99, 0];
+    const combat = startCombat({
+      characters: [fighter], monsters: [{ kind: "goblin", count: 1 }], rng: () => initiative.shift() ?? 0,
+    });
+    const enemy = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [0.99, 0];
+    const random = t.mock.method(Math, "random", () => {
+      assert.ok(dice.length, "An invalid or repeated action must not roll");
+      return dice.shift()!;
+    });
+    const action = (kind: string) => api("POST", "/api/table/combat/actions", {
+      token: owner.token, body: { kind, turnId: combatTurn(combat).id, targetId: enemy.id },
+    });
+    assert.equal((await action("grapple")).status, 200);
+    assert.equal((await action("grapple")).status, 409);
+    assert.equal(random.mock.callCount(), 2);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201);
+    const copy = (restored.body as SessionResponse).state;
+    assert.equal(copy.combat?.combatants.find(({ kind }) => kind === "monster")?.grapple?.sourceId, copy.characters[0].id);
+    assert.notEqual(copy.characters[0].id, fighter.id);
+
+    assert.equal((await action("release-grapple")).status, 200);
+    assert.equal((await action("release-grapple")).status, 409);
+    const after = await table(owner.token);
+    const freed = after.combat?.combatants.find(({ id }) => id === enemy.id);
+    assert.equal(freed?.grapple, undefined);
+    assert.ok(!freed?.conditions.includes("grappled"));
+    assert.equal(after.combat?.turn?.weaponAttacks, 1);
+  });
+
+  it("restores a sentinel's second slam at a Shield prompt without repeating the first", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A stone vault", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const wizard = created.body as Character;
+    assert.equal((await api("POST", `/api/table/characters/${wizard.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["shield"] },
+    })).status, 200);
+
+    const initiative = [0, 0.99];
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "stone_sentinel", count: 1 }], rng: () => initiative.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const rolls = [0, 0, 0, 0.75]; // First slam misses; second slam hits and waits for Shield.
+    t.mock.method(Math, "random", () => {
+      assert.ok(rolls.length, "Do not reroll or spend an extra attack");
+      return rolls.shift()!;
+    });
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const waiting = await table(owner.token);
+    assert.equal(waiting.combat?.turn?.monsterAttacks, 1);
+    assert.equal(waiting.combat?.pendingShield?.attack.natural, 16);
+    assert.equal(rolls.length, 0);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201);
+    const copy = restored.body as SessionResponse;
+    assert.equal(copy.state.combat?.turn?.monsterAttacks, 1);
+    const pending = copy.state.combat?.pendingShield;
+    assert.ok(pending);
+    await startSession(copy.token);
+    rolls.push(0, 0);
+    assert.equal((await api("POST", "/api/table/combat/reactions", {
+      token: copy.token, body: { id: pending.id, response: "pass" },
+    })).status, 200);
+    assert.deepEqual(rolls, []);
+    const after = await table(copy.token);
+    assert.equal(after.turn.activeCombatantId, copy.state.characters[0].id);
+    assert.equal(after.characters[0].hp, wizard.hp - 4);
+    assert.equal(after.messages.filter(({ toolEvents }) => toolEvents.some(({ name }) => name === "attack")).length, 2);
+  });
+
   it("resolves a zone spell against enemies and allies with one damage roll and individual saves", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A rock quarry", tone: "heroic" },

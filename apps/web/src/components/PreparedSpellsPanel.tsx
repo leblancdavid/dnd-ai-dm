@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { type Character, type SpellKey } from "@dnd/shared";
 import {
   SPELLS,
-  cantripsFor,
+  characterSpells,
   prepareCapFor,
   preparableSpellsFor,
 } from "@dnd/rules-engine";
@@ -25,7 +25,7 @@ export default function PreparedSpellsPanel({
 }: Props) {
   const options = preparableSpellsFor(character.className, character.level);
   const cap = prepareCapFor(character);
-  const cantrips = cantripsFor(character.className, character.level);
+  const cantrips = characterSpells(character).filter(({ level }) => level === 0);
 
   const initial = () => {
     const valid = character.preparedSpells.filter((key) =>

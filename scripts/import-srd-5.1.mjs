@@ -6,11 +6,11 @@ const source = `https://raw.githubusercontent.com/5e-bits/5e-database/${revision
 const datasets = [
   "Spells", "Equipment", "Magic-Items", "Weapon-Properties", "Classes",
   "Features", "Subclasses", "Races", "Subraces", "Traits", "Backgrounds",
-  "Rules", "Rule-Sections",
+  "Rules", "Rule-Sections", "Monsters",
 ];
 const [
   spells, equipment, magicItems, weaponProperties, classes, features,
-  subclasses, races, subraces, traits, backgrounds, rules, ruleSections,
+  subclasses, races, subraces, traits, backgrounds, rules, ruleSections, monsters,
 ] = await Promise.all(datasets.map(async (dataset) => {
   const response = await fetch(`${source}/5e-SRD-${dataset}.json`);
   if (!response.ok) throw new Error(`${dataset}: HTTP ${response.status}`);
@@ -44,6 +44,47 @@ const spellEntries = spells.map((spell) => entry(
     concentration: [spell.concentration ? "Concentration" : "No concentration"],
   },
 ));
+
+const displayKey = (key) => key.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
+const challengeRating = (rating) => ({ 0.125: "1/8", 0.25: "1/4", 0.5: "1/2" })[rating] ?? String(rating);
+const monsterSections = {
+  special_abilities: "Traits",
+  actions: "Actions",
+  bonus_actions: "Bonus actions",
+  reactions: "Reactions",
+  legendary_actions: "Legendary actions",
+};
+const monsterEntries = monsters.map((monster) => {
+  const rating = challengeRating(monster.challenge_rating);
+  const type = displayKey(monster.type);
+  return entry(monster, `${monster.size} ${type.toLowerCase()} · CR ${rating}`, [
+    paragraph("Alignment", monster.alignment),
+    paragraph("Armor class", monster.armor_class.map(({ value, type, spell, armor }) => {
+      const source = spell?.name ?? (armor?.length ? names(armor) : type === "natural" ? "natural armor" : "");
+      return `${value}${source ? ` (${source})` : ""}`;
+    }).join(", ")),
+    paragraph("Hit points", `${monster.hit_points} (${monster.hit_points_roll ?? monster.hit_dice})`),
+    paragraph("Speed", Object.entries(monster.speed).map(([mode, value]) => `${displayKey(mode)} ${value}`).join(", ")),
+    ["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"]
+      .map((ability) => `${ability.slice(0, 3).toUpperCase()} ${monster[ability]}`).join(" · "),
+    ...monster.proficiencies.map(({ proficiency, value }) => paragraph(proficiency.name, value >= 0 ? `+${value}` : value)),
+    ...[
+      ["Damage vulnerabilities", monster.damage_vulnerabilities],
+      ["Damage resistances", monster.damage_resistances],
+      ["Damage immunities", monster.damage_immunities],
+      ["Condition immunities", monster.condition_immunities.map(({ name }) => name)],
+    ].map(([label, values]) => values.length > 0 && paragraph(label, values.join(", "))),
+    paragraph("Senses", Object.entries(monster.senses).map(([sense, value]) => `${displayKey(sense)} ${value}`).join(", ")),
+    paragraph("Languages", monster.languages || "—"),
+    paragraph("Challenge", `${rating} (${monster.xp} XP)`),
+  ], [
+    ...(monster.desc ? [monster.desc] : []),
+    ...Object.entries(monsterSections).flatMap(([key, heading]) => {
+      const abilities = monster[key];
+      return abilities?.length ? [`### ${heading}`, ...abilities.map(({ name, desc }) => `**${name}.** ${desc}`)] : [];
+    }),
+  ], { type: [type], size: [monster.size], rating: [rating] });
+});
 
 const equipmentEntries = equipment.map((item) => entry(
   item,
@@ -120,6 +161,7 @@ const reference = {
     return entry(section, rule.name, [], [section.desc.replace(/^## [^\n]*\n+/, "").trim()], { topic: [rule.name] });
   })),
   spells: spellEntries,
+  monsters: monsterEntries,
   equipment: [
     ...equipmentEntries,
     ...tradeGoods.map(([name, cost, unit]) => entry(

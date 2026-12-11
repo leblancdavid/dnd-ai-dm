@@ -1,7 +1,7 @@
 import type { Character, Combatant, CombatState } from "@dnd/shared";
 import { characterWeapon } from "./character";
 import {
-  canConcentrate,
+  canTakeCombatAction,
   combatTargetBlocker,
   combatTurn,
   pendingCombatReaction,
@@ -26,7 +26,7 @@ export function combatEnemyActions(state: CombatState, character: Character, act
   const distance = encounterEffectDistance(state, actor, enemy);
   const normalRange = weapon.range ?? 5;
   const turnBlocker = pendingCombatReaction(state) ? "Finish the pending reaction first."
-    : !canConcentrate(actor) ? "You cannot take a combat action." : null;
+    : !canTakeCombatAction(actor) ? "You cannot take a combat action." : null;
 
   const targetBlocker = (range: number | null, spell?: Spell) => {
     const blocked = combatTargetBlocker(state, actor, enemy, spell);
@@ -38,7 +38,9 @@ export function combatEnemyActions(state: CombatState, character: Character, act
   };
 
   const attackBudget = spendWeaponAttack(turn, character);
-  const attackBlocker = turnBlocker ?? (attackBudget.ok ? null : attackBudget.error) ??
+  const handsBlocked = weapon.twoHanded && state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id);
+  const attackBlocker = turnBlocker ?? (handsBlocked ? "Release your grapple before using a two-handed weapon." : null) ??
+    (attackBudget.ok ? null : attackBudget.error) ??
     targetBlocker(weapon.longRange ?? normalRange);
   const longRange = distance !== null && distance > normalRange;
   const threatened = rangedAttackThreatened(state, actor);
@@ -53,7 +55,7 @@ export function combatEnemyActions(state: CombatState, character: Character, act
     },
     ...characterSpells(character)
       .filter((spell) => supportsCombatSpell(spell) && !spell.areaRadiusFeet &&
-        spell.resolution !== "heal" && spell.resolution !== "ward")
+        spell.resolution !== "heal" && spell.resolution !== "stabilize" && spell.resolution !== "ward")
       .map((spell) => {
         const budget = spendCombatAction(turn, spell);
         const blocker = turnBlocker ?? (actor.rage ? "You cannot cast spells while raging." : null) ??

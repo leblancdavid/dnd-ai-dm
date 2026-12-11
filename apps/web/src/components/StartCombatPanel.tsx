@@ -7,6 +7,7 @@ import {
   type CampaignPlan,
   type Character,
   type EncounterPreset,
+  type AmbushSide,
 } from "@dnd/shared";
 import {
   BESTIARY,
@@ -56,12 +57,19 @@ export default function StartCombatPanel({
   const [starting, setStarting] = useState(false);
   const [selectedEncounter, setSelectedEncounter] = useState("");
   const [balance, setBalance] = useState(true);
+  const [surprised, setSurprised] = useState<string[]>([]);
+  const [ambushBy, setAmbushBy] = useState<AmbushSide | "">("");
 
   const monsters = MONSTER_KEYS.flatMap((kind) => counts[kind] ? [{ kind, count: counts[kind]! }] : []);
   const budget = encounterBudget(party, difficulty);
   const proposed = scoreEncounter(budget, monsters);
   const allowedRoster = monsters.length <= MAX_ENCOUNTER_GROUPS && proposed.count <= MAX_ENCOUNTER_MONSTERS;
   const balanced = balance && allowedRoster && monsters.length > 0 ? balanceEncounter(party, monsters, difficulty) : null;
+  const enemies = (balanced?.monsters ?? monsters).flatMap(({ kind, count }) =>
+    Array.from({ length: count }, (_, index) => ({
+      key: `monster:${kind}:${index}`, name: `${BESTIARY[kind].name}${count > 1 ? ` ${index + 1}` : ""}`,
+    })));
+  const consciousHeroes = party.filter(({ hp }) => hp > 0);
   const canStart = !starting && !disabled && allowedRoster && budget.heroes > 0 &&
     proposed.count > 0 && (!balance || balanced !== null);
   const partySize = party.length;
@@ -97,14 +105,19 @@ export default function StartCombatPanel({
     if (!canStart) return;
     setStarting(true);
     try {
+      const heroIds = consciousHeroes.filter(({ id, feats }) => !feats.includes("alert") && surprised.includes(`hero:${id}`)).map(({ id }) => id);
+      const monsterIndices = enemies.flatMap(({ key }, index) => surprised.includes(key) ? [index] : []);
       await api.startCombat(token, {
         monsters,
         balance,
         reason: reason.trim() || undefined,
         layout: layout || undefined,
+        ...(ambushBy ? { ambushBy } : heroIds.length || monsterIndices.length ? { surprise: { heroIds, monsterIndices } } : {}),
       });
       setCounts({});
       setReason("");
+      setSurprised([]);
+      setAmbushBy("");
       onStarted();
     } catch (caught) {
       onError(errorMessage(caught));
@@ -112,6 +125,21 @@ export default function StartCombatPanel({
       setStarting(false);
     }
   };
+
+  const surpriseChoice = (key: string, name: string, immune = false) => (
+    <label key={key}>
+      <input
+        type="checkbox"
+        checked={!immune && surprised.includes(key)}
+        disabled={disabled || starting || immune}
+        onChange={(event) => {
+          const checked = event.target.checked;
+          setSurprised((previous) => checked ? [...previous, key] : previous.filter((entry) => entry !== key));
+        }}
+      />
+      {name}{immune ? " (Alert)" : ""}
+    </label>
+  );
 
   return (
     <div className="start-combat">
@@ -208,6 +236,33 @@ export default function StartCombatPanel({
           <option value="">Theater of the mind · no measured positions</option>
         </select>
       </label>
+      <details>
+        <summary>Ambush and surprise (optional)</summary>
+        <label className="field">
+          <span>Determine surprise</span>
+          <select value={ambushBy} onChange={(event) => {
+            const side = event.target.value;
+            setAmbushBy(side === "heroes" || side === "monsters" ? side : "");
+          }}>
+            <option value="">Choose surprised creatures manually</option>
+            <option value="heroes">Roll Stealth for the heroes</option>
+            <option value="monsters">Roll Stealth for the enemies</option>
+          </select>
+        </label>
+        {ambushBy ? <p className="muted small">Choose this when the entire attacking side can attempt to hide. The engine compares their Stealth checks to each defender’s passive Perception.</p> : (
+          <>
+            <p className="muted small">Mark the creatures that did not notice a threat. They cannot move or act on their first turn, or react before it ends.</p>
+            <fieldset>
+              <legend>Surprised heroes</legend>
+              {consciousHeroes.map(({ id, name, feats }) => surpriseChoice(`hero:${id}`, name, feats.includes("alert")))}
+            </fieldset>
+            <fieldset>
+              <legend>Surprised enemies</legend>
+              {enemies.map(({ key, name }) => surpriseChoice(key, name))}
+            </fieldset>
+          </>
+        )}
+      </details>
       <label className="field">
         <span>Battle cry (optional)</span>
         <input

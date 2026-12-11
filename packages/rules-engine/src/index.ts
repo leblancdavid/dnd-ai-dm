@@ -8,6 +8,7 @@ export * from "./vitality";
 export * from "./supplies";
 export * from "./encounter-layout";
 export * from "./encounter-balance";
+export * from "./ambush";
 export * from "./stealth";
 export * from "./spells";
 export * from "./feats";

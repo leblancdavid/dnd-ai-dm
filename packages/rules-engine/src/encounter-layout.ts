@@ -4,16 +4,7 @@ import type {
   EncounterLayout,
   EncounterPreset,
 } from "@dnd/shared";
-import { isMonsterKey, type MonsterKey } from "./bestiary";
-
-const groundSpeeds: Partial<Record<MonsterKey, number>> = {
-  wolf: 40,
-  zombie: 20,
-  dire_wolf: 50,
-  ogre: 40,
-  jackal: 40,
-  awakened_shrub: 20,
-};
+import { monsterStats } from "./bestiary";
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
   const spacing = preset === "close-quarters" ? 5 : 20;
@@ -109,28 +100,45 @@ export function isHiddenFrom(target: Combatant, observer: Combatant): boolean {
   return target.hiding?.from.includes(observer.id) ?? false;
 }
 
+export function canUseBlindsight(state: CombatState, observer: Combatant, target: Combatant): boolean {
+  const range = monsterStats(observer)?.blindsight;
+  const distance = encounterEffectDistance(state, observer, target);
+  return range !== undefined && distance !== null && distance <= range && !observer.conditions.includes("unconscious");
+}
+
 export function canSeeCombatant(state: CombatState, observer: Combatant, target: Combatant): boolean {
   if (observer.id === target.id) return true;
+  if (canUseBlindsight(state, observer, target)) return true;
   return !observer.conditions.some((condition) => condition === "blinded" || condition === "unconscious") &&
     !target.conditions.includes("invisible") && !state.layout?.zones.some(({ id, obscured }) => id === target.zoneId && obscured) &&
     hasClearPath(state, observer, target) && !isHiddenFrom(target, observer);
 }
 
 export function encounterSpeed(actor: Combatant): number {
-  const key = actor.monsterKind;
-  return actor.speed ?? (key && isMonsterKey(key) ? groundSpeeds[key] : undefined) ?? 30;
+  return actor.speed ?? monsterStats(actor)?.speed ?? 30;
+}
+
+export function effectiveSpeed(state: CombatState, actor: Combatant): number {
+  const reduction = actor.timedEffects?.some(({ spell }) => spell === "ray_of_frost") ? 10 : 0;
+  const speed = Math.max(0, encounterSpeed(actor) - reduction);
+  return state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id && grapple.slowsMovement)
+    ? Math.floor(speed / 2) : speed;
 }
 
 export function remainingMovement(state: CombatState, actor: Combatant): number {
   if (actor.conditions.some((condition) => ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"].includes(condition))) {
     return 0;
   }
-  const speed = encounterSpeed(actor);
+  const speed = effectiveSpeed(state, actor);
   const dashes = state.turn?.dashed ? 1 + (state.turn.extraDashes ?? 0) : 0;
   return Math.max(0, speed * (1 + dashes) - (state.turn?.movementSpent ?? 0));
 }
 
 export const RETREAT_MOVEMENT_FEET = 5;
+
+export function retreatMovementCost(actor: Combatant): number {
+  return RETREAT_MOVEMENT_FEET * (actor.conditions.includes("prone") ? 2 : 1);
+}
 
 export function isEncounterExit(state: CombatState, actor: Combatant): boolean {
   return state.layout?.zones.some(({ id, exit }) => id === actor.zoneId && exit) ?? false;
@@ -141,7 +149,8 @@ export function encounterDestinations(state: CombatState, actor: Combatant) {
   if (!layout || !actor.zoneId) return [];
   return adjacentPaths(layout, actor.zoneId).map((path) => {
     const zone = layout.zones.find(({ id }) => id === path.zoneId);
-    return { ...path, name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false };
+    const moveCost = path.moveCost + (actor.conditions.includes("prone") ? path.feet : 0);
+    return { ...path, moveCost, name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false };
   });
 }
 

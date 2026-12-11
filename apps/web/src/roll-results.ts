@@ -60,17 +60,31 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
   const attack = record(data.attack);
   add("Attack", attack?.attack ?? attack);
   add("Check", data.check);
+  add("Opposed check", data.opposition);
   add("Save", data.save);
+  add("Undead Fortitude", data.fortitude ?? record(data.damage)?.fortitude);
+  add("Strength save", record(data.knockdown)?.save);
   add("Inspiration", data.inspiration);
   add("Damage", attack?.damage ?? data.damageRoll ?? data.damage);
   add("Sneak Attack", data.sneakAttack);
   add("Healing", data.healing);
   add("Roll", data.roll);
 
+  const ambush = record(data.ambush) ?? data;
+  if (Array.isArray(ambush.checks)) {
+    for (const check of ambush.checks) {
+      const entrant = record(check);
+      if (typeof entrant?.name === "string") add(`${entrant.name} Stealth`, entrant.roll);
+    }
+  }
+
   if (Array.isArray(data.targets)) {
     for (const target of data.targets) {
       const affected = record(target);
-      if (typeof affected?.name === "string") add(`${affected.name} save`, affected.save);
+      if (typeof affected?.name === "string") {
+        add(`${affected.name} save`, affected.save);
+        add(`${affected.name} Undead Fortitude`, affected.fortitude);
+      }
     }
   }
   return dice;

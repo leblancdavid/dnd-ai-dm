@@ -1,4 +1,5 @@
 import { GearKeySchema, SpellKeySchema } from "@dnd/shared";
+import { MONSTER_KEYS } from "@dnd/rules-engine";
 import counts from "./reference-data/counts.json";
 
 export type WikiCategory = keyof typeof counts;
@@ -45,6 +46,15 @@ export const WIKI_SECTIONS: Record<WikiCategory, WikiSection> = {
     ],
     load: () => import("./reference-data/spells.json"),
   },
+  monsters: {
+    slug: "monsters", title: "Monsters", description: "Stat blocks, traits, actions, and encounter support.",
+    facets: [
+      { key: "type", label: "Creature type" },
+      { key: "size", label: "Size", order: ["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"] },
+      { key: "rating", label: "Challenge rating", order: ["0", "1/8", "1/4", "1/2", ...Array.from({ length: 30 }, (_, index) => String(index + 1))] },
+    ],
+    load: () => import("./reference-data/monsters.json"),
+  },
   equipment: {
     slug: "equipment", title: "Equipment", description: "Weapons, armor, adventuring gear, tools, and trade goods.",
     facets: [itemType],
@@ -90,6 +100,10 @@ export function wikiUrl(category?: WikiCategory, id?: string): string {
 
 export function coverage(category: WikiCategory, id: string): string {
   if (category === "spells" && SpellKeySchema.safeParse(id.replaceAll("-", "_")).success) return "Partial engine support";
+  if (category === "monsters") {
+    const key = id.replaceAll("-", "_");
+    if (MONSTER_KEYS.some((kind) => kind === key)) return "Partial engine support";
+  }
   if (category === "equipment" && GearKeySchema.safeParse(id.replaceAll("-", "_")).success) return "Equippable";
   if (category === "magicItems" && id === "potion-of-healing-common") return "Usable in play";
   if (category === "classes" || category === "ancestry") return "Available in character builder";

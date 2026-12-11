@@ -34,7 +34,7 @@ export const FEATS: Record<FeatKey, Feat> = {
   alert: {
     key: "alert",
     name: "Alert",
-    description: "You gain a +5 bonus to initiative.",
+    description: "You gain +5 initiative, cannot be surprised while conscious, and being unseen by you does not give attackers advantage.",
     initiativeBonus: 5,
   },
   observant: {

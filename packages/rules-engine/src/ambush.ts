@@ -1,0 +1,35 @@
+import type { AmbushSide, Character, CombatState } from "@dnd/shared";
+import { monsterStats } from "./bestiary";
+import { canConcentrate } from "./combat";
+import type { Rng } from "./dice";
+import { passiveSkillScore } from "./feats";
+import { rollHeroStealth, rollMonsterStealth } from "./stealth";
+
+/** The DM determines that the entire ambushing side is hidden before rolling. */
+export function resolveAmbush(state: CombatState, characters: Character[], side: AmbushSide, rng?: Rng) {
+  const ambushers = side === "heroes" ? "pc" : "monster";
+  const heroes = new Map(characters.map((character) => [character.id, character]));
+  const checks = state.combatants.filter((actor) => actor.kind === ambushers && canConcentrate(actor)).map((actor) => {
+    const hero = heroes.get(actor.id);
+    const roll = hero ? rollHeroStealth(actor, hero, rng) : rollMonsterStealth(actor, rng);
+    return { id: actor.id, name: actor.name, roll };
+  });
+  if (!checks.length) return null;
+
+  const weakest = Math.min(...checks.map(({ roll }) => roll.total));
+  const defenders = state.combatants.filter((actor) => actor.kind !== ambushers && canConcentrate(actor)).map((actor) => {
+    const hero = heroes.get(actor.id);
+    const passive = hero ? passiveSkillScore(hero, "perception") : monsterStats(actor)?.passivePerception ?? 10;
+    return { id: actor.id, name: actor.name, passive, surprised: !actor.alert && passive < weakest };
+  });
+  const surprisedIds = new Set(defenders.filter(({ surprised }) => surprised).map(({ id }) => id));
+  return {
+    state: { ...state, combatants: state.combatants.map((actor) => surprisedIds.has(actor.id) ? { ...actor, surprised: true } : actor) },
+    checks,
+    defenders,
+  };
+}
+
+export function describeAmbush(checks: NonNullable<ReturnType<typeof resolveAmbush>>["checks"]): string {
+  return `Ambush Stealth: ${checks.map(({ name, roll }) => `${name} ${roll.total}`).join(", ")}.`;
+}

@@ -72,6 +72,9 @@ export const SPELL_KEYS = [
   "poison_spray",
   "vicious_mockery",
   "blight",
+  "blur",
+  "expeditious_retreat",
+  "spare_the_dying",
 ] as const;
 export type SpellKey = (typeof SPELL_KEYS)[number];
 export const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -264,7 +267,7 @@ export const GuidingLightSchema = z.object({
 
 export const CombatConcentrationSchema = z.object({
   id: z.string().min(1).max(200),
-  spell: z.literal("shield_of_faith"),
+  spell: z.enum(["shield_of_faith", "blur", "expeditious_retreat"]),
   targetId: z.string().min(1).max(200),
   expiresRound: z.number().int().positive().safe(),
   saveModifier: z.number().int(),
@@ -290,6 +293,7 @@ export const PendingShieldReactionSchema = z.object({
   targetId: z.string().min(1).max(200),
   targetAc: z.number().int(),
   attack: AttackD20Schema,
+  ranged: z.literal(true).optional(),
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
 
@@ -338,6 +342,18 @@ export const HidingSchema = z.object({
   from: z.array(z.string().min(1).max(200)).min(1),
 });
 
+export const GrappleSchema = z.object({
+  sourceId: z.string().min(1).max(200),
+  athletics: z.number().int(),
+  slowsMovement: z.boolean(),
+});
+
+export const TimedCombatEffectSchema = z.object({
+  spell: z.literal("ray_of_frost"),
+  sourceId: z.string().min(1).max(200),
+  expiresRound: roundNumber,
+});
+
 export interface Combatant {
   id: string;
   name: string;
@@ -348,6 +364,13 @@ export interface Combatant {
   playerId?: string | null;
   /** Bestiary key for monsters. */
   monsterKind?: string;
+  breathSpent?: boolean;
+  helpedBy?: string[];
+  grapple?: z.infer<typeof GrappleSchema>;
+  timedEffects?: z.infer<typeof TimedCombatEffectSchema>[];
+  surprised?: boolean;
+  alert?: boolean;
+  passivePerception?: number;
   speed?: number;
   hp: number;
   life?: LifeState;
@@ -426,6 +449,8 @@ export const CombatTurnSchema = z.object({
   movementSpent: z.number().int().nonnegative().optional(),
   opportunityDestination: z.string().min(1).max(80).optional(),
   opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
+  monsterAttacks: z.number().int().positive().optional(),
+  rechargeChecked: z.literal(true).optional(),
   dashed: z.boolean().optional(),
   extraDashes: z.number().int().min(1).max(2).optional(),
   disengaged: z.boolean().optional(),
@@ -471,6 +496,12 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("disengage"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("hide"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("search"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("stand"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("help"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("shove"), turnId: z.string().min(1), targetId: combatTargetId, zoneId: z.string().min(1).max(80).optional() }),
+  z.object({ kind: z.literal("grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("release-grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("action-surge"), turnId: z.string().min(1) }),
   z.object({
@@ -658,7 +689,17 @@ export interface SeatInfo {
   seatCode: string;
 }
 
+export const EncounterSurpriseSchema = z.object({
+  heroIds: z.array(z.string().min(1).max(200)).max(64),
+  monsterIndices: z.array(z.number().int().nonnegative().safe()).max(64),
+});
+export type EncounterSurprise = z.infer<typeof EncounterSurpriseSchema>;
+export const AmbushSideSchema = z.enum(["heroes", "monsters"]);
+export type AmbushSide = z.infer<typeof AmbushSideSchema>;
+
 export interface StartCombatInput {
+  surprise?: EncounterSurprise;
+  ambushBy?: AmbushSide;
   monsters: { kind: string; count: number }[];
   balance?: boolean;
   reason?: string;

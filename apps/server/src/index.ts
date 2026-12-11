@@ -26,6 +26,8 @@ import {
   DisruptiveActionsSchema,
   EndConcentrationSchema,
   EncounterPresetSchema,
+  EncounterSurpriseSchema,
+  AmbushSideSchema,
   JoinGameSchema,
   MAX_SPLIT_SCENE_ROUNDS,
   MIN_SPLIT_SCENE_ROUNDS,
@@ -51,6 +53,7 @@ import {
   decisionPlayerIds,
   fixSentenceSpacing,
   isNarratorVoice,
+  type Ability,
   type AnswerDecisionInput,
   type Campaign,
   type CampaignCreationEvent,
@@ -92,7 +95,7 @@ import {
   automaticallyFailsCombatSave,
   awardXp,
   balanceEncounter,
-  canConcentrate,
+  canTakeCombatAction,
   characterWeapon,
   combatActionTargets,
   combatOutcome,
@@ -101,7 +104,9 @@ import {
   classSkillOptions,
   createCharacterDraft,
   currentCombatant,
+  dashTurn,
   describeDeathSave,
+  describeAmbush,
   equalLife,
   encounterLayout,
   encounterSceneParty,
@@ -112,21 +117,28 @@ import {
   layOnHands,
   layOnHandsTargets,
   isDying,
+  isConcentratingOn,
   lifeAtZero,
+  nearbyEnemies,
   prepareSpells,
   pendingCombatReaction,
   recoverStableHero,
+  releaseGrapple,
   removeCombatant,
   resolveMonsterTurn,
+  resolveAmbush,
   resolveCombatDeathSave,
   resolvePlayerMove,
   resolveRetreat,
+  resolveSurprisedTurn,
+  resolveManeuver,
   resolveAttackReaction,
   rollDeathSave,
   rollEncounterLoot,
   rollCombatHide,
   savingThrow,
   savingThrowModifier,
+  searchForHidden,
   skillCheckModifier,
   samePartyScene,
   spendCombatAction,
@@ -138,8 +150,10 @@ import {
   startCombat,
   supportsCombatSpell,
   stabilizationTargets,
+  standUp,
   tryStabilize,
   useSupplies,
+  validateEncounterSurprise,
   withCombatantVitality,
   type MonsterKey,
   type MonsterTurnResult,
@@ -292,6 +306,8 @@ const StartCombatSchema = z.object({
   balance: z.boolean().optional(),
   reason: z.string().trim().max(200).optional(),
   layout: EncounterPresetSchema.optional(),
+  surprise: EncounterSurpriseSchema.optional(),
+  ambushBy: AmbushSideSchema.optional(),
 });
 
 /* ------------------------------------------------------------------ */
@@ -418,7 +434,7 @@ function computeTurn(campaignId: string): TurnInfo {
   }
   const current = combat.combatants[combat.turnIndex] ?? null;
   let activePlayerId: string | null = null;
-  if (current?.kind === "pc") {
+  if (current?.kind === "pc" && (!current.surprised || isDying(current))) {
     const character = getCharacterById(current.id);
     activePlayerId = character?.playerId ?? current.playerId ?? null;
   }
@@ -775,6 +791,25 @@ function persistMonsterTurn(
       const { observerId, roll, foundIds } = result.search;
       message.toolEvents.push({ name: "search", input: { observerId }, result: { roll, foundIds } });
     }
+    if (result.hide) {
+      const { monsterId, ...resolution } = result.hide;
+      message.toolEvents.push({ name: "hide", input: { monsterId }, result: resolution });
+    }
+    if (result.escape) {
+      const { monsterId, ...resolution } = result.escape;
+      message.toolEvents.push({ name: "escape_grapple", input: { monsterId }, result: resolution });
+    }
+    if (result.recharge) {
+      const { monsterId, ability, roll, recharged } = result.recharge;
+      message.toolEvents.push({
+        name: "monster_recharge", input: { monsterId, ability },
+        result: { roll, recharged },
+      });
+    }
+    if (result.breath) {
+      const { monsterId, ability, ...resolution } = result.breath;
+      message.toolEvents.push({ name: "monster_breath", input: { monsterId, ability }, result: resolution });
+    }
     const pending = pendingCombatReaction(result.state);
     if (pending?.kind === "shield" || pending?.kind === "uncanny-dodge") {
       message.toolEvents.push({
@@ -805,7 +840,14 @@ function persistMonsterTurn(
   for (const message of messages) broadcast(campaignId, { type: "message", message });
 }
 
-function resolveEnemyTurn(campaignId: string, combat: CombatState) {
+function heroCombatSave(target: { id: string }, ability: Ability): number {
+  const character = getCharacterById(target.id);
+  return character ? savingThrowModifier(character, ability) : 0;
+}
+
+function resolveAutomaticTurn(campaignId: string, combat: CombatState) {
+  const skipped = resolveSurprisedTurn(combat);
+  if (skipped) return skipped;
   return resolveMonsterTurn(combat, undefined, (target) => {
     const character = getCharacterById(target.id);
     if (!character?.playerId) return undefined;
@@ -813,22 +855,24 @@ function resolveEnemyTurn(campaignId: string, combat: CombatState) {
     return shieldSpellSlots(character).length > 0 ? "shield" : undefined;
   }, getCampaignPlay(campaignId).session.difficulty, (hero) => {
     const character = getCharacterById(hero.id);
-    return Boolean(character?.playerId && !characterWeapon(character).range);
-  });
+    if (!character?.playerId) return false;
+    const weapon = characterWeapon(character);
+    return !weapon.range && (!weapon.twoHanded || !combat.combatants.some(({ grapple }) => grapple?.sourceId === hero.id));
+  }, heroCombatSave);
 }
 
 /**
- * Resolves every enemy turn until it reaches a player's turn or the
- * fight ends. Monster attacks never go through the language model.
+ * Resolve enemy and surprised turns until a player can act or react.
  */
-function runMonsterTurns(campaignId: string): void {
-  for (let step = 0; step < 32; step += 1) {
+function runAutomaticTurns(campaignId: string): void {
+  const limit = 2 * MAX_ENCOUNTER_MONSTERS + (getCombat(campaignId)?.combatants.length ?? 0);
+  for (let step = 0; step < limit; step += 1) {
     const combat = getCombat(campaignId);
     if (!combat?.active) return;
     const current = combat.combatants[combat.turnIndex] ?? null;
-    if (!current || current.kind !== "monster") return;
+    if (!current || (current.kind !== "monster" && !current.surprised)) return;
 
-    const result = resolveEnemyTurn(campaignId, combat);
+    const result = resolveAutomaticTurn(campaignId, combat);
     if (!result) return;
 
     persistMonsterTurn(campaignId, result);
@@ -1250,7 +1294,7 @@ async function runTurnChain(
 
     if (playback) await playback;
     if (checkPlay) return;
-    runMonsterTurns(campaignId);
+    runAutomaticTurns(campaignId);
     if (stagedDecision && !getCombat(campaignId)?.active) {
       const play = getCampaignPlay(campaignId);
       if (play.session.status === "active" && !play.session.decision && openDecision(play, stagedDecision, getPlayers(campaignId))) {
@@ -1773,6 +1817,7 @@ app.patch("/api/table/session", async (request, reply) => {
           decision.timer = { endsAt: Date.now() + decision.timer.remainingMs };
         }
         commitPlayUpdate(campaignId, updated, dmMessage(campaignId, `**Session ${number + 1} resumed.**\n\n${summary}`));
+        if (activeCombat?.combatants[activeCombat.turnIndex]?.surprised) runAutomaticTurns(campaignId);
         return playView(updated, auth.player.id, auth.player.role);
       } finally {
         resolving.delete(campaignId);
@@ -2699,24 +2744,38 @@ app.post("/api/table/combat/start", async (request, reply) => {
   if (input.balance && !encounter) {
     return reply.code(400).send({ error: "No suitable roster with these enemies. Choose weaker foes or use an exact roster." });
   }
-  const combat = startCombat({
+  const roster = encounter?.monsters ?? input.monsters;
+  if (input.surprise && input.ambushBy) return reply.code(400).send({ error: "Choose either an ambush roll or manual surprise." });
+  const surpriseError = validateEncounterSurprise(input.surprise, party, roster.reduce((total, { count }) => total + count, 0));
+  if (surpriseError) return reply.code(400).send({ error: surpriseError });
+  const initiative = startCombat({
     characters: party,
-    monsters: encounter?.monsters ?? input.monsters,
+    monsters: roster,
     layout: input.layout ? encounterLayout(input.layout) : undefined,
+    surprise: input.surprise,
   });
-  persistCombat(auth.campaign.id, combat);
+  const ambush = input.ambushBy ? resolveAmbush(initiative, party, input.ambushBy) : null;
+  const combat = ambush?.state ?? initiative;
   const order = combat.combatants
-    .map((combatant) => `${combatant.name} (${combatant.initiative})`)
+    .map((combatant) => `${combatant.name} (${combatant.initiative}${combatant.surprised ? ", surprised" : ""})`)
     .join(", ");
-  insertDmMessage(
+  const opening = dmMessage(
     auth.campaign.id,
-    `**Combat begins${input.reason ? ` — ${input.reason}` : ""}.** Initiative: ${order}.`,
+    `**Combat begins${input.reason ? ` — ${input.reason}` : ""}.** ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}Initiative: ${order}.`,
   );
+  if (ambush) opening.toolEvents = [{
+    name: "ambush", input: { side: input.ambushBy }, result: { checks: ambush.checks, defenders: ambush.defenders },
+  }];
+  inTransaction(() => {
+    persistCombat(auth.campaign.id, combat);
+    insertMessage(opening);
+  });
+  broadcastMessage(opening);
   broadcastState(auth.campaign.id);
   broadcastTurn(auth.campaign.id);
 
   // If the enemies won initiative, resolve their opening turns immediately.
-  runMonsterTurns(auth.campaign.id);
+  runAutomaticTurns(auth.campaign.id);
   return { ok: true, turn: computeTurn(auth.campaign.id), encounter };
 });
 
@@ -2775,7 +2834,7 @@ app.post("/api/table/actions", async (request, reply) => {
   if (pendingCombat?.active && turn.mode === "combat" && auth.player.role === "player") {
     const combat = pendingCombat;
     const actor = currentCombatant(combat);
-    if (!actor || !canConcentrate(actor)) return reply.code(409).send({ error: "This hero cannot act right now." });
+    if (!actor || !canTakeCombatAction(actor)) return reply.code(409).send({ error: "This hero cannot act right now." });
     if (combat.turn?.proposal) return reply.code(409).send({ error: "Resolve or withdraw the current proposal first." });
     inTransaction(() => {
       saveCombat(campaignId, {
@@ -2899,7 +2958,7 @@ app.post("/api/table/combat/rulings", async (request, reply) => {
   });
   if (!applied.ok) return reply.code(409).send({ error: applied.error });
   for (const message of applied.messages) broadcastMessage(message);
-  runMonsterTurns(campaignId);
+  runAutomaticTurns(campaignId);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
   return { ok: true, turn: computeTurn(campaignId) };
@@ -2991,7 +3050,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     });
     if (!applied.ok) return reply.code(409).send({ error: applied.error });
     broadcastMessage(applied.message);
-    runMonsterTurns(campaignId);
+    runAutomaticTurns(campaignId);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
     const { id, toolEvents } = applied.message;
@@ -3013,10 +3072,10 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
   if (input.response === "uncanny-dodge" && (character.className !== "rogue" || character.level < 5)) {
     return reply.code(409).send({ error: "Uncanny Dodge requires a level 5 rogue." });
   }
-  const result = resolveAttackReaction(combat, response, undefined, getCampaignPlay(campaignId).session.difficulty);
+  const result = resolveAttackReaction(combat, response, undefined, getCampaignPlay(campaignId).session.difficulty, heroCombatSave);
   if (!result) return reply.code(409).send({ error: "That reaction cannot be resolved." });
   persistMonsterTurn(campaignId, result, { input, kind: pending.kind, updatedCaster });
-  runMonsterTurns(campaignId);
+  runAutomaticTurns(campaignId);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
   return { ok: true, turn: computeTurn(campaignId) };
@@ -3092,7 +3151,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   if (actor.withdrawn || (actor.hp <= 0 && input.kind !== "death-save")) {
     return reply.code(409).send({ error: "This character cannot take a combat action." });
   }
-  if (input.kind !== "death-save" && input.kind !== "end-turn" && !canConcentrate(actor)) {
+  if (input.kind !== "death-save" && input.kind !== "end-turn" && !canTakeCombatAction(actor)) {
     return reply.code(409).send({ error: "This character cannot take a combat action." });
   }
 
@@ -3139,8 +3198,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       }
       const difficulty = getCampaignPlay(campaignId).session.difficulty;
       const departure = input.kind === "move"
-        ? resolvePlayerMove(combat, actor, input.zoneId, undefined, difficulty)
-        : resolveRetreat(combat, actor, undefined, difficulty);
+        ? resolvePlayerMove(combat, actor, input.zoneId, undefined, difficulty, heroCombatSave)
+        : resolveRetreat(combat, actor, undefined, difficulty, heroCombatSave);
       if (!departure.ok) return { error: departure.error };
       outcome = departure.outcome;
       outcomeState = departure.state;
@@ -3240,6 +3299,51 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ...dmMessage(campaignId, `${character.name} ${result.action} and regains ${hpRestored} HP.`),
         toolEvents: [{ name: input.kind, input, result: { roll: result.roll, hpRestored } }],
       };
+    } else if (input.kind === "stand") {
+      const upright = standUp(combat, actor);
+      if (!upright) return { error: "Stand Up requires being prone and having at least half your speed left." };
+      persistCombat(campaignId, upright);
+      message = dmMessage(campaignId, `${actor.name} stands up.`);
+    } else if (input.kind === "release-grapple") {
+      const released = releaseGrapple(combat, actor, input.targetId);
+      if (!released) return { error: "You are not grappling that target." };
+      persistCombat(campaignId, released);
+      const target = combat.combatants.find(({ id }) => id === input.targetId);
+      message = dmMessage(campaignId, `${actor.name} releases ${target?.name ?? "the grapple"}.`);
+    } else if (input.kind === "shove" || input.kind === "grapple") {
+      const maneuver = resolveManeuver(combat, actor, character, input.kind, input.targetId, input.kind === "shove" ? input.zoneId : undefined);
+      if (!maneuver.ok) return { error: maneuver.error };
+      const { target, check, opposition, defenseAbility, success, destination } = maneuver;
+      persistCombat(campaignId, maneuver.state);
+      const description = success
+        ? input.kind === "grapple" ? "is grappled" : destination ? `is pushed to ${destination.name}` : "falls prone"
+        : input.kind === "grapple" ? "avoids the grapple" : "holds their ground";
+      const contest = check && opposition ? `: Athletics ${check.total} vs ${defenseAbility === "str" ? "Athletics" : "Acrobatics"} ${opposition.total}` : "";
+      message = {
+        ...dmMessage(campaignId, `${actor.name} tries to ${input.kind} ${target.name}${contest} — ${target.name} ${description}.`),
+        toolEvents: [{ name: input.kind, input, result: { check, opposition, success } }],
+      };
+    } else if (input.kind === "help" || input.kind === "search") {
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      if (input.kind === "help") {
+        const target = nearbyEnemies(combat, actor).find(({ id }) => id === input.targetId);
+        if (!target) return { error: "Choose an enemy within 5 feet to distract." };
+        persistCombat(campaignId, {
+          ...combat, turn: spent.turn,
+          combatants: combat.combatants.map((candidate) => candidate.id === target.id
+            ? { ...target, helpedBy: [...new Set([...(target.helpedBy ?? []), actor.id])] } : candidate),
+        });
+        message = dmMessage(campaignId, `${actor.name} distracts ${target.name}. The next ally to attack it has advantage before ${actor.name}’s next turn.`);
+      } else {
+        const { state, roll, found } = searchForHidden(combat, actor, undefined, skillCheckModifier(character, "perception"));
+        persistCombat(campaignId, { ...state, turn: spent.turn });
+        message = {
+          ...dmMessage(campaignId, `${actor.name} Searches (Perception ${roll.total}) and ${found.length
+            ? `finds ${found.map(({ name }) => name).join(", ")}` : "finds no one"}.`),
+          toolEvents: [{ name: "search", input, result: { roll, foundIds: found.map(({ id }) => id) } }],
+        };
+      }
     } else if (input.kind === "dodge") {
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
@@ -3271,13 +3375,16 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       };
     } else if (input.kind === "dash" || input.kind === "disengage") {
       if (!combat.layout) return { error: "Dash and Disengage require a positioned encounter." };
-      if (input.bonus && (character.className !== "rogue" || character.level < 2)) {
-        return { error: "Cunning Action requires a level 2 rogue." };
+      const cunningAction = character.className === "rogue" && character.level >= 2;
+      const expeditiousDash = input.kind === "dash" && isConcentratingOn(actor, "expeditious_retreat");
+      if (input.bonus && !cunningAction && !expeditiousDash) {
+        return { error: input.kind === "dash" ? "A bonus-action Dash requires Cunning Action or Expeditious Retreat."
+          : "A bonus-action Disengage requires Cunning Action." };
       }
       const spent = input.bonus ? spendBonusAction(combatTurn(combat)) : spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
       const turn = input.kind === "dash"
-        ? { ...spent.turn, dashed: true, ...(spent.turn.dashed && { extraDashes: 1 }) }
+        ? dashTurn(spent.turn)
         : { ...spent.turn, disengaged: true };
       persistCombat(campaignId, { ...combat, turn });
       message = dmMessage(campaignId, input.kind === "dash"
@@ -3334,7 +3441,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   });
   if ("error" in applied) return reply.code(409).send({ error: applied.error });
   for (const message of applied.messages) broadcast(campaignId, { type: "message", message });
-  runMonsterTurns(campaignId);
+  runAutomaticTurns(campaignId);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
   return { ok: true, turn: computeTurn(campaignId), rollMessage: applied.rollMessage };
@@ -3487,8 +3594,8 @@ app.post("/api/table/advance", async (request, reply) => {
   if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const current = currentCombatant(combat);
-  if (current?.kind === "monster") {
-    const result = resolveEnemyTurn(auth.campaign.id, combat);
+  if (current?.kind === "monster" || (current?.surprised && !isDying(current))) {
+    const result = resolveAutomaticTurn(auth.campaign.id, combat);
     if (result) persistMonsterTurn(auth.campaign.id, result);
   } else if (current && isDying(current)) {
     const save = resolveCombatDeathSave(combat);
@@ -3512,7 +3619,7 @@ app.post("/api/table/advance", async (request, reply) => {
   }
 
   // Keep handing enemy turns to the engine until a hero is up again.
-  runMonsterTurns(auth.campaign.id);
+  runAutomaticTurns(auth.campaign.id);
   broadcastState(auth.campaign.id);
   broadcastTurn(auth.campaign.id);
   return {

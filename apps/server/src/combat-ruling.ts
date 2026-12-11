@@ -14,12 +14,12 @@ import {
   abilityCheck,
   abilityModifier,
   automaticallyFailsCombatSave,
-  canConcentrate,
+  canTakeCombatAction,
   combatCheckMode,
   combatSaveMode,
   combatTurn,
   currentCombatant,
-  describeConcentration,
+  describeDamageEffects,
   formatModifier,
   heroDifficultyClass,
   resolveCombatDamage,
@@ -62,7 +62,7 @@ export function resolveCombatRuling(
   difficulty: CampaignDifficulty | undefined,
 ) {
   const actor = currentCombatant(combat);
-  if (!actor || !canConcentrate(actor)) return { ok: false as const, error: "This hero cannot act right now." };
+  if (!actor || !canTakeCombatAction(actor)) return { ok: false as const, error: "This hero cannot act right now." };
   const turn = combatTurn(combat);
   const spent = input.spendAction ? spendCombatAction(turn) : { ok: true as const, turn };
   if (!spent.ok) return spent;
@@ -103,14 +103,14 @@ export function resolveCombatRuling(
     : combat.combatants;
   const outcomeText = success ? input.success : input.failure;
   const damageLog = wounded && damage
-    ? ` ${wounded.target.name} takes ${wounded.damage} ${damage.type} damage (${wounded.target.hp}/${wounded.target.maxHp} HP).${describeConcentration(wounded.target.name, wounded.concentration)}`
+    ? ` ${wounded.target.name} takes ${wounded.damage} ${damage.type} damage (${wounded.target.hp}/${wounded.target.maxHp} HP).${describeDamageEffects(wounded.target.name, wounded)}`
     : "";
   return {
     ok: true as const,
     state: { ...combat, combatants, turn: { ...spent.turn, proposal: undefined } },
     content: `${summary}${input.spendAction ? " Action spent." : ""} ${outcomeText}${damageLog}`,
     result: { roll, dc, success, damage: wounded && {
-      amount: wounded.damage, hp: wounded.target.hp, life: wounded.target.life, concentration: wounded.concentration,
+      amount: wounded.damage, hp: wounded.target.hp, life: wounded.target.life, concentration: wounded.concentration, fortitude: wounded.fortitude,
     } },
   };
 }

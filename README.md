@@ -32,7 +32,7 @@ invent a roll or quietly heal a character.
   preview starting HP, AC, attacks and walking speed before joining the party.
 - **Rules wiki** — open `#/rules` from the home page or the table. Search
   across rules topics and catalog entries offline, or filter a section by
-  details such as spell level and class, item rarity, or ancestry size.
+  details such as spell level, monster challenge rating, item rarity, or ancestry size.
   Each entry has a shareable page and catalog entries show their game support.
   See the [coverage inventory](docs/srd-5.1-coverage.md) and
   [source notices](apps/web/public/srd-5.1-notices.txt).
@@ -62,11 +62,11 @@ invent a roll or quietly heal a character.
 - **Saving throws** — class save proficiencies are applied automatically, both
   by the `saving_throw` tool and by spells that force a save (with half damage
   on a success where the spell says so).
-- **Concentration in combat** — clerics can prepare Shield of Faith. Its target
-  gains +2 AC until the duration expires, the caster ends or loses
-  concentration, or the encounter ends. Damage to the caster triggers a
-  Constitution save if they are still conscious. The initiative panel shows
-  the effect, and backups preserve it in active encounters.
+- **Timed spells and concentration** — Shield of Faith grants +2 AC, Blur
+  interferes with sight-based attacks, and Expeditious Retreat enables
+  bonus-action Dashes. Damage can force a Constitution save to maintain
+  concentration. Ray of Frost slows its target until the caster's next turn.
+  Active combat effects appear in initiative and survive backup and restore.
 - **Area spells in positioned combat** — wizards can center Shatter or Fireball
   on an in-range zone and preview the creatures affected, including allies and
   themselves. The engine rolls damage once and resolves a separate save for
@@ -99,8 +99,15 @@ invent a roll or quietly heal a character.
   bonus, damage dice, saving throws, XP and a one-line description, sourced from
   the shared bestiary. The host's summon panel and the DM prompt use the same
   numbers, so the table and the model agree on what each creature can do.
+- **Monster actions** — bandits can shoot from range in positioned combat, and
+  stone sentinels make two slams that can each trigger a reaction. A wyrmling's
+  Fire Breath hits one zone (or one hero without a layout), with one damage roll
+  and separate Dexterity saves. It recharges on a 5 or 6 at the start of a later turn.
 - **Host combat controls** — the DM can start a fight from the sidebar by
   picking monsters, without waiting for the model to call a tool.
+- **Ambush and surprise** — the host can mark individual creatures as surprised
+  or roll one side's Stealth against each defender's passive Perception. A surprised
+  creature misses its opening turn and cannot react before that turn ends.
 - **Positioned encounters** — choose a close-quarters, open-approach, or barricaded
   layout. The barricade provides half cover, and difficult paths cost double
   movement. Players spend movement along paths,
@@ -113,6 +120,10 @@ invent a roll or quietly heal a character.
   rats use Pack Tactics. Guiding Bolt grants advantage on the next attack
   against its target for a limited time; Shocking Grasp prevents reactions
   until the target's next turn.
+- **Player combat maneuvers** — Grapple and Shove replace one attack. Grappled
+  foes can try to escape, and shoves knock a foe prone or push it along a
+  suitable 5 ft path. Standing costs movement. Help sets up an ally's attack,
+  and Search rolls Perception to find hidden foes.
 - **Dying and recovery** — heroes at 0 HP roll death saves on their turn.
   Damage while downed can cause failures or instant death. Allies can use an
   action to attempt a DC 10 Wisdom (Medicine) check, or heal a living hero.

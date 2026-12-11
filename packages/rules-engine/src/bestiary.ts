@@ -5,20 +5,50 @@
 
 import type { Ability, Combatant, DamageType } from "@dnd/shared";
 
-export interface Monster {
+export interface MonsterAttack {
+  attackBonus: number;
+  damage: string;
+  damageType: DamageType;
+  knockdownDc?: number;
+}
+
+export interface MonsterRangedAttack extends MonsterAttack {
+  name: string;
+  range: number;
+  longRange: number;
+}
+
+export interface MonsterBreath {
+  name: string;
+  range: number;
+  damage: string;
+  damageType: DamageType;
+  dc: number;
+  recharge: number;
+}
+
+export interface Monster extends MonsterAttack {
   key: string;
   name: string;
   hp: number;
   ac: number;
   dex: number;
+  strength: number;
+  speed?: number;
+  size?: "Tiny" | "Small" | "Large" | "Huge";
   passivePerception: number;
-  attackBonus: number;
-  /** Damage dice including the flat modifier, e.g. "1d6+2". */
-  damage: string;
-  damageType: "bludgeoning" | "piercing" | "slashing";
+  stealth?: number;
+  rangedAttack?: MonsterRangedAttack;
+  meleeName?: string;
+  meleeReach?: number;
+  meleeAttacks?: number;
+  breath?: MonsterBreath;
   /** Saving throw modifiers for the abilities that spells commonly target. */
   saves?: Partial<Record<Ability, number>>;
   packTactics?: boolean;
+  nimbleEscape?: boolean;
+  undeadFortitude?: boolean;
+  blindsight?: number;
   creatureType?: "construct" | "plant" | "undead";
   damageImmunities?: readonly DamageType[];
   damageResistances?: readonly DamageType[];
@@ -35,6 +65,7 @@ export const BESTIARY = {
     hp: 4,
     ac: 10,
     dex: 10,
+    strength: 10,
     attackBonus: 0,
     damage: "1d4",
     damageType: "bludgeoning",
@@ -46,28 +77,36 @@ export const BESTIARY = {
     key: "goblin",
     name: "Goblin",
     passivePerception: 9,
+    stealth: 6,
+    nimbleEscape: true,
     hp: 7,
     ac: 15,
     dex: 14,
+    strength: 8,
+    size: "Small",
     attackBonus: 4,
     damage: "1d6+2",
     damageType: "slashing",
     xp: 50,
-    blurb: "Small, cunning, and dangerous in numbers.",
+    blurb: "Nimble Escape: can Hide or Disengage as a bonus action.",
     saves: { dex: 2 },
   },
   wolf: {
     key: "wolf",
     name: "Wolf",
     passivePerception: 13,
+    stealth: 4,
     hp: 11,
     ac: 13,
     dex: 15,
+    strength: 12,
+    speed: 40,
     attackBonus: 4,
     damage: "2d4+2",
     damageType: "piercing",
+    knockdownDc: 11,
     xp: 50,
-    blurb: "Pack Tactics: advantage against a target within 5 feet of an active ally in a positioned encounter.",
+    blurb: "Pack Tactics. A creature hit by its bite must pass a DC 11 Strength save or fall prone.",
     packTactics: true,
     saves: { dex: 2, wis: 1 },
   },
@@ -78,11 +117,13 @@ export const BESTIARY = {
     hp: 11,
     ac: 12,
     dex: 12,
+    strength: 11,
     attackBonus: 3,
     damage: "1d6+1",
     damageType: "slashing",
+    rangedAttack: { name: "Light Crossbow", attackBonus: 3, damage: "1d8+1", damageType: "piercing", range: 80, longRange: 320 },
     xp: 25,
-    blurb: "A desperate opportunist with a blade.",
+    blurb: "Light Crossbow: +3 to hit, 1d8+1 piercing, range 80/320 ft.",
     saves: { dex: 1 },
   },
   skeleton: {
@@ -95,11 +136,13 @@ export const BESTIARY = {
     hp: 13,
     ac: 13,
     dex: 14,
+    strength: 10,
     attackBonus: 4,
     damage: "1d6+2",
     damageType: "piercing",
+    rangedAttack: { name: "Shortbow", attackBonus: 4, damage: "1d6+2", damageType: "piercing", range: 80, longRange: 320 },
     xp: 50,
-    blurb: "Undead. Immune to poison damage and vulnerable to bludgeoning.",
+    blurb: "Shortbow: +4 to hit, 1d6+2 piercing, range 80/320 ft. Immune to poison damage and vulnerable to bludgeoning.",
     saves: { con: 2, dex: 2, int: -2, wis: -1, cha: -3 },
   },
   zombie: {
@@ -111,11 +154,14 @@ export const BESTIARY = {
     hp: 22,
     ac: 8,
     dex: 6,
+    strength: 13,
+    speed: 20,
     attackBonus: 3,
     damage: "1d6+1",
     damageType: "bludgeoning",
+    undeadFortitude: true,
     xp: 50,
-    blurb: "Undead. Immune to poison damage.",
+    blurb: "Undead Fortitude can leave it at 1 HP after a lethal hit, except on critical hits or radiant damage. Immune to poison damage.",
     saves: { str: 1, dex: -2, con: 3, int: -4, cha: -3 },
   },
   giant_rat: {
@@ -125,6 +171,8 @@ export const BESTIARY = {
     hp: 7,
     ac: 12,
     dex: 14,
+    strength: 7,
+    size: "Small",
     attackBonus: 4,
     damage: "1d4+2",
     damageType: "piercing",
@@ -140,6 +188,7 @@ export const BESTIARY = {
     hp: 9,
     ac: 12,
     dex: 12,
+    strength: 11,
     attackBonus: 3,
     damage: "1d6+1",
     damageType: "piercing",
@@ -151,14 +200,19 @@ export const BESTIARY = {
     key: "dire_wolf",
     name: "Dire Wolf",
     passivePerception: 13,
+    stealth: 4,
     hp: 37,
     ac: 14,
     dex: 15,
+    strength: 17,
+    speed: 50,
+    size: "Large",
     attackBonus: 5,
     damage: "2d6+3",
     damageType: "piercing",
+    knockdownDc: 13,
     xp: 200,
-    blurb: "Pack Tactics: advantage against a target within 5 feet of an active ally in a positioned encounter.",
+    blurb: "Pack Tactics. A creature hit by its bite must pass a DC 13 Strength save or fall prone.",
     packTactics: true,
     saves: { dex: 2, wis: 1 },
   },
@@ -169,6 +223,9 @@ export const BESTIARY = {
     hp: 59,
     ac: 11,
     dex: 8,
+    strength: 19,
+    speed: 40,
+    size: "Large",
     attackBonus: 6,
     damage: "2d8+4",
     damageType: "bludgeoning",
@@ -180,14 +237,18 @@ export const BESTIARY = {
     key: "dragon_wyrmling",
     name: "Dragon Wyrmling",
     passivePerception: 12,
+    stealth: 2,
     hp: 33,
     ac: 17,
     dex: 10,
+    strength: 15,
     attackBonus: 4,
     damage: "1d10+2",
     damageType: "piercing",
+    blindsight: 10,
+    breath: { name: "Fire Breath", range: 15, damage: "4d6", damageType: "fire", dc: 11, recharge: 5 },
     xp: 450,
-    blurb: "Young, proud, and already breathing fire.",
+    blurb: "Blindsight 10 ft. Fire Breath (Recharge 5–6): 15 ft, DC 11 Dexterity save, 4d6 fire damage, half on a success.",
     saves: { dex: 2, con: 3, wis: 1 },
   },
   jackal: {
@@ -197,6 +258,9 @@ export const BESTIARY = {
     hp: 3,
     ac: 12,
     dex: 15,
+    strength: 8,
+    speed: 40,
+    size: "Small",
     attackBonus: 1,
     damage: "1d4-1",
     damageType: "piercing",
@@ -213,6 +277,9 @@ export const BESTIARY = {
     hp: 10,
     ac: 9,
     dex: 8,
+    strength: 3,
+    speed: 20,
+    size: "Small",
     attackBonus: 1,
     damage: "1d4-1",
     damageType: "slashing",
@@ -230,12 +297,16 @@ export const BESTIARY = {
     hp: 90,
     ac: 16,
     dex: 8,
+    strength: 20,
+    size: "Large",
     attackBonus: 7,
-    damage: "4d8+5",
+    damage: "2d8+2",
     damageType: "bludgeoning",
+    meleeName: "Slam",
+    meleeAttacks: 2,
     xp: 1100,
     damageImmunities: ["poison"],
-    blurb: "An animated guardian that crushes intruders with its stone fists.",
+    blurb: "Multiattack: makes two slam attacks. Each hit deals 2d8+2 bludgeoning.",
     saves: { str: 5, con: 5, wis: 0 },
   },
   frost_behemoth: {
@@ -245,6 +316,8 @@ export const BESTIARY = {
     hp: 126,
     ac: 16,
     dex: 10,
+    strength: 22,
+    size: "Huge",
     attackBonus: 8,
     damage: "6d8+6",
     damageType: "slashing",
@@ -261,6 +334,8 @@ export const BESTIARY = {
     hp: 185,
     ac: 18,
     dex: 8,
+    strength: 24,
+    size: "Huge",
     attackBonus: 10,
     damage: "8d8+7",
     damageType: "bludgeoning",
@@ -268,6 +343,38 @@ export const BESTIARY = {
     damageImmunities: ["poison"],
     blurb: "A towering war construct with a hammer built into its arm.",
     saves: { str: 7, con: 8, wis: 4 },
+  },
+  hill_giant: {
+    key: "hill_giant", name: "Hill Giant", size: "Huge", hp: 105, ac: 13, dex: 8, strength: 21, speed: 40,
+    passivePerception: 12, xp: 1800,
+    attackBonus: 8, damage: "3d8+5", damageType: "bludgeoning", meleeName: "Greatclub", meleeReach: 10, meleeAttacks: 2,
+    rangedAttack: { name: "Rock", attackBonus: 8, damage: "3d10+5", damageType: "bludgeoning", range: 60, longRange: 240 },
+    saves: { str: 5, dex: -1, con: 4, int: -3, wis: -1, cha: -2 },
+    blurb: "Multiattack: two greatclub attacks with 10 ft reach. Throws rocks at 60/240 ft.",
+  },
+  stone_giant: {
+    key: "stone_giant", name: "Stone Giant", size: "Huge", hp: 126, ac: 17, dex: 15, strength: 23, speed: 40,
+    passivePerception: 14, xp: 2900,
+    attackBonus: 9, damage: "3d8+6", damageType: "bludgeoning", meleeName: "Greatclub", meleeReach: 15, meleeAttacks: 2,
+    rangedAttack: { name: "Rock", attackBonus: 9, damage: "4d10+6", damageType: "bludgeoning", knockdownDc: 17, range: 60, longRange: 240 },
+    saves: { str: 6, dex: 5, con: 8, int: 0, wis: 4, cha: -1 },
+    blurb: "Multiattack: two greatclub attacks with 15 ft reach. A rock hit knocks targets prone on a failed DC 17 Strength save.",
+  },
+  frost_giant: {
+    key: "frost_giant", name: "Frost Giant", size: "Huge", hp: 138, ac: 15, dex: 9, strength: 23, speed: 40,
+    passivePerception: 13, xp: 3900, damageImmunities: ["cold"],
+    attackBonus: 9, damage: "3d12+6", damageType: "slashing", meleeName: "Greataxe", meleeReach: 10, meleeAttacks: 2,
+    rangedAttack: { name: "Rock", attackBonus: 9, damage: "4d10+6", damageType: "bludgeoning", range: 60, longRange: 240 },
+    saves: { str: 6, dex: -1, con: 8, int: -1, wis: 3, cha: 4 },
+    blurb: "Immune to cold. Multiattack: two greataxe attacks with 10 ft reach. Throws rocks at 60/240 ft.",
+  },
+  fire_giant: {
+    key: "fire_giant", name: "Fire Giant", size: "Huge", hp: 162, ac: 18, dex: 9, strength: 25,
+    passivePerception: 16, xp: 5000, damageImmunities: ["fire"],
+    attackBonus: 11, damage: "6d6+7", damageType: "slashing", meleeName: "Greatsword", meleeReach: 10, meleeAttacks: 2,
+    rangedAttack: { name: "Rock", attackBonus: 11, damage: "4d10+7", damageType: "bludgeoning", range: 60, longRange: 240 },
+    saves: { str: 7, dex: 3, con: 10, int: 0, wis: 2, cha: 5 },
+    blurb: "Immune to fire. Multiattack: two greatsword attacks with 10 ft reach. Throws rocks at 60/240 ft.",
   },
 } as const satisfies Record<string, Monster>;
 

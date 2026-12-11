@@ -1,8 +1,9 @@
 import type { Character, Combatant, CombatState } from "@dnd/shared";
-import { BESTIARY, isMonsterKey } from "./bestiary";
+import { monsterStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type Rng } from "./dice";
 import { canSeeCombatant, isHiddenFrom } from "./encounter-layout";
+import { skillCheckModifier } from "./skills";
 
 export function revealCombatant(combatant: Combatant, observerId?: string): Combatant {
   if (!combatant.hiding) return combatant;
@@ -18,22 +19,42 @@ export function hidingObservers(state: CombatState, actor: Combatant): Combatant
     !canSeeCombatant(state, observer, exposed));
 }
 
-function monsterPerception(actor: Combatant): number {
-  return actor.monsterKind && isMonsterKey(actor.monsterKind) ? BESTIARY[actor.monsterKind].passivePerception : 10;
+function passivePerception(actor: Combatant): number {
+  return actor.passivePerception ?? monsterStats(actor)?.passivePerception ?? 10;
 }
 
-export function rollCombatHide(state: CombatState, actor: Combatant, character: Character, rng?: Rng) {
-  const observers = hidingObservers(state, actor);
-  if (!observers.length) return null;
-  const modifier = abilityModifier(character.abilities.dex) +
-    (character.skills.includes("stealth") ? character.proficiencyBonus : 0);
+function impairedStealth(actor: Combatant): boolean {
+  return actor.conditions.some((condition) => condition === "poisoned" || condition === "exhausted");
+}
+
+export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rng) {
   // The three starting kits use scale mail or chain mail. Currently all
   // equippable reward armors leave Stealth rolls unaffected.
   const noisyArmor = !character.supplies?.equipment?.armor && ["cleric", "fighter", "paladin"].includes(character.className);
-  const roll = rollD20(modifier, noisyArmor || actor.conditions.includes("poisoned") ? "disadvantage" : "normal", rng);
+  const disadvantaged = noisyArmor || impairedStealth(actor);
+  return rollD20(skillCheckModifier(character, "stealth"), disadvantaged ? "disadvantage" : "normal", rng);
+}
+
+export function rollMonsterStealth(actor: Combatant, rng?: Rng) {
+  const stats = monsterStats(actor);
+  return rollD20(stats?.stealth ?? abilityModifier(stats?.dex ?? 10), impairedStealth(actor) ? "disadvantage" : "normal", rng);
+}
+
+function rollHide(state: CombatState, actor: Combatant, check: () => ReturnType<typeof rollD20>) {
+  const observers = hidingObservers(state, actor);
+  if (!observers.length) return null;
+  const roll = check();
   const from = observers.filter((observer) =>
-    observer.conditions.includes("deafened") || roll.total > monsterPerception(observer)).map(({ id }) => id);
+    observer.conditions.includes("deafened") || roll.total > passivePerception(observer)).map(({ id }) => id);
   return { roll, actor: { ...actor, hiding: from.length ? { from, stealth: roll.total } : undefined } };
+}
+
+export function rollCombatHide(state: CombatState, actor: Combatant, character: Character, rng?: Rng) {
+  return rollHide(state, actor, () => rollHeroStealth(actor, character, rng));
+}
+
+export function rollMonsterHide(state: CombatState, actor: Combatant, rng?: Rng) {
+  return state.layout ? rollHide(state, actor, () => rollMonsterStealth(actor, rng)) : null;
 }
 
 /** Remove hiding when a creature comes into an observer's plain view. */
@@ -54,8 +75,9 @@ export function updateHiding(state: CombatState): CombatState {
   };
 }
 
-export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng) {
-  const roll = rollD20(monsterPerception(observer) - 10, observer.conditions.includes("poisoned") ? "disadvantage" : "normal", rng);
+export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10) {
+  const disadvantaged = observer.conditions.some((condition) => condition === "poisoned" || condition === "exhausted");
+  const roll = rollD20(modifier, disadvantaged ? "disadvantage" : "normal", rng);
   const found = state.combatants.filter((target) => target.hiding && target.hp > 0 && !target.withdrawn &&
     isHiddenFrom(target, observer) && roll.total > target.hiding.stealth &&
     (!observer.conditions.includes("deafened") || canSeeCombatant(state, observer, revealCombatant(target))));

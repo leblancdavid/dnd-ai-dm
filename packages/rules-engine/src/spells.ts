@@ -5,7 +5,7 @@
  * utility spells are left to the DM's narration.
  */
 
-import type { Ability, ClassName, DamageType, Lineage } from "@dnd/shared";
+import type { Ability, ClassName, CombatConcentration, DamageType, Lineage } from "@dnd/shared";
 import { SPELL_KEYS, type SpellKey } from "@dnd/shared";
 import {
   abilityModifier,
@@ -20,7 +20,7 @@ import { CLASS_PRESETS } from "./character";
 
 export { SPELL_KEYS, type SpellKey };
 
-export type SpellResolution = "attack" | "save" | "auto" | "heal" | "ward" | "utility";
+export type SpellResolution = "attack" | "save" | "auto" | "heal" | "stabilize" | "ward" | "utility";
 
 export interface Spell {
   key: SpellKey;
@@ -33,7 +33,7 @@ export interface Spell {
   range: string;
   duration: string;
   requiresSight?: boolean;
-  concentration?: boolean;
+  concentration?: { spell: CombatConcentration["spell"]; rounds: number };
   /** Radius about a chosen position in a positioned encounter. */
   areaRadiusFeet?: number;
   resolution: SpellResolution;
@@ -55,11 +55,13 @@ export interface Spell {
 /** The combat picker needs an explicit target and an implemented resolution. */
 export function supportsCombatSpell(spell: Spell): boolean {
   return spell.castingTime !== "reaction" && spell.resolution !== "utility" &&
-    (!spell.concentration || spell.resolution === "ward") && !spell.range.startsWith("self");
+    (!spell.concentration || spell.resolution === "ward") &&
+    (spell.range === "self" || !spell.range.startsWith("self"));
 }
 
 export function spellRangeFeet(spell: Spell): number | null {
   if (spell.range === "touch") return 5;
+  if (spell.range === "self") return 0;
   const feet = /^(\d+) feet$/.exec(spell.range);
   return feet ? Number(feet[1]) : null;
 }
@@ -262,7 +264,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     castingTime: "bonus action",
     range: "60 feet",
     duration: "Up to 10 minutes",
-    concentration: true,
+    concentration: { spell: "shield_of_faith", rounds: 100 },
     resolution: "ward",
     description: "A creature gains +2 AC while you concentrate, for up to 10 minutes in combat.",
   },
@@ -333,6 +335,23 @@ export const SPELLS: Record<SpellKey, Spell> = {
     requiresSight: true, resolution: "save", saveAbility: "con", damage: "8d8", damageType: "necrotic",
     halfOnSave: true, upcastDice: 1,
     description: "Withers a creature for necrotic damage, halved on a successful Constitution save. Plant creatures save at disadvantage and take maximum damage. Undead and constructs are unaffected.",
+  },
+  blur: {
+    key: "blur", name: "Blur", level: 2, school: "illusion",
+    classes: ["sorcerer", "wizard"], castingTime: "action", range: "self",
+    duration: "Up to 1 minute", concentration: { spell: "blur", rounds: 10 }, resolution: "ward",
+    description: "Attacks from creatures that rely on sight have disadvantage against you while you concentrate.",
+  },
+  expeditious_retreat: {
+    key: "expeditious_retreat", name: "Expeditious Retreat", level: 1, school: "transmutation",
+    classes: ["sorcerer", "warlock", "wizard"], castingTime: "bonus action", range: "self",
+    duration: "Up to 10 minutes", concentration: { spell: "expeditious_retreat", rounds: 100 }, resolution: "ward",
+    description: "Dash when you cast this spell, and as a bonus action on later turns while you concentrate.",
+  },
+  spare_the_dying: {
+    key: "spare_the_dying", name: "Spare the Dying", level: 0, school: "necromancy",
+    classes: ["cleric"], castingTime: "action", range: "touch", duration: "Instantaneous", resolution: "stabilize",
+    description: "Stabilize a dying creature you touch without restoring hit points.",
   },
 };
 
