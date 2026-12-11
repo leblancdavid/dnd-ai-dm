@@ -11,7 +11,7 @@ import type {
   CombatState,
   Player,
 } from "@dnd/shared";
-import { advanceTurn, BESTIARY, createCharacterDraft, encounterLayout } from "@dnd/rules-engine";
+import { advanceTurn, BESTIARY, createCharacterDraft, encounterLayout, resolveMonsterTurn } from "@dnd/rules-engine";
 
 // Tools open the same SQLite module as the server, so point it at a throwaway
 // database before importing them. No listener or real narration is involved.
@@ -188,6 +188,44 @@ it("uses the adjusted DC to resolve hero checks and saves", async (t) => {
 });
 
 describe("cast_spell tool", () => {
+  it("lets Vicious Mockery hinder a monster's next attack exactly once", async (t) => {
+    const bard = makeCharacter("bard", "pc-bard");
+    const h = harness([bard], { actingId: bard.id, combat: combatWith(bard) });
+    t.mock.method(Math, "random", () => 0);
+    const cast = await run(h.tools, "cast_spell", { spell: "vicious_mockery", targetId: "mon-1" });
+    assert.equal(cast.ok, true);
+    const marked = h.combat()!;
+    assert.equal(marked.combatants[1].hp, BESTIARY.goblin.hp - 1);
+    const monsterTurn = advanceTurn(marked).state;
+    const rolls = [0, 0.9, 0];
+    const attacked = resolveMonsterTurn(monsterTurn, () => rolls.shift() ?? 0);
+    assert.ok(attacked);
+    assert.equal(attacked.action?.attack.attack.mode, "disadvantage");
+    assert.equal(attacked.state.combatants[1].mockeryExpiresRound, undefined);
+    assert.equal(advanceTurn(monsterTurn).state.combatants[1].mockeryExpiresRound, undefined);
+  });
+
+  it("maximizes Blight damage against plants and spends a slot without harming undead", async (t) => {
+    const wizard = makeCharacter("wizard", "pc-wizard", { level: 7, preparedSpells: ["blight"] });
+    const castAt = (monsterKind: "awakened_shrub" | "skeleton") => {
+      const combat = combatWith(wizard);
+      Object.assign(combat.combatants[1], { monsterKind, hp: 100, maxHp: 100 });
+      return harness([wizard], { actingId: wizard.id, combat });
+    };
+    t.mock.method(Math, "random", () => 0);
+    const shrub = castAt("awakened_shrub");
+    const blighted = await run(shrub.tools, "cast_spell", { spell: "blight", targetId: "mon-1" });
+    assert.equal(blighted.ok, true);
+    assert.equal(shrub.combat()!.combatants[1].hp, 36);
+
+    const skeleton = castAt("skeleton");
+    const unaffected = await run(skeleton.tools, "cast_spell", { spell: "blight", targetId: "mon-1" });
+    assert.equal(unaffected.ok, true);
+    assert.match(unaffected.summary ?? "", /unaffected/);
+    assert.equal(skeleton.combat()!.combatants[1].hp, 100);
+    assert.equal(skeleton.party()[0].slotsUsed[3], 1);
+  });
+
   it("advances initiative if a wizard is downed by their own Fireball", async (t) => {
     const wizard = makeCharacter("wizard", "pc-wizard", { level: 5, hp: 1, preparedSpells: ["fireball"] });
     const combat = combatWith(wizard);

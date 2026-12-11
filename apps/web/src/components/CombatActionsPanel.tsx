@@ -8,7 +8,8 @@ import {
   combatTurn,
   currentCombatant,
   encounterDestinations,
-  encounterDistance,
+  encounterEffectDistance,
+  hidingObservers,
   isEncounterExit,
   inspirationDie,
   inspirationTargets,
@@ -65,6 +66,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const weapon = characterWeapon(character);
   const canBeReckless = character.className === "barbarian" && character.level >= 2 && weapon.ability === "str" && !weapon.range;
   const cunningAction = character.className === "rogue" && character.level >= 2;
+  const canHide = Boolean(actor && hidingObservers(combat, actor).length);
   const bardTargets = character.className === "bard" && actor ? inspirationTargets(combat, actor) : [];
   const bardTarget = bardTargets.find(({ id }) => id === inspirationTarget);
   const bardUses = Math.max(0, inspirationUses(character) - (supplies.inspirationSpent ?? 0));
@@ -72,7 +74,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const surgeRemaining = actionSurgeRemaining(character);
   const range = stabilize ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
   const targetOptions = targets.map((candidate) => {
-    const distance = actor ? encounterDistance(combat, actor, candidate) : null;
+    const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
     return { candidate, distance, inRange: distance === null || (range !== null && distance <= range) };
   });
   const target = targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === selectionId)?.candidate;
@@ -142,6 +144,19 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       >
         Dodge (action)
       </button>
+      <div className="combat-action-buttons">
+        <button className="ghost-button" type="button" disabled={disabled || !actionAvailable || !canHide}
+          onClick={() => onAction({ kind: "hide", turnId: turn.id })}>
+          Hide (action)
+        </button>
+        {cunningAction && (
+          <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !canHide}
+            onClick={() => onAction({ kind: "hide", turnId: turn.id, bonus: true })}>
+            Hide (Cunning Action)
+          </button>
+        )}
+        {!canHide && <span className="muted small">Hide where an enemy can’t see you.</span>}
+      </div>
       {supplies.healingPotions > 0 && (
         <button className="ghost-button" type="button" disabled={disabled || !actionAvailable || !injured} onClick={() => onAction({ kind: "drink-potion", turnId: turn.id })}>
           Drink potion (action)

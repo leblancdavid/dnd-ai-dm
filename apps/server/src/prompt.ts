@@ -151,7 +151,8 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
     const zone = combatant.withdrawn ? ", retreated and out of combat" : combatant.zoneId ? `, zone ${combatant.zoneId}` : "";
     const concentration = combatant.concentration;
     const effect = concentration ? `, concentrating on ${SPELLS[concentration.spell].name} (target id: ${concentration.targetId})` : "";
-    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatArmorClass(combat, combatant)}, initiative ${combatant.initiative}${zone}${statBlock}${conditions}${effect}${marker}`;
+    const hiding = combatant.hiding ? `, hidden from ${combatant.hiding.from.join(", ")} (Stealth ${combatant.hiding.stealth})` : "";
+    return `- ${combatant.name} (${combatant.id}, ${combatant.kind}${owner ? `, played by ${owner}` : ""}) — HP ${combatant.hp}/${combatant.maxHp}, AC ${combatArmorClass(combat, combatant)}, initiative ${combatant.initiative}${zone}${statBlock}${conditions}${effect}${hiding}${marker}`;
   });
   return [
     `Round ${combat.round}. Current turn: ${
@@ -160,8 +161,11 @@ function combatBlock(combat: CombatState | null, players: Player[]): string {
     ...lines,
     ...(combat.layout
       ? [
-          `Positioned paths: ${combat.layout.paths.map(({ from, to, feet, difficult }) => `${from} ↔ ${to} (${feet} ft${difficult ? ", difficult terrain" : ""})`).join(", ")}. Players move with their combat controls.`,
-          ...combat.layout.zones.filter(({ halfCover }) => halfCover).map(({ id }) => `Zone ${id} grants half cover against sources in other zones.`),
+          `Positioned paths: ${combat.layout.paths.map(({ from, to, feet, difficult, blocksLineOfEffect }) => `${from} ↔ ${to} (${feet} ft${difficult ? ", difficult terrain" : ""}${blocksLineOfEffect ? ", blocks direct attacks and spells" : ""})`).join(", ")}. Players move with their combat controls.`,
+          ...combat.layout.zones.flatMap(({ id, halfCover, threeQuartersCover, obscured }) => [
+            ...(halfCover || threeQuartersCover ? [`Zone ${id} grants ${threeQuartersCover ? "three-quarters" : "half"} cover against sources in other zones.`] : []),
+            ...(obscured ? [`Zone ${id} is heavily obscured.`] : []),
+          ]),
         ]
       : []),
   ].join("\n");
@@ -238,6 +242,7 @@ ${MONSTER_KEYS.map(
 - saving_throw rolls a d20 save for the acting hero against a DC (traps, hazards, monster effects). Use cast_spell instead when resolving a spell that forces a save.
 - For ability_check and saving_throw, give the base DC. The tools apply the campaign difficulty and report the final DC.
 - attack is for the current hero only and requires valid combatant ids. Use ids exactly as listed above.
+- Use the engine's recorded Hide and Search results. A creature that hasn't found a hidden opponent cannot act as if it knows where that opponent is.
 - cast_spell is for a known spell only. It spends the slot and rolls the spell attack, save, damage or healing. Target ids come from the party or combat roster; healing spells default to the caster. For Shatter and Fireball, use a center zone id from a positioned encounter. Allies and the caster can be affected, so establish where the player wants to aim before resolving. Object damage and scenery are adjudicated separately. Never roll spell damage yourself.
 - Shield is a player reaction. The server offers it after a triggering monster hit and waits before rolling damage. Do not cast it for the player.
 - start_combat includes only the heroes in the current scene; only call it when no combat is active. The engine takes over any monster turns that follow.

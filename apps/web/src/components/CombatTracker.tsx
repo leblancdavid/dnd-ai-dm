@@ -88,6 +88,8 @@ export default function CombatTracker({
                   {combatant.shielded && <span className="conditions">Shield</span>}
                   {combatant.rage && <span className="conditions">Raging</span>}
                   {combatant.reckless && <span className="conditions">Reckless</span>}
+                  {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}
+                  {combatant.mockeryExpiresRound !== undefined && <span className="conditions">Vicious Mockery: next attack disadvantaged</span>}
                   {combatant.inspiration && <span className="conditions">Inspiration d{combatant.inspiration.sides}</span>}
                   {combatant.conditions.length > 0 && (
                     <span className="conditions">

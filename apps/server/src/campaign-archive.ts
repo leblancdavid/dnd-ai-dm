@@ -7,6 +7,7 @@ import {
   CombatTurnSchema,
   EncounterLayoutSchema,
   GuidingLightSchema,
+  HidingSchema,
   InspirationSchema,
   PendingShieldReactionSchema,
   PendingCombatReactionSchema,
@@ -22,7 +23,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
-import { attackHits, pendingCombatReaction, spendWeaponAttack } from "@dnd/rules-engine";
+import { attackHits, canEquipShield, canSeeCombatant, pendingCombatReaction, spendWeaponAttack, weaponForEquipment } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -127,6 +128,8 @@ const ArchiveSchema = z.object({
       reckless: z.boolean().optional(),
       inspiration: InspirationSchema.optional(),
       guidingLight: GuidingLightSchema.optional(),
+      hiding: HidingSchema.optional(),
+      mockeryExpiresRound: z.number().int().positive().safe().optional(),
       concentration: CombatConcentrationSchema.optional(),
     })),
   }).nullable(),
@@ -187,10 +190,15 @@ function hasValidLinks(archive: Archive): boolean {
     hp <= maxHp && (!playerId || playersById.get(playerId)?.characterId === id),
   )) return false;
   if (characters.some(({ hp, life }) => hp > 0 && life)) return false;
+  if (characters.some((character) => {
+    const equipment = character.supplies?.equipment;
+    return equipment?.shield && (!canEquipShield(character.className) || weaponForEquipment(character, equipment.weapon).twoHanded);
+  })) return false;
   if (characters.some(({ className, level, supplies }) => supplies &&
     (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter") ||
       (supplies.rageSpent && className !== "barbarian") ||
       (supplies.inspirationSpent && className !== "bard") ||
+      (supplies.arcaneRecoverySpent && className !== "wizard") ||
       (supplies.actionSurgeSpent && (className !== "fighter" || level < 2 || supplies.actionSurgeSpent > (level >= 17 ? 2 : 1))) ||
       (supplies.layOnHandsSpent && (className !== "paladin" || supplies.layOnHandsSpent > level * 5))))) return false;
 
@@ -218,7 +226,7 @@ function hasValidLinks(archive: Archive): boolean {
     if (kind === "uncanny-dodge") {
       const rogue = charactersById.get(target.id);
       if (rogue?.className !== "rogue" || rogue.level < 5 ||
-        target.conditions.includes("blinded") || attacker.conditions.includes("invisible")) return false;
+        !canSeeCombatant(combat, target, attacker)) return false;
     }
   }
   const turn = combat?.turn;
@@ -249,6 +257,9 @@ function hasValidLinks(archive: Archive): boolean {
     ) &&
     combat.combatants.every(({ guidingLight }) => !guidingLight ||
       combat.combatants.some(({ id }) => id === guidingLight.sourceId)) &&
+    combat.combatants.every(({ id, hiding }) => !hiding ||
+      (new Set(hiding.from).size === hiding.from.length && hiding.from.every((observerId) =>
+        observerId !== id && combat.combatants.some((candidate) => candidate.id === observerId)))) &&
     combat.combatants.every(({ concentration, kind, hp, withdrawn }) => !concentration ||
       (kind === "pc" && hp > 0 && !withdrawn && combat.combatants.some(({ id }) => id === concentration.targetId))) &&
     (!combat.active || (
@@ -336,6 +347,9 @@ export function importCampaign(input: unknown) {
         id: combatantIds.get(combatant.id)!,
         guidingLight: combatant.guidingLight && combatantIds.has(combatant.guidingLight.sourceId)
           ? { ...combatant.guidingLight, sourceId: combatantIds.get(combatant.guidingLight.sourceId)! }
+          : undefined,
+        hiding: combatant.hiding
+          ? { ...combatant.hiding, from: combatant.hiding.from.map((id) => combatantIds.get(id)!) }
           : undefined,
         concentration: combatant.concentration
           ? { ...combatant.concentration, id: newId(), targetId: combatantIds.get(combatant.concentration.targetId)! }

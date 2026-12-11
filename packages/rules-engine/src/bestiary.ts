@@ -3,7 +3,7 @@
  * a first session; swap in the full SRD 5.1 dataset later.
  */
 
-import type { Ability } from "@dnd/shared";
+import type { Ability, Combatant, DamageType } from "@dnd/shared";
 
 export interface Monster {
   key: string;
@@ -11,6 +11,7 @@ export interface Monster {
   hp: number;
   ac: number;
   dex: number;
+  passivePerception: number;
   attackBonus: number;
   /** Damage dice including the flat modifier, e.g. "1d6+2". */
   damage: string;
@@ -18,6 +19,10 @@ export interface Monster {
   /** Saving throw modifiers for the abilities that spells commonly target. */
   saves?: Partial<Record<Ability, number>>;
   packTactics?: boolean;
+  creatureType?: "construct" | "plant" | "undead";
+  damageImmunities?: readonly DamageType[];
+  damageResistances?: readonly DamageType[];
+  damageVulnerabilities?: readonly DamageType[];
   xp: number;
   blurb: string;
 }
@@ -26,6 +31,7 @@ export const BESTIARY = {
   goblin: {
     key: "goblin",
     name: "Goblin",
+    passivePerception: 9,
     hp: 7,
     ac: 15,
     dex: 14,
@@ -39,6 +45,7 @@ export const BESTIARY = {
   wolf: {
     key: "wolf",
     name: "Wolf",
+    passivePerception: 13,
     hp: 11,
     ac: 13,
     dex: 15,
@@ -53,6 +60,7 @@ export const BESTIARY = {
   bandit: {
     key: "bandit",
     name: "Bandit",
+    passivePerception: 10,
     hp: 11,
     ac: 12,
     dex: 12,
@@ -66,6 +74,10 @@ export const BESTIARY = {
   skeleton: {
     key: "skeleton",
     name: "Skeleton",
+    creatureType: "undead",
+    damageImmunities: ["poison"],
+    damageVulnerabilities: ["bludgeoning"],
+    passivePerception: 9,
     hp: 13,
     ac: 13,
     dex: 14,
@@ -73,12 +85,15 @@ export const BESTIARY = {
     damage: "1d6+2",
     damageType: "piercing",
     xp: 50,
-    blurb: "Restless bones driven by old magic.",
-    saves: { dex: 2, con: 2 },
+    blurb: "Undead. Immune to poison damage and vulnerable to bludgeoning.",
+    saves: { con: 2, dex: 2, int: -2, wis: -1, cha: -3 },
   },
   zombie: {
     key: "zombie",
     name: "Zombie",
+    creatureType: "undead",
+    damageImmunities: ["poison"],
+    passivePerception: 8,
     hp: 22,
     ac: 8,
     dex: 6,
@@ -86,12 +101,13 @@ export const BESTIARY = {
     damage: "1d6+1",
     damageType: "bludgeoning",
     xp: 50,
-    blurb: "Slow, relentless, and hard to put down.",
-    saves: { con: 3, wis: -1 },
+    blurb: "Undead. Immune to poison damage.",
+    saves: { str: 1, dex: -2, con: 3, int: -4, cha: -3 },
   },
   giant_rat: {
     key: "giant_rat",
     name: "Giant Rat",
+    passivePerception: 10,
     hp: 7,
     ac: 12,
     dex: 14,
@@ -106,6 +122,7 @@ export const BESTIARY = {
   cultist: {
     key: "cultist",
     name: "Cultist",
+    passivePerception: 10,
     hp: 9,
     ac: 12,
     dex: 12,
@@ -119,6 +136,7 @@ export const BESTIARY = {
   dire_wolf: {
     key: "dire_wolf",
     name: "Dire Wolf",
+    passivePerception: 13,
     hp: 37,
     ac: 14,
     dex: 15,
@@ -133,6 +151,7 @@ export const BESTIARY = {
   ogre: {
     key: "ogre",
     name: "Ogre",
+    passivePerception: 8,
     hp: 59,
     ac: 11,
     dex: 8,
@@ -146,6 +165,7 @@ export const BESTIARY = {
   dragon_wyrmling: {
     key: "dragon_wyrmling",
     name: "Dragon Wyrmling",
+    passivePerception: 12,
     hp: 33,
     ac: 17,
     dex: 10,
@@ -156,6 +176,38 @@ export const BESTIARY = {
     blurb: "Young, proud, and already breathing fire.",
     saves: { dex: 2, con: 3, wis: 1 },
   },
+  jackal: {
+    key: "jackal",
+    name: "Jackal",
+    passivePerception: 13,
+    hp: 3,
+    ac: 12,
+    dex: 15,
+    attackBonus: 1,
+    damage: "1d4-1",
+    damageType: "piercing",
+    xp: 10,
+    packTactics: true,
+    blurb: "Uses Pack Tactics in positioned encounters.",
+    saves: { str: -1, dex: 2, int: -4, wis: 1, cha: -2 },
+  },
+  awakened_shrub: {
+    key: "awakened_shrub",
+    name: "Awakened Shrub",
+    creatureType: "plant",
+    passivePerception: 10,
+    hp: 10,
+    ac: 9,
+    dex: 8,
+    attackBonus: 1,
+    damage: "1d4-1",
+    damageType: "slashing",
+    xp: 10,
+    damageVulnerabilities: ["fire"],
+    damageResistances: ["piercing"],
+    blurb: "Plant. Vulnerable to fire and resistant to piercing.",
+    saves: { str: -4, dex: -1, int: 0, cha: -2 },
+  },
 } as const satisfies Record<string, Monster>;
 
 export type MonsterKey = keyof typeof BESTIARY;
@@ -163,6 +215,16 @@ export const MONSTER_KEYS = Object.keys(BESTIARY) as MonsterKey[];
 
 export function isMonsterKey(value: string): value is MonsterKey {
   return Object.hasOwn(BESTIARY, value);
+}
+
+export function monsterStats(target: Pick<Combatant, "kind" | "monsterKind">): Monster | undefined {
+  return target.kind === "monster" && target.monsterKind && isMonsterKey(target.monsterKind)
+    ? BESTIARY[target.monsterKind] : undefined;
+}
+
+export function isUndeadOrConstruct(target: Combatant): boolean {
+  const type = monsterStats(target)?.creatureType;
+  return type === "undead" || type === "construct";
 }
 
 /** Compact saving-throw list for display and prompts, e.g. "DEX +2, WIS +1". */

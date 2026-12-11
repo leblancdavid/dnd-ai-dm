@@ -1684,6 +1684,65 @@ describe("structured combat", () => {
     assert.equal((rested.body as Character).supplies?.actionSurgeSpent, 0);
   });
 
+  it("lets a rogue hide in fog with Cunning Action, survives a Search, and reveals the rogue when they attack", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A foggy ruin", tone: "tense" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Rio" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Rio", className: "rogue", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const promoted = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+      token: host.token, body: { amount: 300 },
+    });
+    assert.equal(promoted.status, 200);
+    const hero = (promoted.body as { character: Character }).character;
+    const initiative = [0.99, 0];
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("shadowed-ruins"), rng: () => initiative.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const turnId = combatTurn(combat).id;
+    const ogre = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const act = (body: object) => api("POST", "/api/table/combat/actions", { token, body });
+    const hide = { kind: "hide", bonus: true, turnId };
+    assert.equal((await act(hide)).status, 409);
+    assert.equal((await act({ kind: "move", zoneId: "middle", expectedMovementSpent: 0, turnId })).status, 200);
+    const rolls = [0.85, 0, 0.2, 0.8, 0, 0];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    assert.equal((await act(hide)).status, 200);
+    assert.equal((await act(hide)).status, 409);
+    const hidden = await table(token);
+    assert.deepEqual(hidden.combat?.combatants.find(({ id }) => id === hero.id)?.hiding?.from, [ogre.id]);
+    assert.equal(hidden.combat?.turn?.action, null);
+    assert.equal(hidden.combat?.turn?.bonusActionUsed, true);
+
+    const exported = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: exported.body });
+    assert.equal(imported.status, 201);
+    const copy = (imported.body as SessionResponse).state.combat!;
+    assert.deepEqual(copy.combatants.find(({ kind }) => kind === "pc")?.hiding?.from,
+      [copy.combatants.find(({ kind }) => kind === "monster")?.id]);
+
+    assert.equal((await act({ kind: "end-turn", turnId })).status, 200);
+    const afterSearch = await table(token);
+    assert.equal(afterSearch.characters[0].hp, hero.hp);
+    assert.ok(afterSearch.messages.some(({ content }) => content.includes("Searches") && content.includes("finds no one")));
+    assert.deepEqual(afterSearch.combat?.combatants.find(({ id }) => id === hero.id)?.hiding?.from, [ogre.id]);
+    const nextTurn = combatTurn(afterSearch.combat!).id;
+    assert.equal((await act({ kind: "attack", targetId: ogre.id, turnId: nextTurn })).status, 200);
+    const attacked = await table(token);
+    assert.equal(attacked.combat?.combatants.find(({ id }) => id === hero.id)?.hiding, undefined);
+    assert.equal(attacked.combat?.combatants.find(({ id }) => id === ogre.id)?.hp, ogre.hp - 4);
+    assert.ok(attacked.messages.some(({ content }) => content.includes("Sneak Attack")));
+  });
+
   it("spends the same Lay on Hands pool in combat and free play", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A roadside shrine", tone: "heroic" },

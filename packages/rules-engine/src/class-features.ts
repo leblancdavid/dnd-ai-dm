@@ -1,6 +1,6 @@
 import { characterSupplies, type Character, type Combatant, type CombatState, type PartyScenes } from "@dnd/shared";
 import { abilityModifier, type RollMode } from "./dice";
-import { encounterDistance } from "./encounter-layout";
+import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { healHero, lifeAtZero } from "./vitality";
 
 export function rageUses(level: number): number {
@@ -79,7 +79,7 @@ export function layOnHands(caster: Character, target: Character, points: number)
 export function layOnHandsTargets(state: CombatState, source: Combatant): Combatant[] {
   return state.combatants.filter((target) => target.kind === "pc" && !target.withdrawn &&
     target.hp < target.maxHp && lifeAtZero(target)?.status !== "dead" &&
-    (encounterDistance(state, source, target) ?? 0) <= 5);
+    (encounterEffectDistance(state, source, target) ?? 0) <= 5);
 }
 
 export function samePartyScene(caster: Character, target: Character, scenes?: PartyScenes): boolean {
@@ -108,7 +108,7 @@ export function sneakAttackDice(
   const threatened = mode === "advantage" || (target.kind !== attacker.kind && state.combatants.some((ally) =>
     ally.id !== attacker.id && ally.kind === attacker.kind && ally.hp > 0 && !ally.withdrawn &&
     !ally.conditions.some((condition) => incapacitatingConditions.has(condition)) &&
-    (encounterDistance(state, ally, target) ?? Infinity) <= 5,
+    (encounterEffectDistance(state, ally, target) ?? Infinity) <= 5,
   ));
   return threatened ? Math.ceil(character.level / 2) : 0;
 }

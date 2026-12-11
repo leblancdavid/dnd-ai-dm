@@ -11,15 +11,20 @@ import {
   type Rng,
   defaultRng,
 } from "./dice";
-import { BESTIARY, isMonsterKey, type Monster, type MonsterKey } from "./bestiary";
+import { BESTIARY, isMonsterKey, isUndeadOrConstruct, monsterStats, type Monster, type MonsterKey } from "./bestiary";
 import { monsterAttackDamage } from "./difficulty";
 import { initiativeBonusFor } from "./feats";
 import { incapacitatingConditions, weaponAttacksPerAction } from "./class-features";
+import { revealCombatant, searchForHidden, updateHiding } from "./stealth";
 import { walkingSpeedFor } from "./lineages";
 import {
   encounterDestinations,
   encounterCoverBonus,
   encounterDistance,
+  encounterEffectDistance,
+  canSeeCombatant,
+  hasClearPath,
+  isHiddenFrom,
   isEncounterExit,
   placeCombatant,
   remainingMovement,
@@ -226,8 +231,22 @@ export function combatActionTargets(state: CombatState, spell?: Spell): Combatan
   const actor = currentCombatant(state);
   if (!actor || spell?.areaRadiusFeet) return [];
   return state.combatants.filter((target) =>
-    isCombatTarget(target) && (spell?.resolution === "heal" || spell?.resolution === "ward" || target.id !== actor.id),
+    isCombatTarget(target) && (spell?.resolution === "heal" || spell?.resolution === "ward" || target.id !== actor.id) &&
+    !(spell?.resolution === "heal" && isUndeadOrConstruct(target)) && canTargetCombatant(state, actor, target, spell),
   );
+}
+
+export function canTargetCombatant(state: CombatState, source: Combatant, target: Combatant, spell?: Spell): boolean {
+  return hasClearPath(state, source, target) && !isHiddenFrom(target, source) &&
+    (!spell?.requiresSight || canSeeCombatant(state, source, target));
+}
+
+export function rangedAttackThreatened(state: CombatState, attacker: Combatant): boolean {
+  return Boolean(state.layout && state.combatants.some((enemy) =>
+    enemy.kind !== attacker.kind && canTakeTurn(enemy) &&
+    !enemy.conditions.some((condition) => incapacitatingConditions.has(condition)) &&
+    (encounterEffectDistance(state, enemy, attacker) ?? Infinity) <= MELEE_REACH &&
+    canSeeCombatant(state, enemy, attacker)));
 }
 
 export function spellAreaOrigins(state: CombatState, caster: Combatant, spell: Spell) {
@@ -235,7 +254,7 @@ export function spellAreaOrigins(state: CombatState, caster: Combatant, spell: S
   const range = spellRangeFeet(spell);
   if (!layout || !caster.zoneId || !spell.areaRadiusFeet || range === null) return [];
   const start = caster.zoneId;
-  return layout.zones.map((zone) => ({ ...zone, distance: zoneDistance(layout, start, zone.id) }))
+  return layout.zones.map((zone) => ({ ...zone, distance: zoneDistance(layout, start, zone.id, true) }))
     .filter(({ distance }) => distance <= range);
 }
 
@@ -244,14 +263,14 @@ export function spellAreaTargets(state: CombatState, originId: string, spell: Sp
   const { layout } = state;
   const radius = spell.areaRadiusFeet;
   if (!layout || !radius) return [];
-  const zonesInArea = new Set(layout.zones.filter(({ id }) => zoneDistance(layout, originId, id) <= radius).map(({ id }) => id));
+  const zonesInArea = new Set(layout.zones.filter(({ id }) => zoneDistance(layout, originId, id, true) <= radius).map(({ id }) => id));
   return state.combatants.filter((target) => isCombatTarget(target) && target.zoneId && zonesInArea.has(target.zoneId));
 }
 
 export function stabilizationTargets(state: CombatState, actor: Combatant): Combatant[] {
   return state.combatants.filter((target) =>
     target.kind === "pc" && !target.withdrawn && isDying(target) &&
-    (encounterDistance(state, actor, target) ?? 0) <= MELEE_REACH,
+    (encounterEffectDistance(state, actor, target) ?? 0) <= MELEE_REACH,
   );
 }
 
@@ -289,7 +308,7 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round): 
     : state.combatants;
   const combatants = refreshed.map((candidate) =>
     candidate.inspiration && candidate.inspiration.expiresRound <= round ? { ...candidate, inspiration: undefined } : candidate);
-  return { ...state, round, turnIndex, turn: newCombatTurn(), combatants };
+  return updateHiding({ ...state, round, turnIndex, turn: newCombatTurn(), combatants });
 }
 
 export function advanceTurn(state: CombatState): {
@@ -315,6 +334,9 @@ export function advanceTurn(state: CombatState): {
   }
   for (let step = 0; step < state.combatants.length; step += 1) {
     const source = combatants[index];
+    if (source?.mockeryExpiresRound !== undefined && source.mockeryExpiresRound <= round) {
+      combatants = combatants.map((candidate) => candidate.id === source.id ? clearMockery(candidate) : candidate);
+    }
     if (source && combatants.some(({ guidingLight }) => guidingLight?.sourceId === source.id && guidingLight.expiresRound <= round)) {
       combatants = combatants.map((target) =>
         target.guidingLight?.sourceId === source.id && target.guidingLight.expiresRound <= round
@@ -374,7 +396,8 @@ export function removeCombatant(
     (combatant) => combatant.id !== combatantId,
   ).map((combatant) => {
     const remaining = combatant.guidingLight?.sourceId === combatantId ? clearGuidingLight(combatant) : combatant;
-    return remaining.concentration?.targetId === combatantId ? { ...remaining, concentration: undefined } : remaining;
+    const revealed = revealCombatant(remaining, combatantId);
+    return revealed.concentration?.targetId === combatantId ? { ...revealed, concentration: undefined } : revealed;
   });
 
   if (!state.active) {
@@ -423,6 +446,7 @@ export interface MonsterTurnResult {
   state: CombatState;
   outcome: CombatOutcome;
   action: MonsterTurnAction | null;
+  search?: { observerId: string; roll: D20Result; foundIds: string[] };
   log: string | null;
 }
 
@@ -453,7 +477,15 @@ export type ConcentrationCheck = {
 const rageResistance: ReadonlySet<DamageType> = new Set(["bludgeoning", "piercing", "slashing"]);
 
 export function resolveCombatDamage(target: Combatant, amount: number, critical = false, rng: Rng = defaultRng, damageType?: DamageType) {
-  const damage = target.rage && damageType && rageResistance.has(damageType) ? Math.floor(amount / 2) : amount;
+  const monster = monsterStats(target);
+  let damage = amount;
+  if (damageType) {
+    if (monster?.damageImmunities?.includes(damageType)) damage = 0;
+    if ((target.rage && rageResistance.has(damageType)) || monster?.damageResistances?.includes(damageType)) {
+      damage = Math.floor(damage / 2);
+    }
+    if (monster?.damageVulnerabilities?.includes(damageType)) damage *= 2;
+  }
   const damaged = applyDamage(target, damage, critical);
   const wounded = damage > 0 && target.kind === "pc" && target.hp > 0 && damaged !== target
     ? { ...damaged, tookDamage: true } : damaged;
@@ -553,18 +585,23 @@ export function combatAttackMode(
   advantage = false,
   disadvantage = false,
   distance: number | null = null,
+  state?: CombatState,
 ): RollMode {
+  const seesAttacker = attacker && target && (state ? canSeeCombatant(state, target, attacker)
+    : !attacker.conditions.includes("invisible") && !target.conditions.includes("blinded"));
+  const seesTarget = attacker && target && (state ? canSeeCombatant(state, attacker, target)
+    : !target.conditions.includes("invisible") && !attacker.conditions.includes("blinded"));
   advantage ||= Boolean(target?.guidingLight || target?.reckless) ||
     Boolean(target?.conditions.some((condition) => ["blinded", "restrained", "paralyzed", "stunned", "unconscious"].includes(condition))) ||
-    Boolean(attacker?.conditions.includes("invisible"));
+    seesAttacker === false;
   if (target?.conditions.includes("prone") && distance !== null) {
     advantage ||= distance <= MELEE_REACH;
     disadvantage ||= distance > MELEE_REACH;
   }
-  const seesAttacker = attacker && !attacker.conditions.includes("invisible") && !target?.conditions.includes("blinded");
   disadvantage ||= Boolean(target && seesAttacker && isDodging(target));
   disadvantage ||= Boolean(attacker?.conditions.some((condition) => ["blinded", "poisoned", "restrained", "prone"].includes(condition)));
-  disadvantage ||= Boolean(target?.conditions.includes("invisible"));
+  disadvantage ||= attacker?.mockeryExpiresRound !== undefined;
+  disadvantage ||= seesTarget === false;
   if (advantage === disadvantage) return "normal";
   return advantage ? "advantage" : "disadvantage";
 }
@@ -578,14 +615,18 @@ export function clearGuidingLight(target: Combatant): Combatant {
   };
 }
 
+export function clearMockery(actor: Combatant): Combatant {
+  return actor.mockeryExpiresRound === undefined ? actor : { ...actor, mockeryExpiresRound: undefined };
+}
+
 function rollMonsterAttack(state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rng: Rng): D20Result {
   const stats: Monster = BESTIARY[kind];
   const packTactics = stats.packTactics && state.combatants.some((ally) =>
     ally.kind === monster.kind && ally.id !== monster.id && canTakeTurn(ally) &&
     !ally.conditions.some((condition) => incapacitatingConditions.has(condition)) &&
-    (encounterDistance(state, ally, target) ?? Infinity) <= MELEE_REACH,
+    (encounterEffectDistance(state, ally, target) ?? Infinity) <= MELEE_REACH,
   );
-  return rollD20(stats.attackBonus, combatAttackMode(monster, target, packTactics, false, MELEE_REACH), rng);
+  return rollD20(stats.attackBonus, combatAttackMode(monster, target, packTactics, false, MELEE_REACH, state), rng);
 }
 
 function applyMonsterAttack(
@@ -621,18 +662,19 @@ const unableToReact = new Set(["blinded", "incapacitated", "paralyzed", "petrifi
 /** This first reaction system covers automatic hostile monster attacks against voluntary PC movement. */
 export function opportunityAttackers(state: CombatState, actor: Combatant, destination: string | null) {
   if (!state.layout || actor.kind !== "pc" || !canTakeTurn(actor) ||
-    combatTurn(state).disengaged || actor.conditions.includes("invisible")) {
+    combatTurn(state).disengaged) {
     return [];
   }
   const next = destination ? { ...actor, zoneId: destination } : null;
   return state.combatants.flatMap((enemy) => {
     const kind = enemy.monsterKind;
     if (enemy.kind !== "monster" || !kind || !isMonsterKey(kind) ||
-      !canTakeTurn(enemy) || enemy.reactionSpent || enemy.conditions.some((condition) => unableToReact.has(condition))) {
+      !canTakeTurn(enemy) || enemy.reactionSpent || enemy.conditions.some((condition) => unableToReact.has(condition)) ||
+      !canSeeCombatant(state, enemy, actor)) {
       return [];
     }
     const withinReach = (encounterDistance(state, enemy, actor) ?? Infinity) <= MELEE_REACH;
-    const leavesReach = !next || (encounterDistance(state, enemy, next) ?? Infinity) > MELEE_REACH;
+    const leavesReach = !next || (encounterEffectDistance(state, enemy, next) ?? Infinity) > MELEE_REACH;
     return withinReach && leavesReach ? [{ enemy, kind }] : [];
   });
 }
@@ -661,7 +703,7 @@ function reactToDeparture(state: CombatState, actor: Combatant, destination: str
       ...state,
       combatants: state.combatants.map((combatant) => {
         if (combatant.id === actor.id) return mover;
-        if (spent.has(combatant.id)) return { ...combatant, reactionSpent: true };
+        if (spent.has(combatant.id)) return { ...clearMockery(revealCombatant(combatant)), reactionSpent: true };
         return combatant;
       }),
     },
@@ -691,7 +733,7 @@ export function resolvePlayerMove(
   }
   return {
     ok: true,
-    state: { ...placeCombatant(reacted.state, reacted.mover, destination), turn: move.state.turn },
+    state: updateHiding({ ...placeCombatant(reacted.state, reacted.mover, destination), turn: move.state.turn }),
     outcome: "ongoing",
     reactions: reacted.reactions,
     log: `${actor.name} moves ${move.feet} ft to ${move.destination}.`,
@@ -713,7 +755,7 @@ export function resolveRetreat(state: CombatState, actor: Combatant, rng = defau
   const after = escaped ? {
     ...reacted.state,
     combatants: reacted.state.combatants.map((combatant) =>
-      combatant.id === actor.id ? { ...combatant, withdrawn: true, concentration: undefined, rage: undefined, inspiration: undefined, reckless: undefined } : combatant),
+      combatant.id === actor.id ? { ...revealCombatant(combatant), withdrawn: true, concentration: undefined, rage: undefined, inspiration: undefined, reckless: undefined } : combatant),
   } : reacted.state;
   return {
     ok: true,
@@ -737,15 +779,15 @@ function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[
   let moved = 0;
   while (actor.zoneId) {
     const distance = zoneDistance(layout, actor.zoneId, targetZone);
-    if (distance <= MELEE_REACH || !Number.isFinite(distance)) break;
+    if (!Number.isFinite(distance) || zoneDistance(layout, actor.zoneId, targetZone, true) <= MELEE_REACH) break;
     const path = encounterDestinations(nextState, actor)
       .filter(({ moveCost }) => moveCost <= remainingMovement(nextState, actor))
       .find(({ feet, zoneId }) => feet + zoneDistance(layout, zoneId, targetZone) === distance);
     if (!path) break;
     const move = moveCombatant(nextState, actor, path.zoneId);
     if (!move.ok) break;
-    nextState = move.state;
-    actor = { ...actor, zoneId: path.zoneId };
+    nextState = updateHiding(move.state);
+    actor = nextState.combatants[nextState.turnIndex];
     moved += move.feet;
   }
   return { state: nextState, monster: actor, moved };
@@ -787,9 +829,20 @@ export function resolveMonsterTurn(
     return { ...advanced, action: null, log: null };
   }
 
-  const approach = approachHero(state, current, targets);
-  const inReach = targets.filter((target) =>
-    (encounterDistance(approach.state, approach.monster, target) ?? 0) <= MELEE_REACH,
+  const known = targets.filter((target) => !isHiddenFrom(target, current));
+  if (!known.length) {
+    const search = searchForHidden(state, current, rng);
+    const result = search.found.length ? `finds ${search.found.map(({ name }) => name).join(", ")}` : "finds no one";
+    return {
+      ...advanceTurn(search.state),
+      action: null,
+      search: { observerId: current.id, roll: search.roll, foundIds: search.found.map(({ id }) => id) },
+      log: `${current.name} Searches (${search.roll.total}) and ${result}.`,
+    };
+  }
+  const approach = approachHero(state, current, known);
+  const inReach = approach.state.combatants.filter((target) => target.kind === "pc" && canTakeTurn(target) &&
+    !isHiddenFrom(target, approach.monster) && (encounterEffectDistance(approach.state, approach.monster, target) ?? 0) <= MELEE_REACH,
   );
   const moved = approach.moved ? `${current.name} moves ${approach.moved} ft. ` : "";
   if (!inReach.length) {
@@ -809,7 +862,7 @@ export function resolveMonsterTurn(
   const offer = attackHits(rolled, targetAc) && canUseAttackReaction(target) ? offerReaction?.(target) : undefined;
   const reaction = offer === true ? "shield" : offer;
   const shield = reaction === "shield" && !target.rage && !target.shielded;
-  const dodge = reaction === "uncanny-dodge" && canSeeAttack(target, approach.monster);
+  const dodge = reaction === "uncanny-dodge" && canSeeCombatant(approach.state, target, approach.monster);
   if (shield || dodge) {
     const pending = { id: randomId(), attackerId: current.id, targetId: target.id, attack: rolled, targetAc };
     return {
@@ -832,7 +885,8 @@ function finishMonsterTurn(
   uncannyDodge = false,
 ): MonsterTurnResult {
   const { action, summary, wounded } = applyMonsterAttack(state, monster, kind, target, rolled, rng, difficulty, uncannyDodge);
-  const combatants = state.combatants.map((combatant) => combatant.id === target.id ? wounded : combatant);
+  const combatants = state.combatants.map((combatant) => combatant.id === target.id ? wounded
+    : combatant.id === monster.id ? clearMockery(revealCombatant(combatant)) : combatant);
   const advanced = advanceTurn({ ...state, pendingShield: undefined, pendingReaction: undefined, combatants });
   return {
     ...advanced,
@@ -845,10 +899,6 @@ function canUseAttackReaction(actor: Combatant): boolean {
   return actor.kind === "pc" && canConcentrate(actor) && !actor.reactionSpent;
 }
 
-function canSeeAttack(target: Combatant, attacker: Combatant): boolean {
-  return !target.conditions.includes("blinded") && !attacker.conditions.includes("invisible");
-}
-
 export function resolveAttackReaction(
   state: CombatState, response: "shield" | "uncanny-dodge" | "pass", rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
 ): MonsterTurnResult | null {
@@ -858,9 +908,10 @@ export function resolveAttackReaction(
   const target = state.combatants.find(({ id }) => id === pending.targetId);
   if (!target || (response !== "pass" && (response !== pending.kind || !canUseAttackReaction(target)))) return null;
   if (response === "shield" && (target.rage || target.shielded)) return null;
-  if (response === "uncanny-dodge" && !canSeeAttack(target, attacker)) return null;
+  if (response === "uncanny-dodge" && !canSeeCombatant(state, target, attacker)) return null;
   const protectedTarget = response === "pass" ? target : {
-    ...target, reactionSpent: true, ...(response === "shield" && { shielded: true }),
+    ...(response === "shield" ? revealCombatant(target) : target), reactionSpent: true,
+    ...(response === "shield" && { shielded: true }),
   };
   const result = finishMonsterTurn(state, attacker, attacker.monsterKind, protectedTarget, pending.attack, rng, difficulty, response === "uncanny-dodge");
   const label = pending.kind === "shield" ? "Shield" : "Uncanny Dodge";
@@ -885,7 +936,7 @@ export function withCombatantVitality(
   const conditions = combatant.conditions.filter((condition) =>
     condition !== "unconscious" && condition !== "dead" && (!life || condition !== "dodging"));
   if (life) conditions.push(life.status === "dead" ? "dead" : "unconscious");
-  return { ...combatant, hp: health.hp, life, conditions, ...(life && { rage: undefined, reckless: undefined }) };
+  return { ...combatant, hp: health.hp, life, conditions, ...(life && { rage: undefined, reckless: undefined, hiding: undefined }) };
 }
 
 export function applyDamage(combatant: Combatant, amount: number, critical = false): Combatant {

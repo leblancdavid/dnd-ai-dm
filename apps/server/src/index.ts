@@ -65,6 +65,8 @@ import {
 import {
   MONSTER_KEYS,
   CLASS_SKILL_CHOICES,
+  POINT_BUY_BUDGET,
+  pointBuyCost,
   SHIELD_AC_BONUS,
   SPELLS,
   advanceTurn,
@@ -97,6 +99,7 @@ import {
   resolveRetreat,
   resolveAttackReaction,
   rollDeathSave,
+  rollCombatHide,
   samePartyScene,
   spendCombatAction,
   spendBonusAction,
@@ -614,6 +617,10 @@ function persistMonsterTurn(
         input: { attackerId: monsterId, targetId },
         result: result.action,
       }];
+    }
+    if (result.search) {
+      const { observerId, roll, foundIds } = result.search;
+      message.toolEvents.push({ name: "search", input: { observerId }, result: { roll, foundIds } });
     }
     const pending = pendingCombatReaction(result.state);
     if (pending) {
@@ -1567,6 +1574,9 @@ app.post("/api/table/characters", async (request, reply) => {
   }
 
   const input = NewCharacterSchema.parse(request.body);
+  if (input.abilityMethod === "point-buy" && (!input.abilities || pointBuyCost(input.abilities) > POINT_BUY_BUDGET)) {
+    return reply.code(400).send({ error: "Point buy requires base ability scores of 8–15 within a budget of 27 points." });
+  }
   if (input.lineage && input.abilities && Object.values(input.abilities).some((score) => score < 3 || score > 18)) {
     return reply.code(400).send({ error: "Base ability scores must be between 3 and 18." });
   }
@@ -2377,6 +2387,25 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           candidate.id === actor.id ? { ...candidate, conditions: [...candidate.conditions, "dodging"] } : candidate),
       });
       message = dmMessage(campaignId, `${actor.name} Dodges until the start of their next turn.`);
+    } else if (input.kind === "hide") {
+      if (input.bonus && (character.className !== "rogue" || character.level < 2)) {
+        return { error: "Cunning Action requires a level 2 rogue." };
+      }
+      const turn = combatTurn(combat);
+      const spent = input.bonus ? spendBonusAction(turn) : spendCombatAction(turn);
+      if (!spent.ok) return { error: spent.error };
+      const hidden = rollCombatHide(combat, actor, character);
+      if (!hidden) return { error: "You need a place where at least one enemy cannot see you clearly." };
+      persistCombat(campaignId, {
+        ...combat, turn: spent.turn,
+        combatants: combat.combatants.map((candidate) => candidate.id === actor.id ? hidden.actor : candidate),
+      });
+      const count = hidden.actor.hiding?.from.length ?? 0;
+      message = {
+        ...dmMessage(campaignId, `${actor.name} tries to Hide (Stealth ${hidden.roll.total}) and ${count
+          ? `hides from ${count} ${count === 1 ? "enemy" : "enemies"}` : "fails to hide"}.`),
+        toolEvents: [{ name: "hide", input, result: { roll: hidden.roll, hiddenFrom: hidden.actor.hiding?.from ?? [] } }],
+      };
     } else if (input.kind === "dash" || input.kind === "disengage") {
       if (!combat.layout) return { error: "Dash and Disengage require a positioned encounter." };
       if (input.bonus && (character.className !== "rogue" || character.level < 2)) {
@@ -2497,16 +2526,18 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const regainedPact = "regainedPactSlots" in result && result.regainedPactSlots;
   const regainedInspiration = "regainedInspiration" in result && result.regainedInspiration;
   const regainedSurge = "regainedActionSurge" in result && result.regainedActionSurge;
-  const healing = input.kind !== "equip" && (hpRestored > 0 || (!regainedWind && !regainedPact && !regainedInspiration && !regainedSurge)) ? ` and regains ${hpRestored} HP` : "";
+  const recoveredSlotLevels = "recoveredSlotLevels" in result ? result.recoveredSlotLevels : 0;
+  const healing = input.kind !== "equip" && (hpRestored > 0 || (!regainedWind && !regainedPact && !regainedInspiration && !regainedSurge && !recoveredSlotLevels)) ? ` and regains ${hpRestored} HP` : "";
   const recovery = [
     regainedWind && " Second Wind is available again.",
     regainedPact && " Pact Magic slots are restored.",
     regainedInspiration && " Bardic Inspiration uses are restored.",
     regainedSurge && " Action Surge uses are restored.",
+    recoveredSlotLevels ? ` Arcane Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
   ].filter(Boolean).join("");
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
-    toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored } }],
+    toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored, recoveredSlotLevels } }],
   };
   inTransaction(() => {
     updateCharacter(result.target);

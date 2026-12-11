@@ -15,10 +15,13 @@ import {
 import {
   CLASS_PRESETS,
   LINEAGES,
+  POINT_BUY_BUDGET,
+  POINT_BUY_SCORES,
   characterWeapon,
   classSkillOptions,
   createCharacterDraft,
   defaultClassSkills,
+  pointBuyCost,
   rollAbilitiesFor,
   standardArrayFor,
   walkingSpeedFor,
@@ -45,7 +48,8 @@ export default function CharacterCreator({ token, playerName }: Props) {
   const [halfElfSkills, setHalfElfSkills] = useState<[Skill, Skill]>(["perception", "persuasion"]);
   const [skillPicks, setSkillPicks] = useState<Skill[]>();
   const [className, setClassName] = useState<ClassName>("fighter");
-  const [method, setMethod] = useState<"standard" | "rolled">("standard");
+  const [method, setMethod] = useState<"standard" | "rolled" | "point-buy">("standard");
+  const [pointBuy, setPointBuy] = useState<AbilityScores>({ str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8 });
   const [rolls, setRolls] = useState<Record<string, AbilityScores>>({});
   const [assigned, setAssigned] = useState<AbilityScores>();
   const [backstory, setBackstory] = useState("");
@@ -54,10 +58,11 @@ export default function CharacterCreator({ token, playerName }: Props) {
 
   const preset = CLASS_PRESETS[className];
   const abilities = useMemo(() => {
+    if (method === "point-buy") return pointBuy;
     if (assigned) return assigned;
     if (method === "rolled" && rolls[className]) return rolls[className];
     return standardArrayFor(preset);
-  }, [assigned, method, rolls, className, preset]);
+  }, [assigned, method, rolls, className, preset, pointBuy]);
 
   const lineage: Lineage | undefined = lineageKey === "custom" ? undefined
     : lineageKey === "half_elf" ? { key: lineageKey, abilityChoices: halfElfAbilities, skillChoices: halfElfSkills }
@@ -76,6 +81,11 @@ export default function CharacterCreator({ token, playerName }: Props) {
   const weapon = characterWeapon(preview);
 
   const assignScore = (ability: Ability, score: number) => {
+    if (method === "point-buy") {
+      const next = { ...abilities, [ability]: score };
+      if (pointBuyCost(next) <= POINT_BUY_BUDGET) setPointBuy(next);
+      return;
+    }
     const swap = ABILITIES.find((other) => abilities[other] === score);
     if (swap) setAssigned({ ...abilities, [ability]: score, [swap]: abilities[ability] });
   };
@@ -97,6 +107,7 @@ export default function CharacterCreator({ token, playerName }: Props) {
         ancestry: ancestry.trim(),
         className,
         abilities,
+        abilityMethod: method,
         lineage,
         classSkills,
         backstory: backstory.trim() || undefined,
@@ -247,7 +258,9 @@ export default function CharacterCreator({ token, playerName }: Props) {
           <p className="muted small">
             {method === "rolled"
               ? "Rolled 4d6, drop the lowest. Swap base scores using the selectors."
-              : "Standard array. Swap base scores using the selectors."}
+              : method === "point-buy"
+                ? `Point buy: ${POINT_BUY_BUDGET - pointBuyCost(abilities)} of ${POINT_BUY_BUDGET} points remaining.`
+                : "Standard array. Swap base scores using the selectors."}
           </p>
         </div>
         <div className="stat-method-actions">
@@ -261,6 +274,9 @@ export default function CharacterCreator({ token, playerName }: Props) {
           <button type="button" className="chip" onClick={rollStats}>
             Roll 4d6
           </button>
+          <button type="button" className={`chip${method === "point-buy" ? " chip-active" : ""}`} onClick={() => setMethod("point-buy")}>
+            Point buy
+          </button>
         </div>
       </div>
 
@@ -269,7 +285,9 @@ export default function CharacterCreator({ token, playerName }: Props) {
           <label className="ability" key={ability}>
             <span className="ability-label">{ability.toUpperCase()}</span>
             <select aria-label={`${ABILITY_LABELS[ability]} base score`} value={abilities[ability]} onChange={(event) => assignScore(ability, Number(event.target.value))}>
-              {[...new Set(Object.values(abilities))].sort((a, b) => b - a).map((score) => <option key={score}>{score}</option>)}
+              {method === "point-buy"
+                ? POINT_BUY_SCORES.map((score) => <option key={score} disabled={pointBuyCost({ ...abilities, [ability]: score }) > POINT_BUY_BUDGET}>{score}</option>)
+                : [...new Set(Object.values(abilities))].sort((a, b) => b - a).map((score) => <option key={score}>{score}</option>)}
             </select>
             <strong className="ability-score">{preview.abilities[ability]}</strong>
             <span className="ability-mod">{signed(mod(preview.abilities[ability]))}</span>

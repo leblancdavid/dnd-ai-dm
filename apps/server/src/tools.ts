@@ -50,14 +50,18 @@ import {
   characterSpells,
   characterWeapon,
   clearGuidingLight,
+  clearMockery,
+  isUndeadOrConstruct,
+  monsterStats,
   canConcentrate,
+  canTargetCombatant,
   combatArmorClass,
   combatAttackMode,
   combatCheckMode,
   combatSaveMode,
   combatTurn,
   encounterCoverBonus,
-  encounterDistance,
+  encounterEffectDistance,
   encounterLayout,
   parseDice,
   pendingCombatReaction,
@@ -66,7 +70,9 @@ import {
   rollDice,
   rollExpression,
   randomId,
+  rangedAttackThreatened,
   resolveCombatDamage,
+  revealCombatant,
   resolveRolledAttack,
   resolveSpellBurst,
   resolveCombatDeathSave,
@@ -632,6 +638,7 @@ export function buildTools(
           );
         }
         if (!canConcentrate(attacker)) return fail(`${attacker.name} cannot act.`);
+        if (!canTargetCombatant(combat, attacker, target)) return fail("The target is hidden from the attacker or behind total cover.");
         const downedHero = target.kind === "pc" && target.hp === 0 && lifeAtZero(target)?.status !== "dead";
         if (target.hp <= 0 && !downedHero) return fail(`${target.name} is dead.`);
 
@@ -657,7 +664,7 @@ export function buildTools(
         const spent = spendWeaponAttack(inspirationChoice ? { ...turn, pendingAttack: undefined } : turn, character);
         if (!spent.ok) return fail(spent.error);
         const weapon = characterWeapon(character);
-        const distance = encounterDistance(combat, attacker, target);
+        const distance = encounterEffectDistance(combat, attacker, target);
         const range = weapon.range ?? 5;
         if (distance !== null && distance > (weapon.longRange ?? range)) {
           return fail(`${target.name} is out of range for ${weapon.name}.`);
@@ -670,7 +677,8 @@ export function buildTools(
         }
         const attacking = reckless ? { ...attacker, reckless: true } : attacker;
         const hasAdvantage = advantage || downedHero || (strengthMelee && attacking.reckless);
-        const mode = combatAttackMode(attacker, target, hasAdvantage, longRange || weapon.heavyDisadvantage, distance ?? range);
+        const threatened = Boolean(weapon.range && rangedAttackThreatened(combat, attacker));
+        const mode = combatAttackMode(attacker, target, hasAdvantage, longRange || weapon.heavyDisadvantage || threatened, distance ?? range, combat);
         const modifier = weapon.modifier + (strengthMelee && attacking.rage ? rageDamage(character.level) : 0);
         const parsed = parseDice(weapon.damage);
         if (!parsed) return fail("The weapon has an invalid damage expression.");
@@ -682,7 +690,7 @@ export function buildTools(
           ctx.saveCombat({
             ...combat,
             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled } },
-            combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? attacking : candidate),
+            combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? clearMockery(attacking) : candidate),
           });
           return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true });
         }
@@ -695,7 +703,10 @@ export function buildTools(
         const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6) : null;
         const dealt = Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0));
         const { target: wounded, concentration, damage: appliedDamage } = resolveCombatDamage(afterAttack, dealt, outcome.critical, undefined, weapon.damageType);
-        const attackerAfter = inspiration ? { ...attacking, inspiration: undefined } : attacking;
+        const attackerAfter = clearMockery(revealCombatant({
+          ...attacking,
+          ...(inspiration && { inspiration: undefined }),
+        }));
         const nextCombat: CombatState = {
           ...combat,
           turn: { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
@@ -817,7 +828,7 @@ export function buildTools(
 
         const combat = ctx.combat?.active ? ctx.combat : null;
         if (pendingCombatReaction(combat)) return fail("Resolve the pending attack reaction first.");
-        if (spell.concentration && !combat) return fail(`${spell.name} is tracked during combat only.`);
+        if ((spell.concentration || spell.key === "vicious_mockery") && !combat) return fail(`${spell.name} is tracked during combat only.`);
         if (spell.areaRadiusFeet) {
           if (!combat?.layout) return fail(`${spell.name} needs a positioned encounter.`);
           if (!zoneId || targetId !== undefined) return fail(`Choose a center zone for ${spell.name}, without an individual target.`);
@@ -861,14 +872,21 @@ export function buildTools(
           }
         }
 
-        if (combat?.layout && target) {
+        if (combat && target) {
           const caster = currentCombatant(combat);
           const defender = findCombatant(target);
+          if (!caster || !defender || !canTargetCombatant(combat, caster, defender, spell)) {
+            return fail(`${spell.name} cannot reach or see its target.`);
+          }
+          if (spell.resolution === "heal" && isUndeadOrConstruct(defender)) {
+            return fail(`${spell.name} cannot heal undead or constructs.`);
+          }
+          const distance = encounterEffectDistance(combat, caster, defender);
           const range = spellRangeFeet(spell);
-          if (range === null) {
+          if (distance !== null && range === null) {
             return fail(`${spell.name} needs area adjudication on a positioned encounter.`);
           }
-          if (!caster || !defender || (encounterDistance(combat, caster, defender) ?? Infinity) > range) {
+          if (distance !== null && range !== null && distance > range) {
             return fail(`${spell.name}'s target is out of range.`);
           }
         }
@@ -895,7 +913,14 @@ export function buildTools(
 
         const finish = (summary: string, extra: Record<string, unknown>, updatedCombat = ctx.combat) => {
           if (spentTurn && updatedCombat?.active) {
-            const next = { ...updatedCombat, turn: spentTurn };
+            const next = {
+              ...updatedCombat, turn: spentTurn,
+              combatants: updatedCombat.combatants.map((actor) => {
+                if (actor.id !== character.id) return actor;
+                const revealed = revealCombatant(actor);
+                return spell.resolution === "attack" ? clearMockery(revealed) : revealed;
+              }),
+            };
             ctx.saveCombat(currentCombatant(next)?.hp === 0 ? advanceTurn(next).state : next);
           }
           if (slotsUsed) ctx.saveCharacter({ ...(ctx.actingCharacter ?? character), slotsUsed });
@@ -979,12 +1004,14 @@ export function buildTools(
           const current = combat ? currentCombatant(combat) : null;
           const ac = combat && defender ? combatArmorClass(combat, defender, current ?? undefined) : baseAc;
           const downedHero = defender?.kind === "pc" && defender.hp === 0;
-          const distance = current && defender && combat ? encounterDistance(combat, current, defender) : null;
+          const distance = current && defender && combat ? encounterEffectDistance(combat, current, defender) : null;
           const outcome = rollAttack({
             attackBonus: bonus,
             targetAc: ac,
             damage: damageExpression,
-            mode: combatAttackMode(current, defender, advantage || downedHero, false, distance ?? spellRangeFeet(spell)),
+            mode: combatAttackMode(current, defender, advantage || downedHero,
+              Boolean(current && combat && spell.attackType === "ranged" && rangedAttackThreatened(combat, current)),
+              distance ?? spellRangeFeet(spell), combat ?? undefined),
             criticalOnHit: downedHero && (distance ?? spellRangeFeet(spell) ?? Infinity) <= 5,
           });
           if (!outcome.hit) {
@@ -1035,13 +1062,20 @@ export function buildTools(
         }
 
         if (spell.resolution === "save" && target) {
+          const defender = combat ? findCombatant(target) : null;
+          const blight = spell.key === "blight";
+          const mockery = spell.key === "vicious_mockery";
+          if (defender && ((blight && isUndeadOrConstruct(defender)) || (mockery && defender.conditions.includes("deafened")))) {
+            return finish(`${caster.name} casts ${spell.name}, but ${defender.name} is unaffected.${slotNote}`,
+              { spell: spell.key, slotLevel: slotUsed, damage: 0 });
+          }
+          const blightsPlant = blight && defender && monsterStats(defender)?.creatureType === "plant";
           const dc = spellSaveDC(caster);
           const ability = spell.saveAbility;
-          const damage = spellDamageRoll(spell, caster.level, castLevel);
+          const damage = spellDamageRoll(spell, caster.level, castLevel, blightsPlant ? () => 1 - Number.EPSILON : undefined);
           if (dc === null || !ability || !damage) {
             return fail(`Could not resolve the saving throw for ${spell.name}.`);
           }
-          const defender = combat ? findCombatant(target) : null;
           const attacker = combat ? currentCombatant(combat) : null;
           const cover = combat && attacker && defender && ability === "dex" && spell.key !== "sacred_flame"
             ? encounterCoverBonus(combat, attacker, defender)
@@ -1049,13 +1083,18 @@ export function buildTools(
           const save = automaticallyFailsCombatSave(defender, ability) ? null : savingThrow({
             modifier: targetSaveModifier(target, ability) + cover,
             dc,
-            mode: combatSaveMode(defender, ability),
+            mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability),
           });
           const saveNote = save
             ? `${ABILITY_LABELS[ability]} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`
             : `${ABILITY_LABELS[ability]} save automatically fails (DC ${dc})`;
           const dealt = save?.success ? (spell.halfOnSave ? Math.floor(damage.total / 2) : 0) : damage.total;
-          const hit = dealt > 0 ? damageTarget(target, dealt, false, spell.damageType) : null;
+          let effect = "";
+          const hit = dealt > 0 ? damageTarget(target, dealt, false, spell.damageType, (damaged) => {
+            if (!mockery || !combat || (damaged.kind === "monster" && damaged.hp === 0) || lifeAtZero(damaged)?.status === "dead") return damaged;
+            effect = " The target's next attack roll before the end of its next turn has disadvantage.";
+            return { ...damaged, mockeryExpiresRound: combat.round + Number(damaged.id === caster.id) };
+          }) : null;
           const targetName =
             hit?.name ??
             (ctx.combat?.active
@@ -1066,7 +1105,7 @@ export function buildTools(
             ? ` ${targetName} takes ${hit.damage} ${spell.damageType ?? ""} damage and is at ${hit.hp}/${hit.maxHp}${hit.life ? ` and is ${hit.life.status}` : hit.downed ? " and is down" : ""}.`
             : ` ${targetName} takes no damage.`;
           return finish(
-            `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${describeConcentration(targetName, hit?.concentration)}${slotNote}`,
+            `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${effect}${describeConcentration(targetName, hit?.concentration)}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,

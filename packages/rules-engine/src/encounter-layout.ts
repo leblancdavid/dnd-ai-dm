@@ -11,11 +11,28 @@ const groundSpeeds: Partial<Record<MonsterKey, number>> = {
   zombie: 20,
   dire_wolf: 50,
   ogre: 40,
+  jackal: 40,
+  awakened_shrub: 20,
 };
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
   const spacing = preset === "close-quarters" ? 5 : 20;
   const barricaded = preset === "barricaded-approach";
+  if (preset === "shadowed-ruins") return {
+    zones: [
+      { id: "exit", name: "Around the corner", exit: true },
+      { id: "party", name: "Courtyard" },
+      { id: "middle", name: "Foggy rubble", obscured: "heavy", threeQuartersCover: true },
+      { id: "enemy", name: "Broken arch" },
+    ],
+    paths: [
+      { from: "exit", to: "party", feet: 10, blocksLineOfEffect: true },
+      { from: "party", to: "middle", feet: 10 },
+      { from: "middle", to: "enemy", feet: 5 },
+    ],
+    partyStart: "party",
+    enemyStart: "enemy",
+  };
   return {
     zones: [
       { id: "exit", name: "Exit", exit: true },
@@ -33,8 +50,9 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
   };
 }
 
-function adjacentPaths(layout: EncounterLayout, zoneId: string) {
-  return layout.paths.flatMap(({ from, to, feet, difficult }) => {
+function adjacentPaths(layout: EncounterLayout, zoneId: string, clearPath = false) {
+  return layout.paths.flatMap(({ from, to, feet, difficult, blocksLineOfEffect }) => {
+    if (clearPath && blocksLineOfEffect) return [];
     const moveCost = difficult ? feet * 2 : feet;
     if (from === zoneId) return [{ zoneId: to, feet, moveCost }];
     if (to === zoneId) return [{ zoneId: from, feet, moveCost }];
@@ -43,7 +61,7 @@ function adjacentPaths(layout: EncounterLayout, zoneId: string) {
 }
 
 /** Shortest combined path length; zones have no internal distances. */
-export function zoneDistance(layout: EncounterLayout, from: string, to: string): number {
+export function zoneDistance(layout: EncounterLayout, from: string, to: string, clearPath = false): number {
   const remaining = new Set(layout.zones.map(({ id }) => id));
   if (!remaining.has(from) || !remaining.has(to)) return Infinity;
   const distances = new Map([[from, 0]]);
@@ -58,7 +76,7 @@ export function zoneDistance(layout: EncounterLayout, from: string, to: string):
     }
     if (nearest === undefined || nearest === to) return distance;
     remaining.delete(nearest);
-    for (const path of adjacentPaths(layout, nearest)) {
+    for (const path of adjacentPaths(layout, nearest, clearPath)) {
       const next = distance + path.feet;
       if (next < (distances.get(path.zoneId) ?? Infinity)) distances.set(path.zoneId, next);
     }
@@ -74,7 +92,28 @@ export function encounterDistance(state: CombatState, from: Combatant, to: Comba
 /** The zone model treats a barricade as half cover from every other zone. */
 export function encounterCoverBonus(state: CombatState, source: Combatant, target: Combatant): number {
   if (!source.zoneId || !target.zoneId || source.zoneId === target.zoneId) return 0;
-  return state.layout?.zones.some(({ id, halfCover }) => id === target.zoneId && halfCover) ? 2 : 0;
+  const zone = state.layout?.zones.find(({ id }) => id === target.zoneId);
+  return zone?.threeQuartersCover ? 5 : zone?.halfCover ? 2 : 0;
+}
+
+export function encounterEffectDistance(state: CombatState, source: Combatant, target: Combatant): number | null {
+  if (!state.layout) return null;
+  return source.zoneId && target.zoneId ? zoneDistance(state.layout, source.zoneId, target.zoneId, true) : Infinity;
+}
+
+export function hasClearPath(state: CombatState, source: Combatant, target: Combatant): boolean {
+  return Number.isFinite(encounterEffectDistance(state, source, target) ?? 0);
+}
+
+export function isHiddenFrom(target: Combatant, observer: Combatant): boolean {
+  return target.hiding?.from.includes(observer.id) ?? false;
+}
+
+export function canSeeCombatant(state: CombatState, observer: Combatant, target: Combatant): boolean {
+  if (observer.id === target.id) return true;
+  return !observer.conditions.some((condition) => condition === "blinded" || condition === "unconscious") &&
+    !target.conditions.includes("invisible") && !state.layout?.zones.some(({ id, obscured }) => id === target.zoneId && obscured) &&
+    hasClearPath(state, observer, target) && !isHiddenFrom(target, observer);
 }
 
 export function encounterSpeed(actor: Combatant): number {

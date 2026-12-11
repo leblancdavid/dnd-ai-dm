@@ -1,8 +1,16 @@
 import { characterSupplies, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
-import { armorClassFor, canEquipArmor, CLASS_PRESETS, gearName, isGearWeapon } from "./character";
+import { armorClassFor, canEquipArmor, canEquipShield, CLASS_PRESETS, gearName, isGearWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
-import { restoreSpellSlots } from "./spells";
+import { restoreSpellSlots, spellSlotsFor } from "./spells";
 import { healHero } from "./vitality";
+
+export function arcaneRecoveryOptions(character: Character) {
+  const budget = character.className === "wizard" && !character.supplies?.arcaneRecoverySpent
+    ? Math.ceil(character.level / 2) : 0;
+  const slots = spellSlotsFor(character.className, character.level).slice(0, Math.min(budget, 5))
+    .map((maximum, index) => Math.min(maximum, character.slotsUsed[index] ?? 0));
+  return { budget, slots };
+}
 
 export function useSupplies(character: Character, input: Exclude<UseSuppliesInput, { kind: "lay-on-hands" }>, rng: Rng = defaultRng) {
   const supplies = characterSupplies(character);
@@ -15,20 +23,29 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     if (item && !equipment.items.includes(item)) return { ok: false as const, error: "That item is not in this hero's pack." };
     if (slot === "weapon" && (!item || isGearWeapon(item))) {
       equipment.weapon = item;
-    } else if (slot === "armor" && (!item || !isGearWeapon(item))) {
+    } else if (slot === "armor" && (!item || (item !== "shield" && !isGearWeapon(item)))) {
       if (item && !canEquipArmor(character.className, item)) {
         return { ok: false as const, error: "This hero is not proficient with that armor." };
       }
       equipment.armor = item;
+    } else if (slot === "shield" && (!item || item === "shield")) {
+      if (item && !canEquipShield(character.className)) {
+        return { ok: false as const, error: "This hero is not proficient with shields." };
+      }
+      equipment.shield = item;
     } else {
       return { ok: false as const, error: "Choose an item that fits that equipment slot." };
+    }
+    if (equipment.shield && weaponForEquipment(character, equipment.weapon).twoHanded) {
+      return { ok: false as const, error: "A shield and a two-handed weapon cannot be equipped together." };
     }
     if ((supplies.equipment?.[slot] ?? null) === equipment[slot]) {
       return { ok: false as const, error: "That equipment slot is already set." };
     }
-    const ac = armorClassFor(CLASS_PRESETS[character.className], character.abilities, equipment.armor, character.lineage);
+    const ac = armorClassFor(CLASS_PRESETS[character.className], character.abilities, equipment.armor, character.lineage, equipment.shield);
     const target = { ...character, ac, supplies: { ...next, equipment } };
-    return { ok: true as const, target, roll: null, action: item ? `equips ${gearName(item)}` : `returns to their starting ${slot}` };
+    const action = item ? `equips ${gearName(item)}` : slot === "shield" ? "removes their shield" : `returns to their starting ${slot}`;
+    return { ok: true as const, target, roll: null, action };
   }
   if (character.hp === character.maxHp && (input.kind !== "short-rest" || input.hitDice > 0)) {
     return { ok: false as const, error: "That hero is already at full health." };
@@ -55,7 +72,16 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const regainedPactSlots = character.className === "warlock" && character.slotsUsed.some((used) => used > 0);
   const regainedInspiration = character.className === "bard" && character.level >= 5 && (next.inspirationSpent ?? 0) > 0;
   const regainedActionSurge = character.className === "fighter" && (next.actionSurgeSpent ?? 0) > 0;
-  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge) {
+  const recoverSlots = input.recoverSlots ?? [];
+  const recoveredSlotLevels = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
+  if (recoveredSlotLevels > 0) {
+    const { budget, slots } = arcaneRecoveryOptions(character);
+    if (recoveredSlotLevels > budget || recoverSlots.some((count, index) => count > (slots[index] ?? 0))) {
+      return { ok: false as const, error: "Arcane Recovery is unavailable or the selected expended slots exceed its limit." };
+    }
+    next.arcaneRecoverySpent = true;
+  }
+  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge && !recoveredSlotLevels) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
@@ -66,19 +92,21 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const modifier = abilityModifier(character.abilities.con);
   const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
   const healing = roll?.rolls.reduce((total, die) => total + Math.max(0, die + modifier), 0) ?? 0;
-  const rested = regainedPactSlots ? restoreSpellSlots(character) : character;
+  const rested = recoveredSlotLevels
+    ? { ...character, slotsUsed: character.slotsUsed.map((used, index) => used - (recoverSlots[index] ?? 0)) }
+    : regainedPactSlots ? restoreSpellSlots(character) : character;
   const target = healHero({ ...rested, supplies: next }, healing);
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
   return {
     ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action,
-    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge,
+    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, recoveredSlotLevels,
   };
 }
 
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
-    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent) return character;
+    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent) return character;
   return {
     ...character,
     supplies: {
@@ -90,6 +118,7 @@ export function recoverLongRestSupplies(character: Character): Character {
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),
       ...(supplies.actionSurgeSpent && { actionSurgeSpent: 0 }),
       ...(supplies.layOnHandsSpent && { layOnHandsSpent: 0 }),
+      ...(supplies.arcaneRecoverySpent && { arcaneRecoverySpent: false }),
     },
   };
 }

@@ -12,6 +12,7 @@ export interface WeaponPreset {
   ability: Ability;
   finesse?: boolean;
   heavy?: boolean;
+  twoHanded?: boolean;
   range?: number;
   longRange?: number;
 }
@@ -63,6 +64,7 @@ export function isGearWeapon(item: GearKey): item is NonNullable<Equipment["weap
 }
 
 export function gearName(item: GearKey): string {
+  if (item === "shield") return "Shield";
   return isGearWeapon(item) ? WEAPONS[item].name : ARMOR[item].name;
 }
 
@@ -71,9 +73,17 @@ export function canEquipArmor(className: ClassName, armor: NonNullable<Equipment
   return classes.includes(className);
 }
 
+export function canEquipShield(className: ClassName): boolean {
+  return MEDIUM_ARMOR_CLASSES.includes(className);
+}
+
+export function weaponForEquipment(character: Pick<Character, "className" | "lineage">, equipped?: Equipment["weapon"]): WeaponPreset {
+  return equipped ? WEAPONS[equipped] : startingWeapon(character);
+}
+
 export function characterWeapon(character: Pick<Character, "className" | "abilities" | "supplies" | "proficiencyBonus" | "lineage">) {
   const equipped = character.supplies?.equipment?.weapon;
-  const weapon: WeaponPreset = equipped ? WEAPONS[equipped] : startingWeapon(character);
+  const weapon = weaponForEquipment(character, equipped);
   const { className, abilities, lineage } = character;
   const proficiency = equipped ? WEAPON_PROFICIENCIES[equipped] : undefined;
   const ancestryProficient = (lineage?.key === "high_elf" && (equipped === "longsword" || equipped === "shortsword")) ||
@@ -110,6 +120,13 @@ export interface ClassPreset {
 }
 
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8] as const;
+export const POINT_BUY_BUDGET = 27;
+export const POINT_BUY_SCORES = [8, 9, 10, 11, 12, 13, 14, 15] as const;
+const POINT_BUY_COSTS = [0, 1, 2, 3, 4, 5, 7, 9] as const;
+
+export function pointBuyCost(abilities: Character["abilities"]): number {
+  return Object.values(abilities).reduce((cost, score) => cost + (POINT_BUY_COSTS[score - 8] ?? Infinity), 0);
+}
 
 export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
   fighter: {
@@ -175,7 +192,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["str", "dex"],
     skills: ["survival", "nature", "perception"],
     armor: { base: 12, addDex: true },
-    weapon: { name: "Longbow", damage: "1d8", damageType: "piercing", ability: "dex", range: 150, longRange: 600, heavy: true },
+    weapon: { name: "Longbow", damage: "1d8", damageType: "piercing", ability: "dex", range: 150, longRange: 600, heavy: true, twoHanded: true },
     spellcasting: "wis",
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "A wilderness hunter who reads tracks, terrain and the moods of beasts.",
@@ -189,7 +206,7 @@ export const CLASS_PRESETS: Record<ClassName, ClassPreset> = {
     saveProficiencies: ["str", "con"],
     skills: ["athletics", "survival", "intimidation"],
     armor: { base: 10, addDex: true, addCon: true },
-    weapon: { name: "Greataxe", damage: "1d12", damageType: "slashing", ability: "str", heavy: true },
+    weapon: { name: "Greataxe", damage: "1d12", damageType: "slashing", ability: "str", heavy: true, twoHanded: true },
     asiLevels: [4, 8, 12, 16, 19],
     blurb: "Unarmoured fury. The biggest hit die and the loudest entrance.",
   },
@@ -453,14 +470,16 @@ export function armorClassFor(
   abilities: Record<Ability, number>,
   equipped?: Equipment["armor"],
   lineage?: Lineage,
+  shield?: Equipment["shield"],
 ): number {
   const dexMod = abilityModifier(abilities.dex);
-  if (equipped) return ARMOR[equipped].base + Math.min(dexMod, ARMOR[equipped].maxDex);
+  const shieldBonus = shield ? 2 : 0;
+  if (equipped) return ARMOR[equipped].base + Math.min(dexMod, ARMOR[equipped].maxDex) + shieldBonus;
   const armor = lineage && preset.key === "cleric"
     ? { base: 14, addDex: true, maxDex: 2 }
     : preset.armor;
   return (
-    armor.base +
+    armor.base + shieldBonus +
     (armor.addDex ? Math.min(dexMod, armor.maxDex ?? Infinity) : 0) +
     (armor.addCon ? abilityModifier(abilities.con) : 0) +
     (armor.addWis ? abilityModifier(abilities.wis) : 0)
@@ -651,7 +670,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
       abilities,
       maxHp,
       hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
-      ac: armorClassFor(preset, abilities, character.supplies?.equipment?.armor, character.lineage),
+      ac: armorClassFor(preset, abilities, character.supplies?.equipment?.armor, character.lineage, character.supplies?.equipment?.shield),
       asiTaken: character.asiTaken + 1,
     }),
   };
@@ -739,7 +758,7 @@ export function applyFeat<T extends FeatTaker>(
       skills,
       maxHp,
       hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
-      ac: armorClassFor(preset, character.abilities, character.supplies?.equipment?.armor, character.lineage),
+      ac: armorClassFor(preset, character.abilities, character.supplies?.equipment?.armor, character.lineage, character.supplies?.equipment?.shield),
       asiTaken: character.asiTaken + 1,
     },
   };

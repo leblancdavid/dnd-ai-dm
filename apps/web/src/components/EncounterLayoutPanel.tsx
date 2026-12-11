@@ -12,7 +12,7 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
           const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
           return (
             <li key={zone.id}>
-              <strong>{zone.name}{zone.halfCover ? " (half cover)" : ""}:</strong>{" "}
+              <strong>{zone.name}{zone.threeQuartersCover ? " (three-quarters cover)" : zone.halfCover ? " (half cover)" : ""}{zone.obscured ? " · heavily obscured" : ""}:</strong>{" "}
               {occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}
             </li>
           );
@@ -21,8 +21,9 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
       <details>
         <summary>Paths and distances</summary>
         <ul>
-          {layout.paths.map(({ from, to, feet, difficult }, index) => (
-            <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft{difficult ? ` (${feet * 2} ft movement)` : ""}</li>
+          {layout.paths.map(({ from, to, feet, difficult, blocksLineOfEffect }, index) => (
+            <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft{difficult ? ` (${feet * 2} ft movement)` : ""}
+              {blocksLineOfEffect ? " · blocks direct attacks and spells" : ""}</li>
           ))}
         </ul>
         <p className="muted small">Use Retreat at an exit to leave the encounter. Moving out of reach can provoke an opportunity attack.</p>

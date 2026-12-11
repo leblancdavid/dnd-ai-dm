@@ -98,7 +98,8 @@ export default function AbilityIncreasePanel({
     character.level,
     character.feats,
   );
-  const previewAc = armorClassFor(preset, previewAbilities, character.supplies?.equipment?.armor);
+  const equipment = character.supplies?.equipment;
+  const previewAc = armorClassFor(preset, previewAbilities, equipment?.armor, character.lineage, equipment?.shield);
   const hpDelta = previewMaxHp - character.maxHp;
   const acDelta = previewAc - character.ac;
 

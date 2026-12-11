@@ -89,6 +89,8 @@ export const SPELL_KEYS = [
   "fireball",
   "shield",
   "poison_spray",
+  "vicious_mockery",
+  "blight",
 ] as const;
 export type SpellKey = (typeof SPELL_KEYS)[number];
 export const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -184,6 +186,7 @@ export const CharacterSuppliesSchema = z.object({
   inspirationSpent: z.number().int().nonnegative().safe().optional(),
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
+  arcaneRecoverySpent: z.boolean().optional(),
   equipment: EquipmentSchema.optional(),
 });
 export type CharacterSupplies = z.infer<typeof CharacterSuppliesSchema>;
@@ -200,13 +203,14 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("equip"),
     revision: CharacterSuppliesSchema.shape.revision,
-    slot: z.enum(["weapon", "armor"]),
+    slot: z.enum(["weapon", "armor", "shield"]),
     item: GearKeySchema.nullable(),
   }),
   z.object({
     kind: z.literal("short-rest"),
     revision: CharacterSuppliesSchema.shape.revision,
     hitDice: z.number().int().min(0).max(20),
+    recoverSlots: z.array(z.number().int().min(0).max(4)).max(5).optional(),
   }),
 ]);
 export type UseSuppliesInput = z.infer<typeof UseSuppliesSchema>;
@@ -330,6 +334,10 @@ export const InspirationSchema = z.object({
   sides: z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]),
   expiresRound: roundNumber,
 });
+export const HidingSchema = z.object({
+  stealth: z.number().int(),
+  from: z.array(z.string().min(1).max(200)).min(1),
+});
 
 export interface Combatant {
   id: string;
@@ -358,6 +366,8 @@ export interface Combatant {
   tookDamage?: boolean;
   reckless?: boolean;
   inspiration?: z.infer<typeof InspirationSchema>;
+  hiding?: z.infer<typeof HidingSchema>;
+  mockeryExpiresRound?: number;
 }
 
 export interface CombatState {
@@ -425,6 +435,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("dash"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("disengage"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
+  z.object({ kind: z.literal("hide"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("action-surge"), turnId: z.string().min(1) }),
@@ -609,6 +620,7 @@ export const NewCharacterSchema = z.object({
   ancestry: z.string().trim().min(1).max(60),
   className: ClassNameSchema,
   abilities: AbilityScoresSchema.optional(),
+  abilityMethod: z.enum(["standard", "rolled", "point-buy"]).optional(),
   lineage: LineageSchema.optional(),
   classSkills: z.array(SkillSchema).optional(),
   backstory: z.string().trim().max(2000).optional(),

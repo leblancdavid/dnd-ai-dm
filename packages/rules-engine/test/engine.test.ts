@@ -15,6 +15,8 @@ import {
   BESTIARY,
   CLASS_PRESETS,
   combatAttackMode,
+  canTargetCombatant,
+  canSeeCombatant,
   combatArmorClass,
   combatCheckMode,
   combatSaveMode,
@@ -23,6 +25,8 @@ import {
   createCharacterDraft,
   damageHero,
   encounterLayout,
+  encounterDistance,
+  encounterEffectDistance,
   encounterCoverBonus,
   featHpBonus,
   formatMonsterSaves,
@@ -36,6 +40,7 @@ import {
   parseDice,
   passiveSkillScore,
   pendingAbilityIncreases,
+  pointBuyCost,
   proficiencyBonus,
   removeCombatant,
   resolveMonsterTurn,
@@ -46,6 +51,7 @@ import {
   resolveRetreat,
   rollAbilitiesFor,
   rollAttack,
+  rollCombatHide,
   rollDice,
   rollDeathSave,
   rollExpression,
@@ -120,6 +126,16 @@ const character: Character = {
 };
 
 describe("SRD character builds", () => {
+  it("costs a point-buy spread before ancestry bonuses", () => {
+    const abilities = { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 };
+    expect(pointBuyCost(abilities)).toBe(27);
+    expect(pointBuyCost({ ...abilities, cha: 9 })).toBe(28);
+    expect(pointBuyCost({ ...abilities, str: 16 })).toBe(Infinity);
+    expect(createCharacterDraft({
+      name: "Kael", className: "fighter", ancestry: "Human", lineage: { key: "human" }, abilities,
+    }).abilities.str).toBe(16);
+  });
+
   it("keeps lineage HP through leveling and walking speed in initiative", () => {
     const dwarf: Character = {
       ...character,
@@ -165,6 +181,89 @@ describe("SRD character builds", () => {
 });
 
 describe("supplies and tactical effects", () => {
+  it("restores a chosen mix of expended wizard slots once between long rests", () => {
+    const wizard: Character = { ...character, className: "wizard", level: 7, slotsUsed: [2, 1, 1, 1] };
+    const rest = { kind: "short-rest" as const, revision: 0, hitDice: 0 };
+    expect(useSupplies(wizard, { ...rest, recoverSlots: [1, 0, 0, 1] }).ok).toBe(false);
+    expect(useSupplies(wizard, { ...rest, recoverSlots: [3] }).ok).toBe(false);
+    const recovered = useSupplies(wizard, { ...rest, recoverSlots: [2, 1] });
+    if (!recovered.ok) throw new Error(recovered.error);
+    expect(recovered.target.slotsUsed).toEqual([0, 0, 1, 1]);
+    expect(useSupplies(recovered.target, { ...rest, revision: 1, recoverSlots: [0, 0, 1] }).ok).toBe(false);
+    expect(recoverLongRestSupplies(recovered.target).supplies?.arcaneRecoverySpent).toBe(false);
+    expect(useSupplies({ ...wizard, className: "cleric" }, { ...rest, recoverSlots: [1] }).ok).toBe(false);
+  });
+
+  it("keeps shield AC through leveling and requires a free weapon hand", () => {
+    const ranger: Character = {
+      ...character, className: "ranger",
+      supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, equipment: { items: ["shield", "shortsword"], armor: null, weapon: null } },
+    };
+    const shield = { kind: "equip" as const, revision: 0, slot: "shield" as const, item: "shield" as const };
+    expect(useSupplies(ranger, shield).ok).toBe(false);
+    const sword = useSupplies(ranger, { ...shield, slot: "weapon", item: "shortsword" });
+    if (!sword.ok) throw new Error(sword.error);
+    const equipped = useSupplies(sword.target, { ...shield, revision: 1 });
+    if (!equipped.ok) throw new Error(equipped.error);
+    expect(equipped.target.ac).toBe(sword.target.ac + 2);
+    const leveled = applyLevel({ ...equipped.target, xp: xpForLevel(2) });
+    expect(leveled.levelsGained).toBe(1);
+    expect(leveled.character.ac).toBe(equipped.target.ac);
+    expect(useSupplies(equipped.target, { ...shield, revision: 2, slot: "weapon", item: null }).ok).toBe(false);
+    expect(useSupplies(equipped.target, { ...shield, revision: 2, item: null })).toMatchObject({ target: { ac: sword.target.ac } });
+  });
+
+  it("applies monster immunity, vulnerability, and resistance through damage resolution", () => {
+    const state = startCombat({
+      characters: [character], monsters: [{ kind: "skeleton", count: 1 }, { kind: "awakened_shrub", count: 1 }],
+      rng: seq(),
+    });
+    const skeleton = state.combatants.find(({ monsterKind }) => monsterKind === "skeleton")!;
+    const shrub = state.combatants.find(({ monsterKind }) => monsterKind === "awakened_shrub")!;
+    expect(resolveCombatDamage(skeleton, 5, false, seq(), "poison").target.hp).toBe(skeleton.hp);
+    expect(resolveCombatDamage(skeleton, 5, false, seq(), "bludgeoning").damage).toBe(10);
+    expect(resolveCombatDamage(shrub, 5, false, seq(), "piercing").damage).toBe(2);
+    expect(resolveCombatDamage(shrub, 5, false, seq(), "fire").damage).toBe(10);
+  });
+
+  it("distinguishes fog, partial cover, and total cover from movement distance", () => {
+    const state = startCombat({
+      characters: [character], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("shadowed-ruins"), rng: seq(0.99, 0),
+    });
+    const [hero, ogre] = state.combatants;
+    const inFog = { ...hero, zoneId: "middle" };
+    const aroundCorner = { ...hero, zoneId: "exit" };
+    expect(encounterCoverBonus(state, ogre, inFog)).toBe(5);
+    expect(canSeeCombatant(state, ogre, inFog)).toBe(false);
+    expect(canSeeCombatant(state, inFog, ogre)).toBe(true);
+    expect(canTargetCombatant(state, ogre, inFog)).toBe(true);
+    expect(canTargetCombatant(state, ogre, inFog, SPELLS.sacred_flame)).toBe(false);
+    expect(canTargetCombatant(state, ogre, inFog, SPELLS.fire_bolt)).toBe(true);
+    expect(combatAttackMode(inFog, ogre, false, false, 5, state)).toBe("advantage");
+    expect(encounterDistance(state, aroundCorner, ogre)).toBe(25);
+    expect(encounterEffectDistance(state, aroundCorner, ogre)).toBe(Infinity);
+    expect(canTargetCombatant(state, aroundCorner, ogre)).toBe(false);
+  });
+
+  it("compares one Stealth roll against each observer's passive Perception", () => {
+    const rogue = { ...character, className: "rogue" as const, skills: ["stealth" as const] };
+    const state = startCombat({
+      characters: [rogue], monsters: [{ kind: "ogre", count: 1 }, { kind: "wolf", count: 1 }],
+      layout: encounterLayout("shadowed-ruins"), rng: seq(0.99, 0, 0),
+    });
+    const hidden = rollCombatHide(state, { ...state.combatants[0], zoneId: "middle" }, rogue, seq(0.3));
+    expect(hidden?.roll.total).toBe(10);
+    const ogre = state.combatants.find(({ monsterKind }) => monsterKind === "ogre")!;
+    expect(hidden?.actor.hiding?.from).toEqual([ogre.id]);
+    expect(rollCombatHide(state, state.combatants[0], rogue, seq(0.99))).toBeNull();
+    if (!hidden) throw new Error("Expected the rogue to hide in the fog.");
+    const moved = resolvePlayerMove({ ...state, combatants: [hidden.actor, ...state.combatants.slice(1)] }, hidden.actor, "party", seq(0.99));
+    if (!moved.ok) throw new Error(moved.error);
+    expect(moved.reactions).toEqual([]);
+    expect(moved.state.combatants[0].hiding).toBeUndefined();
+  });
+
   it("applies Rage to Strength rolls and physical damage, and ends it on an inactive turn", () => {
     const barbarian: Character = { ...character, className: "barbarian", hp: 14, maxHp: 14 };
     const state = startCombat({

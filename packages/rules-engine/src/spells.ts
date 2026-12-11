@@ -32,6 +32,7 @@ export interface Spell {
   castingTime: "action" | "bonus action" | "reaction";
   range: string;
   duration: string;
+  requiresSight?: boolean;
   concentration?: boolean;
   /** Radius about a chosen position in a positioned encounter. */
   areaRadiusFeet?: number;
@@ -112,6 +113,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
   sacred_flame: {
     key: "sacred_flame",
     name: "Sacred Flame",
+    requiresSight: true,
     level: 0,
     school: "evocation",
     classes: ["cleric"],
@@ -127,6 +129,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
   toll_the_dead: {
     key: "toll_the_dead",
     name: "Toll the Dead",
+    requiresSight: true,
     level: 0,
     school: "necromancy",
     classes: ["cleric"],
@@ -142,6 +145,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
   magic_missile: {
     key: "magic_missile",
     name: "Magic Missile",
+    requiresSight: true,
     level: 1,
     school: "evocation",
     classes: ["wizard", "sorcerer"],
@@ -206,6 +210,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
   healing_word: {
     key: "healing_word",
     name: "Healing Word",
+    requiresSight: true,
     level: 1,
     school: "evocation",
     classes: ["bard", "cleric", "druid"],
@@ -310,11 +315,24 @@ export const SPELLS: Record<SpellKey, Spell> = {
     description: "React to a monster's hit for +5 AC against that attack and until your next turn starts.",
   },
   poison_spray: {
-    key: "poison_spray", name: "Poison Spray", level: 0, school: "conjuration",
+    key: "poison_spray", name: "Poison Spray", level: 0, school: "conjuration", requiresSight: true,
     classes: ["druid", "sorcerer", "warlock", "wizard"], castingTime: "action",
     range: "10 feet", duration: "instantaneous", resolution: "save", saveAbility: "con",
     damage: "1d12", damageType: "poison",
     description: "A creature you can see must save against a puff of noxious gas.",
+  },
+  vicious_mockery: {
+    key: "vicious_mockery", name: "Vicious Mockery", level: 0, school: "enchantment",
+    classes: ["bard"], castingTime: "action", range: "60 feet", duration: "instantaneous",
+    requiresSight: true, resolution: "save", saveAbility: "wis", damage: "1d4", damageType: "psychic",
+    description: "A creature that can hear you takes psychic damage on a failed Wisdom save and has disadvantage on its next attack roll before the end of its next turn.",
+  },
+  blight: {
+    key: "blight", name: "Blight", level: 4, school: "necromancy",
+    classes: ["druid", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "30 feet", duration: "instantaneous",
+    requiresSight: true, resolution: "save", saveAbility: "con", damage: "8d8", damageType: "necrotic",
+    halfOnSave: true, upcastDice: 1,
+    description: "Withers a creature for necrotic damage, halved on a successful Constitution save. Plant creatures save at disadvantage and take maximum damage. Undead and constructs are unaffected.",
   },
 };
 

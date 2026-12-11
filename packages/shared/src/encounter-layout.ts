@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach"]);
+export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins"]);
 export type EncounterPreset = z.infer<typeof EncounterPresetSchema>;
 
 const zoneId = z.string().min(1).max(80);
@@ -10,12 +10,15 @@ export const EncounterLayoutSchema = z.object({
     name: z.string().min(1).max(80),
     exit: z.boolean().optional(),
     halfCover: z.boolean().optional(),
+    threeQuartersCover: z.boolean().optional(),
+    obscured: z.literal("heavy").optional(),
   })).min(2).max(20),
   paths: z.array(z.object({
     from: zoneId,
     to: zoneId,
     feet: z.number().int().min(5).max(600).multipleOf(5),
     difficult: z.boolean().optional(),
+    blocksLineOfEffect: z.boolean().optional(),
   })).min(1).max(60),
   partyStart: zoneId,
   enemyStart: zoneId,
