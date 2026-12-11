@@ -12,6 +12,67 @@ async function json<T>(response: APIResponse): Promise<T> {
   return response.json();
 }
 
+test("follows opening audio and resolves suggested and custom answers together", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const code = host.state.campaign.joinCode;
+  await page.goto(`/#/play?code=${code}`);
+  await page.getByLabel("Your name").fill("Scout");
+  const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
+  await page.getByRole("button", { name: "Join the table" }).click();
+  const scout = await (await joined).json() as SessionResponse;
+  const lookout = await json<SessionResponse>(await request.post("/api/join", { data: { code, name: "Lookout" } }));
+  const lookoutHeaders = { authorization: `Bearer ${lookout.token}` };
+  for (const player of [scout, lookout]) {
+    await json(await request.post("/api/table/characters", {
+      headers: { authorization: `Bearer ${player.token}` },
+      data: { name: player.state.me.name, className: "fighter", ancestry: "Human" },
+    }));
+  }
+
+  // Short silent clips exercise real Web Audio playback without downloading Kokoro.
+  const wav = Buffer.alloc(44 + 8000);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24);
+  wav.writeUInt32LE(32000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  await page.route("**/api/table/narration", async (route) => {
+    if (route.request().postDataJSON().prefetch) await route.fulfill({ status: 202 });
+    else await route.fulfill({ contentType: "audio/wav", body: wav });
+  });
+  const warmup = page.waitForRequest((req) => req.url().endsWith("/api/table/narration") && req.postDataJSON().source.opening);
+  await page.getByRole("button", { name: "Read aloud", exact: true }).click();
+  await warmup;
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+
+  const feed = page.locator(".story-feed");
+  await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  const opening = page.getByRole("region", { name: "What do you do first?" });
+  const suggestion = "Ask Mara about her brother";
+  await opening.getByRole("button", { name: suggestion }).click();
+  await expect(opening).toBeHidden();
+  const waiting = await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }));
+  const decision = waiting.play.session.decision!;
+  expect(decision.waitingPlayerIds).toEqual([lookout.state.me.id]);
+  await json(await request.post(`/api/table/decisions/${decision.id}/answer`, {
+    headers: lookoutHeaders, data: { kind: "custom", content: "I watch the road from the window." },
+  }));
+  await expect(feed.getByText(suggestion, { exact: true })).toBeVisible();
+  await expect(feed.getByText("I watch the road from the window.", { exact: true })).toBeVisible();
+  await expect(feed.locator("article:not(.message-draft)").getByText(/The party has answered/)).toBeVisible();
+});
+
 test("enemy options update after moving into melee and spending an attack", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A barricaded road", tone: "heroic" },

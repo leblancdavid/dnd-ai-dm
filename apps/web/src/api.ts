@@ -77,7 +77,7 @@ async function checkResponse(response: Response): Promise<void> {
 async function requestNarration(
   token: string,
   voice: NarratorVoice,
-  source: NarrationSource,
+  source: NarrationSource | { opening: true },
   options: { prefetch?: true; signal?: AbortSignal } = {},
 ): Promise<Response> {
   const response = await fetch("/api/table/narration", {
@@ -185,8 +185,8 @@ export const api = {
     return response.blob();
   },
 
-  prefetchNarration: async (token: string, voice: NarratorVoice, messageId: string) => {
-    await requestNarration(token, voice, { messageId, part: 0 }, { prefetch: true });
+  prefetchNarration: async (token: string, voice: NarratorVoice, source: NarrationSource | { opening: true }) => {
+    await requestNarration(token, voice, source, { prefetch: true });
   },
 
   narration: async (token: string, voice: NarratorVoice, source: NarrationSource, signal: AbortSignal) => {

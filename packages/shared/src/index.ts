@@ -3,6 +3,7 @@ import {
   CampaignLengthSchema,
   DEFAULT_PARTY_RANGE,
   GeneratedBlueprintSchema,
+  OpeningDecisionSchema,
   PartyRangeSchema,
   type CampaignPlan,
   type CampaignPlayView,
@@ -608,7 +609,9 @@ export const ScenarioSchema = z.object({
     .describe("One short, spoiler-free paragraph for players introducing the region, its landscape, and what everyday life feels like there"),
   openingScene: z
     .string().trim().min(1)
-    .describe("Second-person narration that moves from the region to the party's exact location, establishes one immediate problem, and ends with one clear player prompt"),
+    .describe("Second-person narration that moves from the region to the party's exact location and establishes one immediate problem"),
+  openingDecision: OpeningDecisionSchema.optional()
+    .describe("One question and two to four suggested actions tied to the immediate opening scene"),
   quest: z.string().trim().min(1).max(300).describe("The immediate objective that starts the adventure"),
   hooks: z.array(z.string()).describe("Three plot hooks or rumours"),
   npcs: z

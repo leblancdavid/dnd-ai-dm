@@ -123,7 +123,11 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
     setting,
     tone,
     worldIntroduction: "Along the edge of the Reedwater Marsh, towns are built on patches of high ground, and raised roads connect them. Most families make a living fishing or ferrying travelers. When the rains come, a single flooded road can cut a town off from its neighbors.",
-    openingScene: "At dusk, you're in a roadside inn at the edge of the marsh. Its painted sign reads Drowned Lantern. Inside, a woman in a blue apron stands at the window, watching the road.\n\nA deep bell note rolls in from the marsh. The woman turns. “I'm Mara Vell. I keep this inn. My brother followed that sound down the old road this morning, and he hasn't come back. I need someone to find him before the road floods.”\n\nWhat do you do first?",
+    openingScene: "At dusk, you're in a roadside inn at the edge of the marsh. Its painted sign reads Drowned Lantern. Inside, a woman in a blue apron stands at the window, watching the road.\n\nA deep bell note rolls in from the marsh. The woman turns. “I'm Mara Vell. I keep this inn. My brother followed that sound down the old road this morning, and he hasn't come back. I need someone to find him before the road floods.”",
+    openingDecision: {
+      question: "What do you do first?",
+      suggestions: ["Ask Mara about her brother", "Check how quickly the road is flooding", "Follow the old road toward the bell"],
+    },
     quest: "Follow the bell to look for Mara's brother before the old road floods.",
     hooks: [
       "The innkeeper's brother went to silence the bell and has not come back.",

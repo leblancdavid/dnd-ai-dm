@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { storyParagraphs } from "@dnd/shared";
 
 const INLINE = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
 
@@ -23,7 +24,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
  * **bold**, *italic* and `code`. Newlines are preserved inside paragraphs.
  */
 export default function RichText({ text }: { text: string }) {
-  const paragraphs = text.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
+  const paragraphs = storyParagraphs(text);
   if (paragraphs.length === 0) return null;
 
   return (
@@ -31,7 +32,7 @@ export default function RichText({ text }: { text: string }) {
       {paragraphs.map((paragraph, paragraphIndex) => {
         const lines = paragraph.split("\n");
         return (
-          <p key={paragraphIndex}>
+          <p key={paragraphIndex} data-story-paragraph={paragraphIndex}>
             {lines.map((line, lineIndex) => (
               <Fragment key={lineIndex}>
                 {renderInline(line, `${paragraphIndex}-${lineIndex}`)}

@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import type { ChatMessage, ToolEvent } from "@dnd/shared";
+import { useLayoutEffect, useRef } from "react";
+import { storyNarrationParts, type ChatMessage, type NarrationSource, type ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
 import RichText from "./RichText";
 import SceneIllustration from "./SceneIllustration";
@@ -10,6 +10,8 @@ export interface DraftTurn {
   tools: ToolEvent[];
 }
 
+export type SpokenPart = Extract<NarrationSource, { messageId: string }>;
+
 interface Props {
   messages: ChatMessage[];
   draft: DraftTurn | null;
@@ -17,32 +19,56 @@ interface Props {
   visible: boolean;
   token: string;
   canIllustrate?: boolean;
+  speaking: SpokenPart | null;
+  narrationOnly?: boolean;
 }
 
-export default function StoryStream({ messages, draft, myPlayerId, visible, token, canIllustrate }: Props) {
+export default function StoryStream({ messages, draft, myPlayerId, visible, token, canIllustrate, speaking, narrationOnly }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const atOpening = messages.length <= 2 && !draft;
+  const autoScrollTop = useRef(0);
+  const previousPart = useRef<SpokenPart | null>(null);
+  const atOpening = messages.length <= 1 && !draft;
+  const lastMessageId = messages.at(-1)?.id;
+  const spokenText = speaking && !narrationOnly
+    ? messages.find(({ id }) => id === speaking.messageId)?.content
+    : undefined;
 
   const onScroll = () => {
     const element = feed.current;
     if (!element) return;
-    pinned.current =
-      element.scrollHeight - element.scrollTop - element.clientHeight < 200;
+    if (Math.abs(element.scrollTop - autoScrollTop.current) < 1) return;
+    pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = feed.current;
+    const ended = previousPart.current && !speaking;
+    previousPart.current = speaking;
     if (!element || !visible || !pinned.current) return;
-    element.scrollTop = atOpening ? 0 : element.scrollHeight;
-  }, [visible, atOpening, messages.length, draft?.text, draft?.tools]);
+
+    if (speaking) {
+      const article = element.querySelector(`[data-message-id="${CSS.escape(speaking.messageId)}"]`);
+      const paragraphIndex = narrationOnly ? speaking.part
+        : storyNarrationParts(spokenText ?? "")[speaking.part]?.paragraph;
+      const paragraph = article?.querySelector(`[data-story-paragraph="${paragraphIndex}"]`) ?? article;
+      if (!paragraph) return;
+      const offset = paragraph.getBoundingClientRect().top - element.getBoundingClientRect().top;
+      if (offset < 0 || offset > element.clientHeight / 2) {
+        element.scrollTop += offset - element.clientHeight / 5;
+      }
+    } else if (!ended) {
+      element.scrollTop = atOpening ? 0 : element.scrollHeight;
+    }
+    autoScrollTop.current = element.scrollTop;
+  }, [visible, atOpening, lastMessageId, draft?.text, draft?.tools, speaking, spokenText, narrationOnly]);
 
   return (
     <div className="story-feed" ref={feed} onScroll={onScroll}>
       {messages.map((message) => {
         if (message.role === "assistant") {
           return (
-            <article key={message.id} className="message message-dm">
+            <article key={message.id} className="message message-dm" data-message-id={message.id}>
               <header className="message-meta">
                 <span className="dm-sigil" aria-hidden="true">
                   20

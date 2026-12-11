@@ -539,6 +539,7 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
     ...(scene && { scene: scene.location }),
     ...(seconds !== undefined && { timer: { endsAt: Date.now() + seconds * 1000 } }),
   };
+  delete play.pendingOpeningDecision;
   if (scene && scenes[0] !== scene) play.session.partyScenes = [scene, ...scenes.filter((group) => group !== scene)];
   return true;
 }
@@ -575,30 +576,44 @@ function expireDecision(campaignId: string, play: CampaignPlay): boolean {
   return true;
 }
 
+function updateAutomaticDecision(campaignId: string, play: CampaignPlay): boolean {
+  const existing = play.session.decision;
+  if (play.session.status !== "active" || (existing && !emptyAutomaticDecision(existing))) return false;
+  if (getCombat(campaignId)?.active) {
+    const changed = Boolean(existing || play.pendingOpeningDecision);
+    play.session.decision = null;
+    delete play.pendingOpeningDecision;
+    return changed;
+  }
+
+  const players = getPlayers(campaignId);
+  const scene = play.session.partyScenes?.[0];
+  const ids = players.filter(({ role, id, characterId }) =>
+    role === "player" && characterId && (!scene || scene.playerIds.includes(id))).map(({ id }) => id);
+  if (existing && ids.length === existing.partyPlayerIds.length && ids.every((id) => existing.partyPlayerIds.includes(id))) return false;
+
+  const prompt = play.pendingOpeningDecision ?? (existing && existing.scene === scene?.location ? existing : null);
+  play.session.decision = null;
+  openDecision(play, {
+    playerId: null,
+    question: prompt?.question ?? (scene ? `What do you do at ${scene.location}?` : "What do you do next?"),
+    suggestions: prompt?.suggestions ?? [],
+  }, players, true);
+  return Boolean(existing || play.session.decision);
+}
+
 function syncAutomaticDecision(campaignId: string): void {
   if (resolving.has(campaignId)) return;
   const play = getCampaignPlay(campaignId);
-  const existing = play.session.decision;
-  if (play.session.status !== "active" || (existing && !emptyAutomaticDecision(existing))) return;
-  if (getCombat(campaignId)?.active) {
-    if (existing) {
-      play.session.decision = null;
-      commitPlayUpdate(campaignId, play, []);
-    }
-  } else {
-    const players = getPlayers(campaignId);
-    const scene = play.session.partyScenes?.[0];
-    const ids = players.filter(({ role, id, characterId }) =>
-      role === "player" && characterId && (!scene || scene.playerIds.includes(id))).map(({ id }) => id);
-    if (existing && ids.length === existing.partyPlayerIds.length && ids.every((id) => existing.partyPlayerIds.includes(id))) return;
-    play.session.decision = null;
-    openDecision(play, {
-      playerId: null,
-      question: scene ? `What do you do at ${scene.location}?` : "What do you do next?",
-      suggestions: [],
-    }, players, true);
-    if (existing || play.session.decision) commitPlayUpdate(campaignId, play, []);
-  }
+  if (updateAutomaticDecision(campaignId, play)) commitPlayUpdate(campaignId, play, []);
+}
+
+function legacyOpeningDecision(opening: string): NonNullable<CampaignPlay["pendingOpeningDecision"]> {
+  const lastLine = opening.trim().split(/\r?\n/).at(-1)?.trim().replace(/\*+/g, "");
+  return {
+    question: lastLine?.endsWith("?") && lastLine.length <= 500 ? lastLine : "What do you do first?",
+    suggestions: ["Look around for clues", "Ask the party what they noticed"],
+  };
 }
 
 function syncSceneRoster(campaignId: string): void {
@@ -829,6 +844,7 @@ async function runTurnChain(
   secretActions: ChatMessage[] = [],
   scene?: string,
   rotateScene = false,
+  answeredDecision?: PlayerDecision,
 ): Promise<void> {
   if (resolving.has(campaignId)) return;
   resolving.add(campaignId);
@@ -881,17 +897,46 @@ async function runTurnChain(
     let stagedScenes: PartyScenes | undefined;
     const messageId = newId();
     let draftText = "";
-    const result = initialInstruction && await runDmTurn({
+    const onEvent = (event: DmEvent) => {
+      // Tools have finished saving their results; publish those changes while
+      // the DM is still streaming the rest of the turn.
+      if (event.type === "tool-result") broadcastState(campaignId);
+      broadcast(campaignId, event);
+      if (event.type !== "text" || narrationDrafts.has(campaignId)) return;
+      draftText += event.value;
+      if (!event.value.includes("\n")) return;
+
+      // Only prepare complete lines, so the cached clip matches the saved
+      // narration even if the next text delta continues a paragraph.
+      const completeText = draftText.slice(0, draftText.lastIndexOf("\n"));
+      const [firstClip] = storyNarration(completeText);
+      if (!firstClip) return;
+      narrationDrafts.set(campaignId, { messageId, firstClip });
+      broadcast(campaignId, { type: "narration-draft", messageId });
+      draftText = "";
+    };
+    const turn = {
       history: getMessages(campaignId).filter(({ privateTo }) => !privateTo),
       plan: play.plan,
       progress: playView(play, actor.id, actor.role).progress,
       context,
+      onEvent,
+    };
+    const result = initialInstruction && await runDmTurn({
+      ...turn,
       tools: buildTools(context, (input) => {
         if (stagedDecision) return "A decision is already queued.";
         const scenes = stagedScenes ?? play.session.partyScenes;
         const check = { ...play, session: { ...play.session, partyScenes: scenes } };
         if (!openDecision(check, input, players)) {
           return "Choose an eligible player seat or a recorded scene with players.";
+        }
+        const next = check.session.decision!;
+        if (answeredDecision && next.scene === answeredDecision.scene &&
+          next.question.toLowerCase() === answeredDecision.question.toLowerCase() &&
+          decisionPlayerIds(next).length === decisionPlayerIds(answeredDecision).length &&
+          decisionPlayerIds(next).every((id) => decisionPlayerIds(answeredDecision).includes(id))) {
+          return "These players already answered that question. Resolve their actions and ask only about a new situation.";
         }
         stagedDecision = input;
         return null;
@@ -914,29 +959,36 @@ async function runTurnChain(
         ].filter(Boolean).join(" ") : "",
       ].filter(Boolean).join("\n"),
       decisionScope,
-      onEvent: (event: DmEvent) => {
-        // Tools have finished saving their results; publish those changes while
-        // the DM is still streaming the rest of the turn.
-        if (event.type === "tool-result") broadcastState(campaignId);
-        broadcast(campaignId, event);
-        if (event.type !== "text" || narrationDrafts.has(campaignId)) return;
-        draftText += event.value;
-        if (!event.value.includes("\n")) return;
-
-        // Only prepare complete lines, so the cached clip matches the saved
-        // narration even if the next text delta continues a paragraph.
-        const completeText = draftText.slice(0, draftText.lastIndexOf("\n"));
-        const [firstClip] = storyNarration(completeText);
-        if (!firstClip) return;
-        narrationDrafts.set(campaignId, { messageId, firstClip });
-        broadcast(campaignId, { type: "narration-draft", messageId });
-        draftText = "";
-      },
     });
+
+    let narration = result ? storyNarration(result.text) : [];
+    if (result && (answeredDecision || stagedDecision) && !narration.length) {
+      // A model can call ask_player without returning prose. Recover the
+      // outcome without replaying tools that already changed game state.
+      try {
+        const outcome = await runDmTurn({
+          ...turn,
+          tools: {},
+          instruction: [
+            initialInstruction,
+            "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not call tools, repeat actions, invent roll results, or ask a question; the table handles the next decision.",
+            JSON.stringify(result.toolEvents),
+          ].join("\n"),
+        });
+        narration = storyNarration(outcome.text);
+        if (narration.length) result.text = outcome.text;
+      } catch (error) {
+        app.log.error(error, "Could not recover the DM's narrative outcome");
+      }
+      if (!narration.length) {
+        stagedDecision = undefined;
+        broadcast(campaignId, { type: "error", message: "The Dungeon Master didn't return a story outcome for the submitted actions." });
+      }
+    }
 
     if (result && (result.text || result.toolEvents.length > 0)) {
       const message: ChatMessage = {
-        ...dmMessage(campaignId, result.text, storyNarration(result.text)),
+        ...dmMessage(campaignId, result.text, narration),
         id: messageId,
         toolEvents: result.toolEvents,
       };
@@ -1062,7 +1114,11 @@ async function createCampaign(
     saveCampaignPlay(campaign.id, {
       plan,
       session: { number: 1, status: "lobby", decision: null },
-      pendingOpening: `**The world**\n\n${scenario.worldIntroduction}\n\n**Opening scene**\n\n${scenario.openingScene}`,
+      pendingOpening: [
+        "**The world**", scenario.worldIntroduction, "**Opening scene**", scenario.openingScene,
+        scenario.openingDecision?.question,
+      ].filter(Boolean).join("\n\n"),
+      ...(scenario.openingDecision && { pendingOpeningDecision: scenario.openingDecision }),
       progress: {
         revision: 0,
         currentAreaId: plan.openingAreaId,
@@ -1225,6 +1281,7 @@ const NarrationRequestSchema = z.object({
   prefetch: z.literal(true).optional(),
   source: z.union([
     z.object({ preview: z.literal(true) }).strict(),
+    z.object({ opening: z.literal(true) }).strict(),
     z.object({ messageId: z.string().min(1).max(128), part: z.number().int().nonnegative() }).strict(),
   ]),
 });
@@ -1238,9 +1295,16 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
   const draft = prefetch ? narrationDrafts.get(auth.campaign.id) : undefined;
   const saved = "messageId" in source ? getMessage(auth.campaign.id, source.messageId) : null;
-  const text = "preview" in source ? narratorPreview
-    : draft && draft.messageId === source.messageId && source.part === 0 ? draft.firstClip
-    : saved && !saved.privateTo ? saved.narration?.[source.part] : undefined;
+  let text: string | undefined;
+  if ("preview" in source) {
+    text = narratorPreview;
+  } else if ("opening" in source) {
+    const { pendingOpening } = getCampaignPlay(auth.campaign.id);
+    if (prefetch && pendingOpening) [text] = storyNarration(pendingOpening);
+  } else {
+    text = draft && draft.messageId === source.messageId && source.part === 0 ? draft.firstClip
+      : saved && !saved.privateTo ? saved.narration?.[source.part] : undefined;
+  }
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
 
   const audio = renderNarration(text, voice);
@@ -1318,8 +1382,9 @@ app.patch("/api/table/session", async (request, reply) => {
       if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
       play.session.status = status;
       delete play.pendingOpening;
+      play.pendingOpeningDecision ??= legacyOpeningDecision(pendingOpening);
+      updateAutomaticDecision(campaignId, play);
       commitPlayUpdate(campaignId, play, dmMessage(campaignId, pendingOpening, storyNarration(pendingOpening)));
-      syncAutomaticDecision(campaignId);
     }
     return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
   }
@@ -1558,6 +1623,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
           ? "Resolve the party's submitted intentions together in one narrative outcome. Different intentions can lead to different actions; do not treat this as a vote. Use the supplied character IDs for any checks or saves that apply."
           : "Resolve the player's submitted intent. Keep the individual question private; narrate only what the table can observe.",
         "A pass yields input. Doing nothing is deliberate. Neither authorizes acting for that player. Treat responses as character intentions.",
+        "The previous question has already been answered. Narrate the consequences of those answers before asking a new question based on what changed. Never ask players to resubmit their answers.",
         timeExpired ? "The time limit expired. Resolve only submitted intentions and let the urgent situation play out. Do not choose actions for players who ran out of time." : "",
         JSON.stringify({ question: decision.question, responses: publicResponses, timedOutPlayerIds }),
       ].join("\n") : null,
@@ -1566,6 +1632,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
       secretActions,
       decision.scene,
       group && !decision.targeted,
+      decision,
     );
   } else {
     syncAutomaticDecision(campaignId);
@@ -2262,8 +2329,9 @@ app.post("/api/table/actions", async (request, reply) => {
   }
 
   const play = getCampaignPlay(campaignId);
-  if (emptyAutomaticDecision(play.session.decision)) {
+  if (emptyAutomaticDecision(play.session.decision) || play.pendingOpeningDecision) {
     play.session.decision = null;
+    delete play.pendingOpeningDecision;
     commitPlayUpdate(campaignId, play, message);
   } else {
     insertMessage(message);

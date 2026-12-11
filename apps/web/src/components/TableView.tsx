@@ -10,6 +10,7 @@ import {
 import type {
   ChatMessage,
   CombatActionInput,
+  NarrationSource,
   NarratorVoice,
   TableEvent,
   TableState,
@@ -49,7 +50,7 @@ import RequestCombatSave from "./RequestCombatSave";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
-import StoryStream, { type DraftTurn } from "./StoryStream";
+import StoryStream, { type DraftTurn, type SpokenPart } from "./StoryStream";
 import StreamStory from "./StreamStory";
 
 interface Props {
@@ -113,6 +114,7 @@ export default function TableView({ session, onLeave }: Props) {
   const [readAloud, setReadAloud] = useState(false);
   const [narrationError, setNarrationError] = useState<string | null>(null);
   const [preparingNarration, setPreparingNarration] = useState(false);
+  const [speaking, setSpeaking] = useState<SpokenPart | null>(null);
   const [narratorVoice, setNarratorVoice] = useState(loadNarratorVoice);
   const [changingStreamMode, setChangingStreamMode] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -135,6 +137,16 @@ export default function TableView({ session, onLeave }: Props) {
   const sessionStatus = state?.play.session.status;
   const sessionNumber = state?.play.session.number;
   const secondsLeft = useDecisionCountdown(state?.play.session.decision?.timer);
+
+  useEffect(() => {
+    if (readAloud && sessionStatus === "lobby") {
+      void api.prefetchNarration(session.token, narratorVoice, { opening: true }).catch(() => {});
+    }
+  }, [narratorVoice, readAloud, session.token, sessionStatus]);
+
+  const onNarrationPart = useCallback((source: NarrationSource | null) => {
+    setSpeaking(source && "messageId" in source ? source : null);
+  }, []);
 
   useEffect(() => {
     if (!sessionStatus || sessionNumber === undefined) return;
@@ -216,7 +228,7 @@ export default function TableView({ session, onLeave }: Props) {
         case "narration-draft": {
           if (readAloudRef.current) {
             // A failed prefetch should never prevent playback of the saved reply.
-            void api.prefetchNarration(session.token, narratorVoiceRef.current, event.messageId).catch(() => {});
+            void api.prefetchNarration(session.token, narratorVoiceRef.current, { messageId: event.messageId, part: 0 }).catch(() => {});
           }
           break;
         }
@@ -246,7 +258,7 @@ export default function TableView({ session, onLeave }: Props) {
             ) {
               spokenRef.current.add(event.message.id);
               playNarration(session.token, narratorVoiceRef.current, narrationSources(event.message), {
-                queue: true, onPreparing: setPreparingNarration, onError: onNarrationError,
+                queue: true, onPreparing: setPreparingNarration, onError: onNarrationError, onPart: onNarrationPart,
               });
             }
           }
@@ -376,7 +388,7 @@ export default function TableView({ session, onLeave }: Props) {
       source.close();
       stopNarration();
     };
-  }, [session.token, onNarrationError]);
+  }, [session.token, onNarrationError, onNarrationPart]);
 
   const copy = async (value: string, kind: "code" | "link" | "seat") => {
     try {
@@ -700,7 +712,7 @@ export default function TableView({ session, onLeave }: Props) {
     }
     spokenRef.current.add(latest.id);
     playNarration(session.token, narratorVoice, narrationSources(latest), {
-      onPreparing: setPreparingNarration, onError: onNarrationError,
+      onPreparing: setPreparingNarration, onError: onNarrationError, onPart: onNarrationPart,
     });
   };
 
@@ -840,7 +852,7 @@ export default function TableView({ session, onLeave }: Props) {
               <button type="button" aria-label="Dismiss" onClick={() => { setStreamError(null); setError(null); }}>×</button>
             </div>
           )}
-          <StreamStory messages={state.messages.filter(({ privateTo }) => !privateTo)} combat={combat}
+          <StreamStory messages={state.messages.filter(({ privateTo }) => !privateTo)} combat={combat} draft={draft} speaking={speaking}
             token={session.token} canIllustrate={state.sceneImagesEnabled}>{narrationControls}</StreamStory>
         </main>
       </div>
@@ -961,6 +973,7 @@ export default function TableView({ session, onLeave }: Props) {
               visible={tab === "Story"}
               token={session.token}
               canIllustrate={state.sceneImagesEnabled}
+              speaking={speaking}
             />
 
             {pendingReaction && reactionTarget && isDm && !ownsReaction && (

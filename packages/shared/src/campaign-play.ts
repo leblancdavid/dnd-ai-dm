@@ -204,6 +204,7 @@ export const RequestDecisionSchema = z.object({
     .describe("Override the campaign's response time for this prompt in seconds."),
 });
 export type RequestDecisionInput = z.infer<typeof RequestDecisionSchema>;
+export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true, suggestions: true });
 
 export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("suggestion"), index: z.number().int().min(0).max(3), secret: z.boolean().optional() }),
@@ -399,6 +400,7 @@ export const CampaignPlaySchema = z.object({
   session: CampaignSessionSchema,
   progress: CampaignProgressSchema.optional(),
   pendingOpening: z.string().trim().min(1).optional(),
+  pendingOpeningDecision: OpeningDecisionSchema.optional(),
 }).superRefine(({ plan, session, progress, pendingOpening }, ctx) => {
   if (session.status === "lobby"
     ? !plan || !pendingOpening || session.number !== 1 || session.decision || session.recaps?.length

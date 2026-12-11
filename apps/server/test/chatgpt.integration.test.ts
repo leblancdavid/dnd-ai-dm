@@ -118,8 +118,17 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({ type: "response.output_text.delta", delta: draft },
             { type: "response.completed", response: { output: [] } });
         }
+        ++narrationRequests;
+        if (narrationRequests === 5) {
+          assert.deepEqual(body.input[0].tools, []);
+          assert.match(body.instructions, /Write the missing public narrative outcome/);
+          assert.match(body.instructions, /Secure the rope/);
+          assert.match(body.instructions, /Warn the ferryman/);
+          return events({ type: "response.output_text.delta", delta: "The ferryman hears the warning and helps secure the rope." },
+            { type: "response.completed", response: { output: [] } });
+        }
         assert.ok(body.input[0].tools.some(({ name }: { name: string }) => name === "roll_dice"));
-        if (++narrationRequests === 1) {
+        if (narrationRequests === 1) {
           const referenceLine = body.instructions.split("## Prior public references\n")[1].split("\n")[0];
           const { npcs, places } = JSON.parse(referenceLine);
           assert.deepEqual(npcs.map(({ name }: { name: string }) => name), ["Mara Vell"]);
@@ -153,8 +162,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.ok(!body.input.some(({ type }: { type: string }) => type === "function_call_output"));
           assert.match(body.instructions, /Secure the rope/);
           assert.match(body.instructions, /Warn the ferryman/);
-          return events({ type: "response.output_text.delta", delta: "The ferryman hears the warning and helps secure the rope." },
-            { type: "response.completed", response: { output: [
+          return events({ type: "response.completed", response: { output: [
               {
                 type: "function_call", name: "set_party_scenes", call_id: "test-scenes",
                 arguments: JSON.stringify({ scenes: splitScenes }),
@@ -305,6 +313,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(snapshot.type, "snapshot");
   const round = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>().play.session.decision;
   assert.ok(round?.automatic);
+  assert.equal(round.question, mockScenario(brief).openingDecision?.question);
+  assert.deepEqual(round.suggestions, mockScenario(brief).openingDecision?.suggestions);
   const action = await app.inject({
     method: "POST", url: `/api/table/decisions/${round.id}/answer`, remoteAddress: "192.168.1.2",
     headers: playerHeaders,
@@ -390,7 +400,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(narrationRequests, 3);
   assert.equal((await answer(secondPlayer.token, "Warn the ferryman")).statusCode, 202);
   const outcome = await settled();
-  assert.equal(narrationRequests, 4);
+  assert.equal(narrationRequests, 5);
   assert.equal(outcome.play.session.partyScenes?.[0].location, "the wharf");
   assert.equal(outcome.play.session.decision?.question, "What do you do by the mooring post?");
   assert.deepEqual(outcome.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
@@ -401,6 +411,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(ferry.play.session.decision?.question, null);
   assert.equal(ferry.play.session.decision?.timer, undefined);
   assert.equal(outcome.messages.at(-1)?.content, "The ferryman hears the warning and helps secure the rope.");
+  assert.deepEqual(outcome.messages.at(-1)?.narration, ["The ferryman hears the warning and helps secure the rope."]);
 
   const signedOut = await app.inject({ method: "POST", url: "/api/chatgpt/disconnect", headers: local });
   assert.deepEqual(signedOut.json(), { revoked: true });

@@ -237,7 +237,7 @@ ${MONSTER_KEYS.map(
 ).join(", ")}
 
 ## Tool notes
-- ask_player opens one free-play decision after the current action is resolved. Use it as the last tool. Set playerId to null for a shared question, or use a player seat ID for an individual question. When the party is split, a shared question goes only to its scene. Player seat IDs: ${players.filter((player) => player.role === "player").map((player) => `${player.name} (${player.id})`).join(", ") || "none"}.
+- Before calling ask_player, write the story outcome of the actions just submitted. Show what changed or what the characters learn. Then use ask_player as the final tool and put the new question and choices only in its arguments. Set playerId to null for a shared question, or use a player seat ID for an individual question. When the party is split, a shared question goes only to its scene. Player seat IDs: ${players.filter((player) => player.role === "player").map((player) => `${player.name} (${player.id})`).join(", ") || "none"}.
 - ability_check uses the character taking this turn automatically. Pick the most fitting skill and a sensible DC (10 easy, 15 medium, 20 hard).
 - saving_throw rolls a d20 save for the acting hero against a DC (traps, hazards, monster effects). Use cast_spell instead when resolving a spell that forces a save.
 - For ability_check and saving_throw, give the base DC. The tools apply the campaign difficulty and report the final DC.
