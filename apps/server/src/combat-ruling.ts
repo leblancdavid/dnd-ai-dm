@@ -97,7 +97,7 @@ export function resolveCombatRuling(
   }
 
   const wounded = target && damage && (success ? damage.on === "success" : damage.on === "failure")
-    ? resolveCombatDamage(target, damage.amount, false, undefined, damage.type) : undefined;
+    ? resolveCombatDamage(target, damage.amount, false, undefined, damage.type, combat) : undefined;
   const combatants = wounded
     ? combat.combatants.map((candidate) => candidate.id === wounded.target.id ? wounded.target : candidate)
     : combat.combatants;

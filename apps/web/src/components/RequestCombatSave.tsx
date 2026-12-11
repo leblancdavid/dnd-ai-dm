@@ -14,6 +14,7 @@ export default function RequestCombatSave({ targets, disabled, onRequest }:
           ability: fields.get("ability"),
           dc: Number(fields.get("dc")),
           reason: fields.get("reason"),
+          againstPoison: fields.has("againstPoison"),
         });
         if (input.success) onRequest(input.data);
       }}>
@@ -38,6 +39,9 @@ export default function RequestCombatSave({ targets, disabled, onRequest }:
           <label className="field">
             <span>What forced the save?</span>
             <input name="reason" maxLength={200} pattern=".*\S.*" required />
+          </label>
+          <label>
+            <input name="againstPoison" type="checkbox" /> Failure can inflict the poisoned condition
           </label>
           <button className="primary-button" type="submit">Send saving throw</button>
         </fieldset>

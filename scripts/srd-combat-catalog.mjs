@@ -9,14 +9,21 @@ const traits = {
   "Pack Tactics": { flag: "packTactics", text: /^The \w+ has advantage on an attack roll against a creature if at least one of the \w+'s allies is within 5 ft\. of the creature and the ally isn't incapacitated\.$/ },
   Reckless: { flag: "recklessAttack", text: /^At the start of its turn, the \w+ can gain advantage on all melee weapon attack rolls(?: it makes)? during that turn, but attack rolls against it have advantage until the start of its next turn\.$/ },
   "Magic Resistance": { flag: "magicResistance", text: /^The .+ has advantage on saving throws against spells and other magical effects\.$/ },
+  "Snow Camouflage": { flag: "snowCamouflage", text: /^The .+ has advantage on Dexterity \(Stealth\) checks made to hide in snowy terrain\.$/ },
 };
 const meleeAttack = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one (?:target|creature)\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage\.$/;
 const flatMeleeAttack = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one (?:target|creature)\. Hit: (\d{1,3}) (\w+) damage\.$/;
 const knockdown = / If the target is a creature, it must succeed on a DC (\d+) Strength saving throw or be knocked prone\.$/;
+const poisonSave = /, and the target must make a DC (\d+) Constitution saving throw, taking \d+ \((\d+d\d+)\) poison damage on a failed save, or half as much damage on a successful one\.$/;
+const extraDamage = / plus \d+ \((\d+d\d+)\) (\w+) damage\.$/;
+const restrainingGrab = /, and the target is grappled \(escape DC (\d+)\)\. Until this grapple ends, the (?:creature|target) is restrained, and the \w+ can't (?:constrict|bite) another target\.?$/;
+const twoClawGrab = /, and the target is grappled \(escape DC (\d+)\)\. The \w+ has two claws, each of which can grapple only one target\.$/;
+const breathAttack = /^The .+ exhales .+ in a (\d+)-foot (cone|line)\. Each creature in that area must make a DC (\d+) (Dexterity|Constitution) saving throw, taking \d+ \((\d+d\d+)\) (\w+) damage on a failed save, or half as much damage on a successful one\.$/;
 const keenSenses = {
   "Keen Hearing": { text: "hearing", senses: ["hearing"] },
   "Keen Smell": { text: "smell", senses: ["smell"] },
   "Keen Hearing and Smell": { text: "hearing or smell", senses: ["hearing", "smell"] },
+  "Keen Sight and Smell": { text: "sight or smell", senses: ["sight", "smell"] },
 };
 const rangedAttack = /^Ranged Weapon Attack: [+-]\d+ to hit, range (\d+)\/(\d+) ft\., one (?:target|creature)\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage\.$/;
 const versatileAttack = /^Melee or Ranged Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\. or range (\d+)\/(\d+) ft\., one target\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage,? or \d+ \(([\d d+-]+)\) (\w+) damage if used with two hands to make a melee attack\.$/;
@@ -26,9 +33,17 @@ function distance(value) {
 }
 
 function weapon(action, hasShield) {
-  if (!Number.isInteger(action.attack_bonus) || action.damage?.length !== 1 || action.dc || action.usage) return;
   const prone = knockdown.exec(action.desc);
-  const attackText = prone ? action.desc.slice(0, prone.index) : action.desc;
+  const poison = poisonSave.exec(action.desc);
+  const extra = extraDamage.exec(action.desc);
+  const constrict = restrainingGrab.exec(action.desc);
+  const claws = twoClawGrab.exec(action.desc);
+  const grab = constrict ?? claws;
+  if (!Number.isInteger(action.attack_bonus) || action.damage?.length !== (extra ? 2 : 1) || action.dc || action.usage) return;
+  const extraHit = action.damage[1];
+  if (extra && (extraHit.damage_dice !== extra[1] || extraHit.damage_type?.index !== extra[2] || !damageTypes.has(extra[2]))) return;
+  const suffix = poison ?? extra ?? grab;
+  const attackText = prone ? action.desc.slice(0, prone.index) : suffix ? `${action.desc.slice(0, suffix.index)}.` : action.desc;
   const melee = meleeAttack.exec(attackText) ?? flatMeleeAttack.exec(attackText);
   const ranged = rangedAttack.exec(action.desc);
   const versatile = versatileAttack.exec(action.desc);
@@ -48,6 +63,11 @@ function weapon(action, hasShield) {
     melee: melee || versatile ? {
       ...meleeDamage, meleeName: action.name, meleeReach: Number((melee || versatile)[1]),
       ...(prone && { knockdownDc: Number(prone[1]) }),
+      ...(poison && { poison: { dc: Number(poison[1]), damage: poison[2] } }),
+      ...(extra && { extraDamage: { damage: extra[1], damageType: extra[2] } }),
+      ...(grab && { grapple: {
+        dc: Number(grab[1]), reach: Number(melee[1]), capacity: claws ? 2 : 1, restrains: Boolean(constrict),
+      } }),
     } : undefined,
     ranged: ranged || versatile ? {
       ...attack, name: action.name, range: Number(ranged?.[1] ?? versatile[2]), longRange: Number(ranged?.[2] ?? versatile[3]),
@@ -55,12 +75,28 @@ function weapon(action, hasShield) {
   };
 }
 
+function breath(action) {
+  if (action.usage?.type !== "recharge on roll" || action.usage.dice !== "1d6" ||
+    !Number.isInteger(action.usage.min_value) || action.usage.min_value < 2 || action.usage.min_value > 6 ||
+    action.damage?.length !== 1) return;
+  const match = breathAttack.exec(action.desc);
+  if (!match) return;
+  const [, range, shape, dc, ability, damage, damageType] = match;
+  const saveAbility = ability.slice(0, 3).toLowerCase();
+  if (action.dc?.dc_value !== Number(dc) || action.dc.dc_type?.index !== saveAbility ||
+    action.damage[0].damage_dice !== damage || action.damage[0].damage_type?.index !== damageType ||
+    !damageTypes.has(damageType)) return;
+  return { name: action.name, shape, range: Number(range), saveAbility, dc: Number(dc), damage, damageType, recharge: action.usage.min_value };
+}
+
 function buildMonster(monster) {
   const blockers = [];
   const speed = distance(monster.speed.walk);
   const climbSpeed = distance(monster.speed.climb);
+  const swimSpeed = distance(monster.speed.swim);
   const modes = Object.keys(monster.speed);
-  if (!(speed > 0) || modes.some((mode) => mode !== "walk" && (mode !== "climb" || !(climbSpeed > 0)))) {
+  const supportedSpeeds = { walk: speed, climb: climbSpeed, swim: swimSpeed };
+  if (!(speed > 0) || modes.some((mode) => !(supportedSpeeds[mode] > 0))) {
     blockers.push(`movement: ${modes.join(", ")}`);
   }
   const { passive_perception: passivePerception, ...sourceSenses } = monster.senses;
@@ -107,10 +143,23 @@ function buildMonster(monster) {
   const melee = [];
   const ranged = [];
   let multiattack;
+  let rechargeableBreath;
+  let teleport;
   for (const action of monster.actions ?? []) {
     if (action.name === "Multiattack") {
       if (multiattack) blockers.push("multiple multiattack options");
       multiattack = action;
+      continue;
+    }
+    if (action.name === "Teleport" && action.desc === "The dog magically teleports, along with any equipment it is wearing or carrying, up to 40 ft. to an unoccupied space it can see. Before or after teleporting, the dog can make one bite attack." &&
+      action.usage?.type === "recharge on roll" && action.usage.dice === "1d6" && action.usage.min_value === 4) {
+      teleport = { range: 40, recharge: 4 };
+      continue;
+    }
+    const pattern = breath(action);
+    if (pattern) {
+      if (rechargeableBreath) blockers.push("multiple breath options");
+      rechargeableBreath = pattern;
       continue;
     }
     const attack = weapon(action, armor?.armor?.some(({ index }) => index === "shield"));
@@ -118,17 +167,30 @@ function buildMonster(monster) {
     if (attack?.melee) melee.push(attack.melee);
     if (attack?.ranged) ranged.push(attack.ranged);
   }
-  if (melee.length < 1 || melee.length > 10 || ranged.length > 1 || melee.some(({ meleeReach }) => meleeReach !== melee[0].meleeReach)) {
+  if (melee.length < 1 || melee.length > 10 || ranged.length > 1) {
     blockers.push("unsupported weapon options");
   }
   let meleeAttacks;
+  let sequenceNames;
   if (multiattack) {
     const steps = multiattack.actions;
-    if (melee.length === 1 && multiattack.multiattack_type === "actions" && steps?.length === 1 && steps[0].type === "melee" &&
+    const listedPair = /^The .+ makes two attacks: one with its ([\w ]+) and one with its ([\w ]+)\.$/i.exec(multiattack.desc);
+    if (monster.index === "giant-scorpion" && multiattack.desc === "The scorpion makes three attacks: two with its claws and one with its sting." &&
+      melee.some(({ meleeName, grapple }) => meleeName === "Claw" && grapple?.capacity === 2) &&
+      melee.some(({ meleeName, poison }) => meleeName === "Sting" && poison)) {
+      sequenceNames = ["Claw", "Claw", "Sting"];
+    } else if (multiattack.multiattack_type === "actions" && listedPair && steps?.length === 2 &&
+      steps.every(({ action_name, count }, index) => count === 1 &&
+        action_name.toLowerCase() === listedPair[index + 1].toLowerCase() && melee.some(({ meleeName }) => meleeName === action_name))) {
+      sequenceNames = steps.map(({ action_name }) => action_name);
+    } else if (melee.length === 1 && multiattack.multiattack_type === "actions" && steps?.length === 1 && steps[0].type === "melee" &&
       steps[0].count === 2 && steps[0].action_name === melee[0]?.meleeName &&
       (multiattack.desc.toLowerCase().endsWith(` makes two ${melee[0].meleeName.toLowerCase()} attacks.`) ||
         /^The .+ makes two melee attacks\.$/i.test(multiattack.desc))) meleeAttacks = 2;
     else blockers.push("multiattack sequence");
+  }
+  if (teleport && (rechargeableBreath || melee[0]?.meleeName !== "Bite" || melee.length !== 1 || ranged.length || multiattack)) {
+    blockers.push("unsupported teleport attack");
   }
   if (!Number.isInteger(monster.xp) || monster.xp <= 0 || !Number.isInteger(armor?.value) || armor.value <= 0 ||
     !Number.isInteger(monster.hit_points) || monster.hit_points <= 0 ||
@@ -145,22 +207,32 @@ function buildMonster(monster) {
   }
   const key = monster.index.replaceAll("-", "_");
   const [primary, ...alternateMelee] = melee.sort((a, b) => b.attackBonus - a.attackBonus);
+  const meleeSequence = sequenceNames?.map((name) => alternateMelee.findIndex(({ meleeName }) => meleeName === name));
   const weaponText = melee.map(({ meleeName, meleeReach }) =>
     `${meleeName}: ${meleeReach} ft reach${meleeAttacks ? ", two attacks" : ""}.`);
   return {
     monster: {
       key, name: monster.name, hp: monster.hit_points, ac: armor.value, xp: monster.xp,
-      strength: monster.strength, dex: monster.dexterity, speed, climbSpeed,
+      strength: monster.strength, dex: monster.dexterity, speed, climbSpeed, swimSpeed,
       ...(monster.size !== "Medium" && { size: monster.size }),
       passivePerception, stealth, saves, ...senses,
       ...(keen.size && { keenSenses: [...keen] }),
-      ...primary, ...(alternateMelee.length && { alternateMelee }), rangedAttack: ranged[0], meleeAttacks, ...flags, ...damageLists,
+      ...primary, ...(alternateMelee.length && { alternateMelee }), rangedAttack: ranged[0], meleeAttacks, meleeSequence,
+      breath: rechargeableBreath, teleport, ...flags, ...damageLists,
       creatureType: monster.type,
       ...(conditionImmunities.length && { conditionImmunities }),
       blurb: [...weaponText, ranged[0] && `${ranged[0].name}: ${ranged[0].range}/${ranged[0].longRange} ft.`,
+        sequenceNames && `Multiattack: ${sequenceNames.join(", then ")}.`,
         primary.knockdownDc && `Knockdown: DC ${primary.knockdownDc} Strength save.`,
+        ...melee.filter(({ grapple }) => grapple).map(({ meleeName, grapple }) =>
+          `${meleeName}: ${grapple.restrains ? "grapples and restrains" : "grapples"} (escape DC ${grapple.dc}).`),
+        primary.poison && `Poison: DC ${primary.poison.dc} Constitution save for half damage.`,
+        primary.extraDamage && `Also deals ${primary.extraDamage.damage} ${primary.extraDamage.damageType} damage on a hit.`,
+        rechargeableBreath && `${rechargeableBreath.name}: ${rechargeableBreath.range} ft ${rechargeableBreath.shape}; recharge ${rechargeableBreath.recharge}–6.`,
+        teleport && `Teleport: up to ${teleport.range} ft with one bite; recharge ${teleport.recharge}–6.`,
         senses.darkvision && `Darkvision: ${senses.darkvision} ft.`,
         climbSpeed && `Climb: ${climbSpeed} ft.`,
+        swimSpeed && `Swim: ${swimSpeed} ft.`,
         keen.size && `Keen ${[...keen].join(" and ")}.`,
         ...Object.entries(traits).filter(([, { flag }]) => flags[flag]).map(([name]) => `${name}.`)].filter(Boolean).join(" "),
     },

@@ -1,4 +1,5 @@
 import type { Ability, Combatant, DamageType, SpellKey } from "@dnd/shared";
+import type { DirectionalArea } from "./encounter-layout";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
 
 export interface MonsterAttack {
@@ -6,6 +7,9 @@ export interface MonsterAttack {
   damage: string;
   damageType: DamageType;
   knockdownDc?: number;
+  poison?: { dc: number; damage: string };
+  extraDamage?: { damage: string; damageType: DamageType };
+  grapple?: { dc: number; reach: number; capacity: number; restrains: boolean };
 }
 
 export interface MonsterRangedAttack extends MonsterAttack {
@@ -26,6 +30,8 @@ export interface MonsterBreath {
   damageType: DamageType;
   dc: number;
   recharge: number;
+  shape?: DirectionalArea["shape"];
+  saveAbility?: "dex" | "con";
 }
 
 export interface MonsterSpellcasting {
@@ -46,6 +52,7 @@ export interface Monster extends MonsterAttack {
   strength: number;
   speed?: number;
   climbSpeed?: number;
+  swimSpeed?: number;
   size?: "Tiny" | "Small" | "Large" | "Huge";
   passivePerception: number;
   stealth?: number;
@@ -54,7 +61,10 @@ export interface Monster extends MonsterAttack {
   meleeReach?: number;
   meleeAttacks?: number;
   alternateMelee?: readonly MonsterMeleeAttack[];
+  /** Weapon indices in order; -1 is the main melee weapon. */
+  meleeSequence?: readonly number[];
   breath?: MonsterBreath;
+  teleport?: { range: number; recharge: number };
   spellcasting?: MonsterSpellcasting;
   /** Saving throw modifiers for the abilities that spells commonly target. */
   saves?: Partial<Record<Ability, number>>;
@@ -64,9 +74,10 @@ export interface Monster extends MonsterAttack {
   undeadFortitude?: boolean;
   blindsight?: number;
   darkvision?: number;
-  keenSenses?: readonly ("hearing" | "smell")[];
+  keenSenses?: readonly ("hearing" | "smell" | "sight")[];
   creatureType?: string;
   magicResistance?: boolean;
+  snowCamouflage?: boolean;
   conditionImmunities?: readonly string[];
   damageImmunities?: readonly DamageType[];
   damageResistances?: readonly DamageType[];

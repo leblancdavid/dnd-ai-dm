@@ -235,6 +235,8 @@ export default function StartCombatPanel({
           <option value="shadowed-ruins">Shadowed ruins · fog, rubble, and a blind corner</option>
           <option value="unlit-cavern">Unlit cavern · natural darkness and long sightlines</option>
           <option value="rocky-escarpment">Rocky escarpment · a climbing shortcut and a switchback</option>
+          <option value="flooded-crossing">Flooded crossing · a swim or a longer footbridge route</option>
+          <option value="snowbound-pass">Snowbound pass · snowy terrain and an icy drift</option>
           <option value="">Theater of the mind · no measured positions</option>
         </select>
       </label>

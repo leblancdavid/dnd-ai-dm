@@ -18,6 +18,10 @@ export interface Roll {
   expression: string;
 }
 
+export function fixedRoll(total: number): Roll {
+  return { count: 0, sides: 0, modifier: total, rolls: [], total, expression: String(total) };
+}
+
 export function rollDie(sides: number, rng: Rng = defaultRng): number {
   if (!Number.isInteger(sides) || sides < 1) {
     throw new Error(`Invalid die size: ${sides}`);
@@ -182,20 +186,17 @@ export function resolveRolledAttack(
   const hit = attackHits(attack, targetAc);
   const critical = hit && (attack.natural === 20 || criticalOnHit);
 
-  let damageRoll: Roll | null = null;
-  if (hit && /^\d{1,3}$/.test(damage)) {
-    damageRoll = { count: 0, sides: 0, modifier: Number(damage), rolls: [], total: Number(damage), expression: damage };
-  } else if (hit) {
-    const parsed = parseDice(damage);
-    if (!parsed) {
-      throw new Error(`Invalid damage expression "${damage}". Use NdM+L, e.g. 1d8+3.`);
-    }
-    // A critical hit doubles the dice, not the flat modifier.
-    const diceCount = critical ? parsed.count * 2 : parsed.count;
-    damageRoll = rollDice(diceCount, parsed.sides, parsed.modifier, rng);
-  }
+  const damageRoll = hit ? rollAttackDamage(damage, critical, rng) : null;
 
   return { attack, targetAc, hit, critical, criticalMiss, damage: damageRoll };
+}
+
+export function rollAttackDamage(damage: string, critical: boolean, rng: Rng = defaultRng): Roll {
+  if (/^\d{1,3}$/.test(damage)) return fixedRoll(Number(damage));
+  const parsed = parseDice(damage);
+  if (!parsed) throw new Error(`Invalid damage expression "${damage}". Use NdM+L, e.g. 1d8+3.`);
+  const diceCount = critical ? parsed.count * 2 : parsed.count;
+  return rollDice(diceCount, parsed.sides, parsed.modifier, rng);
 }
 
 export function abilityModifier(score: number): number {

@@ -64,6 +64,11 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
   add("Save", data.save);
   add("Undead Fortitude", data.fortitude ?? record(data.damage)?.fortitude);
   add("Strength save", record(data.knockdown)?.save);
+  const poison = record(data.poison);
+  add("Poison save", poison?.save);
+  add("Poison damage", poison?.roll);
+  const extra = record(data.extraDamage);
+  if (typeof extra?.type === "string") add(`${extra.type} damage`, extra.roll);
   add("Inspiration", data.inspiration);
   if (Array.isArray(data.damageParts) && data.damageParts.length > 1) {
     for (const part of data.damageParts) {

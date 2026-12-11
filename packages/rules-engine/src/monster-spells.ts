@@ -1,7 +1,7 @@
 import type { Combatant, CombatState } from "@dnd/shared";
 import { isUndeadOrConstruct, type Monster } from "./bestiary";
 import { canSeeCombatant, encounterEffectDistance, hasClearPath, isHiddenFrom } from "./encounter-layout";
-import { SPELLS, spellRangeFeet, type Spell } from "./spells";
+import { SPELLS, spellRangeFeet, spellUsesZones, type Spell } from "./spells";
 
 export interface MonsterSpellChoice {
   spell: Spell;
@@ -50,7 +50,7 @@ export function monsterSpellOptions(
           candidate.hp <= candidate.maxHp / 2 && !isUndeadOrConstruct(candidate) && reachable(candidate))
         .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
       if (target) options.push({ spell, target, slotLevel });
-    } else if (!spell.areaRadiusFeet && (spell.resolution === "attack" || spell.resolution === "save" || (spell.condition && !caster.concentration))) {
+    } else if (!spellUsesZones(spell) && (spell.resolution === "attack" || spell.resolution === "save" || (spell.condition && !caster.concentration))) {
       for (const target of heroes.filter(reachable)) options.push({ spell, target, slotLevel });
     }
   }

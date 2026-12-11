@@ -111,14 +111,14 @@ function EnemyDetails({ character, combat, actor, enemy, enemyLabels, disabled, 
         <>
           <strong>Get into range or find a clear shot</strong>
           <ul>
-            {approaches.map(({ zoneId, name, feet, moveCost, movement, climb, opened }) => {
+            {approaches.map(({ zoneId, name, feet, moveCost, movement, climb, swim, opened }) => {
               const threats = opportunityAttackers(combat, actor, zoneId).map(({ enemy: attacker }) =>
                 isHiddenFrom(attacker, actor) ? "a hidden enemy" : enemyLabels.get(attacker.id) ?? attacker.name);
               return (
                 <li key={zoneId}>
                   <button className="ghost-button" type="button" disabled={disabled || moveCost > movement}
                     onClick={() => onMove(zoneId)}>
-                    {climb ? "Climb to" : "Move to"} {name} · {feet} ft{moveCost > feet && ` (${moveCost} ft movement)`}
+                    {climb ? "Climb to" : swim ? "Swim to" : "Move to"} {name} · {feet} ft{moveCost > feet && ` (${moveCost} ft movement)`}
                   </button>
                   <div className="muted small">
                     Opens up {opened.map((action) => action.name).join(", ")}.

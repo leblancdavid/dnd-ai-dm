@@ -102,7 +102,11 @@ export default function CombatTracker({
                     <span className="downed">{combatant.kind === "pc" ? lifeLabel(lifeAtZero(combatant)) : "down"}</span>
                   )}
                   {combatant.withdrawn && <span className="conditions">retreated</span>}
-                  {concentration && <span className="conditions">Concentrating: {SPELLS[concentration.spell].name}</span>}
+                   {combatant.temporaryHp && <span className="conditions">{combatant.temporaryHp.amount} temporary HP</span>}
+                   {combatant.heroism?.length ? <span className="conditions">Heroism</span> : null}
+                   {combatant.poisonProtectionExpiresRound !== undefined && <span className="conditions">Protected from poison</span>}
+                   {concentration && <span className="conditions">Concentrating: {SPELLS[concentration.spell].name}
+                     {concentration.energyType ? ` (${concentration.energyType})` : ""}</span>}
                   {combatant.timedEffects?.some(({ spell }) => spell === "ray_of_frost") && (
                     <span className="conditions">Ray of Frost: −10 ft speed</span>
                   )}

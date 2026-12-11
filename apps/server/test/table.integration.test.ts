@@ -2165,6 +2165,153 @@ describe("structured combat", () => {
     ]);
   });
 
+  it("restores a Heroism pool linked to its caster and removes it when concentration ends", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A lonely watchtower", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Ada", className: "bard", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const character = created.body as Character;
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token, body: { spells: ["heroism"] },
+    })).status, 200);
+    const initiative = [0.99, 0];
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "goblin", count: 1 }], rng: () => initiative.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const action = (body: object) => api("POST", "/api/table/combat/actions", {
+      token, body: { turnId: combatTurn(combat).id, ...body },
+    });
+    assert.equal((await action({ kind: "multi-spell", spell: "heroism", slotLevel: 1, targetIds: [character.id] })).status, 200);
+    t.mock.method(Math, "random", () => 0);
+    assert.equal((await action({ kind: "end-turn" })).status, 200);
+    const active = (await table(token)).combat!.combatants[0];
+    assert.ok(active.temporaryHp?.amount);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const restored = (imported.body as SessionResponse).state.combat!.combatants[0];
+    assert.notEqual(restored.concentration?.id, active.concentration?.id);
+    assert.equal(restored.temporaryHp?.amount, active.temporaryHp?.amount);
+    assert.equal(restored.temporaryHp?.concentrationId, restored.concentration?.id);
+    assert.equal(restored.heroism?.[0].sourceId, restored.id);
+
+    assert.equal((await api("POST", "/api/table/combat/concentration/end", {
+      token, body: { characterId: character.id, id: active.concentration?.id },
+    })).status, 200);
+    assert.equal((await table(token)).combat?.combatants[0].temporaryHp, undefined);
+  });
+
+  it("restores a monster grapple and lets a hero escape it with Misty Step", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A jungle trail", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    const awarded = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+      token: host.token, body: { amount: 900 },
+    });
+    assert.equal(awarded.status, 200);
+    const { character } = awarded.body as { character: Character };
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token, body: { spells: ["misty_step"] },
+    })).status, 200);
+    const initiative = [0.99, 0];
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "giant_constrictor_snake", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0,
+    });
+    const [hero, snake] = combat.combatants;
+    combat.combatants = [
+      { ...hero, conditions: ["grappled"], grapple: { sourceId: snake.id, escapeDc: 16, reach: 5, restrains: true, slowsMovement: false } },
+      { ...snake, zoneId: hero.zoneId },
+    ];
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const restored = (imported.body as SessionResponse).state.combat!;
+    const [newHero, newSnake] = restored.combatants;
+    assert.notEqual(newSnake.id, snake.id);
+    assert.deepEqual(newHero.grapple, { sourceId: newSnake.id, escapeDc: 16, reach: 5, restrains: true, slowsMovement: false });
+
+    const action = (body: object) => api("POST", "/api/table/combat/actions", {
+      token, body: { turnId: combatTurn(combat).id, ...body },
+    });
+    const random = t.mock.method(Math, "random", () => 0);
+    assert.equal((await action({ kind: "move", zoneId: "middle", expectedMovementSpent: 0 })).status, 409);
+    assert.equal((await action({ kind: "escape-grapple", skill: "acrobatics" })).status, 200);
+    assert.equal((await action({ kind: "escape-grapple", skill: "athletics" })).status, 409);
+    const teleport = (zoneId: string) => action({ kind: "area-spell", spell: "misty_step", slotLevel: 2, zoneId });
+    assert.equal((await teleport("enemy")).status, 409);
+    assert.equal((await teleport("middle")).status, 200);
+    assert.equal(random.mock.callCount(), 1, "Only the escape check rolls; teleporting does not provoke an attack");
+    const resolved = await table(token);
+    assert.equal(resolved.combat?.combatants[0].zoneId, "middle");
+    assert.equal(resolved.combat?.combatants[0].grapple, undefined);
+    assert.equal(resolved.combat?.combatants[1].zoneId, "party");
+    assert.equal(resolved.combat?.turn?.movementSpent ?? 0, 0);
+    assert.equal(resolved.characters[0].slotsUsed[1], 1);
+  });
+
+  it("casts Lightning Bolt down the chosen branch of a positioned encounter", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A cliff road", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    const awarded = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+      token: host.token, body: { amount: 6500 },
+    });
+    assert.equal(awarded.status, 200);
+    const { character } = awarded.body as { character: Character };
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token, body: { spells: ["lightning_bolt"] },
+    })).status, 200);
+    const initiative = [0.99, 0.5, 0];
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "ogre", count: 2 }], layout: encounterLayout("rocky-escarpment"),
+      rng: () => initiative.shift() ?? 0,
+    });
+    const [aimed, side] = combat.combatants.filter(({ kind }) => kind === "monster");
+    combat.combatants = combat.combatants.map((entry) => entry.id === side.id ? { ...entry, zoneId: "ramp" } : entry);
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const cast = (zoneId: string) => api("POST", "/api/table/combat/actions", {
+      token, body: { kind: "area-spell", spell: "lightning_bolt", slotLevel: 3, zoneId, turnId: combatTurn(combat).id },
+    });
+    const random = t.mock.method(Math, "random", () => 0);
+    assert.equal((await cast("middle")).status, 409);
+    assert.equal(random.mock.callCount(), 0);
+    assert.equal((await cast("enemy")).status, 200);
+    const resolved = await table(token);
+    assert.equal(random.mock.callCount(), 9);
+    assert.equal(resolved.characters[0].slotsUsed[2], 1);
+    assert.equal(resolved.combat?.combatants.find(({ id }) => id === aimed.id)?.hp, aimed.hp - 8);
+    assert.equal(resolved.combat?.combatants.find(({ id }) => id === side.id)?.hp, side.hp);
+  });
+
   it("restores Ice Storm terrain and clears it at the end of the caster's next turn", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A mountain pass", tone: "heroic" },

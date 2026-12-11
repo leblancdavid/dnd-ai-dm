@@ -8,6 +8,8 @@ import {
   CombatTurnSchema,
   DifficultAreaSchema,
   GrappleSchema,
+  HeroismEffectSchema,
+  TemporaryHitPointsSchema,
   TimedCombatEffectSchema,
   EncounterLayoutSchema,
   GuidingLightSchema,
@@ -123,15 +125,20 @@ const ArchiveSchema = z.object({
       playerId: id.nullable().optional(),
       monsterKind: z.string().optional(),
       breathSpent: z.boolean().optional(),
+      teleportSpent: z.boolean().optional(),
       monsterSlotsUsed: z.array(z.number().int().nonnegative().safe()).max(9).optional(),
       helpedBy: z.array(id).optional(),
       grapple: GrappleSchema.optional(),
+      size: z.enum(["Small", "Medium"]).optional(),
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
       spellConditions: z.array(SpellConditionSchema).max(100).optional(),
+      heroism: z.array(HeroismEffectSchema).max(100).optional(),
+      temporaryHp: TemporaryHitPointsSchema.optional(),
       surprised: z.boolean().optional(),
       alert: z.boolean().optional(),
       passivePerception: z.number().int().safe().optional(),
       darkvision: z.number().int().positive().safe().optional(),
+      poisonProtectionExpiresRound: z.number().int().positive().safe().optional(),
       speed: z.number().int().positive().optional(),
       ...health,
       life: LifeStateSchema.optional(),
@@ -241,9 +248,12 @@ function hasValidLinks(archive: Archive): boolean {
   } else if (combat?.difficultAreas?.length || combat?.combatants.some(({ withdrawn }) => withdrawn)) {
     return false;
   }
-  if (combat?.combatants.some(({ kind, grapple, conditions }) => grapple &&
-    (kind !== "monster" || !conditions.includes("grappled") ||
-      !combat.combatants.some(({ id, kind }) => id === grapple.sourceId && kind === "pc")))) return false;
+  if (combat?.combatants.some(({ kind, grapple, conditions }) => {
+    if (!grapple) return false;
+    const source = combat.combatants.find(({ id }) => id === grapple.sourceId);
+    return !source || source.kind === kind || !conditions.includes("grappled") ||
+      source.kind !== ("escapeDc" in grapple ? "monster" : "pc");
+  })) return false;
   if (combat?.combatants.some(({ timedEffects }) => timedEffects?.some(({ sourceId }) =>
     !combat.combatants.some(({ id }) => id === sourceId)))) return false;
   if (combat?.combatants.some((actor) => actor.spellConditions?.some((effect) => {
@@ -259,6 +269,10 @@ function hasValidLinks(archive: Archive): boolean {
       source?.concentration?.id !== effect.concentrationId || source.concentration.spell !== effect.spell ||
       source.concentration.expiresRound !== effect.expiresRound;
   }))) return false;
+  if (combat?.combatants.some(({ heroism, temporaryHp }) =>
+    heroism?.some(({ sourceId, concentrationId }) => !combat.combatants.some(({ id, concentration }) =>
+      id === sourceId && concentration?.id === concentrationId && concentration.spell === "heroism")) ||
+    (temporaryHp?.concentrationId && !heroism?.some(({ concentrationId }) => concentrationId === temporaryHp.concentrationId)))) return false;
   if (combat?.combatants.some((actor) => actor.monsterSlotsUsed?.some((used, index) =>
     used > (monsterStats(actor)?.spellcasting?.slots[index] ?? 0)))) return false;
 
@@ -285,6 +299,11 @@ function hasValidLinks(archive: Archive): boolean {
       attack.total !== attack.natural + attack.modifier || !attackHits(attack, targetAc)) return false;
     if (reaction.meleeOption !== undefined &&
       (reaction.ranged || reaction.monsterSpell || !monsterStats(attacker)?.alternateMelee?.[reaction.meleeOption])) return false;
+    const sequence = monsterStats(attacker)?.meleeSequence;
+    if (sequence && !reaction.ranged && !reaction.monsterSpell) {
+      const step = sequence[combat.turn?.monsterAttacks ?? 0];
+      if (step === undefined || reaction.meleeOption !== (step < 0 ? undefined : step)) return false;
+    }
     if (reaction.monsterSpell) {
       const { key, slotLevel } = reaction.monsterSpell;
       if (reaction.ranged || SPELLS[key].resolution !== "attack" || slotLevel < SPELLS[key].level ||
@@ -331,8 +350,12 @@ function hasValidLinks(archive: Archive): boolean {
     combat.combatants.every((actor) => {
       const { concentration } = actor;
       return !concentration || (actor.hp > 0 && !actor.withdrawn &&
+        Boolean(concentration.energyType) === (concentration.spell === "protection_from_energy") &&
         (actor.kind === "pc" || monsterStats(actor)?.spellcasting?.prepared.includes(concentration.spell)) &&
-        (concentration.spell === "shield_of_faith" ? combat.combatants.some(({ id }) => id === concentration.targetId)
+        (concentration.spell === "heroism" ? combat.combatants.some((target) => target.id === concentration.targetId &&
+          target.heroism?.some(({ concentrationId }) => concentrationId === concentration.id))
+          : concentration.spell === "shield_of_faith" || concentration.spell === "protection_from_energy"
+          ? combat.combatants.some(({ id }) => id === concentration.targetId)
           : concentration.spell === "hold_person" || concentration.spell === "hold_monster"
             ? combat.combatants.some((target) => target.id === concentration.targetId &&
               target.spellConditions?.some((effect) => effect.sourceId === actor.id && effect.concentrationId === concentration.id))
@@ -441,6 +464,13 @@ export function importCampaign(input: unknown) {
           ...effect, sourceId: combatantIds.get(effect.sourceId) ?? effect.sourceId,
           concentrationId: effect.concentrationId ? concentrationIds.get(effect.concentrationId)! : undefined,
         })),
+        heroism: combatant.heroism?.map((effect) => ({
+          ...effect, sourceId: combatantIds.get(effect.sourceId)!, concentrationId: concentrationIds.get(effect.concentrationId)!,
+        })),
+        temporaryHp: combatant.temporaryHp ? {
+          ...combatant.temporaryHp,
+          concentrationId: combatant.temporaryHp.concentrationId ? concentrationIds.get(combatant.temporaryHp.concentrationId)! : undefined,
+        } : undefined,
         guidingLight: combatant.guidingLight && combatantIds.has(combatant.guidingLight.sourceId)
           ? { ...combatant.guidingLight, sourceId: combatantIds.get(combatant.guidingLight.sourceId)! }
           : undefined,

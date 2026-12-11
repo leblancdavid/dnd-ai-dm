@@ -10,7 +10,7 @@ import {
   spendWeaponAttack,
 } from "./combat";
 import { encounterEffectDistance } from "./encounter-layout";
-import { characterSpells, remainingSlots, spellRangeFeet, spellSlotsFor, supportsCombatSpell, type Spell } from "./spells";
+import { characterSpells, remainingSlots, spellRangeFeet, spellSlotsFor, spellUsesZones, supportsCombatSpell, type Spell } from "./spells";
 
 export function combatSpellSlotLevels(character: Character, spell: Spell): number[] {
   if (!spell.level) return [];
@@ -54,8 +54,8 @@ export function combatEnemyActions(state: CombatState, character: Character, act
         : weapon.range && threatened ? "A nearby enemy imposes disadvantage." : null,
     },
     ...characterSpells(character)
-      .filter((spell) => supportsCombatSpell(spell) && !spell.areaRadiusFeet && (!spell.group || spell.group.kind === "darts") &&
-        spell.resolution !== "heal" && spell.resolution !== "stabilize" && spell.resolution !== "ward")
+      .filter((spell) => supportsCombatSpell(spell) && !spellUsesZones(spell) && (!spell.group || spell.group.kind === "darts") &&
+        spell.resolution !== "heal" && spell.resolution !== "restore" && spell.resolution !== "stabilize" && spell.resolution !== "ward")
       .map((spell) => {
         const budget = spendCombatAction(turn, spell);
         const blocker = turnBlocker ?? (actor.rage ? "You cannot cast spells while raging." : null) ??

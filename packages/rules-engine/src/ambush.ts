@@ -11,7 +11,7 @@ export function resolveAmbush(state: CombatState, characters: Character[], side:
   const heroes = new Map(characters.map((character) => [character.id, character]));
   const checks = state.combatants.filter((actor) => actor.kind === ambushers && canConcentrate(actor)).map((actor) => {
     const hero = heroes.get(actor.id);
-    const roll = hero ? rollHeroStealth(actor, hero, rng) : rollMonsterStealth(actor, rng);
+    const roll = hero ? rollHeroStealth(actor, hero, rng) : rollMonsterStealth(actor, rng, state);
     return { id: actor.id, name: actor.name, roll };
   });
   if (!checks.length) return null;

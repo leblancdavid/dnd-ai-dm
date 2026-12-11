@@ -2,7 +2,7 @@ import type { Ability, Character, Combatant, CombatState } from "@dnd/shared";
 import {
   automaticallyFailsCombatSave, clearMockery, combatActionTargets, combatArmorClass, combatAttackMode, combatSaveMode,
   combatTargetBlocker, conditionCriticalOnHit, consumeAttackAdvantages, currentCombatant, describeDamageEffects, heal, rangedAttackThreatened,
-  resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, type DamageEffects,
+  randomId, resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, type DamageEffects,
 } from "./combat";
 import { defaultRng, rollAttack, rollExpression, savingThrow, type Rng } from "./dice";
 import { encounterCoverBonus, encounterEffectDistance } from "./encounter-layout";
@@ -90,6 +90,27 @@ export function resolveSpellGroup(
   const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId);
   if (error) return { ok: false as const, error };
   if (condition && spell.key !== "blindness_deafness") return { ok: false as const, error: `${spell.name} does not choose a condition.` };
+  if (spell.key === "heroism" && spell.concentration) {
+    const source = currentCombatant(state)!;
+    const id = randomId();
+    const concentration = {
+      id, spell: spell.concentration.spell, targetId: targetIds[0],
+      expiresRound: state.round + spell.concentration.rounds, saveModifier: saveModifier(source, "con"),
+    };
+    const effect = { sourceId: source.id, concentrationId: id, amount: Math.max(0, spellcastingModifier(caster) ?? 0) };
+    const selected = new Set(targetIds);
+    const combatants = state.combatants.map((actor) => ({
+      ...actor,
+      ...(actor.id === source.id && { concentration }),
+      ...(selected.has(actor.id) && { heroism: [...(actor.heroism ?? []), effect] }),
+    }));
+    return {
+      ok: true as const, state: reconcileSpellConditions({ ...state, combatants }), damageRoll: null, healing: null,
+      targets: combatants.filter(({ id }) => selected.has(id)).map(({ id, name, hp }) => ({
+        name, targetId: id, hp, summary: `${name} is protected from fear and can gain ${effect.amount} temporary HP at the start of each turn.`,
+      })),
+    };
+  }
   if (spell.condition) {
     const actor = currentCombatant(state)!;
     const dc = spellSaveDC(caster);
@@ -107,12 +128,12 @@ export function resolveSpellGroup(
     const targets: TargetResult[] = [];
     for (const [id, count] of counts) {
       const target = state.combatants.find((actor) => actor.id === id)!;
-      const hit = resolveCombatDamage(target, target.shielded ? 0 : count * damageRoll.total, false, rng, spell.damageType);
+      const hit = resolveCombatDamage(target, target.shielded ? 0 : count * damageRoll.total, false, rng, spell.damageType, state);
       updated.set(id, hit.target);
       const outcome = target.shielded ? "blocked by Shield" : `${hit.damage} ${spell.damageType} damage`;
       targets.push({
         name: target.name, targetId: id, hp: hit.target.hp, damage: hit.damage,
-        concentration: hit.concentration, fortitude: hit.fortitude,
+        concentration: hit.concentration, fortitude: hit.fortitude, absorbed: hit.absorbed,
         summary: `${target.name}: ${count} ${count === 1 ? "dart" : "darts"}, ${outcome}.${describeDamageEffects(target.name, hit)}`,
       });
     }
@@ -146,11 +167,12 @@ export function resolveSpellGroup(
           spell.attackType === "ranged" && rangedAttackThreatened(next, source), distance, next),
         criticalOnHit: conditionCriticalOnHit(target, distance ?? Infinity), rng,
       });
-      const hit = resolveCombatDamage(consumeAttackAdvantages(next, source, target), attack.damage?.total ?? 0, attack.critical, rng, spell.damageType);
+      const hit = resolveCombatDamage(consumeAttackAdvantages(next, source, target), attack.damage?.total ?? 0, attack.critical, rng, spell.damageType, next);
       affected = hit.target;
       const summary = `${target.name}: ${attack.attack.total} vs AC ${attack.targetAc} — ${attack.hit
         ? `${attack.critical ? "critical hit" : "hit"} for ${hit.damage} damage` : "miss"}.${describeDamageEffects(target.name, hit)}`;
-      targets.push({ ...result, hp: affected.hp, attack, damage: hit.damage, concentration: hit.concentration, fortitude: hit.fortitude, summary });
+      targets.push({ ...result, hp: affected.hp, attack, damage: hit.damage, concentration: hit.concentration,
+        fortitude: hit.fortitude, absorbed: hit.absorbed, summary });
       next = { ...next, combatants: next.combatants.map((actor) => actor.id === source.id ? clearMockery(revealCombatant(actor)) : actor) };
     } else if (damageRoll && spell.saveAbility && dc !== null) {
       const ability = spell.saveAbility;
@@ -158,14 +180,15 @@ export function resolveSpellGroup(
         ? next.combatants.find(({ id }) => id === targetIds[0]) : undefined;
       const cover = ability === "dex" ? encounterCoverBonus(next, primary ?? source, target) : 0;
       const save = automaticallyFailsCombatSave(target, ability) ? null : savingThrow({
-        modifier: saveModifier(target, ability) + cover, dc, mode: combatSaveMode(target, ability, true), rng,
+        modifier: saveModifier(target, ability) + cover, dc, mode: combatSaveMode(target, ability, "spell"), rng,
       });
       const dealt = save?.success ? (spell.halfOnSave ? Math.floor(damageRoll.total / 2) : 0) : damageRoll.total;
-      const hit = resolveCombatDamage(target, dealt, false, rng, spell.damageType);
+      const hit = resolveCombatDamage(target, dealt, false, rng, spell.damageType, next);
       affected = hit.target;
       const check = save ? `${save.total} vs DC ${dc}` : `automatic failure vs DC ${dc}`;
       const summary = `${target.name}: ${ability.toUpperCase()} ${check}, ${hit.damage} damage.${describeDamageEffects(target.name, hit)}`;
-      targets.push({ ...result, hp: affected.hp, save, damage: hit.damage, concentration: hit.concentration, fortitude: hit.fortitude, summary });
+      targets.push({ ...result, hp: affected.hp, save, damage: hit.damage, concentration: hit.concentration,
+        fortitude: hit.fortitude, absorbed: hit.absorbed, summary });
     } else if (healing) {
       affected = heal(target, healing.total);
       targets.push({ ...result, hp: affected.hp, summary: `${target.name} regains ${affected.hp - target.hp} HP.` });

@@ -4,7 +4,9 @@ import {
   ABILITIES,
   ABILITY_LABELS,
   BlindnessDeafnessChoiceSchema,
+  RestorableConditionSchema,
   DamageTypeSchema,
+  EnergyDamageTypeSchema,
   EncounterPresetSchema,
   EncounterSurpriseSchema,
   MAX_SPELL_TARGETS,
@@ -21,6 +23,7 @@ import {
   type CombatState,
   type CombatTurn,
   type DamageType,
+  type RestorableCondition,
   type PartyScenes,
   type Player,
   type RequestDecisionInput,
@@ -60,6 +63,9 @@ import {
   characterWeapon,
   consumeAttackAdvantages,
   clearMockery,
+  clearCombatConditions,
+  combatConditions,
+  grantTemporaryHp,
   isUndeadOrConstruct,
   monsterStats,
   canTakeCombatAction,
@@ -90,8 +96,10 @@ import {
   revealCombatant,
   resolveRolledAttack,
   resolveSpellBurst,
+  resolveSpellTeleport,
   resolveSpellGroup,
   reconcileSpellConditions,
+  updateGrapples,
   describeConditionSave,
   areaUpcastDamageTypes,
   resolveAmbush,
@@ -110,7 +118,9 @@ import {
   spellHealingRoll,
   spellSaveDC,
   spellTargetCount,
+  spellTemporaryHpExpression,
   spellRangeFeet,
+  spellUsesZones,
   spellcastingModifier,
   spendSpellSlot,
   stabilizeHero,
@@ -203,7 +213,7 @@ export function createToolContext(
       return currentCombat;
     },
     saveCombat(combat) {
-      if (combat) combat = reconcileSpellConditions(combat);
+      if (combat) combat = updateGrapples(reconcileSpellConditions(combat));
       if (onVictory && currentCombat?.active && combat && combatOutcome(combat) === "victory") {
         onVictory(combat);
         syncPartyFromCombat(combat, false);
@@ -361,7 +371,7 @@ export function buildTools(
       const target = findCombatant(targetId);
       if (!target) return null;
       if (pendingCombatReaction(combat) || combat.turn?.pendingAttack) return null;
-      const { target: damaged, ...effects } = resolveCombatDamage(target, amount, critical, undefined, damageType);
+      const { target: damaged, ...effects } = resolveCombatDamage(target, amount, critical, undefined, damageType, combat);
       const wounded = afterDamage ? afterDamage(damaged) : damaged;
       ctx.saveCombat({
         ...combat,
@@ -386,12 +396,13 @@ export function buildTools(
   };
 
   /** Restores hit points to a combatant in combat, or a hero outside it. */
-  const healTarget = (targetId: string, amount: number): TargetState | null => {
+  const healTarget = (targetId: string, amount: number, conditions: readonly RestorableCondition[] = []):
+    (TargetState & { cleared?: RestorableCondition[] }) | null => {
     const combat = ctx.combat;
     if (combat?.active) {
       const target = findCombatant(targetId);
       if (!target || (target.kind === "pc" ? lifeAtZero(target)?.status === "dead" : target.hp <= 0)) return null;
-      const restored = heal(target, amount);
+      const { actor: restored, cleared } = clearCombatConditions(heal(target, amount), conditions);
       ctx.saveCombat({
         ...combat,
         combatants: combat.combatants.map((combatant) =>
@@ -404,6 +415,7 @@ export function buildTools(
         maxHp: restored.maxHp,
         downed: restored.hp === 0,
         life: restored.life,
+        cleared,
       };
     }
     const character = findCharacter(targetId);
@@ -534,8 +546,9 @@ export function buildTools(
           .describe("Difficulty class: 10 easy, 15 medium, 20 hard, 25 very hard."),
         reason: z.string().describe("What is forcing the save, in one short phrase."),
         advantage: z.boolean().optional().describe("True to roll with advantage."),
+        againstPoison: z.boolean().optional().describe("True when a failure can inflict the poisoned condition."),
       }),
-      execute: async ({ characterId, ability, dc: baseDc, reason, advantage }) => {
+      execute: async ({ characterId, ability, dc: baseDc, reason, advantage, againstPoison }) => {
         const character = checkCharacter(characterId);
         if (!character) {
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the save." : "No eligible character for this save; use the acting character.");
@@ -550,7 +563,7 @@ export function buildTools(
           return ok(`${character.name} automatically fails the ${ABILITY_LABELS[ability]} save for "${reason}" (DC ${dc}).`,
             { save: null, dc, success: false, modifier, proficient });
         }
-        const mode = combatSaveMode(target, ability);
+        const mode = combatSaveMode(target, ability, againstPoison ? "poison" : undefined);
         const save = savingThrow({
           modifier,
           dc,
@@ -827,7 +840,7 @@ export function buildTools(
         const dice = outcome.hit ? sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), outcome.attack.mode) : 0;
         const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6) : null;
         const dealt = Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0));
-        const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, undefined, weapon.damageType);
+        const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, undefined, weapon.damageType, combat);
         const { target: wounded, concentration, fortitude, damage: appliedDamage } = aftermath;
         const attackerAfter = clearMockery(revealCombatant({
           ...attacking,
@@ -922,9 +935,12 @@ export function buildTools(
           .describe(
             "Combatant id in combat, or character id outside it. Defaults to the caster for healing spells.",
           ),
-        zoneId: z.string().min(1).max(80).optional().describe("Center zone for an area spell. Affects allies and enemies within the spell's area."),
+        zoneId: z.string().min(1).max(80).optional().describe("Center for a radius spell, aim zone for a directional spell, or destination zone for a teleport."),
+        companionId: z.string().min(1).max(200).optional().describe("One adjacent willing ally to bring along with Dimension Door."),
         upcastDamageType: DamageTypeSchema.optional().describe("For an upcast Flame Strike, choose fire or radiant for its extra dice. Defaults to fire."),
         condition: BlindnessDeafnessChoiceSchema.optional().describe("For Blindness/Deafness, choose blinded or deafened. Defaults to blinded."),
+        restoreCondition: RestorableConditionSchema.optional().describe("For Lesser Restoration, choose one condition to end."),
+        energyType: EnergyDamageTypeSchema.optional().describe("For Protection from Energy, choose acid, cold, fire, lightning, or thunder."),
         targetIds: z.array(z.string().min(1)).min(1).max(MAX_SPELL_TARGETS).optional()
           .describe("Selected creatures for a group spell, or one entry per ray or dart. Rays and darts may repeat targets."),
         slotLevel: z
@@ -941,7 +957,7 @@ export function buildTools(
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-      resolve: ({ spell: spellKey, targetId, targetIds, zoneId, slotLevel, upcastDamageType, condition, advantage }) => {
+      resolve: ({ spell: spellKey, targetId, targetIds, zoneId, companionId, slotLevel, upcastDamageType, condition, restoreCondition, energyType, advantage }) => {
         const character = ctx.actingCharacter;
         if (!character || character.hp <= 0) {
           return fail(
@@ -949,7 +965,12 @@ export function buildTools(
           );
         }
         const spell = SPELLS[spellKey];
+        if (companionId && !spell.teleport?.companion) return fail(`${spell.name} cannot bring a companion.`);
         if (condition && spellKey !== "blindness_deafness") return fail(`${spell.name} does not choose a condition.`);
+        if (restoreCondition && spell.resolution !== "restore") return fail(`${spell.name} does not choose a condition to remove.`);
+        if (Boolean(energyType) !== (spell.key === "protection_from_energy")) {
+          return fail(energyType ? `${spell.name} does not choose an energy type.` : "Choose an energy type for Protection from Energy.");
+        }
         if (spell.castingTime === "reaction") return fail(`${spell.name} must be cast through its reaction prompt.`);
         const known = characterSpells(character);
         if (!known.some((candidate) => candidate.key === spellKey)) {
@@ -961,6 +982,9 @@ export function buildTools(
         }
 
         const combat = ctx.combat?.active ? ctx.combat : null;
+        if (spell.temporaryHp && !combat) return fail(`${spell.name}'s temporary hit points are tracked during combat only.`);
+        if (spell.key === "protection_from_poison" && !combat) return fail(`${spell.name} is tracked during combat only.`);
+        if (spell.resolution === "restore" && !combat) return fail(`${spell.name} needs a tracked combat condition to remove.`);
         if (pendingCombatReaction(combat)) return fail("Resolve the pending attack reaction first.");
         const focusedDarts = spell.group?.kind === "darts" && targetId !== undefined && !targetIds;
         if (spell.group) {
@@ -970,9 +994,14 @@ export function buildTools(
           return fail(`${spell.name} does not take a target list.`);
         }
         if ((spell.concentration || spell.key === "vicious_mockery") && !combat) return fail(`${spell.name} is tracked during combat only.`);
-        if (spell.areaRadiusFeet) {
+        const legacySingleTarget = (spell.key === "burning_hands" || spell.key === "thunderwave") && !combat?.layout && !!targetId && !zoneId;
+        const zoneSpell = spellUsesZones(spell) && !legacySingleTarget;
+        const zoneLabel = spell.teleport ? "destination zone" : spell.directionalArea ? "aim zone" : "center zone";
+        if (zoneSpell) {
           if (!combat?.layout) return fail(`${spell.name} needs a positioned encounter.`);
-          if (!zoneId || targetId !== undefined) return fail(`Choose a center zone for ${spell.name}, without an individual target.`);
+          if (!zoneId || targetId !== undefined) {
+            return fail(`Choose a valid ${zoneLabel} for ${spell.name}, without an individual target.`);
+          }
         } else if (zoneId !== undefined) {
           return fail(`${spell.name} does not target a zone.`);
         }
@@ -991,7 +1020,7 @@ export function buildTools(
           spentTurn = spent.turn;
         }
 
-        const needsTarget = spell.resolution !== "utility" && !spell.areaRadiusFeet && !spell.group;
+        const needsTarget = spell.resolution !== "utility" && !zoneSpell && !spell.group;
         const target = targetId ?? (!spell.group && (spell.resolution === "heal" || spell.resolution === "ward") ? character.id : null);
         if (needsTarget && !target) {
           return fail(
@@ -1089,25 +1118,69 @@ export function buildTools(
           );
         }
 
-        if (spell.areaRadiusFeet && combat && zoneId) {
+        if (spell.temporaryHp && combat) {
+          const actor = currentCombatant(combat)!;
+          const expression = spellTemporaryHpExpression(spell, castLevel)!;
+          const roll = rollExpression(expression);
+          const expiresRound = combat.round + spell.temporaryHp.rounds;
+          const protectedActor = grantTemporaryHp(actor, { amount: roll.total, expiresRound });
+          const next = { ...combat, combatants: combat.combatants.map((candidate) => candidate.id === actor.id ? protectedActor : candidate) };
+          const benefit = protectedActor === actor ? `keeps their ${actor.temporaryHp?.amount} temporary HP` : `gains ${roll.total} temporary HP`;
+          return finish(`${caster.name} casts ${spell.name} (${roll.total} rolled) and ${benefit}.${slotNote}`,
+            { spell: spell.key, slotLevel: slotUsed, roll, temporaryHp: protectedActor.temporaryHp }, next);
+        }
+
+        if (spell.teleport && combat && zoneId) {
+          const actor = currentCombatant(combat)!;
+          const teleport = resolveSpellTeleport(combat, actor, spell, zoneId, companionId);
+          if (!teleport) {
+            const sight = spell.teleport.requiresSight ? "visible " : "";
+            const companion = companionId ? " The companion must be a willing ally of your size or smaller within 5 feet." : "";
+            return fail(`Choose a ${sight}destination within ${spell.teleport.feet} feet for ${spell.name}.${companion}`);
+          }
+          const passenger = teleport.companion ? ` with ${teleport.companion.name}` : "";
+          return finish(`${caster.name} casts ${spell.name} and teleports to ${teleport.destination.name}${passenger}.${slotNote}`,
+            { spell: spell.key, zoneId, slotLevel: slotUsed, feet: teleport.destination.distance, companionId }, teleport.state);
+        }
+
+        if (zoneSpell && combat && zoneId) {
           const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, undefined, upcastDamageType);
-          if (!burst) return fail(`Choose a center zone within ${spell.range} for ${spell.name}.`);
-          const affected = burst.results.map(({ name, save, damage, hp, maxHp, life, ...effects }) => {
+          if (!burst) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
+          const affected = burst.results.map(({ name, save, damage, hp, maxHp, life, pushedFeet, pushedTo, ...effects }) => {
             const saveLine = save
               ? `${save.total} vs DC ${save.dc} (${save.success ? "success" : "failure"})`
               : `automatic failure vs DC ${burst.dc}`;
             const status = life ? `, ${life.status}` : hp === 0 ? ", down" : "";
-            return `${name}: ${ABILITY_LABELS[burst.ability]} ${saveLine}, ${damage} damage, ${hp}/${maxHp} HP${status}.${describeDamageEffects(name, effects)}`;
+            const destination = pushedTo && combat.layout?.zones.find(({ id }) => id === pushedTo);
+            const push = pushedFeet && destination ? ` Pushed ${pushedFeet} ft to ${destination.name}.` : "";
+            return `${name}: ${ABILITY_LABELS[burst.ability]} ${saveLine}, ${damage} damage, ${hp}/${maxHp} HP${status}.${push}${describeDamageEffects(name, effects)}`;
           });
           const outcomes = affected.length ? affected.join(" ") : "No creatures are in the area.";
           const damage = burst.damageParts.map(({ type, roll }) => `${roll.total} ${type} (${roll.expression})`).join(" + ");
           const terrain = spell.areaDifficultTerrain ? " The area is difficult terrain until the end of the caster's next turn." : "";
+          const aim = spell.directionalArea
+            ? `${zoneId === currentCombatant(combat)?.zoneId ? "within" : "toward"} ${burst.origin.name}`
+            : `centered on ${burst.origin.name}`;
           return finish(
-            `${caster.name} casts ${spell.name} centered on ${burst.origin.name}: ${damage} damage. ${outcomes}${terrain}${slotNote}`,
+            `${caster.name} casts ${spell.name} ${aim}: ${damage} damage. ${outcomes}${terrain}${slotNote}`,
             { spell: spell.key, slotLevel: slotUsed, zoneId, dc: burst.dc, damage: burst.damage,
               damageParts: burst.damageParts, targets: burst.results },
             burst.state,
           );
+        }
+
+        if (spell.key === "protection_from_poison" && combat && target) {
+          const defender = findCombatant(target);
+          if (!defender) return fail("Choose a creature in this encounter.");
+          const { actor: neutralized, cleared } = clearCombatConditions(defender, ["poisoned"]);
+          const expiresRound = combat.round + 600;
+          const next = {
+            ...combat, combatants: combat.combatants.map((actor) => actor.id === target
+              ? { ...neutralized, poisonProtectionExpiresRound: expiresRound } : actor),
+          };
+          const ended = cleared.length ? ` ${defender.name} is no longer poisoned.` : "";
+          return finish(`${caster.name} casts ${spell.name}. ${defender.name} gains poison resistance and advantage on saves against becoming poisoned.${ended}${slotNote}`,
+            { spell: spell.key, slotLevel: slotUsed, targetId: target, expiresRound, cleared }, next);
         }
 
         if (spell.concentration && spell.resolution === "ward" && combat && target) {
@@ -1119,6 +1192,7 @@ export function buildTools(
             targetId: warded.id,
             expiresRound: combat.round + spell.concentration.rounds,
             saveModifier: savingThrowModifier(caster, "con"),
+            ...(energyType && { energyType }),
           };
           const previous = currentCombatant(combat)?.concentration;
           const nextCombat = {
@@ -1130,6 +1204,7 @@ export function buildTools(
           const replaced = previous ? ` ${caster.name}'s previous concentration ends.` : "";
           const effect = spell.key === "shield_of_faith" ? "grants +2 AC while the caster concentrates"
             : dash ? "Dashes now and can Dash as a bonus action while concentrating"
+              : energyType ? `grants resistance to ${energyType} damage while the caster concentrates`
               : "imposes disadvantage on sight-based attacks against the caster while concentrating";
           return finish(
             `${caster.name} casts ${spell.name} on ${warded.name}: ${effect}.${replaced}${slotNote}`,
@@ -1155,21 +1230,36 @@ export function buildTools(
             { spell: spell.key, targetHp: 0, life: stabilized.life }, next);
         }
 
+        if (spell.resolution === "restore" && combat && target) {
+          const defender = findCombatant(target);
+          if (!defender) return fail("Choose a creature in this encounter.");
+          const active = combatConditions(defender);
+          const eligible = spell.restores?.filter((status) => active.includes(status)) ?? [];
+          const choice = restoreCondition ?? (eligible.length === 1 ? eligible[0] : undefined);
+          if (!choice || !eligible.includes(choice)) return fail(`Choose a condition to remove from ${defender.name}.`);
+          const { actor: restored } = clearCombatConditions(defender, [choice]);
+          const next = { ...combat, combatants: combat.combatants.map((actor) => actor.id === target ? restored : actor) };
+          return finish(`${caster.name} casts ${spell.name}. ${defender.name} is no longer ${choice}.${slotNote}`,
+            { spell: spell.key, targetId: target, cleared: [choice] }, next);
+        }
+
         if (spell.resolution === "heal") {
           const modifier = spellcastingModifier(caster) ?? 0;
           const healing = spellHealingRoll(spell, castLevel, modifier);
-          const healed = target ? healTarget(target, healing?.total ?? 0) : null;
+          const healed = target && healing ? healTarget(target, healing.total, spell.restores) : null;
           if (!healing || !healed) {
             return fail(`Could not resolve the healing from ${spell.name}.`);
           }
+          const ended = healed.cleared?.length ? ` ${healed.name} is no longer ${healed.cleared.join(" or ")}.` : "";
           return finish(
-            `${caster.name} casts ${spell.name} on ${healed.name}, restoring ${healing.total} HP (${healing.expression}). ${healed.name} is at ${healed.hp}/${healed.maxHp}.${slotNote}`,
+            `${caster.name} casts ${spell.name} on ${healed.name}, restoring ${healing.total} HP${healing.rolls.length ? ` (${healing.expression})` : ""}. ${healed.name} is at ${healed.hp}/${healed.maxHp}.${ended}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
               healing,
               targetHp: healed.hp,
               targetMaxHp: healed.maxHp,
+              cleared: healed.cleared,
             },
           );
         }
@@ -1270,7 +1360,7 @@ export function buildTools(
           const save = automaticallyFailsCombatSave(defender, ability) ? null : savingThrow({
             modifier: targetSaveModifier(target, ability) + cover,
             dc,
-             mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability, true),
+             mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability, "spell"),
           });
           const saveNote = save
             ? `${ABILITY_LABELS[ability]} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`

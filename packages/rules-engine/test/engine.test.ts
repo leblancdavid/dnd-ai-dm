@@ -42,6 +42,7 @@ import {
   maxHpFor,
   moveCombatant,
   remainingMovement,
+  reconcileSpellConditions,
   opportunityAttackers,
   parseDice,
   passiveSkillScore,
@@ -54,6 +55,7 @@ import {
   resolveManeuver,
   resolveShieldReaction,
   resolveSpellBurst,
+  resolveSpellTeleport,
   resolveSpellGroup,
   resolveSurprisedTurn,
   resolveCombatDamage,
@@ -64,6 +66,7 @@ import {
   rollAbilitiesFor,
   rollAttack,
   rollCombatHide,
+  rollMonsterStealth,
   rollDice,
   rollDeathSave,
   rollExpression,
@@ -93,6 +96,8 @@ import {
   savingThrow,
   savingThrowModifier,
   spellAttackBonus,
+  spellAreaOrigins,
+  spellAreaTargets,
   spellDamageExpression,
   spellDamageRoll,
   spellHealingRoll,
@@ -433,6 +438,197 @@ describe("supplies and tactical effects", () => {
     expect(moved?.log).toContain("moves 40 ft");
   });
 
+  it("lets both scorpion claws hold separate creatures before the sting", () => {
+    const hero = { ...character, hp: 60, maxHp: 60 };
+    const combat = startCombat({
+      characters: [hero, { ...hero, id: "ally" }], monsters: [{ kind: "giant_scorpion", count: 1 }], rng: seq(0.2, 0, 0.99),
+    });
+    const scorpion = combat.combatants[0];
+    const first = resolveMonsterTurn(combat, seq(0.9, 0));
+    const second = resolveMonsterTurn(first!.state, seq(0.9, 0));
+    expect(first?.log).toContain("Claw (1/3)");
+    expect(second?.log).toContain("Claw (2/3)");
+    expect(second?.state.combatants.filter(({ grapple }) => grapple?.sourceId === scorpion.id)).toHaveLength(2);
+    const third = resolveMonsterTurn(second!.state, seq(0.9, 0, 0, 0, 0, 0, 0));
+    expect(third?.log).toContain("Sting (3/3)");
+    expect(third?.action?.poison?.save.success).toBe(false);
+  });
+
+  it("ends a constrictor's grapple when Thunderwave pushes it out of reach", () => {
+    const wizard = { ...character, className: "wizard" as const };
+    const combat = startCombat({
+      characters: [wizard, { ...character, id: "ally" }], monsters: [{ kind: "constrictor_snake", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0.5, 0),
+    });
+    const [caster, ally, snake] = combat.combatants;
+    combat.combatants = [
+      caster,
+      { ...ally, conditions: ["grappled"], grapple: { sourceId: snake.id, escapeDc: 14, reach: 5, restrains: true, slowsMovement: true } },
+      { ...snake, zoneId: "middle" },
+    ];
+    const spell = resolveSpellBurst(combat, wizard, SPELLS.thunderwave, "middle", 1, () => 0, seq(0, 0, 0.99, 0));
+    expect(spell?.results).toMatchObject([
+      { targetId: ally.id, save: { success: true } },
+      { targetId: snake.id, save: { success: false }, pushedTo: "enemy", pushedFeet: 5 },
+    ]);
+    const freed = spell!.state.combatants[1];
+    expect(freed.grapple).toBeUndefined();
+    expect(combatConditions(freed)).not.toContain("restrained");
+  });
+
+  it("renews upcast Heroism separately on each turn and clears its pools when concentration breaks", () => {
+    const bard = { ...character, className: "bard" as const, abilities: { ...character.abilities, cha: 16 } };
+    const ally = { ...character, id: "ally" };
+    const combat = startCombat({
+      characters: [bard, ally], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0.5, 0),
+    });
+    combat.combatants[1].conditions = ["frightened"];
+    const cast = resolveSpellGroup(combat, bard, SPELLS.heroism, 2, [bard.id, ally.id], () => 0);
+    expect(cast.ok).toBe(true);
+    if (!cast.ok) return;
+    expect(cast.state.combatants[1].temporaryHp).toBeUndefined();
+    expect(combatConditions(cast.state.combatants[1])).not.toContain("frightened");
+    const allyTurn = advanceTurn(cast.state).state;
+    const recipient = allyTurn.combatants[1];
+    expect(recipient.temporaryHp?.amount).toBe(3);
+    const hit = resolveCombatDamage(recipient, 2, false, seq());
+    expect(hit).toMatchObject({ absorbed: 2, target: { hp: ally.hp, temporaryHp: { amount: 1 } } });
+    const next = advanceTurn(advanceTurn({
+      ...allyTurn, combatants: [allyTurn.combatants[0], hit.target, allyTurn.combatants[2]],
+    }).state).state;
+    expect(next.combatants[0].temporaryHp?.amount).toBe(3);
+    const failed = resolveCombatDamage(next.combatants[0], 2, false, seq(0));
+    expect(failed).toMatchObject({ absorbed: 2, concentration: { ended: true }, target: { hp: bard.hp } });
+    const ended = reconcileSpellConditions({ ...next, combatants: [failed.target, ...next.combatants.slice(1)] });
+    expect(ended.combatants.every(({ temporaryHp, heroism }) => !temporaryHp && !heroism?.length)).toBe(true);
+    expect(combatConditions(ended.combatants[1])).toContain("frightened");
+  });
+
+  it("uses a blink dog's teleport before a bite and saves the recharge after a reaction", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "blink_dog", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const [dog, hero] = combat.combatants;
+    const pending = resolveMonsterTurn(combat, seq(0.8), () => "shield");
+    expect(pending?.teleport).toMatchObject({ monsterId: dog.id, zoneId: "party", distance: 40 });
+    expect(pending?.state.combatants[0].teleportSpent).toBe(true);
+    expect(pending?.state.pendingShield?.targetId).toBe(hero.id);
+    const bite = resolveShieldReaction(pending!.state, false, seq(0));
+    expect(bite?.action).toMatchObject({ attack: { damage: { expression: "1d6+1" } }, targetId: hero.id });
+    expect(bite?.teleport).toBeUndefined();
+    expect(bite?.state.turnIndex).toBe(1);
+    const recharged = resolveMonsterTurn(advanceTurn(bite!.state).state, seq(0.5));
+    expect(recharged?.recharge).toMatchObject({ ability: "Teleport", recharged: true });
+    expect(recharged?.state.combatants[0].teleportSpent).toBeUndefined();
+
+    const wounded = { ...combat, combatants: [{ ...dog, hp: 1, zoneId: "party" }, hero] };
+    const withdrew = resolveMonsterTurn(wounded, seq(0));
+    expect(withdrew?.action?.attack.hit).toBe(false);
+    expect(withdrew?.teleport).toMatchObject({ monsterId: dog.id });
+    expect(withdrew?.state.combatants[0].zoneId).not.toBe("party");
+  });
+
+  it("uses Dimension Door to bypass a sight-blocked corner with one nearby companion", () => {
+    const caster = { ...character, lineage: { key: "rock_gnome" } as const };
+    const larger = { ...character, id: "larger" };
+    const smaller = { ...caster, id: "smaller" };
+    const combat = startCombat({
+      characters: [caster, larger, smaller], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("shadowed-ruins"), rng: seq(0.99, 0.6, 0.3, 0),
+    });
+    combat.turn = { ...combatTurn(combat), movementSpent: 10 };
+    const [actor] = combat.combatants;
+    expect(resolveSpellTeleport(combat, actor, SPELLS.misty_step, "exit")).toBeNull();
+    expect(resolveSpellTeleport(combat, actor, SPELLS.dimension_door, "exit", larger.id)).toBeNull();
+    const teleport = resolveSpellTeleport(combat, actor, SPELLS.dimension_door, "exit", smaller.id);
+    expect(teleport?.state.combatants.map(({ zoneId }) => zoneId)).toEqual(["exit", "party", "exit", "enemy"]);
+    expect(teleport?.state.turn?.movementSpent).toBe(10);
+  });
+
+  it("distinguishes an aimed line from a cone in a branching layout", () => {
+    const wizard = { ...character, className: "wizard" as const, level: 9 };
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "ogre", count: 3 }],
+      layout: encounterLayout("rocky-escarpment"), rng: seq(0.99, 0.2, 0.1, 0),
+    });
+    const [actor, front, switchback, rear] = combat.combatants;
+    combat.combatants = [actor, front, { ...switchback, zoneId: "ramp" }, { ...rear, zoneId: "exit" }];
+    const bolt = SPELLS.lightning_bolt;
+    expect(spellAreaOrigins(combat, actor, bolt).map(({ id }) => id)).toContain("enemy");
+    expect(spellAreaOrigins(combat, actor, bolt).map(({ id }) => id)).not.toContain("middle");
+    expect(spellAreaTargets(combat, "enemy", bolt).map(({ id }) => id)).toEqual([front.id]);
+    expect(spellAreaTargets(combat, "middle", SPELLS.cone_of_cold).map(({ id }) => id)).toEqual([front.id, switchback.id]);
+    expect(spellAreaTargets(combat, "middle", SPELLS.burning_hands)).toEqual([]);
+  });
+
+  it("uses a winter wolf's cone across zones, recharges it, and checks Snow Camouflage", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const heroes = [hero, { ...hero, id: "ally" }];
+    const combat = startCombat({
+      characters: heroes, monsters: [{ kind: "winter_wolf", count: 1 }],
+      layout: encounterLayout("snowbound-pass"), rng: seq(0, 0.1, 0.99),
+    });
+    const wolf = combat.combatants[0];
+    expect(rollMonsterStealth(wolf, seq(0, 0.99), combat).mode).toBe("advantage");
+    expect(rollMonsterStealth({ ...wolf, zoneId: "exit" }, seq(0, 0.99), combat).mode).toBe("normal");
+    combat.combatants = combat.combatants.map((actor) => actor.id === "ally" ? { ...actor, zoneId: "middle" } : actor);
+    const breathed = resolveMonsterTurn(combat, seq(0.5, 0.5, 0.5, 0.5, 0, 0));
+    expect(breathed?.breath).toMatchObject({ ability: "Cold Breath", damageRoll: { expression: "4d8" } });
+    expect(breathed?.breath?.targets.map(({ targetId }) => targetId)).toEqual(["ally", character.id]);
+    expect(breathed?.state.combatants[0].breathSpent).toBe(true);
+    const recovered = advanceTurn(advanceTurn(breathed!.state).state).state;
+    expect(resolveMonsterTurn(recovered, seq(0.8))?.recharge).toMatchObject({ ability: "Cold Breath", recharged: true });
+  });
+
+  it("doubles a hell hound's bite and fire dice on a critical hit", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "hell_hound", count: 1 }], rng: seq(0, 0.99),
+    });
+    const [hound, target] = combat.combatants;
+    const spent: CombatState = {
+      ...combat, turn: { ...combatTurn(combat), rechargeChecked: true }, combatants: [{ ...hound, breathSpent: true }, target],
+    };
+    const result = resolveMonsterTurn(spent, seq(0.99, 0, 0, 0, 0, 0, 0));
+    expect(result?.action).toMatchObject({
+      attack: { critical: true, damage: { expression: "2d8+3" } },
+      extraDamage: { type: "fire", roll: { expression: "4d6" }, damage: 4 },
+      damage: 9,
+    });
+  });
+
+  it("uses swim speed for a flooded shortcut while land creatures take the footbridge", () => {
+    const start = (kind: "poisonous_snake" | "ogre") => startCombat({
+      characters: [character], monsters: [{ kind, count: 1 }], layout: encounterLayout("flooded-crossing"), rng: seq(0, 0.99),
+    });
+    const combat = start("poisonous_snake");
+    const snake = combat.combatants[0];
+    const hero = { ...combat.combatants[1], zoneId: snake.zoneId };
+    expect(encounterDestinations(combat, hero).find(({ swim }) => swim)?.moveCost).toBe(20);
+    expect(encounterDestinations(combat, snake).find(({ swim }) => swim)?.moveCost).toBe(10);
+    expect(resolveMonsterTurn(combat, seq(0))?.log).toContain("moves 20 ft");
+    expect(resolveMonsterTurn(start("ogre"), seq(0))?.log).toContain("moves 30 ft");
+  });
+
+  it("applies save-based venom separately from critical weapon dice and the poisoned condition", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "scorpion", count: 1 }], rng: seq(0, 0.99),
+    });
+    const poisoned = {
+      ...combat, combatants: combat.combatants.map((actor) => actor.id === hero.id
+        ? { ...actor, poisonProtectionExpiresRound: 10 } : actor),
+    };
+    const hit = resolveMonsterTurn(poisoned, seq(0.99, 0.99, 0.99));
+    expect(hit?.action).toMatchObject({
+      damage: 3, targetHp: 97, attack: { critical: true, damage: { total: 1 } },
+      poison: { damage: 2, save: { mode: "normal", success: true }, roll: { expression: "1d8", total: 8 } },
+    });
+    expect(combatConditions(hit!.state.combatants.find(({ id }) => id === hero.id)!)).not.toContain("poisoned");
+    expect(resolveMonsterTurn(poisoned, seq(0.99, 0, 0.99))?.action?.damage).toBe(5);
+  });
+
   it("limits darkvision by range and distinguishes natural darkness from fog and magical darkness", () => {
     const elf = { ...character, lineage: { key: "high_elf" } as const };
     const human = { ...character, id: "human" };
@@ -495,6 +691,22 @@ describe("supplies and tactical effects", () => {
       { name: "Zombie", hp: 0 },
     ]);
     expect(result?.results[2].fortitude).toBeUndefined();
+  });
+
+  it("keeps the selected weapon and attack count when mixed multiattack pauses for Shield", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "brown_bear", count: 1 }], rng: seq(0, 0.99),
+    });
+    const bite = resolveMonsterTurn(combat, seq(0.75, 0));
+    expect(bite?.log).toContain("Bite (1/2)");
+    expect(bite?.action?.attack.damage?.expression).toBe("1d8+4");
+    const claws = resolveMonsterTurn(bite!.state, seq(0.75), () => "shield");
+    expect(claws?.state.pendingShield?.meleeOption).toBe(0);
+    const continued = resolveShieldReaction(claws!.state, false, seq(0, 0));
+    expect(continued?.log).toContain("Claws (2/2)");
+    expect(continued?.action?.attack.damage?.expression).toBe("2d6+4");
+    expect(continued?.state.combatants[continued.state.turnIndex]?.id).toBe(hero.id);
   });
 
   it("uses the imported Berserker's Reckless trait until the start of its next turn", () => {

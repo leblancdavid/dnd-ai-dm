@@ -11,7 +11,7 @@ import type {
   CombatState,
   Player,
 } from "@dnd/shared";
-import { advanceTurn, BESTIARY, combatAttackMode, createCharacterDraft, encounterLayout, remainingMovement, resolveMonsterTurn } from "@dnd/rules-engine";
+import { advanceTurn, BESTIARY, combatAttackMode, createCharacterDraft, encounterLayout, remainingMovement, resolveCombatDamage, resolveMonsterTurn } from "@dnd/rules-engine";
 
 // Tools open the same SQLite module as the server, so point it at a throwaway
 // database before importing them. No listener or real narration is involved.
@@ -457,6 +457,105 @@ describe("cast_spell tool", () => {
       h.party().find((character) => character.id === wizard.id)?.slotsUsed,
       [],
     );
+  });
+
+  it("ends only the chosen condition with Lesser Restoration and releases linked concentration", async () => {
+    const cleric = makeCharacter("cleric", "pc-cleric", { level: 3, preparedSpells: ["lesser_restoration"] });
+    const ally = makeCharacter("fighter", "pc-ally");
+    const combat = combatWith(cleric);
+    const monster = combat.combatants[1];
+    combat.combatants = [
+      combat.combatants[0],
+      {
+        ...combatWith(ally).combatants[0], conditions: ["poisoned"],
+        spellConditions: [{
+          condition: "paralyzed", spell: "hold_person", sourceId: monster.id, concentrationId: "hold",
+          expiresRound: 11, dc: 11, saveModifier: 0,
+        }],
+      },
+      {
+        ...monster, concentration: {
+          id: "hold", spell: "hold_person", targetId: ally.id, expiresRound: 11, saveModifier: 0,
+        },
+      },
+    ];
+    const h = harness([cleric, ally], { actingId: cleric.id, combat });
+    const cast = (restoreCondition?: string) => run(h.tools, "cast_spell", {
+      spell: "lesser_restoration", targetId: ally.id, slotLevel: 2, restoreCondition,
+    });
+    assert.equal((await cast()).ok, false);
+    assert.equal((await cast("blinded")).ok, false);
+    assert.equal((await cast("paralyzed")).ok, true);
+    assert.equal(h.party()[0].slotsUsed[1], 1);
+    assert.equal(h.combat()?.combatants[1].spellConditions, undefined);
+    assert.deepEqual(h.combat()?.combatants[1].conditions, ["poisoned"]);
+    assert.equal(h.combat()?.combatants[2].concentration, undefined);
+  });
+
+  it("uses fixed upcast Heal and clears both blindness and deafness", async (t) => {
+    const cleric = makeCharacter("cleric", "pc-cleric", { level: 13, preparedSpells: ["heal"] });
+    const ally = makeCharacter("fighter", "pc-ally", { maxHp: 120, hp: 1 });
+    const combat = combatWith(cleric);
+    combat.combatants.push({ ...combatWith(ally).combatants[0], conditions: ["blinded", "deafened", "poisoned"] });
+    const h = harness([cleric, ally], { actingId: cleric.id, combat });
+    const rng = t.mock.method(Math, "random", () => 0);
+    assert.equal((await run(h.tools, "cast_spell", { spell: "heal", targetId: ally.id, slotLevel: 7 })).ok, true);
+    assert.equal(rng.mock.callCount(), 0);
+    assert.equal(h.party()[0].slotsUsed[6], 1);
+    const healed = h.combat()?.combatants.find(({ id }) => id === ally.id);
+    assert.equal(healed?.hp, 81);
+    assert.deepEqual(healed?.conditions, ["poisoned"]);
+  });
+
+  it("neutralizes the poisoned condition and limits poison-save advantage to eligible saves", async (t) => {
+    const cleric = makeCharacter("cleric", "pc-cleric", { level: 3, preparedSpells: ["protection_from_poison"] });
+    const combat = combatWith(cleric);
+    combat.combatants[0].conditions.push("poisoned");
+    const h = harness([cleric], { actingId: cleric.id, combat });
+    assert.equal((await run(h.tools, "cast_spell", { spell: "protection_from_poison" })).ok, true);
+    const protectedCleric = h.combat()!.combatants[0];
+    assert.equal(protectedCleric.conditions.includes("poisoned"), false);
+    assert.equal(protectedCleric.poisonProtectionExpiresRound, 601);
+    assert.equal(protectedCleric.concentration, undefined);
+    const random = t.mock.method(Math, "random", () => 0.5);
+    const save = (againstPoison: boolean) => run(h.tools, "saving_throw", { ability: "con", dc: 10, reason: "Venom", againstPoison });
+    assert.equal((await save(false)).ok, true);
+    assert.equal(random.mock.callCount(), 1);
+    assert.equal((await save(true)).ok, true);
+    assert.equal(random.mock.callCount(), 3);
+  });
+
+  it("applies the selected damage resistance to an ally only while the caster concentrates", async () => {
+    const wizard = makeCharacter("wizard", "pc-wizard", { level: 5, preparedSpells: ["protection_from_energy"] });
+    const ally = makeCharacter("fighter", "pc-ally", { maxHp: 60, hp: 60 });
+    const combat = combatWith(wizard);
+    combat.combatants.push(combatWith(ally).combatants[0]);
+    const h = harness([wizard, ally], { actingId: wizard.id, combat });
+    const cast = (energyType?: string) => run(h.tools, "cast_spell", {
+      spell: "protection_from_energy", targetId: ally.id, energyType, slotLevel: 3,
+    });
+    assert.equal((await cast()).ok, false);
+    assert.equal((await cast("fire")).ok, true);
+    assert.equal(h.party()[0].slotsUsed[2], 1);
+    const warded = h.combat()!;
+    const target = warded.combatants.find(({ id }) => id === ally.id)!;
+    assert.equal(warded.combatants[0].concentration?.energyType, "fire");
+    assert.equal(resolveCombatDamage(target, 11, false, undefined, "fire", warded).damage, 5);
+    assert.equal(resolveCombatDamage(target, 11, false, undefined, "cold", warded).damage, 11);
+    const ended = { ...warded, combatants: warded.combatants.map((actor) => ({ ...actor, concentration: undefined })) };
+    assert.equal(resolveCombatDamage(target, 11, false, undefined, "fire", ended).damage, 11);
+  });
+
+  it("upcasts False Life without increasing actual or maximum HP", async (t) => {
+    const wizard = makeCharacter("wizard", "pc-wizard", { level: 3, hp: 3, preparedSpells: ["false_life"] });
+    const h = harness([wizard], { actingId: wizard.id, combat: combatWith(wizard) });
+    t.mock.method(Math, "random", () => 0.99);
+    assert.equal((await run(h.tools, "cast_spell", { spell: "false_life", slotLevel: 2 })).ok, true);
+    const actor = h.combat()?.combatants[0];
+    assert.deepEqual(actor?.temporaryHp, { amount: 13, expiresRound: 601 });
+    assert.equal(actor?.hp, 3);
+    assert.equal(actor?.maxHp, wizard.maxHp);
+    assert.equal(h.party()[0].slotsUsed[1], 1);
   });
 
   it("heals the caster when no target is given", async () => {

@@ -16,6 +16,7 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
               <strong>
                 {zone.name}{zone.threeQuartersCover ? " (three-quarters cover)" : zone.halfCover ? " (half cover)" : ""}
                 {zone.obscured ? " · heavily obscured" : ""}{zone.darkness ? ` · ${zone.darkness} darkness` : ""}
+                {zone.snowy ? " · snow" : ""}
                 {isDifficultArea(combat, zone.id) ? " · difficult terrain" : ""}:
               </strong>{" "}
               {occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}
@@ -26,9 +27,10 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
       <details>
         <summary>Paths and distances</summary>
         <ul>
-          {layout.paths.map(({ from, to, feet, difficult, climb, blocksLineOfEffect }, index) => (
+          {layout.paths.map(({ from, to, feet, difficult, climb, swim, blocksLineOfEffect }, index) => (
             <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft
               {climb ? " · climb" : ""}
+              {swim ? " · swim" : ""}
               {difficult || isDifficultArea(combat, from) || isDifficultArea(combat, to) ? " · difficult terrain" : ""}
               {blocksLineOfEffect ? " · blocks direct attacks and spells" : ""}</li>
           ))}

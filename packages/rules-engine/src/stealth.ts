@@ -47,9 +47,12 @@ export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rn
   return rollD20(skillCheckModifier(character, "stealth"), disadvantaged ? "disadvantage" : "normal", rng);
 }
 
-export function rollMonsterStealth(actor: Combatant, rng?: Rng) {
+export function rollMonsterStealth(actor: Combatant, rng?: Rng, state?: CombatState) {
   const stats = monsterStats(actor);
-  return rollD20(stats?.stealth ?? abilityModifier(stats?.dex ?? 10), impairedStealth(actor) ? "disadvantage" : "normal", rng);
+  const advantage = Boolean(stats?.snowCamouflage && state?.layout?.zones.some(({ id, snowy }) => id === actor.zoneId && snowy));
+  const disadvantage = impairedStealth(actor);
+  const mode = advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
+  return rollD20(stats?.stealth ?? abilityModifier(stats?.dex ?? 10), mode, rng);
 }
 
 function rollHide(state: CombatState, actor: Combatant, check: () => ReturnType<typeof rollD20>) {
@@ -67,7 +70,7 @@ export function rollCombatHide(state: CombatState, actor: Combatant, character: 
 }
 
 export function rollMonsterHide(state: CombatState, actor: Combatant, rng?: Rng) {
-  return state.layout ? rollHide(state, actor, () => rollMonsterStealth(actor, rng)) : null;
+  return state.layout ? rollHide(state, actor, () => rollMonsterStealth(actor, rng, state)) : null;
 }
 
 /** Remove hiding when a creature comes into an observer's plain view. */

@@ -91,6 +91,16 @@ export const SPELL_KEYS = [
   "hold_monster",
   "blindness_deafness",
   "power_word_stun",
+  "lesser_restoration",
+  "heal",
+  "protection_from_poison",
+  "protection_from_energy",
+  "lightning_bolt",
+  "cone_of_cold",
+  "misty_step",
+  "dimension_door",
+  "false_life",
+  "heroism",
   "ice_storm",
   "flame_strike",
 ] as const;
@@ -293,12 +303,16 @@ export const GuidingLightSchema = z.object({
   expiresRound: z.number().int().positive(),
 });
 
+export const EnergyDamageTypeSchema = z.enum(["acid", "cold", "fire", "lightning", "thunder"]);
+export type EnergyDamageType = z.infer<typeof EnergyDamageTypeSchema>;
+
 export const CombatConcentrationSchema = z.object({
   id: z.string().min(1).max(200),
-  spell: z.enum(["shield_of_faith", "blur", "expeditious_retreat", "hold_person", "hold_monster"]),
+  spell: z.enum(["shield_of_faith", "blur", "expeditious_retreat", "hold_person", "hold_monster", "protection_from_energy", "heroism"]),
   targetId: z.string().min(1).max(200),
   expiresRound: z.number().int().positive().safe(),
   saveModifier: z.number().int(),
+  energyType: EnergyDamageTypeSchema.optional(),
 });
 export type CombatConcentration = z.infer<typeof CombatConcentrationSchema>;
 
@@ -337,6 +351,7 @@ export const RequestCombatSaveSchema = z.object({
   ability: AbilitySchema,
   dc: z.number().int().min(1).max(40),
   reason: z.string().trim().min(1).max(200),
+  againstPoison: z.boolean().optional(),
 });
 export type RequestCombatSaveInput = z.infer<typeof RequestCombatSaveSchema>;
 
@@ -372,11 +387,18 @@ export const HidingSchema = z.object({
   from: z.array(z.string().min(1).max(200)).min(1),
 });
 
-export const GrappleSchema = z.object({
+const grappleSource = z.object({
   sourceId: z.string().min(1).max(200),
-  athletics: z.number().int(),
   slowsMovement: z.boolean(),
 });
+export const GrappleSchema = z.union([
+  grappleSource.extend({ athletics: z.number().int() }),
+  grappleSource.extend({
+    escapeDc: z.number().int().positive(),
+    reach: z.number().int().positive(),
+    restrains: z.boolean(),
+  }),
+]);
 
 export const TimedCombatEffectSchema = z.object({
   spell: z.literal("ray_of_frost"),
@@ -385,6 +407,8 @@ export const TimedCombatEffectSchema = z.object({
 });
 
 export const BlindnessDeafnessChoiceSchema = z.enum(["blinded", "deafened"]);
+export const RestorableConditionSchema = z.enum(["blinded", "deafened", "paralyzed", "poisoned"]);
+export type RestorableCondition = z.infer<typeof RestorableConditionSchema>;
 export const SpellConditionSchema = z.object({
   sourceId: z.string().min(1).max(200),
   spell: z.enum(["hold_person", "hold_monster", "blindness_deafness", "power_word_stun"]),
@@ -395,6 +419,18 @@ export const SpellConditionSchema = z.object({
   saveModifier: z.number().int(),
 });
 export type SpellCondition = z.infer<typeof SpellConditionSchema>;
+
+export const TemporaryHitPointsSchema = z.object({
+  amount: z.number().int().positive(),
+  expiresRound: roundNumber.optional(),
+  concentrationId: z.string().min(1).max(200).optional(),
+});
+
+export const HeroismEffectSchema = z.object({
+  sourceId: z.string().min(1).max(200),
+  concentrationId: z.string().min(1).max(200),
+  amount: z.number().int().nonnegative(),
+});
 
 export const DifficultAreaSchema = z.object({
   sourceId: z.string().min(1).max(200),
@@ -413,15 +449,20 @@ export interface Combatant {
   /** Bestiary key for monsters. */
   monsterKind?: string;
   breathSpent?: boolean;
+  teleportSpent?: boolean;
   monsterSlotsUsed?: number[];
   helpedBy?: string[];
   grapple?: z.infer<typeof GrappleSchema>;
+  size?: "Small" | "Medium";
   timedEffects?: z.infer<typeof TimedCombatEffectSchema>[];
   spellConditions?: SpellCondition[];
+  temporaryHp?: z.infer<typeof TemporaryHitPointsSchema>;
+  heroism?: z.infer<typeof HeroismEffectSchema>[];
   surprised?: boolean;
   alert?: boolean;
   passivePerception?: number;
   darkvision?: number;
+  poisonProtectionExpiresRound?: number;
   speed?: number;
   hp: number;
   life?: LifeState;
@@ -528,6 +569,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     targetId: combatTargetId,
     spell: SpellKeySchema,
     condition: BlindnessDeafnessChoiceSchema.optional(),
+    restoreCondition: RestorableConditionSchema.optional(),
+    energyType: EnergyDamageTypeSchema.optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({
@@ -535,6 +578,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     turnId: z.string().min(1),
     spell: SpellKeySchema,
     zoneId: z.string().min(1).max(80),
+    companionId: combatTargetId.optional(),
     upcastDamageType: DamageTypeSchema.optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
@@ -566,6 +610,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("shove"), turnId: z.string().min(1), targetId: combatTargetId, zoneId: z.string().min(1).max(80).optional() }),
   z.object({ kind: z.literal("grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({ kind: z.literal("release-grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("escape-grapple"), turnId: z.string().min(1), skill: z.enum(["athletics", "acrobatics"]) }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("action-surge"), turnId: z.string().min(1) }),
   z.object({

@@ -8,6 +8,39 @@ import { monsterStats } from "./bestiary";
 import { combatConditions } from "./spell-conditions";
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
+  if (preset === "snowbound-pass") return {
+    zones: [
+      { id: "exit", name: "Sheltered bend", exit: true },
+      { id: "party", name: "Snow-covered trail", snowy: true },
+      { id: "middle", name: "Icy drift", snowy: true, halfCover: true },
+      { id: "enemy", name: "Snowbank", snowy: true },
+    ],
+    paths: [
+      { from: "exit", to: "party", feet: 10, blocksLineOfEffect: true },
+      { from: "party", to: "middle", feet: 10, difficult: true },
+      { from: "middle", to: "enemy", feet: 5 },
+    ],
+    partyStart: "party",
+    enemyStart: "enemy",
+  };
+  if (preset === "flooded-crossing") return {
+    zones: [
+      { id: "exit", name: "Dry path", exit: true },
+      { id: "party", name: "Near bank" },
+      { id: "ford", name: "Flooded channel" },
+      { id: "bridge", name: "Footbridge" },
+      { id: "enemy", name: "Far bank" },
+    ],
+    paths: [
+      { from: "exit", to: "party", feet: 10 },
+      { from: "party", to: "ford", feet: 10, swim: true },
+      { from: "ford", to: "enemy", feet: 10, swim: true },
+      { from: "party", to: "bridge", feet: 15 },
+      { from: "bridge", to: "enemy", feet: 15 },
+    ],
+    partyStart: "party",
+    enemyStart: "enemy",
+  };
   if (preset === "rocky-escarpment") return {
     zones: [
       { id: "exit", name: "Trailhead", exit: true },
@@ -76,11 +109,11 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
 }
 
 function adjacentPaths(layout: EncounterLayout, zoneId: string, clearPath = false) {
-  return layout.paths.flatMap(({ from, to, feet, difficult, climb, blocksLineOfEffect }) => {
+  return layout.paths.flatMap(({ from, to, feet, difficult, climb, swim, blocksLineOfEffect }) => {
     if (clearPath && blocksLineOfEffect) return [];
     const moveCost = difficult ? feet * 2 : feet;
-    if (from === zoneId) return [{ zoneId: to, feet, moveCost, climb }];
-    if (to === zoneId) return [{ zoneId: from, feet, moveCost, climb }];
+    if (from === zoneId) return [{ zoneId: to, feet, moveCost, climb, swim }];
+    if (to === zoneId) return [{ zoneId: from, feet, moveCost, climb, swim }];
     return [];
   });
 }
@@ -112,6 +145,62 @@ export function zoneDistance(
     }
   }
   return Infinity;
+}
+
+export interface DirectionalArea {
+  shape: "cone" | "line" | "cube";
+  length: number;
+}
+
+/** A cone follows the selected branch; a line follows one shortest clear route to its extent. */
+export function directionalAreaChoices(layout: EncounterLayout, from: string, area: DirectionalArea) {
+  const local = layout.zones.find(({ id }) => id === from);
+  if (!local) return [];
+  const nearby = [{ ...local, distance: 0 }];
+  if (area.shape !== "line") {
+    for (const path of adjacentPaths(layout, from, true)) {
+      const zone = layout.zones.find(({ id }) => id === path.zoneId);
+      if (zone && path.feet <= area.length) nearby.push({ ...zone, distance: path.feet });
+    }
+    return nearby;
+  }
+  const distances = new Map(layout.zones.map(({ id }) => [id, zoneDistance(layout, from, id, true)]));
+  for (const zone of layout.zones) {
+    const distance = distances.get(zone.id)!;
+    if (distance === 0 || distance > area.length) continue;
+    const continues = adjacentPaths(layout, zone.id, true).some((path) =>
+      distance + path.feet <= area.length && distances.get(path.zoneId) === distance + path.feet);
+    if (!continues) nearby.push({ ...zone, distance });
+  }
+  return nearby;
+}
+
+export function directionalAreaZoneIds(layout: EncounterLayout, from: string, toward: string, area: DirectionalArea): string[] {
+  if (from === toward) return [from];
+  if (area.shape !== "line") {
+    const entrance = adjacentPaths(layout, from, true).find(({ zoneId }) => zoneId === toward);
+    if (!entrance || entrance.feet > area.length) return [];
+    return [from, ...layout.zones.filter(({ id }) => {
+      const distance = entrance.feet + zoneDistance(layout, toward, id, true);
+      return distance <= area.length && distance === zoneDistance(layout, from, id, true);
+    }).map(({ id }) => id)];
+  }
+  const distance = zoneDistance(layout, from, toward, true);
+  if (distance > area.length) return [];
+  const route = [from];
+  let remaining = distance;
+  while (remaining > 0) {
+    const step = adjacentPaths(layout, route[route.length - 1], true).find(({ zoneId, feet }) =>
+      feet + zoneDistance(layout, zoneId, toward, true) === remaining);
+    if (!step) return [];
+    route.push(step.zoneId);
+    remaining -= step.feet;
+  }
+  return route;
+}
+
+export function clearPathsFrom(state: CombatState, from: string) {
+  return state.layout ? adjacentPaths(state.layout, from, true) : [];
 }
 
 export function encounterDistance(state: CombatState, from: Combatant, to: Combatant): number | null {
@@ -161,19 +250,30 @@ export function encounterSpeed(actor: Combatant): number {
   return actor.speed ?? monsterStats(actor)?.speed ?? 30;
 }
 
-export function effectiveSpeed(state: CombatState, actor: Combatant, climb = false): number {
+type PathMode = "climb" | "swim";
+
+function specializedSpeed(actor: Combatant, mode?: PathMode): number | undefined {
+  if (!mode) return undefined;
+  const stats = monsterStats(actor);
+  return mode === "climb" ? stats?.climbSpeed : stats?.swimSpeed;
+}
+
+function pathMode(path: AdjacentPath): PathMode | undefined {
+  return path.climb ? "climb" : path.swim ? "swim" : undefined;
+}
+
+export function effectiveSpeed(state: CombatState, actor: Combatant, mode?: PathMode): number {
   const reduction = actor.timedEffects?.some(({ spell }) => spell === "ray_of_frost") ? 10 : 0;
-  const climbSpeed = climb ? monsterStats(actor)?.climbSpeed : undefined;
-  const speed = Math.max(0, (climbSpeed ?? encounterSpeed(actor)) - reduction);
+  const speed = Math.max(0, (specializedSpeed(actor, mode) ?? encounterSpeed(actor)) - reduction);
   return state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id && grapple.slowsMovement)
     ? Math.floor(speed / 2) : speed;
 }
 
-export function remainingMovement(state: CombatState, actor: Combatant, climb = false): number {
+export function remainingMovement(state: CombatState, actor: Combatant, mode?: PathMode): number {
   if (combatConditions(actor).some((condition) => ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"].includes(condition))) {
     return 0;
   }
-  const speed = effectiveSpeed(state, actor, climb);
+  const speed = effectiveSpeed(state, actor, mode);
   const dashes = state.turn?.dashed ? 1 + (state.turn.extraDashes ?? 0) : 0;
   return Math.max(0, speed * (1 + dashes) - (state.turn?.movementSpent ?? 0));
 }
@@ -196,9 +296,10 @@ export function isDifficultArea(state: CombatState, zoneId: string): boolean {
 function pathMovementCost(state: CombatState, actor: Combatant, from: string, path: AdjacentPath): number {
   const affected = isDifficultArea(state, from) || isDifficultArea(state, path.zoneId);
   const terrainCost = affected ? path.feet * 2 : path.moveCost;
-  const climbing = path.climb && !monsterStats(actor)?.climbSpeed;
+  const mode = pathMode(path);
+  const extraEffort = Boolean(mode && !specializedSpeed(actor, mode));
   const crawling = actor.conditions.includes("prone");
-  return terrainCost + (Number(Boolean(climbing)) + Number(crawling)) * path.feet;
+  return terrainCost + (Number(extraEffort) + Number(crawling)) * path.feet;
 }
 
 export function encounterMovementDistance(state: CombatState, actor: Combatant, from: string, to: string): number {
@@ -213,7 +314,7 @@ export function encounterDestinations(state: CombatState, actor: Combatant) {
   return adjacentPaths(layout, from).map((path) => {
     const zone = layout.zones.find(({ id }) => id === path.zoneId);
     const moveCost = pathMovementCost(state, actor, from, path);
-    const movement = remainingMovement(state, actor, path.climb);
+    const movement = remainingMovement(state, actor, pathMode(path));
     return { ...path, moveCost, movement, name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false };
   });
 }

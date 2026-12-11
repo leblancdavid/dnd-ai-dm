@@ -141,6 +141,7 @@ import {
   resolveRetreat,
   resolveSurprisedTurn,
   resolveManeuver,
+  resolveHeroGrappleEscape,
   resolveAttackReaction,
   rollDeathSave,
   rollEncounterLoot,
@@ -158,6 +159,7 @@ import {
   shieldSpellSlots,
   startCombat,
   supportsCombatSpell,
+  spellUsesZones,
   stabilizationTargets,
   standUp,
   tryStabilize,
@@ -827,6 +829,10 @@ function persistMonsterTurn(
         name: "monster_recharge", input: { monsterId, ability },
         result: { roll, recharged },
       });
+    }
+    if (result.teleport) {
+      const { monsterId, zoneId, ...resolution } = result.teleport;
+      message.toolEvents.push({ name: "monster_teleport", input: { monsterId, zoneId }, result: resolution });
     }
     if (result.breath) {
       const { monsterId, ability, ...resolution } = result.breath;
@@ -3138,7 +3144,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const dc = heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty);
     const modifier = savingThrowModifier(character, pending.ability);
     const save = automaticallyFailsCombatSave(target, pending.ability) ? null :
-      savingThrow({ modifier, dc, mode: combatSaveMode(target, pending.ability) });
+      savingThrow({ modifier, dc, mode: combatSaveMode(target, pending.ability, pending.againstPoison ? "poison" : undefined) });
     const result = save ? `d20 ${save.natural}${formatModifier(modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}.`
       : `automatically fails (DC ${dc}).`;
     const message = dmMessage(campaignId, `${character.name} — ${ABILITY_LABELS[pending.ability]} save for ${pending.reason}: ${result}`);
@@ -3432,6 +3438,14 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (!upright) return { error: "Stand Up requires being prone and having at least half your speed left." };
       persistCombat(campaignId, upright);
       message = dmMessage(campaignId, `${actor.name} stands up.`);
+    } else if (input.kind === "escape-grapple") {
+      const escape = resolveHeroGrappleEscape(combat, actor, character, input.skill);
+      if (!escape.ok) return { error: escape.error };
+      persistCombat(campaignId, escape.state);
+      message = {
+        ...dmMessage(campaignId, `${actor.name} ${escape.success ? "escapes" : "fails to escape"} ${escape.source.name}'s grapple (${SKILL_LABELS[input.skill]} ${escape.check.total} vs DC ${escape.dc}).`),
+        toolEvents: [{ name: "escape_grapple", input, result: { check: escape.check, dc: escape.dc, success: escape.success } }],
+      };
     } else if (input.kind === "release-grapple") {
       const released = releaseGrapple(combat, actor, input.targetId);
       if (!released) return { error: "You are not grappling that target." };
@@ -3527,8 +3541,10 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         return { error: `${spell.name} needs DM adjudication. Describe your intent to the host.` };
       }
       const hasCenter = input.kind === "area-spell" || (input.kind === "multi-spell" && input.zoneId !== undefined);
-      if (Boolean(spell?.areaRadiusFeet) !== hasCenter) {
-        return { error: spell?.areaRadiusFeet ? "Choose a center zone for this spell." : "This spell does not target a zone." };
+      if (spellUsesZones(spell) !== hasCenter) {
+        return { error: spellUsesZones(spell)
+          ? `Choose ${spell?.teleport ? "a destination zone" : spell?.directionalArea ? "an aim zone" : "a center zone"} for this spell.`
+          : "This spell does not target a zone." };
       }
       const focusedDarts = spell?.group?.kind === "darts" && input.kind === "spell";
       if (!focusedDarts && Boolean(spell?.group) !== (input.kind === "multi-spell")) {
@@ -3554,9 +3570,11 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         : tools.cast_spell.resolve({
           spell: input.spell,
           slotLevel: input.slotLevel,
-          ...(input.kind === "area-spell" ? { zoneId: input.zoneId, upcastDamageType: input.upcastDamageType }
+          ...(input.kind === "area-spell" ? { zoneId: input.zoneId, upcastDamageType: input.upcastDamageType, companionId: input.companionId }
             : input.kind === "multi-spell" ? { targetIds: input.targetIds, zoneId: input.zoneId, condition: input.condition }
-              : { targetId: input.targetId, ...(input.kind === "spell" && { condition: input.condition }) }),
+              : { targetId: input.targetId, ...(input.kind === "spell" && {
+                condition: input.condition, restoreCondition: input.restoreCondition, energyType: input.energyType,
+              }) }),
         });
       if (!result.ok) return { error: result.error };
       const updated = context.combat ?? combat;

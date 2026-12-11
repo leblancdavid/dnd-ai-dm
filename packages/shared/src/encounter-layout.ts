@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern", "rocky-escarpment"]);
+export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern", "rocky-escarpment", "flooded-crossing", "snowbound-pass"]);
 export type EncounterPreset = z.infer<typeof EncounterPresetSchema>;
 
 const zoneId = z.string().min(1).max(80);
@@ -13,6 +13,7 @@ export const EncounterLayoutSchema = z.object({
     threeQuartersCover: z.boolean().optional(),
     obscured: z.literal("heavy").optional(),
     darkness: z.enum(["natural", "magical"]).optional(),
+    snowy: z.literal(true).optional(),
   })).min(2).max(20),
   paths: z.array(z.object({
     from: zoneId,
@@ -20,6 +21,7 @@ export const EncounterLayoutSchema = z.object({
     feet: z.number().int().min(5).max(600).multipleOf(5),
     difficult: z.boolean().optional(),
     climb: z.literal(true).optional(),
+    swim: z.literal(true).optional(),
     blocksLineOfEffect: z.boolean().optional(),
   })).min(1).max(60),
   partyStart: zoneId,
@@ -34,6 +36,9 @@ export const EncounterLayoutSchema = z.object({
   if (invalid) {
     ctx.addIssue({ code: "custom", message: "Encounter paths and starts must reference distinct, defined zones." });
     return;
+  }
+  if (layout.paths.some(({ climb, swim }) => climb && swim)) {
+    ctx.addIssue({ code: "custom", path: ["paths"], message: "A path cannot require both climbing and swimming." });
   }
   const connected = new Set([layout.partyStart]);
   for (const _zone of layout.zones) {

@@ -5,11 +5,12 @@
  * utility spells are left to the DM's narration.
  */
 
-import type { Ability, ClassName, CombatConcentration, DamageType, Lineage, SpellCondition } from "@dnd/shared";
+import type { Ability, ClassName, CombatConcentration, DamageType, Lineage, RestorableCondition, SpellCondition } from "@dnd/shared";
 import { SPELL_KEYS, type SpellKey } from "@dnd/shared";
 import {
   abilityModifier,
   defaultRng,
+  fixedRoll,
   formatModifier,
   parseDice,
   rollExpression,
@@ -17,10 +18,11 @@ import {
   type Roll,
 } from "./dice";
 import { CLASS_PRESETS } from "./character";
+import type { DirectionalArea } from "./encounter-layout";
 
 export { SPELL_KEYS, type SpellKey };
 
-export type SpellResolution = "attack" | "save" | "auto" | "heal" | "stabilize" | "ward" | "condition" | "utility";
+export type SpellResolution = "attack" | "save" | "auto" | "heal" | "restore" | "stabilize" | "ward" | "condition" | "teleport" | "utility";
 
 export interface Spell {
   key: SpellKey;
@@ -36,6 +38,10 @@ export interface Spell {
   concentration?: { spell: CombatConcentration["spell"]; rounds: number };
   /** Radius about a chosen position in a positioned encounter. */
   areaRadiusFeet?: number;
+  directionalArea?: DirectionalArea;
+  areaPushFeet?: number;
+  temporaryHp?: { dice: string; upcastBonus: number; rounds: number };
+  teleport?: { feet: number; requiresSight?: boolean; companion?: boolean };
   areaDifficultTerrain?: boolean;
   /** A second damage type dealt simultaneously by an area spell. */
   secondaryAreaDamage?: { type: DamageType; dice: string; chooseUpcast?: boolean };
@@ -60,6 +66,8 @@ export interface Spell {
   halfOnSave?: boolean;
   /** Healing dice at the spell's base level. */
   heal?: string;
+  fixedHealing?: { amount: number; perSlot: number };
+  restores?: readonly RestorableCondition[];
   /** Extra damage or healing dice per slot level above the spell's level. */
   upcastDice?: number;
   upcastFlat?: number;
@@ -70,7 +78,11 @@ export interface Spell {
 export function supportsCombatSpell(spell: Spell): boolean {
   return spell.castingTime !== "reaction" && spell.resolution !== "utility" &&
     (!spell.concentration || spell.resolution === "ward" || spell.resolution === "condition") &&
-    (spell.range === "self" || !spell.range.startsWith("self"));
+    (Boolean(spell.directionalArea) || spell.range === "self" || !spell.range.startsWith("self"));
+}
+
+export function spellUsesZones(spell?: Spell): boolean {
+  return Boolean(spell?.areaRadiusFeet || spell?.directionalArea || spell?.teleport);
 }
 
 export function spellRangeFeet(spell: Spell): number | null {
@@ -182,6 +194,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     classes: ["wizard", "sorcerer"],
     castingTime: "action",
     range: "self (15-foot cone)",
+    directionalArea: { shape: "cone", length: 15 },
     duration: "instantaneous",
     resolution: "save",
     saveAbility: "dex",
@@ -191,6 +204,20 @@ export const SPELLS: Record<SpellKey, Spell> = {
     upcastDice: 1,
     description: "A cone of flame erupts from the caster's hands.",
   },
+  lightning_bolt: {
+    key: "lightning_bolt", name: "Lightning Bolt", level: 3, school: "evocation",
+    classes: ["sorcerer", "wizard"], castingTime: "action", range: "self (100-foot line)", duration: "Instantaneous",
+    directionalArea: { shape: "line", length: 100 }, resolution: "save", saveAbility: "dex",
+    damage: "8d6", damageType: "lightning", halfOnSave: true, upcastDice: 1,
+    description: "A line of lightning deals damage to creatures along its path.",
+  },
+  cone_of_cold: {
+    key: "cone_of_cold", name: "Cone of Cold", level: 5, school: "evocation",
+    classes: ["sorcerer", "wizard"], castingTime: "action", range: "self (60-foot cone)", duration: "Instantaneous",
+    directionalArea: { shape: "cone", length: 60 }, resolution: "save", saveAbility: "con",
+    damage: "8d8", damageType: "cold", halfOnSave: true, upcastDice: 1,
+    description: "Creatures in a cone of freezing air make Constitution saves against cold damage.",
+  },
   thunderwave: {
     key: "thunderwave",
     name: "Thunderwave",
@@ -199,6 +226,8 @@ export const SPELLS: Record<SpellKey, Spell> = {
     classes: ["bard", "druid", "wizard", "sorcerer"],
     castingTime: "action",
     range: "self (15-foot cube)",
+    directionalArea: { shape: "cube", length: 15 },
+    areaPushFeet: 10,
     duration: "instantaneous",
     resolution: "save",
     saveAbility: "con",
@@ -207,6 +236,30 @@ export const SPELLS: Record<SpellKey, Spell> = {
     halfOnSave: true,
     upcastDice: 1,
     description: "A wave of thunderous force pushes nearby creatures away.",
+  },
+  misty_step: {
+    key: "misty_step", name: "Misty Step", level: 2, school: "conjuration",
+    classes: ["sorcerer", "warlock", "wizard"], castingTime: "bonus action", range: "self", duration: "Instantaneous",
+    resolution: "teleport", teleport: { feet: 30, requiresSight: true },
+    description: "Teleport to an open spot in a visible zone within 30 feet.",
+  },
+  dimension_door: {
+    key: "dimension_door", name: "Dimension Door", level: 4, school: "conjuration",
+    classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "500 feet", duration: "Instantaneous",
+    resolution: "teleport", teleport: { feet: 500, companion: true },
+    description: "Teleport to a zone within 500 feet, optionally bringing one nearby willing ally of your size or smaller.",
+  },
+  false_life: {
+    key: "false_life", name: "False Life", level: 1, school: "necromancy",
+    classes: ["sorcerer", "wizard"], castingTime: "action", range: "self", duration: "1 hour", resolution: "ward",
+    temporaryHp: { dice: "1d4+4", upcastBonus: 5, rounds: 600 },
+    description: "Gain 1d4 + 4 temporary hit points, plus 5 for each slot above first.",
+  },
+  heroism: {
+    key: "heroism", name: "Heroism", level: 1, school: "enchantment",
+    classes: ["bard", "paladin"], castingTime: "action", range: "touch", duration: "Concentration, up to 1 minute",
+    resolution: "ward", concentration: { spell: "heroism", rounds: 10 }, group: { kind: "cluster", count: 1 },
+    description: "Protect willing allies from fear and renew their temporary hit points at the start of each turn.",
   },
   cure_wounds: {
     key: "cure_wounds",
@@ -436,6 +489,30 @@ export const SPELLS: Record<SpellKey, Spell> = {
     condition: { spell: "power_word_stun", default: "stunned", startingHpLimit: 150 },
     group: { kind: "selected", count: 1 },
     description: "Stun a visible creature with 150 or fewer hit points. It can make a Constitution save at the end of each turn.",
+  },
+  lesser_restoration: {
+    key: "lesser_restoration", name: "Lesser Restoration", level: 2, school: "abjuration",
+    classes: ["bard", "cleric", "druid", "paladin", "ranger"], castingTime: "action", range: "touch",
+    duration: "Instantaneous", resolution: "restore", restores: ["blinded", "deafened", "paralyzed", "poisoned"],
+    description: "Touch a creature to end one supported condition: blinded, deafened, paralyzed, or poisoned.",
+  },
+  heal: {
+    key: "heal", name: "Heal", level: 6, school: "evocation",
+    classes: ["cleric", "druid"], castingTime: "action", range: "60 feet", requiresSight: true,
+    duration: "Instantaneous", resolution: "heal", fixedHealing: { amount: 70, perSlot: 10 }, restores: ["blinded", "deafened"],
+    description: "Restore 70 hit points and end blindness and deafness. Add 10 hit points per higher slot. Undead and constructs are unaffected.",
+  },
+  protection_from_poison: {
+    key: "protection_from_poison", name: "Protection from Poison", level: 2, school: "abjuration",
+    classes: ["cleric", "druid", "paladin", "ranger"], castingTime: "action", range: "touch",
+    duration: "1 hour", resolution: "ward",
+    description: "Neutralize poison, grant resistance to poison damage, and grant advantage on saves against becoming poisoned.",
+  },
+  protection_from_energy: {
+    key: "protection_from_energy", name: "Protection from Energy", level: 3, school: "abjuration",
+    classes: ["cleric", "druid", "ranger", "sorcerer", "wizard"], castingTime: "action", range: "touch",
+    duration: "Concentration, up to 1 hour", resolution: "ward", concentration: { spell: "protection_from_energy", rounds: 600 },
+    description: "Grant a willing creature resistance to acid, cold, fire, lightning, or thunder damage.",
   },
   ice_storm: {
     key: "ice_storm", name: "Ice Storm", level: 4, school: "evocation",
@@ -800,9 +877,16 @@ export function spellHealingExpression(
   slotLevel: number,
   castingModifier: number,
 ): string | null {
+  if (spell.fixedHealing) return String(spell.fixedHealing.amount + Math.max(0, slotLevel - spell.level) * spell.fixedHealing.perSlot);
   if (!spell.heal) return null;
   const extra = Math.max(0, slotLevel - spell.level) * (spell.upcastDice ?? 0);
   return diceExpression(spell.heal, extra, castingModifier);
+}
+
+export function spellTemporaryHpExpression(spell: Spell, slotLevel: number): string | null {
+  const temporary = spell.temporaryHp;
+  if (!temporary) return null;
+  return diceExpression(temporary.dice, 0, Math.max(0, slotLevel - spell.level) * temporary.upcastBonus);
 }
 
 /** Healing dice for a cast, adding the caster's spellcasting modifier. */
@@ -813,7 +897,8 @@ export function spellHealingRoll(
   rng: Rng = defaultRng,
 ): Roll | null {
   const expression = spellHealingExpression(spell, slotLevel, castingModifier);
-  return expression ? rollExpression(expression, rng) : null;
+  if (!expression) return null;
+  return spell.fixedHealing ? fixedRoll(Number(expression)) : rollExpression(expression, rng);
 }
 
 /** Slots still available at a spell level. */
