@@ -63,6 +63,7 @@ import {
   type CampaignPlay,
   type CampaignPlayView,
   type CampaignProgress,
+  type FinalQuestStatus,
   type StoryStage,
   type Character,
   type ChatMessage,
@@ -103,6 +104,8 @@ import {
   combatActionTargets,
   combatOutcome,
   combatSaveMode,
+  describeConditionSave,
+  reconcileSpellConditions,
   combatTurn,
   classSkillOptions,
   createCharacterDraft,
@@ -621,10 +624,10 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
   }
   play.session.decision = {
     ...prompt, id: newId(), partyPlayerIds, answers: [],
+    ...(suggestionChecks?.length && { suggestionChecks }),
     ...(automatic && { automatic: true }),
     ...(responders && { targeted: true }),
     ...(scene && { scene: scene.location }),
-    ...(suggestionChecks?.length && { suggestionChecks }),
     ...(seconds !== undefined && { timer: { endsAt: Date.now() + seconds * 1000 } }),
   };
   delete play.pendingOpeningDecision;
@@ -690,10 +693,10 @@ function updateAutomaticDecision(campaignId: string, play: CampaignPlay): boolea
     playerId: null,
     question: prompt?.question ?? (scene ? `What do you do at ${scene.location}?` : "What do you do next?"),
     suggestions: prompt?.suggestions ?? [],
+    suggestionChecks: prompt?.suggestionChecks,
   }, players, true);
   return Boolean(existing || play.session.decision);
 }
-    suggestionChecks: prompt?.suggestionChecks,
 
 function syncAutomaticDecision(campaignId: string): void {
   if (resolving.has(campaignId)) return;
@@ -742,6 +745,7 @@ function sameSceneGroup(a: PartyScenes[number] | undefined, b: PartyScenes[numbe
 }
 
 function persistCombat(campaignId: string, combat: CombatState): void {
+  combat = reconcileSpellConditions(combat);
   syncPartyHp(campaignId, combat);
   saveCombat(campaignId, combat.active ? combat : null);
 }
@@ -783,6 +787,7 @@ function persistMonsterTurn(
   reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge"; updatedCaster?: Character },
 ): void {
   const messages: ChatMessage[] = [];
+  const saves = conditionSaveMessage(campaignId, result.conditionSaves);
   if (result.log) {
     const message = dmMessage(campaignId, result.log);
     if (result.action) {
@@ -839,6 +844,7 @@ function persistMonsterTurn(
     }
     messages.push(message);
   }
+  if (saves) messages.push(saves);
   if (result.outcome !== "ongoing") {
     messages.push(combatOutcomeMessage(campaignId, result.outcome, result.state));
   }
@@ -848,6 +854,14 @@ function persistMonsterTurn(
     for (const message of messages) insertMessage(message);
   });
   for (const message of messages) broadcast(campaignId, { type: "message", message });
+}
+
+function conditionSaveMessage(campaignId: string, saves: MonsterTurnResult["conditionSaves"]): ChatMessage | null {
+  if (!saves?.length) return null;
+  return {
+    ...dmMessage(campaignId, saves.map(describeConditionSave).join(" ")),
+    toolEvents: saves.map(({ targetId, spell, save }) => ({ name: "condition_save", input: { targetId, spell }, result: { save } })),
+  };
 }
 
 function heroCombatSave(target: { id: string }, ability: Ability): number {
@@ -1065,17 +1079,28 @@ async function runTurnChain(
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     let updatedProgress: CampaignProgress | undefined;
     const recordStoryCheckpoint = storyStages?.some((stage) => stage !== "resolved")
-      ? (index: number, stage: StoryStage) => {
+      ? (index: number, stage: StoryStage, questStatus: FinalQuestStatus) => {
           const previous = storyStages[index];
           if (previous === undefined) return { ok: false as const, error: "Choose an existing act from the plan." };
           if (previous && STORY_STAGE_PERCENT[previous] >= STORY_STAGE_PERCENT[stage]) {
             return { ok: false as const, error: "This act is already at or beyond that stage." };
           }
           const current = updatedProgress ?? progress;
+          const finalResolution = stage === "resolved" && index === storyStages.length - 1;
+          const startingQuest = current.quests[0];
+          if (questStatus && !finalResolution) {
+            return { ok: false as const, error: "Only resolving the final act can close the starting quest." };
+          }
+          if (finalResolution && startingQuest?.status === "active" && !questStatus) {
+            return { ok: false as const, error: "Say whether the starting quest was completed or failed in the narrated ending." };
+          }
           updatedProgress = {
             ...current,
             revision: current.revision + 1,
             storyCheckpoints: [...(current.storyCheckpoints ?? []).filter((entry) => entry.index !== index), { index, stage }],
+            quests: questStatus && startingQuest?.status === "active"
+              ? [{ ...startingQuest, status: questStatus }, ...current.quests.slice(1)]
+              : current.quests,
           };
           storyStages[index] = stage;
           return { ok: true as const };
@@ -1147,6 +1172,9 @@ async function runTurnChain(
             const character = party.find(({ id }) => id === characterId);
             const action = skillActions?.find((entry) => entry.characterId === characterId);
             if (!character || character.hp <= 0 || !action) return "Choose a conscious hero with a submitted action in this round.";
+            if (action.plannedCheck === null && !changedCircumstances) {
+              return "This choice was planned without a skill roll. Resolve it directly unless a specific change makes success uncertain and consequential.";
+            }
             if (skillRound.results.some(({ playerId, skill }) => playerId === action.playerId && skill === check.skill)) {
               return "This hero already rolled this skill for the submitted action. Use the recorded result.";
             }
@@ -1169,12 +1197,10 @@ async function runTurnChain(
       instruction: [
         initialInstruction,
         skillRound ? [
+          "Use each action's plannedCheck when present: use its skill and base DC, or resolve directly if it is null. Reassess only if the combined actions or current fiction materially change the original ruling. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For custom actions and choices without a plan, default to resolving directly; roll only if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
           "For a consequential uncertain skill action, call request_skill_check by itself before narrating whether the action succeeds. This pauses the turn for that hero to roll. Do not call ask_player as a substitute for a roll.",
           "Use only the submitted characters below for these checks. A single check can cover related parts of one hero's action. For simultaneous independent searches, request each outstanding Perception check in turn before revealing their shared outcome or moving the scene forward, even if the first roll succeeds. Use recorded checks as final; do not repeat them or replay outcomes already narrated. In the outcome, show what each lookout noticed or how the helper aided the search.",
           JSON.stringify({ actions: skillActions, recordedChecks: skillRound.results }),
-            if (action.plannedCheck === null && !changedCircumstances) {
-              return "This choice was planned without a skill roll. Resolve it directly unless a specific change makes success uncertain and consequential.";
-            }
         ].join("\n") : "",
         play.session.partyScenes?.length ? [
           `Recorded split: ${JSON.stringify(play.session.partyScenes)}.`,
@@ -1197,7 +1223,6 @@ async function runTurnChain(
       // outcome without replaying tools that already changed game state.
       try {
         const outcome = await runDmTurn({
-          "Use each action's plannedCheck when present: use its skill and base DC, or resolve directly if it is null. Reassess only if the combined actions or current fiction materially change the original ruling. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For custom actions and choices without a plan, default to resolving directly; roll only if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
           ...turn,
           tools: {},
           recordQuestUpdate,
@@ -1984,6 +2009,9 @@ app.post("/api/table/decisions", async (request, reply) => {
     return reply.code(409).send({ error: "A player decision is already pending." });
   }
   const input = RequestDecisionSchema.parse(request.body);
+  if (input.suggestionChecks && input.suggestionChecks.length !== input.suggestions.length) {
+    return reply.code(400).send({ error: "Provide one suggestionChecks entry per suggestion." });
+  }
   if (!openDecision(play, input, getPlayers(campaignId))) {
     if (input.scene || input.responders) return reply.code(400).send({ error: "Select eligible players from the same scene." });
     return input.playerId === null
@@ -2008,9 +2036,6 @@ app.delete("/api/table/decisions/:id", async (request, reply) => {
   }
   if (play.session.status !== "active" || resolving.has(campaignId)) {
     return reply.code(409).send({ error: "Withdraw the decision during active free play." });
-  }
-  if (input.suggestionChecks && input.suggestionChecks.length !== input.suggestions.length) {
-    return reply.code(400).send({ error: "Provide one suggestionChecks entry per suggestion." });
   }
   if (expireDecision(campaignId, play)) {
     return reply.code(409).send({ error: "Time ran out before the decision could be withdrawn." });
@@ -2120,6 +2145,7 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
       characterId: player.characterId,
       kind: answer.input.kind,
       text: decisionAnswerText(decision, answer.input)!,
+      plannedCheck: answer.input.kind === "suggestion" ? decision.suggestionChecks?.[answer.input.index] : undefined,
       passedByHost: answer.passedByHost,
       secret: "secret" in answer.input && answer.input.secret === true,
     }];
@@ -2145,7 +2171,6 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   commitPlayUpdate(campaignId, play, messages);
   const group = decision.playerId === null;
   const publicResponses = responses.filter(({ secret }) => !secret);
-      plannedCheck: answer.input.kind === "suggestion" ? decision.suggestionChecks?.[answer.input.index] : undefined,
   const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck }) =>
     characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck }] : []);
   const secretActions = responses.flatMap(({ secret, plannedCheck }, index) =>
@@ -3146,7 +3171,7 @@ app.post("/api/table/combat/concentration/end", async (request, reply) => {
   }
   const message = dmMessage(campaignId, `${caster.name} ends concentration on ${SPELLS[caster.concentration.spell].name}.`);
   inTransaction(() => {
-    saveCombat(campaignId, {
+    persistCombat(campaignId, {
       ...combat,
       combatants: combat.combatants.map((candidate) =>
         candidate.id === characterId ? { ...candidate, concentration: undefined } : candidate),
@@ -3232,7 +3257,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       outcome = advanced.outcome;
       outcomeState = advanced.state;
       persistCombat(campaignId, advanced.state);
-      message = dmMessage(campaignId, `${actor.name} ends their turn.`);
+      message = conditionSaveMessage(campaignId, advanced.conditionSaves) ?? dmMessage(campaignId, `${actor.name} ends their turn.`);
     } else if (input.kind === "move" || input.kind === "retreat") {
       if (input.expectedMovementSpent !== (combat.turn?.movementSpent ?? 0)) {
         return { error: "Your position already changed. Choose a path from your current position." };
@@ -3435,16 +3460,22 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (input.kind === "finish-inspired-attack" && (!pending || pending.id !== input.id)) {
         return { error: "That attack is no longer waiting for Bardic Inspiration." };
       }
-      const spell = input.kind === "spell" || input.kind === "area-spell" ? SPELLS[input.spell] : undefined;
+      const spell = "spell" in input ? SPELLS[input.spell] : undefined;
       if (spell && !supportsCombatSpell(spell)) {
         return { error: `${spell.name} needs DM adjudication. Describe your intent to the host.` };
       }
-      if (Boolean(spell?.areaRadiusFeet) !== (input.kind === "area-spell")) {
+      const hasCenter = input.kind === "area-spell" || (input.kind === "multi-spell" && input.zoneId !== undefined);
+      if (Boolean(spell?.areaRadiusFeet) !== hasCenter) {
         return { error: spell?.areaRadiusFeet ? "Choose a center zone for this spell." : "This spell does not target a zone." };
       }
+      const focusedDarts = spell?.group?.kind === "darts" && input.kind === "spell";
+      if (!focusedDarts && Boolean(spell?.group) !== (input.kind === "multi-spell")) {
+        return { error: spell?.group ? "Choose a target list for this spell." : "This spell does not take a target list." };
+      }
       const targetId = input.kind === "finish-inspired-attack" ? pending?.targetId
-        : input.kind === "area-spell" ? undefined : input.targetId;
-      if (input.kind !== "area-spell" && !combatActionTargets(combat, spell).some(({ id }) => id === targetId)) {
+        : "targetId" in input ? input.targetId : undefined;
+      if (input.kind !== "area-spell" && input.kind !== "multi-spell" &&
+        !combatActionTargets(combat, spell).some(({ id }) => id === targetId)) {
         return { error: "Choose a valid target for this action." };
       }
       const context = createToolContext(
@@ -3461,7 +3492,9 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         : tools.cast_spell.resolve({
           spell: input.spell,
           slotLevel: input.slotLevel,
-          ...(input.kind === "area-spell" ? { zoneId: input.zoneId } : { targetId: input.targetId }),
+          ...(input.kind === "area-spell" ? { zoneId: input.zoneId, upcastDamageType: input.upcastDamageType }
+            : input.kind === "multi-spell" ? { targetIds: input.targetIds, zoneId: input.zoneId, condition: input.condition }
+              : { targetId: input.targetId, ...(input.kind === "spell" && { condition: input.condition }) }),
         });
       if (!result.ok) return { error: result.error };
       const updated = context.combat ?? combat;
@@ -3650,8 +3683,9 @@ app.post("/api/table/advance", async (request, reply) => {
       for (const message of messages) broadcast(auth.campaign.id, { type: "message", message });
     }
   } else {
-    const { state, outcome } = advanceTurn(combat);
-    const message = outcome === "ongoing" ? null : combatOutcomeMessage(auth.campaign.id, outcome, state);
+    const { state, outcome, conditionSaves } = advanceTurn(combat);
+    const message = outcome === "ongoing" ? conditionSaveMessage(auth.campaign.id, conditionSaves)
+      : combatOutcomeMessage(auth.campaign.id, outcome, state);
     inTransaction(() => {
       persistCombat(auth.campaign.id, state);
       if (message) insertMessage(message);

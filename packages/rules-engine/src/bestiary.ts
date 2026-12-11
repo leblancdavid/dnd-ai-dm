@@ -1,9 +1,5 @@
-/**
- * A small, original-ish bestiary using SRD-compatible numbers. Enough to run
- * a first session; swap in the full SRD 5.1 dataset later.
- */
-
 import type { Ability, Combatant, DamageType, SpellKey } from "@dnd/shared";
+import { SRD_MONSTERS } from "./srd-monsters.generated";
 
 export interface MonsterAttack {
   attackBonus: number;
@@ -16,6 +12,11 @@ export interface MonsterRangedAttack extends MonsterAttack {
   name: string;
   range: number;
   longRange: number;
+}
+
+export interface MonsterMeleeAttack extends MonsterAttack {
+  meleeName: string;
+  meleeReach: number;
 }
 
 export interface MonsterBreath {
@@ -44,6 +45,7 @@ export interface Monster extends MonsterAttack {
   dex: number;
   strength: number;
   speed?: number;
+  climbSpeed?: number;
   size?: "Tiny" | "Small" | "Large" | "Huge";
   passivePerception: number;
   stealth?: number;
@@ -51,15 +53,21 @@ export interface Monster extends MonsterAttack {
   meleeName?: string;
   meleeReach?: number;
   meleeAttacks?: number;
+  alternateMelee?: readonly MonsterMeleeAttack[];
   breath?: MonsterBreath;
   spellcasting?: MonsterSpellcasting;
   /** Saving throw modifiers for the abilities that spells commonly target. */
   saves?: Partial<Record<Ability, number>>;
   packTactics?: boolean;
+  recklessAttack?: boolean;
   nimbleEscape?: boolean;
   undeadFortitude?: boolean;
   blindsight?: number;
-  creatureType?: "construct" | "plant" | "undead";
+  darkvision?: number;
+  keenSenses?: readonly ("hearing" | "smell")[];
+  creatureType?: string;
+  magicResistance?: boolean;
+  conditionImmunities?: readonly string[];
   damageImmunities?: readonly DamageType[];
   damageResistances?: readonly DamageType[];
   damageVulnerabilities?: readonly DamageType[];
@@ -68,7 +76,10 @@ export interface Monster extends MonsterAttack {
 }
 
 export const BESTIARY = {
+  // Hand-authored profiles preserve the behavior of existing encounters.
+  ...SRD_MONSTERS,
   bystander: {
+    creatureType: "humanoid",
     key: "bystander",
     name: "Bystander",
     passivePerception: 10,
@@ -84,6 +95,7 @@ export const BESTIARY = {
     blurb: "An ordinary noncombatant who tries to get away.",
   },
   goblin: {
+    creatureType: "humanoid",
     key: "goblin",
     name: "Goblin",
     passivePerception: 9,
@@ -92,6 +104,7 @@ export const BESTIARY = {
     hp: 7,
     ac: 15,
     dex: 14,
+    darkvision: 60,
     strength: 8,
     size: "Small",
     attackBonus: 4,
@@ -102,6 +115,7 @@ export const BESTIARY = {
     saves: { dex: 2 },
   },
   wolf: {
+    keenSenses: ["hearing", "smell"],
     key: "wolf",
     name: "Wolf",
     passivePerception: 13,
@@ -121,6 +135,7 @@ export const BESTIARY = {
     saves: { dex: 2, wis: 1 },
   },
   bandit: {
+    creatureType: "humanoid",
     key: "bandit",
     name: "Bandit",
     passivePerception: 10,
@@ -137,6 +152,7 @@ export const BESTIARY = {
     saves: { dex: 1 },
   },
   skeleton: {
+    darkvision: 60,
     key: "skeleton",
     name: "Skeleton",
     creatureType: "undead",
@@ -156,6 +172,7 @@ export const BESTIARY = {
     saves: { con: 2, dex: 2, int: -2, wis: -1, cha: -3 },
   },
   zombie: {
+    darkvision: 60,
     key: "zombie",
     name: "Zombie",
     creatureType: "undead",
@@ -175,6 +192,8 @@ export const BESTIARY = {
     saves: { str: 1, dex: -2, con: 3, int: -4, cha: -3 },
   },
   giant_rat: {
+    darkvision: 60,
+    keenSenses: ["smell"],
     key: "giant_rat",
     name: "Giant Rat",
     passivePerception: 10,
@@ -192,6 +211,7 @@ export const BESTIARY = {
     saves: { dex: 2 },
   },
   cultist: {
+    creatureType: "humanoid",
     key: "cultist",
     name: "Cultist",
     passivePerception: 10,
@@ -207,6 +227,7 @@ export const BESTIARY = {
     saves: { dex: 1, wis: 1 },
   },
   acolyte: {
+    creatureType: "humanoid",
     key: "acolyte", name: "Acolyte", hp: 9, ac: 10, dex: 10, strength: 10, passivePerception: 12,
     attackBonus: 2, damage: "1d4", damageType: "bludgeoning", meleeName: "Club", xp: 50,
     saves: { wis: 2 },
@@ -214,14 +235,16 @@ export const BESTIARY = {
     blurb: "Casts Sacred Flame (DC 12 Dexterity) and can use its spell slots to heal wounded allies with Cure Wounds.",
   },
   cult_fanatic: {
+    creatureType: "humanoid",
     key: "cult_fanatic", name: "Cult Fanatic", hp: 22, ac: 13, dex: 14, strength: 11, passivePerception: 11,
     attackBonus: 4, damage: "1d4+2", damageType: "piercing", meleeName: "Dagger", meleeAttacks: 2, xp: 450,
     rangedAttack: { name: "Dagger", attackBonus: 4, damage: "1d4+2", damageType: "piercing", range: 20, longRange: 60 },
     saves: { dex: 2, con: 1, wis: 1, cha: 2 },
-    spellcasting: { level: 4, modifier: 1, dc: 11, attackBonus: 3, slots: [4, 3], prepared: ["shield_of_faith", "inflict_wounds", "sacred_flame"] },
+    spellcasting: { level: 4, modifier: 1, dc: 11, attackBonus: 3, slots: [4, 3], prepared: ["shield_of_faith", "inflict_wounds", "sacred_flame", "hold_person"] },
     blurb: "Makes two melee dagger attacks and casts Inflict Wounds, Sacred Flame, or Shield of Faith.",
   },
   dire_wolf: {
+    keenSenses: ["hearing", "smell"],
     key: "dire_wolf",
     name: "Dire Wolf",
     passivePerception: 13,
@@ -242,6 +265,7 @@ export const BESTIARY = {
     saves: { dex: 2, wis: 1 },
   },
   ogre: {
+    darkvision: 60,
     key: "ogre",
     name: "Ogre",
     passivePerception: 8,
@@ -277,6 +301,7 @@ export const BESTIARY = {
     saves: { dex: 2, con: 3, wis: 1 },
   },
   jackal: {
+    keenSenses: ["hearing", "smell"],
     key: "jackal",
     name: "Jackal",
     passivePerception: 13,

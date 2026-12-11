@@ -7,7 +7,6 @@ import {
   isHiddenFrom,
   opportunityAttackers,
   placeCombatant,
-  remainingMovement,
 } from "@dnd/rules-engine";
 
 interface Props {
@@ -77,7 +76,6 @@ function EnemyDetails({ character, combat, actor, enemy, enemyLabels, disabled, 
   const actions = combatEnemyActions(combat, character, actor, enemy);
   const available = actions.filter(({ blocker }) => !blocker);
   const blocked = actions.filter(({ blocker }) => blocker);
-  const movement = remainingMovement(combat, actor);
   const approaches = blocked.length ? encounterDestinations(combat, actor).flatMap((path) => {
     const afterMove = placeCombatant(combat, actor, path.zoneId);
     const opened = combatEnemyActions(afterMove, character, { ...actor, zoneId: path.zoneId }, enemy)
@@ -113,14 +111,14 @@ function EnemyDetails({ character, combat, actor, enemy, enemyLabels, disabled, 
         <>
           <strong>Get into range or find a clear shot</strong>
           <ul>
-            {approaches.map(({ zoneId, name, feet, moveCost, opened }) => {
+            {approaches.map(({ zoneId, name, feet, moveCost, movement, climb, opened }) => {
               const threats = opportunityAttackers(combat, actor, zoneId).map(({ enemy: attacker }) =>
                 isHiddenFrom(attacker, actor) ? "a hidden enemy" : enemyLabels.get(attacker.id) ?? attacker.name);
               return (
                 <li key={zoneId}>
                   <button className="ghost-button" type="button" disabled={disabled || moveCost > movement}
                     onClick={() => onMove(zoneId)}>
-                    Move to {name} · {feet} ft{moveCost > feet && ` (${moveCost} ft movement)`}
+                    {climb ? "Climb to" : "Move to"} {name} · {feet} ft{moveCost > feet && ` (${moveCost} ft movement)`}
                   </button>
                   <div className="muted small">
                     Opens up {opened.map((action) => action.name).join(", ")}.

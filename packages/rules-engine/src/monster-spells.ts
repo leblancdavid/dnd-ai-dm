@@ -31,6 +31,7 @@ export function monsterSpellOptions(
   if (!stats.spellcasting || state.turn?.monsterAttacks) return options;
   for (const key of stats.spellcasting.prepared) {
     const spell = SPELLS[key];
+    if (spell.group && !spell.condition) continue;
     const bonus = spell.castingTime === "bonus action";
     if (bonus ? state.turn?.bonusSpell || state.turn?.bonusActionUsed : state.turn?.action) continue;
     if (spell.level > 0 && !bonus && state.turn?.bonusSpell) continue;
@@ -49,7 +50,7 @@ export function monsterSpellOptions(
           candidate.hp <= candidate.maxHp / 2 && !isUndeadOrConstruct(candidate) && reachable(candidate))
         .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
       if (target) options.push({ spell, target, slotLevel });
-    } else if (!spell.areaRadiusFeet && (spell.resolution === "attack" || spell.resolution === "save")) {
+    } else if (!spell.areaRadiusFeet && (spell.resolution === "attack" || spell.resolution === "save" || (spell.condition && !caster.concentration))) {
       for (const target of heroes.filter(reachable)) options.push({ spell, target, slotLevel });
     }
   }

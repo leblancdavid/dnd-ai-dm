@@ -183,7 +183,9 @@ export function resolveRolledAttack(
   const critical = hit && (attack.natural === 20 || criticalOnHit);
 
   let damageRoll: Roll | null = null;
-  if (hit) {
+  if (hit && /^\d{1,3}$/.test(damage)) {
+    damageRoll = { count: 0, sides: 0, modifier: Number(damage), rolls: [], total: Number(damage), expression: damage };
+  } else if (hit) {
     const parsed = parseDice(damage);
     if (!parsed) {
       throw new Error(`Invalid damage expression "${damage}". Use NdM+L, e.g. 1d8+3.`);

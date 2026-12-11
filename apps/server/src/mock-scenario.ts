@@ -92,10 +92,10 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
   const goblins = (players: number) => Array.from({ length: Math.ceil(players / 2) }, () => "goblin");
   const encounters: Encounter[] = [
     {
-      areaId: "marsh", kind: "combat", setup: "Goblins guard a dry crossing above the flood.", objective: "Reach the sluice stair.",
-      monsterKeys: goblins(min), alternatives: "Trade supplies for passage or wait for the next low tide.",
+      areaId: "bell", kind: "combat", setup: "Goblins are prying bronze fittings off the bell, unaware that the last fitting holds the seal.", objective: "Keep the bell intact long enough to restore the seal or reach the relief wheel.",
+      monsterKeys: goblins(min), alternatives: "Show the goblins how each toll closes the cracks and offer them safe passage if they stop, or take the upper landing to divert the flood without retrieving the stolen bronze.",
       prep: {
-        act: 1, trigger: "The party approaches the crossing.", aftermath: "If driven off, the goblins abandon the crossing and seek shelter upriver.",
+        act: scope.acts, trigger: "The party reaches the bell chamber and the goblins resist any attempt to stop them stripping the fittings.", aftermath: "If the goblins are driven off or persuaded, the heroes can free the bell; if they bypass the chamber, the wheel remains within reach as the surge rises.",
         partyVariants: Array.from({ length: max - min }, (_, index) => {
           const players = min + index + 1;
           return { players, monsterKeys: goblins(players) };
@@ -119,7 +119,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
 
   return {
     title: input.name || "The Bell Beneath the Marsh",
-    premise: "A drowned bell has begun ringing under the marsh. A local innkeeper needs help finding her missing brother and learning why the bell has started ringing before the marsh road floods.",
+    premise: "A drowned bell has begun ringing under the marsh as floodwater rises toward town. A local innkeeper asks you to find the source and stop the flood before the old road goes under. Her brother went to investigate and never came back.",
     setting,
     tone,
     worldIntroduction: [
@@ -129,14 +129,14 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
     openingScene: [
       "By dusk, you're at a roadside inn with a blue lantern painted on its sign: the Drowned Lantern. Water drips off the eaves onto boots lined up to dry. Inside, the common room smells of peat smoke and onions.",
       "Two ferrymen are mending a net beside the hearth, talking over the scrape of chairs. You have a dry place to sit and a clear view down the old road. A woman in a blue apron sets a lamp on the sill and stays at the window, watching.",
-      "A deep bell note rolls in from the marsh. The ferrymen fall silent. The woman turns. “I'm Mara Vell. I keep this inn. My brother followed that sound down the old road this morning, and he hasn't come back. I need someone to find him before the road floods.”",
+      "A deep bell note rolls in from the marsh. For a heartbeat, the water outside runs backward. The ferrymen fall silent. The woman turns. “I'm Mara Vell. My brother followed that sound down the old road and hasn't come back. Please, find what's happening out there before the water reaches the houses. If you see him, bring him home.”",
     ].join("\n\n"),
     openingDecision: {
       question: "What do you do first?",
       suggestions: ["Ask Mara about her brother", "Check how quickly the road is flooding", "Follow the old road toward the bell"],
       suggestionChecks: [null, { skill: "survival", dc: 10, reason: "Estimate how quickly the road is flooding" }, null],
     },
-    quest: "Follow the bell to look for Mara's brother before the old road floods.",
+    quest: "Find what connects the bell to the flood and protect the town before the next surge.",
     hooks: [
       "The innkeeper's brother went to silence the bell and has not come back.",
       "A priest begs you not to touch the bell.",
@@ -169,6 +169,11 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
             },
           },
         ],
+        climax: {
+          encounterIndex: 0,
+          decision: "The party can protect the bell and restore its seal, or open the relief channel from the upper landing at the cost of flooding the mill yard.",
+          payoff: "Show the party where the surge goes: the river falls below the doorsteps, rushes into the mill yard, or forces the people they warned to flee to high ground.",
+        },
         endings: [
           "If the party frees the bell before the surge, its seal holds and the town keeps its warning.",
           "If the party opens the relief wheel, the mill yard floods but the lower streets are spared.",

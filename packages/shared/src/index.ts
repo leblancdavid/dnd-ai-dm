@@ -75,6 +75,18 @@ export const SPELL_KEYS = [
   "blur",
   "expeditious_retreat",
   "spare_the_dying",
+  "acid_splash",
+  "eldritch_blast",
+  "scorching_ray",
+  "mass_healing_word",
+  "mass_cure_wounds",
+  "chain_lightning",
+  "hold_person",
+  "hold_monster",
+  "blindness_deafness",
+  "power_word_stun",
+  "ice_storm",
+  "flame_strike",
 ] as const;
 export type SpellKey = (typeof SPELL_KEYS)[number];
 export const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -267,7 +279,7 @@ export const GuidingLightSchema = z.object({
 
 export const CombatConcentrationSchema = z.object({
   id: z.string().min(1).max(200),
-  spell: z.enum(["shield_of_faith", "blur", "expeditious_retreat"]),
+  spell: z.enum(["shield_of_faith", "blur", "expeditious_retreat", "hold_person", "hold_monster"]),
   targetId: z.string().min(1).max(200),
   expiresRound: z.number().int().positive().safe(),
   saveModifier: z.number().int(),
@@ -294,6 +306,7 @@ export const PendingShieldReactionSchema = z.object({
   targetAc: z.number().int(),
   attack: AttackD20Schema,
   ranged: z.literal(true).optional(),
+  meleeOption: z.number().int().min(0).max(9).optional(),
   monsterSpell: z.object({ key: SpellKeySchema, slotLevel: z.number().int().min(1).max(9) }).optional(),
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
@@ -355,6 +368,24 @@ export const TimedCombatEffectSchema = z.object({
   expiresRound: roundNumber,
 });
 
+export const BlindnessDeafnessChoiceSchema = z.enum(["blinded", "deafened"]);
+export const SpellConditionSchema = z.object({
+  sourceId: z.string().min(1).max(200),
+  spell: z.enum(["hold_person", "hold_monster", "blindness_deafness", "power_word_stun"]),
+  condition: z.enum(["paralyzed", "blinded", "deafened", "stunned"]),
+  concentrationId: z.string().min(1).max(200).optional(),
+  expiresRound: roundNumber.optional(),
+  dc: z.number().int().positive(),
+  saveModifier: z.number().int(),
+});
+export type SpellCondition = z.infer<typeof SpellConditionSchema>;
+
+export const DifficultAreaSchema = z.object({
+  sourceId: z.string().min(1).max(200),
+  zoneIds: z.array(z.string().min(1).max(80)).min(1).max(20),
+  expiresRound: roundNumber,
+});
+
 export interface Combatant {
   id: string;
   name: string;
@@ -370,9 +401,11 @@ export interface Combatant {
   helpedBy?: string[];
   grapple?: z.infer<typeof GrappleSchema>;
   timedEffects?: z.infer<typeof TimedCombatEffectSchema>[];
+  spellConditions?: SpellCondition[];
   surprised?: boolean;
   alert?: boolean;
   passivePerception?: number;
+  darkvision?: number;
   speed?: number;
   hp: number;
   life?: LifeState;
@@ -402,12 +435,14 @@ export interface CombatState {
   /** Missing on encounters saved before action tracking was added. */
   turn?: CombatTurn;
   layout?: EncounterLayout;
+  difficultAreas?: z.infer<typeof DifficultAreaSchema>[];
   pendingShield?: PendingShieldReaction;
   pendingReaction?: PendingCombatReaction;
 }
 
 const combatActionKind = z.enum(["other", "cantrip", "leveled-spell"]);
 const combatTargetId = z.string().min(1).max(200);
+export const MAX_SPELL_TARGETS = 11;
 export const CombatProposalSchema = z.object({
   id: reactionId,
   content: z.string().trim().min(1).max(2000),
@@ -476,6 +511,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     turnId: z.string().min(1),
     targetId: combatTargetId,
     spell: SpellKeySchema,
+    condition: BlindnessDeafnessChoiceSchema.optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({
@@ -483,6 +519,16 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     turnId: z.string().min(1),
     spell: SpellKeySchema,
     zoneId: z.string().min(1).max(80),
+    upcastDamageType: DamageTypeSchema.optional(),
+    slotLevel: z.number().int().min(1).max(9).optional(),
+  }),
+  z.object({
+    kind: z.literal("multi-spell"),
+    turnId: z.string().min(1),
+    spell: SpellKeySchema,
+    targetIds: z.array(combatTargetId).min(1).max(MAX_SPELL_TARGETS),
+    zoneId: z.string().min(1).max(80).optional(),
+    condition: BlindnessDeafnessChoiceSchema.optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({ kind: z.literal("end-turn"), turnId: z.string().min(1) }),

@@ -4,6 +4,7 @@ import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type Rng } from "./dice";
 import { canSeeCombatant, isHiddenFrom } from "./encounter-layout";
 import { skillCheckModifier } from "./skills";
+import { combatConditions } from "./spell-conditions";
 
 export function revealCombatant(combatant: Combatant, observerId?: string): Combatant {
   if (!combatant.hiding) return combatant;
@@ -15,12 +16,23 @@ export function revealCombatant(combatant: Combatant, observerId?: string): Comb
 export function hidingObservers(state: CombatState, actor: Combatant): Combatant[] {
   const exposed = revealCombatant(actor);
   return state.combatants.filter((observer) => observer.kind !== actor.kind && observer.hp > 0 &&
-    !observer.withdrawn && !observer.conditions.some((condition) => incapacitatingConditions.has(condition)) &&
+    !observer.withdrawn && !combatConditions(observer).some((condition) => incapacitatingConditions.has(condition)) &&
     !canSeeCombatant(state, observer, exposed));
 }
 
 function passivePerception(actor: Combatant): number {
   return actor.passivePerception ?? monsterStats(actor)?.passivePerception ?? 10;
+}
+
+export function hasKeenPerception(actor: Combatant): boolean {
+  const senses = monsterStats(actor)?.keenSenses;
+  return Boolean(senses?.includes("smell") || (senses?.includes("hearing") && !combatConditions(actor).includes("deafened")));
+}
+
+export function hidingPerception(actor: Combatant, base = passivePerception(actor)): number {
+  const impaired = actor.conditions.some((condition) => condition === "poisoned" || condition === "exhausted");
+  const keen = hasKeenPerception(actor);
+  return base + (keen === impaired ? 0 : keen ? 5 : -5);
 }
 
 function impairedStealth(actor: Combatant): boolean {
@@ -45,7 +57,8 @@ function rollHide(state: CombatState, actor: Combatant, check: () => ReturnType<
   if (!observers.length) return null;
   const roll = check();
   const from = observers.filter((observer) =>
-    observer.conditions.includes("deafened") || roll.total > passivePerception(observer)).map(({ id }) => id);
+    (combatConditions(observer).includes("deafened") && !hasKeenPerception(observer)) ||
+    roll.total > hidingPerception(observer)).map(({ id }) => id);
   return { roll, actor: { ...actor, hiding: from.length ? { from, stealth: roll.total } : undefined } };
 }
 
@@ -77,10 +90,11 @@ export function updateHiding(state: CombatState): CombatState {
 
 export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10) {
   const disadvantaged = observer.conditions.some((condition) => condition === "poisoned" || condition === "exhausted");
-  const roll = rollD20(modifier, disadvantaged ? "disadvantage" : "normal", rng);
+  const keen = hasKeenPerception(observer);
+  const roll = rollD20(modifier, keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage", rng);
   const found = state.combatants.filter((target) => target.hiding && target.hp > 0 && !target.withdrawn &&
     isHiddenFrom(target, observer) && roll.total > target.hiding.stealth &&
-    (!observer.conditions.includes("deafened") || canSeeCombatant(state, observer, revealCombatant(target))));
+    (keen || !combatConditions(observer).includes("deafened") || canSeeCombatant(state, observer, revealCombatant(target))));
   return {
     roll, found,
     state: {

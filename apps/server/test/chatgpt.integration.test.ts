@@ -121,8 +121,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.equal(body.text.format.name, "campaign_plan");
           const briefLine = body.input[0].content.split("\n")[0];
           assert.deepEqual(JSON.parse(briefLine.slice("Creative brief: ".length)), expectedBrief);
-          const draft = ++draftRequests === 1 ? "{}" : JSON.stringify(mockScenario(brief));
-          return events({ type: "response.output_text.delta", delta: draft },
+          const draft = mockScenario(brief);
+          if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
+          if (draftRequests === 2) assert.match(body.input[0].content, /Link the climax to a combat encounter in the final act/);
+          return events({ type: "response.output_text.delta", delta: JSON.stringify(draft) },
             { type: "response.completed", response: { output: [] } });
         }
         const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
@@ -273,6 +275,28 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({ type: "response.output_text.delta", delta: "The older woman drops her basket and turns to run." },
             { type: "response.completed", response: { output: [] } });
         }
+        if (narrationRequests === 10 + ferryRounds) {
+           const text = "You free the bell. As it rings, the surge recedes below the town's doorsteps.";
+           return events({ type: "response.output_text.delta", delta: text }, {
+             type: "response.completed", response: { output: [
+               {
+                 type: "function_call", name: "record_story_checkpoint", call_id: "missing-quest-status",
+                 arguments: JSON.stringify({ index: 0, stage: "resolved", text }),
+               },
+               {
+                 type: "function_call", name: "record_story_checkpoint", call_id: "final-quest-status",
+                 arguments: JSON.stringify({ index: 0, stage: "resolved", text, questStatus: "completed" }),
+               },
+             ] },
+           });
+        }
+        if (narrationRequests === 11 + ferryRounds) {
+           const results = new Map(body.input.filter(({ type }: { type: string }) => type === "function_call_output")
+             .map(({ call_id, output }: { call_id: string; output: string }) => [call_id, JSON.parse(output).ok]));
+           assert.equal(results.get("missing-quest-status"), false);
+           assert.equal(results.get("final-quest-status"), true);
+           return events({ type: "response.completed", response: { output: [] } });
+        }
         const preview = body.input.find((item: { call_id?: string; output?: string }) =>
           item.call_id === "test-preview" && "output" in item);
         assert.equal(JSON.parse(preview.output).ok, true);
@@ -344,6 +368,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const creationEvents = created.body.trim().split("\n").map((line) => JSON.parse(line) as CampaignCreationEvent);
   assert.deepEqual(creationEvents.slice(0, -1), [
     { type: "progress", stage: "drafting" },
+    { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "saving" },
@@ -552,6 +577,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.deepEqual(outcome.play.session.decision?.suggestions, [
     "Inspect the scarf for clues", "Call to the ferryman", "Step back from the rope",
   ]);
+  assert.ok(!("suggestionChecks" in outcome.play.session.decision!));
   assert.deepEqual(outcome.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
   assert.ok(outcome.play.session.decision?.timer && "endsAt" in outcome.play.session.decision.timer);
   const { endsAt, serverTime } = outcome.play.session.decision.timer;
@@ -577,7 +603,6 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(pending.play.session.decision?.timer, undefined);
   assert.equal((await app.inject({
     method: "POST", url: `/api/table/decisions/${pending.play.session.decision.id}/answer`, headers: lookoutHeaders,
-  assert.ok(!("suggestionChecks" in outcome.play.session.decision!));
     payload: { kind: "roll" },
   })).statusCode, 202);
   const inspected = await settled();
@@ -594,10 +619,23 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.ok(confrontation.messages.some(({ content, toolEvents }) =>
     content === "The older woman drops her basket and turns to run." && toolEvents.some(({ name }) => name === "start_combat")));
 
+  if (confrontation.combat?.active) {
+    const ended = await app.inject({ method: "POST", url: "/api/table/end-combat", headers: hostHeaders });
+    assert.equal(ended.statusCode, 200, ended.body);
+  }
+  assert.equal((await app.inject({
+    method: "POST", url: "/api/table/actions", headers: hostHeaders,
+    payload: { content: "Show the consequences of freeing the bell." },
+  })).statusCode, 202);
+  const ending = await settled();
+  assert.deepEqual(ending.play.progress.storyStages, ["resolved"]);
+  assert.equal(ending.play.progress.quests[0].status, "completed");
+
   const restart = await app.inject({ method: "POST", url: "/api/table/story/restart", headers: hostHeaders });
   assert.equal(restart.statusCode, 204, restart.body);
   const restarted = (await app.inject({ url: "/api/table", headers: hostHeaders })).json<TableState>();
   assert.equal(restarted.play.progress.quests[0].id, questId);
+  assert.equal(restarted.play.progress.quests[0].status, "active");
   assert.equal(restarted.play.progress.quests[0].updates, undefined);
   assert.deepEqual(restarted.play.progress.storyStages, [null]);
 

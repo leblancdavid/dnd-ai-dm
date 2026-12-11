@@ -1,8 +1,19 @@
 // Refresh the offline reference. Run from any directory with Node 22+.
 import { mkdir, writeFile } from "node:fs/promises";
+import { writeCombatCatalog } from "./srd-combat-catalog.mjs";
 
 const revision = "a6212beb4b278917c2cff41c2b04c4ef4f3e0d6f";
 const source = `https://raw.githubusercontent.com/5e-bits/5e-database/${revision}/src/2014/en`;
+async function download(dataset) {
+  const response = await fetch(`${source}/5e-SRD-${dataset}.json`);
+  if (!response.ok) throw new Error(`${dataset}: HTTP ${response.status}`);
+  return response.json();
+}
+const report = process.argv.includes("--report-combat");
+if (process.argv.includes("--combat-only")) {
+  await writeCombatCatalog(await download("Monsters"), { report });
+  process.exit(0);
+}
 const datasets = [
   "Spells", "Equipment", "Magic-Items", "Weapon-Properties", "Classes",
   "Features", "Subclasses", "Races", "Subraces", "Traits", "Backgrounds",
@@ -11,11 +22,9 @@ const datasets = [
 const [
   spells, equipment, magicItems, weaponProperties, classes, features,
   subclasses, races, subraces, traits, backgrounds, rules, ruleSections, monsters,
-] = await Promise.all(datasets.map(async (dataset) => {
-  const response = await fetch(`${source}/5e-SRD-${dataset}.json`);
-  if (!response.ok) throw new Error(`${dataset}: HTTP ${response.status}`);
-  return response.json();
-}));
+] = await Promise.all(datasets.map(download));
+
+await writeCombatCatalog(monsters, { report });
 
 const names = (refs) => refs.map(({ name }) => name).join(", ");
 const damage = ({ damage_dice, damage_type }) => `${damage_dice} ${damage_type.name.toLowerCase()}`;

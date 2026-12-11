@@ -29,6 +29,14 @@ export default function CampaignPlanPanel({ plan, partySize }: { plan: CampaignP
           )}
         </li>
       ))}</ol>
+      {plan.mainStory.climax && (
+        <>
+          <h3>Final confrontation</h3>
+          <p>{plan.encounters[plan.mainStory.climax.encounterIndex]?.setup}</p>
+          <p><strong>Decision:</strong> {plan.mainStory.climax.decision}</p>
+          <p><strong>Payoff:</strong> {plan.mainStory.climax.payoff}</p>
+        </>
+      )}
       <h3>Possible endings</h3>
       <ul>{plan.mainStory.endings.map((ending, index) => <li key={index}>{ending}</li>)}</ul>
       <h3>Environment and area map</h3>

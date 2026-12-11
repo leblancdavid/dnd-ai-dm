@@ -1,6 +1,7 @@
 import { characterSupplies, type Character, type Combatant, type CombatState, type PartyScenes } from "@dnd/shared";
 import { abilityModifier, type RollMode } from "./dice";
 import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
+import { combatConditions } from "./spell-conditions";
 import { healHero, lifeAtZero } from "./vitality";
 
 export function rageUses(level: number): number {
@@ -92,7 +93,7 @@ export function samePartyScene(caster: Character, target: Character, scenes?: Pa
 
 export function inspirationTargets(state: CombatState, source: Combatant): Combatant[] {
   return state.combatants.filter((target) => target.kind === "pc" && target.id !== source.id &&
-    target.hp > 0 && !target.withdrawn && !target.inspiration && !target.conditions.includes("deafened") &&
+    target.hp > 0 && !target.withdrawn && !target.inspiration && !combatConditions(target).includes("deafened") &&
     (encounterDistance(state, source, target) ?? 0) <= 60);
 }
 
@@ -107,7 +108,7 @@ export function sneakAttackDice(
   if (character.className !== "rogue" || !eligibleWeapon || mode === "disadvantage") return 0;
   const threatened = mode === "advantage" || (target.kind !== attacker.kind && state.combatants.some((ally) =>
     ally.id !== attacker.id && ally.kind === attacker.kind && ally.hp > 0 && !ally.withdrawn &&
-    !ally.conditions.some((condition) => incapacitatingConditions.has(condition)) &&
+    !combatConditions(ally).some((condition) => incapacitatingConditions.has(condition)) &&
     (encounterEffectDistance(state, ally, target) ?? Infinity) <= 5,
   ));
   return threatened ? Math.ceil(character.level / 2) : 0;

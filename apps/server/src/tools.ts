@@ -3,9 +3,11 @@ import { z } from "zod";
 import {
   ABILITIES,
   ABILITY_LABELS,
+  BlindnessDeafnessChoiceSchema,
   DamageTypeSchema,
   EncounterPresetSchema,
   EncounterSurpriseSchema,
+  MAX_SPELL_TARGETS,
   AmbushSideSchema,
   PartyScenesSchema,
   RequestDecisionSchema,
@@ -65,6 +67,7 @@ import {
   canTargetCombatant,
   combatArmorClass,
   combatAttackMode,
+  conditionCriticalOnHit,
   dashTurn,
   combatCheckMode,
   combatOutcome,
@@ -87,6 +90,10 @@ import {
   revealCombatant,
   resolveRolledAttack,
   resolveSpellBurst,
+  resolveSpellGroup,
+  reconcileSpellConditions,
+  describeConditionSave,
+  areaUpcastDamageTypes,
   resolveAmbush,
   resolveCombatDeathSave,
   savingThrow,
@@ -102,6 +109,7 @@ import {
   spellDamageRoll,
   spellHealingRoll,
   spellSaveDC,
+  spellTargetCount,
   spellRangeFeet,
   spellcastingModifier,
   spendSpellSlot,
@@ -195,6 +203,7 @@ export function createToolContext(
       return currentCombat;
     },
     saveCombat(combat) {
+      if (combat) combat = reconcileSpellConditions(combat);
       if (onVictory && currentCombat?.active && combat && combatOutcome(combat) === "victory") {
         onVictory(combat);
         syncPartyFromCombat(combat, false);
@@ -440,6 +449,8 @@ export function buildTools(
         description: "Pause a submitted exploration action and prompt its player to roll a skill check. Use before narrating the outcome of an uncertain, consequential action. Call this tool by itself and wait for the player's roll.",
         parameters: SkillCheckSchema.extend({
           characterId: z.string().describe("The submitted action's acting character ID."),
+          changedCircumstances: z.string().trim().min(1).max(300).optional()
+            .describe("Only if this choice was planned as no-roll: the specific change in the fiction that now makes success uncertain and consequential."),
         }),
         execute: async ({ characterId, changedCircumstances, ...check }) => {
           if (ctx.combat?.active) return fail("Use the combat controls for combat checks.");
@@ -449,8 +460,6 @@ export function buildTools(
       }),
     }),
     ...(options && { set_party_scenes: tool({
-          changedCircumstances: z.string().trim().min(1).max(300).optional()
-            .describe("Only if this choice was planned as no-roll: the specific change in the fiction that now makes success uncertain and consequential."),
       description: "Record the complete roster of separate locations after heroes actually split or regroup. Use player seat IDs. Pass an empty list when the party comes back together.",
       parameters: z.object({ scenes: PartyScenesSchema }),
       execute: async ({ scenes }) => {
@@ -462,23 +471,23 @@ export function buildTools(
     ask_player: tool({
       description: "In free play, ask a question with two to four concrete actions. Plan each suggestion's skill check or no-roll outcome before offering it. Target one seat or group in the same scene. Use after resolving the current action, then wait.",
       parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
+        suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
           .describe("Only for a scheduled cut: brief narration from the incoming group's perspective, before its question."),
       }),
       execute: async ({ sceneHandoff, ...input }) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
         if (!stageDecision) return fail("No decision can be opened right now.");
+        if (input.suggestionChecks.length !== input.suggestions.length) return fail("Provide one suggestionChecks entry per suggestion.");
         const error = stageDecision(input, sceneHandoff);
         return error ? fail(error) : ok("The table will wait for the requested answers.");
       },
-        suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
     }),
     roll_dice: tool({
       description:
         "Roll dice for an outcome not covered by another tool, such as whether a random event occurs, weather, or environmental damage. Returns the individual dice and total.",
       parameters: z.object({
         expression: z.string().describe('Dice expression such as "2d6+3" or "1d20".'),
-        if (input.suggestionChecks.length !== input.suggestions.length) return fail("Provide one suggestionChecks entry per suggestion.");
         reason: z.string().describe("What the roll is for, in one short phrase."),
       }),
       execute: async ({ expression, reason }) => {
@@ -811,7 +820,8 @@ export function buildTools(
         }
         const inspiration = inspirationChoice?.spend && attacking.inspiration ? rollDice(1, attacking.inspiration.sides) : null;
         const attackRoll = inspiration ? { ...rolled, total: rolled.total + inspiration.total, modifier: rolled.modifier + inspiration.total } : rolled;
-        const outcome = resolveRolledAttack(attackRoll, combatArmorClass(combat, target, attacking), damage, undefined, downedHero && (distance ?? range) <= 5);
+        const outcome = resolveRolledAttack(attackRoll, combatArmorClass(combat, target, attacking), damage, undefined,
+          conditionCriticalOnHit(target, distance ?? range));
         const label = reason ? ` (${reason})` : "";
         const afterAttack = consumeAttackAdvantages(combat, attacker, target);
         const dice = outcome.hit ? sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), outcome.attack.mode) : 0;
@@ -903,7 +913,7 @@ export function buildTools(
 
     cast_spell: combatTool({
       description:
-        "Resolve a spell cast by the character taking this turn: consumes a spell slot, rolls spell attacks, saving throws or damage/healing with the rules engine, and applies the result. Use for known spells only. Shatter and Fireball take a zoneId instead of a targetId in positioned combat.",
+        "Resolve a known spell, spending its slot and applying its effects. Area spells use zoneId. Group spells use targetIds; Mass Cure Wounds uses both zoneId and targetIds. Magic Missile can also use targetId to focus all darts on one creature.",
       parameters: z.object({
         spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
         targetId: z
@@ -912,7 +922,11 @@ export function buildTools(
           .describe(
             "Combatant id in combat, or character id outside it. Defaults to the caster for healing spells.",
           ),
-        zoneId: z.string().min(1).max(80).optional().describe("Center zone for Shatter or Fireball. Affects allies and enemies in range of the center."),
+        zoneId: z.string().min(1).max(80).optional().describe("Center zone for an area spell. Affects allies and enemies within the spell's area."),
+        upcastDamageType: DamageTypeSchema.optional().describe("For an upcast Flame Strike, choose fire or radiant for its extra dice. Defaults to fire."),
+        condition: BlindnessDeafnessChoiceSchema.optional().describe("For Blindness/Deafness, choose blinded or deafened. Defaults to blinded."),
+        targetIds: z.array(z.string().min(1)).min(1).max(MAX_SPELL_TARGETS).optional()
+          .describe("Selected creatures for a group spell, or one entry per ray or dart. Rays and darts may repeat targets."),
         slotLevel: z
           .number()
           .int()
@@ -927,7 +941,7 @@ export function buildTools(
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-      resolve: ({ spell: spellKey, targetId, zoneId, slotLevel, advantage }) => {
+      resolve: ({ spell: spellKey, targetId, targetIds, zoneId, slotLevel, upcastDamageType, condition, advantage }) => {
         const character = ctx.actingCharacter;
         if (!character || character.hp <= 0) {
           return fail(
@@ -935,6 +949,7 @@ export function buildTools(
           );
         }
         const spell = SPELLS[spellKey];
+        if (condition && spellKey !== "blindness_deafness") return fail(`${spell.name} does not choose a condition.`);
         if (spell.castingTime === "reaction") return fail(`${spell.name} must be cast through its reaction prompt.`);
         const known = characterSpells(character);
         if (!known.some((candidate) => candidate.key === spellKey)) {
@@ -947,6 +962,13 @@ export function buildTools(
 
         const combat = ctx.combat?.active ? ctx.combat : null;
         if (pendingCombatReaction(combat)) return fail("Resolve the pending attack reaction first.");
+        const focusedDarts = spell.group?.kind === "darts" && targetId !== undefined && !targetIds;
+        if (spell.group) {
+          if (!combat && !focusedDarts) return fail(`${spell.name} uses structured targets during combat.`);
+          if (!focusedDarts && (!targetIds || targetId !== undefined)) return fail(`Choose a target list for ${spell.name}.`);
+        } else if (targetIds !== undefined) {
+          return fail(`${spell.name} does not take a target list.`);
+        }
         if ((spell.concentration || spell.key === "vicious_mockery") && !combat) return fail(`${spell.name} is tracked during combat only.`);
         if (spell.areaRadiusFeet) {
           if (!combat?.layout) return fail(`${spell.name} needs a positioned encounter.`);
@@ -969,8 +991,8 @@ export function buildTools(
           spentTurn = spent.turn;
         }
 
-        const needsTarget = spell.resolution !== "utility" && !spell.areaRadiusFeet;
-        const target = targetId ?? (spell.resolution === "heal" || spell.resolution === "ward" ? character.id : null);
+        const needsTarget = spell.resolution !== "utility" && !spell.areaRadiusFeet && !spell.group;
+        const target = targetId ?? (!spell.group && (spell.resolution === "heal" || spell.resolution === "ward") ? character.id : null);
         if (needsTarget && !target) {
           return fail(
             `Choose a target for ${spell.name}. Available ids: ${validTargetIds()}.`,
@@ -1040,20 +1062,35 @@ export function buildTools(
                 return spell.resolution === "attack" ? clearMockery(revealed) : revealed;
               }),
             };
-            ctx.saveCombat(currentCombatant(next)?.hp === 0 ? advanceTurn(next).state : next);
+            ctx.saveCombat(currentCombatant(next)?.hp === 0 ? advanceTurn(next).state : reconcileSpellConditions(next));
           }
           if (slotsUsed) ctx.saveCharacter({ ...(ctx.actingCharacter ?? character), slotsUsed });
           return ok(summary, extra);
         };
         const caster = character;
         const castLevel = spell.level === 0 ? 0 : slotUsed;
+        if (upcastDamageType && !areaUpcastDamageTypes(spell, castLevel).includes(upcastDamageType)) {
+          return fail(`${spell.name} cannot add upcast dice to ${upcastDamageType} damage at that slot level.`);
+        }
         const slotNote =
           slotUsed > 0
             ? ` Spent a level ${slotUsed} slot (${slotsRemaining} remaining).`
             : "";
 
+        if (spell.group && combat) {
+          const group = focusedDarts ? Array<string>(spellTargetCount(spell, caster.level, castLevel)).fill(targetId!) : targetIds!;
+          const result = resolveSpellGroup(combat, caster, spell, castLevel, group, saveModifierFor, advantage, undefined, zoneId, condition);
+          if (!result.ok) return fail(result.error);
+          const center = zoneId ? combat.layout?.zones.find(({ id }) => id === zoneId)?.name : undefined;
+          return finish(
+            `${caster.name} casts ${spell.name}${center ? ` centered on ${center}` : ""}. ${result.targets.map(({ summary }) => summary).join(" ")}${slotNote}`,
+            { spell: spell.key, slotLevel: slotUsed, zoneId, targets: result.targets, damage: result.damageRoll, healing: result.healing },
+            result.state,
+          );
+        }
+
         if (spell.areaRadiusFeet && combat && zoneId) {
-          const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor);
+          const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, undefined, upcastDamageType);
           if (!burst) return fail(`Choose a center zone within ${spell.range} for ${spell.name}.`);
           const affected = burst.results.map(({ name, save, damage, hp, maxHp, life, ...effects }) => {
             const saveLine = save
@@ -1063,9 +1100,12 @@ export function buildTools(
             return `${name}: ${ABILITY_LABELS[burst.ability]} ${saveLine}, ${damage} damage, ${hp}/${maxHp} HP${status}.${describeDamageEffects(name, effects)}`;
           });
           const outcomes = affected.length ? affected.join(" ") : "No creatures are in the area.";
+          const damage = burst.damageParts.map(({ type, roll }) => `${roll.total} ${type} (${roll.expression})`).join(" + ");
+          const terrain = spell.areaDifficultTerrain ? " The area is difficult terrain until the end of the caster's next turn." : "";
           return finish(
-            `${caster.name} casts ${spell.name} centered on ${burst.origin.name}: ${burst.damage.total} ${spell.damageType} damage (${burst.damage.expression}). ${outcomes}${slotNote}`,
-            { spell: spell.key, slotLevel: slotUsed, zoneId, dc: burst.dc, damage: burst.damage, targets: burst.results },
+            `${caster.name} casts ${spell.name} centered on ${burst.origin.name}: ${damage} damage. ${outcomes}${terrain}${slotNote}`,
+            { spell: spell.key, slotLevel: slotUsed, zoneId, dc: burst.dc, damage: burst.damage,
+              damageParts: burst.damageParts, targets: burst.results },
             burst.state,
           );
         }
@@ -1153,7 +1193,7 @@ export function buildTools(
             mode: combatAttackMode(current, defender, advantage || downedHero,
               Boolean(current && combat && spell.attackType === "ranged" && rangedAttackThreatened(combat, current)),
               distance ?? spellRangeFeet(spell), combat ?? undefined),
-            criticalOnHit: downedHero && (distance ?? spellRangeFeet(spell) ?? Infinity) <= 5,
+            criticalOnHit: conditionCriticalOnHit(defender, distance ?? spellRangeFeet(spell) ?? Infinity),
           });
           if (!outcome.hit) {
             if (combat && current && defender) {
@@ -1230,7 +1270,7 @@ export function buildTools(
           const save = automaticallyFailsCombatSave(defender, ability) ? null : savingThrow({
             modifier: targetSaveModifier(target, ability) + cover,
             dc,
-            mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability),
+             mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability, true),
           });
           const saveNote = save
             ? `${ABILITY_LABELS[ability]} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`
@@ -1367,7 +1407,7 @@ export function buildTools(
             outcome: deathSave.outcome,
           });
         }
-        const { state: next, outcome } = advanceTurn(combat);
+        const { state: next, outcome, conditionSaves } = advanceTurn(combat);
         for (const combatant of next.combatants) {
           if (combatant.kind !== "pc") continue;
           const character = findCharacter(combatant.id);
@@ -1397,9 +1437,10 @@ export function buildTools(
         const owner = ownerId
           ? ctx.players.find((player) => player.id === ownerId)?.name
           : null;
-        return ok(
-          `Round ${next.round}. It is now ${currentCombatantNext?.name}'s turn (${currentCombatantNext?.id})${owner ? `, played by ${owner}` : ""}.`,
-          { combat: next, outcome },
+         return ok(
+           [...(conditionSaves ?? []).map(describeConditionSave),
+             `Round ${next.round}. It is now ${currentCombatantNext?.name}'s turn (${currentCombatantNext?.id})${owner ? `, played by ${owner}` : ""}.`].join(" "),
+           { combat: next, outcome, targets: conditionSaves },
         );
       },
     }),

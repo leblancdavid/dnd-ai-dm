@@ -7,18 +7,19 @@ interface LineagePreset {
   size: "Small" | "Medium";
   skill?: Skill;
   hpPerLevel?: number;
+  darkvision?: number;
 }
 
 export const LINEAGES: Record<Lineage["key"], LineagePreset> = {
   human: { name: "Human", bonuses: { str: 1, dex: 1, con: 1, int: 1, wis: 1, cha: 1 }, speed: 30, size: "Medium" },
-  hill_dwarf: { name: "Hill Dwarf", bonuses: { con: 2, wis: 1 }, speed: 25, size: "Medium", hpPerLevel: 1 },
-  high_elf: { name: "High Elf", bonuses: { dex: 2, int: 1 }, speed: 30, size: "Medium", skill: "perception" },
+  hill_dwarf: { name: "Hill Dwarf", bonuses: { con: 2, wis: 1 }, speed: 25, size: "Medium", hpPerLevel: 1, darkvision: 60 },
+  high_elf: { name: "High Elf", bonuses: { dex: 2, int: 1 }, speed: 30, size: "Medium", skill: "perception", darkvision: 60 },
   lightfoot_halfling: { name: "Lightfoot Halfling", bonuses: { dex: 2, cha: 1 }, speed: 25, size: "Small" },
   dragonborn: { name: "Dragonborn", bonuses: { str: 2, cha: 1 }, speed: 30, size: "Medium" },
-  rock_gnome: { name: "Rock Gnome", bonuses: { int: 2, con: 1 }, speed: 25, size: "Small" },
-  half_elf: { name: "Half-Elf", bonuses: { cha: 2 }, speed: 30, size: "Medium" },
-  half_orc: { name: "Half-Orc", bonuses: { str: 2, con: 1 }, speed: 30, size: "Medium", skill: "intimidation" },
-  tiefling: { name: "Tiefling", bonuses: { int: 1, cha: 2 }, speed: 30, size: "Medium" },
+  rock_gnome: { name: "Rock Gnome", bonuses: { int: 2, con: 1 }, speed: 25, size: "Small", darkvision: 60 },
+  half_elf: { name: "Half-Elf", bonuses: { cha: 2 }, speed: 30, size: "Medium", darkvision: 60 },
+  half_orc: { name: "Half-Orc", bonuses: { str: 2, con: 1 }, speed: 30, size: "Medium", skill: "intimidation", darkvision: 60 },
+  tiefling: { name: "Tiefling", bonuses: { int: 1, cha: 2 }, speed: 30, size: "Medium", darkvision: 60 },
 };
 
 export function lineageSkillChoices(lineage?: Lineage): Skill[] {

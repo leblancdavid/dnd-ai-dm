@@ -33,6 +33,11 @@ export const CAMPAIGN_SCOPE = {
 const monsterRoster = z.array(key).max(6);
 const milestone = z.object({ areaId: key, objective: detail });
 const clue = z.object({ revelation: detail, discovery: detail, fallback: detail });
+const climax = z.object({
+  encounterIndex: z.number().int().min(0).max(15).describe("Zero-based index of the final act's main-story combat encounter."),
+  decision: detail.describe("What the revelation lets the heroes decide, with meaningful trade-offs."),
+  payoff: detail.describe("What the heroes can see afterward that shows how their choices changed the outcome."),
+});
 const encounter = z.object({
   areaId: key,
   kind: z.enum(["combat", "social", "exploration", "hazard"]),
@@ -74,6 +79,7 @@ export const CampaignBlueprintSchema = z.object({
     conflict: detail,
     stakes: detail,
     milestones: z.array(milestone.extend({ clue: clue.optional() })).min(1).max(12),
+    climax: climax.optional(),
     endings: z.array(detail).min(2).max(5),
   }),
   sideStories: z.array(z.object({
@@ -97,6 +103,7 @@ export const CampaignBlueprintSchema = z.object({
 export const GeneratedBlueprintSchema = CampaignBlueprintSchema.extend({
   mainStory: CampaignBlueprintSchema.shape.mainStory.extend({
     milestones: z.array(milestone.extend({ clue })).min(1).max(12),
+    climax,
   }),
   encounters: z.array(encounter.extend({ prep: encounterPrep })).min(1).max(16),
   preparation,
@@ -138,6 +145,13 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   }
   if (plan.areas.some(({ id }) => !reachable.has(id))) {
     issue("routes", "Every area must be reachable from the opening area.");
+  }
+
+  if (plan.mainStory.climax) {
+    const confrontation = plan.encounters[plan.mainStory.climax.encounterIndex];
+    if (confrontation?.kind !== "combat" || confrontation.prep?.act !== plan.mainStory.milestones.length) {
+      issue(["mainStory", "climax", "encounterIndex"], "Link the climax to a combat encounter in the final act.");
+    }
   }
 
   const { partyRange, preparation } = plan;
@@ -202,6 +216,8 @@ export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
 export const MIN_SPLIT_SCENE_ROUNDS = 2;
 export const MAX_SPLIT_SCENE_ROUNDS = 4;
 
+const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true });
+
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),
   scene: z.string().trim().min(1).max(120).optional()
@@ -210,14 +226,15 @@ export const RequestDecisionSchema = z.object({
     .describe("With playerId null, limit the question to these seats in the same scene. Omit for everyone in the scene."),
   question: z.string().trim().min(1).max(500),
   suggestions: z.array(z.string().trim().min(1).max(160)).max(4),
+  suggestionChecks: z.array(PlannedSkillCheckSchema.nullable()).max(4)
+    .describe("Private skill check plan in suggestions order: one check with base DC or null for no skill roll, per suggestion.")
+    .optional(),
   timed: z.boolean().optional()
     .describe("Use the campaign's response timer for this rare, immediately urgent decision."),
   timeLimitSeconds: DecisionTimeSecondsSchema.optional()
     .describe("Override the campaign's response time for this prompt in seconds."),
 });
 export type RequestDecisionInput = z.infer<typeof RequestDecisionSchema>;
-const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true });
-
 export const OpeningDecisionSchema = RequestDecisionSchema.pick({ question: true, suggestions: true, suggestionChecks: true })
   .refine(({ suggestions, suggestionChecks }) => !suggestionChecks || suggestionChecks.length === suggestions.length,
     "Provide one suggestionChecks entry per suggestion.");
@@ -228,9 +245,6 @@ export const AnswerDecisionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("custom"), content: z.string().trim().min(1).max(2000), secret: z.boolean().optional() }),
   z.object({ kind: z.literal("pass") }),
   z.object({ kind: z.literal("nothing") }),
-  suggestionChecks: z.array(PlannedSkillCheckSchema.nullable()).max(4)
-    .describe("Private skill check plan in suggestions order: one check with base DC or null for no skill roll, per suggestion.")
-    .optional(),
 ]);
 export type AnswerDecisionInput = z.infer<typeof AnswerDecisionSchema>;
 
@@ -411,7 +425,12 @@ export const STORY_STAGE_PERCENT: Record<StoryStage, number> = {
   resolved: 100,
 };
 const StoryCheckpointSchema = z.object({ index: entryIndex, stage: StoryStageSchema });
-export const RecordStoryCheckpointSchema = StoryCheckpointSchema.extend({ text: QuestUpdateSchema.shape.text });
+export const RecordStoryCheckpointSchema = StoryCheckpointSchema.extend({
+  text: QuestUpdateSchema.shape.text,
+  questStatus: z.enum(["completed", "failed"]).optional()
+    .describe("For final resolution only: whether the starting quest was accomplished or failed in play."),
+});
+export type FinalQuestStatus = z.infer<typeof RecordStoryCheckpointSchema>["questStatus"];
 
 export const MAX_CAMPAIGN_QUESTS = 100;
 export const CampaignProgressSchema = z.object({

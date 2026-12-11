@@ -5,7 +5,7 @@
  * utility spells are left to the DM's narration.
  */
 
-import type { Ability, ClassName, CombatConcentration, DamageType, Lineage } from "@dnd/shared";
+import type { Ability, ClassName, CombatConcentration, DamageType, Lineage, SpellCondition } from "@dnd/shared";
 import { SPELL_KEYS, type SpellKey } from "@dnd/shared";
 import {
   abilityModifier,
@@ -20,7 +20,7 @@ import { CLASS_PRESETS } from "./character";
 
 export { SPELL_KEYS, type SpellKey };
 
-export type SpellResolution = "attack" | "save" | "auto" | "heal" | "stabilize" | "ward" | "utility";
+export type SpellResolution = "attack" | "save" | "auto" | "heal" | "stabilize" | "ward" | "condition" | "utility";
 
 export interface Spell {
   key: SpellKey;
@@ -36,6 +36,20 @@ export interface Spell {
   concentration?: { spell: CombatConcentration["spell"]; rounds: number };
   /** Radius about a chosen position in a positioned encounter. */
   areaRadiusFeet?: number;
+  areaDifficultTerrain?: boolean;
+  /** A second damage type dealt simultaneously by an area spell. */
+  secondaryAreaDamage?: { type: DamageType; dice: string; chooseUpcast?: boolean };
+  condition?: {
+    spell: SpellCondition["spell"];
+    default: SpellCondition["condition"];
+    rounds?: number;
+    humanoidOnly?: boolean;
+    startingHpLimit?: number;
+  };
+  /** Selected creatures, adjacent creatures, or individually aimed rays or darts. */
+  group?: { kind: "selected" | "adjacent" | "rays" | "darts"; count: number }
+    | { kind: "chain"; count: number; jumpFeet: number }
+    | { kind: "cluster"; count: number; spreadFeet?: number };
   resolution: SpellResolution;
   attackType?: "melee" | "ranged";
   saveAbility?: Ability;
@@ -55,7 +69,7 @@ export interface Spell {
 /** The combat picker needs an explicit target and an implemented resolution. */
 export function supportsCombatSpell(spell: Spell): boolean {
   return spell.castingTime !== "reaction" && spell.resolution !== "utility" &&
-    (!spell.concentration || spell.resolution === "ward") &&
+    (!spell.concentration || spell.resolution === "ward" || spell.resolution === "condition") &&
     (spell.range === "self" || !spell.range.startsWith("self"));
 }
 
@@ -155,9 +169,8 @@ export const SPELLS: Record<SpellKey, Spell> = {
     range: "120 feet",
     duration: "instantaneous",
     resolution: "auto",
-    damage: "3d4+3",
-    upcastDice: 1,
-    upcastFlat: 1,
+    damage: "1d4+1",
+    group: { kind: "darts", count: 3 },
     damageType: "force",
     description: "Three glowing darts strike unerringly, each dealing 1d4+1 force damage.",
   },
@@ -352,6 +365,91 @@ export const SPELLS: Record<SpellKey, Spell> = {
     key: "spare_the_dying", name: "Spare the Dying", level: 0, school: "necromancy",
     classes: ["cleric"], castingTime: "action", range: "touch", duration: "Instantaneous", resolution: "stabilize",
     description: "Stabilize a dying creature you touch without restoring hit points.",
+  },
+  acid_splash: {
+    key: "acid_splash", name: "Acid Splash", level: 0, school: "conjuration",
+    classes: ["sorcerer", "wizard"], castingTime: "action", range: "60 feet", duration: "Instantaneous",
+    resolution: "save", saveAbility: "dex", damage: "1d6", damageType: "acid", group: { kind: "adjacent", count: 2 },
+    description: "Choose one creature, or two creatures within 5 ft of each other. Each must save or take acid damage.",
+  },
+  eldritch_blast: {
+    key: "eldritch_blast", name: "Eldritch Blast", level: 0, school: "evocation",
+    classes: ["warlock"], castingTime: "action", range: "120 feet", duration: "Instantaneous",
+    resolution: "attack", attackType: "ranged", damage: "1d10", damageType: "force", group: { kind: "rays", count: 1 },
+    description: "Fire separately aimed beams. You gain a beam at levels 5, 11, and 17.",
+  },
+  scorching_ray: {
+    key: "scorching_ray", name: "Scorching Ray", level: 2, school: "evocation",
+    classes: ["sorcerer", "wizard"], castingTime: "action", range: "120 feet", duration: "Instantaneous",
+    resolution: "attack", attackType: "ranged", damage: "2d6", damageType: "fire", group: { kind: "rays", count: 3 },
+    description: "Fire three separately aimed rays, plus one ray per slot level above 2nd.",
+  },
+  mass_healing_word: {
+    key: "mass_healing_word", name: "Mass Healing Word", level: 3, school: "evocation",
+    classes: ["cleric"], castingTime: "bonus action", range: "60 feet", duration: "Instantaneous", requiresSight: true,
+    resolution: "heal", heal: "1d4", upcastDice: 1, group: { kind: "selected", count: 6 },
+    description: "Heal up to six creatures you can see. Undead and constructs are unaffected.",
+  },
+  mass_cure_wounds: {
+    key: "mass_cure_wounds", name: "Mass Cure Wounds", level: 5, school: "evocation",
+    classes: ["bard", "cleric", "druid"], castingTime: "action", range: "60 feet", duration: "Instantaneous",
+    resolution: "heal", heal: "3d8", upcastDice: 1, areaRadiusFeet: 30, group: { kind: "selected", count: 6 },
+    description: "Choose up to six creatures in a 30-foot radius to heal. Undead and constructs are unaffected.",
+  },
+  chain_lightning: {
+    key: "chain_lightning", name: "Chain Lightning", level: 6, school: "evocation",
+    classes: ["sorcerer", "wizard"], castingTime: "action", range: "150 feet", duration: "Instantaneous", requiresSight: true,
+    resolution: "save", saveAbility: "dex", damage: "10d8", damageType: "lightning", halfOnSave: true,
+    group: { kind: "chain", count: 4, jumpFeet: 30 },
+    description: "Lightning strikes a visible creature, then jumps to up to three other creatures within 30 feet of the first. Upcasting adds jumps.",
+  },
+  hold_person: {
+    key: "hold_person", name: "Hold Person", level: 2, school: "enchantment",
+    classes: ["bard", "cleric", "druid", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "60 feet",
+    duration: "Concentration, up to 1 minute", requiresSight: true,
+    resolution: "condition", saveAbility: "wis", concentration: { spell: "hold_person", rounds: 10 },
+    condition: { spell: "hold_person", default: "paralyzed", rounds: 10, humanoidOnly: true },
+    group: { kind: "cluster", count: 1, spreadFeet: 30 },
+    description: "Paralyze a visible humanoid that fails a Wisdom save. Upcast to hold more humanoids.",
+  },
+  hold_monster: {
+    key: "hold_monster", name: "Hold Monster", level: 5, school: "enchantment",
+    classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "90 feet",
+    duration: "Concentration, up to 1 minute", requiresSight: true,
+    resolution: "condition", saveAbility: "wis", concentration: { spell: "hold_monster", rounds: 10 },
+    condition: { spell: "hold_monster", default: "paralyzed", rounds: 10 },
+    group: { kind: "cluster", count: 1, spreadFeet: 30 },
+    description: "Paralyze a visible creature that fails a Wisdom save. Undead are unaffected.",
+  },
+  blindness_deafness: {
+    key: "blindness_deafness", name: "Blindness/Deafness", level: 2, school: "necromancy",
+    classes: ["bard", "cleric", "sorcerer", "wizard"], castingTime: "action", range: "30 feet",
+    duration: "1 minute", requiresSight: true, resolution: "condition", saveAbility: "con",
+    condition: { spell: "blindness_deafness", default: "blinded", rounds: 10 },
+    group: { kind: "cluster", count: 1 },
+    description: "Blind or deafen a visible creature that fails a Constitution save. Upcast to affect more creatures.",
+  },
+  power_word_stun: {
+    key: "power_word_stun", name: "Power Word Stun", level: 8, school: "enchantment",
+    classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "60 feet",
+    duration: "Instantaneous", requiresSight: true, resolution: "condition", saveAbility: "con",
+    condition: { spell: "power_word_stun", default: "stunned", startingHpLimit: 150 },
+    group: { kind: "selected", count: 1 },
+    description: "Stun a visible creature with 150 or fewer hit points. It can make a Constitution save at the end of each turn.",
+  },
+  ice_storm: {
+    key: "ice_storm", name: "Ice Storm", level: 4, school: "evocation",
+    classes: ["druid", "sorcerer", "wizard"], castingTime: "action", range: "300 feet", duration: "Instantaneous",
+    resolution: "save", saveAbility: "dex", damage: "2d8", damageType: "bludgeoning", halfOnSave: true, upcastDice: 1,
+    areaRadiusFeet: 20, secondaryAreaDamage: { type: "cold", dice: "4d6" }, areaDifficultTerrain: true,
+    description: "Hail deals bludgeoning and cold damage. It leaves difficult terrain until the end of your next turn.",
+  },
+  flame_strike: {
+    key: "flame_strike", name: "Flame Strike", level: 5, school: "evocation",
+    classes: ["cleric"], castingTime: "action", range: "60 feet", duration: "Instantaneous",
+    resolution: "save", saveAbility: "dex", damage: "4d6", damageType: "fire", halfOnSave: true, upcastDice: 1,
+    areaRadiusFeet: 10, secondaryAreaDamage: { type: "radiant", dice: "4d6", chooseUpcast: true },
+    description: "A column deals fire and radiant damage. When upcast, choose which damage type gains dice.",
   },
 };
 
@@ -620,6 +718,15 @@ export function cantripDiceMultiplier(characterLevel: number): number {
   return 1 + (level >= 5 ? 1 : 0) + (level >= 11 ? 1 : 0) + (level >= 17 ? 1 : 0);
 }
 
+export function spellTargetCount(spell: Spell, casterLevel: number, slotLevel: number): number {
+  const group = spell.group;
+  if (!group) return 1;
+  if (group.kind === "darts" || group.kind === "chain" || group.kind === "cluster") return group.count + Math.max(0, slotLevel - spell.level);
+  if (group.kind !== "rays") return group.count;
+  return spell.level === 0 ? group.count * cantripDiceMultiplier(casterLevel)
+    : group.count + Math.max(0, slotLevel - spell.level);
+}
+
 function diceExpression(
   base: string,
   extraDice: number,
@@ -645,8 +752,14 @@ export function spellDamageExpression(
   slotLevel: number,
 ): string | null {
   if (!spell.damage) return null;
+  if (spell.group?.kind === "darts") {
+    const base = parseDice(spell.damage);
+    if (!base) throw new Error(`Invalid dart dice expression "${spell.damage}".`);
+    const additionalDarts = spellTargetCount(spell, casterLevel, slotLevel) - 1;
+    return diceExpression(spell.damage, base.count * additionalDarts, base.modifier * additionalDarts);
+  }
   const extra =
-    spell.level === 0
+    spell.level === 0 && spell.group?.kind !== "rays"
       ? ((parseDice(spell.damage)?.count ?? 1) *
           (cantripDiceMultiplier(casterLevel) - 1))
       : Math.max(0, slotLevel - spell.level) * (spell.upcastDice ?? 0);
@@ -662,6 +775,24 @@ export function spellDamageRoll(
   const expression = spellDamageExpression(spell, casterLevel, slotLevel);
   if (!expression) return null;
   return rollExpression(expression, rng);
+}
+
+export function areaUpcastDamageTypes(spell: Spell, slotLevel: number): DamageType[] {
+  return spell.secondaryAreaDamage?.chooseUpcast && spell.damageType && slotLevel > spell.level
+    ? [spell.damageType, spell.secondaryAreaDamage.type] : [];
+}
+
+export function spellAreaDamageExpressions(spell: Spell, casterLevel: number, slotLevel: number, upcastType?: DamageType) {
+  const secondary = spell.secondaryAreaDamage;
+  const upcastSecondary = secondary?.chooseUpcast && upcastType === secondary.type;
+  const primary = spellDamageExpression(upcastSecondary ? { ...spell, upcastDice: 0 } : spell, casterLevel, slotLevel);
+  if (!primary || !spell.damageType) return [];
+  const damage = [{ type: spell.damageType, expression: primary }];
+  if (secondary) {
+    const extra = upcastSecondary ? Math.max(0, slotLevel - spell.level) * (spell.upcastDice ?? 0) : 0;
+    damage.push({ type: secondary.type, expression: diceExpression(secondary.dice, extra, 0) });
+  }
+  return damage;
 }
 
 export function spellHealingExpression(

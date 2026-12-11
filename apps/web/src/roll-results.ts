@@ -65,7 +65,14 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
   add("Undead Fortitude", data.fortitude ?? record(data.damage)?.fortitude);
   add("Strength save", record(data.knockdown)?.save);
   add("Inspiration", data.inspiration);
-  add("Damage", attack?.damage ?? data.damageRoll ?? data.damage);
+  if (Array.isArray(data.damageParts) && data.damageParts.length > 1) {
+    for (const part of data.damageParts) {
+      const damage = record(part);
+      if (typeof damage?.type === "string") add(`${damage.type} damage`, damage.roll);
+    }
+  } else {
+    add("Damage", attack?.damage ?? data.damageRoll ?? data.damage);
+  }
   add("Sneak Attack", data.sneakAttack);
   add("Healing", data.healing);
   add("Roll", data.roll);
@@ -82,6 +89,9 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
     for (const target of data.targets) {
       const affected = record(target);
       if (typeof affected?.name === "string") {
+        const attack = record(affected.attack);
+        add(`${affected.name} attack`, attack?.attack);
+        add(`${affected.name} damage`, attack?.damage);
         add(`${affected.name} save`, affected.save);
         add(`${affected.name} Undead Fortitude`, affected.fortitude);
       }

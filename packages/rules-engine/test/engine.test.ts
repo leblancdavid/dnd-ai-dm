@@ -15,6 +15,8 @@ import {
   BESTIARY,
   CLASS_PRESETS,
   combatAttackMode,
+  combatConditions,
+  conditionCriticalOnHit,
   canTargetCombatant,
   canSeeCombatant,
   combatArmorClass,
@@ -26,6 +28,7 @@ import {
   createCharacterDraft,
   damageHero,
   encounterLayout,
+  encounterDestinations,
   encounterDistance,
   encounterEffectDistance,
   encounterCoverBonus,
@@ -50,6 +53,8 @@ import {
   resolveMonsterTurn,
   resolveManeuver,
   resolveShieldReaction,
+  resolveSpellBurst,
+  resolveSpellGroup,
   resolveSurprisedTurn,
   resolveCombatDamage,
   resolveCombatDeathSave,
@@ -93,6 +98,7 @@ import {
   spellHealingRoll,
   spellSaveDC,
   spellSlotsFor,
+  spellTargetCount,
   spendSpellSlot,
   spendWeaponAttack,
   useSupplies,
@@ -405,6 +411,222 @@ describe("supplies and tactical effects", () => {
     expect(rested.target.supplies?.secondWindSpent).toBe(false);
     expect(rested.target.supplies?.hitDiceSpent).toBe(5);
     expect(recoverLongRestSupplies(rested.target).supplies?.hitDiceSpent).toBe(3);
+  });
+
+  it("charges climbing movement and gives imported climbers a viable shortcut", () => {
+    const layout = encounterLayout("rocky-escarpment");
+    const start = (kind: "giant_lizard" | "ogre") => startCombat({
+      characters: [character], monsters: [{ kind, count: 1 }], layout, rng: seq(0, 0.99),
+    });
+    const combat = start("giant_lizard");
+    const [lizard, hero] = combat.combatants;
+    const climb = (actor: Combatant) => encounterDestinations(combat, { ...actor, zoneId: "middle" })
+      .find(({ zoneId }) => zoneId === "enemy");
+    expect(climb(hero)).toMatchObject({ feet: 20, moveCost: 40, movement: 30 });
+    expect(climb(lizard)).toMatchObject({ feet: 20, moveCost: 20, movement: 30 });
+    const base = { ...hero, zoneId: "middle" };
+    expect(moveCombatant(combat, base, "enemy").ok).toBe(false);
+    expect(resolveMonsterTurn(combat, seq(0, 0))?.state.combatants.find(({ id }) => id === lizard.id)?.zoneId).toBe("party");
+    const ogre = start("ogre");
+    const moved = resolveMonsterTurn(ogre, seq(0, 0));
+    expect(moved?.state.combatants.find(({ kind }) => kind === "monster")?.zoneId).toBe("party");
+    expect(moved?.log).toContain("moves 40 ft");
+  });
+
+  it("limits darkvision by range and distinguishes natural darkness from fog and magical darkness", () => {
+    const elf = { ...character, lineage: { key: "high_elf" } as const };
+    const human = { ...character, id: "human" };
+    const combat = startCombat({
+      characters: [elf, human], monsters: [{ kind: "giant_weasel", count: 1 }],
+      layout: encounterLayout("unlit-cavern"), rng: seq(0.99, 0.5, 0),
+    });
+    const [elfActor, humanActor, weasel] = combat.combatants;
+    const nearby = { ...weasel, zoneId: "middle" };
+    expect(elfActor.darkvision).toBe(60);
+    expect(canSeeCombatant(combat, elfActor, weasel)).toBe(false);
+    expect(canSeeCombatant(combat, elfActor, nearby)).toBe(true);
+    expect(canSeeCombatant(combat, nearby, humanActor)).toBe(true);
+    expect(canSeeCombatant(combat, humanActor, nearby)).toBe(false);
+    expect(combatAttackMode(nearby, humanActor, false, false, 30, combat)).toBe("advantage");
+    for (const obscurity of [{ darkness: "magical" } as const, { obscured: "heavy" } as const]) {
+      const layout = combat.layout!;
+      const obscured = { ...layout, zones: layout.zones.map((zone) => zone.id === "middle" ? { ...zone, ...obscurity } : zone) };
+      expect(canSeeCombatant({ ...combat, layout: obscured }, elfActor, nearby)).toBe(false);
+    }
+  });
+
+  it("uses keen scent for Search and does not double an imported rat's flat damage on a critical hit", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "rat", count: 1 }], rng: seq(0, 0.99),
+    });
+    const [rat, hero] = combat.combatants;
+    const hidden = { ...hero, hiding: { from: [rat.id], stealth: 15 } };
+    const searched = searchForHidden({ ...combat, combatants: [rat, hidden] }, rat, seq(0, 0.99));
+    expect(searched.roll.mode).toBe("advantage");
+    expect(searched.found.map(({ id }) => id)).toEqual([hero.id]);
+    const attack = resolveMonsterTurn(combat, () => 0.99);
+    expect(attack?.action?.attack.critical).toBe(true);
+    expect(attack?.action?.damage).toBe(1);
+  });
+
+  it("applies Flame Strike's typed damage together with a single concentration check", () => {
+    const cleric = { ...character, className: "cleric" as const, level: 11 };
+    const wizard = { ...character, id: "wizard", className: "wizard" as const, hp: 100, maxHp: 100 };
+    const combat = startCombat({
+      characters: [cleric, wizard], monsters: [{ kind: "fire_giant", count: 1 }, { kind: "zombie", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0.8, 0, 0),
+    });
+    combat.combatants = combat.combatants.map((actor) => actor.id === wizard.id ? {
+      ...actor, zoneId: "enemy", concentration: { id: "blur", spell: "blur", targetId: wizard.id, expiresRound: 11, saveModifier: 3 },
+    } : actor);
+    const rolls = [...Array<number>(9).fill(0.5), 0, 0, 0, 0.99];
+    const result = resolveSpellBurst(combat, cleric, SPELLS.flame_strike, "enemy", 6, () => 0, () => {
+      if (!rolls.length) throw new Error("Extra save or damage roll");
+      return rolls.shift()!;
+    }, "radiant");
+    expect(rolls).toEqual([]);
+    expect(result?.damageParts).toMatchObject([
+      { type: "fire", roll: { expression: "4d6", total: 16 } },
+      { type: "radiant", roll: { expression: "5d6", total: 20 } },
+    ]);
+    expect(result?.results).toMatchObject([
+      { targetId: wizard.id, hp: 64, concentration: { save: { dc: 18, success: true } } },
+      { name: "Fire Giant", damage: 20 },
+      { name: "Zombie", hp: 0 },
+    ]);
+    expect(result?.results[2].fortitude).toBeUndefined();
+  });
+
+  it("uses the imported Berserker's Reckless trait until the start of its next turn", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "berserker", count: 1 }], rng: seq(0, 0.99),
+    });
+    const result = resolveMonsterTurn(combat, seq(0, 0));
+    expect(result?.action?.attack.attack.mode).toBe("advantage");
+    const berserker = result!.state.combatants.find(({ kind }) => kind === "monster")!;
+    const hero = result!.state.combatants.find(({ kind }) => kind === "pc")!;
+    expect(berserker.reckless).toBe(true);
+    expect(combatAttackMode(hero, berserker)).toBe("advantage");
+    expect(advanceTurn(result!.state).state.combatants.find(({ id }) => id === berserker.id)?.reckless).toBeUndefined();
+  });
+
+  it("shares Acid Splash damage across nearby creatures and scales Eldritch Blast by beams", () => {
+    const wizard = { ...character, className: "wizard" as const, level: 5 };
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "axe_beak", count: 2 }],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0, 0),
+    });
+    const [first, second] = combat.combatants.filter(({ kind }) => kind === "monster");
+    const distant = {
+      ...combat, combatants: combat.combatants.map((actor) => actor.id === second.id ? { ...actor, zoneId: "middle" } : actor),
+    };
+    const splash = (state: CombatState, ids: string[], rng: Rng) =>
+      resolveSpellGroup(state, wizard, SPELLS.acid_splash, 0, ids, () => 0, false, rng);
+    const noRoll = () => { throw new Error("Invalid spell targets must not roll"); };
+    expect(splash(distant, [first.id, second.id], noRoll).ok).toBe(false);
+    expect(splash(combat, [first.id, first.id], noRoll).ok).toBe(false);
+    const result = splash(combat, [first.id, second.id], seq(0.5, 0.5, 0, 0.99));
+    expect(result).toMatchObject({
+      ok: true, damageRoll: { total: 8 },
+      targets: [{ targetId: first.id, damage: 8 }, { targetId: second.id, damage: 0 }],
+    });
+    expect([1, 5, 11, 17].map((level) => spellTargetCount(SPELLS.eldritch_blast, level, 0))).toEqual([1, 2, 3, 4]);
+    expect(spellDamageExpression(SPELLS.eldritch_blast, 17, 0)).toBe("1d10");
+  });
+
+  it("measures every Chain Lightning jump from its first target", () => {
+    const wizard = { ...character, className: "wizard" as const, level: 13 };
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "ogre", count: 3 }],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0.2, 0.1, 0),
+    });
+    const [first, second, third] = combat.combatants.filter(({ kind }) => kind === "monster");
+    combat.combatants = combat.combatants.map((actor) =>
+      actor.id === second.id ? { ...actor, zoneId: "middle" } :
+        actor.id === third.id ? { ...actor, zoneId: "party" } : actor);
+    const cast = (ids: string[], rng: Rng) =>
+      resolveSpellGroup(combat, wizard, SPELLS.chain_lightning, 7, ids, () => 0, false, rng);
+    const noRoll = () => { throw new Error("Invalid jump should not roll"); };
+    expect(cast([first.id, second.id, third.id], noRoll).ok).toBe(false);
+    expect(cast([first.id, first.id], noRoll).ok).toBe(false);
+    const rolls = [...Array<number>(10).fill(0), 0, 0.99];
+    const resolved = cast([first.id, second.id], () => rolls.shift()!);
+    expect(rolls).toEqual([]);
+    expect(resolved).toMatchObject({
+      ok: true, damageRoll: { expression: "10d8", total: 10 },
+      targets: [{ targetId: first.id, damage: 10 }, { targetId: second.id, damage: 5 }],
+    });
+    expect(spellTargetCount(SPELLS.chain_lightning, wizard.level, 7)).toBe(5);
+  });
+
+  it("applies the chosen Blindness/Deafness condition and honors a satyr's Magic Resistance", () => {
+    const wizard = { ...character, className: "wizard" as const, level: 3 };
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "satyr", count: 1 }], rng: seq(0.99, 0),
+    });
+    const [caster, satyr] = combat.combatants;
+    const cast = (condition: "blinded" | "deafened", rng: Rng) =>
+      resolveSpellGroup(combat, wizard, SPELLS.blindness_deafness, 2, [satyr.id], () => 0, false, rng, undefined, condition);
+    const resisted = cast("blinded", seq(0, 0.99));
+    expect(resisted).toMatchObject({ ok: true, targets: [{ save: { mode: "advantage", success: true } }] });
+    const blinded = cast("blinded", seq(0, 0));
+    expect(blinded.ok).toBe(true);
+    if (!blinded.ok) return;
+    expect(canSeeCombatant(blinded.state, blinded.state.combatants[1], caster)).toBe(false);
+    const deafened = cast("deafened", seq(0, 0));
+    expect(deafened.ok).toBe(true);
+    if (!deafened.ok) return;
+    expect(combatConditions(deafened.state.combatants[1])).toContain("deafened");
+    expect(canSeeCombatant(deafened.state, deafened.state.combatants[1], caster)).toBe(true);
+  });
+
+  it("uses Hold Monster for living beasts and lets a cult fanatic cast Hold Person", () => {
+    const wizard = { ...character, className: "wizard" as const, level: 9 };
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "wolf", count: 1 }, { kind: "zombie", count: 1 }], rng: seq(0.99, 0, 0),
+    });
+    const wolf = combat.combatants.find(({ monsterKind }) => monsterKind === "wolf")!;
+    const zombie = combat.combatants.find(({ monsterKind }) => monsterKind === "zombie")!;
+    const cast = (spell: typeof SPELLS.hold_monster, target: Combatant) =>
+      resolveSpellGroup(combat, wizard, spell, 5, [target.id], () => 0, false, seq(0));
+    expect(cast(SPELLS.hold_person, wolf).ok).toBe(false);
+    expect(cast(SPELLS.hold_monster, zombie).ok).toBe(false);
+    const result = cast(SPELLS.hold_monster, wolf);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const held = result.state.combatants.find(({ id }) => id === wolf.id)!;
+    expect(conditionCriticalOnHit(held, 5)).toBe(true);
+    expect(conditionCriticalOnHit(held, 10)).toBe(false);
+
+    const ambush = startCombat({
+      characters: [wizard, { ...character, id: "fighter" }], monsters: [{ kind: "cult_fanatic", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.2, 0.99),
+    });
+    const fanatic = resolveMonsterTurn(ambush, seq(0));
+    expect(fanatic?.spell).toMatchObject({ spell: "hold_person", slotLevel: 2, condition: "paralyzed" });
+    expect(fanatic?.state.combatants[0].monsterSlotsUsed).toEqual([0, 1]);
+  });
+
+  it("applies Power Word Stun at the current HP threshold without an initial save", () => {
+    const wizard = { ...character, className: "wizard" as const, level: 15 };
+    const combat = startCombat({
+      characters: [wizard], monsters: [{ kind: "fire_giant", count: 1 }], rng: seq(0.99, 0),
+    });
+    const [caster, giant] = combat.combatants;
+    const cast = (hp: number) => resolveSpellGroup({
+      ...combat, combatants: [caster, { ...giant, hp }],
+    }, wizard, SPELLS.power_word_stun, 8, [giant.id], () => 0, false, () => {
+      throw new Error("Power Word Stun does not roll on casting");
+    });
+    expect(cast(151)).toMatchObject({ ok: true, targets: [{ save: null, condition: undefined }] });
+    const castAtThreshold = cast(150);
+    expect(castAtThreshold).toMatchObject({ ok: true, targets: [{ save: null, condition: "stunned" }] });
+    if (!castAtThreshold.ok) return;
+    const stunned = advanceTurn(castAtThreshold.state).state;
+    const recovered = resolveMonsterTurn(stunned, seq(0.99));
+    expect(recovered?.action).toBeNull();
+    expect(recovered?.conditionSaves?.[0].save.success).toBe(true);
+    expect(combatConditions(recovered!.state.combatants[1])).not.toContain("stunned");
   });
 
   it("applies Pack Tactics and lets Dodge cancel its advantage until the hero's next turn", () => {

@@ -1,4 +1,5 @@
 import type { CombatState } from "@dnd/shared";
+import { isDifficultArea } from "@dnd/rules-engine";
 
 export default function EncounterLayoutPanel({ combat }: { combat: CombatState }) {
   const { layout } = combat;
@@ -12,7 +13,11 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
           const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
           return (
             <li key={zone.id}>
-              <strong>{zone.name}{zone.threeQuartersCover ? " (three-quarters cover)" : zone.halfCover ? " (half cover)" : ""}{zone.obscured ? " · heavily obscured" : ""}:</strong>{" "}
+              <strong>
+                {zone.name}{zone.threeQuartersCover ? " (three-quarters cover)" : zone.halfCover ? " (half cover)" : ""}
+                {zone.obscured ? " · heavily obscured" : ""}{zone.darkness ? ` · ${zone.darkness} darkness` : ""}
+                {isDifficultArea(combat, zone.id) ? " · difficult terrain" : ""}:
+              </strong>{" "}
               {occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}
             </li>
           );
@@ -21,8 +26,10 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
       <details>
         <summary>Paths and distances</summary>
         <ul>
-          {layout.paths.map(({ from, to, feet, difficult, blocksLineOfEffect }, index) => (
-            <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft{difficult ? ` (${feet * 2} ft movement)` : ""}
+          {layout.paths.map(({ from, to, feet, difficult, climb, blocksLineOfEffect }, index) => (
+            <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft
+              {climb ? " · climb" : ""}
+              {difficult || isDifficultArea(combat, from) || isDifficultArea(combat, to) ? " · difficult terrain" : ""}
               {blocksLineOfEffect ? " · blocks direct attacks and spells" : ""}</li>
           ))}
         </ul>

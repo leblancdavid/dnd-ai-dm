@@ -233,6 +233,8 @@ export default function StartCombatPanel({
           <option value="open-approach">Open approach · 40 ft between sides</option>
           <option value="barricaded-approach">Barricaded approach · half cover and difficult terrain</option>
           <option value="shadowed-ruins">Shadowed ruins · fog, rubble, and a blind corner</option>
+          <option value="unlit-cavern">Unlit cavern · natural darkness and long sightlines</option>
+          <option value="rocky-escarpment">Rocky escarpment · a climbing shortcut and a switchback</option>
           <option value="">Theater of the mind · no measured positions</option>
         </select>
       </label>

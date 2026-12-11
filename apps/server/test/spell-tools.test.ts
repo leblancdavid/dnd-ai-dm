@@ -420,6 +420,26 @@ describe("cast_spell tool", () => {
     assert.match(exhausted.error ?? "", /spell slots/);
   });
 
+  it("splits upcast Magic Missile darts and respects an active Shield", async (t) => {
+    const wizard = makeCharacter("wizard", "pc-wizard", { level: 3, preparedSpells: ["magic_missile"] });
+    const combat = combatWith(wizard);
+    const goblin = { ...combat.combatants[1], hp: 20, maxHp: 20 };
+    combat.combatants = [
+      combat.combatants[0], goblin, { ...goblin, id: "mon-2", shielded: true }, { ...goblin, id: "mon-3" },
+    ];
+    const h = harness([wizard], { combat, actingId: wizard.id });
+    const random = t.mock.method(Math, "random", () => 0.5);
+    const cast = (targetIds: string[]) => run(h.tools, "cast_spell", {
+      spell: "magic_missile", slotLevel: 2, targetIds,
+    });
+    assert.equal((await cast(["mon-1", "mon-2", "mon-1"])).ok, false);
+    assert.equal(random.mock.callCount(), 0);
+    assert.equal((await cast(["mon-1", "mon-2", "mon-1", "mon-3"])).ok, true);
+    assert.equal(random.mock.callCount(), 1);
+    assert.deepEqual(h.combat()?.combatants.slice(1).map(({ hp }) => hp), [12, 20, 16]);
+    assert.equal(h.party()[0].slotsUsed[1], 1);
+  });
+
   it("does not spend slots on cantrips", async () => {
     const wizard = makeCharacter("wizard", "pc-cantrip");
     const h = harness([wizard], {

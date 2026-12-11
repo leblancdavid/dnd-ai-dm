@@ -1,5 +1,5 @@
 import type { CombatState, EndConcentrationInput, Player } from "@dnd/shared";
-import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction } from "@dnd/rules-engine";
+import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 interface Props {
@@ -59,6 +59,7 @@ export default function CombatTracker({
             ),
           );
           const concentration = combatant.concentration;
+          const conditions = combatConditions(combatant);
           const ac = combatArmorClass(combat, combatant);
           const warded = ac > combatant.ac + (combatant.shielded ? SHIELD_AC_BONUS : 0);
 
@@ -92,9 +93,9 @@ export default function CombatTracker({
                   {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}
                   {combatant.mockeryExpiresRound !== undefined && <span className="conditions">Vicious Mockery: next attack disadvantaged</span>}
                   {combatant.inspiration && <span className="conditions">Inspiration d{combatant.inspiration.sides}</span>}
-                  {combatant.conditions.length > 0 && (
+                  {conditions.length > 0 && (
                     <span className="conditions">
-                      {combatant.conditions.join(", ")}
+                      {conditions.join(", ")}
                     </span>
                   )}
                   {combatant.hp === 0 && (

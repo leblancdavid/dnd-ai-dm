@@ -3,7 +3,7 @@ import { monsterStats } from "./bestiary";
 import { canConcentrate } from "./combat";
 import type { Rng } from "./dice";
 import { passiveSkillScore } from "./feats";
-import { rollHeroStealth, rollMonsterStealth } from "./stealth";
+import { hidingPerception, rollHeroStealth, rollMonsterStealth } from "./stealth";
 
 /** The DM determines that the entire ambushing side is hidden before rolling. */
 export function resolveAmbush(state: CombatState, characters: Character[], side: AmbushSide, rng?: Rng) {
@@ -19,7 +19,7 @@ export function resolveAmbush(state: CombatState, characters: Character[], side:
   const weakest = Math.min(...checks.map(({ roll }) => roll.total));
   const defenders = state.combatants.filter((actor) => actor.kind !== ambushers && canConcentrate(actor)).map((actor) => {
     const hero = heroes.get(actor.id);
-    const passive = hero ? passiveSkillScore(hero, "perception") : monsterStats(actor)?.passivePerception ?? 10;
+    const passive = hidingPerception(actor, hero ? passiveSkillScore(hero, "perception") : monsterStats(actor)?.passivePerception ?? 10);
     return { id: actor.id, name: actor.name, passive, surprised: !actor.alert && passive < weakest };
   });
   const surprisedIds = new Set(defenders.filter(({ surprised }) => surprised).map(({ id }) => id));

@@ -54,7 +54,7 @@ export function combatEnemyActions(state: CombatState, character: Character, act
         : weapon.range && threatened ? "A nearby enemy imposes disadvantage." : null,
     },
     ...characterSpells(character)
-      .filter((spell) => supportsCombatSpell(spell) && !spell.areaRadiusFeet &&
+      .filter((spell) => supportsCombatSpell(spell) && !spell.areaRadiusFeet && (!spell.group || spell.group.kind === "darts") &&
         spell.resolution !== "heal" && spell.resolution !== "stabilize" && spell.resolution !== "ward")
       .map((spell) => {
         const budget = spendCombatAction(turn, spell);

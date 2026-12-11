@@ -11,6 +11,8 @@ export * from "./encounter-balance";
 export * from "./ambush";
 export * from "./stealth";
 export * from "./spells";
+export * from "./spell-groups";
+export * from "./spell-conditions";
 export * from "./feats";
 export * from "./lineages";
 export * from "./class-features";
