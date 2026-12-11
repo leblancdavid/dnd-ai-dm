@@ -1,13 +1,30 @@
-import { CAMPAIGN_LENGTH_LABELS, encounterMonsters, plannedPartySize, type CampaignPlan } from "@dnd/shared";
+import { CAMPAIGN_LENGTH_LABELS, ONE_OFF_PACING, encounterMonsters, plannedPartySize, type CampaignPlan } from "@dnd/shared";
 
 export default function CampaignPlanPanel({ plan, partySize, entryLevel }: { plan: CampaignPlan; partySize: number; entryLevel?: number }) {
   const areaNames = new Map(plan.areas.map(({ id, name }) => [id, name]));
-  const { levelRange, partyRange, preparation } = plan;
+  const { levelRange, partyRange, preparation, oneOffHours, oneOffRoute } = plan;
+  const pacing = oneOffHours && ONE_OFF_PACING[oneOffHours];
   const rosterSize = partyRange && plannedPartySize(partyRange, partySize);
   return (
     <details className="panel campaign-plan">
       <summary>Campaign plan · Host only</summary>
       <p className="muted small">{CAMPAIGN_LENGTH_LABELS[plan.length]} · SRD 5.1</p>
+      {pacing && oneOffRoute && (
+        <>
+          <h3>Session pacing · About {oneOffHours} {oneOffHours === 1 ? "hour" : "hours"}</h3>
+          <ol>
+            <li>Opening · ~{pacing.opening} min</li>
+            {oneOffRoute.map(({ kind, index }, position) => (
+              <li key={`${kind}:${index}`}>
+                {kind === "puzzle"
+                  ? preparation?.puzzles[index]?.title
+                  : `Combat at ${areaNames.get(plan.encounters[index].areaId)}`} · ~{pacing.beats[position].minutes} min
+              </li>
+            ))}
+            <li>Payoff · ~{pacing.payoff} min</li>
+          </ol>
+        </>
+      )}
       {levelRange && (
         <p className="muted small">
           {levelRange.min === levelRange.max ? `Character level: ${levelRange.min}.` : `Campaign levels ${levelRange.min}–${levelRange.max}.`}

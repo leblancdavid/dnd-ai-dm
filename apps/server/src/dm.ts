@@ -4,6 +4,7 @@ import { streamText, tool } from "ai";
 import {
   DEFAULT_STORY_DETAIL,
   DEFAULT_STORY_LANGUAGE,
+  ONE_OFF_PACING,
   QuestUpdateSchema,
   RecordQuestUpdateSchema,
   RecordStoryCheckpointSchema,
@@ -282,6 +283,7 @@ export async function runDmTurn(args: SkillActions & {
 function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
   const range = plan.partyRange;
   const size = range && plannedPartySize(range, partySize);
+  const pacing = plan.oneOffHours && ONE_OFF_PACING[plan.oneOffHours];
   const blueprint = size
     ? {
         ...plan,
@@ -304,6 +306,9 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
     "Use the current milestone's skillChallenges where present. When a trigger is plausible from the current scene, put the evidence, resistance, or hazard in view. For an offered action that matches the challenge, use its check in suggestionChecks; for a submitted custom action that matches, request the check before narrating what happens. Adjust the skill or base DC to a genuinely different approach or changed circumstances. Use success or setback to change the fiction after the roll. Treat these as opportunities, not required steps, and adjudicate other consequential attempts even if they aren't planned.",
     "When a scene stalls or wraps up, look to the relevant milestone, encounter aftermath, or detour guidance for what the characters can observe next. Use an essential clue's prepared fallback when its ordinary route was missed and the fallback fits what has happened. Let side work end without making it a prerequisite. If the party has already achieved the objective or settled it another way, show the resulting outcome rather than replaying the prepared route.",
     "Keep the immediate main-story objective and its stakes apparent in the fiction. Let discoveries change the party's options. Offer side quests alongside a visible main route. When the party reaches a prepared main-story encounter's trigger, show the opposition and what it threatens. If the heroes meet active resistance and combat follows, call start_combat with the prepared roster as the starting point. Use mainStory.climax when available and show the visible consequences of the party's choices.",
+    pacing
+      ? `Aim for about ${plan.oneOffHours} hour(s) of real table play. Use oneOffRoute as the normal progression: opening (~${pacing.opening} min), ${pacing.beats.map(({ kind, minutes }) => `${kind} (~${minutes} min)`).join(", ")}, then payoff (~${pacing.payoff} min). These are planning estimates, not timers. Use the history and recorded progress to continue from the last unresolved beat. Present each puzzle's situation and observable clues, then pause for a real player decision before revealing the result. Reward a working solution immediately and use a fallback if a puzzle stalls or the party takes another route. Put prepared battle objectives and terrain into play so decisions matter during combat. When progress is quick, give established consequences and tactical choices room to play out; when play is slow, make the next clue or trade-off clearer and trim optional scenes. Never delay an earned success to fill time or replay a beat the party already resolved or bypassed.`
+      : "",
     plan.length === "one-off" && plan.mainStory.climax?.requiredBattle
       ? "This one-off has a required final battle. Foreshadow requiredBattle.opposition early and use its escalation when time passes or the party takes another route. Honor successful diplomacy, investigation, stealth, and preparations: show what changes for the battle using requiredBattle.leverage. When the linked foe contests the objective, call start_combat with its prepared roster adjusted for established choices. Play the battle through the combat controls; do not settle it in a skill check, bargain, NPC action, or narrated shortcut. Do not narrate the main objective as achieved or record the quest completed before the party wins that confrontation in combat. The heroes can retreat or abandon the goal; respect that choice and show its cost. Once the battle settles the threat, show the payoff without inventing another fight."
       : "Let bargaining, bypassing, retreat, or another viable plan change the outcome, including averting the final battle.",

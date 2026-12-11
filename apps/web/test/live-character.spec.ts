@@ -26,6 +26,23 @@ test("the host can choose a story language when creating a campaign and change i
   await expect(language).toHaveValue("youth");
 });
 
+test("the host can set a one-off duration and review its pacing", async ({ page }) => {
+  await page.goto("/#/dm/new");
+  const length = page.getByLabel("Campaign length");
+  const duration = page.getByLabel("Target session duration");
+  await expect(duration).toHaveValue("1");
+  await duration.selectOption("4");
+  await length.selectOption("short");
+  await expect(duration).toHaveCount(0);
+  await length.selectOption("one-off");
+  await expect(duration).toHaveValue("4");
+  await page.getByRole("button", { name: "Generate campaign" }).click();
+  await page.getByRole("tab", { name: "Host", exact: true }).click();
+  await page.getByText("Campaign plan · Host only", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Session pacing · About 4 hours" })).toBeVisible();
+  await expect(page.getByText("Combat at Marsh Causeway · ~40 min")).toBeVisible();
+});
+
 test("older story entries load on demand from the History tab", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A marsh inn", tone: "eerie" },

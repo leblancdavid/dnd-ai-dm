@@ -4,12 +4,15 @@ import {
   CAMPAIGN_LENGTH_LABELS,
   CampaignLengthSchema,
   DEFAULT_CAMPAIGN_LEVEL_RANGE,
+  DEFAULT_ONE_OFF_HOURS,
   DEFAULT_PARTY_RANGE,
   DEFAULT_STORY_LANGUAGE,
   MAX_CAMPAIGN_PLAYERS,
   MAX_CHARACTER_LEVEL,
   MAX_SCENARIO_PROMPT_LENGTH,
   MIN_CAMPAIGN_PLAYERS,
+  ONE_OFF_HOURS,
+  OneOffHoursSchema,
   STORY_LANGUAGE_LABELS,
   StoryLanguageSchema,
   type CampaignCreationStage,
@@ -52,6 +55,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [customBrief, setCustomBrief] = useState({ setting: "", tone: "", premise: "" });
   const [dmName, setDmName] = useState("");
   const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
+  const [oneOffHours, setOneOffHours] = useState(DEFAULT_ONE_OFF_HOURS);
   const [startingLevel, setStartingLevel] = useState(String(DEFAULT_CAMPAIGN_LEVEL_RANGE.min));
   const [finalLevel, setFinalLevel] = useState<string | null>(null);
   const [storyLanguage, setStoryLanguage] = useState(DEFAULT_STORY_LANGUAGE);
@@ -130,6 +134,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         scenarioPrompt: isCustom ? prompt : undefined,
         dmName: dmName.trim() || undefined,
         length,
+        oneOffHours: length === "one-off" ? oneOffHours : undefined,
         storyLanguage,
         partyRange,
         levelRange,
@@ -238,6 +243,23 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               ))}
             </select>
           </label>
+
+          {length === "one-off" && (
+            <>
+              <label className="field">
+                <span>Target session duration</span>
+                <select value={oneOffHours} disabled={creating} aria-describedby="one-off-duration-help"
+                  onChange={(event) => setOneOffHours(OneOffHoursSchema.parse(Number(event.target.value)))}>
+                  {ONE_OFF_HOURS.map((hours) => (
+                    <option key={hours} value={hours}>{hours} {hours === 1 ? "hour" : "hours"}</option>
+                  ))}
+                </select>
+              </label>
+              <p id="one-off-duration-help" className="muted small">
+                Longer sessions add puzzles and more involved fights. Actual play time varies by table.
+              </p>
+            </>
+          )}
 
           <div className="campaign-party-range">
             <label className="field">

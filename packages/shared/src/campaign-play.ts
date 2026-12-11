@@ -13,6 +13,26 @@ export const CAMPAIGN_LENGTH_LABELS = {
 } as const;
 export const CampaignLengthSchema = z.enum(CAMPAIGN_LENGTHS);
 
+export const ONE_OFF_HOURS = [1, 2, 3, 4] as const;
+export const OneOffHoursSchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
+export type OneOffHours = z.infer<typeof OneOffHoursSchema>;
+export const DEFAULT_ONE_OFF_HOURS: OneOffHours = 1;
+
+export const ONE_OFF_PACING = {
+  1: { opening: 10, beats: [{ kind: "puzzle", minutes: 20 }, { kind: "combat", minutes: 25 }], payoff: 5 },
+  2: { opening: 15, beats: [
+    { kind: "puzzle", minutes: 25 }, { kind: "puzzle", minutes: 30 }, { kind: "combat", minutes: 40 },
+  ], payoff: 10 },
+  3: { opening: 15, beats: [
+    { kind: "puzzle", minutes: 25 }, { kind: "combat", minutes: 30 }, { kind: "puzzle", minutes: 25 },
+    { kind: "puzzle", minutes: 25 }, { kind: "combat", minutes: 50 },
+  ], payoff: 10 },
+  4: { opening: 20, beats: [
+    { kind: "puzzle", minutes: 25 }, { kind: "puzzle", minutes: 30 }, { kind: "combat", minutes: 40 },
+    { kind: "puzzle", minutes: 30 }, { kind: "puzzle", minutes: 25 }, { kind: "combat", minutes: 55 },
+  ], payoff: 15 },
+} as const;
+
 const key = z.string().min(1).max(80);
 const detail = z.string().trim().min(1).max(1000);
 
@@ -115,6 +135,11 @@ export const CampaignBlueprintSchema = z.object({
   encounters: z.array(encounter.extend({ prep: encounterPrep.optional() })).min(1).max(16),
   detourGuidance: detail,
   preparation: preparation.optional(),
+  oneOffRoute: z.array(z.object({
+    kind: z.enum(["puzzle", "combat"]),
+    index: z.number().int().min(0).max(15)
+      .describe("Zero-based index in preparation.puzzles for puzzles or encounters for combat."),
+  })).min(2).max(6).optional().describe("Ordered main-route beats for a timed one-off, ending in the climax battle."),
 });
 
 // Existing plans and backups may omit the new fields; generation must supply them.
@@ -132,6 +157,7 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   length: CampaignLengthSchema,
   partyRange: PartyRangeSchema.optional(),
   levelRange: CampaignLevelRangeSchema.optional(),
+  oneOffHours: OneOffHoursSchema.optional(),
 }).superRefine((plan, ctx) => {
   const areaIds = new Set(plan.areas.map((area) => area.id));
   const issue = (path: string | (string | number)[], message: string) =>
@@ -174,6 +200,33 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
     if (confrontation?.kind !== "combat" || confrontation.prep?.act !== plan.mainStory.milestones.length) {
       issue(["mainStory", "climax", "encounterIndex"], "Link the climax to a combat encounter in the final act.");
     }
+  }
+
+  const { oneOffHours, oneOffRoute } = plan;
+  if (plan.length !== "one-off" && oneOffHours !== undefined) {
+    issue("oneOffHours", "Only one-off campaigns have a target duration in hours.");
+  }
+  if (oneOffHours !== undefined) {
+    const { beats } = ONE_OFF_PACING[oneOffHours];
+    if (!plan.preparation || !oneOffRoute || oneOffRoute.length !== beats.length ||
+      beats.some(({ kind }, i) => oneOffRoute[i]?.kind !== kind)) {
+      issue("oneOffRoute", `Prepare the ${oneOffHours}-hour main route in this order: ${beats.map(({ kind }) => kind).join(", ")}.`);
+    } else {
+      const seen = new Set<string>();
+      for (const [i, { kind, index }] of oneOffRoute.entries()) {
+        const ref = `${kind}:${index}`;
+        const exists = kind === "puzzle"
+          ? !!plan.preparation.puzzles[index]
+          : plan.encounters[index]?.kind === "combat";
+        if (!exists || seen.has(ref)) issue(["oneOffRoute", i], "Reference a distinct prepared puzzle or combat encounter.");
+        seen.add(ref);
+      }
+      if (oneOffRoute.at(-1)?.index !== plan.mainStory.climax?.encounterIndex) {
+        issue("oneOffRoute", "End the main route with the linked climax battle.");
+      }
+    }
+  } else if (oneOffRoute) {
+    issue("oneOffRoute", "A paced main route requires a one-off target duration.");
   }
 
   const { partyRange, preparation } = plan;

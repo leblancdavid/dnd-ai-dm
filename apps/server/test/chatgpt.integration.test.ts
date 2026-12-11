@@ -36,7 +36,7 @@ const bellEnding = "You free the bell. As it rings, the surge recedes below the 
 const bellEpilogue = "The next morning, Mara opens the inn and sets her lamp on the sill. For the first time in days, the ferrymen come in with dry boots.";
 const brief = {
   name: "First test", setting: "A flooded village", tone: "Hopeful",
-  length: "one-off", partyRange: { min: 2, max: 2 },
+  length: "one-off", oneOffHours: 3, partyRange: { min: 2, max: 2 },
   storyLanguage: "youth",
 } as const;
 
@@ -50,8 +50,9 @@ test("requires skill challenges on generated acts while accepting existing prepa
   const scenario = mockScenario(brief);
   assert.ok(ScenarioSchema.safeParse(scenario).success);
   const { skillChallenges, ...milestone } = scenario.blueprint.mainStory.milestones[0];
+  const { oneOffRoute: _oneOffRoute, ...legacyBlueprint } = scenario.blueprint;
   const blueprint = {
-    ...scenario.blueprint,
+    ...legacyBlueprint,
     mainStory: { ...scenario.blueprint.mainStory, milestones: [milestone] },
   };
   assert.ok(!ScenarioSchema.safeParse({ ...scenario, blueprint }).success);
@@ -143,7 +144,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, "scenarioPrompt" in expectedBrief ? /Write for adults/ : /Write for younger readers/);
           const briefLine = body.input[0].content.split("\n")[0];
           assert.deepEqual(JSON.parse(briefLine.slice("Creative brief: ".length)), expectedBrief);
-          const draft = mockScenario(brief);
+           const duration = "scenarioPrompt" in expectedBrief ? 1 : brief.oneOffHours;
+           assert.match(body.input[0].content, new RegExp(`Target table time: ${duration * 60} minutes`));
+           const draft = mockScenario({ ...brief, oneOffHours: duration });
           if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
           if (draftRequests === 2) assert.match(body.input[0].content, /Link the climax to a combat encounter in the final act/);
           if (draftRequests === 3) delete draft.blueprint.mainStory.climax.requiredBattle;
@@ -190,6 +193,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            const blueprint = JSON.parse(body.instructions.split("## Private campaign blueprint\n")[1].split("\n")[0]);
            assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges, mockScenario(brief).blueprint.mainStory.milestones[0].skillChallenges);
            assert.deepEqual(blueprint.mainStory.climax.requiredBattle, mockScenario(brief).blueprint.mainStory.climax.requiredBattle);
+           assert.deepEqual(blueprint.oneOffRoute, mockScenario(brief).blueprint.oneOffRoute);
+           assert.match(body.instructions, /Aim for about 3 hour/);
            assert.match(body.instructions, /This one-off has a required final battle/);
            const referenceLine = body.instructions.split("## Prior public references\n")[1].split("\n")[0];
           const { npcs, places } = JSON.parse(referenceLine);

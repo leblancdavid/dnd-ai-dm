@@ -4,6 +4,8 @@ import {
   CAMPAIGN_LENGTH_LABELS,
   CAMPAIGN_SCOPE,
   CampaignPlanSchema,
+  DEFAULT_ONE_OFF_HOURS,
+  ONE_OFF_PACING,
   RULESET,
   ScenarioSchema,
   campaignActLevel,
@@ -26,13 +28,16 @@ export async function generateScenario(
   input: CampaignBrief,
   reportProgress?: ReportProgress,
 ): Promise<{ scenario: Scenario; plan: CampaignPlan }> {
+  const brief = input.length === "one-off"
+    ? { ...input, oneOffHours: input.oneOffHours ?? DEFAULT_ONE_OFF_HOURS }
+    : input;
   if (env.mock) {
     reportProgress?.("drafting");
-    const scenario = mockScenario(input);
+    const scenario = mockScenario(brief);
     reportProgress?.("checking");
-    return preparePlan(input, scenario);
+    return preparePlan(brief, scenario);
   }
-  return generateLiveScenario(input, reportProgress);
+  return generateLiveScenario(brief, reportProgress);
 }
 
 function preparePlan(input: CampaignBrief, scenario: Scenario) {
@@ -45,6 +50,7 @@ function preparePlan(input: CampaignBrief, scenario: Scenario) {
     length: input.length,
     partyRange: input.partyRange,
     levelRange: input.levelRange,
+    oneOffHours: input.oneOffHours,
   });
   if (input.length === "one-off" && !plan.mainStory.climax?.requiredBattle) {
     throw new Error("Fill mainStory.climax.requiredBattle for a one-off: describe the opposition, leverage, and escalation.");
@@ -74,6 +80,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   }
 
   const { acts, ...minimums } = CAMPAIGN_SCOPE[input.length];
+  const { oneOffHours } = input;
   const { min, max } = input.partyRange;
   const actLevels = Array.from({ length: acts }, (_, index) =>
     `Act ${index + 1}: level ${campaignActLevel(input.levelRange, index, acts)}`);
@@ -84,7 +91,9 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     `For player-facing text, including the read-aloud opening, starting quest, and opening decision question and choices: ${storyLanguageGuidance(input.storyLanguage)}`,
     "Prepare every act through the finale at the same level of detail. An ordered milestone represents an act; assign each encounter to its one-based act number. Cover every act with playable scenes, not placeholders. Write succinct entries.",
     "Build the main story from a clear initial goal and a concrete unanswered question to a reveal that changes what the party can do and a decisive finale. In each act, give players at least two concrete pieces of evidence they can compare or test, including one that changes the apparent explanation or available plans. NPCs can offer testimony, partial expertise, or conflicting accounts; leave the key deductions and decisions to the players. Give every act an essential revelation, its ordinary discovery path, and an independent fallback with a different cost or advantage.",
-    "In a one-off, fit the hook, investigation or puzzle, and decisive choice into a few substantial scenes in one act. Put a clue or immediate dilemma in the opening and give the party more than one viable way to engage. Keep one optional side quest that adds leverage, help, or a reward without gating the main story. Summarize routine movement, deliveries, and labor; don't require a chain of NPC referrals or fetching and reporting. In longer campaigns, link each act's outcome to the next objective and develop optional side quests alongside them.",
+    oneOffHours
+      ? "In a one-off, keep the hook, main route, and finale within one act. Put a clue or dilemma in the opening and offer more than one way to engage. Fill oneOffRoute with the exact sequence of distinct puzzle and combat references in the brief. These beats are the ordinary route, not optional content used to fill time. Make each beat change what the party can do in the next ones: give puzzles several observable clues and a testable deduction or interactive mechanism, with a costly way forward if players get stuck. Don't make the first clue reveal the whole solution or let one roll settle the entire route. If a route includes an earlier fight, give it a different objective from the finale and let a clever bypass carry a consequence forward. For longer combat slots, plan meaningful choices about terrain, objectives under pressure, or changing enemy tactics in the encounter's setup, trigger, and aftermath. Scale to the party and level without padding HP or stalling. Keep one optional side quest for leverage, help, or a reward. Summarize routine movement and errands."
+      : "Omit oneOffRoute. Link each act's outcome to the next objective and develop optional side quests alongside them.",
     "Fill each milestone's skillChallenges with two to four distinct opportunities on the main route, spread across approaches such as interpreting evidence, influencing a reluctant NPC, or acting under a real hazard. For each, give the trigger, fitting skill, base DC (10 easy, 15 medium, 20 hard), spoiler-safe reason, a tangible success, and a setback that changes the situation. Failed checks may cost time, leverage, resources, or safety; never make a single roll the only way to learn an essential clue or reach the finale. These are opportunities, not required rolls; sound plans or solid evidence can avoid a check.",
     "Fill mainStory.climax: encounterIndex points to a combat encounter in the final act that directly contests the main objective on the ordinary main-story route. Foreshadow the opposition through the mystery. In decision, explain what the pivotal reveal lets the heroes choose. In payoff and endings, show the visible consequences of those choices, including mixed or failed outcomes.",
     input.length === "one-off"
@@ -109,6 +118,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       scenarioPrompt: input.scenarioPrompt,
     })}`,
     `Length: ${CAMPAIGN_LENGTH_LABELS[input.length]}. Scope: exactly ${acts} acts and minimum counts ${JSON.stringify(minimums)}.`,
+    ...(oneOffHours ? [oneOffTimingBrief(oneOffHours)] : []),
     `Expected hero levels: ${actLevels.join("; ")}.`,
     `Player range: ${min}–${max}. Use ${min} players for monsterKeys and exactly these player sizes for partyVariants on every combat: ${Array.from({ length: max - min }, (_, index) => min + index + 1).join(", ") || "none"}.`,
     "Return the public world introduction and opening scene, followed by the complete private campaign blueprint.",
@@ -149,6 +159,11 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     }
   }
   throw new Error(`Campaign generation did not produce a valid plan: ${feedback}`);
+}
+
+function oneOffTimingBrief(hours: keyof typeof ONE_OFF_PACING): string {
+  const { opening, beats, payoff } = ONE_OFF_PACING[hours];
+  return `Target table time: ${hours * 60} minutes (real play, including discussion and combat turns). Budget about ${opening} minutes for the opening, then these main-route beats in order: ${beats.map(({ kind, minutes }) => `${kind} (~${minutes} min)`).join(", ")}. The last combat is the linked climax. Leave about ${payoff} minutes for the payoff. Do not count optional scenes toward the target.`;
 }
 
 function describeIssues(error: z.ZodError): string {

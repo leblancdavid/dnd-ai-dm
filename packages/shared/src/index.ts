@@ -7,6 +7,7 @@ import {
   DEFAULT_PARTY_RANGE,
   DEFAULT_STORY_LANGUAGE,
   GeneratedBlueprintSchema,
+  OneOffHoursSchema,
   OpeningDecisionSchema,
   PartyRangeSchema,
   StoryLanguageSchema,
@@ -725,12 +726,16 @@ export const NewCampaignSchema = z.object({
   scenarioPrompt: z.string().trim().min(1).max(MAX_SCENARIO_PROMPT_LENGTH).optional(),
   dmName: z.string().trim().min(1).max(40).optional(),
   length: CampaignLengthSchema.default("one-off"),
+  oneOffHours: OneOffHoursSchema.optional(),
   storyLanguage: StoryLanguageSchema.default(DEFAULT_STORY_LANGUAGE),
   partyRange: PartyRangeSchema.default(DEFAULT_PARTY_RANGE),
   levelRange: CampaignLevelRangeSchema.default(DEFAULT_CAMPAIGN_LEVEL_RANGE),
-}).superRefine(({ scenarioPrompt, setting, tone, length, levelRange }, ctx) => {
+}).superRefine(({ scenarioPrompt, setting, tone, length, levelRange, oneOffHours }, ctx) => {
   if (length === "one-off" && levelRange.min !== levelRange.max) {
     ctx.addIssue({ code: "custom", path: ["levelRange"], message: "One-off campaigns require a single character level." });
+  }
+  if (length !== "one-off" && oneOffHours !== undefined) {
+    ctx.addIssue({ code: "custom", path: ["oneOffHours"], message: "Only one-off campaigns have a target duration in hours." });
   }
   if (scenarioPrompt) return;
   if (!setting) ctx.addIssue({ code: "custom", path: ["setting"], message: "Enter a setting or a custom scenario prompt." });

@@ -19,7 +19,10 @@ import {
   CAMPAIGN_LENGTHS,
   CAMPAIGN_SCOPE,
   CampaignPlanSchema,
+  DEFAULT_ONE_OFF_HOURS,
   DEFAULT_PARTY_RANGE,
+  ONE_OFF_HOURS,
+  ONE_OFF_PACING,
   encounterMonsters,
   plannedPartySize,
   RULESET,
@@ -1208,6 +1211,7 @@ describe("campaign plans and session decisions", () => {
       const { state } = created.body as SessionResponse;
       const plan = CampaignPlanSchema.parse(state.plan);
       assert.equal(plan.length, length);
+      assert.equal(plan.oneOffHours, length === "one-off" ? DEFAULT_ONE_OFF_HOURS : undefined);
       assert.equal(plan.ruleset, RULESET);
       assert.deepEqual(plan.partyRange, DEFAULT_PARTY_RANGE);
       assert.equal(state.play.length, length);
@@ -1221,6 +1225,30 @@ describe("campaign plans and session decisions", () => {
       counts.push(plan.mainStory.milestones.length);
     }
     assert.deepEqual(counts, [1, 2, 3, 4]);
+  });
+
+  it("scales one-off main routes to the requested duration", async () => {
+    const brief = { setting: "The drowned coast", tone: "mysterious" };
+    for (const hour of ONE_OFF_HOURS) {
+      const created = await api("POST", "/api/campaigns", { body: { ...brief, oneOffHours: hour } });
+      assert.equal(created.status, 200);
+      const plan = CampaignPlanSchema.parse((created.body as SessionResponse).state.plan);
+      assert.equal(plan.oneOffHours, hour);
+      assert.equal(plan.mainStory.milestones.length, 1);
+      const route = plan.oneOffRoute!;
+      assert.equal(route.filter(({ kind }) => kind === "puzzle").length, hour);
+      assert.equal(route.filter(({ kind }) => kind === "combat").length, hour < 3 ? 1 : 2);
+      assert.deepEqual(route.at(-1), { kind: "combat", index: plan.mainStory.climax?.encounterIndex });
+      const { opening, beats, payoff } = ONE_OFF_PACING[hour];
+      assert.equal(opening + beats.reduce((total, { minutes }) => total + minutes, 0) + payoff, hour * 60);
+      assert.equal(CampaignPlanSchema.safeParse({ ...plan, oneOffRoute: route.slice(1) }).success, false);
+      assert.equal(CampaignPlanSchema.safeParse({
+        ...plan, oneOffRoute: [{ kind: "puzzle", index: 15 }, ...route.slice(1)],
+      }).success, false);
+    }
+    for (const body of [{ ...brief, oneOffHours: 0 }, { ...brief, oneOffHours: 2, length: "short" }]) {
+      assert.equal((await api("POST", "/api/campaigns", { body })).status, 400);
+    }
   });
 
   it("validates player ranges and saves one encounter roster per supported size", async () => {
@@ -1376,7 +1404,10 @@ describe("campaign plans and session decisions", () => {
     assert.equal(copy.play.session.decision?.playerId, copy.players.find(({ name }) => name === "Ada")?.id);
 
     const previousBackup = backup.body as { play: { plan: typeof host.state.plan; session: object } };
-    const { preparation: _preparation, partyRange: _partyRange, levelRange: _levelRange, ...previousPlan } = host.state.plan;
+    const {
+      preparation: _preparation, partyRange: _partyRange, levelRange: _levelRange,
+      oneOffHours: _hours, oneOffRoute: _route, ...previousPlan
+    } = host.state.plan;
     const { climax: _climax, ...previousStory } = previousPlan.mainStory;
     const previous = await api("POST", "/api/campaigns/import", {
       body: {

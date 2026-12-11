@@ -1,4 +1,7 @@
-import { CAMPAIGN_SCOPE, DEFAULT_STORY_LANGUAGE, type Scenario, type StoryLanguage } from "@dnd/shared";
+import {
+  CAMPAIGN_SCOPE, DEFAULT_ONE_OFF_HOURS, DEFAULT_STORY_LANGUAGE, ONE_OFF_PACING,
+  type OneOffHours, type Scenario, type StoryLanguage,
+} from "@dnd/shared";
 
 type Blueprint = Scenario["blueprint"];
 type Encounter = Blueprint["encounters"][number];
@@ -10,6 +13,38 @@ const openingAreas = [
   { id: "marsh", name: "Marsh Causeway", description: "A narrow path through standing water." },
   { id: "bell", name: "Bell Chamber", description: "A flooded vault beneath the marsh." },
 ];
+
+const approachPuzzles: Blueprint["preparation"]["puzzles"] = [
+  {
+    areaId: "inn", title: "The watchman's lanterns",
+    setup: "A chart behind the shutters marks three marsh paths. Its legend is gone. Mara still has the colored lantern panes her brother took out of the watch lamps.",
+    clues: "The chart shows two lights at each crossing. A ferry song names white over green as the raised road. Matching the old light posts outside to the chart puts that crossing on the path with the split willow.",
+    solution: "Match the panes in white-over-green order to the split-willow path, then use the chart to identify where it crosses the old service road.",
+    fallback: "Follow the watchman's footprints from the marsh edge instead. This gets the party across but leaves their lanterns and approach visible to the drowned dead.",
+  },
+  {
+    areaId: "marsh", title: "The counterflow gate",
+    setup: "Two half-submerged gate wheels can be turned independently. A stranded punt is caught on the downstream grille.",
+    clues: "A float on the gate shows the upper channel is already full. Painted arrows point away from town along the lower spillway. Testing either wheel a quarter turn shows the lower wheel needs to be opened before the upper wheel can be released safely.",
+    solution: "Open the lower spillway before releasing the upper gate. Pull the punt loose when the water changes direction to keep it available as a crossing.",
+    fallback: "Force open the bypass from the bank. It clears a way forward, but the punt washes away and water reaches the exposed stair sooner.",
+  },
+  {
+    areaId: "marsh", title: "The flood watch signals",
+    setup: "The flooded lock leaves two hand-operated signal shutters and three marked landing posts. There is a dry, defensible landing somewhere beyond the reeds.",
+    clues: "A signal slate shows that one long flash names a post and two short flashes confirm it. A brass heron on the bank points toward the high-water post, visible only when the water briefly falls.",
+    solution: "Use a long flash at the high-water post and have the lookout confirm with two shorts. The answering light marks the path to the dry landing.",
+    fallback: "Follow the submerged chain around the landing. The party reaches the stair from below but must cross open ground rather than start behind cover.",
+  },
+];
+
+const reliefWheelPuzzle = {
+  areaId: "bell", title: "Three water marks",
+  setup: "Three symbols hang over the relief wheel. A rusted marker can be slid past a series of old flood levels, causing the wheel to buzz or go quiet.",
+  clues: "Dry silt covers the drizzle mark, fresh mud covers the rain mark, and the flood mark is still wet. A warning beside the wheel says to follow the last flood as it rose, and moving the marker one stop at a time reveals which controls respond.",
+  solution: "Set the marker at the lowest level and press drizzle, rain, then flood to prime the relief channel before the dead reach the controls.",
+  fallback: "Leave the wheel unprimed. After winning the battle, the party can open the channel with the emergency lever, but it takes longer and the surge hits the mill yard first.",
+} satisfies Blueprint["preparation"]["puzzles"][number];
 
 const chapters = [
   {
@@ -137,6 +172,7 @@ const simplerOpenings = {
 export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> & {
   name?: string;
   length: keyof typeof CAMPAIGN_SCOPE;
+  oneOffHours?: OneOffHours;
   partyRange: { min: number; max: number };
   storyLanguage?: StoryLanguage;
 }): Scenario {
@@ -150,13 +186,21 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
   const scope = CAMPAIGN_SCOPE[length];
   const activeChapters = chapters.slice(0, scope.acts - 1);
   const oneOff = length === "one-off";
+  const hours = input.oneOffHours ?? DEFAULT_ONE_OFF_HOURS;
+  const pacing = oneOff ? ONE_OFF_PACING[hours] : undefined;
+  const puzzleCount = pacing?.beats.filter(({ kind }) => kind === "puzzle").length ?? 0;
   const opponents = (players: number) => Array.from({ length: Math.ceil(players / 2) }, () => oneOff ? "skeleton" : "goblin");
+  const variants = (roster: (players: number) => string[]) => Array.from({ length: max - min }, (_, index) => {
+    const players = min + index + 1;
+    return { players, monsterKeys: roster(players) };
+  });
   const encounters: Encounter[] = [
     {
       areaId: "bell", kind: "combat", setup: "Goblins are prying bronze fittings off the bell, unaware that the last fitting holds the seal.", objective: "Keep the bell intact long enough to restore the seal or reach the relief wheel.",
       alternatives: "Show the goblins how each toll closes the cracks and offer them safe passage if they stop, or take the upper landing to divert the flood without retrieving the stolen bronze.",
       ...(oneOff && {
-        setup: "Skeletons rise from the cracked seal and wedge the bell's clapper. They turn their bows on anyone who approaches the bell or relief wheel.",
+        setup: "Skeletons rise from the cracked seal and wedge the bell's clapper. They turn their bows on anyone who approaches the bell or relief wheel." +
+          (hours >= 2 ? " When water overtops the lower stair, the skeletons leave the cover of the rail to rush the relief wheel. Heroes can brace the gate to preserve the stair or cross to the upper landing before the surge." : ""),
         objective: "Defeat the skeletons before they tear away the final fitting, then restore the seal or divert the flood.",
         alternatives: "Close in from the lower stair to shield the final fitting, or fight from the upper landing's cover to reach the relief wheel.",
       }),
@@ -165,10 +209,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         act: scope.acts,
         trigger: oneOff ? "When the party approaches either control, the skeletons open fire and one reaches for the final fitting." : "The party reaches the bell chamber and the goblins resist any attempt to stop them stripping the fittings.",
         aftermath: oneOff ? "Defeating the skeletons secures the controls; if the party retreats, the skeletons break the seal and the flood reaches the streets." : "If the goblins are driven off or persuaded, the heroes can free the bell; if they bypass the chamber, the wheel remains within reach as the surge rises.",
-        partyVariants: Array.from({ length: max - min }, (_, index) => {
-          const players = min + index + 1;
-          return { players, monsterKeys: opponents(players) };
-        }),
+        partyVariants: variants(opponents),
       },
     },
     ...activeChapters.flatMap(({ scenes }, index) => scenes.map(({ trigger, aftermath, ...scene }) => ({
@@ -185,6 +226,28 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
       prep: { act: scope.acts, trigger: "The party reaches the landing.", aftermath: "The chamber holds, the old channel opens, or the vault floods.", partyVariants: [] },
     },
   ];
+  const earlierFight = encounters.length;
+  if (oneOff && hours >= 3) {
+    const sentries = (players: number) => Array.from({ length: Math.ceil(players / 3) }, () => "zombie");
+    encounters.push({
+      areaId: "marsh", kind: "combat",
+      setup: "Drowned sentries trudge along a narrow lock bridge. One heads for the winch that lowers the only dry crossing.",
+      objective: "Secure the winch or get everyone across before the bridge drops.",
+      alternatives: "Slip around the sentries in the punt or cross the mud bank. The sentries drop the bridge behind the party, cutting off an easy retreat.",
+      monsterKeys: sentries(min),
+      prep: {
+        act: 1, trigger: "The sentries move for the winch as the party approaches the crossing.",
+        aftermath: "The heroes can keep the dry bridge for later evacuees or pick their way back through the reeds.",
+        partyVariants: variants(sentries),
+      },
+    });
+  }
+  const oneOffRoute = pacing?.beats.map(({ kind }, position, beats) => ({
+    kind,
+    index: kind === "puzzle"
+      ? beats.slice(0, position).filter((beat) => beat.kind === "puzzle").length
+      : position === beats.length - 1 ? 0 : earlierFight,
+  }));
 
   return {
     title: input.name || "The Bell Beneath the Marsh",
@@ -291,6 +354,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         ...activeChapters.map(({ npc }) => npc),
       ],
       encounters,
+      oneOffRoute,
       detourGuidance: oneOff
         ? "Travelers report bones climbing from the flood and carry evacuation warnings. If the heroes abandon the chamber, the seal breaks; evacuation can save people but leaves the streets flooded and the drowned dead loose."
         : "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
@@ -299,8 +363,8 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           { event: "A prior flood buried the town's bronze warning bell beneath the marsh.", presentDayImpact: "Its builders turned the buried bell into a seal, and Ansel's order still maintains it." },
           ...activeChapters.map(({ history }) => history),
         ],
-        puzzles: [
-          { areaId: "bell", title: "Three water marks", setup: "Three symbols hang over the relief wheel.", clues: "The diagram shows drizzle, rain, then flood.", solution: "Press the symbols in rising water order.", fallback: oneOff ? "Once the party drives the skeletons from the controls, the emergency lever opens the relief channel slowly, flooding the mill yard first." : "The emergency lever opens the relief channel slowly while the party gets clear." },
+        puzzles: pacing ? [...approachPuzzles.slice(0, puzzleCount - 1), reliefWheelPuzzle] : [
+          { areaId: "bell", title: "Three water marks", setup: "Three symbols hang over the relief wheel.", clues: "The diagram shows drizzle, rain, then flood.", solution: "Press the symbols in rising water order.", fallback: "The emergency lever opens the relief channel slowly while the party gets clear." },
           { areaId: "hall", title: "The sluice charter", setup: "The archive index uses old street names.", clues: "A painted map links the old names to current ones.", solution: "Look for the lower streets under their old name, Reed Row.", fallback: "Ask Ivo to find the charter or borrow Ansel's copy." },
           { areaId: "ferry", title: "The towpath signs", setup: "Three mooring signs point in different directions.", clues: "Only the uphill post bears the ferrier's carved heron.", solution: "Follow the heron post to the higher landing.", fallback: "Sella can guide the party or they can follow the high bank." },
         ].slice(0, scope.puzzles),
