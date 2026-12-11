@@ -23,6 +23,13 @@ const partySize = z.number().int().min(MIN_CAMPAIGN_PLAYERS).max(MAX_CAMPAIGN_PL
 export const PartyRangeSchema = z.object({ min: partySize, max: partySize })
   .refine(({ min, max }) => min <= max, { path: ["max"], message: "Maximum players must be at least the minimum." });
 
+export const MAX_CHARACTER_LEVEL = 20;
+export const CharacterLevelSchema = z.number().int().min(1).max(MAX_CHARACTER_LEVEL);
+export const DEFAULT_CAMPAIGN_LEVEL_RANGE = { min: 1, max: 1 };
+export const CampaignLevelRangeSchema = z.object({ min: CharacterLevelSchema, max: CharacterLevelSchema })
+  .refine(({ min, max }) => min <= max, { path: ["max"], message: "Final level must be at least the starting level." });
+export type CampaignLevelRange = z.infer<typeof CampaignLevelRangeSchema>;
+
 export const CAMPAIGN_SCOPE = {
   "one-off": { acts: 1, areas: 3, npcs: 2, encounters: 2, sideStories: 1, history: 1, puzzles: 1, traps: 1, rewards: 1 },
   short: { acts: 2, areas: 4, npcs: 3, encounters: 4, sideStories: 2, history: 2, puzzles: 1, traps: 1, rewards: 2 },
@@ -119,10 +126,14 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   ruleset: z.literal(RULESET),
   length: CampaignLengthSchema,
   partyRange: PartyRangeSchema.optional(),
+  levelRange: CampaignLevelRangeSchema.optional(),
 }).superRefine((plan, ctx) => {
   const areaIds = new Set(plan.areas.map((area) => area.id));
   const issue = (path: string | (string | number)[], message: string) =>
     ctx.addIssue({ code: "custom", path: typeof path === "string" ? [path] : path, message });
+  if (plan.length === "one-off" && plan.levelRange && plan.levelRange.min !== plan.levelRange.max) {
+    issue("levelRange", "One-off campaigns require a single character level.");
+  }
   if (areaIds.size !== plan.areas.length) issue("areas", "Area IDs must be unique.");
   if (!areaIds.has(plan.openingAreaId)) issue("openingAreaId", "Opening area is missing.");
   for (const [path, locations] of [
@@ -589,9 +600,25 @@ export function campaignStoryStages(plan: CampaignPlan, progress: CampaignProgre
   });
 }
 
+export function campaignActLevel({ min, max }: CampaignLevelRange, actIndex: number, actCount: number): number {
+  if (actCount <= 1) return min;
+  return min + Math.round((max - min) * Math.min(actIndex, actCount - 1) / (actCount - 1));
+}
+
+export function campaignEntryLevel(play: CampaignPlay, progress = campaignProgress(play)): number | undefined {
+  const { plan } = play;
+  if (!plan?.levelRange) return undefined;
+  if (play.session.status === "lobby" || plan.levelRange.min === plan.levelRange.max) return plan.levelRange.min;
+  const stages = campaignStoryStages(plan, progress);
+  const completedActs = stages.filter((stage) => stage === "resolved").length;
+  return campaignActLevel(plan.levelRange, completedActs, stages.length);
+}
+
 export type CampaignPlayView = {
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;
+  levelRange?: CampaignLevelRange;
+  entryLevel?: number;
   openingArea: { name: string; description: string } | null;
   session: Omit<CampaignSession, "decision" | "spotlightTarget"> & { decision: PlayerDecisionView | null };
   progress: {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import type { Character, SessionResponse } from "@dnd/shared";
 
 test.use({
@@ -7,9 +7,9 @@ test.use({
   },
 });
 
-test.beforeEach(async ({ page, request }) => {
+async function joinBuilder(page: Page, request: APIRequestContext, level = 1) {
   const response = await request.post("/api/campaigns", {
-    data: { setting: "A roadside inn", tone: "heroic" },
+    data: { setting: "A roadside inn", tone: "heroic", levelRange: { min: level, max: level } },
   });
   expect(response.ok()).toBe(true);
   const host: SessionResponse = await response.json();
@@ -17,9 +17,10 @@ test.beforeEach(async ({ page, request }) => {
   await page.getByLabel("Your name").fill("Robin");
   await page.getByRole("button", { name: "Join the table" }).click();
   await page.getByRole("tab", { name: "Character" }).click();
-});
+}
 
-test("guided build preserves choices when going back and saves the reviewed character", async ({ page }) => {
+test("guided build preserves choices when going back and saves the reviewed character", async ({ page, request }) => {
+  await joinBuilder(page, request);
   const next = page.getByRole("button", { name: "Next", exact: true });
   await expect(next).toBeDisabled();
   await page.getByLabel("Name", { exact: true }).fill("Ash");
@@ -44,7 +45,8 @@ test("guided build preserves choices when going back and saves the reviewed char
   await expect(sheet.getByText("Looking for a missing sibling.")).toBeVisible();
 });
 
-test("quick build saves a higher-level caster without manual choices", async ({ page }) => {
+test("quick build saves a higher-level caster without manual choices", async ({ page, request }) => {
+  await joinBuilder(page, request, 5);
   await page.getByRole("button", { name: "Quick build", exact: true }).click();
   const name = page.getByLabel("Name", { exact: true });
   await expect(name).toHaveValue(/^\S+ \S+$/);
@@ -53,7 +55,9 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   await expect(name).not.toHaveValue(humanName);
   const halfElfName = await name.inputValue();
   await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("wizard");
-  await page.getByRole("combobox", { name: "Starting level", exact: true }).selectOption("5");
+  const level = page.getByLabel("Starting level", { exact: true });
+  await expect(level).toHaveValue("5");
+  await expect(level).not.toBeEditable();
   await expect(name).toHaveValue(halfElfName);
   const created = page.waitForResponse((response) =>
     response.url().endsWith("/api/table/characters") && response.request().method() === "POST");
@@ -75,7 +79,8 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   await expect(page.locator(".sheet").getByRole("heading", { name: character.name })).toBeVisible();
 });
 
-test("quick build rerolls names and saves an edited name", async ({ page }) => {
+test("quick build rerolls names and saves an edited name", async ({ page, request }) => {
+  await joinBuilder(page, request);
   await page.getByRole("button", { name: "Quick build", exact: true }).click();
   const name = page.getByLabel("Name", { exact: true });
   const original = await name.inputValue();

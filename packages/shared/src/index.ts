@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
+  CampaignLevelRangeSchema,
   CampaignLengthSchema,
+  CharacterLevelSchema,
+  DEFAULT_CAMPAIGN_LEVEL_RANGE,
   DEFAULT_PARTY_RANGE,
   DEFAULT_STORY_LANGUAGE,
   GeneratedBlueprintSchema,
@@ -714,7 +717,11 @@ export const NewCampaignSchema = z.object({
   length: CampaignLengthSchema.default("one-off"),
   storyLanguage: StoryLanguageSchema.default(DEFAULT_STORY_LANGUAGE),
   partyRange: PartyRangeSchema.default(DEFAULT_PARTY_RANGE),
-}).superRefine(({ scenarioPrompt, setting, tone }, ctx) => {
+  levelRange: CampaignLevelRangeSchema.default(DEFAULT_CAMPAIGN_LEVEL_RANGE),
+}).superRefine(({ scenarioPrompt, setting, tone, length, levelRange }, ctx) => {
+  if (length === "one-off" && levelRange.min !== levelRange.max) {
+    ctx.addIssue({ code: "custom", path: ["levelRange"], message: "One-off campaigns require a single character level." });
+  }
   if (scenarioPrompt) return;
   if (!setting) ctx.addIssue({ code: "custom", path: ["setting"], message: "Enter a setting or a custom scenario prompt." });
   if (!tone) ctx.addIssue({ code: "custom", path: ["tone"], message: "Enter an atmosphere or a custom scenario prompt." });
@@ -763,7 +770,7 @@ export const NewCharacterSchema = z.object({
   name: z.string().trim().min(1).max(60),
   ancestry: z.string().trim().min(1).max(60),
   className: ClassNameSchema,
-  level: z.number().int().min(1).max(20).optional(),
+  level: CharacterLevelSchema.optional(),
   abilities: AbilityScoresSchema.optional(),
   abilityMethod: z.enum(["standard", "rolled", "point-buy"]).optional(),
   lineage: LineageSchema.optional(),

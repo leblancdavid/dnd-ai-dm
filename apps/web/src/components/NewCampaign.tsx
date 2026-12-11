@@ -3,9 +3,11 @@ import {
   CAMPAIGN_LENGTHS,
   CAMPAIGN_LENGTH_LABELS,
   CampaignLengthSchema,
+  DEFAULT_CAMPAIGN_LEVEL_RANGE,
   DEFAULT_PARTY_RANGE,
   DEFAULT_STORY_LANGUAGE,
   MAX_CAMPAIGN_PLAYERS,
+  MAX_CHARACTER_LEVEL,
   MAX_SCENARIO_PROMPT_LENGTH,
   MIN_CAMPAIGN_PLAYERS,
   STORY_LANGUAGE_LABELS,
@@ -50,6 +52,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [customBrief, setCustomBrief] = useState({ setting: "", tone: "", premise: "" });
   const [dmName, setDmName] = useState("");
   const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
+  const [startingLevel, setStartingLevel] = useState(String(DEFAULT_CAMPAIGN_LEVEL_RANGE.min));
+  const [finalLevel, setFinalLevel] = useState<string | null>(null);
   const [storyLanguage, setStoryLanguage] = useState(DEFAULT_STORY_LANGUAGE);
   const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
   const [maxPlayers, setMaxPlayers] = useState(String(DEFAULT_PARTY_RANGE.max));
@@ -106,6 +110,14 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
       setError("Maximum players must be at least the minimum.");
       return;
     }
+    const levelRange = {
+      min: Number(startingLevel),
+      max: Number(length === "one-off" ? startingLevel : finalLevel ?? startingLevel),
+    };
+    if (levelRange.min > levelRange.max) {
+      setError("Final level must be at least the starting level.");
+      return;
+    }
     setDraftTime(0);
     setStage("starting");
     setError(null);
@@ -120,6 +132,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         length,
         storyLanguage,
         partyRange,
+        levelRange,
       }, setStage);
       onCreated(toStoredSession(state, token, seatCode));
     } catch (caught) {
@@ -225,6 +238,26 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               ))}
             </select>
           </label>
+
+          <div className="campaign-party-range">
+            <label className="field">
+              <span>{length === "one-off" ? "Character level" : "Starting level"}</span>
+              <input type="number" min={1} max={MAX_CHARACTER_LEVEL} required disabled={creating}
+                value={startingLevel} onChange={(event) => setStartingLevel(event.target.value)} />
+            </label>
+            {length !== "one-off" && (
+              <label className="field">
+                <span>Final level</span>
+                <input type="number" min={1} max={MAX_CHARACTER_LEVEL} required disabled={creating}
+                  value={finalLevel ?? startingLevel} onChange={(event) => setFinalLevel(event.target.value)} />
+              </label>
+            )}
+          </div>
+          <p className="muted small">
+            {length === "one-off"
+              ? "Every new character starts at this level."
+              : "New characters begin at the starting level. Their entry level rises as the party completes story acts, reaching the final level for the finale."}
+          </p>
 
           <label className="field">
             <span>Story language</span>

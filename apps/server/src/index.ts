@@ -49,6 +49,7 @@ import {
   UpdateCharacterSchema,
   UpdatePlayerSchema,
   UseSuppliesSchema,
+  campaignEntryLevel,
   campaignProgress,
   campaignStoryStages,
   STORY_STAGE_PERCENT,
@@ -498,6 +499,8 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
   return {
     ruleset: RULESET,
     length: play.plan?.length ?? null,
+    levelRange: play.plan?.levelRange,
+    entryLevel: campaignEntryLevel(play, progress),
     openingArea: area && !hideOpening ? { name: area.name, description: area.description } : null,
     session: {
       ...session,
@@ -2405,6 +2408,10 @@ app.post("/api/table/characters", async (request, reply) => {
   }
 
   const input = NewCharacterSchema.parse(request.body);
+  const entryLevel = campaignEntryLevel(getCampaignPlay(auth.campaign.id));
+  if (entryLevel !== undefined && input.level !== undefined && input.level !== entryLevel) {
+    return reply.code(400).send({ error: `New characters in this campaign must start at level ${entryLevel}.` });
+  }
   if (input.abilityMethod === "point-buy" && (!input.abilities || pointBuyCost(input.abilities) > POINT_BUY_BUDGET)) {
     return reply.code(400).send({ error: "Point buy requires base ability scores of 8–15 within a budget of 27 points." });
   }
@@ -2419,7 +2426,7 @@ app.post("/api/table/characters", async (request, reply) => {
       return reply.code(400).send({ error: `Choose ${count} different eligible class skills.` });
     }
   }
-  const draft = createCharacterDraft(input);
+  const draft = createCharacterDraft({ ...input, level: input.level ?? entryLevel });
   const character: Character = {
     id: newId(),
     campaignId: auth.campaign.id,

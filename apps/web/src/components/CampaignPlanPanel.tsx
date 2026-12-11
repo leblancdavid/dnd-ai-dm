@@ -1,13 +1,19 @@
 import { CAMPAIGN_LENGTH_LABELS, encounterMonsters, plannedPartySize, type CampaignPlan } from "@dnd/shared";
 
-export default function CampaignPlanPanel({ plan, partySize }: { plan: CampaignPlan; partySize: number }) {
+export default function CampaignPlanPanel({ plan, partySize, entryLevel }: { plan: CampaignPlan; partySize: number; entryLevel?: number }) {
   const areaNames = new Map(plan.areas.map(({ id, name }) => [id, name]));
-  const { partyRange, preparation } = plan;
+  const { levelRange, partyRange, preparation } = plan;
   const rosterSize = partyRange && plannedPartySize(partyRange, partySize);
   return (
     <details className="panel campaign-plan">
       <summary>Campaign plan · Host only</summary>
       <p className="muted small">{CAMPAIGN_LENGTH_LABELS[plan.length]} · SRD 5.1</p>
+      {levelRange && (
+        <p className="muted small">
+          {levelRange.min === levelRange.max ? `Character level: ${levelRange.min}.` : `Campaign levels ${levelRange.min}–${levelRange.max}.`}
+          {levelRange.min !== levelRange.max && entryLevel !== undefined && ` New characters currently start at level ${entryLevel}.`}
+        </p>
+      )}
       {partyRange && (
         <p className="muted small">
           Prepared for {partyRange.min === partyRange.max ? partyRange.min : `${partyRange.min}–${partyRange.max}`} players.

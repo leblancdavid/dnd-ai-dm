@@ -1252,6 +1252,67 @@ describe("campaign plans and session decisions", () => {
     }
   });
 
+  it("enforces campaign entry levels as acts are completed and resets them on restart", async () => {
+    const brief = { setting: "A flooded village", tone: "hopeful" };
+    for (const [length, levelRange] of [
+      ["one-off", { min: 3, max: 5 }],
+      ["medium", { min: 5, max: 3 }],
+      ["medium", { min: 1, max: 21 }],
+    ]) {
+      const rejected = await api("POST", "/api/campaigns", { body: { ...brief, length, levelRange } });
+      assert.equal(rejected.status, 400);
+    }
+
+    const levelRange = { min: 3, max: 7 };
+    const created = await api("POST", "/api/campaigns", { body: { ...brief, length: "medium", levelRange } });
+    assert.equal(created.status, 200);
+    const host = created.body as SessionResponse;
+    const join = async (name: string, level: number) => {
+      const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
+      assert.equal(joined.status, 200);
+      const player = joined.body as SessionResponse;
+      assert.equal(player.state.play.entryLevel, level);
+      assert.deepEqual(player.state.play.levelRange, levelRange);
+      return player.token;
+    };
+    const createHero = (token: string, level?: number) => api("POST", "/api/table/characters", {
+      token, body: { name: "Scout", ancestry: "Human", className: "fighter", level },
+    });
+    const early = await join("Ada", 3);
+    assert.equal((await createHero(early, 5)).status, 400);
+    assert.equal((await createHero(early)).status, 200);
+    await startSession(host.token);
+    assert.equal((await table(early)).play.entryLevel, 3);
+
+    let { revision } = (await table(host.token)).play.progress;
+    for (const command of [
+      { kind: "travel", areaId: "marsh" },
+      { kind: "travel", areaId: "watch" },
+      { kind: "exploration", entry: "milestone", index: 0, note: "The party found the safe route." },
+    ]) {
+      const result = await api("PATCH", "/api/table/progress", {
+        token: host.token, body: { ...command, revision },
+      });
+      assert.equal(result.status, 200);
+      revision++;
+    }
+
+    const late = await join("Bri", 5);
+    assert.equal((await createHero(late, 3)).status, 400);
+    const hero = await createHero(late, 5);
+    assert.equal(hero.status, 200);
+    assert.equal((hero.body as Character).level, 5);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    assert.equal((imported.body as SessionResponse).state.play.entryLevel, 5);
+    assert.equal((await api("POST", "/api/table/story/restart", { token: host.token })).status, 204);
+    const restarted = await table(late);
+    assert.equal(restarted.play.entryLevel, 3);
+    assert.deepEqual(restarted.characters.map(({ level }) => level).sort(), [3, 5]);
+  });
+
   it("keeps player decisions through pause, seat recovery and backup restore", async () => {
     const created = await api("POST", "/api/campaigns", {
       body: { name: "The Journey", setting: "A flooded village", tone: "hopeful" },
@@ -1315,7 +1376,7 @@ describe("campaign plans and session decisions", () => {
     assert.equal(copy.play.session.decision?.playerId, copy.players.find(({ name }) => name === "Ada")?.id);
 
     const previousBackup = backup.body as { play: { plan: typeof host.state.plan; session: object } };
-    const { preparation: _preparation, partyRange: _partyRange, ...previousPlan } = host.state.plan;
+    const { preparation: _preparation, partyRange: _partyRange, levelRange: _levelRange, ...previousPlan } = host.state.plan;
     const { climax: _climax, ...previousStory } = previousPlan.mainStory;
     const previous = await api("POST", "/api/campaigns/import", {
       body: {

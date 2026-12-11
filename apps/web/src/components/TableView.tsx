@@ -1517,7 +1517,9 @@ export default function TableView({ session, onLeave }: Props) {
                   onClick={() => void restartStory()}>Restart story</button>
               </section>
             )}
-            {state.plan && <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} />}
+            {state.plan && (
+              <CampaignPlanPanel plan={state.plan} partySize={state.characters.length} entryLevel={state.play.entryLevel} />
+            )}
             {!combat && (
               <RecoveryPanel
                 characters={state.characters}
@@ -1719,6 +1721,7 @@ export default function TableView({ session, onLeave }: Props) {
               <CharacterCreator
                 token={session.token}
                 playerName={state.me.name}
+                entryLevel={state.play.entryLevel}
               />
             </section>
           )}

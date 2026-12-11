@@ -38,19 +38,20 @@ const STEPS = ["Basics", "Ability scores", "Skills & story", "Review"] as const;
 interface Props {
   token: string;
   playerName: string;
+  entryLevel?: number;
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export default function CharacterCreator({ token, playerName }: Props) {
+export default function CharacterCreator({ token, playerName, entryLevel }: Props) {
   const [quick, setQuick] = useState(false);
   const [step, setStep] = useState(0);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const [name, setName] = useState<string>();
   const [generatedName, setGeneratedName] = useState(() => randomCharacterName("human"));
-  const [level, setLevel] = useState(1);
+  const [selectedLevel, setSelectedLevel] = useState(1);
   const [lineageKey, setLineageKey] = useState<Lineage["key"] | "custom">("human");
   const [customAncestry, setCustomAncestry] = useState("");
   const [halfElfAbilities, setHalfElfAbilities] = useState<Extract<Lineage, { key: "half_elf" }>["abilityChoices"]>(["dex", "con"]);
@@ -70,6 +71,7 @@ export default function CharacterCreator({ token, playerName }: Props) {
   }, [quick, step]);
 
   const preset = CLASS_PRESETS[className];
+  const level = entryLevel ?? selectedLevel;
   const abilities = method === "point-buy" ? pointBuy
     : assigned ?? (method === "rolled" ? rolls[className] : undefined) ?? standardArrayFor(preset);
 
@@ -149,6 +151,7 @@ export default function CharacterCreator({ token, playerName }: Props) {
         <p className="eyebrow">Welcome, {playerName}</p>
         <h2>Build your hero</h2>
         <p className="muted">Build step by step or start playing with a ready-to-use character.</p>
+        {entryLevel !== undefined && <p className="muted small">New characters in this campaign start at level {entryLevel}.</p>}
       </div>
 
       <div className="stat-method-actions" role="group" aria-label="Build type">
@@ -217,14 +220,16 @@ export default function CharacterCreator({ token, playerName }: Props) {
           </label>
           <label className="field">
             <span>Starting level</span>
-            <select value={level} onChange={(event) => setLevel(Number(event.target.value))}>
-              {Array.from({ length: MAX_LEVEL }, (_, index) => (
-                <option key={index + 1} value={index + 1}>{index + 1}</option>
-              ))}
-            </select>
+            {entryLevel !== undefined ? <input type="number" value={entryLevel} readOnly /> : (
+              <select value={level} onChange={(event) => setSelectedLevel(Number(event.target.value))}>
+                {Array.from({ length: MAX_LEVEL }, (_, index) => (
+                  <option key={index + 1} value={index + 1}>{index + 1}</option>
+                ))}
+              </select>
+            )}
           </label>
         </fieldset>
-        <p className="muted small">{preset.blurb} Level 1 is a good starting point for new players.</p>
+        <p className="muted small">{preset.blurb}{entryLevel === undefined && " Level 1 is a good starting point for new players."}</p>
       </>}
 
       {!quick && step === 1 && <>

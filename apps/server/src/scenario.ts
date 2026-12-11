@@ -6,6 +6,7 @@ import {
   CampaignPlanSchema,
   RULESET,
   ScenarioSchema,
+  campaignActLevel,
   type CampaignCreationStage,
   type CampaignPlan,
   type NewCampaignSchema,
@@ -43,6 +44,7 @@ function preparePlan(input: CampaignBrief, scenario: Scenario) {
     ruleset: RULESET,
     length: input.length,
     partyRange: input.partyRange,
+    levelRange: input.levelRange,
   });
   if (!usesSupportedMonsters(plan)) {
     throw new Error("Combat rosters must use supported monsters (at most three distinct kinds per roster).");
@@ -70,6 +72,8 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
 
   const { acts, ...minimums } = CAMPAIGN_SCOPE[input.length];
   const { min, max } = input.partyRange;
+  const actLevels = Array.from({ length: acts }, (_, index) =>
+    `Act ${index + 1}: level ${campaignActLevel(input.levelRange, index, acts)}`);
   const monsters = MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].xp} XP, ${BESTIARY[key].hp} HP)`);
   const system = [
     "You are a tabletop RPG game master preparing a complete, original SRD 5.1 campaign before the first session.",
@@ -82,8 +86,8 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Fill mainStory.climax: encounterIndex points to a combat encounter in the final act that directly contests the main objective and can arise on the ordinary main-story route. Foreshadow the opposition through the mystery. Give the fight an objective besides defeating every enemy and an alternative with real trade-offs, so clever play can avert combat. In decision, explain what the pivotal reveal lets the heroes choose. In payoff and endings, show what the party will see that proves their choices mattered, including mixed or failed outcomes.",
     "Use encounter aftermath and detourGuidance to prepare observable escalations when time passes or players pursue another goal. Establish what different people stand to lose and have them act on their priorities. Give the party at least two viable plans with different costs or benefits; avoid a single obviously safe answer that NPCs carry out for them. Make endings reachable without completing routine work, side quests, or optional puzzles.",
     "Use stable, unique area IDs and connected two-way routes. All area references must exist. Establish environmental constraints, NPC motives, optional side quests and their outcomes, and triggers and aftermath for encounters.",
-    `Include combat using only these exact monster keys: ${monsters.join(", ")}. A roster lists one key per creature, up to six creatures and at most three different kinds. Assume new heroes start at level 1 and keep early fights survivable. Tune the minimum roster for the smallest party. Give one full replacement roster per larger supported party size, scaling the threat for that size. Leave both monsterKeys and partyVariants empty for noncombat.`,
     "Put at least one puzzle or clue-based deduction on the ordinary main route. Prepare observable clues players can reason from, a solution or test, and a fallback with a different cost or benefit. Checks can uncover clues or offer hints; a player who reasons out a working solution need not roll to validate it. Telegraph traps and give bypasses and consequences. Specify where treasure is found or earned and exactly what is awarded. Keep rewards and noncombat challenges usable across the requested range; avoid requiring a particular class or number of simultaneous actions.",
+    `Include combat using only these exact monster keys: ${monsters.join(", ")}. A roster lists one key per creature, up to six creatures and at most three different kinds. Use the specified hero level for each act. Tune the minimum roster for the smallest party. Give one full replacement roster per larger supported party size, scaling the threat for that size. Leave both monsterKeys and partyVariants empty for noncombat.`,
     "Write a public opening meant to be read aloud, roughly 200–260 words across worldIntroduction, openingScene, and openingHook. Use only prose in these fields, without headings. In worldIntroduction, start wide with a brief, distinctive impression of the world and its continent or equivalent. Narrow to the country or territory, then to the starting region. Use geography appropriate to the setting; connect each scale naturally instead of listing place names. Use an everyday custom, landmark, or livelihood to make the region feel inhabited.",
     "In openingScene, bring the focus down to the blueprint's opening area. Give the party a brief shared situation at that moment, such as taking shelter from the rain or waiting for a ferry. Describe a few things they can see, hear, or smell, and what people nearby are doing. Explain why the party is there only if the brief establishes a shared reason. End on a quiet beat: the table will introduce the actual player characters here before the hook. Do not invent characters, personal actions, motives, or backstories.",
     "In openingHook, let one change in that same scene bring the starting quest into focus. Give the players a concrete goal, a reason to care, and an observable inconsistency or unanswered question they can immediately investigate. Before naming an unfamiliar NPC, show a visible detail or action and let the party learn their name in the scene. Introduce at most one named NPC before the first decision; use consistent descriptions for everyone else.",
@@ -99,6 +103,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       scenarioPrompt: input.scenarioPrompt,
     })}`,
     `Length: ${CAMPAIGN_LENGTH_LABELS[input.length]}. Scope: exactly ${acts} acts and minimum counts ${JSON.stringify(minimums)}.`,
+    `Expected hero levels: ${actLevels.join("; ")}.`,
     `Player range: ${min}–${max}. Use ${min} players for monsterKeys and exactly these player sizes for partyVariants on every combat: ${Array.from({ length: max - min }, (_, index) => min + index + 1).join(", ") || "none"}.`,
     "Return the public world introduction and opening scene, followed by the complete private campaign blueprint.",
   ].join("\n");
