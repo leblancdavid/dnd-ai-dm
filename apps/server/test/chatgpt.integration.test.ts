@@ -45,6 +45,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let challenge = "";
   let refreshes = 0;
   let draftRequests = 0;
+  let expectedBrief: { name: string; setting: string; tone: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
   let splitScenes: { location: string; playerIds: string[] }[] = [];
   let revoked = false;
@@ -101,6 +102,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         if (body.text) {
           assert.equal(body.text.format.name, "campaign_plan");
+          const briefLine = body.input[0].content.split("\n")[0];
+          assert.deepEqual(JSON.parse(briefLine.slice("Creative brief: ".length)), expectedBrief);
           const draft = ++draftRequests === 1 ? "{}" : JSON.stringify(mockScenario(brief));
           return events({ type: "response.output_text.delta", delta: draft },
             { type: "response.completed", response: { output: [] } });
@@ -206,6 +209,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     payload: { clientId, model: "gpt-6.2-sol" },
   })).statusCode, 403);
 
+  expectedBrief = { name: brief.name, setting: brief.setting, tone: brief.tone };
   const created = await app.inject({
     method: "POST", url: "/api/campaigns",
     headers: { ...local, accept: CAMPAIGN_CREATION_STREAM },
@@ -226,6 +230,19 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(host.state.play.session.status, "lobby");
   assert.deepEqual(host.state.messages, []);
   assert.doesNotMatch(host.state.campaign.summary, /Brother Ansel/);
+
+  const scenarioPrompt = "Start in a flooded village during harvest. ".repeat(14).trim();
+  expectedBrief = { scenarioPrompt };
+  const custom = await app.inject({
+    method: "POST", url: "/api/campaigns", headers: local,
+    payload: { scenarioPrompt, partyRange: brief.partyRange },
+  });
+  assert.equal(custom.statusCode, 200, custom.body);
+  const customCampaign = custom.json<SessionResponse>().state.campaign;
+  assert.equal(customCampaign.setting, brief.setting);
+  assert.equal(customCampaign.tone, brief.tone);
+  assert.equal(customCampaign.premise, mockScenario(brief).premise);
+
   const joined = await app.inject({
     method: "POST", url: "/api/join", remoteAddress: "192.168.1.2",
     payload: { code: host.state.campaign.joinCode, name: "Scout" },

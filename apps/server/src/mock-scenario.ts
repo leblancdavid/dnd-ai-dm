@@ -76,12 +76,17 @@ const chapters = [
   },
 ];
 
-export function mockScenario(input: Pick<Scenario, "setting" | "tone"> & {
+export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> & {
   name?: string;
   length: keyof typeof CAMPAIGN_SCOPE;
   partyRange: { min: number; max: number };
 }): Scenario {
-  const { setting, tone, length, partyRange: { min, max } } = input;
+  const {
+    setting = "A roadside settlement in the Reedwater Marsh",
+    tone = "Quietly haunting",
+    length,
+    partyRange: { min, max },
+  } = input;
   const scope = CAMPAIGN_SCOPE[length];
   const activeChapters = chapters.slice(0, scope.acts - 1);
   const goblins = (players: number) => Array.from({ length: Math.ceil(players / 2) }, () => "goblin");

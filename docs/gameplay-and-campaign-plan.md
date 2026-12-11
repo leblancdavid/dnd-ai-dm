@@ -35,6 +35,8 @@ At creation, the host chooses a length, setting, tone, optional premise, and a p
 | Medium | 5–10 sessions; several linked acts with recurring NPCs or factions, and milestones where the party can change course. |
 | Long | 11+ sessions; multiple developed acts with connected encounters and a prepared finale. |
 
+See [New campaign prompts and seeds](campaign-generation.md) for the proposed approach to generating more varied settings and opening situations.
+
 Generate and validate the complete structured plan before issuing a join code. The host can review the saved plan in the host console. During play, the DM narrates from this plan and the campaign journal. The planned ending must be reachable without completing optional content. Prepare the encounters and key revelations of every act, including the finale.
 
 Each plan includes:

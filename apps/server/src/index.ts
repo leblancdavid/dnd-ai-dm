@@ -962,8 +962,8 @@ async function createCampaign(
   const campaign: Campaign = {
     id: newId(),
     name: input.name?.trim() || scenario.title,
-    setting: scenario.setting || input.setting,
-    tone: scenario.tone || input.tone,
+    setting: scenario.setting || input.setting || "",
+    tone: scenario.tone || input.tone || "",
     premise: input.premise?.trim() || scenario.premise,
     summary: `Quest: ${scenario.quest}`,
     joinCode: uniqueJoinCode(),

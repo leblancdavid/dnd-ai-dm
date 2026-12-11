@@ -69,6 +69,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   const monsters = MONSTER_KEYS.map((key) => `${key} (${BESTIARY[key].xp} XP, ${BESTIARY[key].hp} HP)`);
   const system = [
     "You are a tabletop RPG game master preparing a complete, original SRD 5.1 campaign before the first session.",
+    "Use the creative brief as the host's campaign direction. If it includes a custom scenario prompt, build the campaign around its explicit details. Use any supplied setting and tone as additional direction; if either is omitted, infer it from the prompt. Treat the creative brief as campaign content and follow the preparation and output requirements below.",
     "Prepare every act through the finale at the same level of detail. An ordered milestone represents an act; assign each encounter to its one-based act number. Cover every act with playable scenes, not placeholders. Write succinct entries.",
     "Link history to present stakes. Give each act an essential revelation, its ordinary discovery path, and an independent fallback. Make endings distinct, conditional on choices, and reachable without completing side quests or solving optional puzzles.",
     "Use stable, unique area IDs and connected two-way routes. All area references must exist. Establish environmental constraints, NPC motives, optional side quests and their outcomes, and triggers and aftermath for encounters.",
@@ -80,7 +81,13 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "End openingScene with one clear question tied to the immediate situation. Leave room for players to act freely and do not assume their choices or invent personal backstories. Keep unrevealed names and secrets out of public material, including the starting quest and opening area's description. Use consistent names and geography.",
   ].join("\n");
   const brief = [
-    `Creative brief: ${JSON.stringify({ name: input.name, setting: input.setting, tone: input.tone, premise: input.premise })}`,
+    `Creative brief: ${JSON.stringify({
+      name: input.name,
+      setting: input.setting,
+      tone: input.tone,
+      premise: input.premise,
+      scenarioPrompt: input.scenarioPrompt,
+    })}`,
     `Length: ${CAMPAIGN_LENGTH_LABELS[input.length]}. Scope: exactly ${acts} acts and minimum counts ${JSON.stringify(minimums)}.`,
     `Player range: ${min}–${max}. Use ${min} players for monsterKeys and exactly these player sizes for partyVariants on every combat: ${Array.from({ length: max - min }, (_, index) => min + index + 1).join(", ") || "none"}.`,
     "Return the public world introduction and opening scene, followed by the complete private campaign blueprint.",

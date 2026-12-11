@@ -559,14 +559,21 @@ export type Scenario = z.infer<typeof ScenarioSchema>;
 /* API inputs                                                          */
 /* ------------------------------------------------------------------ */
 
+export const MAX_SCENARIO_PROMPT_LENGTH = 2_000;
+
 export const NewCampaignSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
-  setting: z.string().trim().min(1).max(80),
-  tone: z.string().trim().min(1).max(80),
+  setting: z.string().trim().min(1).max(80).optional(),
+  tone: z.string().trim().min(1).max(80).optional(),
   premise: z.string().trim().max(500).optional(),
+  scenarioPrompt: z.string().trim().min(1).max(MAX_SCENARIO_PROMPT_LENGTH).optional(),
   dmName: z.string().trim().min(1).max(40).optional(),
   length: CampaignLengthSchema.default("one-off"),
   partyRange: PartyRangeSchema.default(DEFAULT_PARTY_RANGE),
+}).superRefine(({ scenarioPrompt, setting, tone }, ctx) => {
+  if (scenarioPrompt) return;
+  if (!setting) ctx.addIssue({ code: "custom", path: ["setting"], message: "Enter a setting or a custom scenario prompt." });
+  if (!tone) ctx.addIssue({ code: "custom", path: ["tone"], message: "Enter an atmosphere or a custom scenario prompt." });
 });
 export type NewCampaignInput = z.input<typeof NewCampaignSchema>;
 

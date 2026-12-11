@@ -223,8 +223,19 @@ button:disabled {
   margin-top: 8px;
 }
 
-.campaign-form > .field:first-of-type {
-  margin-top: 20px;
+.campaign-template-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.campaign-template-picker .field {
+  margin-bottom: 0;
+}
+
+.campaign-template-picker + p {
+  margin: 8px 0 16px;
 }
 
 .campaign-party-range {

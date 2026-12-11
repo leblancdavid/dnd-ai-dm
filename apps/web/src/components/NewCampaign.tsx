@@ -5,6 +5,7 @@ import {
   CampaignLengthSchema,
   DEFAULT_PARTY_RANGE,
   MAX_CAMPAIGN_PLAYERS,
+  MAX_SCENARIO_PROMPT_LENGTH,
   MIN_CAMPAIGN_PLAYERS,
   type CampaignCreationStage,
 } from "@dnd/shared";
@@ -12,29 +13,19 @@ import type { StoredSession } from "../session";
 import { toStoredSession } from "../session";
 import { api } from "../api";
 import Brand from "./Brand";
+import { ATMOSPHERE_IDEAS, CAMPAIGN_TEMPLATE_GROUPS, CAMPAIGN_TEMPLATES } from "./campaign-templates";
 
 interface Props {
   onCreated: (session: StoredSession) => void;
   onCancel: () => void;
 }
 
-const SETTING_IDEAS = [
-  "A rain-soaked frontier town",
-  "A floating city above an endless storm",
-  "A frozen pass between two warring kingdoms",
-  "The ruins of a drowned empire",
-  "A desert caravan route where the dead walk",
-  "A forest that rearranges itself each night",
-];
+const CUSTOM_SCENARIO = "custom";
 
-const TONE_IDEAS = [
-  "Grim and mysterious",
-  "Heroic and hopeful",
-  "Whimsical and strange",
-  "Darkly comic",
-  "Pulpy and adventurous",
-  "Quietly haunting",
-];
+function randomTemplate(excludeId?: string) {
+  const choices = CAMPAIGN_TEMPLATES.filter(({ id }) => id !== excludeId);
+  return choices[Math.floor(Math.random() * choices.length)];
+}
 
 const CREATION_PROGRESS = {
   starting: { percent: 5, message: "Sending your campaign brief…" },
@@ -50,9 +41,9 @@ function errorMessage(error: unknown): string {
 
 export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
-  const [setting, setSetting] = useState(SETTING_IDEAS[0]);
-  const [tone, setTone] = useState(TONE_IDEAS[0]);
-  const [premise, setPremise] = useState("");
+  const [template, setTemplate] = useState(randomTemplate);
+  const [isCustom, setIsCustom] = useState(false);
+  const [customBrief, setCustomBrief] = useState({ setting: "", tone: "", premise: "" });
   const [dmName, setDmName] = useState("");
   const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
   const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
@@ -65,6 +56,27 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const percent = stage === "drafting"
     ? Math.min(75, CREATION_PROGRESS.drafting.percent + draftTime)
     : progress?.percent;
+  const brief = isCustom ? customBrief : template;
+
+  const updateBrief = (field: "setting" | "tone" | "premise", value: string) => {
+    if (isCustom) {
+      setCustomBrief((draft) => ({ ...draft, [field]: value }));
+    } else {
+      setTemplate((draft) => ({ ...draft, [field]: value }));
+    }
+  };
+
+  const selectTemplate = (id: string) => {
+    if (id === CUSTOM_SCENARIO) {
+      setIsCustom(true);
+      return;
+    }
+    const selected = CAMPAIGN_TEMPLATES.find((option) => option.id === id);
+    if (selected) {
+      if (selected.id !== template.id) setTemplate(selected);
+      setIsCustom(false);
+    }
+  };
 
   useEffect(() => {
     if (stage !== "drafting") return;
@@ -77,6 +89,13 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (creating) return;
+    const setting = brief.setting.trim();
+    const tone = brief.tone.trim();
+    const prompt = brief.premise.trim();
+    if (isCustom ? !prompt : !setting || !tone) {
+      setError(isCustom ? "Enter a custom scenario prompt." : "Enter a setting and atmosphere.");
+      return;
+    }
     const partyRange = { min: Number(minPlayers), max: Number(maxPlayers) };
     if (partyRange.min > partyRange.max) {
       setError("Maximum players must be at least the minimum.");
@@ -88,9 +107,10 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     try {
       const { token, seatCode, state } = await api.createCampaign({
         name: name.trim() || undefined,
-        setting: setting.trim(),
-        tone: tone.trim(),
-        premise: premise.trim() || undefined,
+        setting: setting || undefined,
+        tone: tone || undefined,
+        premise: isCustom ? undefined : prompt || undefined,
+        scenarioPrompt: isCustom ? prompt : undefined,
         dmName: dmName.trim() || undefined,
         length,
         partyRange,
@@ -112,13 +132,81 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
       </header>
 
       <main className="form-main">
-        <form className="form-card campaign-form" onSubmit={(event) => void submit(event)}>
+        <form className="form-card" onSubmit={(event) => void submit(event)}>
           <p className="eyebrow">New campaign</p>
           <h1>Forge a world</h1>
           <p className="lede small">
             Prepare the whole campaign before play. Review the private plan
             from the host console before sharing the join code.
           </p>
+
+          <div className="campaign-template-picker">
+            <label className="field">
+              <span>Scenario template</span>
+              <select value={isCustom ? CUSTOM_SCENARIO : template.id} onChange={(event) => selectTemplate(event.target.value)}>
+                <option value={CUSTOM_SCENARIO}>Custom scenario</option>
+                {CAMPAIGN_TEMPLATE_GROUPS.map((group) => (
+                  <optgroup key={group.name} label={group.name}>
+                    {group.templates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => {
+                setTemplate(randomTemplate(template.id));
+                setIsCustom(false);
+              }}
+            >
+              Surprise me
+            </button>
+          </div>
+          <p className="muted small">
+            {isCustom ? "Describe your campaign. Leave setting or atmosphere blank to let the DM infer it."
+              : "Use this springboard as written, or change the setting, atmosphere, and opening hook."}
+          </p>
+
+          <label className="field">
+            <span>Setting{isCustom && " (optional)"}</span>
+            <input
+              value={brief.setting}
+              onChange={(event) => updateBrief("setting", event.target.value)}
+              maxLength={80}
+              required={!isCustom}
+            />
+          </label>
+
+          <label className="field">
+            <span>Atmosphere{isCustom && " (optional)"}</span>
+            <input
+              value={brief.tone}
+              onChange={(event) => updateBrief("tone", event.target.value)}
+              list="atmosphere-ideas"
+              maxLength={80}
+              required={!isCustom}
+            />
+            <datalist id="atmosphere-ideas">
+              {ATMOSPHERE_IDEAS.map((idea) => (
+                <option key={idea} value={idea} />
+              ))}
+            </datalist>
+          </label>
+
+          <label className="field">
+            <span>{isCustom ? "Custom scenario prompt" : "Opening hook (optional)"}</span>
+            <textarea
+              value={brief.premise}
+              onChange={(event) => updateBrief("premise", event.target.value)}
+              rows={isCustom ? 5 : 4}
+              maxLength={isCustom ? MAX_SCENARIO_PROMPT_LENGTH : 500}
+              required={isCustom}
+              placeholder={isCustom
+                ? "Where does the party begin? What is changing, and what should the adventure feel like?"
+                : "A problem the party can see, a place to explore, or a choice they could make…"}
+            />
+          </label>
 
           <label className="field">
             <span>Campaign length</span>
@@ -150,49 +238,6 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               onChange={(event) => setName(event.target.value)}
               placeholder="Leave blank and the DM will title it"
               maxLength={80}
-            />
-          </label>
-
-          <label className="field">
-            <span>Setting</span>
-            <input
-              value={setting}
-              onChange={(event) => setSetting(event.target.value)}
-              list="setting-ideas"
-              maxLength={80}
-              required
-            />
-            <datalist id="setting-ideas">
-              {SETTING_IDEAS.map((idea) => (
-                <option key={idea} value={idea} />
-              ))}
-            </datalist>
-          </label>
-
-          <label className="field">
-            <span>Tone</span>
-            <input
-              value={tone}
-              onChange={(event) => setTone(event.target.value)}
-              list="tone-ideas"
-              maxLength={80}
-              required
-            />
-            <datalist id="tone-ideas">
-              {TONE_IDEAS.map((idea) => (
-                <option key={idea} value={idea} />
-              ))}
-            </datalist>
-          </label>
-
-          <label className="field">
-            <span>Premise or pitch (optional)</span>
-            <textarea
-              value={premise}
-              onChange={(event) => setPremise(event.target.value)}
-              rows={3}
-              maxLength={500}
-              placeholder="A hook, a villain, a place you want to explore…"
             />
           </label>
 

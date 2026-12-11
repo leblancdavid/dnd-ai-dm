@@ -183,10 +183,14 @@ It listens on all interfaces, so other devices on the LAN can open
 
 ## Playing with a group
 
-1. On the host machine open `#/dm` → **New campaign**. Pick a length and the
-   minimum and maximum number of players (1–8; defaults to 3–5). Use the same
-   number for a fixed-size party. Once generation completes, review
-   **Campaign plan · Host only** before sharing the join code.
+1. On the host machine open `#/dm` → **New campaign**. Pick a scenario template
+   or use **Surprise me**, then edit its setting, atmosphere, or opening hook as
+   desired. Choose **Custom scenario** to write your own prompt; setting and
+   atmosphere are optional in that mode. Pick a length and player range
+   (1–8; defaults to 3–5). Use the same number for a fixed-size party. Once
+   generation completes, review **Campaign plan · Host only** before sharing
+   the join code. Mock mode uses a fixed adventure; enable a live DM provider
+   to generate a campaign from your brief.
 2. The DM console shows a five-character **join code**. Share the code or the
    **Copy player link** button (`#/play?code=…`, code prefilled).
 3. Each player opens the link on their device, enters a name, and builds a hero.
@@ -358,6 +362,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 - [Gameplay and campaign plan](docs/gameplay-and-campaign-plan.md) — rules
   coverage, campaign lengths and generation, session continuity, and player actions.
+- [New campaign prompts and seeds](docs/campaign-generation.md) — proposed
+  approach to more varied settings and opening decisions.
 - Optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.
 - Browser-driven end-to-end tests (Playwright) on top of the server integration
