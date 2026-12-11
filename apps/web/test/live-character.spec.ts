@@ -40,6 +40,54 @@ test("older story entries load on demand from the History tab", async ({ page, r
   await expect(page.locator("#view-History").getByText(`Log entry ${STORY_PAGE_SIZE}`, { exact: true })).toBeVisible();
 });
 
+test.describe("phone layout", () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 320, height: 568 } });
+
+  test("players can join and navigate between their story, sheet, and encounter", async ({ page, request }) => {
+    const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+      data: { setting: "A barricaded road", tone: "heroic" },
+    }));
+    const fitsPhone = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+    await page.goto(`/#/play?code=${host.state.campaign.joinCode}`);
+    await expect(page.getByLabel("Table code")).toHaveValue(host.state.campaign.joinCode);
+    await fitsPhone();
+    await expect(page.getByLabel("Your name")).toHaveCSS("font-size", "16px");
+    await page.getByLabel("Your name").fill("Guard");
+    const joined = page.waitForResponse((response) => response.url().endsWith("/api/join"));
+    await page.getByRole("button", { name: "Join the table" }).tap();
+    const response = await joined;
+    expect(response.ok()).toBe(true);
+    const player = await response.json() as SessionResponse;
+    const name = "Thornwarden".repeat(3);
+    await json(await request.post("/api/table/characters", {
+      headers: { authorization: `Bearer ${player.token}` },
+      data: { name, className: "fighter", ancestry: "Human" },
+    }));
+    const character = page.getByRole("tab", { name: "Character" });
+    await character.tap();
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+    await fitsPhone();
+
+    const headers = { authorization: `Bearer ${host.token}` };
+    await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+    await json(await request.post("/api/table/combat/start", {
+      headers, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1 }] },
+    }));
+    await page.getByRole("tab", { name: "Story", exact: true }).tap();
+    const jump = page.getByRole("button", { name: "Jump to encounter" });
+    await expect(jump).toHaveCSS("min-height", "44px");
+    await jump.tap();
+    const encounter = page.getByRole("complementary", { name: "Encounter" });
+    await expect(encounter).toBeFocused();
+    await expect(encounter.getByRole("heading", { name: "Encounter positions" })).toBeInViewport();
+    await fitsPhone();
+    await encounter.getByRole("button", { name: "Back to story" }).tap();
+    await expect(jump).toBeFocused();
+    await expect(jump).toBeInViewport();
+  });
+});
+
 async function json<T>(response: APIResponse): Promise<T> {
   expect(response.ok(), await response.text()).toBe(true);
   return response.json();

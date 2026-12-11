@@ -1418,6 +1418,10 @@ button:disabled {
   padding-right: 2px;
 }
 
+.ghost-button.encounter-jump {
+  display: none;
+}
+
 .decision-dialog {
   width: min(36rem, calc(100% - 24px));
   max-height: calc(100dvh - 24px);
@@ -3296,15 +3300,31 @@ button:disabled {
     min-height: 0;
   }
 
-  .story-feed {
-    max-height: 58vh;
-    min-height: 320px;
+  .story-column .story-feed {
+    min-height: min(12rem, 36svh);
+    max-height: clamp(10rem, 48svh, 26rem);
+  }
+
+  :is(.primary-button, .ghost-button, .send-button, .mic-button, .table-tabs button, .theme-picker select) {
+    min-height: 44px;
   }
 
   .sidebar {
     height: auto;
     overflow: visible;
     padding-right: 0;
+  }
+
+  .ghost-button.encounter-jump {
+    display: inline-flex;
+  }
+
+  .encounter-return {
+    margin-bottom: 8px;
+  }
+
+  #table-encounter {
+    scroll-margin-top: 12px;
   }
 
   .app-header {
@@ -3347,7 +3367,7 @@ button:disabled {
   .role-cards,
   .campaign-grid,
   .split-main {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .how-strip {
@@ -3355,10 +3375,11 @@ button:disabled {
     gap: 16px;
   }
 
-  .topbar {
+  .topbar,
+  .form-page .topbar {
     flex-wrap: wrap;
     gap: 10px;
-    padding: 14px 20px;
+    padding: 12px 14px;
   }
 
   .topbar-actions {
@@ -3374,11 +3395,25 @@ button:disabled {
   }
 
   .form-card {
-    padding: 22px;
+    padding: clamp(16px, 5vw, 22px);
+    min-width: 0;
   }
 
-  .field-grid {
-    grid-template-columns: 1fr;
+  .field-grid,
+  .campaign-template-picker {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .field :is(input, select, textarea) {
+    font-size: max(16px, 0.9375rem);
+  }
+
+  .composer textarea {
+    font-size: max(16px, 0.96875rem);
+  }
+
+  :is(.table-page, .form-card, .reference-main) {
+    overflow-wrap: anywhere;
   }
 
   .dm-hero {
@@ -3398,23 +3433,68 @@ button:disabled {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .message-user {
-    max-width: 92%;
+  .table-workspace {
+    gap: 8px;
+    padding: 8px 10px 16px;
   }
 
-  .message-dm .rich-text {
-    font-size: 0.96875rem;
+  .table-tabs {
+    gap: 2px;
+  }
+
+  .table-tabs button {
+    flex: 1 1 auto;
+    padding: 6px 8px;
+  }
+
+  .app-header,
+  .header-actions {
+    gap: 6px;
+  }
+
+  .table-page:not(.table-page-stream) .header-actions .theme-picker {
+    /* Appearance is also available in the Settings tab. */
+    display: none;
+  }
+
+  .turn-banner,
+  .banner {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+
+  .story-column > :is(.story-narration, .composer, .combat-actions),
+  .story-feed {
+    padding-inline: 12px;
+  }
+
+  .decision-actions > button {
+    flex: 1 1 auto;
+  }
+
+  .composer-actions,
+  .stat-method-actions,
+  .combat-movement .combat-action-buttons {
+    flex-wrap: wrap;
+  }
+
+  .composer .send-button {
+    margin-inline-start: auto;
+  }
+
+  .message-user {
+    max-width: 92%;
   }
 
   .composer-hint {
     display: none;
   }
 
-  .campaign-heading p {
-    display: none;
+  .dice-overlay {
+    z-index: 30;
   }
 
-  .conn {
+  .campaign-heading p {
     display: none;
   }
 

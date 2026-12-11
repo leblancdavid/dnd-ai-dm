@@ -162,6 +162,8 @@ export default function TableView({ session, onLeave }: Props) {
   const spokenRef = useRef<Set<string>>(new Set());
   const storyRunRef = useRef<number>();
   const sessionRef = useRef(session);
+  const encounterRef = useRef<HTMLElement>(null);
+  const encounterJumpRef = useRef<HTMLButtonElement>(null);
   const previousSession = useRef<{ status: TableState["play"]["session"]["status"]; number: number } | null>(null);
   const sessionStatus = state?.play.session.status;
   const sessionNumber = state?.play.session.number;
@@ -1137,6 +1139,15 @@ export default function TableView({ session, onLeave }: Props) {
           {combat && tab !== "Story" && (
             <button type="button" className="ghost-button" onClick={() => setTab("Story")}>View encounter</button>
           )}
+          {combat && tab === "Story" && (
+            <button type="button" className="ghost-button encounter-jump" ref={encounterJumpRef}
+              aria-controls="table-encounter" onClick={() => {
+                encounterRef.current?.focus({ preventScroll: true });
+                encounterRef.current?.scrollIntoView({ block: "start" });
+              }}>
+              Jump to encounter
+            </button>
+          )}
           {!isDm && !myCharacter && !combat && tab === "Story" && !isMyDecision && (
             <button type="button" className="ghost-button" onClick={() => setTab("Character")}>Set up character</button>
           )}
@@ -1257,7 +1268,11 @@ export default function TableView({ session, onLeave }: Props) {
             )}
           </div>
           {combat && (
-            <aside className="sidebar" aria-label="Encounter">
+            <aside className="sidebar" id="table-encounter" aria-label="Encounter" ref={encounterRef} tabIndex={-1}>
+              <button type="button" className="ghost-button encounter-jump encounter-return"
+                onClick={() => encounterJumpRef.current?.focus()}>
+                Back to story
+              </button>
               {combat.layout && <EncounterLayoutPanel combat={combat} />}
               {isDm && (
                 <RequestCombatSave
