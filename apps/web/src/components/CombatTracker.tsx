@@ -1,5 +1,5 @@
 import type { CombatState, EndConcentrationInput, Player } from "@dnd/shared";
-import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero } from "@dnd/rules-engine";
+import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 interface Props {
@@ -24,6 +24,7 @@ export default function CombatTracker({
   onEndConcentration,
 }: Props) {
   const current = combat.combatants[combat.turnIndex] ?? null;
+  const waiting = Boolean(pendingCombatReaction(combat) || combat.turn?.pendingAttack);
 
   return (
     <div className="combat">
@@ -103,7 +104,7 @@ export default function CombatTracker({
                   <button
                     className="ghost-button"
                     type="button"
-                    disabled={busy || Boolean(combat.pendingShield || combat.turn?.pendingAttack)}
+                    disabled={busy || waiting}
                     onClick={() => onEndConcentration({ id: concentration.id, characterId: combatant.id })}
                   >
                     End concentration
@@ -134,7 +135,7 @@ export default function CombatTracker({
             type="button"
             className="ghost-button"
             onClick={onAdvance}
-            disabled={busy || Boolean(combat.pendingShield || combat.turn?.pendingAttack)}
+            disabled={busy || waiting}
           >
             {current?.kind === "pc" && isDying(current) ? "Roll death save" : "Advance turn"}
           </button>

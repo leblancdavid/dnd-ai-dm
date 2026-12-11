@@ -17,7 +17,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { combatTurn, isDying, lifeAtZero, pendingAbilityIncreases, prepareCapFor } from "@dnd/rules-engine";
+import { combatTurn, isDying, lifeAtZero, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel } from "../format";
 import { removeSession, saveSession, type StoredSession } from "../session";
@@ -29,7 +29,7 @@ import CampaignSessionPanel from "./CampaignSessionPanel";
 import CampaignJournal from "./CampaignJournal";
 import ChatGptModelPicker from "./ChatGptModelPicker";
 import SuppliesPanel from "./SuppliesPanel";
-import ShieldReactionPanel from "./ShieldReactionPanel";
+import AttackReactionPanel from "./AttackReactionPanel";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
@@ -426,9 +426,9 @@ export default function TableView({ session, onLeave }: Props) {
     state.characters.find((character) => character.id === state.me.characterId) ??
     state.characters.find((character) => character.playerId === state.me.id) ??
     null;
-  const pendingShield = combat?.pendingShield;
+  const pendingReaction = pendingCombatReaction(combat);
   const pendingAttack = combat?.turn?.pendingAttack;
-  const reactionTarget = state.characters.find(({ id }) => id === pendingShield?.targetId);
+  const reactionTarget = state.characters.find(({ id }) => id === pendingReaction?.targetId);
   const ownsReaction = reactionTarget?.playerId === state.me.id;
   const editingCharacter = editingCharacterId
     ? (state.characters.find(
@@ -458,7 +458,7 @@ export default function TableView({ session, onLeave }: Props) {
   const resolving = state.turn.mode === "resolving";
   const visibleTabs = isDm ? tableTabs : tableTabs.filter((name) => name !== "Host");
   const canAct =
-    !paused && !resolving && !pendingShield && !pendingAttack &&
+    !paused && !resolving && !pendingReaction && !pendingAttack &&
     (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !needsDeathSave));
   const joinUrl = `${window.location.origin}${window.location.pathname}#/play?code=${state.campaign.joinCode}`;
 
@@ -494,10 +494,10 @@ export default function TableView({ session, onLeave }: Props) {
     turnClass = "turn-resolving";
     turnKicker = "Resolving";
     turnText = "The Dungeon Master is rolling dice and narrating…";
-  } else if (pendingShield) {
+  } else if (pendingReaction) {
     turnClass = ownsReaction ? "turn-your" : "turn-wait";
-    turnKicker = ownsReaction ? "Your reaction" : "Shield reaction";
-    turnText = ownsReaction ? "Cast Shield or let the hit resolve." : `Waiting for ${reactionTarget?.name ?? "the targeted hero"} to respond.`;
+    turnKicker = ownsReaction ? "Your reaction" : "Attack reaction";
+    turnText = ownsReaction ? "Use your reaction or let the hit resolve." : `Waiting for ${reactionTarget?.name ?? "the targeted hero"} to respond.`;
   } else if (pendingAttack) {
     turnClass = isMyTurn ? "turn-your" : "turn-wait";
     turnKicker = "Bardic Inspiration";
@@ -803,7 +803,7 @@ export default function TableView({ session, onLeave }: Props) {
                   : paused ? "The session is paused."
                   : resolving ? "The Dungeon Master is resolving the scene…"
                   : decision ? decisionStatus
-                   : pendingShield ? "Waiting for a player reaction."
+                    : pendingReaction ? "Waiting for a player reaction."
                      : pendingAttack ? "Waiting for a Bardic Inspiration choice."
                   : "Follow along here and play on your own device."}
               </span>
@@ -816,7 +816,7 @@ export default function TableView({ session, onLeave }: Props) {
               </button>
             )}
             {combat && !paused && (
-               <button type="button" className="ghost-button" disabled={busy || resolving || Boolean(pendingShield || pendingAttack) || connection !== "live"}
+                <button type="button" className="ghost-button" disabled={busy || resolving || Boolean(pendingReaction || pendingAttack) || connection !== "live"}
                 onClick={() => void runControl(() => api.advanceTurn(session.token))}>
                 Advance turn
               </button>
@@ -947,15 +947,15 @@ export default function TableView({ session, onLeave }: Props) {
               visible={tab === "Story"}
             />
 
-            {pendingShield && reactionTarget && (isDm || ownsReaction) && (
-              <ShieldReactionPanel
-                key={pendingShield.id}
-                reaction={pendingShield}
+            {pendingReaction && reactionTarget && (isDm || ownsReaction) && (
+              <AttackReactionPanel
+                key={pendingReaction.id}
+                reaction={pendingReaction}
                 target={reactionTarget}
                 attackerName={current?.name ?? "The monster"}
                 isOwner={ownsReaction}
                 disabled={paused || resolving || busy}
-                onRespond={(input) => void runControl(() => api.shieldReaction(session.token, input))}
+                onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))}
               />
             )}
             {combat && isDm && pendingAttack && (
@@ -1247,6 +1247,7 @@ export default function TableView({ session, onLeave }: Props) {
               <SuppliesPanel
                 key={myCharacter.id}
                 character={myCharacter}
+                party={state.characters.filter((hero) => samePartyScene(myCharacter, hero, campaignSession.partyScenes))}
                 disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
                 onUse={(input) => void runControl(() => api.useSupplies(session.token, myCharacter.id, input))}
               />

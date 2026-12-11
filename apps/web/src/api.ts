@@ -24,7 +24,7 @@ import type {
   SeatInfo,
   SessionResponse,
   SessionStatus,
-  ShieldReactionInput,
+  CombatReactionInput,
   StartCombatInput,
   TableState,
   TakeFeatInput,
@@ -360,7 +360,7 @@ export const api = {
       token,
     ),
 
-  shieldReaction: (token: string, input: ShieldReactionInput) =>
+  combatReaction: (token: string, input: CombatReactionInput) =>
     request<{ ok: boolean; turn: TurnInfo }>(
       "/api/table/combat/reactions",
       { method: "POST", body: JSON.stringify(input) },

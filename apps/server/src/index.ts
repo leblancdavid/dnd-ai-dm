@@ -32,7 +32,7 @@ import {
   RecoveryInputSchema,
   RULESET,
   SendMessageSchema,
-  ShieldReactionInputSchema,
+  CombatReactionInputSchema,
   TakeFeatSchema,
   UpdateCharacterSchema,
   UpdatePlayerSchema,
@@ -57,7 +57,7 @@ import {
   type PlayerDecision,
   type RequestDecisionInput,
   type SessionResponse,
-  type ShieldReactionInput,
+  type CombatReactionInput,
   type TableEvent,
   type TableState,
   type TurnInfo,
@@ -83,20 +83,25 @@ import {
   encounterLayout,
   inspirationDie,
   inspirationTargets,
+  layOnHands,
+  layOnHandsTargets,
   isDying,
   lifeAtZero,
   prepareSpells,
+  pendingCombatReaction,
   recoverStableHero,
   removeCombatant,
   resolveMonsterTurn,
   resolveCombatDeathSave,
   resolvePlayerMove,
   resolveRetreat,
-  resolveShieldReaction,
+  resolveAttackReaction,
   rollDeathSave,
+  samePartyScene,
   spendCombatAction,
   spendBonusAction,
   spendClassUse,
+  spendActionSurge,
   spendSpellSlot,
   shieldSpellSlots,
   startCombat,
@@ -160,7 +165,7 @@ import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { buildTools, createToolContext } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const SHIELD_PENDING = "Resolve the pending Shield reaction first.";
+const REACTION_PENDING = "Resolve the pending attack reaction first.";
 const ATTACK_PENDING = "Finish the pending Bardic Inspiration attack first.";
 
 // The SSE endpoint carries its bearer token in the query string because
@@ -597,7 +602,7 @@ function deathSaveMessage(campaignId: string, save: NonNullable<ReturnType<typeo
 function persistMonsterTurn(
   campaignId: string,
   result: MonsterTurnResult,
-  reaction?: { input: ShieldReactionInput; updatedCaster?: Character },
+  reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge"; updatedCaster?: Character },
 ): void {
   const messages: ChatMessage[] = [];
   if (result.log) {
@@ -610,21 +615,21 @@ function persistMonsterTurn(
         result: result.action,
       }];
     }
-    const pending = result.state.pendingShield;
+    const pending = pendingCombatReaction(result.state);
     if (pending) {
       message.toolEvents.push({
-        name: "shield_trigger",
+        name: pending.kind === "shield" ? "shield_trigger" : "uncanny_dodge_trigger",
         input: { attackerId: pending.attackerId, targetId: pending.targetId },
         result: { attack: pending.attack, targetAc: pending.targetAc },
       });
     }
     if (reaction) {
       message.toolEvents.push({
-        name: "shield_reaction",
+        name: reaction.kind === "shield" ? "shield_reaction" : "uncanny_dodge_reaction",
         input: reaction.input,
         result: reaction.input.response === "cast"
           ? { response: "cast", slotLevel: reaction.input.slotLevel, bonusAc: SHIELD_AC_BONUS }
-          : { response: "pass" },
+          : { response: reaction.input.response },
       });
     }
     messages.push(message);
@@ -643,7 +648,9 @@ function persistMonsterTurn(
 function resolveEnemyTurn(campaignId: string, combat: CombatState) {
   return resolveMonsterTurn(combat, undefined, (target) => {
     const character = getCharacterById(target.id);
-    return Boolean(character?.playerId && shieldSpellSlots(character).length);
+    if (!character?.playerId) return undefined;
+    if (character.className === "rogue" && character.level >= 5) return "uncanny-dodge";
+    return shieldSpellSlots(character).length > 0 ? "shield" : undefined;
   }, getCampaignPlay(campaignId).session.difficulty);
 }
 
@@ -665,7 +672,7 @@ function runMonsterTurns(campaignId: string): void {
     broadcastState(campaignId);
     broadcastTurn(campaignId);
 
-    if (result.outcome !== "ongoing" || result.state.pendingShield) return;
+    if (result.outcome !== "ongoing" || pendingCombatReaction(result.state)) return;
   }
 }
 
@@ -1653,7 +1660,7 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
     return reply.code(403).send({ error: "You can only remove your own character." });
   }
   const combat = getCombat(auth.campaign.id);
-  if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (combat?.active && combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   if (!isHost && combat?.active) {
     return reply
@@ -1943,7 +1950,7 @@ app.delete("/api/table/players/:id", async (request, reply) => {
   const { id } = request.params as { id: string };
   const { session } = getCampaignPlay(auth.campaign.id);
   const combat = getCombat(auth.campaign.id);
-  if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (combat?.active && combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   if ((session.decision && !emptyAutomaticDecision(session.decision) && decisionPlayerIds(session.decision).includes(id)) ||
     (session.status === "paused" && combat?.active)) {
@@ -2040,7 +2047,7 @@ app.post("/api/table/actions", async (request, reply) => {
   }
 
   const pendingCombat = getCombat(campaignId);
-  if (pendingCombat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (pendingCombatReaction(pendingCombat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (pendingCombat?.active && pendingCombat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const turn = computeTurn(campaignId);
   if (turn.mode === "exploration" && auth.player.role === "player") {
@@ -2107,15 +2114,20 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
   const blocked = playBlocked(campaignId);
   if (blocked) return reply.code(409).send({ error: blocked });
   if (resolving.has(campaignId)) return reply.code(409).send({ error: "Wait for the current action to resolve." });
-  const input = ShieldReactionInputSchema.parse(request.body);
+  const input = CombatReactionInputSchema.parse(request.body);
   const combat = getCombat(campaignId);
-  if (!combat?.active || combat.pendingShield?.id !== input.id) {
+  const pending = pendingCombatReaction(combat);
+  if (!combat?.active || !pending || pending.id !== input.id) {
     return reply.code(409).send({ error: "That reaction is no longer pending." });
   }
-  const character = getCharacterById(combat.pendingShield.targetId);
+  const character = getCharacterById(pending.targetId);
   if (!character || character.campaignId !== campaignId) return reply.code(409).send({ error: "The target is no longer at this table." });
   if (character.playerId !== auth.player.id && !(auth.player.role === "dm" && input.response === "pass")) {
-    return reply.code(403).send({ error: "Only the targeted hero's owner can cast Shield or pass. The host can pass on their behalf." });
+    return reply.code(403).send({ error: "Only the targeted hero's owner can use the reaction. The host can pass on their behalf." });
+  }
+  const response = input.response === "cast" ? "shield" : input.response;
+  if (response !== "pass" && pending.kind !== response) {
+    return reply.code(409).send({ error: "That reaction was not offered." });
   }
   let updatedCaster: Character | undefined;
   if (input.response === "cast") {
@@ -2126,9 +2138,12 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     if (!spent.ok) return reply.code(409).send({ error: spent.error });
     updatedCaster = spent.character;
   }
-  const result = resolveShieldReaction(combat, input.response === "cast", undefined, getCampaignPlay(campaignId).session.difficulty);
+  if (input.response === "uncanny-dodge" && (character.className !== "rogue" || character.level < 5)) {
+    return reply.code(409).send({ error: "Uncanny Dodge requires a level 5 rogue." });
+  }
+  const result = resolveAttackReaction(combat, response, undefined, getCampaignPlay(campaignId).session.difficulty);
   if (!result) return reply.code(409).send({ error: "That reaction cannot be resolved." });
-  persistMonsterTurn(campaignId, result, { input, updatedCaster });
+  persistMonsterTurn(campaignId, result, { input, kind: pending.kind, updatedCaster });
   runMonsterTurns(campaignId);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
@@ -2151,7 +2166,7 @@ app.post("/api/table/combat/concentration/end", async (request, reply) => {
   if (blocked) return reply.code(409).send({ error: blocked });
   if (resolving.has(campaignId)) return reply.code(409).send({ error: "Wait for the current action to resolve." });
   const combat = getCombat(campaignId);
-  if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (combat?.active && combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const caster = combat?.combatants.find(({ id }) => id === characterId);
   if (!combat?.active || caster?.concentration?.id !== id) {
@@ -2186,7 +2201,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     return reply.code(409).send({ error: "The turn is still resolving." });
   }
   const combat = getCombat(campaignId);
-  if (combat?.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   const actor = combat ? currentCombatant(combat) : null;
   if (!combat?.active || !actor) return reply.code(409).send({ error: "There is no active combat turn." });
   const character = getCharacterById(actor.id);
@@ -2265,6 +2280,34 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         });
       }
       message = dmMessage(campaignId, departure.log);
+    } else if (input.kind === "action-surge") {
+      const turn = combatTurn(combat);
+      if (turn.actionSurged) return { error: "Action Surge can only be used once per turn." };
+      const updated = spendActionSurge(character);
+      if (!updated) return { error: "No Action Surge uses are available." };
+      updateCharacter(updated);
+      persistCombat(campaignId, { ...combat, turn: { ...turn, actionSurged: true } });
+      message = dmMessage(campaignId, `${actor.name} uses Action Surge to gain another action.`);
+    } else if (input.kind === "lay-on-hands") {
+      const target = layOnHandsTargets(combat, actor).find(({ id }) => id === input.targetId);
+      const recipient = target && getCharacterById(target.id);
+      if (!target || !recipient || recipient.campaignId !== campaignId) return { error: "Choose a wounded hero within 5 feet." };
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      const result = layOnHands(character, recipient, input.points);
+      if (!result.ok) return { error: result.error };
+      updateCharacter(result.caster);
+      if (result.target.id !== character.id) updateCharacter(result.target);
+      persistCombat(campaignId, {
+        ...combat,
+        turn: spent.turn,
+        combatants: combat.combatants.map((candidate) => candidate.id === target.id
+          ? withCombatantVitality(candidate, result.target) : candidate),
+      });
+      message = {
+        ...dmMessage(campaignId, `${actor.name} uses Lay on Hands to restore ${input.points} HP to ${target.name}.`),
+        toolEvents: [{ name: "lay-on-hands", input, result: { hpRestored: input.points } }],
+      };
     } else if (input.kind === "rage" || input.kind === "end-rage" || input.kind === "inspire") {
       const spent = spendBonusAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
@@ -2419,15 +2462,45 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     return reply.code(409).send({ error: "Use supplies during free play." });
   }
   const input = UseSuppliesSchema.parse(request.body);
+  if (input.kind === "lay-on-hands") {
+    if (input.revision !== characterSupplies(character).revision) {
+      return reply.code(409).send({ error: "Supplies changed. Try again from the updated sheet." });
+    }
+    const recipient = getCharacterById(input.targetId);
+    if (!recipient || recipient.campaignId !== campaignId) return reply.code(404).send({ error: "Hero not found." });
+    if (!samePartyScene(character, recipient, getCampaignPlay(campaignId).session.partyScenes)) {
+      return reply.code(409).send({ error: "The recipient is in a different scene." });
+    }
+    const result = layOnHands(character, recipient, input.points);
+    if (!result.ok) return reply.code(409).send({ error: result.error });
+    const message = {
+      ...dmMessage(campaignId, `${character.name} uses Lay on Hands to restore ${input.points} HP to ${recipient.name}.`),
+      toolEvents: [{ name: "lay-on-hands", input, result: { hpRestored: input.points } }],
+    };
+    inTransaction(() => {
+      updateCharacter(result.caster);
+      if (result.target.id !== character.id) updateCharacter(result.target);
+      insertMessage(message);
+      touchCampaign(campaignId);
+    });
+    broadcast(campaignId, { type: "message", message });
+    broadcastState(campaignId);
+    return result.caster;
+  }
   const result = useSupplies(character, input);
   if (!result.ok) return reply.code(409).send({ error: result.error });
   const hpRestored = result.target.hp - character.hp;
   const regainedWind = "regainedSecondWind" in result && result.regainedSecondWind;
   const regainedPact = "regainedPactSlots" in result && result.regainedPactSlots;
   const regainedInspiration = "regainedInspiration" in result && result.regainedInspiration;
-  const healing = input.kind !== "equip" && (hpRestored > 0 || (!regainedWind && !regainedPact && !regainedInspiration)) ? ` and regains ${hpRestored} HP` : "";
-  const recovery = regainedWind ? " Second Wind is available again." : regainedPact ? " Pact Magic slots are restored."
-    : regainedInspiration ? " Bardic Inspiration uses are restored." : "";
+  const regainedSurge = "regainedActionSurge" in result && result.regainedActionSurge;
+  const healing = input.kind !== "equip" && (hpRestored > 0 || (!regainedWind && !regainedPact && !regainedInspiration && !regainedSurge)) ? ` and regains ${hpRestored} HP` : "";
+  const recovery = [
+    regainedWind && " Second Wind is available again.",
+    regainedPact && " Pact Magic slots are restored.",
+    regainedInspiration && " Bardic Inspiration uses are restored.",
+    regainedSurge && " Action Surge uses are restored.",
+  ].filter(Boolean).join("");
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
     toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored } }],
@@ -2513,7 +2586,7 @@ app.post("/api/table/advance", async (request, reply) => {
     return reply.code(409).send({ error: "There is no active combat." });
   }
 
-  if (combat.pendingShield) return reply.code(409).send({ error: SHIELD_PENDING });
+  if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const current = currentCombatant(combat);
   if (current?.kind === "monster") {

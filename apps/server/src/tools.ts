@@ -60,6 +60,7 @@ import {
   encounterDistance,
   encounterLayout,
   parseDice,
+  pendingCombatReaction,
   rollAttack,
   rollD20,
   rollDice,
@@ -295,7 +296,7 @@ export function buildTools(
     if (combat?.active) {
       const target = findCombatant(targetId);
       if (!target) return null;
-      if (combat.turn?.pendingAttack) return null;
+      if (pendingCombatReaction(combat) || combat.turn?.pendingAttack) return null;
       const { target: damaged, concentration, damage } = resolveCombatDamage(target, amount, critical, undefined, damageType);
       const wounded = afterDamage ? afterDamage(damaged) : damaged;
       ctx.saveCombat({
@@ -576,6 +577,7 @@ export function buildTools(
         if (!combat?.active) {
           return fail("There is no active combat. Call start_combat first.");
         }
+        if (pendingCombatReaction(combat)) return fail("Resolve the pending attack reaction first.");
         const additions = Array.from({ length: count }, () => {
           const monster = createMonsterCombatant(kind);
           return combat.layout ? { ...monster, zoneId: combat.layout.enemyStart } : monster;
@@ -736,7 +738,7 @@ export function buildTools(
         reason: z.string().describe("Source of the damage."),
       }),
       execute: async ({ targetId, amount, damageType, reason }) => {
-        if (ctx.combat?.turn?.pendingAttack) return fail("Finish the pending attack roll first.");
+        if (pendingCombatReaction(ctx.combat) || ctx.combat?.turn?.pendingAttack) return fail("Finish the pending attack first.");
         const wounded = damageTarget(targetId, amount, false, damageType);
         if (!wounded) return fail(`Unknown target "${targetId}". Valid ids: ${validTargetIds()}.`);
         const status = wounded.life ? ` (${wounded.life.status})` : wounded.downed ? " (down)" : "";
@@ -758,7 +760,7 @@ export function buildTools(
         reason: z.string().describe("Source of the healing."),
       }),
       execute: async ({ targetId, amount, reason }) => {
-        if (ctx.combat?.turn?.pendingAttack) return fail("Finish the pending attack roll first.");
+        if (pendingCombatReaction(ctx.combat) || ctx.combat?.turn?.pendingAttack) return fail("Finish the pending attack first.");
         const before = ctx.combat?.active ? findCombatant(targetId) : findCharacter(targetId);
         const restored = healTarget(targetId, amount);
         if (!restored || !before) return fail("Choose a living target; healing cannot revive the dead.");
@@ -814,6 +816,7 @@ export function buildTools(
         }
 
         const combat = ctx.combat?.active ? ctx.combat : null;
+        if (pendingCombatReaction(combat)) return fail("Resolve the pending attack reaction first.");
         if (spell.concentration && !combat) return fail(`${spell.name} is tracked during combat only.`);
         if (spell.areaRadiusFeet) {
           if (!combat?.layout) return fail(`${spell.name} needs a positioned encounter.`);
@@ -1157,7 +1160,7 @@ export function buildTools(
         if (ctx.actor.role !== "dm") return fail("Players end their own turn using End turn.");
         const combat = ctx.combat;
         if (!combat?.active) return fail("There is no active combat.");
-        if (combat.turn?.pendingAttack) return fail("Finish the pending attack roll first.");
+        if (pendingCombatReaction(combat) || combat.turn?.pendingAttack) return fail("Finish the pending attack first.");
 
         const currentCombatantResult = currentCombatant(combat);
         if (currentCombatantResult?.kind === "monster") {

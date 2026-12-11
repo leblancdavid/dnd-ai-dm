@@ -1638,6 +1638,165 @@ describe("structured combat", () => {
     assert.equal(next.characters[0].supplies?.rageSpent, 1);
   });
 
+  it("uses separate Attack actions for Action Surge and recovers it at full HP on a short rest", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A training yard", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const initial = (await api("POST", "/api/table/characters", {
+      token, body: { name: "Ada", className: "fighter", ancestry: "Human" },
+    })).body as Character;
+    const promoted = await api("POST", `/api/table/characters/${initial.id}/xp`, {
+      token: host.token, body: { amount: 6_500 },
+    });
+    assert.equal(promoted.status, 200);
+    const hero = (promoted.body as { character: Character }).character;
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const target = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const turnId = combatTurn(combat).id;
+    const act = (body: object) => api("POST", "/api/table/combat/actions", { token, body: { ...body, turnId } });
+    t.mock.method(Math, "random", () => 0.6);
+    const attack = { kind: "attack", targetId: target.id };
+    assert.equal((await act(attack)).status, 200);
+    assert.equal((await act(attack)).status, 200);
+    assert.equal((await act(attack)).status, 409);
+    assert.equal((await act({ kind: "action-surge" })).status, 200);
+    assert.equal((await act({ kind: "action-surge" })).status, 409);
+    assert.equal((await act(attack)).status, 200);
+    assert.equal((await act(attack)).status, 200);
+    assert.equal((await act(attack)).status, 409);
+    const after = await table(token);
+    assert.equal(after.combat?.turn?.weaponAttacks, 2);
+    assert.equal(after.combat?.turn?.surgeWeaponAttacks, 2);
+    assert.equal(after.combat?.turn?.bonusActionUsed, undefined);
+    assert.equal(after.characters[0].supplies?.actionSurgeSpent, 1);
+    assert.equal((await api("POST", "/api/table/end-combat", { token: host.token })).status, 200);
+    const rested = await api("POST", `/api/table/characters/${hero.id}/supplies`, {
+      token, body: { kind: "short-rest", hitDice: 0, revision: after.characters[0].supplies?.revision },
+    });
+    assert.equal(rested.status, 200);
+    assert.equal((rested.body as Character).supplies?.actionSurgeSpent, 0);
+  });
+
+  it("spends the same Lay on Hands pool in combat and free play", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A roadside shrine", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const join = async (name: string, className: "paladin" | "fighter") => {
+      const { token } = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
+      assert.equal(created.status, 200);
+      return { token, hero: created.body as Character };
+    };
+    const paladin = await join("Bri", "paladin");
+    const ally = await join("Ada", "fighter");
+    const downed: Character = { ...ally.hero, hp: 0, life: { status: "dying", failures: 0, successes: 0 } };
+    const initiative = [0.99, 0.5, 0];
+    const combat = startCombat({
+      characters: [paladin.hero, downed], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift() ?? 0,
+    });
+    const { saveCombat, updateCharacter } = await import("../src/db");
+    updateCharacter(downed);
+    const recipient = combat.combatants.find(({ id }) => id === ally.hero.id)!;
+    recipient.zoneId = "enemy";
+    saveCombat(host.state.campaign.id, combat);
+    const heal = (points: number) => api("POST", "/api/table/combat/actions", {
+      token: paladin.token, body: { kind: "lay-on-hands", turnId: combatTurn(combat).id, targetId: ally.hero.id, points },
+    });
+    assert.equal((await heal(3)).status, 409);
+    recipient.zoneId = "middle";
+    saveCombat(host.state.campaign.id, combat);
+    assert.equal((await heal(6)).status, 409);
+    assert.equal((await heal(3)).status, 200);
+    assert.equal((await heal(1)).status, 409);
+    const after = await table(paladin.token);
+    const rescued = after.combat?.combatants.find(({ id }) => id === ally.hero.id);
+    assert.equal(rescued?.hp, 3);
+    assert.equal(rescued?.life, undefined);
+    assert.ok(!rescued?.conditions.includes("unconscious"));
+    const caster = after.characters.find(({ id }) => id === paladin.hero.id)!;
+    assert.equal(caster.supplies?.layOnHandsSpent, 3);
+    assert.equal((await api("POST", "/api/table/end-combat", { token: host.token })).status, 200);
+
+    const healOutside = (revision: number, points: number) => api("POST", `/api/table/characters/${paladin.hero.id}/supplies`, {
+      token: paladin.token,
+      body: { kind: "lay-on-hands", revision, points, targetId: ally.hero.id },
+    });
+    assert.equal((await healOutside(0, 2)).status, 409);
+    assert.equal((await healOutside(1, 3)).status, 409);
+    assert.equal((await healOutside(1, 2)).status, 200);
+    const final = await table(paladin.token);
+    assert.equal(final.characters.find(({ id }) => id === paladin.hero.id)?.supplies?.layOnHandsSpent, 5);
+    assert.equal(final.characters.find(({ id }) => id === ally.hero.id)?.hp, 5);
+  });
+
+  it("restores a pending Uncanny Dodge and halves the hit without rolling the attack again", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "An ogre den", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const join = async (name: string, className: "rogue" | "fighter") => {
+      const { token } = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
+      assert.equal(created.status, 200);
+      return { token, hero: created.body as Character };
+    };
+    const rogue = await join("Rio", "rogue");
+    const fighter = await join("Ada", "fighter");
+    const promoted = await api("POST", `/api/table/characters/${rogue.hero.id}/xp`, {
+      token: host.token, body: { amount: 6_500 },
+    });
+    assert.equal(promoted.status, 200);
+    const hero = (promoted.body as { character: Character }).character;
+    const initiative = [0, 0.5, 0.99];
+    const combat = startCombat({
+      characters: [hero, fighter.hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => initiative.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const random = t.mock.method(Math, "random", () => 0.75);
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const waiting = await table(rogue.token);
+    const pending = waiting.combat?.pendingReaction;
+    assert.equal(pending?.kind, "uncanny-dodge");
+    assert.equal(pending.targetId, hero.id);
+    assert.equal(waiting.characters.find(({ id }) => id === hero.id)?.hp, hero.hp);
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 409);
+    const backedUp = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backedUp.body });
+    assert.equal(restored.status, 201);
+    const copy = (restored.body as SessionResponse).state.combat?.pendingReaction;
+    assert.deepEqual(copy?.attack, pending.attack);
+    assert.notEqual(copy?.targetId, pending.targetId);
+    assert.notEqual(copy?.id, pending.id);
+    const react = (token: string, response: string) => api("POST", "/api/table/combat/reactions", {
+      token, body: { id: pending.id, response, ...(response === "cast" && { slotLevel: 1 }) },
+    });
+    assert.equal((await react(host.token, "uncanny-dodge")).status, 403);
+    assert.equal((await react(rogue.token, "cast")).status, 409);
+    const beforeDamage = random.mock.callCount();
+    assert.equal((await react(rogue.token, "uncanny-dodge")).status, 200);
+    assert.equal(random.mock.callCount() - beforeDamage, 2);
+    assert.equal((await react(rogue.token, "uncanny-dodge")).status, 409);
+    const after = await table(rogue.token);
+    assert.equal(after.combat?.pendingReaction, undefined);
+    const defender = after.combat?.combatants.find(({ id }) => id === hero.id);
+    assert.equal(defender?.hp, hero.hp - 9);
+    assert.equal(defender?.reactionSpent, true);
+  });
+
   it("validates targets, spends separate turn resources once, and restores the budget from a backup", async () => {
     const hostResult = await api("POST", "/api/campaigns", {
       body: { setting: "A ruined watchtower", tone: "heroic" },

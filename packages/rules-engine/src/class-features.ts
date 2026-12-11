@@ -1,6 +1,7 @@
-import { characterSupplies, type Character, type Combatant, type CombatState } from "@dnd/shared";
+import { characterSupplies, type Character, type Combatant, type CombatState, type PartyScenes } from "@dnd/shared";
 import { abilityModifier, type RollMode } from "./dice";
 import { encounterDistance } from "./encounter-layout";
+import { healHero, lifeAtZero } from "./vitality";
 
 export function rageUses(level: number): number {
   if (level >= 20) return Infinity;
@@ -37,6 +38,56 @@ export function spendClassUse(character: Character, feature: "rage" | "inspirati
   if (character.className !== (isRage ? "barbarian" : "bard") || character.hp <= 0 || used >= limit) return null;
   if (!Number.isFinite(limit)) return character;
   return { ...character, supplies: { ...supplies, [field]: used + 1, revision: supplies.revision + 1 } };
+}
+
+export function actionSurgeRemaining(character: Pick<Character, "className" | "level" | "supplies">): number {
+  if (character.className !== "fighter" || character.level < 2) return 0;
+  return Math.max(0, (character.level >= 17 ? 2 : 1) - (character.supplies?.actionSurgeSpent ?? 0));
+}
+
+export function spendActionSurge(character: Character): Character | null {
+  if (character.hp <= 0 || !actionSurgeRemaining(character)) return null;
+  const supplies = characterSupplies(character);
+  return {
+    ...character, supplies: {
+      ...supplies, revision: supplies.revision + 1, actionSurgeSpent: (supplies.actionSurgeSpent ?? 0) + 1,
+    },
+  };
+}
+
+export function layOnHandsRemaining(character: Pick<Character, "className" | "level" | "supplies">): number {
+  return character.className === "paladin" ? Math.max(0, 5 * character.level - (character.supplies?.layOnHandsSpent ?? 0)) : 0;
+}
+
+export function layOnHands(caster: Character, target: Character, points: number) {
+  if (caster.hp <= 0 || !Number.isInteger(points) || points < 1 || points > layOnHandsRemaining(caster)) {
+    return { ok: false as const, error: "The paladin does not have enough Lay on Hands points available." };
+  }
+  if (lifeAtZero(target)?.status === "dead" || points > target.maxHp - target.hp) {
+    return { ok: false as const, error: "Choose a living hero and spend no more than their missing hit points." };
+  }
+  const supplies = characterSupplies(caster);
+  const updated = {
+    ...caster, supplies: {
+      ...supplies, revision: supplies.revision + 1, layOnHandsSpent: (supplies.layOnHandsSpent ?? 0) + points,
+    },
+  };
+  const healed = healHero(caster.id === target.id ? updated : target, points);
+  return { ok: true as const, caster: caster.id === target.id ? healed : updated, target: healed };
+}
+
+export function layOnHandsTargets(state: CombatState, source: Combatant): Combatant[] {
+  return state.combatants.filter((target) => target.kind === "pc" && !target.withdrawn &&
+    target.hp < target.maxHp && lifeAtZero(target)?.status !== "dead" &&
+    (encounterDistance(state, source, target) ?? 0) <= 5);
+}
+
+export function samePartyScene(caster: Character, target: Character, scenes?: PartyScenes): boolean {
+  if (caster.id === target.id || !scenes?.length) return true;
+  const casterId = caster.playerId;
+  const targetId = target.playerId;
+  return Boolean(casterId && targetId && scenes.some(({ playerIds }) =>
+    playerIds.includes(casterId) && playerIds.includes(targetId)));
 }
 
 export function inspirationTargets(state: CombatState, source: Combatant): Combatant[] {

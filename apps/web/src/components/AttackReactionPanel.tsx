@@ -1,32 +1,34 @@
 import { useState } from "react";
-import type { Character, PendingShieldReaction, ShieldReactionInput } from "@dnd/shared";
+import type { Character, CombatReactionInput, PendingCombatReaction } from "@dnd/shared";
 import { SHIELD_AC_BONUS, remainingSlots, shieldSpellSlots } from "@dnd/rules-engine";
 
 interface Props {
-  reaction: PendingShieldReaction;
+  reaction: PendingCombatReaction;
   target: Character;
   attackerName: string;
   isOwner: boolean;
   disabled: boolean;
-  onRespond: (input: ShieldReactionInput) => void;
+  onRespond: (input: CombatReactionInput) => void;
 }
 
-export default function ShieldReactionPanel({ reaction, target, attackerName, isOwner, disabled, onRespond }: Props) {
+export default function AttackReactionPanel({ reaction, target, attackerName, isOwner, disabled, onRespond }: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
-  const slots = isOwner ? shieldSpellSlots(target) : [];
+  const shield = reaction.kind === "shield";
+  const label = shield ? "Shield reaction" : "Uncanny Dodge";
+  const slots = isOwner && shield ? shieldSpellSlots(target) : [];
   const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
   const critical = reaction.attack.natural === 20;
   const stillHits = reaction.attack.total >= reaction.targetAc + SHIELD_AC_BONUS;
 
   return (
-    <section className="combat-actions" aria-label="Shield reaction">
-      <strong>Shield reaction</strong>
+    <section className="combat-actions" aria-label={label}>
+      <strong>{label}</strong>
       <p>
         {attackerName} rolled {reaction.attack.total} against {target.name}&rsquo;s AC {reaction.targetAc}.
-        {critical && " A natural 20 still hits through Shield."}
-        {!critical && stillHits && " This roll still hits through Shield."}
+        {shield && critical && " A natural 20 still hits through Shield."}
+        {shield && !critical && stillHits && " This roll still hits through Shield."}
       </p>
-      {isOwner && (
+      {isOwner && shield && (
         <>
           <p className="muted small">Shield adds +{SHIELD_AC_BONUS} AC against this attack and until your next turn.</p>
           <label className="field">
@@ -38,10 +40,17 @@ export default function ShieldReactionPanel({ reaction, target, attackerName, is
           </label>
         </>
       )}
+      {isOwner && !shield && <p className="muted small">Use your reaction to halve this attack’s damage.</p>}
       <div className="decision-actions">
         {slot !== undefined && (
           <button className="primary-button" type="button" disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "cast", slotLevel: slot })}>
             Cast Shield
+          </button>
+        )}
+        {isOwner && !shield && (
+          <button className="primary-button" type="button" disabled={disabled}
+            onClick={() => onRespond({ id: reaction.id, response: "uncanny-dodge" })}>
+            Use Uncanny Dodge
           </button>
         )}
         <button className="ghost-button" type="button" disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "pass" })}>

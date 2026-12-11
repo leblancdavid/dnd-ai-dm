@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { characterSupplies, type Character, type CombatActionInput, type CombatState } from "@dnd/shared";
 import {
+  actionSurgeRemaining,
   characterSpells,
   characterWeapon,
   combatActionTargets,
@@ -12,6 +13,8 @@ import {
   inspirationDie,
   inspirationTargets,
   inspirationUses,
+  layOnHandsRemaining,
+  layOnHandsTargets,
   opportunityAttackers,
   remainingMovement,
   remainingSlots,
@@ -27,6 +30,7 @@ import {
   supportsCombatSpell,
   weaponAttacksPerAction,
 } from "@dnd/rules-engine";
+import LayOnHandsControls from "./LayOnHandsControls";
 
 interface Props {
   character: Character;
@@ -56,6 +60,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const origin = origins.find(({ id }) => id === selectionId);
   const areaTargets = origin && areaSpell ? spellAreaTargets(combat, origin.id, areaSpell) : [];
   const budget = choice === "attack" ? spendWeaponAttack(turn, character) : spendCombatAction(turn, spell);
+  const actionAvailable = spendCombatAction(turn).ok;
   const targets = stabilize ? allies : combatActionTargets(combat, spell);
   const weapon = characterWeapon(character);
   const canBeReckless = character.className === "barbarian" && character.level >= 2 && weapon.ability === "str" && !weapon.range;
@@ -64,6 +69,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const bardTarget = bardTargets.find(({ id }) => id === inspirationTarget);
   const bardUses = Math.max(0, inspirationUses(character) - (supplies.inspirationSpent ?? 0));
   const rageRemaining = Math.max(0, rageUses(character.level) - (supplies.rageSpent ?? 0));
+  const surgeRemaining = actionSurgeRemaining(character);
   const range = stabilize ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
   const targetOptions = targets.map((candidate) => {
     const distance = actor ? encounterDistance(combat, actor, candidate) : null;
@@ -122,21 +128,35 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         <span>
           {turn.weaponAttacks && weaponAttacksPerAction(character) > 1
             ? `Attacks ${turn.weaponAttacks}/${weaponAttacksPerAction(character)}`
-            : `Action ${turn.action ? "used" : "available"}`} · Bonus action {bonusUsed ? "used" : "available"}
+            : `Action ${turn.action ? "used" : "available"}`}
+          {turn.actionSurged && ` · Surge action ${turn.surgeAction ? "used" : "available"}`}
+          {turn.surgeWeaponAttacks ? ` (${turn.surgeWeaponAttacks}/${weaponAttacksPerAction(character)} attacks)` : ""}
+          {" · "}Bonus action {bonusUsed ? "used" : "available"}
         </span>
       </div>
       <button
         className="ghost-button"
         type="button"
-        disabled={disabled || Boolean(turn.action)}
+        disabled={disabled || !actionAvailable}
         onClick={() => onAction({ kind: "dodge", turnId: turn.id })}
       >
         Dodge (action)
       </button>
       {supplies.healingPotions > 0 && (
-        <button className="ghost-button" type="button" disabled={disabled || Boolean(turn.action) || !injured} onClick={() => onAction({ kind: "drink-potion", turnId: turn.id })}>
+        <button className="ghost-button" type="button" disabled={disabled || !actionAvailable || !injured} onClick={() => onAction({ kind: "drink-potion", turnId: turn.id })}>
           Drink potion (action)
         </button>
+      )}
+      {character.className === "fighter" && character.level >= 2 && (
+        <button className="ghost-button" type="button" disabled={disabled || turn.actionSurged || surgeRemaining === 0}
+          onClick={() => onAction({ kind: "action-surge", turnId: turn.id })}>
+          {turn.actionSurged ? "Action Surge used this turn" : `Action Surge (${surgeRemaining} left)`}
+        </button>
+      )}
+      {character.className === "paladin" && actor && (
+        <LayOnHandsControls targets={layOnHandsTargets(combat, actor)} remaining={layOnHandsRemaining(character)}
+          disabled={disabled || !actionAvailable}
+          onHeal={(targetId, points) => onAction({ kind: "lay-on-hands", turnId: turn.id, targetId, points })} />
       )}
       {character.className === "fighter" && (
         <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
@@ -191,13 +211,13 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
                 expectedMovementSpent: turn.movementSpent ?? 0,
               });
             }}>Move</button>
-            <button className="ghost-button" type="button" disabled={disabled || Boolean(turn.action)} onClick={() => onAction({ kind: "dash", turnId: turn.id })}>
+            <button className="ghost-button" type="button" disabled={disabled || !actionAvailable} onClick={() => onAction({ kind: "dash", turnId: turn.id })}>
               Dash (action)
             </button>
             <button
               className="ghost-button"
               type="button"
-              disabled={disabled || Boolean(turn.action)}
+              disabled={disabled || !actionAvailable}
               onClick={() => onAction({ kind: "disengage", turnId: turn.id })}
             >
               Disengage (action)

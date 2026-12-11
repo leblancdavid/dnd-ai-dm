@@ -1,19 +1,22 @@
 import { useState } from "react";
 import { characterSupplies, GearKeySchema, type Character, type UseSuppliesInput } from "@dnd/shared";
-import { canEquipArmor, CLASS_PRESETS, gearName, isGearWeapon } from "@dnd/rules-engine";
+import { canEquipArmor, CLASS_PRESETS, gearName, isGearWeapon, layOnHandsRemaining, lifeAtZero } from "@dnd/rules-engine";
+import LayOnHandsControls from "./LayOnHandsControls";
 
 interface Props {
   character: Character;
+  party: Character[];
   disabled: boolean;
   onUse: (input: UseSuppliesInput) => void;
 }
 
-export default function SuppliesPanel({ character, disabled, onUse }: Props) {
+export default function SuppliesPanel({ character, party, disabled, onUse }: Props) {
   const [dice, setDice] = useState(1);
-  const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, equipment } = characterSupplies(character);
+  const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, actionSurgeSpent, equipment } = characterSupplies(character);
   const remaining = Math.max(0, character.level - hitDiceSpent);
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
-  const hasShortRestRecovery = secondWindSpent || (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
+  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent) ||
+    (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
     (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent));
   const minimumDice = hasShortRestRecovery ? 0 : 1;
   const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || hasShortRestRecovery);
@@ -47,6 +50,11 @@ export default function SuppliesPanel({ character, disabled, onUse }: Props) {
         <button className="ghost-button" type="button" disabled={!canHeal || secondWindSpent} onClick={() => onUse({ kind: "second-wind", revision })}>
           {secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind"}
         </button>
+      )}
+      {character.className === "paladin" && (
+        <LayOnHandsControls targets={party.filter((hero) => hero.hp < hero.maxHp && lifeAtZero(hero)?.status !== "dead")}
+          remaining={layOnHandsRemaining(character)} disabled={disabled || character.hp === 0}
+          onHeal={(targetId, points) => onUse({ kind: "lay-on-hands", revision, targetId, points })} />
       )}
       <form className="journal-controls" onSubmit={(event) => {
         event.preventDefault();

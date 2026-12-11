@@ -1,4 +1,4 @@
-import type { Ability, CampaignDifficulty, Character, Combatant, CombatConcentration, CombatState, CombatTurn, DamageType, EncounterLayout } from "@dnd/shared";
+import type { Ability, CampaignDifficulty, Character, Combatant, CombatConcentration, CombatState, CombatTurn, DamageType, EncounterLayout, PendingCombatReaction } from "@dnd/shared";
 import {
   abilityModifier,
   attackHits,
@@ -157,17 +157,17 @@ export function spendCombatAction(
   }
   if (spell?.castingTime === "bonus action") {
     if (turn.bonusSpell || turn.bonusActionUsed) return { ok: false, error: "Your bonus action has already been used." };
-    if (turn.action === "leveled-spell") {
+    if (turn.action === "leveled-spell" || turn.surgeAction === "leveled-spell") {
       return { ok: false, error: "You cannot cast a bonus-action spell after a leveled action spell this turn." };
     }
     return { ok: true, turn: { ...turn, bonusSpell: true } };
   }
-  if (turn.action) return { ok: false, error: "Your action has already been used." };
+  if (turn.action && (!turn.actionSurged || turn.surgeAction)) return { ok: false, error: "Your action has already been used." };
   if (spell && spell.level > 0 && turn.bonusSpell) {
     return { ok: false, error: "After a bonus-action spell, only an action cantrip can be cast this turn." };
   }
   const action = !spell ? "other" : spell.level === 0 ? "cantrip" : "leveled-spell";
-  return { ok: true, turn: { ...turn, action } };
+  return { ok: true, turn: turn.action ? { ...turn, surgeAction: action } : { ...turn, action } };
 }
 
 export function spendBonusAction(turn: CombatTurn): ReturnType<typeof spendCombatAction> {
@@ -181,11 +181,24 @@ export function spendWeaponAttack(
   character: Pick<Character, "className" | "level">,
 ): ReturnType<typeof spendCombatAction> {
   if (turn.pendingAttack) return { ok: false, error: "Finish the pending attack roll first." };
-  if (!turn.action) return { ok: true, turn: { ...turn, action: "other", weaponAttacks: 1 } };
-  if (turn.action !== "other" || !turn.weaponAttacks || turn.weaponAttacks >= weaponAttacksPerAction(character)) {
-    return { ok: false, error: "Your action has already been used." };
+  const attacks = weaponAttacksPerAction(character);
+  if (turn.action === "other" && turn.weaponAttacks && turn.weaponAttacks < attacks) {
+    return { ok: true, turn: { ...turn, weaponAttacks: turn.weaponAttacks + 1 } };
   }
-  return { ok: true, turn: { ...turn, weaponAttacks: turn.weaponAttacks + 1 } };
+  if (turn.actionSurged && turn.surgeAction === "other" && turn.surgeWeaponAttacks && turn.surgeWeaponAttacks < attacks) {
+    return { ok: true, turn: { ...turn, surgeWeaponAttacks: turn.surgeWeaponAttacks + 1 } };
+  }
+  const spent = spendCombatAction(turn);
+  if (!spent.ok) return spent;
+  return {
+    ok: true,
+    turn: { ...spent.turn, ...(turn.action ? { surgeWeaponAttacks: 1 } : { weaponAttacks: 1 }) },
+  };
+}
+
+/** Includes Shield prompts saved before attack reactions had a kind. */
+export function pendingCombatReaction(state: CombatState | null | undefined): PendingCombatReaction | undefined {
+  return state?.pendingReaction ?? (state?.pendingShield ? { ...state.pendingShield, kind: "shield" } : undefined);
 }
 
 export function combatOutcome(state: CombatState): CombatOutcome {
@@ -283,7 +296,7 @@ export function advanceTurn(state: CombatState): {
   state: CombatState;
   outcome: CombatOutcome;
 } {
-  if (!state.active || state.pendingShield || state.turn?.pendingAttack || state.combatants.length === 0) {
+  if (!state.active || pendingCombatReaction(state) || state.turn?.pendingAttack || state.combatants.length === 0) {
     return { state, outcome: "ongoing" };
   }
 
@@ -578,11 +591,13 @@ function rollMonsterAttack(state: CombatState, monster: Combatant, kind: Monster
 function applyMonsterAttack(
   state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rolled: D20Result, rng: Rng,
   difficulty?: CampaignDifficulty,
+  uncannyDodge = false,
 ) {
   const attack = resolveRolledAttack(rolled, combatArmorClass(state, target, monster), BESTIARY[kind].damage, rng);
   const rawDamage = monsterAttackDamage(attack.damage?.total ?? 0, difficulty);
   const afterAttack = clearGuidingLight(target);
-  const { target: wounded, concentration, damage } = resolveCombatDamage(afterAttack, rawDamage, attack.critical, rng, BESTIARY[kind].damageType);
+  const reduced = uncannyDodge ? Math.floor(rawDamage / 2) : rawDamage;
+  const { target: wounded, concentration, damage } = resolveCombatDamage(afterAttack, reduced, attack.critical, rng, BESTIARY[kind].damageType);
   const summary = attack.hit
     ? `HIT${attack.critical ? " (CRITICAL)" : ""} for ${damage} damage; ${target.name} is at ${wounded.hp}/${wounded.maxHp}${wounded.hp === 0 ? " and falls" : ""}`
     : "MISS";
@@ -743,10 +758,10 @@ function approachHero(state: CombatState, monster: Combatant, heroes: Combatant[
 export function resolveMonsterTurn(
   state: CombatState,
   rng: Rng = defaultRng,
-  canOfferShield?: (target: Combatant) => boolean,
+  offerReaction?: (target: Combatant) => PendingCombatReaction["kind"] | boolean | undefined,
   difficulty?: CampaignDifficulty,
 ): MonsterTurnResult | null {
-  if (!state.active || state.pendingShield) return null;
+  if (!state.active || pendingCombatReaction(state)) return null;
   const current = currentCombatant(state);
   if (!current || current.kind !== "monster") return null;
 
@@ -791,15 +806,20 @@ export function resolveMonsterTurn(
   const target = inReach[pick] as Combatant;
   const rolled = rollMonsterAttack(approach.state, approach.monster, current.monsterKind, target, rng);
   const targetAc = combatArmorClass(approach.state, target, approach.monster);
-  if (attackHits(rolled, targetAc) && canReactWithShield(target) && canOfferShield?.(target)) {
+  const offer = attackHits(rolled, targetAc) && canUseAttackReaction(target) ? offerReaction?.(target) : undefined;
+  const reaction = offer === true ? "shield" : offer;
+  const shield = reaction === "shield" && !target.rage && !target.shielded;
+  const dodge = reaction === "uncanny-dodge" && canSeeAttack(target, approach.monster);
+  if (shield || dodge) {
+    const pending = { id: randomId(), attackerId: current.id, targetId: target.id, attack: rolled, targetAc };
     return {
       state: {
         ...approach.state,
-        pendingShield: { id: randomId(), attackerId: current.id, targetId: target.id, attack: rolled, targetAc },
+        ...(shield ? { pendingShield: pending } : { pendingReaction: { ...pending, kind: "uncanny-dodge" } }),
       },
       outcome: "ongoing",
       action: null,
-      log: `${moved}${current.name}'s attack would hit ${target.name} (${rolled.total} vs AC ${targetAc}). Waiting for a Shield reaction.`,
+      log: `${moved}${current.name}'s attack would hit ${target.name} (${rolled.total} vs AC ${targetAc}). Waiting for ${shield ? "Shield" : "Uncanny Dodge"}.`,
     };
   }
   const result = finishMonsterTurn(approach.state, approach.monster, current.monsterKind, target, rolled, rng, difficulty);
@@ -809,10 +829,11 @@ export function resolveMonsterTurn(
 function finishMonsterTurn(
   state: CombatState, monster: Combatant, kind: MonsterKey, target: Combatant, rolled: D20Result, rng: Rng,
   difficulty?: CampaignDifficulty,
+  uncannyDodge = false,
 ): MonsterTurnResult {
-  const { action, summary, wounded } = applyMonsterAttack(state, monster, kind, target, rolled, rng, difficulty);
+  const { action, summary, wounded } = applyMonsterAttack(state, monster, kind, target, rolled, rng, difficulty, uncannyDodge);
   const combatants = state.combatants.map((combatant) => combatant.id === target.id ? wounded : combatant);
-  const advanced = advanceTurn({ ...state, pendingShield: undefined, combatants });
+  const advanced = advanceTurn({ ...state, pendingShield: undefined, pendingReaction: undefined, combatants });
   return {
     ...advanced,
     action,
@@ -820,22 +841,35 @@ function finishMonsterTurn(
   };
 }
 
-function canReactWithShield(actor: Combatant): boolean {
-  return actor.kind === "pc" && canConcentrate(actor) && !actor.rage && !actor.reactionSpent && !actor.shielded;
+function canUseAttackReaction(actor: Combatant): boolean {
+  return actor.kind === "pc" && canConcentrate(actor) && !actor.reactionSpent;
 }
 
-export function resolveShieldReaction(
-  state: CombatState, cast: boolean, rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
+function canSeeAttack(target: Combatant, attacker: Combatant): boolean {
+  return !target.conditions.includes("blinded") && !attacker.conditions.includes("invisible");
+}
+
+export function resolveAttackReaction(
+  state: CombatState, response: "shield" | "uncanny-dodge" | "pass", rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
 ): MonsterTurnResult | null {
-  const pending = state.pendingShield;
+  const pending = pendingCombatReaction(state);
   const attacker = currentCombatant(state);
   if (!state.active || !pending || attacker?.id !== pending.attackerId || !attacker.monsterKind || !isMonsterKey(attacker.monsterKind)) return null;
   const target = state.combatants.find(({ id }) => id === pending.targetId);
-  if (!target || (cast && !canReactWithShield(target))) return null;
-  const protectedTarget = cast ? { ...target, shielded: true, reactionSpent: true } : target;
-  const result = finishMonsterTurn(state, attacker, attacker.monsterKind, protectedTarget, pending.attack, rng, difficulty);
-  const response = cast ? "casts Shield" : "passes on Shield";
-  return { ...result, log: `${target.name} ${response}. ${result.log}` };
+  if (!target || (response !== "pass" && (response !== pending.kind || !canUseAttackReaction(target)))) return null;
+  if (response === "shield" && (target.rage || target.shielded)) return null;
+  if (response === "uncanny-dodge" && !canSeeAttack(target, attacker)) return null;
+  const protectedTarget = response === "pass" ? target : {
+    ...target, reactionSpent: true, ...(response === "shield" && { shielded: true }),
+  };
+  const result = finishMonsterTurn(state, attacker, attacker.monsterKind, protectedTarget, pending.attack, rng, difficulty, response === "uncanny-dodge");
+  const label = pending.kind === "shield" ? "Shield" : "Uncanny Dodge";
+  const action = response === "pass" ? `passes on ${label}` : response === "shield" ? "casts Shield" : "uses Uncanny Dodge";
+  return { ...result, log: `${target.name} ${action}. ${result.log}` };
+}
+
+export function resolveShieldReaction(state: CombatState, cast: boolean, rng: Rng = defaultRng, difficulty?: CampaignDifficulty) {
+  return pendingCombatReaction(state)?.kind === "shield" ? resolveAttackReaction(state, cast ? "shield" : "pass", rng, difficulty) : null;
 }
 
 export function downCondition(kind: Combatant["kind"]): string {

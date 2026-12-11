@@ -4,7 +4,7 @@ import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { restoreSpellSlots } from "./spells";
 import { healHero } from "./vitality";
 
-export function useSupplies(character: Character, input: UseSuppliesInput, rng: Rng = defaultRng) {
+export function useSupplies(character: Character, input: Exclude<UseSuppliesInput, { kind: "lay-on-hands" }>, rng: Rng = defaultRng) {
   const supplies = characterSupplies(character);
   if (input.revision !== supplies.revision) return { ok: false as const, error: "Supplies changed. Try again from the updated sheet." };
   if (character.hp === 0) return { ok: false as const, error: "A hero at 0 HP cannot use supplies." };
@@ -54,25 +54,31 @@ export function useSupplies(character: Character, input: UseSuppliesInput, rng: 
   }
   const regainedPactSlots = character.className === "warlock" && character.slotsUsed.some((used) => used > 0);
   const regainedInspiration = character.className === "bard" && character.level >= 5 && (next.inspirationSpent ?? 0) > 0;
-  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration) {
+  const regainedActionSurge = character.className === "fighter" && (next.actionSurgeSpent ?? 0) > 0;
+  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
   const regainedSecondWind = next.secondWindSpent;
   if (regainedSecondWind) next.secondWindSpent = false;
   if (regainedInspiration) next.inspirationSpent = 0;
+  if (regainedActionSurge) next.actionSurgeSpent = 0;
   const modifier = abilityModifier(character.abilities.con);
   const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
   const healing = roll?.rolls.reduce((total, die) => total + Math.max(0, die + modifier), 0) ?? 0;
   const rested = regainedPactSlots ? restoreSpellSlots(character) : character;
   const target = healHero({ ...rested, supplies: next }, healing);
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
-  return { ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action, regainedSecondWind, regainedPactSlots, regainedInspiration };
+  return {
+    ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action,
+    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge,
+  };
 }
 
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
-  if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent && !supplies.inspirationSpent) return character;
+  if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
+    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent) return character;
   return {
     ...character,
     supplies: {
@@ -82,6 +88,8 @@ export function recoverLongRestSupplies(character: Character): Character {
       ...(supplies.secondWindSpent && { secondWindSpent: false }),
       ...(supplies.rageSpent && { rageSpent: 0 }),
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),
+      ...(supplies.actionSurgeSpent && { actionSurgeSpent: 0 }),
+      ...(supplies.layOnHandsSpent && { layOnHandsSpent: 0 }),
     },
   };
 }

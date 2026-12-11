@@ -182,6 +182,8 @@ export const CharacterSuppliesSchema = z.object({
   secondWindSpent: z.boolean().optional(),
   rageSpent: z.number().int().min(0).max(6).optional(),
   inspirationSpent: z.number().int().nonnegative().safe().optional(),
+  actionSurgeSpent: z.number().int().min(0).max(2).optional(),
+  layOnHandsSpent: z.number().int().min(0).max(100).optional(),
   equipment: EquipmentSchema.optional(),
 });
 export type CharacterSupplies = z.infer<typeof CharacterSuppliesSchema>;
@@ -189,6 +191,12 @@ export type CharacterSupplies = z.infer<typeof CharacterSuppliesSchema>;
 export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("drink-potion"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("second-wind"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({
+    kind: z.literal("lay-on-hands"),
+    revision: CharacterSuppliesSchema.shape.revision,
+    targetId: z.string().min(1).max(200),
+    points: z.number().int().min(1).max(100),
+  }),
   z.object({
     kind: z.literal("equip"),
     revision: CharacterSuppliesSchema.shape.revision,
@@ -300,12 +308,21 @@ export const PendingShieldReactionSchema = z.object({
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
 
+export const PendingCombatReactionSchema = PendingShieldReactionSchema.extend({
+  kind: z.enum(["shield", "uncanny-dodge"]),
+});
+export type PendingCombatReaction = z.infer<typeof PendingCombatReactionSchema>;
+
 const reactionId = PendingShieldReactionSchema.shape.id;
 export const ShieldReactionInputSchema = z.discriminatedUnion("response", [
   z.object({ response: z.literal("cast"), id: reactionId, slotLevel: z.number().int().min(1).max(9) }),
   z.object({ response: z.literal("pass"), id: reactionId }),
 ]);
 export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
+export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
+  z.object({ response: z.literal("uncanny-dodge"), id: reactionId }),
+);
+export type CombatReactionInput = z.infer<typeof CombatReactionInputSchema>;
 
 const roundNumber = z.number().int().positive().safe();
 export const RageSchema = z.object({ expiresRound: roundNumber, persistent: z.boolean().optional() });
@@ -352,11 +369,16 @@ export interface CombatState {
   turn?: CombatTurn;
   layout?: EncounterLayout;
   pendingShield?: PendingShieldReaction;
+  pendingReaction?: PendingCombatReaction;
 }
 
+const combatActionKind = z.enum(["other", "cantrip", "leveled-spell"]);
 export const CombatTurnSchema = z.object({
   id: z.string().min(1),
-  action: z.enum(["other", "cantrip", "leveled-spell"]).nullable(),
+  action: combatActionKind.nullable(),
+  actionSurged: z.boolean().optional(),
+  surgeAction: combatActionKind.optional(),
+  surgeWeaponAttacks: z.number().int().min(1).max(4).optional(),
   bonusSpell: z.boolean(),
   bonusActionUsed: z.boolean().optional(),
   movementSpent: z.number().int().nonnegative().optional(),
@@ -405,6 +427,13 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("disengage"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("action-surge"), turnId: z.string().min(1) }),
+  z.object({
+    kind: z.literal("lay-on-hands"),
+    turnId: z.string().min(1),
+    targetId: combatTargetId,
+    points: z.number().int().min(1).max(100),
+  }),
   z.object({ kind: z.literal("rage"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("end-rage"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("drink-potion"), turnId: z.string().min(1) }),

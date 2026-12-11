@@ -9,6 +9,7 @@ import {
   GuidingLightSchema,
   InspirationSchema,
   PendingShieldReactionSchema,
+  PendingCombatReactionSchema,
   LifeStateSchema,
   MAX_DECISION_SECONDS,
   LineageSchema,
@@ -21,7 +22,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
-import { attackHits, spendWeaponAttack } from "@dnd/rules-engine";
+import { attackHits, pendingCombatReaction, spendWeaponAttack } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -105,6 +106,7 @@ const ArchiveSchema = z.object({
     turn: CombatTurnSchema.optional(),
     layout: EncounterLayoutSchema.optional(),
     pendingShield: PendingShieldReactionSchema.optional(),
+    pendingReaction: PendingCombatReactionSchema.optional(),
     combatants: z.array(z.object({
       id,
       name: z.string(),
@@ -188,7 +190,9 @@ function hasValidLinks(archive: Archive): boolean {
   if (characters.some(({ className, level, supplies }) => supplies &&
     (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter") ||
       (supplies.rageSpent && className !== "barbarian") ||
-      (supplies.inspirationSpent && className !== "bard")))) return false;
+      (supplies.inspirationSpent && className !== "bard") ||
+      (supplies.actionSurgeSpent && (className !== "fighter" || level < 2 || supplies.actionSurgeSpent > (level >= 17 ? 2 : 1))) ||
+      (supplies.layOnHandsSpent && (className !== "paladin" || supplies.layOnHandsSpent > level * 5))))) return false;
 
   if (combat?.layout) {
     const zones = new Set(combat.layout.zones.map(({ id }) => id));
@@ -201,20 +205,35 @@ function hasValidLinks(archive: Archive): boolean {
     return false;
   }
 
-  if (combat?.pendingShield) {
-    const { attackerId, targetId, attack, targetAc } = combat.pendingShield;
+  const reaction = pendingCombatReaction(combat);
+  if (combat?.pendingShield && combat.pendingReaction) return false;
+  if (combat && reaction) {
+    const { attackerId, targetId, attack, targetAc, kind } = reaction;
     const attacker = combat.combatants[combat.turnIndex];
     const target = combat.combatants.find(({ id }) => id === targetId);
     if (!combat.active || attacker?.id !== attackerId || attacker.kind !== "monster" || attacker.hp <= 0 ||
-      target?.kind !== "pc" || target.hp <= 0 || target.withdrawn || target.reactionSpent || target.shielded ||
+      target?.kind !== "pc" || target.hp <= 0 || target.withdrawn || target.reactionSpent ||
+      (kind === "shield" && (target.shielded || target.rage)) ||
       attack.total !== attack.natural + attack.modifier || !attackHits(attack, targetAc)) return false;
+    if (kind === "uncanny-dodge") {
+      const rogue = charactersById.get(target.id);
+      if (rogue?.className !== "rogue" || rogue.level < 5 ||
+        target.conditions.includes("blinded") || attacker.conditions.includes("invisible")) return false;
+    }
+  }
+  const turn = combat?.turn;
+  if (turn && ((turn.surgeAction && !turn.actionSurged) ||
+    (turn.surgeWeaponAttacks && turn.surgeAction !== "other") || (turn.weaponAttacks && turn.action !== "other"))) return false;
+  if (turn?.actionSurged && combat?.active) {
+    const fighter = charactersById.get(combat.combatants[combat.turnIndex]?.id);
+    if (fighter?.className !== "fighter" || fighter.level < 2) return false;
   }
   if (combat?.turn?.pendingAttack) {
     const { targetId, attack } = combat.turn.pendingAttack;
     const attacker = combat.combatants[combat.turnIndex];
     const target = combat.combatants.find(({ id }) => id === targetId);
     const character = attacker && charactersById.get(attacker.id);
-    if (!combat.active || combat.pendingShield || attacker?.kind !== "pc" || !character ||
+    if (!combat.active || reaction || attacker?.kind !== "pc" || !character ||
       !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character).ok ||
       !attacker.inspiration || attacker.inspiration.expiresRound <= combat.round || attacker.hp <= 0 ||
       !target || target.withdrawn || target.id === attacker.id || target.life?.status === "dead" ||
@@ -302,6 +321,14 @@ export function importCampaign(input: unknown) {
           id: newId(),
           attackerId: combatantIds.get(archive.combat.pendingShield.attackerId)!,
           targetId: combatantIds.get(archive.combat.pendingShield.targetId)!,
+        },
+      }),
+      ...(archive.combat.pendingReaction && {
+        pendingReaction: {
+          ...archive.combat.pendingReaction,
+          id: newId(),
+          attackerId: combatantIds.get(archive.combat.pendingReaction.attackerId)!,
+          targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
         },
       }),
       combatants: archive.combat.combatants.map((combatant) => ({
