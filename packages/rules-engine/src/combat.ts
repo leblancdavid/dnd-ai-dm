@@ -553,7 +553,7 @@ export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng
     ...state,
     combatants: state.combatants.map((candidate) => candidate.id === actor.id ? target : candidate),
   };
-  const advanced = target.hp > 0 ? { state: next, outcome: "ongoing" as const } : advanceTurn(next);
+  const advanced = target.hp > 0 ? { state: next, outcome: "ongoing" as const } : advanceTurn(next, rng);
   return { ...advanced, natural: save.natural, target };
 }
 
@@ -1316,7 +1316,7 @@ export function resolvePlayerMove(
   if (reacted.mover.hp <= 0) {
     return {
       ok: true,
-      ...advanceTurn(reacted.state),
+      ...advanceTurn(reacted.state, rng),
       reactions: reacted.reactions,
       log: `${actor.name} falls before reaching ${move.destination}.`,
     };

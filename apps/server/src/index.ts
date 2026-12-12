@@ -229,7 +229,8 @@ import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
 import { characterNarrationName, openingBackdrop, openingHookSeparator, openingWithParty, storyNarration } from "./story-narration";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
-import { buildTools, createToolContext, resolveSkillCheck } from "./tools";
+import { createToolContext } from "./tool-context";
+import { buildTools, resolveSkillCheck } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REACTION_PENDING = "Resolve the pending combat prompt first.";

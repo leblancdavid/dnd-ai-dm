@@ -19,6 +19,7 @@
     "start": "npm run start -w apps/server",
     "start:lan": "npm run start -w apps/server -- --lan",
     "test": "npm run test --workspaces --if-present",
+    "simulate:combat": "npm run simulate:combat -w apps/server --",
     "test:e2e": "playwright test",
     "check": "npm test && npm run build && npm run test:e2e",
     "typecheck": "npm run typecheck --workspaces --if-present"

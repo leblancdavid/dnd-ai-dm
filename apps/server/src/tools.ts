@@ -99,7 +99,6 @@ import {
   resolveSpellTeleport,
   resolveSpellGroup,
   reconcileSpellConditions,
-  updateGrapples,
   describeConditionSave,
   areaUpcastDamageTypes,
   resolveAmbush,
@@ -134,15 +133,9 @@ import {
   tryStabilize,
   type MonsterKey,
   type DamageEffects,
+  type Rng,
   type SpellKey,
 } from "@dnd/rules-engine";
-import {
-  getCombat,
-  saveCombat as dbSaveCombat,
-  touchCampaign,
-  updateCampaignSummary,
-  updateCharacter,
-} from "./db";
 
 /* ------------------------------------------------------------------ */
 /* Shared context                                                      */
@@ -157,97 +150,10 @@ export interface ToolContext {
   readonly actingCharacter: Character | null;
   readonly combat: CombatState | null;
   readonly difficulty?: CampaignDifficulty;
+  readonly rng?: Rng;
   saveCombat(combat: CombatState | null): void;
   saveCharacter(character: Character): void;
   appendSummary(fact: string): void;
-}
-
-export function createToolContext(
-  campaign: Campaign,
-  players: Player[],
-  party: Character[],
-  actor: Player,
-  actingCharacterId: string | null,
-  difficulty?: CampaignDifficulty,
-  onVictory?: (combat: CombatState) => void,
-): ToolContext {
-  let currentCampaign = { ...campaign };
-  let currentParty = party.map((character) => ({ ...character }));
-  let currentCombat = getCombat(campaign.id);
-
-  const syncPartyFromCombat = (combat: CombatState | null, persist = true) => {
-    if (!combat) return;
-    for (const combatant of combat.combatants) {
-      if (combatant.kind !== "pc") continue;
-      const index = currentParty.findIndex(
-        (character) => character.id === combatant.id,
-      );
-      const existing = index >= 0 ? currentParty[index] : undefined;
-      if (existing && (existing.hp !== combatant.hp || !equalLife(existing, combatant))) {
-        const updated = { ...existing, hp: combatant.hp, life: combatant.life };
-        currentParty[index] = updated;
-        if (persist) updateCharacter(updated);
-      }
-    }
-  };
-
-  return {
-    difficulty,
-    get campaign() {
-      return currentCampaign;
-    },
-    get players() {
-      return players;
-    },
-    get party() {
-      return currentParty;
-    },
-    get actor() {
-      return actor;
-    },
-    get actingCharacter() {
-      if (!actingCharacterId) return null;
-      return currentParty.find((character) => character.id === actingCharacterId) ?? null;
-    },
-    get combat() {
-      return currentCombat;
-    },
-    saveCombat(combat) {
-      if (combat) combat = updateGrapples(reconcileSpellConditions(combat));
-      if (onVictory && currentCombat?.active && combat && combatOutcome(combat) === "victory") {
-        onVictory(combat);
-        syncPartyFromCombat(combat, false);
-        currentCombat = null;
-        return;
-      }
-      syncPartyFromCombat(combat);
-      currentCombat = combat;
-      dbSaveCombat(currentCampaign.id, combat);
-    },
-    saveCharacter(next) {
-      const index = currentParty.findIndex((character) => character.id === next.id);
-      if (index >= 0) currentParty[index] = next;
-      else currentParty.push(next);
-      updateCharacter(next);
-    },
-    appendSummary(fact) {
-      const next = appendFact(currentCampaign.summary, fact);
-      currentCampaign = {
-        ...currentCampaign,
-        summary: next,
-        updatedAt: new Date().toISOString(),
-      };
-      updateCampaignSummary(currentCampaign.id, next);
-      touchCampaign(currentCampaign.id);
-    },
-  };
-}
-
-function appendFact(summary: string, fact: string): string {
-  const line = `- ${fact.trim()}`;
-  const next = summary.trim() ? `${summary.trim()}\n${line}` : line;
-  if (next.length <= 6000) return next;
-  return next.slice(next.length - 6000);
 }
 
 /* ------------------------------------------------------------------ */
@@ -371,7 +277,7 @@ export function buildTools(
       const target = findCombatant(targetId);
       if (!target) return null;
       if (pendingCombatReaction(combat) || combat.turn?.pendingAttack) return null;
-      const { target: damaged, ...effects } = resolveCombatDamage(target, amount, critical, undefined, damageType, combat);
+      const { target: damaged, ...effects } = resolveCombatDamage(target, amount, critical, ctx.rng, damageType, combat);
       const wounded = afterDamage ? afterDamage(damaged) : damaged;
       ctx.saveCombat({
         ...combat,
@@ -824,7 +730,7 @@ export function buildTools(
         const damage = `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
         const weaponName = weapon.name;
 
-        const rolled = pending?.attack ?? rollD20(weapon.attackBonus, mode);
+        const rolled = pending?.attack ?? rollD20(weapon.attackBonus, mode, ctx.rng);
         if (!opportunity && !pending && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
@@ -833,16 +739,16 @@ export function buildTools(
           });
           return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true, attack: rolled });
         }
-        const inspiration = inspirationChoice?.spend && attacking.inspiration ? rollDice(1, attacking.inspiration.sides) : null;
+        const inspiration = inspirationChoice?.spend && attacking.inspiration ? rollDice(1, attacking.inspiration.sides, 0, ctx.rng) : null;
         const attackRoll = inspiration ? { ...rolled, total: rolled.total + inspiration.total, modifier: rolled.modifier + inspiration.total } : rolled;
-        const outcome = resolveRolledAttack(attackRoll, combatArmorClass(combat, target, attacking), damage, undefined,
+        const outcome = resolveRolledAttack(attackRoll, combatArmorClass(combat, target, attacking), damage, ctx.rng,
           conditionCriticalOnHit(target, distance ?? range));
         const label = reason ? ` (${reason})` : "";
         const afterAttack = consumeAttackAdvantages(combat, attacker, target);
         const dice = outcome.hit ? sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), outcome.attack.mode) : 0;
-        const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6) : null;
+        const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6, 0, ctx.rng) : null;
         const dealt = Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0));
-        const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, undefined, weapon.damageType, combat);
+        const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat);
         const { target: wounded, concentration, fortitude, damage: appliedDamage } = aftermath;
         const attackerAfter = clearMockery(revealCombatant({
           ...attacking,
@@ -1093,7 +999,7 @@ export function buildTools(
                 return spell.resolution === "attack" ? clearMockery(revealed) : revealed;
               }),
             };
-            ctx.saveCombat(currentCombatant(next)?.hp === 0 ? advanceTurn(next).state : reconcileSpellConditions(next));
+            ctx.saveCombat(currentCombatant(next)?.hp === 0 ? advanceTurn(next, ctx.rng).state : reconcileSpellConditions(next));
           }
           if (slotsUsed) ctx.saveCharacter({ ...(ctx.actingCharacter ?? character), slotsUsed });
           return ok(summary, extra);
@@ -1110,7 +1016,7 @@ export function buildTools(
 
         if (spell.group && combat) {
           const group = focusedDarts ? Array<string>(spellTargetCount(spell, caster.level, castLevel)).fill(targetId!) : targetIds!;
-          const result = resolveSpellGroup(combat, caster, spell, castLevel, group, saveModifierFor, advantage, undefined, zoneId, condition);
+          const result = resolveSpellGroup(combat, caster, spell, castLevel, group, saveModifierFor, advantage, ctx.rng, zoneId, condition);
           if (!result.ok) return fail(result.error);
           const center = zoneId ? combat.layout?.zones.find(({ id }) => id === zoneId)?.name : undefined;
           return finish(
@@ -1123,7 +1029,7 @@ export function buildTools(
         if (spell.temporaryHp && combat) {
           const actor = currentCombatant(combat)!;
           const expression = spellTemporaryHpExpression(spell, castLevel)!;
-          const roll = rollExpression(expression);
+          const roll = rollExpression(expression, ctx.rng);
           const expiresRound = combat.round + spell.temporaryHp.rounds;
           const protectedActor = grantTemporaryHp(actor, { amount: roll.total, expiresRound });
           const next = { ...combat, combatants: combat.combatants.map((candidate) => candidate.id === actor.id ? protectedActor : candidate) };
@@ -1146,7 +1052,7 @@ export function buildTools(
         }
 
         if (zoneSpell && combat && zoneId) {
-          const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, undefined, upcastDamageType);
+          const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, ctx.rng, upcastDamageType);
           if (!burst) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
           const affected = burst.results.map(({ name, save, damage, hp, maxHp, life, pushedFeet, pushedTo, ...effects }) => {
             const saveLine = save
@@ -1247,7 +1153,7 @@ export function buildTools(
 
         if (spell.resolution === "heal") {
           const modifier = spellcastingModifier(caster) ?? 0;
-          const healing = spellHealingRoll(spell, castLevel, modifier);
+          const healing = spellHealingRoll(spell, castLevel, modifier, ctx.rng);
           const healed = target && healing ? healTarget(target, healing.total, spell.restores) : null;
           if (!healing || !healed) {
             return fail(`Could not resolve the healing from ${spell.name}.`);
@@ -1286,6 +1192,7 @@ export function buildTools(
               Boolean(current && combat && spell.attackType === "ranged" && rangedAttackThreatened(combat, current)),
               distance ?? spellRangeFeet(spell), combat ?? undefined),
             criticalOnHit: conditionCriticalOnHit(defender, distance ?? spellRangeFeet(spell) ?? Infinity),
+            rng: ctx.rng,
           });
           if (!outcome.hit) {
             if (combat && current && defender) {
@@ -1351,7 +1258,7 @@ export function buildTools(
           const blightsPlant = blight && defender && monsterStats(defender)?.creatureType === "plant";
           const dc = spellSaveDC(caster);
           const ability = spell.saveAbility;
-          const damage = spellDamageRoll(spell, caster.level, castLevel, blightsPlant ? () => 1 - Number.EPSILON : undefined);
+          const damage = spellDamageRoll(spell, caster.level, castLevel, blightsPlant ? () => 1 - Number.EPSILON : ctx.rng);
           if (dc === null || !ability || !damage) {
             return fail(`Could not resolve the saving throw for ${spell.name}.`);
           }
@@ -1362,7 +1269,8 @@ export function buildTools(
           const save = automaticallyFailsCombatSave(defender, ability) ? null : savingThrow({
             modifier: targetSaveModifier(target, ability) + cover,
             dc,
-             mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability, "spell"),
+            mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability, "spell"),
+            rng: ctx.rng,
           });
           const saveNote = save
             ? `${ABILITY_LABELS[ability]} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`
@@ -1401,7 +1309,7 @@ export function buildTools(
         }
 
         if (spell.resolution === "auto" && target) {
-          const damage = spellDamageRoll(spell, caster.level, castLevel);
+          const damage = spellDamageRoll(spell, caster.level, castLevel, ctx.rng);
           if (!damage) {
             return fail(`Could not roll the damage for ${spell.name}.`);
           }

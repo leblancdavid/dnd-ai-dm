@@ -372,6 +372,7 @@ Narration still uses the configured `DM_MODE`.
 | `npm start` | Serve the built client and API on the server device only. |
 | `npm run start:lan` | Serve the built client and API to the local network and print player addresses. |
 | `npm test` | Rules-engine unit tests plus the server integration suite. |
+| `npm run simulate:combat` | Run seeded combat balance benchmarks without a server or campaign database. |
 | `npm run test:e2e` | Chromium multiplayer test against the built client (`npm run build` first). |
 | `npm run check` | Run the rules and server tests, typecheck and build the client, then run the Chromium test. |
 | `npm run typecheck` | TypeScript across all workspaces. |
@@ -380,6 +381,93 @@ Run `npx playwright install chromium` once before running the browser tests
 locally. GitHub Actions runs `npm run check` on pushes and pull requests without
 requiring API keys. See the [test coverage map](docs/testing.md) for what each
 suite verifies.
+
+### Combat balance benchmarks
+
+Run the default matrix of 1, 2, 4, and 6 heroes at levels 1, 3, 5, and 10
+across all three campaign difficulties and player policies:
+
+```sh
+npm run simulate:combat
+```
+
+Repeat `--monsters` to compare fixed rosters. Omit it to use the game's random
+encounter generator (`--rosters 3` draws three rosters per scenario). Pass
+`--same-roster` to generate at Standard and hold the roster fixed across
+difficulties, or `--balance` to run the game's balancer on a supplied roster.
+
+```sh
+npm run simulate:combat -- --players 4 --levels 5 --difficulties standard --policies average --trials 600 --seed 42 --monsters satyr:5 --monsters satyr:8
+```
+
+`--weary` starts heroes at 60% HP (rounded up) with half their spell slots spent
+(rounded down). `--layout` selects an encounter preset or `none`. For automation,
+use `npm run --silent simulate:combat -- --json` for a JSON report with win-rate
+confidence intervals, resource use, and example battle seeds for replay via
+`simulateBattle` in `apps/server/src/combat-simulation.ts`. The default fight cap
+is 60 rounds; override it with `--max-rounds`.
+
+The XP column compares the roster's adjusted XP against the party's budget.
+The observed pressure score averages **Easy** (0.5), **Pressured** (1), **Close**
+(1.5), and **Deadly** (2) results. A win is Close if a hero goes down or the
+party falls to 25% of its combined maximum HP; a death or defeat is Deadly.
+Other wins are Pressured if they cost at least 25% of combined maximum HP
+before healing, at least 25% of available spell-slot levels, or a limited
+class ability. Read the rating distribution alongside the score. Capped
+fights are reported as unresolved and leave the pressure score unset.
+
+The benchmark accepts all 12 classes via `--classes`. The scripts use a
+limited subset of class abilities and prepared spells, so the results compare
+these particular builds and tactics pending calibration against real play.
+
+#### Look for combat patterns
+
+```sh
+npm run simulate:combat -- --patterns --trials 50
+npm run simulate:combat -- --patterns --levels 3,5,10 --rosters 2 --seed 1729 --trials 50
+```
+
+This mode samples seven encounter families: swarms, multiattack bruisers,
+ranged foes, spellcasters, breath weapons, durable foes, and creatures that
+grapple or knock heroes down. It runs the fighter/cleric/rogue/wizard baseline
+and then swaps one hero for each of the eight other classes. Each swap keeps
+the roster, layout, level, difficulty, policy, and trial seeds fixed.
+
+The family table shows how often the baseline party won, suffered deaths,
+or had a hero go down. The class table shows the percentage-point changes
+against paired baselines, counting a roster only once per scenario even if
+it fits multiple families. Use more rosters and different seeds to check a
+pattern before relying on it; a family can contain creatures with very
+different abilities. `--families swarm,breath` and `--classes barbarian,warlock`
+focus the study, and `--json` includes every matchup and its creature types.
+
+#### Recommend a roster offline
+
+```sh
+npm run simulate:combat -- --select --monsters satyr:5 --monsters satyr:8
+npm run simulate:combat -- --select --weary --pool satyr --rosters 8
+```
+
+`--select` defaults to four level-5 heroes on Standard. It screens fixed
+candidates or draws from the encounter generator (including smaller variants),
+using the average policy. Only the top qualifying roster is rerun on an
+independent set of rolls. The selector reports why each roster was rejected or
+left unvalidated, and can return no recommendation. `--trials` sets the
+screening sample (default 100); `--validation-trials` sets the independent
+sample (default 500).
+
+The provisional targets are:
+
+| Difficulty | Minimum win rate | Maximum hero-death risk | Required fight mix |
+| --- | ---: | ---: | --- |
+| Story | 99% | 1% | At least 60% Easy |
+| Standard | 95% | 2% | At least 50% Pressured |
+| Challenging | 90% | 4% | At least 35% Close |
+
+Validation uses the lower 95% confidence bound for wins and the upper bound
+for the chance that at least one hero dies. The fight mix uses the observed
+rates, and any unresolved fights prevent a recommendation. These are offline
+benchmarks; the live encounter generator does not use them.
 
 ## API surface
 

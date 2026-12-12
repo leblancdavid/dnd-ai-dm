@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { Character, ClassName } from "@dnd/shared";
+import { createCharacterDraft, encounterLayout, normalizePreparedSpells, type SpellKey } from "@dnd/rules-engine";
+import { PLAYER_POLICIES, simulateBattle, simulateMatchup, type SimulationScenario } from "../src/combat-simulation";
+
+function hero(className: ClassName, level: number, preparedSpells: SpellKey[] = []): Character {
+  return normalizePreparedSpells({
+    ...createCharacterDraft({ name: className, ancestry: "Human", className, level }),
+    id: className, playerId: className, campaignId: "test",
+    createdAt: new Date(0).toISOString(), preparedSpells,
+  });
+}
+
+const party = [
+  hero("fighter", 5), hero("cleric", 5, ["healing_word", "guiding_bolt"]),
+  hero("rogue", 5), hero("wizard", 5, ["magic_missile", "shield", "fireball"]),
+];
+const scenario: SimulationScenario = {
+  party, monsters: [{ kind: "satyr", count: 7 }], layout: encounterLayout("close-quarters"),
+};
+
+it("replays mixed-party battles without global randomness, and preserves input sheets", (t) => {
+  const initial = structuredClone(scenario);
+  t.mock.method(Math, "random", () => { throw new Error("Unseeded combat roll"); });
+  for (const policy of PLAYER_POLICIES) {
+    assert.deepEqual(simulateMatchup(scenario, policy, 12, 413), simulateMatchup(scenario, policy, 12, 413));
+  }
+  assert.deepEqual(scenario, initial);
+});
+
+it("separates party wins, casualties, and sustained damage despite healing", () => {
+  const results = Array.from({ length: 64 }, (_, seed) => simulateBattle(scenario, "average", seed));
+  assert.ok(results.some(({ outcome, knockdowns, rating }) =>
+    outcome === "victory" && knockdowns > 0 && rating === "close"));
+  const deadlyFight = { ...scenario, monsters: [{ kind: "satyr", count: 12 }] } satisfies SimulationScenario;
+  const deadlyResults = Array.from({ length: 12 }, (_, seed) => simulateBattle(deadlyFight, "average", seed));
+  assert.ok(deadlyResults.some(({ deaths, rating }) => deaths > 0 && rating === "deadly"));
+  assert.ok(results.some(({ secondWindsSpent, damageFraction, endingHpFraction }) =>
+    secondWindsSpent > 0 && damageFraction > 1 - endingHpFraction));
+  assert.ok(results.some(({ slotsSpent }) => slotsSpent > 0));
+  const dumb = simulateMatchup(scenario, "dumb", 64, 42);
+  const average = simulateMatchup(scenario, "average", 64, 42);
+  assert.ok(average.winRate > dumb.winRate);
+  assert.ok(average.meanSlotsSpent > dumb.meanSlotsSpent);
+});
+
+it("finds lower pressure for the smaller roster, holding other inputs fixed", () => {
+  const smaller = simulateMatchup({ ...scenario, monsters: [{ kind: "satyr", count: 5 }] }, "average", 96, 42);
+  const larger = simulateMatchup(scenario, "average", 96, 42);
+  assert.ok(smaller.pressureScore !== null && larger.pressureScore !== null);
+  assert.ok(smaller.pressureScore < larger.pressureScore);
+  assert.ok(smaller.knockdownRate < larger.knockdownRate);
+  assert.ok(larger.winInterval95[0]! <= larger.winRate && larger.winInterval95[1]! >= larger.winRate);
+});
+
+it("reports a capped battle as unresolved instead of assigning it a pressure score", () => {
+  const longFight: SimulationScenario = {
+    party: [hero("fighter", 5)], monsters: [{ kind: "ogre", count: 2 }], maxRounds: 1,
+  };
+  const result = simulateMatchup(longFight, "average", 8, 42);
+  assert.ok(result.ratings.unresolved > 0);
+  assert.equal(result.pressureScore, null);
+  const example = result.examples.unresolved!;
+  assert.equal(example.result.timeoutState?.cap, "rounds");
+  assert.deepEqual(simulateBattle(longFight, "average", example.battleSeed), example.result);
+  assert.throws(() => simulateBattle({ ...longFight, monsters: [] }, "average", 42), /non-empty monster/);
+});
