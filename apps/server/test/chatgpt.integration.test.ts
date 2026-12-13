@@ -34,6 +34,7 @@ const clientId = "oaiapp_lorekeeper_test";
 const ferryOutcome = "You lean into the mist. You find the missing rope.";
 const ropeDiscovery = "The frayed end of the rope shows that someone cut it.";
 const bellEnding = "You free the bell. As it rings, the surge recedes below the town's doorsteps.";
+const combatAftermath = "The older woman lowers her basket. She looks from your sword to the rope pulling tight.";
 const bellEpilogue = "The next morning, Mara opens the inn and sets her lamp on the sill. For the first time in days, the ferrymen come in with dry boots.";
 const brief = {
   name: "First test", setting: "A flooded village", tone: "Hopeful",
@@ -200,8 +201,25 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         assert.match(body.instructions, narrationLanguage);
         assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
+        if (body.instructions.includes("Combat just ended.")) {
+          assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name),
+            ["ask_player", "record_quest_update", "record_story_checkpoint"]);
+          assert.ok(body.input.some(({ content }: { content?: string }) => content?.includes("**Combat ends.**")));
+          return events({ type: "response.output_text.delta", delta: combatAftermath },
+            { type: "response.completed", response: { output: [] } });
+        }
         if (body.instructions.includes("The last story beat is complete.")) {
           assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name), ["ask_player"]);
+          if (body.input.some(({ content }: { content?: string }) => content === combatAftermath)) {
+            return events({ type: "response.completed", response: { output: [{
+              type: "function_call", name: "ask_player", call_id: "aftermath-prompt",
+              arguments: JSON.stringify({
+                playerId: null, question: "How do you respond to the woman by the rope?",
+                suggestions: ["Ask her about the rope", "Put away your sword and give her space"],
+                suggestionChecks: [null, null],
+              }),
+            }] } });
+          }
           const atWharf = body.instructions.includes('Current scene: {"location":"the wharf"');
           const choices = body.instructions.split("\n").find((line: string) => line.startsWith("Earlier unchosen choices"));
           if (atWharf) {
@@ -785,6 +803,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.deepEqual(dodgeNarration, ["Lookout shifts her weight, ready to duck aside."]);
   const ended = await app.inject({ method: "POST", url: "/api/table/end-combat", headers: hostHeaders });
   assert.equal(ended.statusCode, 200, ended.body);
+  const aftermath = await settled();
+  assert.equal(aftermath.combat, null);
+  assert.deepEqual(aftermath.messages.at(-1)?.narration, [combatAftermath]);
+  assert.equal(aftermath.play.session.decision?.question, "How do you respond to the woman by the rope?");
+  assert.deepEqual(aftermath.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
+  assert.deepEqual(aftermath.play.session.decision?.suggestions, ["Ask her about the rope", "Put away your sword and give her space"]);
   assert.equal((await app.inject({
     method: "POST", url: "/api/table/actions", headers: hostHeaders,
     payload: { content: "Show the consequences of freeing the bell." },

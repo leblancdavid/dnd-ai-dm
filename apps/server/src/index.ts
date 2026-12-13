@@ -238,7 +238,7 @@ import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatScene, defaultCombatLeadIn, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage, playerToolEvent } from "./combat-view";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
-import { runDmTurn, type PartyDecisionResponse } from "./dm";
+import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, renderNarration } from "./narrator";
@@ -807,11 +807,19 @@ function insertCombatMessage(message: ChatMessage): void {
 
 type CombatBeat = { message: ChatMessage; scene: ReturnType<typeof combatScene> };
 const combatNarrationQueues = new Map<string, CombatBeat[]>();
+const pendingCombatAftermath = new Map<string, CombatAftermath>();
 
-function publishCombatMessages(messages: ChatMessage[], combat: CombatState): void {
+function publishCombatMessages(messages: ChatMessage[], combat: CombatState, outcome: CombatAftermath | "ongoing" = "ongoing"): void {
+  if (!messages.length) return;
+  const { campaignId } = messages[0];
   for (const message of messages) broadcastMessage(message);
-  if (env.mock || !messages.length) return;
-  const campaignId = messages[0].campaignId;
+  if (outcome !== "ongoing") {
+    // Automatic enemy turns can end combat while the preceding DM turn still
+    // owns the table. Pick up the aftermath as soon as that turn releases it.
+    if (resolving.has(campaignId)) pendingCombatAftermath.set(campaignId, outcome);
+    else void runTurnChain(campaignId, { outcome });
+  }
+  if (env.mock) return;
   const scene = combatScene(combat, getCharacters(campaignId));
   const beats = messages.map((message) => ({ message, scene }));
   const queue = combatNarrationQueues.get(campaignId);
@@ -965,7 +973,7 @@ function persistMonsterTurn(
     persistCombat(campaignId, result.state);
     for (const message of messages) insertCombatMessage(message);
   });
-  publishCombatMessages(messages, result.state);
+  publishCombatMessages(messages, result.state, result.outcome);
 }
 
 function conditionSaveMessage(campaignId: string, saves: MonsterTurnResult["conditionSaves"]): ChatMessage | null {
@@ -1122,7 +1130,7 @@ async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, playe
  */
 async function runTurnChain(
   campaignId: string,
-  initialInstruction: string | null,
+  request: string | { outcome: CombatAftermath } | null,
   initiatorId: string | null = null,
   decisionScope?: "individual" | "party",
   secretActions: SecretAction[] = [],
@@ -1133,6 +1141,12 @@ async function runTurnChain(
   partyResponses?: PartyDecisionResponse[],
 ): Promise<void> {
   if (resolving.has(campaignId)) return;
+  const aftermath = typeof request === "object" ? request?.outcome : undefined;
+  const initialInstruction = typeof request === "string" ? request : aftermath ? [
+    "Combat just ended. Pick up in the same scene from the recorded outcome and final combat actions.",
+    "Narrate what the heroes can observe now and show an immediate consequence or bring their established goal back into focus. Respect who is still present, who retreated, and who is down. Do not replay the fight, resolve new player actions, or start another encounter.",
+    "Unless the campaign has concluded, use ask_player after the prose to give the current group a grounded question and concrete options. If no hero in the scene can act, frame choices around the situation or what happens when play next resumes, without having a downed hero take an action.",
+  ].join("\n") : null;
   resolving.add(campaignId);
   broadcastTurn(campaignId);
   broadcastState(campaignId);
@@ -1163,6 +1177,7 @@ async function runTurnChain(
     const actingCharacterId =
       beforeCurrent?.kind === "pc" ? beforeCurrent.id : actor.characterId;
 
+    let toolVictory = false;
     const context = createToolContext(
       campaign,
       players,
@@ -1171,6 +1186,7 @@ async function runTurnChain(
       actingCharacterId,
       play.session.difficulty,
       (state) => {
+        toolVictory = true;
         const message = combatOutcomeMessage(campaignId, "victory", state);
         inTransaction(() => {
           persistCombat(campaignId, { ...state, active: false });
@@ -1286,10 +1302,14 @@ async function runTurnChain(
     let stagedHandoff: string | undefined;
     const result = initialInstruction && await runDmTurn({
       ...turn,
+      aftermath,
       recordQuestUpdate,
       recordStoryCheckpoint,
       tools: buildTools(context, (input, handoff) => {
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
+        if (aftermath && (input.playerId !== null || input.responders || handoff)) {
+          return "Ask one shared question for the heroes in the current scene.";
+        }
         const scenes = stagedScenes ?? play.session.partyScenes;
         const check = { ...play, session: { ...play.session, partyScenes: scenes } };
         if (!openDecision(check, input, players)) {
@@ -1347,6 +1367,7 @@ async function runTurnChain(
       }),
       instruction: [
         initialInstruction,
+        before?.active ? "If combat ends this turn, narrate the immediate aftermath and hand play back with ask_player unless the campaign concludes." : "",
         sceneChoiceContext(play, progress.currentAreaId, currentScene, players),
         skillRound ? [
           "Use each action's plannedCheck when present: use its skill and base DC, or resolve directly if it is null. Reassess only if the combined actions or current fiction materially change the original ruling. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For an action without a plan, use a matching prepared challenge or judge the declared approach against current evidence, resistance, and hazards. Request a roll if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
@@ -1371,6 +1392,7 @@ async function runTurnChain(
     });
 
     const finalResult = result || { text: "", toolEvents: [] };
+    const returningToStory = Boolean(aftermath || toolVictory || (before?.active && !getCombat(campaignId)?.active));
     let narration = result ? storyNarration(result.text) : [];
     if (openingCombat) {
       const opening = narration.length && finalResult.text.includes(openingCombat)
@@ -1378,7 +1400,7 @@ async function runTurnChain(
       finalResult.text = opening;
       narration = storyNarration(opening);
     }
-    if (result && !stagedSkillCheck && (answeredDecision || stagedDecision || skillRound?.results.length) && !narration.length) {
+    if (result && !stagedSkillCheck && (returningToStory || answeredDecision || stagedDecision || skillRound?.results.length) && !narration.length) {
       // A model can call ask_player without returning prose. Recover the
       // outcome without replaying tools that already changed game state.
       try {
@@ -1391,7 +1413,9 @@ async function runTurnChain(
           partyResponses,
           instruction: [
             initialInstruction,
-            "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not replay resolved events, invent roll results, or ask a question; the table handles the next decision.",
+            returningToStory
+              ? "Write the missing aftermath prose now. Use the recorded combat outcome and current scene. Do not replay the fight or ask a question; the table handles the next decision."
+              : "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not replay resolved events, invent roll results, or ask a question; the table handles the next decision.",
             JSON.stringify({ toolEvents: result.toolEvents, recordedChecks: skillRound?.results }),
           ].join("\n"),
         });
@@ -1402,7 +1426,10 @@ async function runTurnChain(
       }
       if (!narration.length) {
         stagedDecision = undefined;
-        broadcast(campaignId, { type: "error", message: "The Dungeon Master didn't return a story outcome for the submitted actions." });
+        const message = returningToStory
+          ? "The Dungeon Master didn't return a story outcome for the end of combat."
+          : "The Dungeon Master didn't return a story outcome for the submitted actions.";
+        broadcast(campaignId, { type: "error", message });
       }
     }
 
@@ -1520,7 +1547,7 @@ async function runTurnChain(
     broadcastState(campaignId);
 
     if (!env.mock && !stagedDecision && !stagedSkillCheck && !conclusion && !justConcluded &&
-      (answeredDecision || skillRound) && narration.length && !getCombat(campaignId)?.active) {
+      (returningToStory || answeredDecision || skillRound) && narration.length && !getCombat(campaignId)?.active) {
       const nextScene = nextScenes?.[0];
       const promptPlay = { ...play, session: { ...play.session, partyScenes: nextScenes } };
       const { ask_player } = buildTools(context, (input) => {
@@ -1538,7 +1565,7 @@ async function runTurnChain(
         await runDmTurn({
           ...turn,
           scene: nextScene,
-          history: [...turn.history, dmMessage(campaignId, finalResult.text)],
+          history: getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
           tools: { ask_player },
           instruction: [
             "The last story beat is complete. Only call ask_player for the whole current scene. Ground the question and actions in what these heroes can now see or already know. Do not narrate, replay actions, or advance the story.",
@@ -1564,9 +1591,11 @@ async function runTurnChain(
     const opened = Boolean(openingCombat);
     openingCombat = undefined;
     runAutomaticTurns(campaignId, opened ? null : undefined);
-    if (stagedDecision && !justConcluded && !getCombat(campaignId)?.active) {
+    if (stagedDecision && !justConcluded && !(returningToStory && conclusion) && !getCombat(campaignId)?.active) {
       const play = getCampaignPlay(campaignId);
-      if (play.session.status === "active" && !play.session.decision && openDecision(play, stagedDecision, getPlayers(campaignId))) {
+      if (play.session.status === "active" &&
+        (!play.session.decision || (returningToStory && emptyAutomaticDecision(play.session.decision))) &&
+        openDecision(play, stagedDecision, getPlayers(campaignId), Boolean(aftermath))) {
         commitPlayUpdate(campaignId, play, []);
       }
     }
@@ -1584,6 +1613,9 @@ async function runTurnChain(
     narrationDrafts.delete(campaignId);
     sharedNarration.get(campaignId)?.finish();
     resolving.delete(campaignId);
+    const nextAftermath = pendingCombatAftermath.get(campaignId);
+    pendingCombatAftermath.delete(campaignId);
+    if (nextAftermath) void runTurnChain(campaignId, { outcome: nextAftermath });
     broadcastTurn(campaignId);
     broadcastState(campaignId);
   }
@@ -3434,10 +3466,10 @@ app.post("/api/table/combat/rulings", async (request, reply) => {
     if (advanced.outcome !== "ongoing") messages.push(combatOutcomeMessage(campaignId, advanced.outcome, advanced.state));
     for (const entry of messages) insertCombatMessage(entry);
     touchCampaign(campaignId);
-    return { ok: true as const, messages, state: advanced.state };
+    return { ok: true as const, messages, state: advanced.state, outcome: advanced.outcome };
   });
   if (!applied.ok) return reply.code(409).send({ error: applied.error });
-  publishCombatMessages(applied.messages, applied.state);
+  publishCombatMessages(applied.messages, applied.state, applied.outcome);
   runAutomaticTurns(campaignId, combat.turn?.id);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
@@ -4017,10 +4049,10 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       messages.push(combatOutcomeMessage(campaignId, outcome, outcomeState));
     }
     for (const entry of messages) insertCombatMessage(entry);
-    return { messages, state: outcomeState, rollMessage: { id: message.id, toolEvents: message.toolEvents } };
+    return { messages, state: outcomeState, outcome, rollMessage: { id: message.id, toolEvents: message.toolEvents } };
   });
   if ("error" in applied) return reply.code(409).send({ error: applied.error });
-  publishCombatMessages(applied.messages, applied.state);
+  publishCombatMessages(applied.messages, applied.state, applied.outcome);
   runAutomaticTurns(campaignId, combat.turn?.id);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
@@ -4189,7 +4221,7 @@ app.post("/api/table/advance", async (request, reply) => {
         persistCombat(auth.campaign.id, save.state);
         for (const message of messages) insertCombatMessage(message);
       });
-      publishCombatMessages(messages, save.state);
+      publishCombatMessages(messages, save.state, save.outcome);
     }
   } else {
     const { state, outcome, conditionSaves } = advanceTurn(combat);
@@ -4199,7 +4231,7 @@ app.post("/api/table/advance", async (request, reply) => {
       persistCombat(auth.campaign.id, state);
       if (message) insertCombatMessage(message);
     });
-    if (message) publishCombatMessages([message], state);
+    if (message) publishCombatMessages([message], state, outcome);
   }
 
   // Keep handing enemy turns to the engine until a hero is up again.
@@ -4228,8 +4260,12 @@ app.post("/api/table/end-combat", async (request, reply) => {
   if (!combat?.active) {
     return reply.code(409).send({ error: "There is no active combat." });
   }
-  syncPartyHp(auth.campaign.id, combat);
-  saveCombat(auth.campaign.id, null);
+  const message = dmMessage(auth.campaign.id, "**Combat ends.** The host ended the encounter.");
+  inTransaction(() => {
+    persistCombat(auth.campaign.id, { ...combat, active: false });
+    insertCombatMessage(message);
+  });
+  publishCombatMessages([message], { ...combat, active: false }, "ended");
   broadcastState(auth.campaign.id);
   broadcastTurn(auth.campaign.id);
   return { ok: true };

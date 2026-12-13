@@ -21,6 +21,7 @@ import {
   type FinalQuestStatus,
   type PartyScenes,
   type QuestUpdate,
+  type RequestDecisionInput,
   type Skill,
   type SkillCheckRound,
   type StoryDetail,
@@ -28,7 +29,7 @@ import {
   type StoryStage,
   type ToolEvent,
 } from "@dnd/shared";
-import { rollDice } from "@dnd/rules-engine";
+import { rollDice, type combatOutcome } from "@dnd/rules-engine";
 import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
@@ -47,6 +48,8 @@ interface SkillActions {
   skillActions?: (SkillCheckRound["actions"][number] & { characterId: string })[];
   recordedChecks?: SkillCheckRound["results"];
 }
+
+export type CombatAftermath = Exclude<ReturnType<typeof combatOutcome>, "ongoing"> | "ended";
 
 export interface PartyDecisionResponse {
   name: string;
@@ -74,6 +77,7 @@ export async function runDmTurn(args: SkillActions & {
   context: ToolContext;
   tools: unknown;
   instruction?: string;
+  aftermath?: CombatAftermath;
   decisionScope?: "individual" | "party";
   partyResponses?: PartyDecisionResponse[];
   storyDetail?: StoryDetail;
@@ -89,8 +93,9 @@ export async function runDmTurn(args: SkillActions & {
 
   const { history, context, instruction, onEvent, recordQuestUpdate, recordStoryCheckpoint } = args;
   let text = "";
+  const offeredTools = args.tools as Record<string, unknown>;
   const tools = {
-    ...(args.tools as Record<string, unknown>),
+    ...(args.aftermath ? { ask_player: offeredTools.ask_player } : offeredTools),
     ...(recordQuestUpdate && {
       record_quest_update: tool({
         description: "Record a significant new public discovery or milestone under an existing active quest. Use a short, self-contained excerpt quoted directly from the public story you just narrated this turn.",
@@ -415,11 +420,36 @@ const mockBell = {
   children: "You hear a bell ring under the marsh",
 } satisfies Record<StoryLanguage, string>;
 
+const mockAftermath = {
+  victory: {
+    text: "The last enemy is out of the fight. In the sudden quiet, you have a moment to take stock.",
+    question: "With the fight won, what needs your attention here first?",
+    suggestions: ["Check the party for injuries", "Look around for anyone else nearby", "Examine where the enemies were fighting"],
+  },
+  retreat: {
+    text: "The retreat puts distance between you and the fight. The danger behind you has not been dealt with.",
+    question: "Now that you’ve pulled back, what do you do about the danger behind you?",
+    suggestions: ["Regroup and see who made it out", "Watch the route back for pursuers", "Look for somewhere to take cover"],
+  },
+  defeat: {
+    text: "The fight ends with the party down. Whatever brought you here remains unresolved.",
+    question: "With the party down, what should the next scene focus on?",
+    suggestions: ["Find out who might come to the party’s aid", "See what the opposition does after winning"],
+  },
+  ended: {
+    text: "The fighting stops. You have a moment to see what has changed before making your next move.",
+    question: "With the fighting stopped, what do you deal with first?",
+    suggestions: ["Check whether anyone needs help", "Look for any remaining threats", "Take stock of what the fight interrupted"],
+  },
+} satisfies Record<CombatAftermath, { text: string; question: string; suggestions: string[] }>;
+
 async function mockTurn(args: SkillActions & {
   history: ChatMessage[];
   context: ToolContext;
   tools: unknown;
   instruction?: string;
+  aftermath?: CombatAftermath;
+  conclusion?: CampaignPlayView["conclusion"];
   decisionScope?: "individual" | "party";
   partyResponses?: PartyDecisionResponse[];
   storyDetail?: StoryDetail;
@@ -428,6 +458,17 @@ async function mockTurn(args: SkillActions & {
   onEvent: (event: DmEvent) => void;
 }): Promise<DmTurnResult> {
   const { history, context, onEvent, instruction, decisionScope } = args;
+  if (args.aftermath) {
+    const { text, question, suggestions } = mockAftermath[args.aftermath];
+    onEvent({ type: "text", value: text });
+    const { ask_player } = args.tools as {
+      ask_player?: { execute: (input: RequestDecisionInput) => Promise<unknown> };
+    };
+    if (!args.conclusion) await ask_player?.execute({
+      playerId: null, question, suggestions, suggestionChecks: suggestions.map(() => null),
+    });
+    return { text, toolEvents: [] };
+  }
   const opening = args.partyResponses?.map((response) => {
     const hero = context.party.find(({ id }) => id === response.characterId);
     const name = hero ? characterNarrationName(hero, context.party) : response.name;

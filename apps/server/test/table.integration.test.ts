@@ -598,9 +598,11 @@ describe("multiplayer turn loop", () => {
     });
     assert.equal(ended.status, 200);
 
-    const state = await table(hostToken);
+    const state = await settled(hostToken);
     assert.equal(state.combat, null);
     assert.equal(state.turn.mode, "exploration");
+    assert.match(state.messages.at(-1)?.narration?.join(" ") ?? "", /The fighting stops/);
+    assert.ok(state.play.session.decision?.suggestions.length);
     for (const character of state.characters) {
       assert.ok(character.hp > 0);
     }
@@ -1632,7 +1634,7 @@ describe("session introductions", () => {
 });
 
 describe("structured combat", () => {
-  it("balances for the current scene and records defeated-enemy loot once on victory", async (t) => {
+  it("balances for the current scene, records loot once, and resumes the story on victory", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A forest road", tone: "heroic" },
     })).body as SessionResponse;
@@ -1676,10 +1678,19 @@ describe("structured combat", () => {
     assert.notEqual(enemyView?.maxHp, enemy.maxHp);
     assert.notEqual(enemyView?.ac, enemy.ac);
     assert.equal((await rollPendingDamage(scout.token)).status, 200);
-    const ended = await table(host.token);
+    const ended = await settled(host.token);
     assert.equal(ended.combat, null);
+    assert.equal(ended.turn.mode, "exploration");
     const loot = ended.messages.flatMap(({ toolEvents }) => toolEvents.filter(({ name }) => name === "encounter_loot"));
     assert.deepEqual(loot.map(({ result }) => result), [{ defeatedXp: 25, roll: 6, silverValue: 10 }]);
+    assert.match(ended.messages.at(-2)?.content ?? "", /^\*\*Victory\.\*\*/);
+    assert.match(ended.messages.at(-1)?.narration?.join(" ") ?? "", /last enemy is out of the fight/);
+    const decision = ended.play.session.decision;
+    assert.ok(decision);
+    assert.match(decision.question ?? "", /With the fight won/);
+    assert.ok(decision.suggestions.length > 0);
+    assert.deepEqual(decision.playerIds, [scout.state.me.id]);
+    assert.equal((await table(scout.token)).play.session.decision?.id, decision.id);
   });
 
   it("lets only the host change difficulty during an encounter and preserves it in backups", async (t) => {
@@ -3857,10 +3868,12 @@ describe("structured combat", () => {
     assert.equal((await act(second.token, nextTurnId, { kind: "dash" })).status, 409);
     assert.equal((await act(second.token, nextTurnId, move)).status, 200);
     assert.equal((await act(second.token, nextTurnId, { ...retreat, expectedMovementSpent: 10 })).status, 200);
-    const ended = await table(host.token);
+    const ended = await settled(host.token);
     assert.equal(ended.combat, null);
     assert.equal(ended.turn.mode, "exploration");
-    assert.match(ended.messages.at(-1)?.content ?? "", /^\*\*Retreat\.\*\*/);
+    assert.match(ended.messages.at(-2)?.content ?? "", /^\*\*Retreat\.\*\*/);
+    assert.match(ended.messages.at(-1)?.narration?.join(" ") ?? "", /The retreat puts distance/);
+    assert.match(ended.play.session.decision?.question ?? "", /Now that you’ve pulled back/);
     assert.equal(ended.characters.find(({ id }) => id === first.hero.id)?.hp, first.hero.hp);
   });
 });
