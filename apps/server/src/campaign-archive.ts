@@ -542,6 +542,10 @@ export function importCampaign(input: unknown) {
         Math.min(MAX_DECISION_SECONDS * 1000, Math.max(0, timer.endsAt - (archive.exportedAt ?? Date.now()))));
       saveCampaignPlay(campaignId, {
         ...archive.play,
+        recentSceneChoices: archive.play.recentSceneChoices?.flatMap((prompt) =>
+          prompt.playerIds.every((id) => playerIds.has(id))
+            ? [{ ...prompt, playerIds: prompt.playerIds.map((id) => playerIds.get(id)!) }]
+            : []),
         session: {
           ...archive.play.session,
           partyScenes: archive.play.session.partyScenes?.map((scene) => ({

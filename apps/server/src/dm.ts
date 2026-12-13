@@ -40,6 +40,7 @@ import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 export interface DmTurnResult {
   text: string;
   toolEvents: ToolEvent[];
+  promptRejected?: boolean;
 }
 
 interface SkillActions {
@@ -212,6 +213,7 @@ export async function runDmTurn(args: SkillActions & {
   const toolEvents: ToolEvent[] = [];
   const pending = new Map<string, ToolEvent>();
   const promptCalls = new Set<string>();
+  let promptRejected = false;
   let afterTool = false;
   const prose = sceneCueStream((delta) => {
     // A new response after a tool can start without leading whitespace.
@@ -224,7 +226,7 @@ export async function runDmTurn(args: SkillActions & {
   }, args.onScene);
   const finish = () => {
     prose.endResponse();
-    return { text: fixSentenceSpacing(text.trim()), toolEvents };
+    return { text: fixSentenceSpacing(text.trim()), toolEvents, promptRejected };
   };
 
   for await (const raw of stream) {
@@ -285,6 +287,7 @@ export async function runDmTurn(args: SkillActions & {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
             return finish();
           }
+          promptRejected = true;
           break;
         }
         const event = part.toolCallId ? pending.get(part.toolCallId) : undefined;

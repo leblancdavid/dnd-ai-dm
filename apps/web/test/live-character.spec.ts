@@ -373,14 +373,17 @@ test("follows opening audio and resolves suggested and custom answers together",
   const nextPrompt = page.getByRole("region", { name: "What do you do next?" });
   await expect(nextPrompt).toBeVisible();
   await expect(nextPrompt.getByRole("textbox")).toBeHidden();
-  const fallback = "Look around for clues or danger";
-  await nextPrompt.getByRole("button", { name: fallback }).click();
+  await expect(nextPrompt.locator(".decision-options button")).toHaveCount(0);
+  const nextAction = "I ask Mara about the bell.";
+  await nextPrompt.getByRole("button", { name: "Choose my own action" }).click();
+  await nextPrompt.locator("textarea").fill(nextAction);
+  await nextPrompt.getByRole("button", { name: "Submit answer", exact: true }).click();
   await expect(nextPrompt).toBeHidden();
   const next = (await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }))).play.session.decision!;
   await json(await request.post(`/api/table/decisions/${next.id}/answer`, {
     headers: lookoutHeaders, data: { kind: "pass" },
   }));
-  await expect(feed.getByText(fallback, { exact: true })).toBeVisible();
+  await expect(feed.getByText(nextAction, { exact: true })).toBeVisible();
   await page.reload();
   await expect(speaker).toHaveAttribute("aria-pressed", "false");
 });

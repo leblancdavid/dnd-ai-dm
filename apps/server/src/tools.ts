@@ -424,7 +424,7 @@ export function buildTools(
       },
     }) }),
     ask_player: tool({
-      description: "In free play, ask a question with three or four concrete actions. Plan each suggestion's skill check or no-roll outcome before offering it. Target one seat or group in the same scene. Use after resolving the current action, then wait.",
+      description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
       parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
@@ -433,6 +433,10 @@ export function buildTools(
       execute: async ({ sceneHandoff, ...input }) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
         if (!stageDecision) return fail("No decision can be opened right now.");
+        if (/^what do you do(?: next| now)?\??$/i.test(input.question)) {
+          return fail("Name the person, obstacle, or choice these heroes are responding to in the question.");
+        }
+        if (!input.suggestions.length) return fail("Offer at least one concrete action grounded in what these heroes know and can do now.");
         if (input.suggestionChecks.length !== input.suggestions.length) return fail("Provide one suggestionChecks entry per suggestion.");
         const error = stageDecision(input, sceneHandoff);
         return error ? fail(error) : ok("The table will wait for the requested answers.");

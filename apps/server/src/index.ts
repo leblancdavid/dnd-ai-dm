@@ -538,7 +538,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
         playerIds,
         waitingPlayerIds: playerIds.filter((id) => !answered.has(id)),
         question: canSeeQuestion ? decision.question : null,
-        suggestions: canSeeQuestion ? decisionSuggestions(decision) : [],
+        suggestions: canSeeQuestion ? decision.suggestions : [],
         automatic: decision.automatic,
         scene: decision.scene,
         skillCheck: pendingCheck && checkingHero ? {
@@ -623,15 +623,31 @@ function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessa
   if (character) broadcastState(campaignId);
 }
 
-function decisionSuggestions({ suggestions, suggestionChecks, skillCheck }: PlayerDecision): string[] {
-  if (skillCheck || suggestionChecks?.length || suggestions.length >= 3) return suggestions;
-  const fallback = [
-    "Look around for clues or danger",
-    "Check for a way forward or a safe exit",
-    "Call out and see who responds",
-  ];
-  const offered = new Set(suggestions.map((suggestion) => suggestion.toLowerCase()));
-  return [...suggestions, ...fallback.filter((suggestion) => !offered.has(suggestion.toLowerCase()))].slice(0, 3);
+type RecentSceneChoices = NonNullable<CampaignPlay["recentSceneChoices"]>[number];
+
+function sameChoiceAudience(prompt: RecentSceneChoices, areaId: string | null, scene: string | undefined, playerIds: string[]): boolean {
+  return prompt.areaId === areaId && prompt.scene === scene &&
+    prompt.playerIds.length === playerIds.length && prompt.playerIds.every((id) => playerIds.includes(id));
+}
+
+function sceneChoiceContext(play: CampaignPlay, areaId: string | null, scene: PartyScenes[number] | undefined, players: Player[]): string {
+  const playerIds = scene?.playerIds ?? players.filter(({ role, characterId }) => role === "player" && characterId).map(({ id }) => id);
+  const previous = play.recentSceneChoices?.find((prompt) => sameChoiceAudience(prompt, areaId, scene?.location, playerIds));
+  return previous?.suggestions.length
+    ? `Earlier unchosen choices for these heroes at ${scene?.location ?? "the current location"}: ${JSON.stringify({
+      question: previous.question, suggestions: previous.suggestions,
+    })}`
+    : "";
+}
+
+function repeatsAnsweredDecision(previous: PlayerDecision | undefined, next: PlayerDecision): boolean {
+  if (!previous || previous.scene !== next.scene || previous.question.toLowerCase() !== next.question.toLowerCase()) return false;
+  const previousChoices = new Set(previous.suggestions.map((choice) => choice.toLowerCase()));
+  const previousIds = decisionPlayerIds(previous);
+  const nextIds = decisionPlayerIds(next);
+  return next.suggestions.length === previous.suggestions.length &&
+    next.suggestions.every((choice) => previousChoices.has(choice.toLowerCase())) &&
+    nextIds.length === previousIds.length && nextIds.every((id) => previousIds.includes(id));
 }
 
 function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: Player[], automatic = false): boolean {
@@ -739,7 +755,7 @@ function legacyOpeningDecision(opening: string): NonNullable<CampaignPlay["pendi
   const lastLine = opening.trim().split(/\r?\n/).at(-1)?.trim().replace(/\*+/g, "");
   return {
     question: lastLine?.endsWith("?") && lastLine.length <= 500 ? lastLine : "What do you do first?",
-    suggestions: ["Look around for clues", "Ask the party what they noticed"],
+    suggestions: [],
   };
 }
 
@@ -1286,11 +1302,8 @@ async function runTurnChain(
         if (!handoff && next.scene !== scenes?.[0]?.location) {
           return "Only prompt heroes in the current scene. The table handles scene handoffs.";
         }
-        if (answeredDecision && next.scene === answeredDecision.scene &&
-          next.question.toLowerCase() === answeredDecision.question.toLowerCase() &&
-          decisionPlayerIds(next).length === decisionPlayerIds(answeredDecision).length &&
-          decisionPlayerIds(next).every((id) => decisionPlayerIds(answeredDecision).includes(id))) {
-          return "These players already answered that question. Resolve their actions and ask only about a new situation.";
+        if (repeatsAnsweredDecision(answeredDecision, next)) {
+          return "These players already answered this prompt. Update the question or choices to reflect what changed.";
         }
         stagedDecision = input;
         stagedHandoff = handoff;
@@ -1331,6 +1344,7 @@ async function runTurnChain(
       }),
       instruction: [
         initialInstruction,
+        sceneChoiceContext(play, progress.currentAreaId, currentScene, players),
         skillRound ? [
           "Use each action's plannedCheck when present: use its skill and base DC, or resolve directly if it is null. Reassess only if the combined actions or current fiction materially change the original ruling. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For an action without a plan, use a matching prepared challenge or judge the declared approach against current evidence, resistance, and hazards. Request a roll if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
           "For a consequential uncertain skill action, call request_skill_check by itself before narrating whether the action succeeds. This pauses the turn for that hero to roll. Do not call ask_player as a substitute for a roll.",
@@ -1343,7 +1357,8 @@ async function runTurnChain(
           scheduledHandoff ? [
             `A cut to ${JSON.stringify(scheduledHandoff)} is due once this group's actions are resolved, unless combat starts, the scene groups change, or an immediate targeted follow-up is needed.`,
             "Stream only the current group's outcome as story prose. Then call ask_player with playerId null and the incoming scene's exact location. In sceneHandoff, write 1–3 sentences reminding the incoming heroes of their established immediate goal and what they can see happening now. The table adds the transition line. Stay in their perspective, don't resolve new actions, and put their question and choices only in the tool arguments.",
-          ].join(" ") : "Stay with the current group. The table schedules handoffs.",
+            sceneChoiceContext(play, progress.currentAreaId, scheduledHandoff, players),
+          ].filter(Boolean).join("\n") : "Stay with the current group. The table schedules handoffs.",
         ].filter(Boolean).join(" ") : "",
       ].filter(Boolean).join("\n"),
       decisionScope,
@@ -1433,8 +1448,9 @@ async function runTurnChain(
             instruction: [
               `Continue directly after the narrated cut: ${JSON.stringify(bridge)}`,
               "In one or two short paragraphs, reorient the incoming heroes: show what is happening around them now, remind them of their established immediate goal or unfinished task, and give them a concrete situation to respond to. Use the incoming group's last established events where available. If they have no established goal, give them an observable situation and leave their intentions open.",
-              "Stay with these heroes' perspective. Do not repeat the cut, resolve actions, advance the other scene, or give this group knowledge that was not shared in the story. Finish with a shared ask_player prompt for these heroes about what they do now. Put the question and suggestions only in the tool arguments.",
-            ].join("\n"),
+               "Stay with these heroes' perspective. Do not repeat the cut, resolve actions, advance the other scene, or give this group knowledge that was not shared in the story. Finish with a shared ask_player prompt for these heroes about what they do now. Put the question and suggestions only in the tool arguments.",
+               sceneChoiceContext(play, progress.currentAreaId, incoming, players),
+            ].filter(Boolean).join("\n"),
             onEvent: () => {},
           });
           if (storyNarration(handoff.text).length) handoffText = handoff.text;
@@ -1500,6 +1516,46 @@ async function runTurnChain(
     touchCampaign(campaignId);
     broadcastState(campaignId);
 
+    if (!env.mock && !stagedDecision && !stagedSkillCheck && !conclusion && !justConcluded &&
+      (answeredDecision || skillRound) && narration.length && !getCombat(campaignId)?.active) {
+      const nextScene = nextScenes?.[0];
+      const promptPlay = { ...play, session: { ...play.session, partyScenes: nextScenes } };
+      const { ask_player } = buildTools(context, (input) => {
+        if (input.playerId !== null || input.responders || (input.scene && input.scene !== nextScene?.location)) {
+          return "Ask one shared question for the heroes in the current scene.";
+        }
+        if (!openDecision(promptPlay, input, players)) return "Choose a scene with eligible players.";
+        if (repeatsAnsweredDecision(answeredDecision, promptPlay.session.decision!)) {
+          return "Update the question or choices to reflect what changed after the last answers.";
+        }
+        stagedDecision = { ...input, scene: nextScene?.location };
+        return null;
+      });
+      try {
+        await runDmTurn({
+          ...turn,
+          scene: nextScene,
+          history: [...turn.history, dmMessage(campaignId, finalResult.text)],
+          tools: { ask_player },
+          instruction: [
+            "The last story beat is complete. Only call ask_player for the whole current scene. Ground the question and actions in what these heroes can now see or already know. Do not narrate, replay actions, or advance the story.",
+            nextScene ? `Current scene: ${JSON.stringify(nextScene)}.` : "",
+            sceneChoiceContext(play, (updatedProgress ?? progress).currentAreaId, nextScene, players),
+          ].filter(Boolean).join("\n"),
+          onEvent: () => {},
+          onScene: undefined,
+        });
+      } catch (error) {
+        app.log.warn(error, "Could not recover the DM's next decision");
+      }
+      if (!stagedDecision) {
+        app.log.warn({
+          campaignId,
+          afterSkillCheck: Boolean(skillRound?.results.length),
+          promptRejected: Boolean(result && result.promptRejected),
+        }, "DM turn ended without a player prompt after recovery");
+      }
+    }
     if (playback) await playback;
     if (checkPlay) return;
     const opened = Boolean(openingCombat);
@@ -2339,9 +2395,6 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
   if (decision.answers.some((answer) => answer.playerId === playerId)) {
     return reply.code(409).send({ error: "This player has already answered." });
   }
-  // Keep the displayed choices at the same indices when saving a partial
-  // response, including for prompts saved before fallback choices existed.
-  decision.suggestions = decisionSuggestions(decision);
   if (!decisionAnswerText(decision, input)) return reply.code(400).send({ error: "Choose an offered suggestion." });
 
   decision.answers.push({ playerId, input, ...(hostPass ? { passedByHost: true } : {}) });
@@ -2390,6 +2443,16 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
         createdAt: new Date().toISOString(),
       });
   const group = decision.playerId === null;
+  if (group && !decision.targeted && decision.suggestions.length) {
+    const areaId = campaignProgress(play).currentAreaId;
+    const playerIds = decisionPlayerIds(decision);
+    const attempted = new Set(responses.map(({ text }) => text.toLowerCase()));
+    const suggestions = decision.suggestions.filter((suggestion) => !attempted.has(suggestion.toLowerCase()));
+    play.recentSceneChoices = [
+      { areaId, scene: decision.scene, playerIds, question: decision.question, suggestions },
+      ...(play.recentSceneChoices ?? []).filter((prompt) => !sameChoiceAudience(prompt, areaId, decision.scene, playerIds)),
+    ].slice(0, 8);
+  }
   const publicResponses = responses.filter(({ secret }) => !secret);
   const secretActions = responses.flatMap(({ secret, plannedCheck }, index) =>
     secret ? [{ message: messages[index], plannedCheck }] : []);

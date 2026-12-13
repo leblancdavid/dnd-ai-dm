@@ -1528,8 +1528,7 @@ describe("campaign plans and session decisions", () => {
     const decision = (await table(ada.token)).play.session.decision;
     assert.ok(decision);
     assert.equal(decision.question, question);
-    assert.equal(decision.suggestions.length, 3);
-    assert.equal(decision.suggestions[0], option);
+    assert.deepEqual(decision.suggestions, [option]);
     assert.deepEqual(new Set(decision.waitingPlayerIds), new Set([ada, bri, cal].map(({ state }) => state.me.id)));
 
     const answerUrl = `${decisions}/${decision.id}/answer`;
@@ -1537,7 +1536,7 @@ describe("campaign plans and session decisions", () => {
     assert.equal(late.state.play.session.decision?.question, null);
     assert.equal((await api("POST", answerUrl, { token: late.token, body: { kind: "pass" } })).status, 403);
     const answer = (token: string, body: unknown) => api("POST", answerUrl, { token, body });
-    assert.equal((await answer(ada.token, { kind: "suggestion", index: 3 })).status, 400);
+    assert.equal((await answer(ada.token, { kind: "suggestion", index: 1 })).status, 400);
     assert.equal((await answer(ada.token, { kind: "suggestion", index: 0 })).status, 202);
     assert.equal((await answer(ada.token, { kind: "nothing" })).status, 409);
     assert.equal((await answer(bri.token, { kind: "custom", content: custom })).status, 202);

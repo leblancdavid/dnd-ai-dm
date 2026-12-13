@@ -604,6 +604,13 @@ export const CampaignPlaySchema = z.object({
   pendingOpening: z.string().trim().min(1).optional(),
   pendingOpeningDecision: OpeningDecisionSchema.optional(),
   openingDecision: OpeningDecisionSchema.optional(),
+  recentSceneChoices: z.array(z.object({
+    areaId: key.nullable(),
+    scene: RequestDecisionSchema.shape.scene,
+    playerIds: z.array(key).min(1),
+    question: RequestDecisionSchema.shape.question,
+    suggestions: RequestDecisionSchema.shape.suggestions,
+  })).max(8).optional(),
 }).superRefine(({ plan, session, progress, pendingOpening }, ctx) => {
   if (session.status === "lobby"
     ? !plan || !pendingOpening || session.number !== 1 || session.decision || session.recaps?.length

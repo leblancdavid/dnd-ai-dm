@@ -200,6 +200,28 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         assert.match(body.instructions, narrationLanguage);
         assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
+        if (body.instructions.includes("The last story beat is complete.")) {
+          assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name), ["ask_player"]);
+          const atWharf = body.instructions.includes('Current scene: {"location":"the wharf"');
+          const choices = body.instructions.split("\n").find((line: string) => line.startsWith("Earlier unchosen choices"));
+          if (atWharf) {
+            assert.ok(body.input.some(({ content }: { content?: string }) => content === "You finish examining the scarf."));
+            assert.match(choices, /"suggestions":\["Call to the ferryman","Step back from the rope"\]/);
+            assert.doesNotMatch(choices, /Inspect the scarf|Call to the wharf/);
+          } else {
+            assert.match(choices, /"suggestions":\["Call to the wharf"\]/);
+          }
+          const ferryQuestion = narrationRequests === 6 || !choices.includes("What do you do with the rope?")
+            ? "What do you do with the rope?" : "Who do you alert from the ferry?";
+          return events({ type: "response.completed", response: { output: [{
+            type: "function_call", name: "ask_player", call_id: "test-recovered-prompt",
+            arguments: JSON.stringify({
+              playerId: null, question: atWharf ? "How do you respond to the rope pulling tight?" : ferryQuestion,
+              suggestions: atWharf ? ["Call to the ferryman", "Step back from the rope"] : ["Call to the wharf"],
+              suggestionChecks: atWharf ? [null, null] : [null],
+            }),
+          }] } });
+        }
         const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
           item.call_id === "unnecessary-check" && "output" in item);
         if (unnecessaryCheck) {
@@ -290,7 +312,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               checkpoint("test-earlier-stage", 0, "lead", ropeDiscovery),
               {
                 type: "function_call", name: "ask_player", call_id: "test-decision",
-                 arguments: JSON.stringify({ playerId: null, question: "How do you handle the drifting ferry?", suggestions: [], suggestionChecks: [] }),
+                  arguments: JSON.stringify({
+                    playerId: null, question: "How do you handle the drifting ferry?",
+                    suggestions: ["Secure the rope", "Warn the ferryman", "Move away from the rail"],
+                    suggestionChecks: [null, null, null],
+                  }),
               },
             ] },
           });
@@ -298,7 +324,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         if (narrationRequests === 4) {
           assert.ok(!body.input.some(({ type }: { type: string }) => type === "function_call_output"));
           assert.match(body.instructions, /Secure the rope/);
-          assert.match(body.instructions, /Warn the ferryman/);
+           assert.match(body.instructions, /Warn the ferryman/);
+           assert.match(body.instructions, /"suggestions":\["Move away from the rail"\]/);
           return events({ type: "response.completed", response: { output: [
               {
                 type: "function_call", name: "set_party_scenes", call_id: "test-scenes",
@@ -726,8 +753,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   })).statusCode, 202);
   const inspected = await settled();
   assert.equal(narrationRequests, 7 + ferryRounds);
-  assert.equal(inspected.messages.at(-1)?.content, "You finish examining the scarf.");
-  assert.equal(inspected.messages.at(-2)?.toolEvents[0]?.name, "ability_check");
+   assert.equal(inspected.messages.at(-1)?.content, "You finish examining the scarf.");
+   assert.equal(inspected.messages.at(-2)?.toolEvents[0]?.name, "ability_check");
+   assert.deepEqual(inspected.play.session.decision?.suggestions, ["Call to the ferryman", "Step back from the rope"]);
 
   assert.equal((await app.inject({
     method: "POST", url: `/api/table/decisions/${inspected.play.session.decision!.id}/answer`, headers: lookoutHeaders,
