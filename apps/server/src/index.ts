@@ -155,6 +155,7 @@ import {
   moveDancingLights,
   attachedStirgesInReach,
   venomSleepTargets,
+  wakeCreature,
   inspectMinorIllusion,
   rollCantripSource,
   spendRollCantrip,
@@ -3695,13 +3696,12 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       message = deathSaveMessage(campaignId, saved);
     } else if (input.kind === "wake-venom") {
       const target = venomSleepTargets(combat, actor).find(({ id }) => id === input.targetId);
-      if (!target?.venom) return { error: "Choose a creature within 5 feet that can be shaken awake." };
+      if (!target) return { error: "Choose a creature within 5 feet that can be shaken awake." };
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      const venom = { ...target.venom, sleepUntilRound: undefined };
       persistCombat(campaignId, { ...combat, turn: spent.turn, combatants: combat.combatants.map((candidate) =>
-        candidate.id === target.id ? { ...candidate, venom } : candidate) });
-      message = dmMessage(campaignId, `${actor.name} shakes ${target.name} awake from the venom's sleep.`);
+        candidate.id === target.id ? wakeCreature(candidate) : candidate) });
+      message = dmMessage(campaignId, `${actor.name} shakes ${target.name} awake.`);
     } else if (input.kind === "detach-stirge") {
       const target = attachedStirgesInReach(combat, actor).find(({ id }) => id === input.targetId);
       if (!target) return { error: "Choose an attached stirge within 5 feet." };

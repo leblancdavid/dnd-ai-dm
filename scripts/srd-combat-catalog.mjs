@@ -39,7 +39,9 @@ const thrownAttack = /^Melee or Ranged Weapon Attack: [+-]\d+ to hit, reach (\d+
 const versatileAttack = /^Melee or Ranged Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\. or range (\d+)\/(\d+) ft\., one target\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage,? or \d+ \(([\d d+-]+)\) (\w+) damage if used with two hands to make a melee attack\.$/;
 const versatileMelee = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one target\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage, or \d+ \(([\d d+-]+)\) (\w+) damage if used with two hands\.$/;
 const veteranMultiattack = "The veteran makes two longsword attacks. If it has a shortsword drawn, it can also make a shortsword attack.";
-const reviewedFlyers = new Set(["blood-hawk", "flying-snake", "giant-bat", "giant-owl", "giant-eagle", "giant-vulture", "hippogriff"]);
+const reviewedFlyers = new Set([
+  "blood-hawk", "flying-snake", "giant-bat", "giant-owl", "giant-eagle", "giant-vulture", "hippogriff", "griffon", "pegasus",
+]);
 
 function distance(value) {
   return /^\d+ ft\.$/.test(value) ? Number.parseInt(value, 10) : undefined;

@@ -7,11 +7,13 @@ import { SPELLS } from "./spells";
 
 export function combatConditions(actor: Combatant): readonly string[] {
   const restrained = actor.grapple && "restrains" in actor.grapple && actor.grapple.restrains;
+  const blinded = actor.grapple && "blinds" in actor.grapple && actor.grapple.blinds;
   const immunities = monsterStats(actor)?.conditionImmunities;
-  if (!actor.spellConditions?.length && !restrained && !actor.heroism?.length && !immunities?.length &&
+  if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
     !actor.venom && !actor.repeatingPoison && !actor.monsterAilments?.length) return actor.conditions;
   const conditions = [
     ...actor.conditions, ...(actor.spellConditions ?? []).map(({ condition }) => condition), ...(restrained ? ["restrained"] : []),
+    ...(blinded ? ["blinded"] : []),
     ...(actor.venom || actor.repeatingPoison ? ["poisoned"] : []),
     ...(actor.venom?.unconsciousUntilRound || actor.venom?.sleepUntilRound ? ["unconscious"] : []),
     ...(actor.venom?.paralyzedUntilRound ? ["paralyzed"] : []),
@@ -145,6 +147,8 @@ export type ConditionSave = {
 
 const conditionSaveNames = {
   poison: "poison", cockatrice_bite: "Cockatrice Bite", ghoul_claws: "Ghoul Claws", blinding_breath: "Blinding Breath",
+  ghast_claws: "Ghast Claws",
+  sleep_breath: "Sleep Breath", paralyzing_breath: "Paralyzing Breath",
 };
 
 export function conditionSaveName(entry: ConditionSave): string {
@@ -154,7 +158,22 @@ export function conditionSaveName(entry: ConditionSave): string {
 export function inflictMonsterAilment(actor: Combatant, ailment: MonsterAilment): Combatant {
   return {
     ...actor, monsterAilments: [...(actor.monsterAilments ?? []).filter(({ effect }) => effect !== ailment.effect), ailment],
-    ...((ailment.condition === "paralyzed" || ailment.condition === "petrified") && { concentration: undefined }),
+    ...(["paralyzed", "petrified", "unconscious"].includes(ailment.condition) && { concentration: undefined }),
+    ...(ailment.condition === "unconscious" && !actor.conditions.includes("prone") && { conditions: [...actor.conditions, "prone"] }),
+  };
+}
+
+export function hasWakeableSleep(actor: Combatant): boolean {
+  return Boolean(actor.venom?.sleepUntilRound || actor.monsterAilments?.some(({ effect }) => effect === "sleep_breath"));
+}
+
+export function wakeCreature(actor: Combatant): Combatant {
+  if (!hasWakeableSleep(actor)) return actor;
+  const remaining = actor.monsterAilments?.filter(({ effect }) => effect !== "sleep_breath");
+  return {
+    ...actor,
+    ...(actor.venom?.sleepUntilRound && { venom: { ...actor.venom, sleepUntilRound: undefined } }),
+    monsterAilments: remaining?.length ? remaining : undefined,
   };
 }
 
@@ -179,7 +198,7 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
   }
   let updated = actor;
   for (const ailment of actor.monsterAilments ?? []) {
-    if (ailment.condition === "petrified") continue;
+    if (ailment.condition === "petrified" || ailment.effect === "sleep_breath") continue;
     const ability = ailment.effect === "blinding_breath" ? "dex" : "con";
     if (automaticallyFailsCombatSave(updated, ability)) continue;
     const save = savingThrow({ modifier: ailment.saveModifier, dc: ailment.dc,

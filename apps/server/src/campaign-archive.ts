@@ -38,7 +38,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
-import { SPELLS, attackHits, canEquipShield, canSeeCombatant, monsterStats, pendingCombatReaction, shillelaghWeapon, spendWeaponAttack, validCantripSelection, weaponForEquipment } from "@dnd/rules-engine";
+import { SPELLS, attackHits, canEquipShield, canSeeCombatant, monsterStats, pendingCombatReaction, shillelaghWeapon, spendWeaponAttack, validCantripSelection, weaponForEquipment, zoneDistance } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -143,7 +143,7 @@ const ArchiveSchema = z.object({
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
       venom: VenomEffectSchema.optional(),
       repeatingPoison: RepeatingPoisonSchema.optional(),
-      monsterAilments: z.array(MonsterAilmentSchema).max(3).optional(),
+      monsterAilments: z.array(MonsterAilmentSchema).max(6).optional(),
       elf: z.literal(true).optional(),
       ignited: z.literal(true).optional(),
       surprisedAtStart: z.literal(true).optional(),
@@ -364,9 +364,12 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat && turn?.chargeFrom) {
     const attacker = combat.combatants[combat.turnIndex];
     const charge = attacker && monsterStats(attacker)?.charge;
-    if (!charge || !combat.layout?.paths.some(({ from, to, feet, blocksLineOfEffect, climb, swim, fly, burrow }) =>
-      feet >= charge.feet && !blocksLineOfEffect && !climb && Boolean(swim) === Boolean(charge.swim) && !fly && !burrow &&
-      ((from === turn.chargeFrom && to === attacker.zoneId) || (to === turn.chargeFrom && from === attacker.zoneId)))) return false;
+    const layout = combat.layout;
+    if (!charge || !layout || !attacker.zoneId || !layout.zones.some(({ id }) => id === turn.chargeFrom) ||
+      attacker.zoneId === turn.chargeFrom) return false;
+    const paths = layout.paths.filter(({ blocksLineOfEffect, climb, swim, fly, burrow }) =>
+      !blocksLineOfEffect && !climb && Boolean(swim) === Boolean(charge.swim) && !fly && !burrow);
+    if (zoneDistance({ ...layout, paths }, turn.chargeFrom, attacker.zoneId) > (turn.movementSpent ?? 0)) return false;
   }
   if (combat && turn?.monsterRangedVolley) {
     const attacker = combat.combatants[combat.turnIndex];
@@ -382,6 +385,11 @@ function hasValidLinks(archive: Archive): boolean {
     const attacker = combat.combatants[combat.turnIndex];
     if (!attacker || !monsterStats(attacker)?.pounce || turn.bonusActionUsed ||
       !combat.combatants.some(({ id, kind }) => id === turn.pounceTargetId && kind === "pc")) return false;
+  }
+  if (combat && turn?.monsterFollowUpTargetId) {
+    const attacker = combat.combatants[combat.turnIndex];
+    if (!attacker || !monsterStats(attacker)?.followUpOnHit || turn.monsterAttacks !== 1 ||
+      !combat.combatants.some(({ id, kind }) => id === turn.monsterFollowUpTargetId && kind === "pc")) return false;
   }
   if (turn?.opportunityPassed?.some((id) => !combat?.combatants.some((entry) => entry.kind === "pc" && entry.id === id))) return false;
   if (turn && ((turn.surgeAction && !turn.actionSurged) ||
@@ -496,7 +504,10 @@ export function importCampaign(input: unknown) {
           ...(archive.combat.turn.opportunityPassed && {
             opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
           }),
-          ...(archive.combat.turn.pounceTargetId && { pounceTargetId: combatantIds.get(archive.combat.turn.pounceTargetId)! }),
+           ...(archive.combat.turn.pounceTargetId && { pounceTargetId: combatantIds.get(archive.combat.turn.pounceTargetId)! }),
+           ...(archive.combat.turn.monsterFollowUpTargetId && {
+             monsterFollowUpTargetId: combatantIds.get(archive.combat.turn.monsterFollowUpTargetId)!,
+           }),
           ...(archive.combat.turn.pendingAttack && { pendingAttack: {
             ...archive.combat.turn.pendingAttack,
             id: newId(),

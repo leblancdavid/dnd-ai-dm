@@ -19,6 +19,7 @@ import {
   conditionCriticalOnHit,
   canTargetCombatant,
   canSeeCombatant,
+  canTakeCombatAction,
   clearCombatConditions,
   attachedStirgesInReach,
   grantTemporaryHp,
@@ -26,6 +27,7 @@ import {
   combatCheckMode,
   combatSaveMode,
   combatTurn,
+  currentCombatant,
   consumeAttackAdvantages,
   FEATS,
   createCharacterDraft,
@@ -1032,6 +1034,198 @@ describe("supplies and tactical effects", () => {
     const result = resolveMonsterTurn(ready, seq(0.9, 0, 0, 0))!;
     expect(result.action).toMatchObject({ surpriseAttack: true, extraDamage: { damage: 2 } });
     expect(result.state.combatants[1].surpriseAttackSpent).toBe(true);
+  });
+
+  it("shares the brass wyrmling's recharge between fire and sleep, and wakes a victim when damaged", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "brass_dragon_wyrmling", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const [dragon, hero] = combat.combatants;
+    const defended: Combatant = { ...hero, concentration: {
+      id: "fire-resistance", spell: "protection_from_energy", targetId: hero.id, saveModifier: 0, expiresRound: 11, energyType: "fire",
+    } };
+    const result = resolveMonsterTurn({ ...combat, combatants: [dragon, defended] }, seq(0))!;
+    expect(result.breath).toMatchObject({ ability: "Sleep Breath", targets: [{ condition: "unconscious" }] });
+    expect(result.state.combatants[0].breathSpent).toBe(true);
+    const sleeper = result.state.combatants[1];
+    expect(venomSleepTargets(result.state, { ...hero, id: "helper" })).toEqual([sleeper]);
+    expect(canTakeCombatAction(sleeper)).toBe(false);
+    expect(canTakeCombatAction(resolveCombatDamage(sleeper, 1).target)).toBe(true);
+
+    const dragonTurn = advanceTurn(result.state).state;
+    const failedRecharge = resolveMonsterTurn(dragonTurn, seq(0.6))!;
+    expect(failedRecharge.recharge).toMatchObject({ ability: "Breath Weapons", recharged: false });
+    expect(resolveMonsterTurn(dragonTurn, seq(0.7))?.recharge?.recharged).toBe(true);
+  });
+
+  it("pushes with a bronze wyrmling's repulsion and allows repeat saves against silver breath", () => {
+    const start = (kind: "bronze_dragon_wyrmling" | "silver_dragon_wyrmling", energy: "cold" | "lightning") => {
+      const combat = startCombat({
+        characters: [character], monsters: [{ kind, count: 1 }],
+        layout: encounterLayout(kind === "bronze_dragon_wyrmling" ? "open-approach" : "close-quarters"), rng: seq(0, 0.99),
+      });
+      const [dragon, hero] = combat.combatants;
+      return { ...combat, combatants: [dragon, { ...hero,
+        zoneId: kind === "bronze_dragon_wyrmling" ? "middle" : hero.zoneId,
+        concentration: {
+          id: "energy-resistance", spell: "protection_from_energy" as const, targetId: hero.id, saveModifier: 0, expiresRound: 11,
+          energyType: energy,
+        },
+      }] };
+    };
+    const repelled = resolveMonsterTurn(start("bronze_dragon_wyrmling", "lightning"), seq(0))!;
+    expect(repelled.breath).toMatchObject({ ability: "Repulsion Breath", targets: [{ pushedFeet: 30, damage: 0 }] });
+    expect(repelled.state.combatants[1].zoneId).toBe("exit");
+    const paralyzed = resolveMonsterTurn(start("silver_dragon_wyrmling", "cold"), seq(0))!;
+    expect(paralyzed.breath).toMatchObject({ ability: "Paralyzing Breath", targets: [{ condition: "paralyzed" }] });
+    const cleared = advanceTurn(paralyzed.state, seq(0.99));
+    expect(cleared.conditionSaves?.[0]).toMatchObject({ effect: "paralyzing_breath", save: { success: true } });
+    expect(combatConditions(cleared.state.combatants[1])).not.toContain("paralyzed");
+  });
+
+  it("resolves a bandit captain's thrown-dagger volley and scimitar-to-dagger sequence", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "bandit_captain", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const firstThrow = resolveMonsterTurn(combat, seq(0.9, 0.9, 0))!;
+    expect(firstThrow.log).toContain("with Dagger (1/2)");
+    expect(firstThrow.state.turn?.monsterRangedVolley).toBe(true);
+    const secondThrow = resolveMonsterTurn(firstThrow.state, seq(0.9, 0.9, 0))!;
+    expect(secondThrow.log).toContain("with Dagger (2/2)");
+    expect(currentCombatant(secondThrow.state)?.id).toBe(hero.id);
+
+    const [captain, target] = combat.combatants;
+    const close = { ...combat, combatants: [captain, { ...target, zoneId: captain.zoneId }] };
+    const firstSlash = resolveMonsterTurn(close, seq(0.9, 0))!;
+    const secondSlash = resolveMonsterTurn(firstSlash.state, seq(0.9, 0))!;
+    const stab = resolveMonsterTurn(secondSlash.state, seq(0.9, 0))!;
+    expect(firstSlash.log).toContain("with Scimitar (1/3)");
+    expect(secondSlash.log).toContain("with Scimitar (2/3)");
+    expect(stab.log).toContain("with Dagger (3/3)");
+  });
+
+  it("gives an ankheg one acid spray per encounter and advantage on a held target", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "ankheg", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const [ankheg, target] = combat.combatants;
+    const spray = resolveMonsterTurn({ ...combat, combatants: [ankheg, { ...target, zoneId: "middle" }] }, seq(0))!;
+    expect(spray.breath?.ability).toBe("Acid Spray");
+    const next = resolveMonsterTurn(advanceTurn(spray.state).state, seq(0.99))!;
+    expect(next.recharge).toBeUndefined();
+    expect(next.breath).toBeUndefined();
+
+    const held: Combatant = { ...target, zoneId: ankheg.zoneId, conditions: ["grappled"],
+      grapple: { sourceId: ankheg.id, reach: 5, escapeDc: 13, restrains: false, slowsMovement: true } };
+    const biting = resolveMonsterTurn({ ...combat, combatants: [ankheg, held] }, seq(0, 0.99))!;
+    expect(biting.breath).toBeUndefined();
+    expect(biting.action?.attack.attack.mode).toBe("advantage");
+    expect(combatArmorClass(combat, { ...ankheg, conditions: ["prone"] })).toBe(11);
+  });
+
+  it("lets a spy apply Sneak Attack on the second attack when the first misses", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "spy", count: 1 }, { kind: "guard", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99, 0),
+    });
+    const ready = { ...combat, combatants: combat.combatants.map((actor) => ({ ...actor, zoneId: "party" })) };
+    const missed = resolveMonsterTurn(ready, seq(0))!;
+    expect(missed.action?.attack.hit).toBe(false);
+    expect(missed.state.turn?.monsterSneakAttackSpent).toBeUndefined();
+    const hit = resolveMonsterTurn(missed.state, seq(0.9, 0, 0, 0))!;
+    expect(hit.action).toMatchObject({ sneakAttack: true, extraDamage: { damage: 2 } });
+  });
+
+  it("uses one quasit poison save for both poison damage and the lingering condition", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "quasit", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const rolls = [0.9, 0, 0, 0.9, 0.9];
+    let used = 0;
+    const result = resolveMonsterTurn(combat, () => rolls[used++] ?? 0.99)!;
+    expect(used).toBe(rolls.length);
+    expect(result.action?.venom?.save).toEqual(result.action?.poison?.save);
+    expect(result.action?.poison?.damage).toBe(8);
+    expect(result.state.combatants[1].repeatingPoison?.dc).toBe(10);
+  });
+
+  it("only follows up a grick tentacle hit against the same target", () => {
+    const first = { ...character, hp: 50, maxHp: 50 };
+    const second = { ...first, id: "second-hero", name: "Second Hero" };
+    const combat = startCombat({
+      characters: [first, second], monsters: [{ kind: "grick", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0, 0.99),
+    });
+    const miss = resolveMonsterTurn(combat, seq(0))!;
+    expect(miss.action?.attack.hit).toBe(false);
+    expect(currentCombatant(miss.state)?.kind).toBe("pc");
+
+    const hit = resolveMonsterTurn(combat, seq(0.9, 0))!;
+    expect(hit.state.turn?.monsterFollowUpTargetId).toBe(hit.action?.targetId);
+    const beak = resolveMonsterTurn(hit.state, seq(0.9, 0))!;
+    expect(beak.log).toContain("with Beak");
+    expect(beak.action?.targetId).toBe(hit.action?.targetId);
+  });
+
+  it("smothers at the start of the held target’s turn and frees the target when the rug is removed", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "rug_of_smothering", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const hit = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    expect(hit.action?.damage).toBe(0);
+    const smothered = currentCombatant(hit.state)!;
+    expect(smothered.hp).toBe(45);
+    expect(combatConditions(smothered)).toEqual(expect.arrayContaining(["grappled", "restrained", "blinded"]));
+    const freed = removeCombatant(hit.state, hit.action!.monsterId).state.combatants[0];
+    expect(combatConditions(freed)).not.toContain("blinded");
+    expect(freed.grapple).toBeUndefined();
+  });
+
+  it("protects wererats from nonmagical weapon hits but not spell damage", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "wererat_hybrid", count: 1 }], rng: seq(0, 0.99) });
+    const target = currentCombatant(combat)!;
+    expect(resolveCombatDamage(target, 8, false, seq(0), "piercing", combat, true).damage).toBe(0);
+    expect(resolveCombatDamage(target, 8, false, seq(0), "piercing", combat).damage).toBe(8);
+  });
+
+  it("lets a will-o'-wisp consume a nearby dying hero and still take an action", () => {
+    const second = { ...character, id: "second-hero", name: "Second Hero" };
+    const combat = startCombat({
+      characters: [character, second], monsters: [{ kind: "will_o_wisp", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0, 0.99),
+    });
+    const [wisp, victim, other] = combat.combatants;
+    const ready: CombatState = { ...combat, combatants: [
+      { ...wisp, hp: 5, zoneId: victim.zoneId }, { ...victim, hp: 0, life: { status: "dying", successes: 0, failures: 0 } }, other,
+    ] };
+    const result = resolveMonsterTurn(ready, seq(0, 0, 0, 0))!;
+    expect(result.log).toContain("uses Consume Life");
+    expect(result.state.turn?.bonusActionUsed).toBe(true);
+    expect(result.state.combatants[0].hp).toBe(8);
+    expect(result.state.combatants[1].life?.status).toBe("dead");
+    expect(resolveMonsterTurn(result.state, seq(0.99))?.action?.targetId).toBe(other.id);
+  });
+
+  it("lets a centaur charge with its pike and follow with hooves without forcing a save", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "centaur", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const pike = resolveMonsterTurn(combat, seq(0.9, 0, 0, 0, 0))!;
+    expect(pike.log).toContain("with Pike");
+    expect(pike.action?.extraDamage).toMatchObject({ damage: 3, type: "piercing" });
+    expect(pike.action?.knockdown).toBeUndefined();
+    expect(resolveMonsterTurn(pike.state, seq(0.9, 0))?.log).toContain("with Hooves");
   });
 
   it("applies save-based venom separately from critical weapon dice and the poisoned condition", () => {
@@ -2633,6 +2827,8 @@ describe("spells", () => {
     expect(spellDamageExpression(SPELLS.fire_bolt, 5, 0)).toBe("2d10");
     expect(spellDamageExpression(SPELLS.fire_bolt, 17, 0)).toBe("4d10");
     expect(spellDamageExpression(SPELLS.burning_hands, 5, 2)).toBe("4d6");
+    expect(spellDamageExpression(SPELLS.inflict_wounds, 3, 1)).toBe("3d10");
+    expect(spellDamageExpression(SPELLS.inflict_wounds, 3, 2)).toBe("4d10");
     expect(spellDamageExpression(SPELLS.magic_missile, 5, 1)).toBe("3d4+3");
     expect(spellDamageExpression(SPELLS.magic_missile, 5, 2)).toBe("4d4+4");
     expect(spellDamageExpression(SPELLS.cure_wounds, 1, 1)).toBeNull();

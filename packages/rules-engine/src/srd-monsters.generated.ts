@@ -1359,6 +1359,51 @@ export const SRD_MONSTERS = {
     "creatureType": "beast",
     "blurb": "Bite: 5 ft reach. Darkvision: 60 ft. Keen hearing and smell."
   },
+  "griffon": {
+    "key": "griffon",
+    "name": "Griffon",
+    "hp": 59,
+    "ac": 12,
+    "xp": 450,
+    "strength": 18,
+    "dex": 15,
+    "speed": 30,
+    "flySpeed": 80,
+    "size": "Large",
+    "passivePerception": 15,
+    "saves": {
+      "str": 4,
+      "dex": 2,
+      "con": 3,
+      "int": -4,
+      "wis": 1,
+      "cha": -1
+    },
+    "darkvision": 60,
+    "keenSenses": [
+      "sight"
+    ],
+    "attackBonus": 6,
+    "damage": "1d8+4",
+    "damageType": "piercing",
+    "meleeName": "Beak",
+    "meleeReach": 5,
+    "alternateMelee": [
+      {
+        "attackBonus": 6,
+        "damage": "2d6+4",
+        "damageType": "slashing",
+        "meleeName": "Claws",
+        "meleeReach": 5
+      }
+    ],
+    "meleeSequence": [
+      -1,
+      0
+    ],
+    "creatureType": "monstrosity",
+    "blurb": "Beak: 5 ft reach. Claws: 5 ft reach. Multiattack: Beak, then Claws. Darkvision: 60 ft. Fly: 80 ft. Keen sight."
+  },
   "guard": {
     "key": "guard",
     "name": "Guard",
@@ -1968,6 +2013,34 @@ export const SRD_MONSTERS = {
     ],
     "creatureType": "monstrosity",
     "blurb": "Beak: 5 ft reach. Claws: 5 ft reach. Multiattack: Beak, then Claws. Darkvision: 60 ft. Keen sight and smell."
+  },
+  "pegasus": {
+    "key": "pegasus",
+    "name": "Pegasus",
+    "hp": 59,
+    "ac": 12,
+    "xp": 450,
+    "strength": 18,
+    "dex": 15,
+    "speed": 60,
+    "flySpeed": 90,
+    "size": "Large",
+    "passivePerception": 16,
+    "saves": {
+      "str": 4,
+      "dex": 4,
+      "con": 3,
+      "int": 0,
+      "wis": 4,
+      "cha": 3
+    },
+    "attackBonus": 6,
+    "damage": "2d6+4",
+    "damageType": "bludgeoning",
+    "meleeName": "Hooves",
+    "meleeReach": 5,
+    "creatureType": "celestial",
+    "blurb": "Hooves: 5 ft reach. Fly: 90 ft."
   },
   "poisonous_snake": {
     "key": "poisonous_snake",

@@ -314,7 +314,7 @@ export function encounterIllumination(state: CombatState, zoneId: string): "brig
       dim ||= concentration.dancingLights.some((id) => zoneDistance(layout, id, zoneId, true) <= 10);
     }
     const shortLight = (actor.produceFlameExpiresRound ?? 0) > state.round || actor.shedsLight ||
-      monsterStats(actor)?.illumination || (actor.ignited && actor.hp > 0);
+      monsterStats(actor)?.illumination || (actor.hp > 0 && (monsterStats(actor)?.livingIllumination || actor.ignited));
     const light = actor.lightSpell;
     const bearer = light && light.expiresRound > state.round ? state.combatants.find(({ id }) => id === light.targetId) : undefined;
     for (const [source, bright] of [[shortLight ? actor : undefined, 10], [bearer, 20]] as const) {

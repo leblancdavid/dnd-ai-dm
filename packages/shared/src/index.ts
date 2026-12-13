@@ -438,6 +438,8 @@ export const GrappleSchema = z.union([
     escapeDc: z.number().int().positive(),
     reach: z.number().int().positive(),
     restrains: z.boolean(),
+    blinds: z.literal(true).optional(),
+    escapeDisadvantage: z.literal(true).optional(),
   }),
 ]);
 
@@ -463,8 +465,8 @@ export const RepeatingPoisonSchema = z.object({
 });
 
 export const MonsterAilmentSchema = z.object({
-  effect: z.enum(["cockatrice_bite", "ghoul_claws", "blinding_breath"]),
-  condition: z.enum(["restrained", "petrified", "paralyzed", "blinded"]),
+  effect: z.enum(["cockatrice_bite", "ghoul_claws", "ghast_claws", "blinding_breath", "sleep_breath", "paralyzing_breath"]),
+  condition: z.enum(["restrained", "petrified", "paralyzed", "blinded", "unconscious"]),
   expiresRound: roundNumber,
   dc: z.number().int().min(1).max(30),
   saveModifier: z.number().int().min(-30).max(30),
@@ -660,7 +662,9 @@ export const CombatTurnSchema = z.object({
   opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
   monsterAttacks: z.number().int().positive().optional(),
   monsterAttackLimit: z.number().int().min(1).max(4).optional(),
+  monsterSneakAttackSpent: z.literal(true).optional(),
   pounceTargetId: combatTargetId.optional(),
+  monsterFollowUpTargetId: combatTargetId.optional(),
   monsterRangedVolley: z.literal(true).optional(),
   rechargeChecked: z.literal(true).optional(),
   dashed: z.boolean().optional(),
