@@ -424,7 +424,7 @@ export function buildTools(
       },
     }) }),
     ask_player: tool({
-      description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
+      description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions the heroes have a reason to try now. Keep unrevealed clues and future needs out of the question, options, and check reasons. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
       parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
