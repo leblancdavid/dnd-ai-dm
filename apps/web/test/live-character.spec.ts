@@ -469,6 +469,52 @@ test("the combat spell picker places a Minor Illusion in an encounter zone", asy
   await expect(actions.getByRole("button", { name: "Dismiss Minor Illusion (action)" })).toBeDisabled();
 });
 
+test("offensive spells default to the closest eligible enemy and allow an override", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A flooded crossing", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const wizard = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: "wizard", ancestry: "Human" },
+  }));
+  await json(await request.post(`/api/table/characters/${wizard.id}/prepared-spells`, {
+    headers, data: { spells: ["magic_missile"], cantrips: ["fire_bolt"] },
+  }));
+  await openTable(page, player);
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      layout: "flooded-crossing",
+      monsters: [{ kind: "goblin", count: 1 }, { kind: "quipper", count: 1 }],
+      surprise: { heroIds: [], monsterIndices: [0, 1] },
+    },
+  }));
+  const state = await json<TableState>(await request.get("/api/table", { headers }));
+  const near = state.combat!.combatants.find(({ zoneId }) => zoneId === "ford")!;
+  const far = state.combat!.combatants.find(({ zoneId }) => zoneId === "enemy")!;
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  const target = actions.getByRole("combobox", { name: "Target", exact: true });
+  await expect(target).toHaveValue(near.id);
+
+  await actions.getByRole("button", { name: "Spells", exact: true }).click();
+  const spell = actions.getByRole("combobox", { name: "Spell", exact: true });
+  await spell.selectOption("fire_bolt");
+  await expect(actions.getByText(/Cantrip · action · Range: 120 feet · Duration: instantaneous/i)).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Roll spell attack" })).toHaveAccessibleDescription(/1d10 fire damage on hit/);
+  await expect(target).toHaveValue(near.id);
+  await target.selectOption(far.id);
+  await expect(target).toHaveValue(far.id);
+
+  await spell.selectOption("magic_missile");
+  for (const dart of [1, 2, 3]) {
+    await expect(actions.getByRole("combobox", { name: `Dart ${dart} target` })).toHaveValue(near.id);
+  }
+});
+
 test("an exploration check opens a roll dialog and uses the character sheet modifier", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A riverside inn", tone: "eerie" },
@@ -755,9 +801,12 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(enemies.getByText(/Out of range/)).toBeVisible();
   await enemies.getByRole("button", { name: "Move to Barricade · 10 ft (20 ft movement)" }).click();
   await expect(enemies.getByRole("button", { name: /Soot Monster.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
-  await enemies.getByRole("button", { name: /Choose Attack/ }).click();
-
   const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Class abilities", exact: true }).click();
+  await expect(actions.getByText(/Regain 1d10 \+ 1 HP/)).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Second Wind (bonus action)", exact: true }))
+    .toHaveAccessibleDescription(/Recharges after a short or long rest/);
+  await actions.getByRole("button", { name: "Attacks", exact: true }).click();
   await expect(actions.getByRole("combobox", { name: "Target", exact: true })).toHaveValue(target!.id);
   const rollAttack = actions.getByRole("button", { name: "Roll attack", exact: true });
   await expect(rollAttack).toHaveAccessibleDescription(/Dice: d20[+-]\d+ to hit · 1d\d+[+-]\d+ damage on hit/);

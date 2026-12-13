@@ -1601,6 +1601,15 @@ button:disabled {
   min-width: 0;
 }
 
+.combat-action-detail {
+  flex-basis: 100%;
+  margin: 6px 0;
+}
+
+.combat-action-detail p {
+  margin: 4px 0;
+}
+
 .combat-action-buttons {
   border: 0;
   padding: 8px 0 0;

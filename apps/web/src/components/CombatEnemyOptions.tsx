@@ -94,10 +94,11 @@ function EnemyDetails({ character, combat, actor, enemy, enemyLabels, disabled, 
           {available.map(({ key, name, cost, note }) => (
             <li key={key}>
               <button className="ghost-button" type="button" disabled={disabled}
-                title={descriptions.get(key) ?? note ?? undefined} onClick={() => onChoose(key, enemy.id)}>
+                onClick={() => onChoose(key, enemy.id)}>
                 Choose {name}
               </button>
               <span className="muted small"> · {cost}{note && ` · ${note}`}</span>
+              {descriptions.has(key) && <p className="combat-action-detail small">{descriptions.get(key)}</p>}
             </li>
           ))}
         </ul>
