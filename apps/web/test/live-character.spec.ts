@@ -75,6 +75,66 @@ test("older story entries load on demand from the History tab", async ({ page, r
   await expect(page.locator("#view-History").getByText(`Log entry ${STORY_PAGE_SIZE}`, { exact: true })).toBeVisible();
 });
 
+test("the current scene illustration stays centered as the narration grows", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie" },
+  }));
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  }));
+  await page.addInitScript(() => {
+    localStorage.setItem("lorekeeper.readAloud", "off");
+    window.EventSource = class extends EventSource {
+      private relay = (event: Event) => {
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify((event as CustomEvent).detail) }));
+      };
+
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        window.addEventListener("test-table-event", this.relay);
+      }
+
+      close() {
+        window.removeEventListener("test-table-event", this.relay);
+        super.close();
+      }
+    };
+  });
+  await page.route("**/api/table/scene-images/test-scene", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="768" height="512"><rect width="100%" height="100%" fill="steelblue"/></svg>',
+  }));
+  await openTable(page, host);
+  await expect(page.getByText("Opening scene", { exact: true })).toBeVisible();
+  const send = (detail: object) => page.evaluate((data) => {
+    window.dispatchEvent(new CustomEvent("test-table-event", { detail: data }));
+  }, detail);
+  await send({ type: "text", value: "A lantern glows." });
+  await send({ type: "scene-image", messageId: "test-scene", draft: true });
+
+  const feed = page.locator(".story-feed");
+  const art = page.getByRole("img", { name: "AI-generated illustration of this scene." });
+  await expect(art).toBeVisible();
+  const initial = (await art.boundingBox())!;
+  const reader = (await feed.boundingBox())!;
+  expect(initial.x).toBeGreaterThanOrEqual(reader.x + reader.width);
+  expect(Math.abs((initial.y + initial.height / 2) - (reader.y + reader.height / 2))).toBeLessThan(2);
+  const grow = async (ending: string) => {
+    await send({ type: "text", value: `${"\n\nFog gathers around the boats.".repeat(60)}\n\n${ending}` });
+    await expect(feed.getByText(ending, { exact: true })).toBeVisible();
+  };
+  await grow("The bell rings.");
+  expect((await art.boundingBox())?.y).toBeCloseTo(initial.y, 0);
+  expect(await feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  await page.setViewportSize({ width: 390, height: 780 });
+  const narrow = (await art.boundingBox())!;
+  const narrowReader = (await feed.boundingBox())!;
+  expect(narrow.y + narrow.height).toBeLessThanOrEqual(narrowReader.y);
+  await grow("The fog lifts.");
+  expect((await art.boundingBox())?.y).toBeCloseTo(narrow.y, 0);
+});
+
 test.describe("phone layout", () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 320, height: 568 } });
 

@@ -23,7 +23,7 @@ export function IllustratePassage({ token, messageId }: Props) {
   }
 
   return (
-    <div className="scene-illustration">
+    <div className="scene-illustration-action">
       <button type="button" className="ghost-button small-button" disabled={pending} onClick={() => void illustrate()}>
         {pending ? "Illustrating…" : "Illustrate passage"}
       </button>
@@ -51,10 +51,10 @@ export default function SceneIllustration({ token, messageId }: Props) {
   }, [token, messageId]);
 
   return url && (
-    <div className="scene-illustration" hidden={!loaded}>
+    <figure className="scene-illustration" hidden={!loaded}>
       <img src={url} alt="AI-generated illustration of this scene."
         width={1536} height={1024} decoding="async"
         onLoad={() => setLoaded(true)} onError={() => setUrl(null)} />
-    </div>
+    </figure>
   );
 }

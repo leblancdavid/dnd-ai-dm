@@ -321,6 +321,10 @@ rather than trusting the model.
 | `OPENAI_API_KEY` | — | Enables AI campaign generation, live narration, and on-demand scene illustrations via OpenAI Images. Image requests are billed separately from ChatGPT subscriptions. |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Any chat model that supports tool calls. |
 | `SCENE_IMAGE_LOCAL_URL` | — | Base URL of a local Stable Diffusion WebUI-compatible server. When set, all scene images use this server. |
+| `SCENE_IMAGE_LOCAL_PROFILE` | `sd15` | `sd15` renders at 768×512; use `sdxl` (1152×768) when the image server runs an SDXL checkpoint. |
+| `SCENE_IMAGE_LOCAL_STEPS` | `28` | Denoising steps for local generation (1–100). More steps take longer; for standard SD 1.5 or SDXL checkpoints, start around 24–32. |
+| `SCENE_IMAGE_OPENAI_MODEL` | `gpt-image-1.5` | GPT Image model for cloud illustrations. |
+| `SCENE_IMAGE_OPENAI_QUALITY` | `medium` | Cloud image quality: `low`, `medium`, or `high`. Higher quality increases latency and cost. |
 | `DM_MODE` | `auto` | `auto` = OpenAI when a key exists, else mock; `openai` = require a key; `mock` = always canned; `chatgpt` = host signs in to use their plan. |
 | `CHATGPT_MODEL` | automatic | Optional model slug override for `chatgpt` mode. Leave unset to use the host console or **Settings → ChatGPT model**. |
 | `PORT` | `8787` | API and production client port. |
@@ -355,11 +359,20 @@ fees. For Windows with an NVIDIA GPU:
    ChatGPT sign-in enables narration; illustrations still need the local
    server configured above or an `OPENAI_API_KEY`.
 
-The local server generates 768×512 images. Lorekeeper stores them as compact
-WebP images and reuses them for everyone at the table. The first image may take
-longer while the model loads. Local image requests queue while the server is busy
-and narration continues. A configured local server is used even when an OpenAI key is present.
-Narration still uses the configured `DM_MODE`.
+For better local detail and composition, use an
+[SDXL checkpoint](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/sd_xl_base_1.0.safetensors)
+if your GPU has enough available memory. Stop the image server and restart it with
+`-m` pointing to the downloaded SDXL file, set `SCENE_IMAGE_LOCAL_PROFILE=sdxl`
+in `.env`, and restart Lorekeeper. The profile sets the render size; the image
+server selects the model. If you prefer OpenAI Images, unset
+`SCENE_IMAGE_LOCAL_URL` and set `OPENAI_API_KEY`. These settings apply to new images.
+
+Lorekeeper stores illustrations as compact WebP images and reuses them for
+everyone at the table. The first image may take longer while the model loads.
+Local requests queue while the image server is busy, and narration continues
+using the configured `DM_MODE`. When ChatGPT or OpenAI provides narration, it
+also turns shared passages into concise visual prompts for the local image
+model. If that service is unavailable, Lorekeeper renders from the public prose.
 
 ## Scripts
 

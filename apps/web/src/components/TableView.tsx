@@ -1245,6 +1245,7 @@ export default function TableView({ session, onLeave }: Props) {
               token={session.token}
               playback={storyPlayback}
               canIllustrate={state.sceneImagesEnabled}
+              pinSceneImage
             />
             {myCharacter && campaignSession.status === "active" && (
               <MessageCantripPanel

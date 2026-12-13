@@ -1165,10 +1165,10 @@ async function runTurnChain(
 
     let stagedScenes: PartyScenes | undefined;
     const messageId = newId();
-    const illustrateScene = (description: string) => {
+    const illustrateScene = (description: string, source: "cue" | "draft") => {
       if (draftSceneImages.has(campaignId)) return;
       draftSceneImages.set(campaignId, { messageId });
-      illustrateAutomatically(campaignId, messageId, description, true);
+      illustrateAutomatically(campaignId, messageId, description, source);
     };
     let draftText = "";
     const onEvent = (event: DmEvent) => {
@@ -1254,7 +1254,7 @@ async function runTurnChain(
       scene: currentScene,
       context,
       onEvent,
-      ...(sceneImagesConfigured() && { onScene: illustrateScene }),
+      ...(sceneImagesConfigured() && { onScene: (description: string) => illustrateScene(description, "cue") }),
     };
     const skillActions = skillRound?.actions.flatMap((action) => {
       const player = players.find(({ id }) => id === action.playerId);
@@ -1445,7 +1445,7 @@ async function runTurnChain(
         }
       }
       const transition = [bridge, handoffText].filter(Boolean).join("\n\n");
-      if (sceneImagesConfigured()) illustrateScene(transition);
+      if (sceneImagesConfigured()) illustrateScene(transition, "draft");
       onEvent({ type: "text", value: `${finalResult.text ? "\n\n" : ""}${transition}` });
       finalResult.text = [finalResult.text, transition].filter(Boolean).join("\n\n");
       narration.push(...storyNarration(transition));
@@ -1752,10 +1752,14 @@ app.get("/api/table/scene-images/:messageId", async (request, reply) => {
   return reply.type("image/webp").header("Cache-Control", "private, no-store").send(image);
 });
 
-function requestSceneImage(campaignId: string, messageId: string, description: string, fromDraft = false): Promise<void> {
+type SceneImageSource = "passage" | "cue" | "draft";
+
+function requestSceneImage(campaignId: string, messageId: string, description: string, source: SceneImageSource = "passage"): Promise<void> {
   const key = `${campaignId}:${messageId}`;
   const pending = sceneImageJobs.get(key);
   if (pending) return pending;
+  const local = Boolean(env.sceneImageLocalUrl);
+  const fromDraft = source !== "passage";
   const render = async () => {
     const currentDraft = () => {
       const draft = draftSceneImages.get(campaignId);
@@ -1766,7 +1770,13 @@ function requestSceneImage(campaignId: string, messageId: string, description: s
     if (!currentDraft() && !getMessage(campaignId, messageId)?.narration?.length) {
       throw new SceneImageError("This passage is no longer available.", 404);
     }
-    const image = await generateSceneImage(description);
+    const earlierNarration = local && !fromDraft && !env.mock
+      ? getStoryPage(campaignId, null, 8, messageId).messages
+        .flatMap(({ role, narration }) => role === "assistant" && narration?.length
+          ? [narration.join("\n\n").slice(0, 1000)] : [])
+        .slice(-3)
+      : [];
+    const image = await generateSceneImage(description, { cue: source === "cue", earlierNarration });
     const draft = fromDraft ? currentDraft() : undefined;
     if (draft) {
       draft.image = image;
@@ -1780,7 +1790,6 @@ function requestSceneImage(campaignId: string, messageId: string, description: s
     }
     broadcast(campaignId, { type: "scene-image", messageId });
   };
-  const local = Boolean(env.sceneImageLocalUrl);
   const job = (local ? localImageQueue.then(render) : render()).finally(() => sceneImageJobs.delete(key));
   if (local) localImageQueue = job.catch(() => {});
   sceneImageJobs.set(key, job);
@@ -1810,9 +1819,9 @@ function cleanUpSceneImages() {
   }
 }
 
-function illustrateAutomatically(campaignId: string, messageId: string, description: string, fromDraft = false): void {
+function illustrateAutomatically(campaignId: string, messageId: string, description: string, source: SceneImageSource = "passage"): void {
   if (!description.trim() || !sceneImagesConfigured()) return;
-  void requestSceneImage(campaignId, messageId, description, fromDraft).catch((error) => {
+  void requestSceneImage(campaignId, messageId, description, source).catch((error) => {
     if (error instanceof SceneImageError && error.status === 404) return;
     app.log.warn(error, "Automatic scene illustration failed");
   });

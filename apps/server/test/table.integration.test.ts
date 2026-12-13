@@ -126,6 +126,10 @@ it("automatically illustrates the shared opening and omits scene images from bac
   const imageGate = new Promise<void>((resolve) => { finishImage = resolve; });
   const fetchImage = test.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.equal(url, "https://api.openai.com/v1/images/generations");
+    const { model, quality } = JSON.parse(String(init.body));
+    assert.equal(model, env.sceneImageOpenAIModel);
+    assert.equal(quality, env.sceneImageOpenAIQuality);
+    assert.match(String(init.body), /watercolor/i);
     assert.match(String(init.body), /Drowned Lantern/);
     assert.doesNotMatch(String(init.body), /secret|hidden passage/i);
     await imageGate;
@@ -227,19 +231,30 @@ it("uses local scene generation without a key and retries locally after an outag
   const { insertMessage } = await import("../src/db");
   const { default: sharp } = await import("sharp");
   const png = await sharp({
-    create: { width: 768, height: 512, channels: 3, background: "navy" },
+    create: { width: 1152, height: 768, channels: 3, background: "navy" },
   }).png().toBuffer();
   const previousKey = env.openaiKey;
   const previousLocalUrl = env.sceneImageLocalUrl;
+  const previousProfile = env.sceneImageLocalProfile;
+  const previousSteps = env.sceneImageLocalSteps;
   env.openaiKey = "";
   env.sceneImageLocalUrl = "http://127.0.0.1:1234";
+  env.sceneImageLocalProfile = "sd15";
+  env.sceneImageLocalSteps = 32;
 
   let online = false;
   const fetchImage = test.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     assert.equal(url, "http://127.0.0.1:1234/sdapi/v1/txt2img");
     assert.equal(new Headers(init.headers).has("authorization"), false);
-    assert.match(String(init.body), /Moonlight on the harbor/);
-    if (!online) throw new TypeError("fetch failed");
+    const { prompt, negative_prompt, width, height, steps } = JSON.parse(String(init.body));
+    assert.match(prompt, /^Moonlight on the harbor.*watercolor/);
+    assert.match(negative_prompt, /extra hands.*extra ears/);
+    assert.equal(steps, 32);
+    if (!online) {
+      assert.deepEqual([width, height], [768, 512]);
+      throw new TypeError("fetch failed");
+    }
+    assert.deepEqual([width, height], [1152, 768]);
     return Response.json({ images: [png.toString("base64")] });
   });
 
@@ -263,6 +278,7 @@ it("uses local scene generation without a key and retries locally after an outag
     assert.equal((await api("GET", url, auth)).status, 404);
 
     online = true;
+    env.sceneImageLocalProfile = "sdxl";
     env.openaiKey = "";
     assert.equal((await api("POST", url, auth)).status, 204);
     assert.equal((await api("POST", url, auth)).status, 204);
@@ -271,10 +287,12 @@ it("uses local scene generation without a key and retries locally after an outag
     assert.equal(image.statusCode, 200);
     assert.equal(image.headers["content-type"], "image/webp");
     const { format, width, height } = await sharp(image.rawPayload).metadata();
-    assert.deepEqual({ format, width, height }, { format: "webp", width: 768, height: 512 });
+    assert.deepEqual({ format, width, height }, { format: "webp", width: 1152, height: 768 });
   } finally {
     env.openaiKey = previousKey;
     env.sceneImageLocalUrl = previousLocalUrl;
+    env.sceneImageLocalProfile = previousProfile;
+    env.sceneImageLocalSteps = previousSteps;
   }
 });
 

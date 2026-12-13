@@ -73,6 +73,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let draftRequests = 0;
   let expectedBrief: { name: string; setting: string; tone: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
+  let localIllustrations = 0;
   let narrationLanguage = /Write for younger readers/;
   let ferryRounds = 4;
   let splitScenes: { location: string; playerIds: string[] }[] = [];
@@ -87,6 +88,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const responseGate = new Promise<void>((resolve) => { finishResponse = resolve; });
   const disconnect = new AbortController();
   const connect = globalThis.fetch;
+  const ferryReveal = "A copper lantern swings above the ferry's flooded deck.";
+  const imageBrief = "A copper lantern swings over a flooded ferry deck beside a stone pier";
   t.after(() => {
     finishNarration();
     finishResponse();
@@ -94,6 +97,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   });
   t.mock.method(globalThis, "fetch", async (url: URL | string, init?: RequestInit) => {
     switch (String(url)) {
+      case "http://127.0.0.1:1234/sdapi/v1/txt2img":
+        assert.equal(JSON.parse(String(init?.body)).prompt.split(",")[0], imageBrief);
+        localIllustrations++;
+        return Response.json({ images: ["UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA"] });
       case `${resource}/images/generations`:
         assert.match(String(init?.body), /A foggy ferry deck/);
         return Response.json({ data: [{ b64_json: "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA" }] });
@@ -139,6 +146,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.store, false);
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);
+        if (body.text?.format.name === "scene_visual_brief") {
+          const { passage, earlierNarration } = JSON.parse(body.input[0].content);
+          assert.ok(passage.length > 340 && passage.endsWith(ferryReveal));
+          assert.ok(earlierNarration.includes("The ferry lies beside a stone pier."));
+          assert.doesNotMatch(body.input[0].content, /secret compartment/);
+          return events({ type: "response.output_text.delta", delta: JSON.stringify({ scene: imageBrief }) },
+            { type: "response.completed", response: { output: [] } });
+        }
         if (body.text?.format.name === "session_recap") {
           assert.match(body.instructions, /Write for younger readers/);
           const { transcript, heroes } = JSON.parse(body.input[0].content);
@@ -754,6 +769,30 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const playerEnding = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
   assert.equal(playerEnding.play.conclusion, "completed");
   assert.deepEqual(playerEnding.messages.at(-1)?.narration, [bellEnding, bellEpilogue]);
+
+  const imagePassageId = randomUUID();
+  const imagePassage = "The group carries on talking. ".repeat(20) + ferryReveal;
+  for (const { id, text, privateTo } of [
+    { id: randomUUID(), text: "The ferry lies beside a stone pier." },
+    { id: randomUUID(), text: "The ferryman hid a note in a secret compartment.", privateTo: [player.state.me.id] },
+    { id: imagePassageId, text: imagePassage },
+  ]) {
+    insertMessage({
+      id, campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", narration: [text], content: text,
+      createdAt: new Date().toISOString(), toolEvents: [], privateTo,
+    });
+  }
+  env.sceneImageLocalUrl = "http://127.0.0.1:1234";
+  try {
+    const illustrated = await app.inject({
+      method: "POST", url: `/api/table/scene-images/${imagePassageId}`, headers: hostHeaders,
+    });
+    assert.equal(illustrated.statusCode, 204, illustrated.body);
+    assert.equal(localIllustrations, 1);
+  } finally {
+    env.sceneImageLocalUrl = "";
+  }
 
   const restart = await app.inject({ method: "POST", url: "/api/table/story/restart", headers: hostHeaders });
   assert.equal(restart.statusCode, 204, restart.body);

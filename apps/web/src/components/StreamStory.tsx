@@ -28,7 +28,7 @@ export default function StreamStory({ messages, combat, token, playback, draft, 
         {children}
         {story.length > 0 || draft || playback.resolving
           ? <StoryStream messages={story} draft={draft ? { ...draft, tools: [] } : null}
-              myPlayerId="" visible token={token} playback={playback} narrationOnly />
+              myPlayerId="" visible token={token} playback={playback} narrationOnly pinSceneImage />
           : <p className="empty">Story narration will appear here.</p>}
         {footer}
       </div>

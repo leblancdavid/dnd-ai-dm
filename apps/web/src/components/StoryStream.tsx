@@ -33,6 +33,7 @@ interface Props {
   narrationOnly?: boolean;
   canIllustrate?: boolean;
   showImages?: boolean;
+  pinSceneImage?: boolean;
 }
 
 function StoryWaiting({ label }: { label: string }) {
@@ -95,7 +96,7 @@ function NarratedPassage({ parts, clip, onReveal }: {
 }
 
 export default function StoryStream({
-  messages, draft, myPlayerId, visible, token, playback, narrationOnly, canIllustrate, showImages = true,
+  messages, draft, myPlayerId, visible, token, playback, narrationOnly, canIllustrate, showImages = true, pinSceneImage,
 }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -108,6 +109,13 @@ export default function StoryStream({
   const paced = pacedDraft || Boolean(sharedMessageId) || queued.size > 0;
   const hasDraftContent = Boolean(draft && (draft.text || draft.narration?.length || draft.tools.length));
   const waitingForDraft = resolving && !hasDraftContent && !paced;
+  const activeMessageId = part?.messageId ?? sharedMessageId;
+  const currentPassage = activeMessageId && activeMessageId !== draft?.messageId
+    ? messages.find(({ id }) => id === activeMessageId)
+    : hasDraftContent ? draft : messages.filter(({ narration, hasSceneImage }) => narration?.length || hasSceneImage).at(-1);
+  const pinnedImageId = pinSceneImage && showImages && currentPassage?.hasSceneImage
+    ? ("id" in currentPassage ? currentPassage.id : currentPassage.messageId)
+    : undefined;
   const followLatest = useCallback((passage?: HTMLElement) => {
     const element = feed.current;
     if (!element || !visible || !pinned.current) return;
@@ -144,13 +152,13 @@ export default function StoryStream({
     }
   }, [visible, atOpening, lastMessageId, draft, paced, waitingForDraft, followLatest]);
 
-  return (
+  const storyFeed = (
     <div className="story-feed" ref={feed} onScroll={onScroll}>
       {messages.map((message) => {
         if (message.role === "assistant") {
           const narration = message.narration ?? [];
           const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
-          const illustrated = showImages && message.hasSceneImage;
+          const illustrated = showImages && message.hasSceneImage && message.id !== pinnedImageId;
           return (
             <article key={message.id} className="message message-dm" data-message-id={message.id}>
               <header className="message-meta">
@@ -218,7 +226,7 @@ export default function StoryStream({
               ))}
             </div>
           )}
-          <div className={showImages && draft.hasSceneImage ? "illustrated-passage" : undefined}>
+          <div className={showImages && draft.hasSceneImage && draft.messageId !== pinnedImageId ? "illustrated-passage" : undefined}>
             <div>
               {pacedDraft ? (
                 <NarratedPassage
@@ -232,13 +240,25 @@ export default function StoryStream({
                 <StoryWaiting label="The Dungeon Master is thinking…" />
               )}
             </div>
-            {showImages && draft.hasSceneImage && draft.messageId && (
+            {showImages && draft.hasSceneImage && draft.messageId && draft.messageId !== pinnedImageId && (
               <SceneIllustration token={token} messageId={draft.messageId} />
             )}
           </div>
         </article>
       )}
       {waitingForDraft && <StoryWaiting label="The Dungeon Master is thinking…" />}
+    </div>
+  );
+
+  if (!pinSceneImage) return storyFeed;
+  return (
+    <div className="story-reading">
+      {pinnedImageId && (
+        <div className="story-reading-art">
+          <SceneIllustration key={pinnedImageId} token={token} messageId={pinnedImageId} />
+        </div>
+      )}
+      {storyFeed}
     </div>
   );
 }

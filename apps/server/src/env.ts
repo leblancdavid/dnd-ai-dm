@@ -16,11 +16,19 @@ const dmMode: DmMode =
     ? requestedMode : "auto";
 
 const openaiKey = process.env.OPENAI_API_KEY?.trim() ?? "";
+const sceneImageLocalSteps = Number(process.env.SCENE_IMAGE_LOCAL_STEPS);
+const sceneImageOpenAIQuality = process.env.SCENE_IMAGE_OPENAI_QUALITY?.trim().toLowerCase();
 
 export const env = {
   port: Number(process.env.PORT ?? 8787),
   openaiKey,
   sceneImageLocalUrl: process.env.SCENE_IMAGE_LOCAL_URL?.trim() ?? "",
+  sceneImageLocalProfile: process.env.SCENE_IMAGE_LOCAL_PROFILE?.trim().toLowerCase() === "sdxl" ? "sdxl" : "sd15",
+  sceneImageLocalSteps: Number.isInteger(sceneImageLocalSteps) && sceneImageLocalSteps >= 1 && sceneImageLocalSteps <= 100
+    ? sceneImageLocalSteps : 28,
+  sceneImageOpenAIModel: process.env.SCENE_IMAGE_OPENAI_MODEL?.trim() || "gpt-image-1.5",
+  sceneImageOpenAIQuality: sceneImageOpenAIQuality === "low" || sceneImageOpenAIQuality === "high"
+    ? sceneImageOpenAIQuality : "medium",
   model: process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini",
   chatGptModel: process.env.CHATGPT_MODEL?.trim() ?? "",
   dmMode,

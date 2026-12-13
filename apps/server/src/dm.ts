@@ -171,7 +171,13 @@ export async function runDmTurn(args: SkillActions & {
       ? "This campaign has concluded. Treat the recorded result as final and any further requested scenes as epilogue. Do not reopen the main crisis."
       : "",
     args.onScene
-      ? `## Scene illustrations\nWhen the party actually enters a visually distinct place (even within the same area), or the setting changes dramatically, start the new scene with one line in this exact format: ${sceneCuePrefix} one or two short sentences describing the visible setting and focal action]]\nPut the cue on its own line, right before the paragraph that establishes that scene. Describe only what that paragraph reveals, with no hidden clues, future outcomes, or private knowledge. Be specific about the place and what the heroes can see. Use at most one cue per turn. Skip the cue for ordinary actions, dialogue, checks, minor movement, or plans to go somewhere the heroes have not reached. Continue with normal prose immediately after the cue.`
+      ? [
+        "## Scene illustrations",
+        `When the party actually enters a visually distinct place (even within the same area), or the setting changes dramatically, start the new scene with one line in this exact format: ${sceneCuePrefix} visible subject and action, setting, distinctive visual details]]`,
+        "Put the cue on its own line, right before the paragraph that establishes that scene. Make it a self-contained English image prompt under 260 characters. Lead with what the viewer should see first, and use concrete appearances instead of names, dialogue, or references like “the same place.”",
+        "If people are visible, focus on one or two distinct figures; keep incidental figures in the background and mention gestures only when they matter.",
+        "Describe only what that paragraph reveals, with no hidden clues, future outcomes, or private knowledge. Use at most one cue per turn. Skip the cue for ordinary actions, dialogue, checks, minor movement, or plans to go somewhere the heroes have not reached. Continue with normal prose immediately after the cue.",
+      ].join("\n")
       : "",
     recordQuestUpdate ? [
       "## Quest journal",
