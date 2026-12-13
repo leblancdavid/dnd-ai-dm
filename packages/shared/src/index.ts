@@ -440,6 +440,7 @@ export const GrappleSchema = z.union([
     restrains: z.boolean(),
     blinds: z.literal(true).optional(),
     escapeDisadvantage: z.literal(true).optional(),
+    engulfed: z.literal(true).optional(),
   }),
 ]);
 
@@ -462,14 +463,16 @@ export const RepeatingPoisonSchema = z.object({
   expiresRound: roundNumber,
   dc: z.number().int().min(1).max(30),
   saveModifier: z.number().int().min(-30).max(30),
+  blocksHealing: z.literal(true).optional(),
 });
 
 export const MonsterAilmentSchema = z.object({
-  effect: z.enum(["cockatrice_bite", "ghoul_claws", "ghast_claws", "blinding_breath", "sleep_breath", "paralyzing_breath"]),
+  effect: z.enum(["cockatrice_bite", "ghoul_claws", "ghast_claws", "blinding_breath", "blinding_spittle", "sleep_breath", "paralyzing_breath"]),
   condition: z.enum(["restrained", "petrified", "paralyzed", "blinded", "unconscious"]),
   expiresRound: roundNumber,
   dc: z.number().int().min(1).max(30),
   saveModifier: z.number().int().min(-30).max(30),
+  sourceId: z.string().min(1).max(200).optional(),
 });
 export type MonsterAilment = z.infer<typeof MonsterAilmentSchema>;
 

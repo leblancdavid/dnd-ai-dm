@@ -8,8 +8,10 @@ export interface MonsterAttack {
   damage: string;
   damageType: DamageType;
   knockdownDc?: number;
+  knockdownMaxSize?: "Medium";
   poison?: { dc: number; damage: string; negatedOnSave?: boolean };
-  venom?: { dc: number; rounds: number; unconsciousMargin?: number; unconsciousMinutes?: string; wakesOnDamage?: boolean; repeatSave?: boolean };
+  venom?: { dc: number; rounds: number; unconsciousMargin?: number; unconsciousMinutes?: string; wakesOnDamage?: boolean;
+    repeatSave?: boolean; blocksHealing?: true };
   paralyticOnZero?: "poison" | "hit";
   proneTargetOnly?: boolean;
   sameZoneOnly?: boolean;
@@ -36,12 +38,13 @@ interface BreathBase {
   dc: number;
   recharge?: number;
   shape?: DirectionalArea["shape"];
+  radius?: number;
   saveAbility?: "dex" | "con" | "str";
 }
 
 export type MonsterBreath = BreathBase & (
   { damage: string; damageType: DamageType; effect?: never; pushFeet?: never } |
-  { effect: "blinding_breath" | "sleep_breath" | "paralyzing_breath"; damage?: never; damageType?: never; pushFeet?: never } |
+  { effect: "blinding_breath" | "sleep_breath" | "paralyzing_breath" | "blinding_spittle"; damage?: never; damageType?: never; pushFeet?: never } |
   { pushFeet: number; damage?: never; damageType?: never; effect?: never }
 );
 
@@ -81,6 +84,7 @@ export interface Monster extends MonsterAttack {
   breath?: MonsterBreath;
   alternateBreath?: MonsterBreath;
   breathNeedsFreeGrapple?: boolean;
+  breathAfterMelee?: boolean;
   teleport?: { range: number; recharge: number };
   spellcasting?: MonsterSpellcasting;
   /** Saving throw modifiers for the abilities that spells commonly target. */
@@ -125,6 +129,10 @@ export interface Monster extends MonsterAttack {
   ignitedIllumination?: boolean;
   shadowStealth?: boolean;
   surpriseAttack?: string;
+  ambusher?: boolean;
+  brave?: boolean;
+  engulf?: { dc: number; initialDamage: string; ongoingDamage: string };
+  deathGlareDc?: number;
   proneAc?: number;
   advantageOnHeldTarget?: boolean;
   poisonResilience?: boolean;

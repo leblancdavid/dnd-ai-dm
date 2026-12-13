@@ -143,7 +143,7 @@ const ArchiveSchema = z.object({
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
       venom: VenomEffectSchema.optional(),
       repeatingPoison: RepeatingPoisonSchema.optional(),
-      monsterAilments: z.array(MonsterAilmentSchema).max(6).optional(),
+      monsterAilments: z.array(MonsterAilmentSchema).max(7).optional(),
       elf: z.literal(true).optional(),
       ignited: z.literal(true).optional(),
       surprisedAtStart: z.literal(true).optional(),
@@ -274,12 +274,16 @@ function hasValidLinks(archive: Archive): boolean {
   } else if (combat?.difficultAreas?.length || combat?.combatants.some(({ withdrawn }) => withdrawn)) {
     return false;
   }
-  if (combat?.combatants.some(({ kind, grapple, conditions }) => {
+  if (combat?.combatants.some(({ kind, zoneId, grapple, conditions }) => {
     if (!grapple) return false;
     const source = combat.combatants.find(({ id }) => id === grapple.sourceId);
     return !source || source.kind === kind || !conditions.includes("grappled") ||
+      ("engulfed" in grapple && grapple.engulfed && (!monsterStats(source)?.engulf || source.zoneId !== zoneId)) ||
       source.kind !== ("escapeDc" in grapple ? "monster" : "pc");
   })) return false;
+  if (combat?.combatants.some(({ monsterAilments }) => monsterAilments?.some(({ effect, sourceId }) =>
+    effect === "blinding_spittle" ? !combat.combatants.some((source) =>
+      source.id === sourceId && monsterStats(source)?.breath?.effect === effect) : sourceId !== undefined))) return false;
   if (combat?.combatants.some(({ timedEffects }) => timedEffects?.some(({ sourceId, spell, endsAtTurnEnd }) =>
     (endsAtTurnEnd && spell !== "chill_touch") || !combat.combatants.some(({ id }) => id === sourceId)))) return false;
   if (combat?.combatants.some(({ lightSpell }) => lightSpell &&
@@ -546,7 +550,10 @@ export function importCampaign(input: unknown) {
         bloodDrain: combatant.bloodDrain
           ? { ...combatant.bloodDrain, targetId: combatantIds.get(combatant.bloodDrain.targetId)! }
           : undefined,
-        timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
+         timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
+         monsterAilments: combatant.monsterAilments?.map((effect) => ({
+           ...effect, ...(effect.sourceId && { sourceId: combatantIds.get(effect.sourceId)! }),
+         })),
         lightSpell: combatant.lightSpell ? { ...combatant.lightSpell, targetId: combatantIds.get(combatant.lightSpell.targetId)! } : undefined,
         minorIllusion: combatant.minorIllusion ? {
           ...combatant.minorIllusion, discernedBy: combatant.minorIllusion.discernedBy.map((id) => combatantIds.get(id)!),

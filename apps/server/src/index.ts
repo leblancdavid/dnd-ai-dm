@@ -3886,8 +3886,11 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const escape = resolveHeroGrappleEscape(combat, actor, character, input.skill, undefined, input.useGuidance);
       if (!escape.ok) return { error: escape.error };
       persistCombat(campaignId, escape.state);
+      const engulfed = actor.grapple && "engulfed" in actor.grapple && actor.grapple.engulfed;
+      const label = engulfed ? "Engulf" : "grapple";
+      const check = engulfed ? "Strength" : SKILL_LABELS[input.skill];
       message = {
-        ...dmMessage(campaignId, `${actor.name} ${escape.success ? "escapes" : "fails to escape"} ${escape.source.name}'s grapple (${SKILL_LABELS[input.skill]} ${escape.check.total}).`),
+        ...dmMessage(campaignId, `${actor.name} ${escape.success ? "escapes" : "fails to escape"} ${escape.source.name}'s ${label} (${check} ${escape.check.total}).`),
         toolEvents: [{ name: "escape_grapple", input, result: { check: escape.check, dc: escape.dc, success: escape.success, guidance: escape.guidance } }],
       };
     } else if (input.kind === "release-grapple") {

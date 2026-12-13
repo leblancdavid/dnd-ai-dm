@@ -148,6 +148,7 @@ export type ConditionSave = {
 const conditionSaveNames = {
   poison: "poison", cockatrice_bite: "Cockatrice Bite", ghoul_claws: "Ghoul Claws", blinding_breath: "Blinding Breath",
   ghast_claws: "Ghast Claws",
+  blinding_spittle: "Blinding Spittle",
   sleep_breath: "Sleep Breath", paralyzing_breath: "Paralyzing Breath",
 };
 
@@ -185,7 +186,9 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
   const saves: ConditionSave[] = [];
   const spellConditions = actor.spellConditions?.filter((effect) => {
     const ability = SPELLS[effect.spell].saveAbility!;
-    const save = savingThrow({ modifier: effect.saveModifier, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell"), rng });
+    const save = savingThrow({
+      modifier: effect.saveModifier, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition), rng,
+    });
     saves.push({ targetId: actor.id, name: actor.name, spell: effect.spell, save });
     return !save.success;
   });
@@ -198,7 +201,7 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
   }
   let updated = actor;
   for (const ailment of actor.monsterAilments ?? []) {
-    if (ailment.condition === "petrified" || ailment.effect === "sleep_breath") continue;
+    if (ailment.condition === "petrified" || ailment.effect === "sleep_breath" || ailment.effect === "blinding_spittle") continue;
     const ability = ailment.effect === "blinding_breath" ? "dex" : "con";
     if (automaticallyFailsCombatSave(updated, ability)) continue;
     const save = savingThrow({ modifier: ailment.saveModifier, dc: ailment.dc,

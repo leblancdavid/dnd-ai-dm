@@ -443,15 +443,15 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       )}
       {category === "Defense & movement" && monsterGrapple && (
         <div className="combat-action-buttons">
-          <span className="small">Escape grapple · uses an action</span>
+          <span className="small">{monsterGrapple.engulfed ? "Escape Engulf" : "Escape grapple"} · uses an action</span>
           <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
             onClick={() => onAction({ kind: "escape-grapple", turnId: turn.id, skill: "athletics", useGuidance })}>
-            Roll Athletics
+            {monsterGrapple.engulfed ? "Roll Strength" : "Roll Athletics"}
           </button>
-          <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
+          {!monsterGrapple.engulfed && <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
             onClick={() => onAction({ kind: "escape-grapple", turnId: turn.id, skill: "acrobatics", useGuidance })}>
             Roll Acrobatics
-          </button>
+          </button>}
         </div>
       )}
       {category === "Defense & movement" && <div className="combat-action-buttons">

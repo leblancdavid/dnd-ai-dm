@@ -67,6 +67,7 @@ import {
   resolveSurprisedTurn,
   resolveCombatDamage,
   resolveCombatDeathSave,
+  resolveHeroGrappleEscape,
   resolvePlayerMove,
   resolveRetreat,
   rollEncounterLoot,
@@ -1226,6 +1227,81 @@ describe("supplies and tactical effects", () => {
     expect(pike.action?.extraDamage).toMatchObject({ damage: 3, type: "piercing" });
     expect(pike.action?.knockdown).toBeUndefined();
     expect(resolveMonsterTurn(pike.state, seq(0.9, 0))?.log).toContain("with Hooves");
+  });
+
+  it("engulfs in the cube’s zone, repeats acid damage on the cube’s next turn, and can be escaped with Strength", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "gelatinous_cube", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const swallowed = resolveMonsterTurn(combat, seq(0, 0, 0, 0))!;
+    expect(swallowed.breath).toMatchObject({ ability: "Engulf", targets: [{ hp: 47 }] });
+    const target = currentCombatant(swallowed.state)!;
+    expect(target.grapple).toMatchObject({ engulfed: true, restrains: true });
+    expect(target.zoneId).toBe(swallowed.state.combatants[0].zoneId);
+
+    const turn = advanceTurn(swallowed.state, seq(0, 0, 0, 0, 0, 0)).state;
+    expect(turn.combatants[1].hp).toBe(41);
+    expect(resolveHeroGrappleEscape(swallowed.state, target, hero, "acrobatics", seq(0.99)).ok).toBe(false);
+    const escaped = resolveHeroGrappleEscape(swallowed.state, target, hero, "athletics", seq(0.99));
+    expect(escaped).toMatchObject({ ok: true, success: true, check: { modifier: abilityModifier(hero.abilities.str) } });
+    if (escaped.ok) expect(advanceTurn(escaped.state).state.combatants[1].hp).toBe(47);
+  });
+
+  it("lets a mouther spit after biting and clears the blindness at the end of its next turn", () => {
+    const first = { ...character, hp: 50, maxHp: 50 };
+    const second = { ...first, id: "spittle-target", name: "Second Hero" };
+    const combat = startCombat({
+      characters: [first, second], monsters: [{ kind: "gibbering_mouther", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0, 0.99),
+    });
+    const [mouther, melee, distant] = combat.combatants;
+    const ready = { ...combat, combatants: [mouther, { ...melee, zoneId: mouther.zoneId }, distant] };
+    const bite = resolveMonsterTurn(ready, seq(0.9, 0, 0, 0, 0, 0, 0))!;
+    expect(bite.action).toMatchObject({ targetId: first.id, knockdown: { save: { success: false } } });
+    const spit = resolveMonsterTurn(bite.state, seq(0))!;
+    expect(spit.breath).toMatchObject({ ability: "Blinding Spittle", targets: [{ targetId: second.id, condition: "blinded" }] });
+    const next = advanceTurn(advanceTurn(spit.state, seq(0.99)).state, seq(0.99)).state;
+    expect(combatConditions(next.combatants[2])).toContain("blinded");
+    expect(combatConditions(advanceTurn(next).state.combatants[2])).not.toContain("blinded");
+  });
+
+  it("allows both first-round doppelganger hits to gain surprise damage", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "doppelganger", count: 1 }], rng: seq(0, 0.99) });
+    const [enemy, target] = combat.combatants;
+    const ready: CombatState = { ...combat, combatants: [enemy, { ...target, surprisedAtStart: true }] };
+    const first = resolveMonsterTurn(ready, seq(0, 0.9, 0, 0, 0, 0))!;
+    const second = resolveMonsterTurn(first.state, seq(0, 0.9, 0, 0, 0, 0))!;
+    for (const hit of [first, second]) {
+      expect(hit.action).toMatchObject({ surpriseAttack: true, attack: { attack: { mode: "advantage" } }, extraDamage: { damage: 3 } });
+    }
+  });
+
+  it("ends the bearded devil’s healing block when the victim saves against the poison", () => {
+    const hero = { ...character, hp: 30, maxHp: 50 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "bearded_devil", count: 1 }], rng: seq(0, 0.99) });
+    const beard = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    const poisoned = beard.state.combatants[1];
+    expect(poisoned.repeatingPoison?.blocksHealing).toBe(true);
+    expect(heal(poisoned, 10).hp).toBe(poisoned.hp);
+    const glaive = resolveMonsterTurn(beard.state, seq(0))!;
+    const saved = advanceTurn(glaive.state, seq(0.99)).state.combatants[1];
+    expect(saved.repeatingPoison).toBeUndefined();
+    expect(heal(saved, 10).hp).toBe(saved.hp + 10);
+  });
+
+  it("uses the sea hag’s Death Glare only on a frightened target and leaves a failed save dying", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "sea_hag", count: 1 }], rng: seq(0, 0.99) });
+    const [hag, target] = combat.combatants;
+    const ordinary = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    expect(ordinary.log).toContain("with Claws");
+    const scared = { ...combat, combatants: [hag, { ...target, conditions: ["frightened"] }] };
+    const result = resolveMonsterTurn(scared, seq(0))!;
+    expect(result.breath?.ability).toBe("Death Glare");
+    expect(result.state.combatants[1]).toMatchObject({ hp: 0, life: { status: "dying" } });
   });
 
   it("applies save-based venom separately from critical weapon dice and the poisoned condition", () => {

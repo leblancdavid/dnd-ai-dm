@@ -7,6 +7,7 @@ interface Vitality extends Partial<Pick<Combatant, "kind" | "monsterKind">> {
   maxHp: number;
   life?: LifeState;
   timedEffects?: Combatant["timedEffects"];
+  repeatingPoison?: Combatant["repeatingPoison"];
 }
 
 export function lifeAtZero(target: Vitality): LifeState | undefined {
@@ -48,8 +49,9 @@ export function damageHero<T extends Vitality>(target: T, amount: number, critic
   };
 }
 
-export function healingBlocked(target: Pick<Vitality, "timedEffects" | "kind" | "monsterKind">): boolean {
+export function healingBlocked(target: Pick<Vitality, "timedEffects" | "repeatingPoison" | "kind" | "monsterKind">): boolean {
   return Boolean((target.kind === "monster" && monsterStats({ kind: target.kind, monsterKind: target.monsterKind })?.swarm) ||
+    target.repeatingPoison?.blocksHealing ||
     target.timedEffects?.some(({ spell, endsAtTurnEnd }) => spell === "chill_touch" && !endsAtTurnEnd));
 }
 

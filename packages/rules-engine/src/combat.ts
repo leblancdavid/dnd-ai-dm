@@ -464,8 +464,9 @@ export function updateGrapples(state: CombatState): CombatState {
       if (!target.grapple) return target;
       const source = state.combatants.find(({ id }) => id === target.grapple?.sourceId);
       const reach = "reach" in target.grapple ? target.grapple.reach : MELEE_REACH;
-      return !source || !canConcentrate(source) || !canTakeTurn(target) ||
-        (encounterEffectDistance(state, source, target) ?? 0) > reach ? clearGrapple(target) : target;
+      const engulfed = "engulfed" in target.grapple && target.grapple.engulfed;
+      return !source || !canConcentrate(source) || (engulfed ? !isCombatTarget(target) || source.zoneId !== target.zoneId
+        : !canTakeTurn(target) || (encounterEffectDistance(state, source, target) ?? 0) > reach) ? clearGrapple(target) : target;
     }),
   };
 }
@@ -501,15 +502,19 @@ export function resolveHeroGrappleEscape(
   const grapple = actor.grapple;
   const source = grapple && state.combatants.find(({ id }) => id === grapple.sourceId);
   if (!source || !grapple || !("escapeDc" in grapple)) return { ok: false as const, error: "This character is not held by a monster." };
+  if (grapple.engulfed && skill !== "athletics") return { ok: false as const, error: "Escaping Engulf requires a Strength check." };
   const spent = spendCombatAction(combatTurn(state));
   if (!spent.ok) return spent;
   const ability = skill === "athletics" ? "str" : "dex";
   const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance, rng);
   const mode = grapple.escapeDisadvantage ? "disadvantage" : combatCheckMode(actor, ability);
-  const check = rollD20(skillCheckModifier(character, skill) + (guidance.roll?.total ?? 0), mode, rng);
+  const modifier = grapple.engulfed ? abilityModifier(character.abilities.str) : skillCheckModifier(character, skill);
+  const check = rollD20(modifier + (guidance.roll?.total ?? 0), mode, rng);
   const success = check.total >= grapple.escapeDc;
   const next = success ? releaseGrapple(guidance.state, source, actor.id) ?? guidance.state : guidance.state;
-  return { ok: true as const, state: { ...next, turn: spent.turn }, source, check, dc: grapple.escapeDc, success, guidance: guidance.roll };
+  const escapeZone = success && grapple.engulfed ? engulfEscapeZone(next, actor) : undefined;
+  const escaped = escapeZone ? updateHiding(updateGrapples(placeCombatant(next, actor, escapeZone))) : next;
+  return { ok: true as const, state: { ...escaped, turn: spent.turn }, source, check, dc: grapple.escapeDc, success, guidance: guidance.roll };
 }
 
 export function rollCantripSource(state: CombatState, targetId: string, spell: "guidance" | "resistance") {
@@ -736,8 +741,10 @@ export function applyTimedEffect(
 function expireTimedEffects(target: Combatant, sourceId: string, round: number, turnEnded = false): Combatant {
   const remaining = target.timedEffects?.filter((effect) =>
     effect.sourceId !== sourceId || effect.expiresRound > round || (effect.endsAtTurnEnd && !turnEnded));
-  if (remaining?.length === target.timedEffects?.length) return target;
-  return { ...target, timedEffects: remaining?.length ? remaining : undefined };
+  const ailments = turnEnded ? target.monsterAilments?.filter((effect) =>
+    effect.sourceId !== sourceId || effect.expiresRound - 1 > round) : target.monsterAilments;
+  if (remaining?.length === target.timedEffects?.length && ailments?.length === target.monsterAilments?.length) return target;
+  return { ...target, timedEffects: remaining?.length ? remaining : undefined, monsterAilments: ailments?.length ? ailments : undefined };
 }
 
 function beginTurn(state: CombatState, turnIndex: number, round = state.round, rng: Rng = defaultRng): CombatState {
@@ -804,14 +811,21 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
     ...ready, combatants: ready.combatants.map((target) => target.id === current.id ? renewHeroism(target) : target),
   } : ready;
   const readyToAct = updateGrapples(renewed);
-  const held = readyToAct.combatants[turnIndex];
-  const holder = held?.grapple && readyToAct.combatants.find(({ id }) => id === held.grapple?.sourceId);
-  const smotherDamage = holder && monsterStats(holder)?.smotherDamage;
-  if (!smotherDamage) return updateHiding(readyToAct);
-  const roll = rollExpression(smotherDamage, rng);
-  const impact = resolveCombatDamage(held, roll.total, false, rng, "bludgeoning", readyToAct);
+  const holder = current?.grapple && readyToAct.combatants.find(({ id }) => id === current.grapple?.sourceId);
+  const smotherDamage = holder && readyToAct.combatants[turnIndex]?.grapple && monsterStats(holder)?.smotherDamage;
+  const engulf = current && monsterStats(current)?.engulf;
+  if (!smotherDamage && !engulf) return updateHiding(readyToAct);
+  const combatantsAfterDamage = readyToAct.combatants.map((target) => {
+    if (smotherDamage && target.id === current.id) {
+      return resolveCombatDamage(target, rollExpression(smotherDamage, rng).total, false, rng, "bludgeoning", readyToAct).target;
+    }
+    if (engulf && isEngulfedBy(target, current)) {
+      return resolveCombatDamage(target, rollExpression(engulf.ongoingDamage, rng).total, false, rng, "acid", readyToAct).target;
+    }
+    return target;
+  });
   return updateHiding(updateGrapples({ ...readyToAct,
-    combatants: readyToAct.combatants.map((target) => target.id === held.id ? impact.target : target),
+    combatants: combatantsAfterDamage,
   }));
 }
 
@@ -1285,12 +1299,15 @@ function isDodging(target: Combatant): boolean {
     !combatConditions(target).some((condition) => stopsDodging.has(condition));
 }
 
-export function combatSaveMode(target: Combatant | null, ability: Ability, against?: "spell" | "poison" | "prone", disadvantage = false): RollMode {
+export function combatSaveMode(
+  target: Combatant | null, ability: Ability, against?: "spell" | "poison" | "prone", disadvantage = false, condition?: string,
+): RollMode {
   if (!target) return "normal";
   const stats = monsterStats(target);
   const mental = ability === "int" || ability === "wis" || ability === "cha";
   const advantage = (ability === "dex" && isDodging(target)) || (ability === "str" && Boolean(target.rage)) ||
     (against === "spell" && (stats?.magicResistance || (stats?.gnomeCunning && mental))) ||
+    (condition === "frightened" && Boolean(stats?.brave)) ||
     (against === "prone" && (ability === "str" || ability === "dex") && stats?.sureFooted) ||
     (against === "poison" && (target.poisonProtectionExpiresRound !== undefined || Boolean(stats?.poisonResilience)));
   disadvantage ||= ability === "dex" && combatConditions(target).includes("restrained");
@@ -1330,7 +1347,7 @@ export function resolveConditionSpell(
     const overLimit = hpLimit !== undefined && target.hp > hpLimit;
     const saveModifier = targetSaveModifier(target, ability);
     const save = immune || hpLimit !== undefined || automaticallyFailsCombatSave(target, ability) ? null :
-      savingThrow({ modifier: saveModifier, dc, mode: combatSaveMode(target, ability, "spell"), rng });
+      savingThrow({ modifier: saveModifier, dc, mode: combatSaveMode(target, ability, "spell", false, condition), rng });
     const applied = !immune && !overLimit && !save?.success;
     if (applied) {
       updates.set(id, applySpellCondition(target, {
@@ -1439,7 +1456,8 @@ function monsterAttackMode(
   const reckless = stats.recklessAttack && !ranged && currentCombatant(state)?.id === monster.id;
   const frenzy = stats.bloodFrenzy && !ranged && target.hp < target.maxHp;
   const held = stats.advantageOnHeldTarget && !ranged && target.grapple?.sourceId === monster.id;
-  return combatAttackMode(monster, target, packTactics || reckless || frenzy || held, disadvantaged, distance, state);
+  const ambush = stats.ambusher && state.round === 1 && (target.surprisedAtStart || target.surprised);
+  return combatAttackMode(monster, target, packTactics || reckless || frenzy || held || ambush, disadvantaged, distance, state);
 }
 
 function rollMonsterAttack(
@@ -1513,7 +1531,8 @@ function applyMonsterAttack(
   const martialAdvantage = attack.hit && stats?.martialAdvantage &&
     (currentCombatant(state)?.id !== monster.id || !state.turn?.monsterAttacks) && allyThreatensTarget(state, monster, target)
     ? stats.martialAdvantage : undefined;
-  const surpriseAttack = attack.hit && state.round === 1 && (target.surprisedAtStart || target.surprised) && !monster.surpriseAttackSpent
+  const surpriseAttack = attack.hit && state.round === 1 && (target.surprisedAtStart || target.surprised) &&
+    (stats?.ambusher || !monster.surpriseAttackSpent)
     ? stats?.surpriseAttack : undefined;
   const sneakAttack = attack.hit && stats?.sneakAttack &&
     (currentCombatant(state)?.id !== monster.id || !state.turn?.monsterSneakAttackSpent) &&
@@ -1550,7 +1569,8 @@ function applyMonsterAttack(
   const { concentration, damage } = aftermath;
   const dc = charge?.dc ?? weapon.knockdownDc;
   const canFall = !aftermath.target.conditions.includes("prone") && !monsterStats(target)?.conditionImmunities?.includes("prone");
-  const knockdown = attack.hit && dc && aftermath.target.hp > 0 && (canFall || charge?.pushFeet) ? {
+  const withinKnockdownSize = !weapon.knockdownMaxSize || combatantSize(target) <= creatureSizes.indexOf(weapon.knockdownMaxSize);
+  const knockdown = attack.hit && dc && aftermath.target.hp > 0 && withinKnockdownSize && (canFall || charge?.pushFeet) ? {
     dc,
     save: automaticallyFailsCombatSave(target, "str") ? null : savingThrow({
       modifier: target.kind === "monster" ? monsterStats(target)?.saves?.str ?? 0 : heroSaveModifier?.(target, "str") ?? 0,
@@ -1587,7 +1607,7 @@ function applyMonsterAttack(
   const susceptibleToVenom = wounded.hp > 0 || (weapon.venom?.repeatSave && wounded.kind === "pc" && lifeAtZero(wounded)?.status !== "dead");
   if (attack.hit && weapon.venom && susceptibleToVenom && !combatConditions(wounded).includes("petrified") &&
     !monsterStats(wounded)?.conditionImmunities?.includes("poisoned")) {
-    const { dc, rounds: normalRounds, unconsciousMargin, unconsciousMinutes, wakesOnDamage, repeatSave } = weapon.venom;
+    const { dc, rounds: normalRounds, unconsciousMargin, unconsciousMinutes, wakesOnDamage, repeatSave, blocksHealing } = weapon.venom;
     const modifier = target.kind === "monster" ? monsterStats(target)?.saves?.con ?? 0 : heroSaveModifier?.(target, "con") ?? 0;
     const sharedSave = sharesPoisonSave && poison?.save;
     const save = sharedSave || savingThrow({ modifier, dc, mode: combatSaveMode(target, "con", "poison"), rng });
@@ -1595,7 +1615,10 @@ function applyMonsterAttack(
     const rounds = save.success ? 0 : unconscious && unconsciousMinutes ? rollExpression(unconsciousMinutes, rng).total * 10 : normalRounds;
     venom = { save, rounds, unconscious, ...(sharedSave && { sharedSave: true }) };
     if (!save.success && repeatSave) {
-      wounded = { ...wounded, repeatingPoison: { expiresRound: state.round + rounds, dc, saveModifier: modifier } };
+      const existing = wounded.repeatingPoison;
+      if (blocksHealing || !existing?.blocksHealing) {
+        wounded = { ...wounded, repeatingPoison: { expiresRound: state.round + rounds, dc, saveModifier: modifier, blocksHealing } };
+      }
     } else if (!save.success) {
       const expiresRound = state.round + rounds;
       wounded = {
@@ -1869,6 +1892,11 @@ function monsterKnowsTarget(state: CombatState, monster: Combatant, target: Comb
 
 function breathTargets(state: CombatState, monster: Combatant, aim: Combatant, breath: MonsterBreath, toward?: string): Combatant[] {
   if (!state.layout) return [aim];
+  if (breath.radius !== undefined) {
+    const radius = breath.radius;
+    return state.combatants.filter((target) => isCombatTarget(target) &&
+      (encounterEffectDistance(state, aim, target) ?? Infinity) <= radius);
+  }
   const zones = breath.shape && monster.zoneId && toward
     ? directionalAreaZoneIds(state.layout, monster.zoneId, toward, { shape: breath.shape, length: breath.range })
     : [aim.zoneId];
@@ -1920,6 +1948,8 @@ type MonsterActionChoice = {
   meleeOption?: number;
   breath?: MonsterBreath;
   breathAimZone?: string;
+  engulf?: Monster["engulf"];
+  deathGlareDc?: number;
   cast?: MonsterSpellChoice;
 };
 
@@ -1941,8 +1971,20 @@ function chooseMonsterAction(
 ): MonsterActionChoice | undefined {
   const targets = state.combatants.filter((target) =>
     target.kind === "pc" && canTakeTurn(target) && monsterKnowsTarget(state, monster, target));
+  const engulf = stats.engulf;
+  const victim = engulf && targets.find((target) => target.zoneId === monster.zoneId && canEngulf(state, monster, target));
+  if (victim && engulf) return { target: victim, score: 0, engulf };
+  const deathGlareDc = stats.deathGlareDc;
+  const frightened = deathGlareDc && targets.find((target) => combatConditions(target).includes("frightened") &&
+    canSeeCombatant(state, monster, target) && canSeeCombatant(state, target, monster) &&
+    (encounterEffectDistance(state, monster, target) ?? 0) <= 30);
+  if (frightened && deathGlareDc) return { target: frightened, score: 0, deathGlareDc };
   const tactics = monsterTactics[difficulty];
   const attacksUsed = state.turn?.monsterAttacks ?? 0;
+  if (attacksUsed && stats.breathAfterMelee) {
+    return !monster.breathSpent && stats.breath
+      ? chooseMonsterBreath(state, monster, stats.breath, targets, difficulty, heroSaveModifier) : undefined;
+  }
   const followUpTargetId = state.turn?.monsterFollowUpTargetId;
   const rangedVolley = state.turn?.monsterRangedVolley;
   const sequence = stats.meleeSequence?.slice(attacksUsed);
@@ -2029,7 +2071,7 @@ function chooseMonsterAction(
     }
   }
 
-  if (monster.breathSpent || !targets.length || (stats.breathNeedsFreeGrapple &&
+  if ((stats.breathAfterMelee && best) || monster.breathSpent || !targets.length || (stats.breathNeedsFreeGrapple &&
     state.combatants.some((target) => target.grapple?.sourceId === monster.id))) return best;
   for (const breath of [stats.breath, stats.alternateBreath]) {
     if (!breath) continue;
@@ -2039,11 +2081,81 @@ function chooseMonsterAction(
   return best;
 }
 
+function isEngulfedBy(target: Combatant, source: Combatant): boolean {
+  const grapple = target.grapple;
+  return Boolean(grapple && "engulfed" in grapple && grapple.engulfed && grapple.sourceId === source.id);
+}
+
+function canEngulf(state: CombatState, monster: Combatant, target: Combatant): boolean {
+  const large = creatureSizes.indexOf("Large");
+  const size = combatantSize(target);
+  if (size > large || target.grapple || monsterStats(target)?.conditionImmunities?.includes("grappled")) return false;
+  const held = state.combatants.filter((candidate) => isEngulfedBy(candidate, monster));
+  return size === large ? held.length === 0 : held.length < 4 && !held.some((candidate) => combatantSize(candidate) >= large);
+}
+
+function engulfEscapeZone(state: CombatState, target: Combatant): string | undefined {
+  return target.zoneId ? clearPathsFrom(state, target.zoneId)
+    .find((path) => path.feet <= MELEE_REACH && !path.climb && !path.swim && !path.fly)?.zoneId : undefined;
+}
+
+function resolveEngulf(
+  state: CombatState, monster: Combatant, target: Combatant, engulf: NonNullable<Monster["engulf"]>, rng: Rng,
+  difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+): MonsterTurnResult {
+  const save = automaticallyFailsCombatSave(target, "dex") ? null : savingThrow({
+    modifier: heroSaveModifier?.(target, "dex") ?? 0, dc: engulf.dc, mode: combatSaveMode(target, "dex"), rng,
+  });
+  const damageRoll = save?.success ? undefined : rollExpression(engulf.initialDamage, rng);
+  const impact = damageRoll && resolveCombatDamage(target, monsterAttackDamage(damageRoll.total, difficulty), false, rng, "acid", state);
+  const trapped = impact && isCombatTarget(impact.target);
+  const escapeZone = save?.success ? engulfEscapeZone(state, target) : undefined;
+  const wounded = impact ? impact.target : target;
+  const affected: Combatant = trapped ? {
+    ...wounded, conditions: [...new Set([...wounded.conditions, "grappled"])],
+    grapple: { sourceId: monster.id, escapeDc: engulf.dc, reach: MELEE_REACH, restrains: true, slowsMovement: false, engulfed: true },
+  } : escapeZone ? { ...wounded, zoneId: escapeZone } : wounded;
+  const next = updateHiding(updateGrapples({
+    ...state, combatants: state.combatants.map((actor) => actor.id === target.id ? affected
+      : actor.id === monster.id ? revealCombatant(actor) : actor),
+  }));
+  const check = save ? `Dexterity ${save.total} vs DC ${engulf.dc}` : "automatic failure";
+  const damage = impact ? impact.damage : 0;
+  const summary = save?.success ? `${target.name} avoids being engulfed.` :
+    `${target.name} takes ${damage} acid damage${trapped ? " and is engulfed" : ""}.${impact ? describeDamageEffects(target.name, impact) : ""}`;
+  return {
+    ...advanceTurn(next, rng), action: null, log: `${monster.name} uses Engulf (${check}). ${summary}`,
+    breath: { monsterId: monster.id, ability: "Engulf", dc: engulf.dc, damageRoll,
+      targets: [{ targetId: target.id, name: target.name, save, damage, hp: affected.hp,
+        concentration: impact ? impact.concentration : undefined }] },
+  };
+}
+
+function resolveDeathGlare(
+  state: CombatState, monster: Combatant, target: Combatant, dc: number, rng: Rng,
+  heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+): MonsterTurnResult {
+  const save = savingThrow({ modifier: heroSaveModifier?.(target, "wis") ?? 0, dc, mode: combatSaveMode(target, "wis", "spell"), rng });
+  const affected = save.success ? target : withCombatantVitality(target, {
+    ...target, hp: 0, life: { status: "dying", successes: 0, failures: 0 },
+  });
+  const next = updateGrapples({
+    ...state, combatants: state.combatants.map((actor) => actor.id === target.id ? affected
+      : actor.id === monster.id ? revealCombatant(actor) : actor),
+  });
+  return {
+    ...advanceTurn(next, rng), action: null,
+    breath: { monsterId: monster.id, ability: "Death Glare", dc,
+      targets: [{ targetId: target.id, name: target.name, save, damage: 0, hp: affected.hp }] },
+    log: `${monster.name} uses Death Glare. ${target.name} ${save.success ? "resists" : "drops to 0 HP"} (Wisdom ${save.total} vs DC ${dc}).`,
+  };
+}
+
 const breathConditions = {
-  blinding_breath: "blinded", sleep_breath: "unconscious", paralyzing_breath: "paralyzed",
+  blinding_breath: "blinded", blinding_spittle: "blinded", sleep_breath: "unconscious", paralyzing_breath: "paralyzed",
 } as const;
 
-const conditionBreathValue = { blinding_breath: 8, sleep_breath: 18, paralyzing_breath: 20 };
+const conditionBreathValue = { blinding_breath: 8, blinding_spittle: 8, sleep_breath: 18, paralyzing_breath: 20 };
 
 function immuneToBreathEffect(target: Combatant, effect: keyof typeof breathConditions): boolean {
   return Boolean(monsterStats(target)?.conditionImmunities?.includes(breathConditions[effect]));
@@ -2064,6 +2176,7 @@ function chooseMonsterBreath(
   let best: MonsterActionChoice | undefined;
   for (const { aim, toward } of aims) {
     if (!toward && (encounterEffectDistance(state, monster, aim) ?? 0) > breath.range) continue;
+    if (breath.radius !== undefined && !canSeeCombatant(state, monster, aim)) continue;
     if (!toward && aim.zoneId && state.layout) {
       if (scoredZones.has(aim.zoneId)) continue;
       scoredZones.add(aim.zoneId);
@@ -2116,7 +2229,8 @@ function resolveMonsterBreath(
       const effect = breath.effect;
       const condition = !immune && !save?.success ? breathConditions[effect] : undefined;
       if (condition) updated.set(target.id, inflictMonsterAilment(target, {
-        effect, condition, dc: breath.dc, expiresRound: state.round + 10,
+        effect, condition, dc: breath.dc, expiresRound: state.round + (effect === "blinding_spittle" ? 2 : 10),
+        ...(effect === "blinding_spittle" && { sourceId: monster.id }),
         saveModifier: target.kind === "monster" ? monsterStats(target)?.saves?.[ability] ?? 0 : heroSaveModifier?.(target, ability) ?? 0,
       }));
       summaries.push(immune ? `${target.name} is immune to ${breath.name}.`
@@ -2211,6 +2325,9 @@ function resolveMonsterSpell(
     const dealt = save?.success ? spell.halfOnSave ? Math.floor(rolled / 2) : 0 : rolled;
     const aftermath = resolveCombatDamage(target, dealt, false, rng, spell.damageType, state);
     recipient = aftermath.target;
+    if (spell.key === "vicious_mockery" && !save?.success && canTakeTurn(recipient)) {
+      recipient = { ...recipient, mockeryExpiresRound: state.round + Number(state.combatants.indexOf(target) < state.turnIndex) };
+    }
     Object.assign(resolution, { save, damageRoll, damage: aftermath.damage, concentration: aftermath.concentration, fortitude: aftermath.fortitude });
     const check = save ? `${ability.toUpperCase()} ${save.total} vs DC ${casting.dc}` : `automatic failure vs DC ${casting.dc}`;
     summary = `${target.name} takes ${aftermath.damage} damage (${check}) and is at ${recipient.hp}/${recipient.maxHp} HP.${describeDamageEffects(target.name, aftermath)}`;
@@ -2465,6 +2582,9 @@ export function resolveMonsterTurn(
     ? aggressivePursuit(state, current, known, current.zoneId) : undefined;
   const charge = stats.charge;
   const from = current.zoneId;
+  const engulfTarget = stats.engulf && from && !current.grapple && !initial?.engulf &&
+    known.find((target) => target.zoneId && canEngulf(state, current, target) &&
+      encounterMovementDistance(state, current, from, target.zoneId) <= remainingMovement(state, current));
   const chargeTarget = charge && initial?.ranged && !state.turn?.monsterAttacks && from &&
     known.find((target) => {
       const distance = target.zoneId && encounterMovementDistance(state, current, from, target.zoneId);
@@ -2475,6 +2595,8 @@ export function resolveMonsterTurn(
       const selected = selectAction(position, monster);
       return Boolean(selected && !selected.ranged);
     }, offerOpportunity)
+    : engulfTarget
+    ? approachHero(state, current, [engulfTarget], (_, monster) => monster.zoneId === engulfTarget.zoneId, offerOpportunity)
     : chargeTarget
     ? approachHero(state, current, [chargeTarget], (position, monster) => Boolean(chargeOnHit(position, monster, stats, chargeTarget) &&
       (encounterEffectDistance(position, monster, chargeTarget) ?? Infinity) <= (stats.meleeReach ?? MELEE_REACH)), offerOpportunity)
@@ -2498,7 +2620,15 @@ export function resolveMonsterTurn(
       log: `${moved}${current.name} has no target in reach.`,
     };
   }
-  const { target, ranged, meleeOption, breath, breathAimZone, cast } = choice;
+  const { target, ranged, meleeOption, breath, breathAimZone, cast, engulf, deathGlareDc } = choice;
+  if (engulf) {
+    const result = resolveEngulf(approach.state, approach.monster, target, engulf, rng, difficulty, heroSaveModifier);
+    return { ...result, log: `${moved}${result.log}` };
+  }
+  if (deathGlareDc) {
+    const result = resolveDeathGlare(approach.state, approach.monster, target, deathGlareDc, rng, heroSaveModifier);
+    return { ...result, log: `${moved}${result.log}` };
+  }
   if (cast) {
     const result = resolveMonsterSpell(approach.state, approach.monster, stats, cast, rng, difficulty, heroSaveModifier, offerReaction);
     if (result) return { ...result, log: `${moved}${result.log}` };
@@ -2578,6 +2708,10 @@ function finishMonsterAttack(
   const total = ranged ? stats.rangedAttacks ?? 1 : limit ?? stats.meleeSequence?.length ?? stats.meleeAttacks ?? 1;
   const ongoing = combatOutcome(next) === "ongoing";
   const followUp = stats.followUpOnHit && attacks < total && action.attack.hit && canTakeTurn(wounded);
+  const spittleRange = stats.breath?.range;
+  const spittle = stats.breathAfterMelee && !monster.breathSpent && spittleRange !== undefined &&
+    next.combatants.some((hero) => hero.kind === "pc" && canTakeTurn(hero) && canSeeCombatant(next, monster, hero) &&
+      (encounterEffectDistance(next, monster, hero) ?? 0) <= spittleRange);
   const pounced = ongoing && stats.pounce && !state.turn?.bonusActionUsed && action.attack.hit &&
     canTakeTurn(wounded) && combatConditions(wounded).includes("prone") && chargeOnHit(state, monster, weapon, target);
   const retreat = stats.teleport && !monster.teleportSpent && ongoing && attacks >= total && monster.hp <= monster.maxHp / 2
@@ -2592,7 +2726,7 @@ function finishMonsterAttack(
   const endState = blink?.state ?? (concealed ? {
     ...next, combatants: next.combatants.map((actor) => actor.id === monster.id ? concealed.actor : actor),
   } : next);
-  const advanced = ((stats.followUpOnHit ? followUp : attacks < total) || pounced) && ongoing
+  const advanced = ((stats.followUpOnHit ? followUp : attacks < total) || pounced || spittle) && ongoing
     ? { state: { ...next, turn: { ...combatTurn(next), monsterAttacks: attacks, ...(limit && { monsterAttackLimit: limit }),
       ...(pounced && { pounceTargetId: target.id }), ...(followUp && { monsterFollowUpTargetId: target.id }),
       ...(ranged && { monsterRangedVolley: true as const }) } },
