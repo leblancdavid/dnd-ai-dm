@@ -29,6 +29,17 @@ test("a loopback host can invite a player over the LAN", async ({ page, browser,
   }, { token, campaign: state.campaign, me: state.me });
   await page.goto(`${hostOrigin}/#/table`);
 
+  const waitingRoom = page.getByRole("heading", { name: "Waiting room" });
+  await expect(waitingRoom).toBeVisible();
+  await expect(page.getByRole("button", { name: state.campaign.joinCode, exact: true })).toBeVisible();
+  await expect(page.locator(".story-column")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Stream mode", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Exit stream mode" })).toBeVisible();
+  await expect(waitingRoom).toBeVisible();
+  await expect(page.getByRole("button", { name: state.campaign.joinCode, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Exit stream mode" }).click();
+
   const expectedLink = `${addresses[0]!.origin}/#/play?code=${state.campaign.joinCode}`;
   const copy = page.getByRole("button", { name: "Copy player link" });
   const copied = new Promise<string>((resolve) => page.once("dialog", async (dialog) => {
@@ -45,10 +56,15 @@ test("a loopback host can invite a player over the LAN", async ({ page, browser,
     await expect(player.getByLabel("Table code")).toHaveValue(state.campaign.joinCode);
     await player.getByLabel("Your name").fill("LAN player");
     await player.getByRole("button", { name: "Join the table" }).click();
+    await expect(player.getByRole("heading", { name: "Set up your character" })).toBeVisible();
+    await expect(player.getByRole("button", { name: "Set up character" })).toBeVisible();
+    await expect(player.locator(".story-column")).toHaveCount(0);
     await expect(page.getByText(/1 of 1 joined players connected/)).toBeVisible();
 
     await page.getByRole("button", { name: "Start session" }).click();
+    await expect(waitingRoom).toHaveCount(0);
     await expect(player.getByText("The session has started.")).toBeVisible();
+    await expect(player.locator(".story-column")).toBeVisible();
   } finally {
     await player.close();
   }

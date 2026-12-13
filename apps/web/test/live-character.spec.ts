@@ -154,13 +154,14 @@ test.describe("phone layout", () => {
     const response = await joined;
     expect(response.ok()).toBe(true);
     const player = await response.json() as SessionResponse;
+    await page.getByRole("button", { name: "Set up character" }).tap();
+    const character = page.getByRole("tab", { name: "Character" });
+    await expect(character).toHaveAttribute("aria-selected", "true");
     const name = "Thornwarden".repeat(3);
     await json(await request.post("/api/table/characters", {
       headers: { authorization: `Bearer ${player.token}` },
       data: { name, className: "fighter", ancestry: "Human" },
     }));
-    const character = page.getByRole("tab", { name: "Character" });
-    await character.tap();
     await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
     await fitsPhone();
 
@@ -275,9 +276,10 @@ test("follows opening audio and resolves suggested and custom answers together",
     }));
   }
   const speaker = page.getByRole("button", { name: "Read aloud", exact: true });
-  await expect(speaker).toHaveAttribute("aria-pressed", "true");
+  await expect(speaker).toHaveCount(0);
   await warmup;
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await expect(speaker).toHaveAttribute("aria-pressed", "true");
 
   const feed = page.locator(".story-feed");
   await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
@@ -497,7 +499,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   await dm.getByRole("tab", { name: "Settings" }).click();
   await dm.getByLabel("Narration playback").selectOption("dm");
   await expect(dm.getByText("Player devices stay silent.", { exact: false })).toBeVisible();
-  await dm.getByRole("tab", { name: "Story", exact: true }).click();
+  await dm.getByRole("tab", { name: "Waiting room" }).click();
   let playerAudioRequests = 0;
   const players = await Promise.all(["Scout", "Lookout"].map(async (name) => {
     const session = await json<SessionResponse>(await request.post("/api/join", {
@@ -513,13 +515,13 @@ test("a local table reveals prose with DM audio and waits for it before showing 
       await route.abort();
     });
     await openTable(viewer, session);
-    await expect(viewer.getByText("Narration plays from the DM’s screen.").first()).toBeVisible();
     await expect(viewer.getByRole("button", { name: "Read aloud", exact: true })).toHaveCount(0);
     return { viewer, headers, id: session.state.me.id };
   }));
 
   await dm.getByRole("button", { name: "Start session" }).click();
   for (const { viewer } of players) {
+    await expect(viewer.getByText("Narration plays from the DM’s screen.").first()).toBeVisible();
     await expect(viewer.getByText("The next prompt will appear after the DM’s narration.")).toBeVisible();
     await expect(viewer.getByText("Waiting for narration…")).toBeVisible();
     await expect(viewer.getByText(/Estrel is a world with wide seas/)).toHaveCount(0);

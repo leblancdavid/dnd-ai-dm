@@ -203,6 +203,7 @@ export default function TableView({ session, onLeave }: Props) {
     if (!sessionStatus || sessionNumber === undefined) return;
     const before = previousSession.current;
     previousSession.current = { status: sessionStatus, number: sessionNumber };
+    if (sessionStatus === "lobby" && before?.status !== "lobby") setTab("Story");
     if (sessionStatus !== "active") {
       setSessionNotice(null);
     } else if (before && (before.status !== "active" || before.number < sessionNumber)) {
@@ -689,7 +690,8 @@ export default function TableView({ session, onLeave }: Props) {
       <p>{state.play.conclusion === "completed" ? "The party achieved the main objective." : "The party’s attempt to achieve the main objective failed."}</p>
     </section>
   );
-  const visibleTabs = isDm ? tableTabs : tableTabs.filter((name) => name !== "Host");
+  const visibleTabs = tableTabs.filter((name) =>
+    (isDm || name !== "Host") && (!inLobby || (name !== "History" && name !== "Journal")));
   const canAct =
     !paused && !resolving && !pendingReaction && !pendingAttack &&
     (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !needsDeathSave && !proposal));
@@ -722,10 +724,9 @@ export default function TableView({ session, onLeave }: Props) {
 
   if (paused) {
     turnClass = "turn-wait";
-    turnKicker = inLobby ? "Waiting room" : "Session paused";
+    turnKicker = "Session paused";
     turnText = isDm
-      ? `${connectedPlayers} of ${tablePlayers.length} joined players connected. ${inLobby ? "Start" : "Resume"} when everyone you’re expecting is here.`
-      : inLobby ? "You’re in. The story will appear when the host starts the session."
+      ? `${connectedPlayers} of ${tablePlayers.length} joined players connected. Resume when everyone you’re expecting is here.`
       : "The host will resume when the table is ready.";
   } else if (narrating) {
     turnClass = "turn-resolving";
@@ -1023,6 +1024,77 @@ export default function TableView({ session, onLeave }: Props) {
     </div>
   );
 
+  const inviteCard = (
+    <section className={`panel join-panel${inLobby ? " waiting-room-card" : ""}`}>
+      <header className="panel-head">
+        <h2>{inLobby ? "Waiting room" : "Invite the table"}</h2>
+      </header>
+      {inLobby && (
+        <p role="status">{connectedPlayers} of {tablePlayers.length} joined players connected.</p>
+      )}
+      <button
+        type="button"
+        className="join-code"
+        onClick={() => void copy(state.campaign.joinCode, "code")}
+        title="Copy the join code"
+      >
+        {state.campaign.joinCode}
+      </button>
+      <p className="muted small">
+        {copied === "code" ? "Code copied." : "Players enter this code at the join screen."}
+      </p>
+      {inviteAddresses.length > 1 && (
+        <label className="field">
+          <span>Player network</span>
+          <select value={selectedOrigin} onChange={(event) => setInviteOrigin(event.target.value)}>
+            {inviteAddresses.map(({ name, origin }) => (
+              <option key={origin} value={origin}>{name} · {new URL(origin).hostname}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {joinUrl && (
+        <>
+          <label className="field">
+            <span>Player invite link</span>
+            <input readOnly value={joinUrl} onFocus={(event) => event.currentTarget.select()} />
+          </label>
+          <button type="button" className="ghost-button" onClick={() => void copy(joinUrl, "link")}>
+            {copied === "link" ? "Link copied" : "Copy player link"}
+          </button>
+        </>
+      )}
+      <p className="muted small">
+        {inviteNetwork === undefined ? "Looking up player addresses…"
+          : inviteNetwork === null ? "Could not look up LAN addresses. Use the player address printed on the server."
+          : selectedOrigin ? "Share this link with players on the same local network."
+          : inviteNetwork.enabled ? "No LAN address found. Connect the server to Wi-Fi or Ethernet and restart Lorekeeper."
+          : <>For other devices, start Lorekeeper with <code>npm run start:lan</code>.</>}
+      </p>
+      {inLobby && (
+        <button type="button" className="primary-button" disabled={busy || resolving || connection !== "live"}
+          onClick={() => void runControl(() => api.setSessionStatus(session.token, "active"))}>
+          {busy || resolving ? "Please wait…" : "Start session"}
+        </button>
+      )}
+    </section>
+  );
+
+  const playerWaitingCard = (
+    <section className="panel waiting-room-card">
+      <header className="panel-head">
+        <h2>{myCharacter ? "Ready to play" : "Set up your character"}</h2>
+      </header>
+      <p role="status">
+        {myCharacter ? `${myCharacter.name} is ready. Waiting for the host to start the session.`
+          : "Create your character while you wait for the host to start the session."}
+      </p>
+      <button type="button" className="primary-button" onClick={() => setTab("Character")}>
+        {myCharacter ? "View character" : "Set up character"}
+      </button>
+    </section>
+  );
+
   const header = (
     <header className="app-header">
       <div className="header-left">
@@ -1071,12 +1143,11 @@ export default function TableView({ session, onLeave }: Props) {
       <div className="page table-page table-page-stream">
         {header}
         <main className="table-workspace">
-          <div className={`turn-banner ${paused ? "turn-wait" : "turn-free"}`}>
+          {!inLobby && <div className={`turn-banner ${paused ? "turn-wait" : "turn-free"}`}>
             <div className="turn-status" role="status">
               <span className="turn-kicker">Stream mode is on</span>
               <span className="turn-text">
-                {inLobby ? "Waiting for the session to start."
-                  : paused ? "The session is paused."
+                {paused ? "The session is paused."
                    : narrating ? "The next prompt will appear after narration."
                    : resolving ? "The Dungeon Master is resolving the scene…"
                   : decision ? decisionStatus
@@ -1089,7 +1160,7 @@ export default function TableView({ session, onLeave }: Props) {
             {paused && (
               <button type="button" className="primary-button" disabled={busy || resolving || connection !== "live"}
                 onClick={() => void runControl(() => api.setSessionStatus(session.token, "active"))}>
-                {inLobby ? "Start session" : "Resume session"}
+                Resume session
               </button>
             )}
             {combat && !paused && (
@@ -1098,15 +1169,17 @@ export default function TableView({ session, onLeave }: Props) {
                 Advance turn
               </button>
             )}
-          </div>
+          </div>}
           {(streamError || error) && (
             <div className="banner banner-error" role="alert">
               <span>{streamError ? "Couldn’t exit Stream mode. Try again." : "That table action couldn’t be completed."}</span>
               <button type="button" aria-label="Dismiss" onClick={() => { setStreamError(null); setError(null); }}>×</button>
             </div>
           )}
-          <StreamStory key={campaignSession.storyRun} messages={state.messages.filter(({ privateTo }) => !privateTo)}
-            combat={combat} draft={draft} playback={storyPlayback} token={session.token} footer={campaignResult}>{narrationControls}</StreamStory>
+          {inLobby ? inviteCard : (
+            <StreamStory key={campaignSession.storyRun} messages={state.messages.filter(({ privateTo }) => !privateTo)}
+              combat={combat} draft={draft} playback={storyPlayback} token={session.token} footer={campaignResult}>{narrationControls}</StreamStory>
+          )}
         </main>
       </div>
     );
@@ -1161,32 +1234,25 @@ export default function TableView({ session, onLeave }: Props) {
                 document.getElementById(`tab-${next}`)?.focus();
               }}
             >
-              {name}
+              {inLobby && name === "Story" ? "Waiting room" : name}
             </button>
           ))}
         </div>
-        <div className={`turn-banner ${turnClass}`}>
+        {!inLobby && <div className={`turn-banner ${turnClass}`}>
           <div className="turn-status" role="status">
             <span className="turn-kicker">{turnKicker}</span>
             <span className="turn-text">{turnText}</span>
           </div>
           {(!showDecisionPrompt || tab !== "Story") && countdown}
           {isDm && paused && (
-            <div className="topbar-actions">
-              {inLobby && joinUrl && (
-                <button type="button" className="ghost-button" onClick={() => void copy(joinUrl, "link")}>
-                  {copied === "link" ? "Link copied" : "Copy player link"}
-                </button>
-              )}
-              <button
-                type="button"
-                className="primary-button"
-                disabled={busy || resolving || connection !== "live"}
-                onClick={() => void runControl(() => api.setSessionStatus(session.token, "active"))}
-              >
-                {busy || resolving ? "Please wait…" : inLobby ? "Start session" : "Resume session"}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="primary-button"
+              disabled={busy || resolving || connection !== "live"}
+              onClick={() => void runControl(() => api.setSessionStatus(session.token, "active"))}
+            >
+              {busy || resolving ? "Please wait…" : "Resume session"}
+            </button>
           )}
           {showDecisionPrompt && tab !== "Story" && (
             <button type="button" className="ghost-button" onClick={() => setTab("Story")}>Go to prompt</button>
@@ -1206,7 +1272,7 @@ export default function TableView({ session, onLeave }: Props) {
           {!isDm && !myCharacter && !combat && tab === "Story" && !isMyDecision && (
             <button type="button" className="ghost-button" onClick={() => setTab("Character")}>Set up character</button>
           )}
-        </div>
+        </div>}
 
         {combatPrompt}
         {showPlayerPrompt && decision && skillCheck && (
@@ -1232,7 +1298,11 @@ export default function TableView({ session, onLeave }: Props) {
         )}
         {roll && <DiceRollOverlay key={roll.id} id={roll.id} rolls={roll.dice} onDismiss={dismissRoll} />}
 
-        <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
+        {inLobby ? (
+          <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"} className="table-panels">
+            {isDm ? inviteCard : playerWaitingCard}
+          </section>
+        ) : <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
           className={`table-layout${combat ? " table-layout-combat" : ""}`}>
           <div className="story-column">
             {narrationControls}
@@ -1363,11 +1433,11 @@ export default function TableView({ session, onLeave }: Props) {
               </section>
             </aside>
           )}
-        </section>
+        </section>}
 
-        <section id="view-History" role="tabpanel" aria-labelledby="tab-History" hidden={tab !== "History"} className="table-panels">
+        {!inLobby && <section id="view-History" role="tabpanel" aria-labelledby="tab-History" hidden={tab !== "History"} className="table-panels">
           {tab === "History" && <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id} />}
-        </section>
+        </section>}
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
           <AppearanceSettings canStream={isDm} />
@@ -1518,7 +1588,7 @@ export default function TableView({ session, onLeave }: Props) {
           </section>
         </section>
 
-        <section id="view-Journal" role="tabpanel" aria-labelledby="tab-Journal" hidden={tab !== "Journal"} className="table-panels">
+        {!inLobby && <section id="view-Journal" role="tabpanel" aria-labelledby="tab-Journal" hidden={tab !== "Journal"} className="table-panels">
           <CampaignJournal
             progress={state.play.progress}
             plan={isDm ? state.plan : undefined}
@@ -1534,7 +1604,7 @@ export default function TableView({ session, onLeave }: Props) {
               <p className="muted small">{openingArea.description}</p>
             </section>
           )}
-        </section>
+        </section>}
 
         {isDm && (
           <section id="view-Host" role="tabpanel" aria-labelledby="tab-Host" hidden={tab !== "Host"} className="table-panels">
@@ -1576,52 +1646,7 @@ export default function TableView({ session, onLeave }: Props) {
                 onRecovery={(id, input) => void runControl(() => api.resolveRecovery(session.token, id, input))}
               />
             )}
-            <section className="panel join-panel">
-              <header className="panel-head">
-                <h2>Invite the table</h2>
-              </header>
-              <button
-                type="button"
-                className="join-code"
-                onClick={() => void copy(state.campaign.joinCode, "code")}
-                title="Copy the join code"
-              >
-                {state.campaign.joinCode}
-              </button>
-              <p className="muted small">
-                {copied === "code"
-                  ? "Code copied."
-                  : "Players enter this code at the join screen."}
-              </p>
-              {inviteAddresses.length > 1 && (
-                <label className="field">
-                  <span>Player network</span>
-                  <select value={selectedOrigin} onChange={(event) => setInviteOrigin(event.target.value)}>
-                    {inviteAddresses.map(({ name, origin }) => (
-                      <option key={origin} value={origin}>{name} · {new URL(origin).hostname}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {joinUrl && (
-                <>
-                  <label className="field">
-                    <span>Player invite link</span>
-                    <input readOnly value={joinUrl} onFocus={(event) => event.currentTarget.select()} />
-                  </label>
-                  <button type="button" className="ghost-button" onClick={() => void copy(joinUrl, "link")}>
-                    {copied === "link" ? "Link copied" : "Copy player link"}
-                  </button>
-                </>
-              )}
-              <p className="muted small">
-                {inviteNetwork === undefined ? "Looking up player addresses…"
-                  : inviteNetwork === null ? "Could not look up LAN addresses. Use the player address printed on the server."
-                  : selectedOrigin ? "Share this link with players on the same local network."
-                  : inviteNetwork.enabled ? "No LAN address found. Connect the server to Wi-Fi or Ethernet and restart Lorekeeper."
-                  : <>For other devices, start Lorekeeper with <code>npm run start:lan</code>.</>}
-              </p>
-            </section>
+            {!inLobby && inviteCard}
 
             <section className="panel">
               <header className="panel-head">

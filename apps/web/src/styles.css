@@ -2499,6 +2499,11 @@ button:disabled {
   text-align: center;
 }
 
+.waiting-room-card {
+  width: min(100%, 480px);
+  margin-inline: auto;
+}
+
 .join-panel .panel-head {
   justify-content: center;
 }
