@@ -187,12 +187,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           const briefLine = body.input[0].content.split("\n")[0];
           assert.deepEqual(JSON.parse(briefLine.slice("Creative brief: ".length)), expectedBrief);
            const duration = "scenarioPrompt" in expectedBrief ? 1 : brief.oneOffHours;
-           assert.match(body.input[0].content, new RegExp(`Target table time: ${duration * 60} minutes`));
-           const draft = mockScenario({ ...brief, oneOffHours: duration });
-          if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
-           if (draftRequests === 2) {
-             assert.match(body.input[0].content, /Link the climax to a combat encounter in the final act/);
-             draft.blueprint.encounters[0]!.monsterKeys = ["skeleton", "skeleton", "skeleton"];
+            assert.match(body.input[0].content, new RegExp(`Target table time: ${duration * 60} minutes`));
+            const draft = mockScenario({ ...brief, oneOffHours: duration });
+            draft.blueprint.encounters[0]!.monsterKeys = ["zombie"];
+           if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
+            if (draftRequests === 2) {
+              assert.match(body.input[0].content, /Link the climax to a combat encounter in the final act/);
+              draft.blueprint.encounters[0]!.monsterKeys = ["zombie", "zombie"];
            }
           if (draftRequests === 3) delete draft.blueprint.mainStory.climax.requiredBattle;
           if (draftRequests === 4) assert.match(body.input[0].content, /Fill mainStory\.climax\.requiredBattle for a one-off/);
@@ -279,7 +280,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
            assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges, mockScenario(brief).blueprint.mainStory.milestones[0].skillChallenges);
            assert.deepEqual(blueprint.mainStory.climax.requiredBattle, mockScenario(brief).blueprint.mainStory.climax.requiredBattle);
             assert.deepEqual(blueprint.oneOffRoute, mockScenario(brief).blueprint.oneOffRoute);
-            assert.deepEqual(blueprint.encounters[0].monsterKeys, ["skeleton"]);
+             assert.deepEqual(blueprint.encounters[0].monsterKeys, ["zombie"]);
            assert.match(body.instructions, /Aim for about 3 hour/);
            assert.match(body.instructions, /This one-off has a required final battle/);
            const referenceLine = body.instructions.split("## Prior public references\n")[1].split("\n")[0];

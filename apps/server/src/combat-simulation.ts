@@ -17,6 +17,8 @@ export interface SimulationScenario {
   difficulty?: CampaignDifficulty;
   layout?: EncounterLayout;
   maxRounds?: number;
+  /** Let the smart policy spend limited offensive resources without saving them for later fights. */
+  spendResourcesEarly?: boolean;
 }
 
 export const DEFAULT_SIMULATION_ROUNDS = 60;
@@ -176,7 +178,7 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
     } else {
       const skipped = resolveSurprisedTurn(combat, rng);
       if (skipped) context.saveCombat(skipped.state);
-      else playHeroTurn(context, tools, policy, heroSave, rng);
+      else playHeroTurn(context, tools, policy, heroSave, rng, policy === "smart" && scenario.spendResourcesEarly);
     }
   }
 
@@ -266,6 +268,7 @@ export function simulateMatchup(scenario: SimulationScenario, policy: PlayerPoli
   return {
     policy, trials, seed, ratings, examples,
     winRate: rate(({ outcome }) => outcome === "victory"),
+    firstRoundWinRate: rate(({ outcome, rounds }) => outcome === "victory" && rounds === 1),
     winInterval95: rateInterval(count(({ outcome }) => outcome === "victory"), trials),
     defeatRate: rate(({ outcome }) => outcome === "defeat"),
     deathRate: rate(({ deaths }) => deaths > 0),

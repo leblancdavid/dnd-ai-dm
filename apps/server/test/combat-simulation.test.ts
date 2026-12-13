@@ -54,6 +54,20 @@ it("finds lower pressure for the smaller roster, holding other inputs fixed", ()
   assert.ok(larger.winInterval95[0]! <= larger.winRate && larger.winInterval95[1]! >= larger.winRate);
 });
 
+it("uses the highest available damage slot in the one-off opening round", () => {
+  const opening: SimulationScenario = {
+    party: [hero("cleric", 3, ["guiding_bolt"])],
+    monsters: [{ kind: "gray_ooze", count: 1 }],
+    maxRounds: 1,
+  };
+  const ordinary = simulateBattle(opening, "smart", 1);
+  const oneOff = simulateBattle({ ...opening, spendResourcesEarly: true }, "smart", 1);
+  assert.equal(ordinary.slotsSpent, 1);
+  assert.equal(ordinary.slotLevelsSpent, 1);
+  assert.equal(oneOff.slotsSpent, 1);
+  assert.equal(oneOff.slotLevelsSpent, 2);
+});
+
 it("reports a capped battle as unresolved instead of assigning it a pressure score", () => {
   const longFight: SimulationScenario = {
     party: [hero("fighter", 5)], monsters: [{ kind: "ogre", count: 2 }], maxRounds: 1,

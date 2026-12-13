@@ -11,14 +11,25 @@ const TRIALS = 50;
 const SEED = 1729;
 const preparationLayout = encounterLayout("close-quarters");
 const maximumSevereRate = { story: 0.25, standard: 0.50, challenging: 0.75 };
+// A one-off finale should usually survive the opening burst and demand a meaningful cost.
+const maximumFirstRoundWinRate = 0.30;
+const maximumEasyRate = 0.50;
+const percent = (rate: number) => `${Math.round(rate * 100)}%`;
 
 type Scenario = Omit<SimulationScenario, "monsters">;
 type NamedMonsterGroup = MonsterGroup & { name?: string };
+type RosterReview =
+  | { monsters: NamedMonsterGroup[]; reason: null }
+  | { monsters: null; reason: string; issue: "unsafe" | "too-easy" };
 
 /** Try the original first, then trim reinforcements without changing the opposition's identities. */
-export function reviewEncounterRoster(scenario: Scenario, proposed: readonly NamedMonsterGroup[]) {
+export function reviewEncounterRoster(
+  scenario: Scenario, proposed: readonly NamedMonsterGroup[], { oneOffClimax = false } = {},
+): RosterReview {
   const party = scenario.party.filter(({ hp }) => hp > 0);
-  if (!party.length || !proposed.length) return { monsters: null, reason: "No combat-ready party or opposition." };
+  if (!party.length || !proposed.length) {
+    return { monsters: null, reason: "No combat-ready party or opposition.", issue: "unsafe" };
+  }
   const difficulty = scenario.difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY;
   const target = ENCOUNTER_TARGETS[difficulty];
   let monsters = [...proposed];
@@ -29,9 +40,25 @@ export function reviewEncounterRoster(scenario: Scenario, proposed: readonly Nam
     const severeBattles = result.ratings.close + result.ratings.deadly;
     if (result.winRate >= target.win && result.deathRate <= target.death &&
       severeBattles <= maximumSevereRate[difficulty] && result.ratings.unresolved === 0) {
+      if (oneOffClimax) {
+        // Safety uses ordinary play; the fresh one-off party can spend its strongest resources up front.
+        const firstRoundWinRate = result.firstRoundWinRate > maximumFirstRoundWinRate || result.ratings.easy > maximumEasyRate
+          ? result.firstRoundWinRate
+          : Math.max(result.firstRoundWinRate, simulateMatchup({
+            ...scenario, party, monsters, spendResourcesEarly: true,
+          }, "smart", TRIALS, SEED).firstRoundWinRate);
+        if (firstRoundWinRate > maximumFirstRoundWinRate || result.ratings.easy > maximumEasyRate) {
+          return {
+            monsters: null,
+            issue: "too-easy",
+            reason: `${result.encounterAdjustedXp} adjusted XP (${result.xpBand}); ` +
+              `${percent(firstRoundWinRate)} first-round wins (max ${percent(maximumFirstRoundWinRate)}), ` +
+              `${percent(result.ratings.easy)} easy fights (max ${percent(maximumEasyRate)})`,
+          };
+        }
+      }
       return { monsters, reason: null };
     }
-    const percent = (rate: number) => `${Math.round(rate * 100)}%`;
     reason = `${percent(result.winRate)} wins, ${percent(result.deathRate)} with a hero death, ${percent(severeBattles)} close or deadly` +
       (result.ratings.unresolved ? `, ${percent(result.ratings.unresolved)} unresolved` : "");
 
@@ -47,7 +74,7 @@ export function reviewEncounterRoster(scenario: Scenario, proposed: readonly Nam
     monsters = monsters.map((group, index) => index === shrink ? { ...group, count: group.count - 1 } : group)
       .filter(({ count }) => count > 0);
   }
-  return { monsters: null, reason };
+  return { monsters: null, reason, issue: "unsafe" };
 }
 
 function groupKeys(keys: readonly string[]): MonsterGroup[] {
@@ -62,18 +89,20 @@ function groupKeys(keys: readonly string[]): MonsterGroup[] {
   return groups;
 }
 
-/** A safety check before campaign creation, when no actual character sheets exist yet. */
+/** Review prepared opposition before campaign creation, when no actual character sheets exist yet. */
 export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<CampaignPlan> {
   const { partyRange, levelRange } = plan;
   if (!partyRange || !levelRange) return plan;
   const acts = plan.mainStory.milestones.length;
   const cache = new Map<string, ReturnType<typeof reviewEncounterRoster>>();
   const encounters = [...plan.encounters];
+  const issues: string[] = [];
   for (const [index, encounter] of encounters.entries()) {
     if (encounter.kind !== "combat" || !encounter.prep) continue;
     const level = campaignActLevel(levelRange, encounter.prep.act - 1, acts);
+    const oneOffClimax = plan.length === "one-off" && plan.mainStory.climax?.encounterIndex === index;
     async function check(keys: string[], players: number, field: string) {
-      const cacheKey = `${level}|${players}|${keys.join(",")}`;
+      const cacheKey = `${oneOffClimax}|${level}|${players}|${keys.join(",")}`;
       let reviewed = cache.get(cacheKey);
       if (!reviewed) {
         // Let the server handle other requests between roster checks.
@@ -81,13 +110,22 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
         reviewed = reviewEncounterRoster({
           party: benchmarkParty(players, level, BENCHMARK_PARTY),
           layout: preparationLayout,
-        }, groupKeys(keys));
+        }, groupKeys(keys), { oneOffClimax });
         cache.set(cacheKey, reviewed);
       }
       if (!reviewed.monsters) {
-        throw new Error(`encounters[${index}].${field}, ${players} level-${level} heroes: ${reviewed.reason}. ` +
-          `Even the smallest reviewed version of ${[...new Set(keys)].join(", ")} missed the combat safety check. ` +
-          "Choose weaker opposition consistent with the scene, update its setup and other references to match, and keep the required battle.");
+        const location = `encounters[${index}].${field}, ${players} level-${level} heroes`;
+        if (reviewed.issue === "too-easy") {
+          issues.push(`${location}: ` +
+            `The one-off finale is too easy (${reviewed.reason}). ` +
+            "Choose a sturdier foe or add a modest supporting threat that fits the scene. " +
+            "Update the setup and other references to match, keep the required battle, and preserve the party's ways to earn leverage.");
+        } else {
+          issues.push(`${location}: ${reviewed.reason}. ` +
+            `Even the smallest reviewed version of ${[...new Set(keys)].join(", ")} missed the combat safety check. ` +
+            "Choose weaker opposition consistent with the scene, update its setup and other references to match, and keep the required battle.");
+        }
+        return keys;
       }
       return reviewed.monsters.flatMap(({ kind, count }) => Array<string>(count).fill(kind));
     }
@@ -98,5 +136,6 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
     }
     encounters[index] = { ...encounter, monsterKeys, prep: { ...encounter.prep, partyVariants } };
   }
+  if (issues.length) throw new Error(issues.join("\n"));
   return { ...plan, encounters };
 }

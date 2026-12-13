@@ -54,7 +54,31 @@ it("reviews each party-size variant without rewriting objectives, encounters, or
 it("returns actionable drafting feedback when a party-size variant has no reasonable version", async () => {
   const plan = campaignPlan();
   plan.levelRange = { min: 1, max: 1 };
-  plan.encounters[0]!.monsterKeys = ["rat"];
+  plan.encounters[0]!.monsterKeys = ["skeleton", "skeleton"];
   plan.encounters[0]!.prep!.partyVariants[0]!.monsterKeys = ["iron_colossus"];
   await assert.rejects(reviewCampaignEncounters(plan), /encounters\[0\]\.prep\.partyVariants\[0\].*5 level-1 heroes.*Choose weaker opposition/);
+});
+
+it("requires a level-three one-off finale to hold up for each party size but allows an easy earlier fight", async () => {
+  const partyRange = { min: 2, max: 3 };
+  const { blueprint } = mockScenario({ length: "one-off", oneOffHours: 3, partyRange });
+  const plan = CampaignPlanSchema.parse({
+    ...blueprint, ruleset: RULESET, length: "one-off", oneOffHours: 3,
+    partyRange, levelRange: { min: 3, max: 3 },
+  });
+  const finaleIndex = plan.mainStory.climax!.encounterIndex;
+  const finale = plan.encounters[finaleIndex]!;
+  const earlierFight = plan.encounters.find((encounter, index) => index !== finaleIndex && encounter.kind === "combat")!;
+  earlierFight.monsterKeys = ["rat"];
+  earlierFight.prep!.partyVariants[0]!.monsterKeys = ["rat"];
+  finale.monsterKeys = ["gray_ooze"];
+  await assert.rejects(reviewCampaignEncounters(plan), /monsterKeys, 2 level-3 heroes: The one-off finale is too easy .*150 adjusted XP .*\d+% first-round wins/);
+
+  finale.monsterKeys = ["gray_ooze", "gray_ooze"];
+  const variant = finale.prep!.partyVariants[0]!;
+  variant.monsterKeys = ["zombie"];
+  await assert.rejects(reviewCampaignEncounters(plan), /partyVariants\[0\]\.monsterKeys, 3 level-3 heroes: The one-off finale is too easy/);
+
+  variant.monsterKeys = ["skeleton", "skeleton"];
+  assert.deepEqual((await reviewCampaignEncounters(plan)).encounters, plan.encounters);
 });

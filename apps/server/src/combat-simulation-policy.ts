@@ -1,6 +1,6 @@
 import { characterSupplies, type Ability, type Combatant } from "@dnd/shared";
 import {
-  advanceTurn, BESTIARY, canTakeCombatAction, characterSpells, characterWeapon, combatActionTargets, combatArmorClass,
+  advanceTurn, BESTIARY, canTakeCombatAction, characterSpells, characterWeapon, combatActionTargets, combatArmorClass, combatSpellSlotLevels,
   combatOutcome, combatTurn, currentCombatant, dashTurn, encounterDestinations, encounterEffectDistance,
   encounterMovementDistance, heal, inspirationDie, inspirationTargets, isMonsterKey, layOnHands, layOnHandsRemaining,
   layOnHandsTargets, lifeAtZero, maxSpellLevelFor, remainingSlots, resolvePlayerMove,
@@ -21,6 +21,7 @@ export function playHeroTurn(
   policy: PlayerPolicy,
   heroSave: (target: Combatant, ability: Ability) => number,
   rng: Rng,
+  spendResourcesEarly = false,
 ) {
   const state = () => context.combat!;
   const hero = context.actingCharacter!;
@@ -53,7 +54,9 @@ export function playHeroTurn(
     if (actor().rage || !spendCombatAction(turn(), spell).ok) return false;
     const current = context.actingCharacter!;
     const rank = current.className === "warlock" ? maxSpellLevelFor("warlock", current.level) : spell.level;
-    const available = spell.level === 0 ? undefined : spellSlotsForCast(current, rank, upcast);
+    const available = spell.level === 0 ? undefined
+      : spendResourcesEarly && spell.damage ? combatSpellSlotLevels(current, spell).at(-1)
+      : spellSlotsForCast(current, rank, upcast);
     if (spell.level > 0 && available === undefined) return false;
     const targets = "targetId" in target && spell.group && spell.group.kind !== "darts"
       ? { targetIds: Array<string>(spell.group.kind === "rays" ? spellTargetCount(spell, hero.level, available ?? 0) : 1).fill(target.targetId) }
@@ -181,7 +184,8 @@ export function playHeroTurn(
         const zones = spellAreaOrigins(state(), actor(), spell).map(({ id }) => ({
           id, targets: spellAreaTargets(state(), id, spell),
         })).filter(({ targets }) => targets.every((target) => target.kind === "monster") &&
-          targets.length >= (policy === "smart" ? 2 : 3)).sort((a, b) => b.targets.length - a.targets.length);
+          (targets.length >= (policy === "smart" ? 2 : 3) || (spendResourcesEarly && targets.some(({ hp }) => hp >= 12))))
+          .sort((a, b) => b.targets.length - a.targets.length);
         if (zones[0] && cast(spell, { zoneId: zones[0].id })) break;
       }
       for (const key of damageSpells) {
@@ -203,7 +207,7 @@ export function playHeroTurn(
       if (!target) break;
       if (!spendWeaponAttack(turn(), hero).ok) {
         if (policy === "dumb" || turn().actionSurged || !turn().weaponAttacks ||
-          (livingEnemies().length === 1 && target.hp < (policy === "smart" ? 7 : 12))) break;
+          (!spendResourcesEarly && livingEnemies().length === 1 && target.hp < (policy === "smart" ? 7 : 12))) break;
         const surged = spendActionSurge(context.actingCharacter!);
         if (!surged) break;
         context.saveCharacter(surged);

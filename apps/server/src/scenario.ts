@@ -14,7 +14,7 @@ import {
   type NewCampaignSchema,
   type Scenario,
 } from "@dnd/shared";
-import { BESTIARY, MONSTER_KEYS, isMonsterKey } from "@dnd/rules-engine";
+import { BESTIARY, MONSTER_KEYS, encounterBudget, isMonsterKey } from "@dnd/rules-engine";
 import { z } from "zod";
 import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
@@ -123,6 +123,9 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Telegraph traps and give bypasses and consequences. Specify where treasure is found or earned and exactly what is awarded. Keep rewards and noncombat challenges usable across the requested range; avoid requiring a particular class or number of simultaneous actions.",
     `Include combat using only these exact monster keys: ${monsters.join(", ")}. A roster lists one key per creature, up to six creatures and at most three different kinds. Use the specified hero level for each act. Tune the minimum roster for the smallest party. Give one full replacement roster per larger supported party size, scaling the threat for that size. Leave both monsterKeys and partyVariants empty for noncombat.`,
     "Design ordinary battles for the party to usually win while paying a meaningful cost. XP alone is not enough: combat benchmarks found that swarms and rechargeable area or breath attacks can be much deadlier than their XP band suggests. For solo and low-level heroes, start with modest opposition and be especially cautious about several attacks landing before a hero can act. Use objectives, cover, warning signs, and chances to separate enemies or weaken the starting force to make fights interesting, rather than adding bodies or relying on surprise, a particular class, or full resources. A finale can feel climactic without forcing deadly odds. Avoid exact enemy counts in prose: the combat safety check can trim repeat foes before the plan is saved.",
+    oneOffHours
+      ? "For the one-off finale, start with the party's adjusted XP targets from the brief, including the encounter-size multiplier and the extra multiplier step for fewer than three heroes. Use the targets as a guide; a creature's CR does not equal the required hero level. Assume heroes can arrive at full health with all their spell slots and class abilities, even on a route with an earlier fight. The baseline roster should usually survive the opening round when heroes spend their strongest resources immediately. Use a sturdy foe or modest supporting opposition that gives the heroes a choice of targets, and tie the threat to something the heroes can protect or secure during the fight. Put puzzle and investigation rewards in the form of concrete leverage such as better starting positions, cover, or a way to protect the objective. A quick win earned through preparation or exceptional rolls is fine."
+      : "",
     "Write a public opening meant to be read aloud, roughly 200–260 words across worldIntroduction, openingScene, and openingHook. Use only prose in these fields, without headings. In worldIntroduction, give a brief, distinctive impression of the wider world and zoom quickly into the starting region. Use an everyday custom, landmark, or livelihood to make the region feel inhabited. Name intermediate places only if they help explain where the story starts.",
     "In openingScene, bring the focus down to the blueprint's opening area. Give the party a brief shared situation at that moment, such as taking shelter from the rain or waiting for a ferry. Describe a few things they can see, hear, or smell, and what people nearby are doing. Explain why the party is there only if the brief establishes a shared reason. End on a quiet beat: the table will introduce the actual player characters here before the hook. Do not invent characters, personal actions, motives, or backstories.",
     "In openingHook, show one change or inconsistency in that same scene and why it matters now. Stop when the players have a reason to act and a question they can investigate. By default, let them discover the likely cause, where to go, and what needs doing through play. An NPC may react or share a brief firsthand observation, but don't have one approach the party and deliver the explanation, destination, and assignment together. Honor an explicit briefing requested by the host. Before naming an unfamiliar NPC, show a visible detail or action and let the party learn their name in the scene. Introduce at most one named NPC before the first decision; use consistent descriptions for everyone else.",
@@ -143,7 +146,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       input.name, input.setting, input.tone, input.premise, input.scenarioPrompt,
     ].filter((text): text is string => Boolean(text)))}`,
     `Length: ${CAMPAIGN_LENGTH_LABELS[input.length]}. Scope: exactly ${acts} acts and minimum counts ${JSON.stringify(minimums)}.`,
-    ...(oneOffHours ? [oneOffTimingBrief(oneOffHours)] : []),
+    ...(oneOffHours ? [oneOffTimingBrief(oneOffHours), oneOffEncounterBrief(min, max, input.levelRange.min)] : []),
     `Expected hero levels: ${actLevels.join("; ")}.`,
     `Player range: ${min}–${max}. Use ${min} players for monsterKeys and exactly these player sizes for partyVariants on every combat: ${Array.from({ length: max - min }, (_, index) => min + index + 1).join(", ") || "none"}.`,
     "Return the public world introduction and opening scene, followed by the complete private campaign blueprint.",
@@ -192,6 +195,15 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
 function oneOffTimingBrief(hours: keyof typeof ONE_OFF_PACING): string {
   const { opening, beats, payoff } = ONE_OFF_PACING[hours];
   return `Target table time: ${hours * 60} minutes (real play, including discussion and combat turns). Budget about ${opening} minutes for the opening, then these main-route beats in order: ${beats.map(({ kind, minutes }) => `${kind} (~${minutes} min)`).join(", ")}. The last combat is the linked climax. Leave about ${payoff} minutes for the payoff. Do not count optional scenes toward the target.`;
+}
+
+function oneOffEncounterBrief(min: number, max: number, level: number): string {
+  const targets = Array.from({ length: max - min + 1 }, (_, index) => {
+    const players = min + index;
+    const { thresholds } = encounterBudget(Array.from({ length: players }, () => ({ hp: 1, level })));
+    return `${players} heroes: Medium starts at ${thresholds[1]}, Hard at ${thresholds[2]}, Deadly at ${thresholds[3]}`;
+  });
+  return `Finale adjusted XP targets at level ${level}: ${targets.join("; ")}. Start around Medium and tune the actual roster for survivability and opening burst.`;
 }
 
 function describeIssues(error: z.ZodError): string {
