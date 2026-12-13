@@ -60,6 +60,7 @@ const player: Player = {
 interface ToolResult {
   ok: boolean;
   error?: string;
+  code?: string;
   summary?: string;
   slotLevel?: number;
   targetHp?: number | null;
@@ -188,6 +189,35 @@ it("keeps an established foe alone instead of scaling the encounter to two", asy
   assert.equal((await run(established.tools, "start_combat", { ...proposal, fixedRoster: true })).ok, true);
   assert.equal(planned.combat()?.combatants.filter(({ monsterKind }) => monsterKind === "bandit").length, 2);
   assert.equal(established.combat()?.combatants.filter(({ monsterKind }) => monsterKind === "bandit").length, 1);
+});
+
+it("starts a deadly established fight with the exact roster even when a foe exceeds the single-monster budget", async () => {
+  const party = [makeCharacter("fighter", "pc-1")];
+  const { tools, combat } = harness(party);
+  const proposal = {
+    reason: "The ogre attacks",
+    monsters: [{ kind: "ogre", count: 1 }],
+  };
+  const balanced = await run(tools, "start_combat", proposal);
+  assert.equal(balanced.code, "encounter_replan");
+  assert.equal(combat(), null);
+
+  const established = await run(tools, "start_combat", { ...proposal, fixedRoster: true });
+  assert.equal(established.ok, true);
+  assert.deepEqual(combat()?.combatants.flatMap(({ monsterKind }) => monsterKind ? [monsterKind] : []), ["ogre"]);
+});
+
+it("returns a recoverable result for an oversized roster and can start with the foes able to engage", async () => {
+  const { tools, combat } = harness([makeCharacter("fighter", "pc-1")]);
+  const proposal = { reason: "A bandit company charges", fixedRoster: true };
+  const oversized = await run(tools, "start_combat", { ...proposal, monsters: [{ kind: "bandit", count: 19 }] });
+  assert.equal(oversized.code, "encounter_replan");
+  assert.match(oversized.error ?? "", /at most 18 monsters; 19 were supplied/);
+  assert.equal(combat(), null);
+
+  const frontRanks = await run(tools, "start_combat", { ...proposal, monsters: [{ kind: "bandit", count: 18 }] });
+  assert.equal(frontRanks.ok, true);
+  assert.equal(combat()?.combatants.filter(({ monsterKind }) => monsterKind === "bandit").length, 18);
 });
 
 it("blocks bystander initiative when the host redirects disruptive player actions", async () => {

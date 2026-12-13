@@ -252,7 +252,7 @@ export async function runDmTurn(args: SkillActions & {
           input: part.args ?? part.input ?? {},
           result: null,
         };
-        toolEvents.push(event);
+        if (part.toolName !== "start_combat") toolEvents.push(event);
         if (part.toolCallId) pending.set(part.toolCallId, event);
         onEvent({ type: "tool-call", name: event.name, input: event.input });
         break;
@@ -268,6 +268,12 @@ export async function runDmTurn(args: SkillActions & {
           break;
         }
         if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update") break;
+        if (part.toolName === "start_combat" && value && typeof value === "object" &&
+          "code" in value && value.code === "encounter_replan") {
+          // The model receives the result and can recover within this turn.
+          if (part.toolCallId) pending.delete(part.toolCallId);
+          break;
+        }
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
@@ -278,6 +284,7 @@ export async function runDmTurn(args: SkillActions & {
         const event = part.toolCallId ? pending.get(part.toolCallId) : undefined;
         if (event) {
           event.result = value;
+          if (part.toolName === "start_combat") toolEvents.push(event);
         } else {
           toolEvents.push({
             name: part.toolName ?? "tool",

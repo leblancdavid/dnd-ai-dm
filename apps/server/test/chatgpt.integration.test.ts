@@ -231,6 +231,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
                 type: "function_call", name: "assess_encounter", call_id: "test-preview",
                 arguments: JSON.stringify({ monsters: [{ kind: "bandit", count: 1 }] }),
               }, {
+                type: "function_call", name: "start_combat", call_id: "test-oversized-roster",
+                arguments: JSON.stringify({ reason: "Bandits line the shore", fixedRoster: true, monsters: [{ kind: "bandit", count: 19 }] }),
+              }, {
                 type: "function_call", name: "roll_dice", call_id: "test-roll",
                 arguments: JSON.stringify({ expression: "1d20", reason: "Search the ferry" }),
               }, {
@@ -352,6 +355,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         const preview = body.input.find((item: { call_id?: string; output?: string }) =>
           item.call_id === "test-preview" && "output" in item);
         assert.equal(JSON.parse(preview.output).ok, true);
+        const recovery = body.input.find((item: { call_id?: string; output?: string }) =>
+          item.call_id === "test-oversized-roster" && "output" in item);
+        assert.equal(JSON.parse(recovery.output).code, "encounter_replan");
         const roll = body.input.find((item: { call_id?: string; output?: string }) =>
           item.call_id === "test-roll" && "output" in item);
         assert.equal(roll.call_id, "test-roll");
@@ -518,8 +524,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     for (;;) {
       const frame = await reader.read();
       assert.ok(!frame.done, "Expected damaged HP on the live feed");
-       const event: TableEvent = JSON.parse(frame.value.data);
-       if (event.type === "tool-call" || event.type === "tool-result") assert.notEqual(event.name, "assess_encounter");
+      const event: TableEvent = JSON.parse(frame.value.data);
+      if (event.type === "tool-call" || event.type === "tool-result") {
+        assert.notEqual(event.name, "assess_encounter");
+        assert.notEqual(event.name, "start_combat");
+      }
       if (event.type !== "state" || !event.characters.some(({ id, hp }) => id === heroId && hp === scout.hp - 3)) continue;
       const during = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
       assert.equal(during.turn.mode, "resolving");
@@ -564,7 +573,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(table.messages.at(-1)?.hasSceneImage, true);
   assert.deepEqual(table.messages.at(-1)?.narration, [ferryOutcome]);
   assert.equal(table.messages.at(-1)?.toolEvents[0]?.name, "roll_dice");
-  assert.ok(!table.messages.at(-1)?.toolEvents.some(({ name }) => name === "assess_encounter"));
+  assert.ok(!table.messages.at(-1)?.toolEvents.some(({ name }) => name === "assess_encounter" || name === "start_combat"));
+  assert.ok(!table.combat?.active);
   assert.equal(table.characters.find(({ id }) => id === heroId)?.hp, scout.hp - 3);
   assert.equal(refreshes, 1);
   assert.equal(narrationRequests, 2);

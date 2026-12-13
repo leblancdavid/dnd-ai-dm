@@ -191,9 +191,12 @@ function message(error: unknown): string {
 const MonsterKeySchema = z.enum(
   MONSTER_KEYS as [MonsterKey, ...MonsterKey[]],
 );
-const EncounterMonstersSchema = z.array(z.object({
+const CombatMonsterSchema = z.object({
   kind: MonsterKeySchema,
-  count: z.number().int().min(1).max(MAX_MONSTERS_PER_GROUP),
+  count: z.number().int().min(1),
+});
+const EncounterMonstersSchema = z.array(CombatMonsterSchema.extend({
+  count: CombatMonsterSchema.shape.count.max(MAX_MONSTERS_PER_GROUP),
 })).min(1).max(MAX_ENCOUNTER_GROUPS);
 const AbilityEnum = z.enum([...ABILITIES] as [Ability, ...Ability[]]);
 const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
@@ -518,10 +521,12 @@ export function buildTools(
         reason: z.string().describe("Why the fight starts, in one short phrase."),
         leadIn: z.string().trim().min(1).max(500).optional()
           .describe("Write 1–3 new sentences of public story: an observable cue, the immediate stakes, and what tips this moment into combat. Stop before any blows land. Do not reveal hidden attackers or unconfirmed numbers."),
-        monsters: EncounterMonstersSchema.optional().describe("Monster groups the fight is based on. Omit for a bystander."),
+        monsters: z.array(CombatMonsterSchema).min(1).optional().describe(
+          `Monster groups entering initiative. Fixed rosters allow up to ${MAX_ENCOUNTER_MONSTERS} monsters total. For balanced rosters, propose up to ${MAX_ENCOUNTER_GROUPS} groups of ${MAX_MONSTERS_PER_GROUP} each. Omit for a bystander.`,
+        ),
         bystander: z.string().trim().min(1).max(80).optional()
           .describe("Public name or familiar description of one reachable noncombatant; capitalize the first letter. Omit monsters and layout."),
-        fixedRoster: z.boolean().optional().describe("Keep the supplied kinds and counts exactly, subject to encounter limits."),
+        fixedRoster: z.boolean().optional().describe("Keep the supplied combatants exactly, even if the encounter is Deadly. Use for established opposition."),
         layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
         surprise: EncounterSurpriseSchema.optional().describe(
           "Only for an established ambush: list surprised conscious hero IDs and zero-based surprised monster indices in the expanded fixed roster.",
@@ -552,14 +557,29 @@ export function buildTools(
         }
 
         const roster = monsters ?? [{ kind: "bystander" as const, count: 1, name: bystander }];
-        const budget = encounterBudget(combatParty, ctx.difficulty);
-        const score = scoreEncounter(budget, roster);
-        if (monsters && fixedRoster && (score.count > MAX_ENCOUNTER_MONSTERS || score.adjustedXp >= budget.deadly ||
-          roster.some(({ kind }) => BESTIARY[kind].xp > budget.singleMonsterLimit))) {
-          return fail("The established roster exceeds the scene's encounter limits. Resolve the immediate situation without changing who is present.");
+        const count = roster.reduce((total, group) => total + group.count, 0);
+        if (fixedRoster && count > MAX_ENCOUNTER_MONSTERS) {
+          return {
+            ...fail(`Initiative supports at most ${MAX_ENCOUNTER_MONSTERS} monsters; ${count} were supplied. Keep the full opposition in the scene. Retry this turn with a fixed roster of only the foes who can engage now if there is an established reason the others cannot. Otherwise show the immediate threat and ask how the heroes respond before resolving any attacks.`),
+            code: "encounter_replan",
+          };
         }
-        const encounter = bystander || fixedRoster ? { monsters: roster, score } : balanceEncounter(combatParty, roster, ctx.difficulty);
-        if (!encounter) return fail("These monsters are too dangerous for the heroes in this scene. Choose weaker foes or let the heroes avoid combat.");
+        if (monsters && !fixedRoster && !EncounterMonstersSchema.safeParse(monsters).success) {
+          return {
+            ...fail(`For unestablished opposition, retry with at most ${MAX_ENCOUNTER_GROUPS} groups and ${MAX_MONSTERS_PER_GROUP} monsters per group. If the opponents are already established, use fixedRoster with the foes entering initiative.`),
+            code: "encounter_replan",
+          };
+        }
+        const budget = encounterBudget(combatParty, ctx.difficulty);
+        const encounter = bystander || fixedRoster
+          ? { monsters: roster, score: scoreEncounter(budget, roster) }
+          : balanceEncounter(combatParty, roster, ctx.difficulty);
+        if (!encounter) {
+          return {
+            ...fail("There is no balanced roster with these foes. If they are established and engaging now, retry with fixedRoster. Otherwise choose weaker foes that fit this scene or present a noncombat threat and ask how the heroes respond."),
+            code: "encounter_replan",
+          };
+        }
         if (surprise?.monsterIndices.length && !bystander && !fixedRoster) {
           return fail("Use a fixed roster when selecting individual surprised enemies.");
         }
