@@ -48,6 +48,8 @@ import {
   awardXp,
   balanceEncounter,
   createMonsterCombatant,
+  monsterStartingZone,
+  monsterParryBonus,
   currentCombatant,
   damageHero,
   dancingLightsBlocker,
@@ -339,7 +341,7 @@ export function buildTools(
 
   /** Restores hit points to a combatant in combat, or a hero outside it. */
   const healTarget = (targetId: string, amount: number, conditions: readonly RestorableCondition[] = []):
-    (TargetState & { cleared?: RestorableCondition[]; blocked?: boolean }) | null => {
+    (TargetState & { cleared?: RestorableCondition[]; blocked?: string }) | null => {
     const combat = ctx.combat;
     if (combat?.active) {
       const target = findCombatant(targetId);
@@ -358,7 +360,8 @@ export function buildTools(
         downed: restored.hp === 0,
         life: restored.life,
         cleared,
-        blocked: healingBlocked(target),
+        blocked: monsterStats(target)?.swarm ? "but a swarm cannot regain HP"
+          : healingBlocked(target) ? "but Chill Touch prevents HP recovery" : undefined,
       };
     }
     const character = findCharacter(targetId);
@@ -693,7 +696,7 @@ export function buildTools(
         const additions = Array.from({ length: count }, () => {
           const monster = createMonsterCombatant(kind);
           if (name) monster.name = name;
-          return combat.layout ? { ...monster, zoneId: combat.layout.enemyStart } : monster;
+          return combat.layout ? { ...monster, zoneId: monsterStartingZone(combat.layout, monster) } : monster;
         });
         const currentId = currentCombatant(combat)?.id ?? null;
         const combatants = sortByInitiative([...combat.combatants, ...additions]);
@@ -822,7 +825,9 @@ export function buildTools(
         }
         const inspiration = inspirationChoice?.spend && attacking.inspiration ? rollDice(1, attacking.inspiration.sides, 0, ctx.rng) : null;
         const attackRoll = inspiration ? { ...rolled, total: rolled.total + inspiration.total, modifier: rolled.modifier + inspiration.total } : rolled;
-        const ac = combatArmorClass(combat, target, attacking);
+         const baseAc = combatArmorClass(combat, target, attacking);
+         const parry = weapon.range || finishingDamage ? 0 : monsterParryBonus(combat, target, attacking, attackRoll, baseAc);
+         const ac = baseAc + parry;
         const criticalOnHit = conditionCriticalOnHit(target, distance ?? range);
         const interactive = options?.weaponAttack?.interactive;
         if (interactive && !finishingDamage && attackHits(attackRoll, ac)) {
@@ -842,12 +847,13 @@ export function buildTools(
         }
         const outcome = resolveRolledAttack(attackRoll, ac, damage, ctx.rng, criticalOnHit);
         const label = reason ? ` (${reason})` : "";
-        const afterAttack = consumeAttackAdvantages(combat, attacker, target);
+         const cleared = consumeAttackAdvantages(combat, attacker, target);
+         const afterAttack = parry ? { ...cleared, reactionSpent: true } : cleared;
         const dice = outcome.hit ? pending?.damage?.sneakDice ??
           sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), outcome.attack.mode) : 0;
         const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6, 0, ctx.rng) : null;
         const dealt = Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0));
-        const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat);
+         const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical);
         const { target: wounded, concentration, fortitude, damage: appliedDamage } = aftermath;
         const attackerAfter = clearMockery(revealCombatant({
           ...consumeTrueStrike(combat, attacking, target),
@@ -868,7 +874,7 @@ export function buildTools(
         const sneakNote = sneakAttack ? `, including ${sneakAttack.total} Sneak Attack before reductions` : "";
         const result = outcome.hit
            ? `HIT${outcome.critical ? " (CRITICAL)" : ""} for ${appliedDamage} damage${sneakNote}. ${target.name}: ${target.kind === "monster" ? combatantReadiness(wounded) : `${wounded.hp}/${wounded.maxHp} HP${wounded.life ? ` (${wounded.life.status})` : ""}`}.${describeDamageEffects(target.name, aftermath, target.kind === "monster")}`
-          : "MISS.";
+           : parry ? `MISS. ${target.name} parries the blow.` : "MISS.";
         return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}`,
           {
             attack: outcome,
@@ -1414,7 +1420,7 @@ export function buildTools(
           }
           const ended = healed.cleared?.length ? ` ${healed.name} is no longer ${healed.cleared.join(" or ")}.` : "";
           return finish(
-            `${caster.name} casts ${spell.name} on ${healed.name}, ${healed.blocked ? "but Chill Touch prevents HP recovery" : `restoring ${healing.total} HP${healing.rolls.length ? ` (${healing.expression})` : ""}`}. ${healed.name} is at ${healed.hp}/${healed.maxHp}.${ended}${slotNote}`,
+            `${caster.name} casts ${spell.name} on ${healed.name}, ${healed.blocked ?? `restoring ${healing.total} HP${healing.rolls.length ? ` (${healing.expression})` : ""}`}. ${healed.name} is at ${healed.hp}/${healed.maxHp}.${ended}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -1435,7 +1441,7 @@ export function buildTools(
           }
           const defender = combat ? findCombatant(target) : null;
           const current = combat ? currentCombatant(combat) : null;
-          const ac = combat && defender ? combatArmorClass(combat, defender, current ?? undefined) : baseAc;
+           const targetArmor = combat && defender ? combatArmorClass(combat, defender, current ?? undefined) : baseAc;
           const downedHero = defender?.kind === "pc" && defender.hp === 0;
           const distance = current && defender && combat ? encounterEffectDistance(combat, current, defender) : null;
            const finishing = options?.spellAttack?.damageId;
@@ -1443,7 +1449,10 @@ export function buildTools(
              combatAttackMode(current, defender, advantage || downedHero,
                Boolean(current && combat && spell.attackType === "ranged" && rangedAttackThreatened(combat, current)),
                distance ?? spellRangeFeet(spell), combat ?? undefined),
-             ctx.rng);
+              ctx.rng);
+           const parry = combat && current && defender && spell.attackType === "melee" && !finishing
+             ? monsterParryBonus(combat, defender, current, rolled, targetArmor) : 0;
+           const ac = targetArmor + parry;
            const criticalOnHit = conditionCriticalOnHit(defender, distance ?? spellRangeFeet(spell) ?? Infinity);
            if (combat && defender && options?.spellAttack?.interactive && !finishing && attackHits(rolled, ac)) {
              ctx.saveCombat({ ...combat, turn: { ...combatTurn(combat), pendingAttack: {
@@ -1456,14 +1465,15 @@ export function buildTools(
            const defense = defender?.kind === "monster" ? "" : ` vs AC ${ac}`;
           if (!outcome.hit) {
             if (combat && current && defender) {
-              const cleared = consumeAttackAdvantages(combat, current, defender);
+               const clearedAttack = consumeAttackAdvantages(combat, current, defender);
+               const cleared = parry ? { ...clearedAttack, reactionSpent: true } : clearedAttack;
               if (cleared !== defender) ctx.saveCombat({ ...combat, combatants: combat.combatants.map((candidate) =>
                 candidate.id === defender.id ? cleared : candidate,
               ) });
             }
             const name = findCombatant(target)?.name ?? findCharacter(target)?.name ?? "the target";
             return finish(
-              `${caster.name} casts ${spell.name} at ${name}: ${outcome.attack.total}${defense} — MISS.${slotNote}`,
+               `${caster.name} casts ${spell.name} at ${name}: ${outcome.attack.total}${defense} — MISS.${parry ? ` ${name} parries the attack.` : ""}${slotNote}`,
               { spell: spell.key, slotLevel: slotUsed, attack: outcome },
             );
           }

@@ -25,7 +25,8 @@ export function resolveAmbush(state: CombatState, characters: Character[], side:
   });
   const surprisedIds = new Set(defenders.filter(({ surprised }) => surprised).map(({ id }) => id));
   return {
-    state: { ...state, combatants: state.combatants.map((actor) => surprisedIds.has(actor.id) ? { ...actor, surprised: true } : actor) },
+    state: { ...state, combatants: state.combatants.map((actor) => surprisedIds.has(actor.id)
+      ? { ...actor, surprised: true, ...(state.round === 1 && { surprisedAtStart: true as const }) } : actor) },
     checks,
     defenders,
   };

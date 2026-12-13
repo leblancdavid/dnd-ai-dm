@@ -66,6 +66,8 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
   add("Strength save", record(data.knockdown)?.save);
   const poison = record(data.poison);
   add("Poison save", poison?.save);
+  add("Venom save", record(data.venom)?.save);
+  add("Condition save", record(data.ailment)?.save);
   add("Poison damage", poison?.roll);
   const extra = record(data.extraDamage);
   if (typeof extra?.type === "string") add(`${extra.type} damage`, extra.roll);

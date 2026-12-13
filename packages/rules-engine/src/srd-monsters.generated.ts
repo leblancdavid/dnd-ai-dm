@@ -163,6 +163,38 @@ export const SRD_MONSTERS = {
     "creatureType": "beast",
     "blurb": "Bite: 5 ft reach. Climb: 30 ft. Pack Tactics."
   },
+  "badger": {
+    "key": "badger",
+    "name": "Badger",
+    "hp": 3,
+    "ac": 10,
+    "xp": 10,
+    "strength": 4,
+    "dex": 11,
+    "speed": 20,
+    "burrowSpeed": 5,
+    "size": "Tiny",
+    "passivePerception": 11,
+    "saves": {
+      "str": -3,
+      "dex": 0,
+      "con": 1,
+      "int": -4,
+      "wis": 1,
+      "cha": -3
+    },
+    "darkvision": 30,
+    "keenSenses": [
+      "smell"
+    ],
+    "attackBonus": 2,
+    "damage": "1",
+    "damageType": "piercing",
+    "meleeName": "Bite",
+    "meleeReach": 5,
+    "creatureType": "beast",
+    "blurb": "Bite: 5 ft reach. Darkvision: 30 ft. Burrow: 5 ft. Keen smell."
+  },
   "bandit": {
     "key": "bandit",
     "name": "Bandit",
@@ -334,6 +366,38 @@ export const SRD_MONSTERS = {
     },
     "creatureType": "fey",
     "blurb": "Bite: 5 ft reach. Teleport: up to 40 ft with one bite; recharge 4–6. Keen hearing and smell."
+  },
+  "blood_hawk": {
+    "key": "blood_hawk",
+    "name": "Blood Hawk",
+    "hp": 7,
+    "ac": 12,
+    "xp": 25,
+    "strength": 6,
+    "dex": 14,
+    "speed": 10,
+    "flySpeed": 60,
+    "size": "Small",
+    "passivePerception": 14,
+    "saves": {
+      "str": -2,
+      "dex": 2,
+      "con": 0,
+      "int": -4,
+      "wis": 2,
+      "cha": -3
+    },
+    "keenSenses": [
+      "sight"
+    ],
+    "attackBonus": 4,
+    "damage": "1d4+2",
+    "damageType": "piercing",
+    "meleeName": "Beak",
+    "meleeReach": 5,
+    "packTactics": true,
+    "creatureType": "beast",
+    "blurb": "Beak: 5 ft reach. Fly: 60 ft. Keen sight. Pack Tactics."
   },
   "brown_bear": {
     "key": "brown_bear",
@@ -508,6 +572,37 @@ export const SRD_MONSTERS = {
     "creatureType": "beast",
     "blurb": "Bite: 5 ft reach. Constrict: 5 ft reach. Constrict: grapples and restrains (escape DC 14). Swim: 30 ft."
   },
+  "crab": {
+    "key": "crab",
+    "name": "Crab",
+    "hp": 2,
+    "ac": 11,
+    "xp": 10,
+    "strength": 2,
+    "dex": 11,
+    "speed": 20,
+    "swimSpeed": 20,
+    "size": "Tiny",
+    "passivePerception": 9,
+    "stealth": 2,
+    "saves": {
+      "str": -4,
+      "dex": 0,
+      "con": 0,
+      "int": -5,
+      "wis": -1,
+      "cha": -4
+    },
+    "blindsight": 30,
+    "attackBonus": 0,
+    "damage": "1",
+    "damageType": "bludgeoning",
+    "meleeName": "Claw",
+    "meleeReach": 5,
+    "amphibious": true,
+    "creatureType": "beast",
+    "blurb": "Claw: 5 ft reach. Swim: 20 ft. Amphibious."
+  },
   "deer": {
     "key": "deer",
     "name": "Deer",
@@ -665,6 +760,41 @@ export const SRD_MONSTERS = {
     "creatureType": "giant",
     "blurb": "Greatsword: 10 ft reach, two attacks. Rock: 60/240 ft."
   },
+  "flying_snake": {
+    "key": "flying_snake",
+    "name": "Flying Snake",
+    "hp": 5,
+    "ac": 14,
+    "xp": 25,
+    "strength": 4,
+    "dex": 18,
+    "speed": 30,
+    "swimSpeed": 30,
+    "flySpeed": 60,
+    "size": "Tiny",
+    "passivePerception": 11,
+    "saves": {
+      "str": -3,
+      "dex": 4,
+      "con": 0,
+      "int": -4,
+      "wis": 1,
+      "cha": -3
+    },
+    "blindsight": 10,
+    "attackBonus": 6,
+    "damage": "1",
+    "damageType": "piercing",
+    "meleeName": "Bite",
+    "meleeReach": 5,
+    "extraDamage": {
+      "damage": "3d4",
+      "damageType": "poison"
+    },
+    "flyby": true,
+    "creatureType": "beast",
+    "blurb": "Bite: 5 ft reach. Also deals 3d4 poison damage on a hit. Swim: 30 ft. Fly: 60 ft. Flyby."
+  },
   "frost_giant": {
     "key": "frost_giant",
     "name": "Frost Giant",
@@ -741,6 +871,83 @@ export const SRD_MONSTERS = {
     "creatureType": "beast",
     "blurb": "Fist: 10 ft reach, two attacks. Rock: 50/100 ft. Climb: 40 ft."
   },
+  "giant_badger": {
+    "key": "giant_badger",
+    "name": "Giant Badger",
+    "hp": 13,
+    "ac": 10,
+    "xp": 50,
+    "strength": 13,
+    "dex": 10,
+    "speed": 30,
+    "burrowSpeed": 10,
+    "passivePerception": 11,
+    "saves": {
+      "str": 1,
+      "dex": 0,
+      "con": 2,
+      "int": -4,
+      "wis": 1,
+      "cha": -3
+    },
+    "darkvision": 30,
+    "keenSenses": [
+      "smell"
+    ],
+    "attackBonus": 3,
+    "damage": "1d6+1",
+    "damageType": "piercing",
+    "meleeName": "Bite",
+    "meleeReach": 5,
+    "alternateMelee": [
+      {
+        "attackBonus": 3,
+        "damage": "2d4+1",
+        "damageType": "slashing",
+        "meleeName": "Claws",
+        "meleeReach": 5
+      }
+    ],
+    "meleeSequence": [
+      -1,
+      0
+    ],
+    "creatureType": "beast",
+    "blurb": "Bite: 5 ft reach. Claws: 5 ft reach. Multiattack: Bite, then Claws. Darkvision: 30 ft. Burrow: 10 ft. Keen smell."
+  },
+  "giant_bat": {
+    "key": "giant_bat",
+    "name": "Giant Bat",
+    "hp": 22,
+    "ac": 13,
+    "xp": 50,
+    "strength": 15,
+    "dex": 16,
+    "speed": 10,
+    "flySpeed": 60,
+    "size": "Large",
+    "passivePerception": 11,
+    "saves": {
+      "str": 2,
+      "dex": 3,
+      "con": 0,
+      "int": -4,
+      "wis": 1,
+      "cha": -2
+    },
+    "blindsight": 60,
+    "keenSenses": [
+      "hearing"
+    ],
+    "attackBonus": 4,
+    "damage": "1d6+2",
+    "damageType": "piercing",
+    "meleeName": "Bite",
+    "meleeReach": 5,
+    "echolocation": true,
+    "creatureType": "beast",
+    "blurb": "Bite: 5 ft reach. Fly: 60 ft. Keen hearing. Echolocation."
+  },
   "giant_constrictor_snake": {
     "key": "giant_constrictor_snake",
     "name": "Giant Constrictor Snake",
@@ -784,6 +991,86 @@ export const SRD_MONSTERS = {
     ],
     "creatureType": "beast",
     "blurb": "Bite: 10 ft reach. Constrict: 5 ft reach. Constrict: grapples and restrains (escape DC 16). Swim: 30 ft."
+  },
+  "giant_crab": {
+    "key": "giant_crab",
+    "name": "Giant Crab",
+    "hp": 13,
+    "ac": 15,
+    "xp": 25,
+    "strength": 13,
+    "dex": 15,
+    "speed": 30,
+    "swimSpeed": 30,
+    "passivePerception": 9,
+    "stealth": 4,
+    "saves": {
+      "str": 1,
+      "dex": 2,
+      "con": 0,
+      "int": -5,
+      "wis": -1,
+      "cha": -4
+    },
+    "blindsight": 30,
+    "attackBonus": 3,
+    "damage": "1d6+1",
+    "damageType": "bludgeoning",
+    "meleeName": "Claw",
+    "meleeReach": 5,
+    "grapple": {
+      "dc": 11,
+      "reach": 5,
+      "capacity": 2,
+      "restrains": false
+    },
+    "amphibious": true,
+    "creatureType": "beast",
+    "blurb": "Claw: 5 ft reach. Claw: grapples (escape DC 11). Swim: 30 ft. Amphibious."
+  },
+  "giant_eagle": {
+    "key": "giant_eagle",
+    "name": "Giant Eagle",
+    "hp": 26,
+    "ac": 13,
+    "xp": 200,
+    "strength": 16,
+    "dex": 17,
+    "speed": 10,
+    "flySpeed": 80,
+    "size": "Large",
+    "passivePerception": 14,
+    "saves": {
+      "str": 3,
+      "dex": 3,
+      "con": 1,
+      "int": -1,
+      "wis": 2,
+      "cha": 0
+    },
+    "keenSenses": [
+      "sight"
+    ],
+    "attackBonus": 5,
+    "damage": "1d6+3",
+    "damageType": "piercing",
+    "meleeName": "Beak",
+    "meleeReach": 5,
+    "alternateMelee": [
+      {
+        "attackBonus": 5,
+        "damage": "2d6+3",
+        "damageType": "slashing",
+        "meleeName": "Talons",
+        "meleeReach": 5
+      }
+    ],
+    "meleeSequence": [
+      -1,
+      0
+    ],
+    "creatureType": "beast",
+    "blurb": "Beak: 5 ft reach. Talons: 5 ft reach. Multiattack: Beak, then Talons. Fly: 80 ft. Keen sight."
   },
   "giant_fire_beetle": {
     "key": "giant_fire_beetle",
@@ -842,6 +1129,41 @@ export const SRD_MONSTERS = {
     "meleeReach": 5,
     "creatureType": "beast",
     "blurb": "Bite: 5 ft reach. Darkvision: 30 ft. Climb: 30 ft."
+  },
+  "giant_owl": {
+    "key": "giant_owl",
+    "name": "Giant Owl",
+    "hp": 19,
+    "ac": 12,
+    "xp": 50,
+    "strength": 13,
+    "dex": 15,
+    "speed": 5,
+    "flySpeed": 60,
+    "size": "Large",
+    "passivePerception": 15,
+    "stealth": 4,
+    "saves": {
+      "str": 1,
+      "dex": 2,
+      "con": 1,
+      "int": -1,
+      "wis": 1,
+      "cha": 0
+    },
+    "darkvision": 120,
+    "keenSenses": [
+      "hearing",
+      "sight"
+    ],
+    "attackBonus": 3,
+    "damage": "2d6+1",
+    "damageType": "slashing",
+    "meleeName": "Talons",
+    "meleeReach": 5,
+    "flyby": true,
+    "creatureType": "beast",
+    "blurb": "Talons: 5 ft reach. Darkvision: 120 ft. Fly: 60 ft. Keen hearing and sight. Flyby."
   },
   "giant_poisonous_snake": {
     "key": "giant_poisonous_snake",
@@ -958,6 +1280,52 @@ export const SRD_MONSTERS = {
     ],
     "creatureType": "beast",
     "blurb": "Claw: 5 ft reach. Sting: 5 ft reach. Multiattack: Claw, then Claw, then Sting. Claw: grapples (escape DC 12)."
+  },
+  "giant_vulture": {
+    "key": "giant_vulture",
+    "name": "Giant Vulture",
+    "hp": 22,
+    "ac": 10,
+    "xp": 200,
+    "strength": 15,
+    "dex": 10,
+    "speed": 10,
+    "flySpeed": 60,
+    "size": "Large",
+    "passivePerception": 13,
+    "saves": {
+      "str": 2,
+      "dex": 0,
+      "con": 2,
+      "int": -2,
+      "wis": 1,
+      "cha": -2
+    },
+    "keenSenses": [
+      "sight",
+      "smell"
+    ],
+    "attackBonus": 4,
+    "damage": "2d4+2",
+    "damageType": "piercing",
+    "meleeName": "Beak",
+    "meleeReach": 5,
+    "alternateMelee": [
+      {
+        "attackBonus": 4,
+        "damage": "2d6+2",
+        "damageType": "slashing",
+        "meleeName": "Talons",
+        "meleeReach": 5
+      }
+    ],
+    "meleeSequence": [
+      -1,
+      0
+    ],
+    "packTactics": true,
+    "creatureType": "beast",
+    "blurb": "Beak: 5 ft reach. Talons: 5 ft reach. Multiattack: Beak, then Talons. Fly: 60 ft. Keen sight and smell. Pack Tactics."
   },
   "giant_weasel": {
     "key": "giant_weasel",
@@ -1204,6 +1572,50 @@ export const SRD_MONSTERS = {
     "creatureType": "giant",
     "blurb": "Greatclub: 10 ft reach, two attacks. Rock: 60/240 ft."
   },
+  "hippogriff": {
+    "key": "hippogriff",
+    "name": "Hippogriff",
+    "hp": 19,
+    "ac": 11,
+    "xp": 200,
+    "strength": 17,
+    "dex": 13,
+    "speed": 40,
+    "flySpeed": 60,
+    "size": "Large",
+    "passivePerception": 15,
+    "saves": {
+      "str": 3,
+      "dex": 1,
+      "con": 1,
+      "int": -4,
+      "wis": 1,
+      "cha": -1
+    },
+    "keenSenses": [
+      "sight"
+    ],
+    "attackBonus": 5,
+    "damage": "1d10+3",
+    "damageType": "piercing",
+    "meleeName": "Beak",
+    "meleeReach": 5,
+    "alternateMelee": [
+      {
+        "attackBonus": 5,
+        "damage": "2d6+3",
+        "damageType": "slashing",
+        "meleeName": "Claws",
+        "meleeReach": 5
+      }
+    ],
+    "meleeSequence": [
+      -1,
+      0
+    ],
+    "creatureType": "monstrosity",
+    "blurb": "Beak: 5 ft reach. Claws: 5 ft reach. Multiattack: Beak, then Claws. Fly: 60 ft. Keen sight."
+  },
   "hyena": {
     "key": "hyena",
     "name": "Hyena",
@@ -1360,6 +1772,42 @@ export const SRD_MONSTERS = {
     "knockdownDc": 11,
     "creatureType": "beast",
     "blurb": "Bite: 5 ft reach. Knockdown: DC 11 Strength save. Keen hearing and smell."
+  },
+  "merfolk": {
+    "key": "merfolk",
+    "name": "Merfolk",
+    "hp": 11,
+    "ac": 11,
+    "xp": 25,
+    "strength": 10,
+    "dex": 13,
+    "speed": 10,
+    "swimSpeed": 40,
+    "passivePerception": 12,
+    "saves": {
+      "str": 0,
+      "dex": 1,
+      "con": 1,
+      "int": 0,
+      "wis": 0,
+      "cha": 1
+    },
+    "attackBonus": 2,
+    "damage": "1d8",
+    "damageType": "piercing",
+    "meleeName": "Spear",
+    "meleeReach": 5,
+    "rangedAttack": {
+      "attackBonus": 2,
+      "damage": "1d6",
+      "damageType": "piercing",
+      "name": "Spear",
+      "range": 20,
+      "longRange": 60
+    },
+    "amphibious": true,
+    "creatureType": "humanoid",
+    "blurb": "Spear: 5 ft reach. Spear: 20/60 ft. Swim: 40 ft. Amphibious."
   },
   "ogre": {
     "key": "ogre",

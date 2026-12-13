@@ -1,5 +1,5 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type CampaignDifficulty, type Character, type CombatState, type PartyScenes } from "@dnd/shared";
-import { BESTIARY, MONSTER_KEYS, isMonsterKey, type MonsterKey } from "./bestiary";
+import { BESTIARY, MONSTER_KEYS, isMonsterKey, type Monster, type MonsterKey } from "./bestiary";
 import { defaultRng, rollDie, type Rng } from "./dice";
 
 // 2014 5e encounter thresholds, in XP per hero: easy, medium, hard, deadly.
@@ -48,7 +48,8 @@ export function encounterBudget(party: readonly Hero[], difficulty = DEFAULT_CAM
 export function scoreEncounter(budget: ReturnType<typeof encounterBudget>, monsters: readonly MonsterGroup[]) {
   const count = monsters.reduce((total, group) => total + group.count, 0);
   const rawXp = monsters.reduce((total, group) => total + BESTIARY[group.kind].xp * group.count, 0);
-  const step = count <= 1 ? 1 : count === 2 ? 2 : count <= 6 ? 3 : count <= 10 ? 4 : count <= 14 ? 5 : 6;
+  const threats = monsters.reduce((total, group) => total + ((BESTIARY[group.kind] as Monster).harmless ? 0 : group.count), 0);
+  const step = threats <= 1 ? 1 : threats === 2 ? 2 : threats <= 6 ? 3 : threats <= 10 ? 4 : threats <= 14 ? 5 : 6;
   const partyAdjustment = budget.heroes < 3 ? 1 : budget.heroes >= 6 ? -1 : 0;
   const adjustedXp = count === 0 ? 0 : rawXp * MULTIPLIERS[step + partyAdjustment]!;
   const difficulty = budget.heroes ? BANDS[budget.thresholds.filter((threshold) => adjustedXp >= threshold).length] : null;
@@ -114,7 +115,10 @@ export function randomEncounter(
   rng: Rng = defaultRng,
 ) {
   const budget = encounterBudget(party, difficulty);
-  const kinds = [...new Set(pool)].filter((kind) => BESTIARY[kind].xp <= budget.singleMonsterLimit);
+  const kinds = [...new Set(pool)].filter((kind) => {
+    const monster: Monster = BESTIARY[kind];
+    return !monster.harmless && !monster.swimOnly && monster.xp <= budget.singleMonsterLimit;
+  });
   const candidates = kinds.flatMap((kind) => {
     const encounter = balanceEncounter(party, [{ kind, count: 1 }], difficulty);
     return encounter ? [encounter] : [];

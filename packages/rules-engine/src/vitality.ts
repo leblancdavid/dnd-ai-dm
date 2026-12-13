@@ -1,7 +1,8 @@
 import type { Character, Combatant, LifeState } from "@dnd/shared";
 import { abilityModifier, defaultRng, rollD20, rollDie, type Rng } from "./dice";
+import { monsterStats } from "./bestiary";
 
-interface Vitality {
+interface Vitality extends Partial<Pick<Combatant, "kind" | "monsterKind">> {
   hp: number;
   maxHp: number;
   life?: LifeState;
@@ -47,8 +48,9 @@ export function damageHero<T extends Vitality>(target: T, amount: number, critic
   };
 }
 
-export function healingBlocked(target: Pick<Vitality, "timedEffects">): boolean {
-  return Boolean(target.timedEffects?.some(({ spell, endsAtTurnEnd }) => spell === "chill_touch" && !endsAtTurnEnd));
+export function healingBlocked(target: Pick<Vitality, "timedEffects" | "kind" | "monsterKind">): boolean {
+  return Boolean((target.kind === "monster" && monsterStats({ kind: target.kind, monsterKind: target.monsterKind })?.swarm) ||
+    target.timedEffects?.some(({ spell, endsAtTurnEnd }) => spell === "chill_touch" && !endsAtTurnEnd));
 }
 
 export function healHero<T extends Vitality>(target: T, amount: number): T {

@@ -267,6 +267,22 @@ it("uses the adjusted DC to resolve hero checks and saves", async (t) => {
 });
 
 describe("cast_spell tool", () => {
+  it("spends a noble's reaction to parry a melee spell that would otherwise hit", async (t) => {
+    const cleric = makeCharacter("cleric", "parry-test", { preparedSpells: ["inflict_wounds"] });
+    const noble = BESTIARY.noble;
+    const combat = combatWith(cleric);
+    combat.combatants[1] = {
+      ...combat.combatants[1], name: noble.name, monsterKind: noble.key, hp: noble.hp, maxHp: noble.hp, ac: noble.ac,
+    };
+    t.mock.method(Math, "random", () => 0.52); // 11 + 5 hits AC 15 but misses AC 17.
+    const { tools, combat: saved } = harness([cleric], { actingId: cleric.id, combat });
+    const cast = await run(tools, "cast_spell", { spell: "inflict_wounds", targetId: "mon-1" });
+    assert.equal(cast.ok, true);
+    assert.match(cast.summary ?? "", /parries the attack/);
+    assert.equal(saved()?.combatants[1].reactionSpent, true);
+    assert.equal(saved()?.combatants[1].hp, noble.hp);
+  });
+
   it("checks Mage Hand's carried weight and Mending's break size", async () => {
     const wizard = makeCharacter("wizard", "wizard", { cantrips: ["mage_hand", "mending"] });
     const { tools, party } = harness([wizard], { actingId: wizard.id });

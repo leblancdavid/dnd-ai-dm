@@ -12,6 +12,9 @@ import {
   HeroismEffectSchema,
   TemporaryHitPointsSchema,
   TimedCombatEffectSchema,
+  VenomEffectSchema,
+  RepeatingPoisonSchema,
+  MonsterAilmentSchema,
   EncounterLayoutSchema,
   GuidingLightSchema,
   HidingSchema,
@@ -138,6 +141,16 @@ const ArchiveSchema = z.object({
       grapple: GrappleSchema.optional(),
   size: z.enum(["Tiny", "Small", "Medium", "Large", "Huge"]).optional(),
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
+      venom: VenomEffectSchema.optional(),
+      repeatingPoison: RepeatingPoisonSchema.optional(),
+      monsterAilments: z.array(MonsterAilmentSchema).max(3).optional(),
+      elf: z.literal(true).optional(),
+      ignited: z.literal(true).optional(),
+      surprisedAtStart: z.literal(true).optional(),
+      surpriseAttackSpent: z.literal(true).optional(),
+      relentlessSpent: z.literal(true).optional(),
+      shriek: z.object({ tail: z.number().int().min(0).max(3).optional() }).optional(),
+      bloodDrain: z.object({ targetId: z.string().min(1), drained: z.number().int().min(0).max(9) }).optional(),
       spellConditions: z.array(SpellConditionSchema).max(100).optional(),
       heroism: z.array(HeroismEffectSchema).max(100).optional(),
       temporaryHp: TemporaryHitPointsSchema.optional(),
@@ -271,6 +284,9 @@ function hasValidLinks(archive: Archive): boolean {
     (endsAtTurnEnd && spell !== "chill_touch") || !combat.combatants.some(({ id }) => id === sourceId)))) return false;
   if (combat?.combatants.some(({ lightSpell }) => lightSpell &&
     !combat.combatants.some(({ id }) => id === lightSpell.targetId))) return false;
+  if (combat?.combatants.some((actor) => actor.bloodDrain && (!monsterStats(actor)?.bloodDrain ||
+    !combat.combatants.some(({ kind, id, zoneId }) => kind === "pc" && id === actor.bloodDrain?.targetId && zoneId === actor.zoneId)))) return false;
+  if (combat?.combatants.some((actor) => actor.shriek && !monsterStats(actor)?.shrieker)) return false;
   if (combat?.combatants.some(({ id, minorIllusion }) => minorIllusion &&
     (!combat.layout?.zones.some((zone) => zone.id === minorIllusion.zoneId) ||
       new Set(minorIllusion.discernedBy).size !== minorIllusion.discernedBy.length ||
@@ -345,10 +361,27 @@ function hasValidLinks(archive: Archive): boolean {
     }
   }
   const turn = combat?.turn;
+  if (combat && turn?.chargeFrom) {
+    const attacker = combat.combatants[combat.turnIndex];
+    const charge = attacker && monsterStats(attacker)?.charge;
+    if (!charge || !combat.layout?.paths.some(({ from, to, feet, blocksLineOfEffect, climb, swim, fly, burrow }) =>
+      feet >= charge.feet && !blocksLineOfEffect && !climb && Boolean(swim) === Boolean(charge.swim) && !fly && !burrow &&
+      ((from === turn.chargeFrom && to === attacker.zoneId) || (to === turn.chargeFrom && from === attacker.zoneId)))) return false;
+  }
   if (combat && turn?.monsterRangedVolley) {
     const attacker = combat.combatants[combat.turnIndex];
     const rangedAttacks = attacker && monsterStats(attacker)?.rangedAttacks;
     if (!combat.layout || !turn.monsterAttacks || !rangedAttacks || turn.monsterAttacks >= rangedAttacks) return false;
+  }
+  if (combat && turn?.monsterAttackLimit !== undefined) {
+    const attacker = combat.combatants[combat.turnIndex];
+    if (!attacker || !monsterStats(attacker)?.meleeAttackDice || !turn.monsterAttacks ||
+      turn.monsterAttacks >= turn.monsterAttackLimit) return false;
+  }
+  if (combat && turn?.pounceTargetId) {
+    const attacker = combat.combatants[combat.turnIndex];
+    if (!attacker || !monsterStats(attacker)?.pounce || turn.bonusActionUsed ||
+      !combat.combatants.some(({ id, kind }) => id === turn.pounceTargetId && kind === "pc")) return false;
   }
   if (turn?.opportunityPassed?.some((id) => !combat?.combatants.some((entry) => entry.kind === "pc" && entry.id === id))) return false;
   if (turn && ((turn.surgeAction && !turn.actionSurged) ||
@@ -463,6 +496,7 @@ export function importCampaign(input: unknown) {
           ...(archive.combat.turn.opportunityPassed && {
             opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
           }),
+          ...(archive.combat.turn.pounceTargetId && { pounceTargetId: combatantIds.get(archive.combat.turn.pounceTargetId)! }),
           ...(archive.combat.turn.pendingAttack && { pendingAttack: {
             ...archive.combat.turn.pendingAttack,
             id: newId(),
@@ -497,6 +531,9 @@ export function importCampaign(input: unknown) {
         helpedBy: combatant.helpedBy?.map((id) => combatantIds.get(id)).filter((id): id is string => id !== undefined),
         grapple: combatant.grapple
           ? { ...combatant.grapple, sourceId: combatantIds.get(combatant.grapple.sourceId)! }
+          : undefined,
+        bloodDrain: combatant.bloodDrain
+          ? { ...combatant.bloodDrain, targetId: combatantIds.get(combatant.bloodDrain.targetId)! }
           : undefined,
         timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
         lightSpell: combatant.lightSpell ? { ...combatant.lightSpell, targetId: combatantIds.get(combatant.lightSpell.targetId)! } : undefined,

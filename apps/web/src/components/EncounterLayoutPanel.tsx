@@ -22,6 +22,8 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
                 {illumination ? ` · ${illumination} light` : zone.darkness ? ` · ${zone.darkness} darkness` : ""}
                 {zone.snowy ? " · snow" : ""}
                 {zone.sunlight ? " · sunlight" : ""}
+                {zone.underwater ? " · underwater" : ""}
+                {zone.rocky ? " · rocky" : ""}
                 {isDifficultArea(combat, zone.id) ? " · difficult terrain" : ""}:
               </strong>{" "}
                {occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}
@@ -35,13 +37,14 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
       <details>
         <summary>Paths and distances</summary>
         <ul>
-          {layout.paths.map(({ from, to, feet, difficult, climb, swim, fly, blocksLineOfEffect }, index) => (
+          {layout.paths.map(({ from, to, feet, difficult, climb, swim, fly, burrow, blocksLineOfEffect }, index) => (
             <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft
               {climb ? " · climb" : ""}
               {swim ? " · swim" : ""}
               {fly ? " · flight only" : ""}
+              {burrow ? " · burrow only" : ""}
               {difficult || isDifficultArea(combat, from) || isDifficultArea(combat, to) ? " · difficult terrain" : ""}
-              {blocksLineOfEffect ? " · blocks direct attacks and spells" : ""}</li>
+              {blocksLineOfEffect || burrow ? " · blocks direct attacks and spells" : ""}</li>
           ))}
         </ul>
         <p className="muted small">Use Retreat at an exit to leave the encounter. Moving out of reach can provoke an opportunity attack.</p>

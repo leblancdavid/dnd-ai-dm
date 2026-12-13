@@ -20,7 +20,7 @@ export function playerCombat(combat: CombatState | null): CombatState | null {
         spellConditions: fighter.spellConditions?.map((effect) => ({ ...effect, saveModifier: 0 })),
         hiding: fighter.hiding && { ...fighter.hiding, stealth: 0 },
         size: stats?.size, shedsLight: stats?.illumination,
-        meleeReaches: stats && [stats.meleeReach ?? 5, ...(stats.alternateMelee ?? []).map(({ meleeReach }) => meleeReach)],
+        meleeReaches: stats && !stats.harmless ? [stats.meleeReach ?? 5, ...(stats.alternateMelee ?? []).map(({ meleeReach }) => meleeReach)] : [],
       };
     }),
   };

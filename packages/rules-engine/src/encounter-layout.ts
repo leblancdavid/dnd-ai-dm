@@ -8,6 +8,37 @@ import { monsterStats } from "./bestiary";
 import { combatConditions } from "./spell-conditions";
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
+  if (preset === "submerged-grotto") return {
+    zones: [
+      { id: "exit", name: "Dry bank", exit: true },
+      { id: "party", name: "Submerged entrance", underwater: true },
+      { id: "middle", name: "Pool", underwater: true },
+      { id: "enemy", name: "Deep grotto", underwater: true },
+    ],
+    paths: [
+      { from: "exit", to: "party", feet: 10, swim: true },
+      { from: "party", to: "middle", feet: 20, swim: true },
+      { from: "middle", to: "enemy", feet: 10, swim: true },
+    ],
+    partyStart: "party",
+    enemyStart: "enemy",
+  };
+  if (preset === "earthen-bank") return {
+    zones: [
+      { id: "exit", name: "Open field", exit: true },
+      { id: "party", name: "Foot of the bank" },
+      { id: "bend", name: "Path around the bank" },
+      { id: "enemy", name: "Hollow beyond the bank" },
+    ],
+    paths: [
+      { from: "exit", to: "party", feet: 10 },
+      { from: "party", to: "enemy", feet: 5, burrow: true },
+      { from: "party", to: "bend", feet: 15, blocksLineOfEffect: true },
+      { from: "bend", to: "enemy", feet: 15 },
+    ],
+    partyStart: "party",
+    enemyStart: "enemy",
+  };
   if (preset === "broken-bridge") return {
     zones: [
       { id: "exit", name: "Road", exit: true },
@@ -55,7 +86,7 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
     zones: [
       { id: "exit", name: "Dry path", exit: true },
       { id: "party", name: "Near bank" },
-      { id: "ford", name: "Flooded channel" },
+      { id: "ford", name: "Flooded channel", underwater: true },
       { id: "bridge", name: "Footbridge" },
       { id: "enemy", name: "Far bank" },
     ],
@@ -72,10 +103,10 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
   if (preset === "rocky-escarpment") return {
     zones: [
       { id: "exit", name: "Trailhead", exit: true },
-      { id: "party", name: "Lower trail" },
-      { id: "middle", name: "Base of the cliff" },
-      { id: "ramp", name: "Switchback" },
-      { id: "enemy", name: "Upper ledge" },
+      { id: "party", name: "Lower trail", rocky: true },
+      { id: "middle", name: "Base of the cliff", rocky: true },
+      { id: "ramp", name: "Switchback", rocky: true },
+      { id: "enemy", name: "Upper ledge", rocky: true },
     ],
     paths: [
       { from: "exit", to: "party", feet: 10 },
@@ -142,11 +173,11 @@ export function suffersSunlightSensitivity(state: CombatState, actor: Combatant)
 }
 
 function adjacentPaths(layout: EncounterLayout, zoneId: string, clearPath = false) {
-  return layout.paths.flatMap(({ from, to, feet, difficult, climb, swim, fly, blocksLineOfEffect }) => {
-    if (clearPath && blocksLineOfEffect) return [];
+  return layout.paths.flatMap(({ from, to, feet, difficult, climb, swim, fly, burrow, blocksLineOfEffect }) => {
+    if (clearPath && (blocksLineOfEffect || burrow)) return [];
     const moveCost = difficult ? feet * 2 : feet;
-    if (from === zoneId) return [{ zoneId: to, feet, moveCost, climb, swim, fly, blocksLineOfEffect }];
-    if (to === zoneId) return [{ zoneId: from, feet, moveCost, climb, swim, fly, blocksLineOfEffect }];
+    if (from === zoneId) return [{ zoneId: to, feet, moveCost, climb, swim, fly, burrow, blocksLineOfEffect }];
+    if (to === zoneId) return [{ zoneId: from, feet, moveCost, climb, swim, fly, burrow, blocksLineOfEffect }];
     return [];
   });
 }
@@ -263,12 +294,13 @@ export function isHiddenFrom(target: Combatant, observer: Combatant): boolean {
 
 export function canUseBlindsight(state: CombatState, observer: Combatant, target: Combatant): boolean {
   const stats = monsterStats(observer);
-  const range = stats?.blindsight;
-  if (range === undefined) return false;
-  const distance = encounterEffectDistance(state, observer, target);
+  if (stats?.blindsight === undefined) return false;
   const conditions = combatConditions(observer);
-  return distance !== null && distance <= range && !conditions.includes("unconscious") &&
-    (!stats?.echolocation || !conditions.includes("deafened"));
+  if (conditions.includes("unconscious")) return false;
+  const range = conditions.includes("deafened")
+    ? stats.deafenedBlindsight ?? (stats.echolocation ? -1 : stats.blindsight) : stats.blindsight;
+  const distance = encounterEffectDistance(state, observer, target);
+  return (distance ?? (stats.blindBeyondBlindsight ? 5 : Infinity)) <= range;
 }
 
 /** Light spreads from each bearer along paths that admit line of effect. */
@@ -281,7 +313,8 @@ export function encounterIllumination(state: CombatState, zoneId: string): "brig
     if (concentration?.dancingLights && actor.hp > 0 && !actor.withdrawn && concentration.expiresRound > state.round) {
       dim ||= concentration.dancingLights.some((id) => zoneDistance(layout, id, zoneId, true) <= 10);
     }
-    const shortLight = (actor.produceFlameExpiresRound ?? 0) > state.round || actor.shedsLight || monsterStats(actor)?.illumination;
+    const shortLight = (actor.produceFlameExpiresRound ?? 0) > state.round || actor.shedsLight ||
+      monsterStats(actor)?.illumination || (actor.ignited && actor.hp > 0);
     const light = actor.lightSpell;
     const bearer = light && light.expiresRound > state.round ? state.combatants.find(({ id }) => id === light.targetId) : undefined;
     for (const [source, bright] of [[shortLight ? actor : undefined, 10], [bearer, 20]] as const) {
@@ -298,10 +331,12 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
   if (observer.id === target.id) return true;
   if (useBlindsight && canUseBlindsight(state, observer, target)) return true;
   const zone = state.layout?.zones.find(({ id }) => id === target.zoneId);
-  const range = observer.darkvision ?? monsterStats(observer)?.darkvision ?? 0;
-  const hasLight = !zone?.darkness || (zone.darkness === "natural" &&
-    (Boolean(encounterIllumination(state, zone.id)) ||
-      (range > 0 && (encounterEffectDistance(state, observer, target) ?? Infinity) <= range)));
+  const stats = monsterStats(observer);
+  if (stats?.shrieker || stats?.blindBeyondBlindsight) return false;
+  const range = observer.darkvision ?? stats?.darkvision ?? 0;
+  const hasDarkvision = Boolean(zone?.darkness && range > 0 && (encounterEffectDistance(state, observer, target) ?? Infinity) <= range);
+  const hasLight = !zone?.darkness || (zone.darkness === "natural" && Boolean(encounterIllumination(state, zone.id))) ||
+    (hasDarkvision && (zone.darkness === "natural" || Boolean(stats?.devilsSight)));
   return !combatConditions(observer).some((condition) => condition === "blinded" || condition === "unconscious") &&
     !target.conditions.includes("invisible") && !zone?.obscured && hasLight &&
     hasClearPath(state, observer, target) && !isHiddenFrom(target, observer);
@@ -311,21 +346,23 @@ export function encounterSpeed(actor: Combatant): number {
   return actor.speed ?? monsterStats(actor)?.speed ?? 30;
 }
 
-type PathMode = "climb" | "swim" | "fly";
+type PathMode = "climb" | "swim" | "fly" | "burrow";
 
 function specializedSpeed(actor: Combatant, mode?: PathMode): number | undefined {
   if (!mode) return undefined;
   const stats = monsterStats(actor);
   if (mode === "fly") return stats?.flySpeed;
+  if (mode === "burrow") return stats?.burrowSpeed;
   return mode === "climb" ? stats?.climbSpeed : stats?.swimSpeed;
 }
 
 function pathMode(actor: Combatant, path: AdjacentPath): PathMode | undefined {
+  if (path.burrow) return "burrow";
   if (path.climb) return "climb";
   if (path.swim) return "swim";
   const flySpeed = specializedSpeed(actor, "fly") ?? 0;
   if (flySpeed > 0 && !actor.conditions.includes("prone") &&
-    (path.fly || (!path.blocksLineOfEffect && flySpeed > encounterSpeed(actor)))) return "fly";
+    (path.fly || encounterSpeed(actor) === 0 || (!path.blocksLineOfEffect && flySpeed > encounterSpeed(actor)))) return "fly";
   return undefined;
 }
 
@@ -362,6 +399,10 @@ export function isDifficultArea(state: CombatState, zoneId: string): boolean {
 
 function pathMovementCost(state: CombatState, actor: Combatant, from: string, path: AdjacentPath, mode: PathMode | undefined): number {
   if (path.fly && mode !== "fly") return Infinity;
+  if (mode === "burrow" && !specializedSpeed(actor, mode)) return Infinity;
+  if (monsterStats(actor)?.swimOnly && (!path.swim || !state.layout?.zones.some(({ id, underwater }) => id === path.zoneId && underwater))) {
+    return Infinity;
+  }
   const affected = isDifficultArea(state, from) || isDifficultArea(state, path.zoneId);
   const terrainCost = mode === "fly" ? path.feet : affected ? path.feet * 2 : path.moveCost;
   const extraEffort = Boolean(mode && !specializedSpeed(actor, mode));

@@ -15,7 +15,8 @@ const traits = {
   "Undead Fortitude": { flag: "undeadFortitude", text: /^If damage reduces the zombie to 0 hit points, it must make a Constitution saving throw with a DC of 5\+the damage taken, unless the damage is radiant or from a critical hit\. On a success, the zombie drops to 1 hit point instead\.$/ },
   Illumination: { flag: "illumination", text: /^The beetle sheds bright light in a 10-foot radius and dim light for an additional 10 ft\.\.?$/ },
   Echolocation: { flag: "echolocation", text: /^The bat can't use its blindsight while deafened\.$/ },
-  Flyby: { flag: "flyby", text: /^The owl doesn't provoke opportunity attacks when it flies out of an enemy's reach\.$/ },
+  Flyby: { flag: "flyby", text: /^The (?:owl|snake) doesn't provoke opportunity attacks when it flies out of an enemy's reach\.$/ },
+  Amphibious: { flag: "amphibious", text: /^The (?:crab|merfolk) can breathe air and water\.$/ },
 };
 const meleeAttack = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one (?:target|creature)\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage\.$/;
 const flatMeleeAttack = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one (?:target|creature)\. Hit: (\d{1,3}) (\w+) damage\.$/;
@@ -38,6 +39,7 @@ const thrownAttack = /^Melee or Ranged Weapon Attack: [+-]\d+ to hit, reach (\d+
 const versatileAttack = /^Melee or Ranged Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\. or range (\d+)\/(\d+) ft\., one target\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage,? or \d+ \(([\d d+-]+)\) (\w+) damage if used with two hands to make a melee attack\.$/;
 const versatileMelee = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one target\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage, or \d+ \(([\d d+-]+)\) (\w+) damage if used with two hands\.$/;
 const veteranMultiattack = "The veteran makes two longsword attacks. If it has a shortsword drawn, it can also make a shortsword attack.";
+const reviewedFlyers = new Set(["blood-hawk", "flying-snake", "giant-bat", "giant-owl", "giant-eagle", "giant-vulture", "hippogriff"]);
 
 function distance(value) {
   return /^\d+ ft\.$/.test(value) ? Number.parseInt(value, 10) : undefined;
@@ -110,10 +112,11 @@ function buildMonster(monster) {
   const speed = distance(monster.speed.walk);
   const climbSpeed = distance(monster.speed.climb);
   const swimSpeed = distance(monster.speed.swim);
-  // Audit flying stat blocks in CR order. Other flight profiles remain subject to review.
-  const flySpeed = monster.challenge_rating === 0 ? distance(monster.speed.fly) : undefined;
+  // Audit flying and burrowing stat blocks in CR order.
+  const flySpeed = monster.challenge_rating === 0 || reviewedFlyers.has(monster.index) ? distance(monster.speed.fly) : undefined;
+  const burrowSpeed = monster.challenge_rating === 0 || monster.index === "giant-badger" ? distance(monster.speed.burrow) : undefined;
   const modes = Object.keys(monster.speed);
-  const supportedSpeeds = { walk: speed, climb: climbSpeed, swim: swimSpeed, fly: flySpeed };
+  const supportedSpeeds = { walk: speed, climb: climbSpeed, swim: swimSpeed, fly: flySpeed, burrow: burrowSpeed };
   if (!(speed > 0) || modes.some((mode) => !(supportedSpeeds[mode] > 0))) {
     blockers.push(`movement: ${modes.join(", ")}`);
   }
@@ -247,7 +250,7 @@ function buildMonster(monster) {
   return {
     monster: {
       key, name: monster.name, hp: monster.hit_points, ac: armor.value, xp: monster.xp,
-      strength: monster.strength, dex: monster.dexterity, speed, climbSpeed, swimSpeed, flySpeed,
+      strength: monster.strength, dex: monster.dexterity, speed, climbSpeed, swimSpeed, flySpeed, burrowSpeed,
       ...(monster.size !== "Medium" && { size: monster.size }),
       passivePerception, stealth, saves, ...senses,
       ...(keen.size && { keenSenses: [...keen] }),
@@ -268,6 +271,7 @@ function buildMonster(monster) {
         climbSpeed && `Climb: ${climbSpeed} ft.`,
          swimSpeed && `Swim: ${swimSpeed} ft.`,
          flySpeed && `Fly: ${flySpeed} ft.`,
+         burrowSpeed && `Burrow: ${burrowSpeed} ft.`,
         keen.size && `Keen ${[...keen].join(" and ")}.`,
         ...Object.entries(traits).filter(([, { flag }]) => flags[flag]).map(([name]) => `${name}.`)].filter(Boolean).join(" "),
     },

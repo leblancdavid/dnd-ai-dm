@@ -2370,6 +2370,48 @@ describe("structured combat", () => {
     assert.equal(resolved.combat?.combatants.find(({ id }) => id === side.id)?.hp, side.hp);
   });
 
+  it("preserves a stirge's attachment in a backup and lets a hero detach it as an action", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A marsh trail", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const player = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const hero = (await api("POST", "/api/table/characters", {
+      token: player.token, body: { name: "Ada", className: "fighter", ancestry: "Human" },
+    })).body as Character;
+    const initiative = [0, 0.99];
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "stirge", count: 1 }], layout: encounterLayout("close-quarters"),
+      rng: () => initiative.shift() ?? 0,
+    });
+    const rolls = [0.9, 0];
+    const result = resolveMonsterTurn(combat, () => rolls.shift() ?? 0)!;
+    const stirge = result.state.combatants.find(({ monsterKind }) => monsterKind === "stirge")!;
+    assert.equal(stirge.bloodDrain?.targetId, hero.id);
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, result.state);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const restored = (imported.body as SessionResponse).state.combat!;
+    const restoredHero = restored.combatants.find(({ kind }) => kind === "pc")!;
+    assert.notEqual(restoredHero.id, hero.id);
+    assert.deepEqual(restored.combatants.find(({ monsterKind }) => monsterKind === "stirge")?.bloodDrain,
+      { targetId: restoredHero.id, drained: 0 });
+
+    const detached = await api("POST", "/api/table/combat/actions", {
+      token: player.token,
+      body: { kind: "detach-stirge", turnId: combatTurn(result.state).id, targetId: stirge.id },
+    });
+    assert.equal(detached.status, 200);
+    const state = (await table(host.token)).combat!;
+    assert.equal(state.combatants.find(({ id }) => id === stirge.id)?.bloodDrain, undefined);
+    assert.equal(combatTurn(state).action, "other");
+  });
+
   it("distinguishes inspecting and touching a Minor Illusion and restores who discerned it", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A quiet hall", tone: "heroic" },

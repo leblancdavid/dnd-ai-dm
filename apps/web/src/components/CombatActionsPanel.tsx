@@ -26,6 +26,8 @@ import {
   layOnHandsTargets,
   maneuverTargets,
   minorIllusionOptions,
+  attachedStirgesInReach,
+  venomSleepTargets,
   nearbyEnemies,
   opportunityAttackers,
   parseDice,
@@ -274,11 +276,12 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       : { kind: "attack", turnId: turn.id, targetId: target.id, reckless: reckless && canBeReckless && !turn.weaponAttacks });
   };
 
-  const incapacitatingSpell = actor && combatConditions(actor).find((status) => status === "paralyzed" || status === "stunned");
-  if (incapacitatingSpell) {
+  const incapacitatingCondition = actor && combatConditions(actor)
+    .find((status) => status === "paralyzed" || status === "petrified" || status === "stunned" || status === "unconscious");
+  if (incapacitatingCondition) {
     return (
       <div className="combat-actions">
-        <p className="small">You are {incapacitatingSpell} and cannot act.</p>
+        <p className="small">You are {incapacitatingCondition} and cannot act.</p>
         <button className="ghost-button" type="button" disabled={disabled}
           onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
           End turn
@@ -352,6 +355,18 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
             Touch image (action)
           </button>}
         </div>
+      ))}
+      {category === "Support & items" && actor && attachedStirgesInReach(combat, actor).map(({ id, name }) => (
+        <button className="ghost-button" type="button" key={id} disabled={disabled || !actionAvailable}
+          onClick={() => onAction({ kind: "detach-stirge", turnId: turn.id, targetId: id })}>
+          Detach {name} (action)
+        </button>
+      ))}
+      {category === "Support & items" && actor && venomSleepTargets(combat, actor).map(({ id, name }) => (
+        <button className="ghost-button" type="button" key={id} disabled={disabled || !actionAvailable}
+          onClick={() => onAction({ kind: "wake-venom", turnId: turn.id, targetId: id })}>
+          Wake {name} (action)
+        </button>
       ))}
       {category === "Spells" && actor?.minorIllusion && (
         <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}

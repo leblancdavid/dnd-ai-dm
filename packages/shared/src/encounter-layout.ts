@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern", "rocky-escarpment", "flooded-crossing", "snowbound-pass", "sunlit-clearing", "broken-bridge"]);
+export const EncounterPresetSchema = z.enum([
+  "close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern",
+  "rocky-escarpment", "flooded-crossing", "snowbound-pass", "sunlit-clearing", "broken-bridge", "earthen-bank",
+  "submerged-grotto",
+]);
 export type EncounterPreset = z.infer<typeof EncounterPresetSchema>;
 
 const zoneId = z.string().min(1).max(80);
@@ -15,6 +19,8 @@ export const EncounterLayoutSchema = z.object({
     darkness: z.enum(["natural", "magical"]).optional(),
     snowy: z.literal(true).optional(),
     sunlight: z.literal(true).optional(),
+    underwater: z.literal(true).optional(),
+    rocky: z.literal(true).optional(),
   })).min(2).max(20),
   paths: z.array(z.object({
     from: zoneId,
@@ -24,6 +30,7 @@ export const EncounterLayoutSchema = z.object({
     climb: z.literal(true).optional(),
     swim: z.literal(true).optional(),
     fly: z.literal(true).optional(),
+    burrow: z.literal(true).optional(),
     blocksLineOfEffect: z.boolean().optional(),
   })).min(1).max(60),
   partyStart: zoneId,
@@ -39,8 +46,8 @@ export const EncounterLayoutSchema = z.object({
     ctx.addIssue({ code: "custom", message: "Encounter paths and starts must reference distinct, defined zones." });
     return;
   }
-  if (layout.paths.some(({ climb, swim, fly }) => Number(Boolean(climb)) + Number(Boolean(swim)) + Number(Boolean(fly)) > 1)) {
-    ctx.addIssue({ code: "custom", path: ["paths"], message: "A path can require only one of climbing, swimming, or flying." });
+  if (layout.paths.some(({ climb, swim, fly, burrow }) => [climb, swim, fly, burrow].filter(Boolean).length > 1)) {
+    ctx.addIssue({ code: "custom", path: ["paths"], message: "A path can require only one of climbing, swimming, flying, or burrowing." });
   }
   const connected = new Set([layout.partyStart]);
   for (const _zone of layout.zones) {

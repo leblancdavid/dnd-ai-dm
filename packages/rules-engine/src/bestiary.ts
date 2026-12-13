@@ -1,13 +1,19 @@
 import type { Ability, Combatant, DamageType, SpellKey } from "@dnd/shared";
 import type { DirectionalArea } from "./encounter-layout";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
+import { REVIEWED_SRD_MONSTERS } from "./srd-monsters-reviewed";
 
 export interface MonsterAttack {
   attackBonus: number;
   damage: string;
   damageType: DamageType;
   knockdownDc?: number;
-  poison?: { dc: number; damage: string };
+  poison?: { dc: number; damage: string; negatedOnSave?: boolean };
+  venom?: { dc: number; rounds: number; unconsciousMargin?: number; unconsciousMinutes?: string; wakesOnDamage?: boolean; repeatSave?: boolean };
+  paralyticOnZero?: "poison" | "hit";
+  proneTargetOnly?: boolean;
+  sameZoneOnly?: boolean;
+  conditionOnHit?: { effect: "cockatrice_bite" | "ghoul_claws"; dc: number };
   extraDamage?: { damage: string; damageType: DamageType };
   grapple?: { dc: number; reach: number; capacity: number; restrains: boolean };
 }
@@ -23,16 +29,19 @@ export interface MonsterMeleeAttack extends MonsterAttack {
   meleeReach: number;
 }
 
-export interface MonsterBreath {
+interface BreathBase {
   name: string;
   range: number;
-  damage: string;
-  damageType: DamageType;
   dc: number;
   recharge: number;
   shape?: DirectionalArea["shape"];
   saveAbility?: "dex" | "con";
 }
+
+export type MonsterBreath = BreathBase & (
+  { damage: string; damageType: DamageType; blinds?: never } |
+  { blinds: true; damage?: never; damageType?: never }
+);
 
 export interface MonsterSpellcasting {
   level: number;
@@ -54,6 +63,7 @@ export interface Monster extends MonsterAttack {
   climbSpeed?: number;
   swimSpeed?: number;
   flySpeed?: number;
+  burrowSpeed?: number;
   size?: "Tiny" | "Small" | "Large" | "Huge";
   passivePerception: number;
   stealth?: number;
@@ -62,6 +72,7 @@ export interface Monster extends MonsterAttack {
   meleeName?: string;
   meleeReach?: number;
   meleeAttacks?: number;
+  meleeAttackDice?: string;
   alternateMelee?: readonly MonsterMeleeAttack[];
   /** Weapon indices in order; -1 is the main melee weapon. */
   meleeSequence?: readonly number[];
@@ -76,6 +87,8 @@ export interface Monster extends MonsterAttack {
   undeadFortitude?: boolean;
   blindsight?: number;
   echolocation?: boolean;
+  blindBeyondBlindsight?: boolean;
+  deafenedBlindsight?: number;
   flyby?: boolean;
   darkvision?: number;
   keenSenses?: readonly ("hearing" | "smell" | "sight")[];
@@ -86,6 +99,29 @@ export interface Monster extends MonsterAttack {
   falseAppearance?: boolean;
   sunlightSensitivity?: boolean;
   illumination?: boolean;
+  devilsSight?: boolean;
+  /** A swim speed with no land movement. */
+  swimOnly?: boolean;
+  underwaterCamouflage?: boolean;
+  bloodFrenzy?: boolean;
+  harmless?: boolean;
+  charge?: { feet: number; damage?: string; dc: number; swim?: boolean };
+  pounce?: boolean;
+  sureFooted?: boolean;
+  relentless?: number;
+  stoneCamouflage?: boolean;
+  swarm?: { weakenedDamage: string };
+  martialAdvantage?: string;
+  aggressive?: boolean;
+  gnomeCunning?: boolean;
+  nonmagicalWeaponResistance?: boolean;
+  ignitedIllumination?: boolean;
+  shadowStealth?: boolean;
+  surpriseAttack?: string;
+  amphibious?: boolean;
+  parryBonus?: number;
+  shrieker?: boolean;
+  bloodDrain?: string;
   conditionImmunities?: readonly string[];
   damageImmunities?: readonly DamageType[];
   damageResistances?: readonly DamageType[];
@@ -97,6 +133,118 @@ export interface Monster extends MonsterAttack {
 export const BESTIARY = {
   // Hand-authored profiles preserve the behavior of existing encounters.
   ...SRD_MONSTERS,
+  ...REVIEWED_SRD_MONSTERS,
+  shrieker: {
+    key: "shrieker", name: "Shrieker", creatureType: "plant", hp: 13, ac: 5, dex: 1, strength: 1,
+    speed: 0, passivePerception: 6, blindsight: 30, xp: 10, harmless: true, shrieker: true, falseAppearance: true,
+    attackBonus: 0, damage: "0", damageType: "bludgeoning",
+    conditionImmunities: ["blinded", "deafened", "frightened"],
+    saves: { str: -5, dex: -5, con: 0, int: -5, wis: -4, cha: -5 },
+    blurb: "Stationary fungus with False Appearance and no attack. Nearby creatures or bright light trigger a shriek.",
+  },
+  giant_rat_diseased: {
+    key: "giant_rat_diseased", name: "Giant Rat (Diseased)", creatureType: "beast", size: "Small",
+    hp: 7, ac: 12, dex: 15, strength: 7, speed: 30, passivePerception: 10, darkvision: 60,
+    attackBonus: 4, damage: "1d4+2", damageType: "piercing", meleeName: "Bite",
+    keenSenses: ["smell"], packTactics: true, xp: 25,
+    saves: { str: -2, dex: 2, con: 0, int: -4, wis: 0, cha: -3 },
+    blurb: "Keen Smell and Pack Tactics. The DM adjudicates its bite’s DC 10 Constitution save against disease and the effects of infection.",
+  },
+  mule: {
+    key: "mule", name: "Mule", creatureType: "beast", hp: 11, ac: 10, dex: 10, strength: 14,
+    speed: 40, passivePerception: 10, xp: 25, attackBonus: 2, damage: "1d4+2", damageType: "bludgeoning",
+    meleeName: "Hooves", sureFooted: true,
+    saves: { str: 2, dex: 0, con: 1, int: -4, wis: 0, cha: -3 },
+    blurb: "Sure-Footed. For carrying capacity, the DM treats the Mule as Large (Beast of Burden).",
+  },
+  noble: {
+    key: "noble", name: "Noble", creatureType: "humanoid", hp: 9, ac: 15, dex: 12, strength: 11,
+    speed: 30, passivePerception: 12, xp: 25, attackBonus: 3, damage: "1d8+1", damageType: "piercing",
+    meleeName: "Rapier", parryBonus: 2,
+    saves: { str: 0, dex: 1, con: 0, int: 1, wis: 2, cha: 3 },
+    blurb: "Parry: as a reaction, add 2 AC against a melee attack from a visible attacker.",
+  },
+  stirge: {
+    key: "stirge", name: "Stirge", creatureType: "beast", size: "Tiny", hp: 2, ac: 14, dex: 16, strength: 4,
+    speed: 10, flySpeed: 40, passivePerception: 9, darkvision: 60, xp: 25,
+    attackBonus: 5, damage: "1d4+3", damageType: "piercing", meleeName: "Blood Drain", bloodDrain: "1d4+3",
+    saves: { str: -3, dex: 3, con: 0, int: -4, wis: -1, cha: -2 },
+    blurb: "Fly 40 ft. Attaches on a hit, drains 1d4+3 HP on each subsequent turn, and detaches after draining 10 HP. An adjacent creature can detach it as an action.",
+  },
+  crab: {
+    key: "crab", name: "Crab", creatureType: "beast", size: "Tiny", hp: 2, ac: 11, dex: 11, strength: 2,
+    speed: 20, swimSpeed: 20, passivePerception: 9, stealth: 2, blindsight: 30, xp: 10,
+    attackBonus: 0, damage: "1", damageType: "bludgeoning", meleeName: "Claw",
+    saves: { str: -4, dex: 0, con: 0, int: -5, wis: -1, cha: -4 },
+    blurb: "Amphibious: breathes both air and water. Swim 20 ft; blindsight 30 ft.",
+  },
+  frog: {
+    key: "frog", name: "Frog", creatureType: "beast", size: "Tiny", hp: 1, ac: 11, dex: 13, strength: 1,
+    speed: 20, swimSpeed: 20, passivePerception: 11, stealth: 3, darkvision: 30, xp: 0,
+    harmless: true, attackBonus: 0, damage: "0", damageType: "bludgeoning",
+    saves: { str: -5, dex: 1, con: -1, int: -5, wis: -1, cha: -4 },
+    blurb: "Amphibious with no effective attacks. Standing Leap (10 ft long, 5 ft high) is adjudicated by the DM.",
+  },
+  goat: {
+    key: "goat", name: "Goat", creatureType: "beast", hp: 4, ac: 10, dex: 10, strength: 12,
+    speed: 40, passivePerception: 10, xp: 10, attackBonus: 3, damage: "1d4+1", damageType: "bludgeoning",
+    meleeName: "Ram", charge: { feet: 20, damage: "1d4", dc: 10 }, sureFooted: true,
+    saves: { str: 1, dex: 0, con: 0, int: -4, wis: 0, cha: -3 },
+    blurb: "Charge: after a direct 20 ft approach, a Ram hit adds 1d4 damage and forces a DC 10 Strength save against falling prone. Sure-Footed.",
+  },
+  homunculus: {
+    key: "homunculus", name: "Homunculus", creatureType: "construct", size: "Tiny", hp: 5, ac: 13, dex: 15, strength: 4,
+    speed: 20, flySpeed: 40, darkvision: 60, passivePerception: 10, xp: 10,
+    attackBonus: 4, damage: "1", damageType: "piercing", meleeName: "Bite",
+    venom: { dc: 10, rounds: 10, unconsciousMargin: 5, unconsciousMinutes: "1d10" },
+    damageImmunities: ["poison"], conditionImmunities: ["charmed", "poisoned"],
+    saves: { str: -3, dex: 2, con: 0, int: 0, wis: 0, cha: -2 },
+    blurb: "Fly 40 ft. Bite requires a DC 10 Constitution save against poison and possible unconsciousness. Telepathic Bond is adjudicated by the DM.",
+  },
+  lemure: {
+    key: "lemure", name: "Lemure", creatureType: "fiend", hp: 13, ac: 7, dex: 5, strength: 10,
+    speed: 15, darkvision: 120, devilsSight: true, passivePerception: 10, xp: 10,
+    attackBonus: 3, damage: "1d4", damageType: "bludgeoning", meleeName: "Fist",
+    damageImmunities: ["fire", "poison"], damageResistances: ["cold"], conditionImmunities: ["charmed", "frightened", "poisoned"],
+    saves: { str: 0, dex: -3, con: 0, int: -5, wis: 0, cha: -5 },
+    blurb: "Devil’s Sight: magical darkness does not block its darkvision. Hellish Rejuvenation is adjudicated by the DM.",
+  },
+  octopus: {
+    key: "octopus", name: "Octopus", creatureType: "beast", size: "Small", hp: 3, ac: 12, dex: 15, strength: 4,
+    speed: 5, swimSpeed: 30, darkvision: 30, passivePerception: 12, stealth: 4, xp: 10, underwaterCamouflage: true,
+    attackBonus: 4, damage: "1", damageType: "bludgeoning", meleeName: "Tentacles",
+    grapple: { dc: 10, reach: 5, capacity: 1, restrains: false },
+    saves: { str: -3, dex: 2, con: 0, int: -4, wis: 0, cha: -2 },
+    blurb: "Tentacles grapple one creature (escape DC 10). Advantage on Stealth underwater. The DM adjudicates Ink Cloud and the 30-minute hold breath limit.",
+  },
+  quipper: {
+    key: "quipper", name: "Quipper", creatureType: "beast", size: "Tiny", hp: 1, ac: 13, dex: 16, strength: 2,
+    speed: 0, swimSpeed: 40, swimOnly: true, darkvision: 60, passivePerception: 8, xp: 10, bloodFrenzy: true,
+    attackBonus: 5, damage: "1", damageType: "piercing", meleeName: "Bite",
+    saves: { str: -4, dex: 3, con: -1, int: -5, wis: -2, cha: -4 },
+    blurb: "Swim 40 ft, no land speed. Blood Frenzy grants advantage on melee attacks against wounded creatures.",
+  },
+  raven: {
+    key: "raven", name: "Raven", creatureType: "beast", size: "Tiny", hp: 1, ac: 12, dex: 14, strength: 2,
+    speed: 10, flySpeed: 50, passivePerception: 13, xp: 10,
+    attackBonus: 4, damage: "1", damageType: "piercing", meleeName: "Beak",
+    saves: { str: -4, dex: 2, con: -1, int: -4, wis: 1, cha: -2 },
+    blurb: "Fly 50 ft. The DM adjudicates Mimicry (DC 10 Wisdom [Insight] to recognize the imitation).",
+  },
+  sea_horse: {
+    key: "sea_horse", name: "Sea Horse", creatureType: "beast", size: "Tiny", hp: 1, ac: 11, dex: 12, strength: 1,
+    speed: 0, swimSpeed: 20, swimOnly: true, passivePerception: 10, xp: 0,
+    harmless: true, attackBonus: 0, damage: "0", damageType: "bludgeoning",
+    saves: { str: -5, dex: 1, con: -1, int: -5, wis: 0, cha: -4 },
+    blurb: "Swim 20 ft, no land speed and no effective attacks. Breathes only underwater.",
+  },
+  spider: {
+    key: "spider", name: "Spider", creatureType: "beast", size: "Tiny", hp: 1, ac: 12, dex: 14, strength: 2,
+    speed: 20, climbSpeed: 20, darkvision: 30, passivePerception: 12, stealth: 4, xp: 10,
+    attackBonus: 4, damage: "1", damageType: "piercing", meleeName: "Bite", poison: { dc: 9, damage: "1d4", negatedOnSave: true },
+    saves: { str: -4, dex: 2, con: -1, int: -5, wis: 0, cha: -4 },
+    blurb: "Climb 20 ft. Bite adds 1d4 poison damage on a failed DC 9 Constitution save. Web Sense and Web Walker are adjudicated by the DM.",
+  },
   bystander: {
     creatureType: "humanoid",
     key: "bystander",

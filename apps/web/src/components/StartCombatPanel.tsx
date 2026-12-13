@@ -247,7 +247,9 @@ export default function StartCombatPanel({
           <option value="unlit-cavern">Unlit cavern · natural darkness and long sightlines</option>
           <option value="rocky-escarpment">Rocky escarpment · a climbing shortcut and a switchback</option>
           <option value="flooded-crossing">Flooded crossing · a swim or a longer footbridge route</option>
+          <option value="submerged-grotto">Submerged grotto · underwater routes and a dry exit</option>
           <option value="broken-bridge">Broken bridge · fly across or take the ravine path</option>
+          <option value="earthen-bank">Earthen bank · burrow through or go around</option>
           <option value="snowbound-pass">Snowbound pass · snowy terrain and an icy drift</option>
           <option value="sunlit-clearing">Sunlit clearing · open sunlight and shaded edges</option>
           <option value="">Theater of the mind · no measured positions</option>

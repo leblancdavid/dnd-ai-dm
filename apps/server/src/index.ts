@@ -116,6 +116,7 @@ import {
   combatOutcome,
   combatSaveMode,
   describeConditionSave,
+  conditionSaveName,
   reconcileSpellConditions,
   combatTurn,
   classSkillOptions,
@@ -152,6 +153,8 @@ import {
   resolveManeuver,
   resolveHeroGrappleEscape,
   moveDancingLights,
+  attachedStirgesInReach,
+  venomSleepTargets,
   inspectMinorIllusion,
   rollCantripSource,
   spendRollCantrip,
@@ -969,9 +972,9 @@ function conditionSaveMessage(campaignId: string, saves: MonsterTurnResult["cond
   if (!saves?.length) return null;
   return {
     ...dmMessage(campaignId, saves.map((entry) => entry.targetId.startsWith("monster_")
-      ? `${entry.name}: ${SPELLS[entry.spell].name} ${entry.save.success ? "ends" : "continues"}.`
+      ? `${entry.name}: ${conditionSaveName(entry)} ${entry.save.success ? "ends" : "continues"}.`
       : describeConditionSave(entry)).join(" ")),
-    toolEvents: saves.map(({ targetId, spell, save }) => ({ name: "condition_save", input: { targetId, spell }, result: { save } })),
+    toolEvents: saves.map(({ name: _name, save, ...input }) => ({ name: "condition_save", input, result: { save } })),
   };
 }
 
@@ -3658,6 +3661,23 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       outcomeState = saved.state;
       persistCombat(campaignId, saved.state);
       message = deathSaveMessage(campaignId, saved);
+    } else if (input.kind === "wake-venom") {
+      const target = venomSleepTargets(combat, actor).find(({ id }) => id === input.targetId);
+      if (!target?.venom) return { error: "Choose a creature within 5 feet that can be shaken awake." };
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      const venom = { ...target.venom, sleepUntilRound: undefined };
+      persistCombat(campaignId, { ...combat, turn: spent.turn, combatants: combat.combatants.map((candidate) =>
+        candidate.id === target.id ? { ...candidate, venom } : candidate) });
+      message = dmMessage(campaignId, `${actor.name} shakes ${target.name} awake from the venom's sleep.`);
+    } else if (input.kind === "detach-stirge") {
+      const target = attachedStirgesInReach(combat, actor).find(({ id }) => id === input.targetId);
+      if (!target) return { error: "Choose an attached stirge within 5 feet." };
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      persistCombat(campaignId, { ...combat, turn: spent.turn, combatants: combat.combatants.map((candidate) =>
+        candidate.id === target.id ? { ...candidate, bloodDrain: undefined } : candidate) });
+      message = dmMessage(campaignId, `${actor.name} detaches ${target.name}.`);
     } else if (input.kind === "stabilize") {
       const target = stabilizationTargets(combat, actor).find(({ id }) => id === input.targetId);
       if (!target) return { error: "Choose a dying ally within 5 feet." };

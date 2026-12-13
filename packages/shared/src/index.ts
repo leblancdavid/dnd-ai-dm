@@ -448,6 +448,29 @@ export const TimedCombatEffectSchema = z.object({
   endsAtTurnEnd: z.literal(true).optional(),
 });
 
+export const VenomEffectSchema = z.object({
+  expiresRound: roundNumber,
+  unconsciousUntilRound: roundNumber.optional(),
+  sleepUntilRound: roundNumber.optional(),
+  paralyzedUntilRound: roundNumber.optional(),
+}).refine(({ expiresRound, unconsciousUntilRound, sleepUntilRound, paralyzedUntilRound }) =>
+  Math.max(unconsciousUntilRound ?? 0, sleepUntilRound ?? 0, paralyzedUntilRound ?? 0) <= expiresRound);
+
+export const RepeatingPoisonSchema = z.object({
+  expiresRound: roundNumber,
+  dc: z.number().int().min(1).max(30),
+  saveModifier: z.number().int().min(-30).max(30),
+});
+
+export const MonsterAilmentSchema = z.object({
+  effect: z.enum(["cockatrice_bite", "ghoul_claws", "blinding_breath"]),
+  condition: z.enum(["restrained", "petrified", "paralyzed", "blinded"]),
+  expiresRound: roundNumber,
+  dc: z.number().int().min(1).max(30),
+  saveModifier: z.number().int().min(-30).max(30),
+});
+export type MonsterAilment = z.infer<typeof MonsterAilmentSchema>;
+
 export const BlindnessDeafnessChoiceSchema = z.enum(["blinded", "deafened"]);
 export const RestorableConditionSchema = z.enum(["blinded", "deafened", "paralyzed", "poisoned"]);
 export type RestorableCondition = z.infer<typeof RestorableConditionSchema>;
@@ -522,6 +545,17 @@ export interface Combatant {
   meleeReaches?: number[];
   shedsLight?: boolean;
   timedEffects?: z.infer<typeof TimedCombatEffectSchema>[];
+  venom?: z.infer<typeof VenomEffectSchema>;
+  repeatingPoison?: z.infer<typeof RepeatingPoisonSchema>;
+  monsterAilments?: MonsterAilment[];
+  elf?: true;
+  ignited?: true;
+  surprisedAtStart?: true;
+  surpriseAttackSpent?: true;
+  relentlessSpent?: true;
+  /** Present while a shrieker is sounding; tail is turns left after the trigger leaves. */
+  shriek?: { tail?: number };
+  bloodDrain?: { targetId: string; drained: number };
   spellConditions?: SpellCondition[];
   temporaryHp?: z.infer<typeof TemporaryHitPointsSchema>;
   heroism?: z.infer<typeof HeroismEffectSchema>[];
@@ -621,9 +655,12 @@ export const CombatTurnSchema = z.object({
   bonusSpell: z.boolean(),
   bonusActionUsed: z.boolean().optional(),
   movementSpent: z.number().int().nonnegative().optional(),
+  chargeFrom: z.string().min(1).max(80).optional(),
   opportunityDestination: z.string().min(1).max(80).optional(),
   opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
   monsterAttacks: z.number().int().positive().optional(),
+  monsterAttackLimit: z.number().int().min(1).max(4).optional(),
+  pounceTargetId: combatTargetId.optional(),
   monsterRangedVolley: z.literal(true).optional(),
   rechargeChecked: z.literal(true).optional(),
   dashed: z.boolean().optional(),
@@ -694,6 +731,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("death-save"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("detach-stirge"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("wake-venom"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("move"),
     turnId: z.string().min(1),

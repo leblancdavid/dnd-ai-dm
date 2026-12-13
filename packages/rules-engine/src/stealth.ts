@@ -2,7 +2,7 @@ import type { Character, Combatant, CombatState } from "@dnd/shared";
 import { monsterStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type Rng } from "./dice";
-import { canSeeCombatant, isHiddenFrom, suffersSunlightSensitivity } from "./encounter-layout";
+import { canSeeCombatant, encounterIllumination, isHiddenFrom, suffersSunlightSensitivity } from "./encounter-layout";
 import { skillCheckModifier } from "./skills";
 import { combatConditions } from "./spell-conditions";
 
@@ -47,12 +47,21 @@ export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rn
   return rollD20(skillCheckModifier(character, "stealth") + bonus, disadvantaged ? "disadvantage" : "normal", rng);
 }
 
+export function inShadowForStealth(state: CombatState, actor: Combatant): boolean {
+  return Boolean(monsterStats(actor)?.shadowStealth && actor.zoneId &&
+    state.layout?.zones.some(({ id, darkness }) => id === actor.zoneId && darkness) &&
+    encounterIllumination(state, actor.zoneId) !== "bright");
+}
+
 export function rollMonsterStealth(actor: Combatant, rng?: Rng, state?: CombatState) {
   const stats = monsterStats(actor);
-  const advantage = Boolean(stats?.snowCamouflage && state?.layout?.zones.some(({ id, snowy }) => id === actor.zoneId && snowy));
+  const zone = state?.layout?.zones.find(({ id }) => id === actor.zoneId);
+  const advantage = Boolean((stats?.snowCamouflage && zone?.snowy) || (stats?.underwaterCamouflage && zone?.underwater) ||
+    (stats?.stoneCamouflage && zone?.rocky));
   const disadvantage = impairedStealth(actor);
   const mode = advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
-  return rollD20(stats?.stealth ?? abilityModifier(stats?.dex ?? 10), mode, rng);
+  const modifier = state && inShadowForStealth(state, actor) ? 6 : stats?.stealth ?? abilityModifier(stats?.dex ?? 10);
+  return rollD20(modifier, mode, rng);
 }
 
 function rollHide(state: CombatState, actor: Combatant, check: () => ReturnType<typeof rollD20>) {

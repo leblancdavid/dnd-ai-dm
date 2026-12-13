@@ -1,5 +1,5 @@
-import type { Combatant, CombatState, RestorableCondition, SpellCondition } from "@dnd/shared";
-import { canConcentrate, combatSaveMode } from "./combat";
+import type { Combatant, CombatState, MonsterAilment, RestorableCondition, SpellCondition } from "@dnd/shared";
+import { automaticallyFailsCombatSave, canConcentrate, combatSaveMode } from "./combat";
 import { monsterStats } from "./bestiary";
 import { savingThrow, type Rng } from "./dice";
 import { zoneDistance } from "./encounter-layout";
@@ -8,15 +8,21 @@ import { SPELLS } from "./spells";
 export function combatConditions(actor: Combatant): readonly string[] {
   const restrained = actor.grapple && "restrains" in actor.grapple && actor.grapple.restrains;
   const immunities = monsterStats(actor)?.conditionImmunities;
-  if (!actor.spellConditions?.length && !restrained && !actor.heroism?.length && !immunities?.length) return actor.conditions;
+  if (!actor.spellConditions?.length && !restrained && !actor.heroism?.length && !immunities?.length &&
+    !actor.venom && !actor.repeatingPoison && !actor.monsterAilments?.length) return actor.conditions;
   const conditions = [
     ...actor.conditions, ...(actor.spellConditions ?? []).map(({ condition }) => condition), ...(restrained ? ["restrained"] : []),
+    ...(actor.venom || actor.repeatingPoison ? ["poisoned"] : []),
+    ...(actor.venom?.unconsciousUntilRound || actor.venom?.sleepUntilRound ? ["unconscious"] : []),
+    ...(actor.venom?.paralyzedUntilRound ? ["paralyzed"] : []),
+    ...(actor.monsterAilments ?? []).map(({ condition }) => condition),
   ];
   return [...new Set(conditions.filter((condition) =>
     !immunities?.includes(condition) && !(actor.heroism?.length && condition === "frightened")))];
 }
 
 export function grantTemporaryHp(actor: Combatant, pool: NonNullable<Combatant["temporaryHp"]>): Combatant {
+  if (monsterStats(actor)?.swarm) return actor;
   return pool.amount > (actor.temporaryHp?.amount ?? 0) ? { ...actor, temporaryHp: pool } : actor;
 }
 
@@ -63,11 +69,16 @@ export function clearCombatConditions(actor: Combatant, choices: readonly Restor
   if (!cleared.length) return { actor, cleared };
   const removed = new Set<string>(cleared);
   const spellConditions = actor.spellConditions?.filter(({ condition }) => !removed.has(condition));
+  const monsterAilments = actor.monsterAilments?.filter(({ condition }) => !removed.has(condition));
   return {
     actor: {
       ...actor,
       conditions: actor.conditions.filter((condition) => !removed.has(condition)),
       spellConditions: spellConditions?.length ? spellConditions : undefined,
+      ...(actor.monsterAilments && { monsterAilments: monsterAilments?.length ? monsterAilments : undefined }),
+      ...(removed.has("poisoned") && { venom: undefined, repeatingPoison: undefined }),
+      ...(removed.has("paralyzed") && !removed.has("poisoned") && actor.venom?.paralyzedUntilRound &&
+        { venom: { ...actor.venom, paralyzedUntilRound: undefined } }),
     },
     cleared,
   };
@@ -126,29 +137,66 @@ function reconcileDancingLights(state: CombatState): CombatState {
   return { ...state, combatants };
 }
 
-export interface ConditionSave {
+export type ConditionSave = {
   targetId: string;
   name: string;
-  spell: SpellCondition["spell"];
   save: ReturnType<typeof savingThrow>;
+} & ({ spell: SpellCondition["spell"] } | { effect: "poison" | MonsterAilment["effect"]; petrified?: true });
+
+const conditionSaveNames = {
+  poison: "poison", cockatrice_bite: "Cockatrice Bite", ghoul_claws: "Ghoul Claws", blinding_breath: "Blinding Breath",
+};
+
+export function conditionSaveName(entry: ConditionSave): string {
+  return "spell" in entry ? SPELLS[entry.spell].name : conditionSaveNames[entry.effect];
+}
+
+export function inflictMonsterAilment(actor: Combatant, ailment: MonsterAilment): Combatant {
+  return {
+    ...actor, monsterAilments: [...(actor.monsterAilments ?? []).filter(({ effect }) => effect !== ailment.effect), ailment],
+    ...((ailment.condition === "paralyzed" || ailment.condition === "petrified") && { concentration: undefined }),
+  };
 }
 
 export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
   const actor = state.combatants[state.turnIndex];
-  if (!actor?.spellConditions?.length || actor.withdrawn) return { state, saves: [] as ConditionSave[] };
+  if (!actor || actor.withdrawn || (!actor.spellConditions?.length && !actor.repeatingPoison && !actor.monsterAilments?.length)) {
+    return { state, saves: [] as ConditionSave[] };
+  }
   const saves: ConditionSave[] = [];
-  const spellConditions = actor.spellConditions.filter((effect) => {
+  const spellConditions = actor.spellConditions?.filter((effect) => {
     const ability = SPELLS[effect.spell].saveAbility!;
     const save = savingThrow({ modifier: effect.saveModifier, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell"), rng });
     saves.push({ targetId: actor.id, name: actor.name, spell: effect.spell, save });
     return !save.success;
   });
+  let repeatingPoison = actor.repeatingPoison;
+  if (repeatingPoison) {
+    const save = savingThrow({ modifier: repeatingPoison.saveModifier, dc: repeatingPoison.dc,
+      mode: combatSaveMode(actor, "con", "poison"), rng });
+    saves.push({ targetId: actor.id, name: actor.name, effect: "poison", save });
+    if (save.success) repeatingPoison = undefined;
+  }
+  let updated = actor;
+  for (const ailment of actor.monsterAilments ?? []) {
+    if (ailment.condition === "petrified") continue;
+    const ability = ailment.effect === "blinding_breath" ? "dex" : "con";
+    if (automaticallyFailsCombatSave(updated, ability)) continue;
+    const save = savingThrow({ modifier: ailment.saveModifier, dc: ailment.dc,
+      mode: combatSaveMode(updated, ability, ailment.effect === "cockatrice_bite" ? "spell" : undefined), rng });
+    const petrifies = ailment.effect === "cockatrice_bite" && !save.success;
+    saves.push({ targetId: actor.id, name: actor.name, effect: ailment.effect, save, ...(petrifies && { petrified: true as const }) });
+    if (petrifies) updated = inflictMonsterAilment(updated, { ...ailment, condition: "petrified", expiresRound: state.round + 14400 });
+    else if (save.success) updated = { ...updated, monsterAilments: updated.monsterAilments?.filter(({ effect }) => effect !== ailment.effect) };
+  }
   const combatants = state.combatants.map((target) => target.id === actor.id
-    ? { ...actor, spellConditions: spellConditions.length ? spellConditions : undefined } : target);
+    ? { ...updated, repeatingPoison, spellConditions: spellConditions?.length ? spellConditions : undefined } : target);
   return { state: reconcileSpellConditions({ ...state, combatants }), saves };
 }
 
-export function describeConditionSave({ name, spell, save }: ConditionSave): string {
-  const ability = SPELLS[spell].saveAbility!.toUpperCase();
-  return `${name} rolls ${ability} ${save.total} vs DC ${save.dc} for ${SPELLS[spell].name} — ${save.success ? "the effect ends" : "the effect continues"}.`;
+export function describeConditionSave(entry: ConditionSave): string {
+  const { name, save } = entry;
+  const ability = "spell" in entry ? SPELLS[entry.spell].saveAbility!.toUpperCase() : entry.effect === "blinding_breath" ? "DEX" : "CON";
+  const result = "petrified" in entry && entry.petrified ? "becomes petrified" : save.success ? "the effect ends" : "the effect continues";
+  return `${name} rolls ${ability} ${save.total} vs DC ${save.dc} for ${conditionSaveName(entry)} — ${result}.`;
 }

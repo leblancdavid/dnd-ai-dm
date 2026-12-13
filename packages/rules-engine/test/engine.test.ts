@@ -19,6 +19,9 @@ import {
   conditionCriticalOnHit,
   canTargetCombatant,
   canSeeCombatant,
+  clearCombatConditions,
+  attachedStirgesInReach,
+  grantTemporaryHp,
   combatArmorClass,
   combatCheckMode,
   combatSaveMode,
@@ -28,6 +31,7 @@ import {
   createCharacterDraft,
   damageHero,
   encounterLayout,
+  encounterIllumination,
   encounterDestinations,
   encounterDistance,
   encounterEffectDistance,
@@ -52,6 +56,7 @@ import {
   removeCombatant,
   resolveAmbush,
   resolveMonsterTurn,
+  venomSleepTargets,
   resolveManeuver,
   resolveShieldReaction,
   resolveSpellBurst,
@@ -675,6 +680,358 @@ describe("supplies and tactical effects", () => {
     expect(canSeeCombatant(combat, bat, hero)).toBe(false);
     expect(canSeeCombatant(combat, bat, nearby)).toBe(true);
     expect(canSeeCombatant(combat, { ...bat, conditions: ["deafened"] }, nearby)).toBe(false);
+  });
+
+  it("limits the earthen shortcut to burrowers and blocks line of effect through it", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "badger", count: 1 }],
+      layout: encounterLayout("earthen-bank"), rng: seq(0, 0.99),
+    });
+    const [badger, hero] = combat.combatants;
+    const shortcut = encounterDestinations(combat, badger).find(({ burrow }) => burrow);
+    expect(shortcut).toMatchObject({ zoneId: "party", moveCost: 5, movement: 5 });
+    expect(encounterDestinations(combat, hero).map(({ zoneId }) => zoneId)).toEqual(["exit", "bend"]);
+    expect(moveCombatant(combat, hero, "enemy").ok).toBe(false);
+    expect(encounterEffectDistance(combat, hero, badger)).toBe(Infinity);
+    expect(canSeeCombatant(combat, hero, badger)).toBe(false);
+
+    const spent = { ...combat, turn: { ...combatTurn(combat), movementSpent: 5 } };
+    expect(moveCombatant(spent, badger, "party").ok).toBe(false);
+    const result = resolveMonsterTurn(combat, seq(0.9));
+    expect(result?.state.combatants[0].zoneId).toBe("party");
+    expect(result?.log).toContain("moves 5 ft");
+    expect(result?.action).toMatchObject({ targetId: hero.id, damage: 1 });
+  });
+
+  it("spends a goat's charge only after a direct 20-foot approach", () => {
+    const start = (layout: "open-approach" | "close-quarters") => startCombat({
+      characters: [character], monsters: [{ kind: "goat", count: 1 }], layout: encounterLayout(layout), rng: seq(0, 0.99),
+    });
+    const charged = resolveMonsterTurn(start("open-approach"), seq(0.9, 0, 0, 0));
+    expect(charged?.action).toMatchObject({
+      damage: 3, extraDamage: { damage: 1 }, knockdown: { dc: 10, save: { success: false } },
+    });
+    expect(charged?.state.combatants.find(({ id }) => id === character.id)?.conditions).toContain("prone");
+    expect(charged?.state.turn?.chargeFrom).toBeUndefined();
+    const stationary = resolveMonsterTurn(start("close-quarters"), seq(0.9, 0));
+    expect(stationary?.action?.damage).toBe(2);
+    expect(stationary?.action?.knockdown).toBeUndefined();
+    const goat = start("open-approach").combatants[0];
+    expect(combatSaveMode(goat, "str", "prone")).toBe("advantage");
+    expect(combatSaveMode(goat, "dex")).toBe("normal");
+  });
+
+  it("keeps swim-only creatures in water, gives quippers Blood Frenzy, and leaves sea horses harmless", () => {
+    const start = (kind: "quipper" | "sea_horse", hp = character.maxHp) => startCombat({
+      characters: [{ ...character, hp }], monsters: [{ kind, count: 1 }],
+      layout: encounterLayout("submerged-grotto"), rng: seq(0, 0.99),
+    });
+    const wounded = start("quipper", character.maxHp - 1);
+    const fish = wounded.combatants[0];
+    expect(encounterDestinations(wounded, { ...fish, zoneId: "party" }).map(({ zoneId }) => zoneId)).toEqual(["middle"]);
+    expect(resolveMonsterTurn(wounded, seq(0.1, 0.9))?.action?.attack.attack.mode).toBe("advantage");
+    expect(resolveMonsterTurn(start("quipper"), seq(0.9))?.action?.attack.attack.mode).toBe("normal");
+    const fleeing = resolveMonsterTurn(start("sea_horse"));
+    expect(fleeing?.action).toBeNull();
+    expect(fleeing?.state.combatants[0].withdrawn).toBe(true);
+    expect(fleeing?.outcome).toBe("victory");
+  });
+
+  it("gives octopuses underwater camouflage and grapples without restraining", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "octopus", count: 1 }],
+      layout: encounterLayout("submerged-grotto"), rng: seq(0, 0.99),
+    });
+    const [octopus, hero] = combat.combatants;
+    expect(rollMonsterStealth(octopus, seq(0, 0.99), combat).mode).toBe("advantage");
+    expect(rollMonsterStealth({ ...octopus, zoneId: "exit" }, seq(0), combat).mode).toBe("normal");
+    const result = resolveMonsterTurn(combat, seq(0.9));
+    expect(result?.action?.grapple).toEqual({ escapeDc: 10, restrained: false });
+    expect(result?.state.combatants.find(({ id }) => id === hero.id)?.grapple?.sourceId).toBe(octopus.id);
+  });
+
+  it("applies and clears homunculus venom and negates spider poison on a successful save", () => {
+    const start = (kind: "homunculus" | "spider") => startCombat({
+      characters: [character], monsters: [{ kind, count: 1 }], layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const venom = resolveMonsterTurn(start("homunculus"), seq(0.9, 0, 0.4));
+    const poisoned = venom?.state.combatants.find(({ id }) => id === character.id)!;
+    expect(venom?.action?.venom).toMatchObject({ unconscious: true, rounds: 50, save: { dc: 10 } });
+    expect(combatConditions(poisoned)).toEqual(expect.arrayContaining(["poisoned", "unconscious", "prone"]));
+    expect(combatConditions(clearCombatConditions(poisoned, ["poisoned"]).actor)).toEqual(["prone"]);
+
+    expect(resolveMonsterTurn(start("spider"), seq(0.9, 0.9, 0.9))?.action?.poison)
+      .toMatchObject({ damage: 0, save: { success: true } });
+    expect(resolveMonsterTurn(start("spider"), seq(0.9, 0, 0.9))?.action?.poison)
+      .toMatchObject({ damage: 4, save: { success: false } });
+  });
+
+  it("lets a lemure see through magical darkness within its darkvision range", () => {
+    const layout = encounterLayout("open-approach");
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "lemure", count: 1 }],
+      layout: { ...layout, zones: layout.zones.map((zone) => ({ ...zone, darkness: "magical" })) },
+      rng: seq(0, 0.99),
+    });
+    const [lemure, hero] = combat.combatants;
+    expect(canSeeCombatant(combat, lemure, hero)).toBe(true);
+    expect(canSeeCombatant(combat, hero, lemure)).toBe(false);
+  });
+
+  it("keeps a shrieker stationary and sounding for its rolled tail after the disturbance leaves", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "shrieker", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const [fungus, hero] = combat.combatants;
+    const nearby = { ...combat, combatants: [fungus, { ...hero, zoneId: "middle" }] };
+    const started = resolveMonsterTurn(nearby, seq(0))!;
+    expect(started.action).toBeNull();
+    expect(started.log).toContain("begins shrieking");
+    expect(started.state.combatants[0]).toMatchObject({ zoneId: "enemy", shriek: {} });
+    const moved = { ...started.state, combatants: [started.state.combatants[0], hero] };
+    const lastShriek = resolveMonsterTurn(advanceTurn(moved).state, seq(0))!;
+    expect(lastShriek.state.combatants[0].shriek).toEqual({ tail: 0 });
+    const quiet = resolveMonsterTurn(advanceTurn(lastShriek.state).state, seq(0))!;
+    expect(quiet.log).toContain("stops shrieking");
+    expect(quiet.state.combatants[0].shriek).toBeUndefined();
+  });
+
+  it("moves an attached stirge with its target and detaches after draining at least 10 HP", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "stirge", count: 1 }], layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const attached = resolveMonsterTurn(combat, seq(0.9, 0))!;
+    const [stirge, target] = attached.state.combatants;
+    expect(stirge).toMatchObject({ zoneId: target.zoneId, bloodDrain: { targetId: target.id, drained: 0 } });
+    expect(attachedStirgesInReach(attached.state, target)).toEqual([stirge]);
+    const moved = resolvePlayerMove(attached.state, target, "exit", seq(0.9));
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    expect(moved.reactions).toEqual([]);
+    expect(moved.state.combatants[0].zoneId).toBe("exit");
+    const drained = resolveMonsterTurn(advanceTurn(moved.state).state, seq(0.9))!;
+    expect(drained.state.combatants[0].bloodDrain?.drained).toBe(7);
+    const detached = resolveMonsterTurn(advanceTurn(drained.state).state, seq(0.9))!;
+    expect(detached.state.combatants[0].bloodDrain).toBeUndefined();
+    expect(detached.log).toContain("and detaches");
+  });
+
+  it("lets a boar survive one finishing blow of at most 7 damage", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "boar", count: 1 }], rng: seq(0, 0.99) });
+    const boar = { ...combat.combatants[0], hp: 5 };
+    const first = resolveCombatDamage(boar, 7);
+    expect(first).toMatchObject({ relentless: true, target: { hp: 1, relentlessSpent: true } });
+    expect(resolveCombatDamage(first.target, 1).target.hp).toBe(0);
+    expect(resolveCombatDamage(boar, 8).target.hp).toBe(0);
+  });
+
+  it("follows a panther's charging claw with a bonus-action bite only if the target falls prone", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "panther", count: 1 }], layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const pinned = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    expect(pinned.log).toContain("with Claw");
+    expect(pinned.action?.knockdown).toMatchObject({ dc: 12, save: { success: false } });
+    expect(pinned.state.turn?.pounceTargetId).toBe(hero.id);
+    const bite = resolveMonsterTurn(pinned.state, seq(0.9, 0))!;
+    expect(bite.log).toContain("with Bite");
+    expect(bite.state.combatants[bite.state.turnIndex].id).toBe(hero.id);
+    const stood = resolveMonsterTurn(combat, seq(0.9, 0, 0.9))!;
+    expect(stood.action?.knockdown?.save?.success).toBe(true);
+    expect(stood.state.turn?.pounceTargetId).toBeUndefined();
+  });
+
+  it("wakes a hero hit by sprite venom when they take damage, keeping the poison", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "sprite", count: 1 }], layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const result = resolveMonsterTurn(combat, seq(0.9, 0))!;
+    expect(result.action?.venom).toMatchObject({ unconscious: true, rounds: 10 });
+    const poisoned = result.state.combatants[1];
+    expect(venomSleepTargets(result.state, { ...poisoned, id: "helper" })).toEqual([poisoned]);
+    const immune = resolveCombatDamage(poisoned, 0);
+    expect(immune.target.venom?.sleepUntilRound).toBe(11);
+    const awake = resolveCombatDamage(poisoned, 1).target;
+    expect(combatConditions(awake)).toContain("poisoned");
+    expect(combatConditions(awake)).not.toContain("unconscious");
+  });
+
+  it("weakens a swarm at half HP, requires it to enter the target's zone, and prevents recovery", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "swarm_of_ravens", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const swarm = { ...combat.combatants[0], hp: 12 };
+    const state = { ...combat, combatants: [swarm, combat.combatants[1]] };
+    const result = resolveMonsterTurn(state, seq(0.9, 0.4))!;
+    expect(result.state.combatants[0].zoneId).toBe("party");
+    expect(result.action?.attack.damage?.expression).toBe("1d6");
+    expect(healHero(swarm, 4)).toBe(swarm);
+    expect(grantTemporaryHp(swarm, { amount: 4, expiresRound: 11 })).toBe(swarm);
+  });
+
+  it("rolls a violet fungus's attack count once for its turn", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "violet_fungus", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const first = resolveMonsterTurn(combat, seq(0.9, 0, 0.6))!;
+    expect(first.state.turn).toMatchObject({ monsterAttacks: 1, monsterAttackLimit: 3 });
+    const second = resolveMonsterTurn(first.state, seq(0.9, 0, 0))!;
+    expect(second.state.turn).toMatchObject({ monsterAttacks: 2, monsterAttackLimit: 3 });
+    const third = resolveMonsterTurn(second.state, seq(0.9, 0, 0))!;
+    expect(third.state.turn?.monsterAttackLimit).toBeUndefined();
+    expect(third.state.combatants[third.state.turnIndex].id).toBe(hero.id);
+  });
+
+  it("adds hobgoblin Martial Advantage only when an active ally threatens the target", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "hobgoblin", count: 1 }, { kind: "guard", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99, 0),
+    });
+    const allyPlaced = combat.combatants.map((actor) => actor.monsterKind === "guard" ? { ...actor, zoneId: "party" } : actor);
+    const supported = resolveMonsterTurn({ ...combat, combatants: allyPlaced }, seq(0.9, 0, 0, 0))!;
+    expect(supported.log).toContain("Martial Advantage adds 2");
+    expect(supported.action?.extraDamage?.damage).toBe(2);
+    const stunned = allyPlaced.map((actor) => actor.monsterKind === "guard" ? { ...actor, conditions: ["stunned"] } : actor);
+    expect(resolveMonsterTurn({ ...combat, combatants: stunned }, seq(0.9, 0))?.action?.extraDamage).toBeUndefined();
+  });
+
+  it("lets an orc use Aggressive to close beyond its walking budget before attacking", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "orc", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const result = resolveMonsterTurn(combat, seq(0.9, 0))!;
+    expect(result.log).toContain("uses Aggressive");
+    expect(result.log).toContain("moves 40 ft");
+    expect(result.log).toContain("with Greataxe");
+  });
+
+  it("uses swim movement for a giant sea horse's charge and lets a warhorse follow up with Hooves", () => {
+    const hero = { ...character, hp: 80, maxHp: 80 };
+    const seaCombat = startCombat({
+      characters: [hero], monsters: [{ kind: "giant_sea_horse", count: 1 }],
+      layout: encounterLayout("submerged-grotto"), rng: seq(0, 0.99),
+    });
+    const seaCharge = resolveMonsterTurn(seaCombat, seq(0.9, 0, 0, 0, 0))!;
+    expect(seaCharge.action).toMatchObject({ extraDamage: { damage: 2 }, knockdown: { dc: 11 } });
+    const landCombat = startCombat({
+      characters: [hero], monsters: [{ kind: "warhorse", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const landed = resolveMonsterTurn(landCombat, seq(0.9, 0, 0, 0))!;
+    expect(landed.state.turn?.pounceTargetId).toBe(hero.id);
+    const followUp = resolveMonsterTurn(landed.state, seq(0.9, 0.9, 0, 0))!;
+    expect(followUp.log).toContain("with Hooves");
+    expect(followUp.state.turn?.pounceTargetId).toBeUndefined();
+  });
+
+  it("allows a repeat save against a deep gnome's dart without curing an independent venom", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "deep_gnome_svirfneblin", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const poisoned = resolveMonsterTurn(combat, seq(0.9, 0.9, 0, 0))!;
+    const victim = poisoned.state.combatants[1];
+    expect(combatSaveMode(combat.combatants[0], "wis", "spell")).toBe("advantage");
+    expect(combatSaveMode(combat.combatants[0], "con", "spell")).toBe("normal");
+    expect(victim.repeatingPoison).toMatchObject({ dc: 12, expiresRound: 11 });
+    const advance = advanceTurn({ ...poisoned.state, combatants: [poisoned.state.combatants[0],
+      { ...victim, venom: { expiresRound: 11 } }] }, seq(0.9));
+    expect(advance.conditionSaves?.[0]).toMatchObject({ effect: "poison", save: { success: true } });
+    expect(advance.state.combatants[1].repeatingPoison).toBeUndefined();
+    expect(combatConditions(advance.state.combatants[1])).toContain("poisoned");
+  });
+
+  it("stabilizes a hero only if the giant wasp's poison dealt the finishing damage", () => {
+    const attack = (hp: number) => {
+      const combat = startCombat({
+        characters: [{ ...character, hp, maxHp: 8 }], monsters: [{ kind: "giant_wasp", count: 1 }],
+        layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+      });
+      return resolveMonsterTurn(combat, seq(0.9, 0, 0, 0.9, 0.9, 0.9))!;
+    };
+    const result = attack(4);
+    const victim = result.state.combatants[1];
+    expect(victim).toMatchObject({ hp: 0, life: { status: "stable" }, venom: { paralyzedUntilRound: 601 } });
+    expect(combatConditions(heal(victim, 1))).toEqual(expect.arrayContaining(["poisoned", "paralyzed"]));
+    expect(combatConditions(clearCombatConditions(victim, ["poisoned"]).actor)).not.toContain("paralyzed");
+    expect(attack(2).state.combatants[1].venom).toBeUndefined();
+  });
+
+  it("restrains on a cockatrice bite and resolves petrification only on the follow-up save", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "cockatrice", count: 1 }], layout: encounterLayout("close-quarters"),
+      rng: seq(0, 0.99),
+    });
+    const bitten = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    expect(bitten.action?.ailment?.condition).toBe("restrained");
+    const escaped = advanceTurn(bitten.state, seq(0.99));
+    expect(combatConditions(escaped.state.combatants[1])).not.toContain("restrained");
+    const petrified = advanceTurn(bitten.state, seq(0));
+    expect(petrified.conditionSaves?.[0]).toMatchObject({ effect: "cockatrice_bite", petrified: true });
+    const victim = petrified.state.combatants[1];
+    expect(combatConditions(victim)).toContain("petrified");
+    expect(combatConditions(victim)).not.toContain("restrained");
+    expect(resolveCombatDamage(victim, 6, false, seq(0), "slashing").damage).toBe(3);
+    expect(resolveCombatDamage(victim, 6, false, seq(0), "poison").damage).toBe(0);
+  });
+
+  it("uses ghoul paralysis against a human but not an elf", () => {
+    const create = (hero: Character) => startCombat({
+      characters: [hero], monsters: [{ kind: "ghoul", count: 1 }], layout: encounterLayout("close-quarters"),
+      rng: seq(0, 0.99),
+    });
+    const human = resolveMonsterTurn(create(character), seq(0.9, 0, 0, 0))!;
+    expect(human.action?.ailment?.condition).toBe("paralyzed");
+    expect(combatConditions(advanceTurn(human.state, seq(0.99)).state.combatants[1])).not.toContain("paralyzed");
+    const elf = resolveMonsterTurn(create({ ...character, lineage: { key: "high_elf" } }), seq(0.9, 0, 0, 0))!;
+    expect(elf.action?.ailment).toBeUndefined();
+  });
+
+  it("rolls a repeat Dexterity save to clear a dust mephit's non-damaging breath", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "dust_mephit", count: 1 }], layout: encounterLayout("close-quarters"),
+      rng: seq(0, 0.99),
+    });
+    const blinded = resolveMonsterTurn(combat, seq(0))!;
+    expect(blinded.breath).toMatchObject({ ability: "Blinding Breath", targets: [{ condition: "blinded", damage: 0 }] });
+    expect(blinded.breath?.damageRoll).toBeUndefined();
+    const cleared = advanceTurn(blinded.state, seq(0.99));
+    expect(cleared.conditionSaves?.[0]).toMatchObject({ effect: "blinding_breath", save: { success: true } });
+    expect(combatConditions(cleared.state.combatants[1])).not.toContain("blinded");
+  });
+
+  it("lights an active magmin and applies its physical resistance only to nonmagical weapons", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "magmin", count: 1 }], layout: encounterLayout("close-quarters"),
+      rng: seq(0, 0.99),
+    });
+    const result = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    const magmin = result.state.combatants[0];
+    expect(result.log).toContain("ignites");
+    expect(encounterIllumination(result.state, magmin.zoneId!)).toBe("bright");
+    expect(resolveCombatDamage(magmin, 4, false, seq(0), "slashing", result.state, true).damage).toBe(2);
+    expect(resolveCombatDamage(magmin, 4, false, seq(0), "slashing", result.state).damage).toBe(4);
+  });
+
+  it("lets a bugbear use Surprise Attack after the surprised hero's first turn has passed", () => {
+    const hero = { ...character, hp: 60, maxHp: 60 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "bugbear", count: 1 }], layout: encounterLayout("close-quarters"),
+      surprise: { heroIds: [hero.id], monsterIndices: [] }, rng: seq(0.99, 0),
+    });
+    const ready = advanceTurn(combat).state;
+    expect(ready.combatants[0].surprised).toBeUndefined();
+    const result = resolveMonsterTurn(ready, seq(0.9, 0, 0, 0))!;
+    expect(result.action).toMatchObject({ surpriseAttack: true, extraDamage: { damage: 2 } });
+    expect(result.state.combatants[1].surpriseAttackSpent).toBe(true);
   });
 
   it("applies save-based venom separately from critical weapon dice and the poisoned condition", () => {
@@ -1871,7 +2228,7 @@ describe("deterministic monster turns", () => {
     };
     const first = resolveMonsterTurn(combat, seq(0, 0, 0, 0, 0, 0.45), undefined, undefined, undefined,
       (target) => target.id === "pc-2" ? 2 : 0)!;
-    expect(first.breath?.damageRoll.rolls).toEqual([1, 1, 1, 1]);
+    expect(first.breath?.damageRoll?.rolls).toEqual([1, 1, 1, 1]);
     expect(first.breath?.targets.map(({ damage }) => damage)).toEqual([4, 2]);
     expect(first.state.combatants[0].breathSpent).toBe(true);
 
