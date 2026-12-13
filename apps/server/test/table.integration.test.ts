@@ -3953,7 +3953,7 @@ describe("campaign journal", () => {
     assert.equal((rested.body as Character).supplies?.hitDiceSpent, 1);
   });
 
-  it("reveals only travelled areas and records quest progress across restores", async () => {
+  it("reveals only travelled areas, keeps discovery notes private, and records quest progress across restores", async () => {
     const created = await api("POST", "/api/campaigns", {
       body: { setting: "A flooded village", tone: "hopeful" },
     });
@@ -3964,6 +3964,9 @@ describe("campaign journal", () => {
     });
     const player = joined.body as SessionResponse;
     assert.deepEqual(player.state.play.progress.areas.map(({ id }) => id), ["inn"]);
+    assert.deepEqual(player.state.play.openingArea, {
+      name: "Drowned Lantern", description: "A warm inn with rain hammering the shutters.",
+    });
     assert.equal(player.state.play.progress.quests[0].status, "active");
     const update = (body: unknown, token = host.token) =>
       api("PATCH", "/api/table/progress", { token, body });
@@ -3972,9 +3975,15 @@ describe("campaign journal", () => {
     assert.equal((await update({ ...travel, areaId: "bell" })).status, 409);
     assert.equal((await update(travel)).status, 200);
     assert.equal((await update(travel)).status, 409);
-    const travelled = (await table(player.token)).play.progress;
+    const arrived = await table(player.token);
+    const travelled = arrived.play.progress;
     assert.equal(travelled.currentAreaId, "marsh");
-    assert.deepEqual(travelled.areas.map(({ id }) => id), ["inn", "marsh"]);
+    assert.deepEqual(travelled.areas, [
+      { id: "inn", name: "Drowned Lantern" },
+      { id: "marsh", name: "Marsh Causeway" },
+    ]);
+    assert.equal(arrived.plan, undefined);
+    assert.doesNotMatch(arrived.messages.at(-1)?.content ?? "", /current reverse/);
     assert.deepEqual(travelled.paths, [{ from: "inn", to: "marsh" }]);
 
     const questId = travelled.quests[0].id;
@@ -3988,7 +3997,9 @@ describe("campaign journal", () => {
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(imported.status, 201);
-    assert.deepEqual((imported.body as SessionResponse).state.play.progress, { ...live, storyStages: [null] });
+    const restored = (imported.body as SessionResponse).state;
+    assert.deepEqual(restored.play.progress, { ...live, storyStages: [null] });
+    assert.match(restored.plan?.areas.find(({ id }) => id === "marsh")?.discovery ?? "", /current reverse/);
   });
 });
 
@@ -4143,10 +4154,11 @@ it("waits for the host and delivers the opening and resume to connected players"
     assert.equal(play.session.number, 1);
     assert.equal(play.openingArea?.name, "Drowned Lantern");
     const { message } = await nextEvent(reader, "message");
-    assert.match(message.content, /^\*\*The world\*\*[\s\S]*\*\*Opening scene\*\*[\s\S]*Marsh Hero 0, an Elf ranger[\s\S]*Marsh Hero 1, an Elf ranger[\s\S]*A deep bell note/);
+    assert.match(message.content, /^\*\*The world\*\*[\s\S]*\*\*Opening scene\*\*[\s\S]*Marsh Hero 0, an Elf ranger[\s\S]*Marsh Hero 1, an Elf ranger[\s\S]*There's soup if you'd like it/);
     assert.ok(message.narration?.length);
     const spoken = message.narration.join("\n");
-    assert.match(spoken, /Drowned Lantern[\s\S]*Marsh Hero 0[\s\S]*Marsh Hero 1[\s\S]*A deep bell note/);
+    assert.match(spoken, /Drowned Lantern[\s\S]*Marsh Hero 0[\s\S]*Marsh Hero 1[\s\S]*There's soup if you'd like it/);
+    assert.doesNotMatch(spoken, /\bbell\b|runs backward|brother/i);
     assert.match(spoken, /Marsh Hero 0, an Elf ranger\. A green cloak hangs from her shoulders\. She grew up on a ferry\.[\s\S]*Marsh Hero 1/);
     assert.doesNotMatch(spoken, /(^|\n)(The world|Opening scene|The party|The story begins)(\n|$)|A secret past\./i);
   }));

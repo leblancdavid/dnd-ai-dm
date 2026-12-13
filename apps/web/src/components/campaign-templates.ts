@@ -13,7 +13,7 @@ export const CAMPAIGN_TEMPLATE_GROUPS: { name: string; templates: CampaignTempla
       {
         id: "missing-christmas-star", name: "The Missing Christmas Star",
         setting: "Snowbound Hollybrook on Christmas Eve", tone: "Cozy, whimsical, and hopeful",
-        premise: "Hollybrook's sleigh star is gone. Holly Teacup finds a red bow where it hung; a draft at the bakery pulls soot into the oven. Compare an old carol with marks on the cold hearths to rediscover the village's forgotten lantern relay. At the toy workshop, learn why Dotti borrowed the star for Pip and what is feeding the soot creature. Can the party guide the sleigh by midnight and keep Pip warm? Relighting the relay and carrying the star home should have different costs.",
+        premise: "Start with sweet bread and neighbors in the bakery. Exploring the bakery reveals soot drawn into the oven; visiting the square reveals the missing star and Holly Teacup's red bow. Either lead can come first. Ask locals how the star guides the midnight sleigh. Compare a carol with cold hearth marks to recover the lantern relay. At the toy workshop learn why Dotti borrowed the star for Pip and what feeds the soot creature. Relighting the relay and returning the star have different costs.",
       },
     ],
   },

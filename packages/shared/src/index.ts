@@ -907,7 +907,7 @@ export const ScenarioSchema = z.object({
     .string().trim().min(1)
     .describe("Second-person read-aloud narration establishing the party's immediate surroundings and shared situation before character introductions"),
   openingHook: z.string().trim().min(1)
-    .describe("The read-aloud event after character introductions that shows the immediate problem and gives players something to investigate"),
+    .describe("A short read-aloud beat after character introductions inviting the party to engage with the starting area; by default at most one subtle hint"),
   openingDecision: OpeningDecisionSchema.optional()
     .describe("One question and two to four suggested actions tied to the immediate opening scene"),
   quest: z.string().trim().min(1).max(300).describe("The public starting journal objective, based on what players know from the opening"),

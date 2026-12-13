@@ -344,7 +344,7 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(opening.getByRole("button", { name: "Send secret action" })).toBeVisible();
   await privacy.click();
   await expect(privacy).toHaveAttribute("aria-pressed", "false");
-  const suggestion = "Ask Mara about her brother";
+  const suggestion = "Ask Mara about the town";
   const characterTab = page.getByRole("tab", { name: "Character" });
   const storyTab = page.getByRole("tab", { name: "Story", exact: true });
   const waitingBadges = page.locator(".party-member").getByText("Awaiting response", { exact: true });
@@ -631,7 +631,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   }
   allowOpeningAudio.resolve();
   for (const { viewer } of players) {
-    await viewer.getByRole("button", { name: "Ask Mara about her brother" }).click();
+    await viewer.getByRole("button", { name: "Ask Mara about the town" }).click();
   }
   expect(await firstTurnRequest.promise).toBe(true);
   await Promise.all(players.map(async ({ viewer }) => {
@@ -660,8 +660,8 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   allowTurnAudio.resolve();
   for (const { viewer } of players) {
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeVisible();
-    await expect(viewer.getByText("Scout’s plan: “Ask Mara about her brother”", { exact: true })).toBeVisible();
-    await expect(viewer.getByText("Lookout’s plan: “Ask Mara about her brother”", { exact: true })).toBeVisible();
+    await expect(viewer.getByText("Scout’s plan: “Ask Mara about the town”", { exact: true })).toBeVisible();
+    await expect(viewer.getByText("Lookout’s plan: “Ask Mara about the town”", { exact: true })).toBeVisible();
     await expect(viewer.getByText(/You hear a bell ring under the marsh/)).toBeVisible();
   }
   expect(playerAudioRequests).toBe(0);
@@ -760,7 +760,7 @@ test("only the DM can restart the story and return connected players to the lobb
   expect(reset.characters).toEqual([scout]);
   await dm.getByRole("button", { name: "Start session", exact: true }).click();
   await expect(feed.getByText("Opening scene", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Ask Mara about her brother" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ask Mara about the town" })).toBeVisible();
   const replay = await json<TableState>(await request.get("/api/table", { headers }));
   expect(replay.play.progress.quests).toEqual(before.play.progress.quests);
   await dm.close();

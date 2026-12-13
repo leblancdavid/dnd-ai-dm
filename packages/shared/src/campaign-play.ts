@@ -117,6 +117,7 @@ export const CampaignBlueprintSchema = z.object({
     id: key,
     name: detail,
     description: detail,
+    discovery: detail.optional().describe("Private first-visit preparation: what heroes can interact with on arrival and what different approaches reveal"),
   })).min(1).max(16),
   routes: z.array(z.object({ from: key, to: key, description: detail })).max(40),
   mainStory: z.object({

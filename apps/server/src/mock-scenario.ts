@@ -9,9 +9,18 @@ type Milestone = Blueprint["mainStory"]["milestones"][number];
 type Scene = Omit<Encounter, "prep" | "monsterKeys"> & Pick<Encounter["prep"], "trigger" | "aftermath">;
 
 const openingAreas = [
-  { id: "inn", name: "Drowned Lantern", description: "A warm inn with rain hammering the shutters." },
-  { id: "marsh", name: "Marsh Causeway", description: "A narrow path through standing water." },
-  { id: "bell", name: "Bell Chamber", description: "A flooded vault beneath the marsh." },
+  {
+    id: "inn", name: "Drowned Lantern", description: "A warm inn with rain hammering the shutters.",
+    discovery: "Ask Mara about the painted window lamp to learn how locals mark safe landings. Talk to the ferrymen at the net to hear where the old road crosses the water.",
+  },
+  {
+    id: "marsh", name: "Marsh Causeway", description: "A narrow path through standing water.",
+    discovery: "Read the old watch post's painted arrows to locate a higher path. Watch the reeds by a half-submerged marker to see the current reverse on a bell toll.",
+  },
+  {
+    id: "bell", name: "Bell Chamber", description: "A flooded vault beneath the marsh.",
+    discovery: "From the threshold, study the stone rail to find a covered approach. Watch the cracks in the wall during a toll to see them briefly close.",
+  },
 ];
 
 const approachPuzzles: Blueprint["preparation"]["puzzles"] = [
@@ -158,14 +167,12 @@ const simplerOpenings = {
   youth: {
     worldIntroduction: "The seas shape life in Estrel. In Alderreach, a country on the continent of Veyra, people watch the rivers rise and fall with the seasons. In the Reedwater Marsh, villages sit on patches of high ground. Raised roads link them, but heavy rain can cover the roads. Most families fish or carry travelers by boat. At dusk, they put lamps in their windows to help boats find land.",
     openingScene: "As night falls, you wait out the rain at the Drowned Lantern inn. Inside, you smell smoke and cooking onions. Two boatmen fix a net by the fire. A woman in a blue apron puts a lamp in the window and looks out at the old road.",
-    openingHook: "A low bell rings out in the marsh. For a moment, the water outside flows backward. The boatmen stop talking. The woman turns to you. “I'm Mara Vell. My brother followed that sound down the old road. He never came back. Please find out why the water is rising. If you find him, bring him home.”",
-    quest: "Find out how the bell is linked to the flood. Keep the water from reaching the town.",
+    openingHook: "The woman sets out some bowls. “I'm Mara Vell. There's soup if you'd like it.” One of the boatmen carries his net over to the window. “Better light here,” he says.",
   },
   children: {
     worldIntroduction: "Estrel is a world with wide seas. Across one sea is a land called Veyra. In Veyra is a country called Alderreach. When it rains there, the rivers rise. In a wet part of Alderreach called the Reedwater Marsh, people build their homes on high ground. A big rain can hide the roads under water.\n\nMany people catch fish or row boats. At night they put lamps in their windows. The lights show boats where to stop.",
     openingScene: "You wait for the rain to stop at an inn called the Drowned Lantern. An inn is a place where travelers can eat and sleep. You smell smoke and onions. Two people fix a fishing net by the fire. A woman in a blue apron puts a lamp in the window. She watches the old road.",
-    openingHook: "A bell rings far away. The water outside starts to flow backward. The room goes quiet. The woman turns to you. “I'm Mara Vell. My brother went to find that bell. He took the old road. He hasn't come home. Please find out why the water is rising. Can you bring my brother home?”",
-    quest: "Find out why the bell and the flood came together. Stop the water before it reaches the homes.",
+    openingHook: "The woman sets out some bowls. “I'm Mara Vell. Would you like some soup?” One of the men takes his net to the window so he can see it better.",
   },
 };
 
@@ -268,7 +275,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
 
   return {
     title: input.name || "The Bell Beneath the Marsh",
-    premise: "A drowned bell has begun ringing under the marsh as floodwater rises toward town. A local innkeeper asks you to find the source and stop the flood before the old road goes under. Her brother went to investigate and never came back.",
+    premise: "The Drowned Lantern offers travelers a warm place to wait out the rain. Inside, ferrymen mend their nets while the innkeeper lights the window lamp.",
     setting,
     tone,
     worldIntroduction: [
@@ -277,17 +284,17 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
       "Most families fish or ferry travelers. At dusk they set lamps in their windows to guide boats to solid ground.",
     ].join("\n\n"),
     openingScene: "By dusk, you're sharing shelter from the rain at the Drowned Lantern, a roadside inn. The common room smells of peat smoke and onions. Two ferrymen mend a net by the hearth. A woman in a blue apron sets a lamp on the sill and watches the old road.",
-    openingHook: "A deep bell note rolls in from the marsh. For a heartbeat, the water outside runs backward. The ferrymen fall silent. The woman turns. “I'm Mara Vell. My brother followed that sound down the old road and hasn't come back. Please, find what's happening out there before the water reaches the houses. If you see him, bring him home.”",
-    quest: "Find what connects the bell to the flood and protect the town before the next surge.",
+    openingHook: "The woman sets out some bowls. “I'm Mara Vell. There's soup if you'd like it.” A ferryman moves his net to the window, where the lamp throws more light on his work.",
+    quest: "Get to know the Drowned Lantern and the roads through the marsh.",
     ...(storyLanguage !== "adult" && simplerOpenings[storyLanguage]),
     openingDecision: {
       question: "What do you do first?",
       suggestions: storyLanguage === "children"
-        ? ["Ask Mara about her brother", "See how fast the water is rising", "Take the old road to look for the bell"]
-        : ["Ask Mara about her brother", "Check how quickly the road is flooding", "Follow the old road toward the bell"],
+        ? ["Ask Mara about the town", "See if the old road is safe", "Talk to the men fixing the net"]
+        : ["Ask Mara about the town", "Check whether the old road is safe", "Talk to the ferrymen mending the net"],
       suggestionChecks: [null, {
         skill: "survival", dc: 10,
-        reason: storyLanguage === "children" ? "See how fast the water is rising" : "Estimate how quickly the road is flooding",
+        reason: "Judge which stretches of the old road are safe in the rain",
       }, null],
     },
     hooks: [
@@ -381,9 +388,12 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
       ],
       encounters,
       oneOffRoute,
-      detourGuidance: oneOff
-        ? "If the party makes quick progress toward the chamber, bring The missing brother to their approach: a stranded punt has drifted to the last dry step. They can answer him or keep going without stopping. Travelers report bones climbing from the flood and carry evacuation warnings. If the heroes abandon the chamber, the seal breaks; evacuation can save people but leaves the streets flooded and the drowned dead loose."
-        : "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
+      detourGuidance: [
+        "The ferrymen explain which lights mark dry land; if asked about the crossing, one recalls a bell toll from the old road. At the roadside, the current briefly reverses when the bell tolls. Either lead can come first. If asked who took the road, Mara says her brother went to look for the bell. If the party lingers or goes elsewhere, a ferryman returns to warn that water has reached the lowest road marker.",
+        oneOff
+          ? "If the party makes quick progress toward the chamber, bring The missing brother to their approach: a stranded punt has drifted to the last dry step. They can answer him or keep going without stopping. Travelers report bones climbing from the flood and carry evacuation warnings. If the heroes abandon the chamber, the seal breaks; evacuation can save people but leaves the streets flooded and the drowned dead loose."
+          : "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
+      ].join(" "),
       preparation: {
         history: [
           { event: "A prior flood buried the town's bronze warning bell beneath the marsh.", presentDayImpact: "Its builders turned the buried bell into a seal, and Ansel's order still maintains it." },
