@@ -53,6 +53,7 @@ export interface Monster extends MonsterAttack {
   speed?: number;
   climbSpeed?: number;
   swimSpeed?: number;
+  flySpeed?: number;
   size?: "Tiny" | "Small" | "Large" | "Huge";
   passivePerception: number;
   stealth?: number;
@@ -74,6 +75,8 @@ export interface Monster extends MonsterAttack {
   nimbleEscape?: boolean;
   undeadFortitude?: boolean;
   blindsight?: number;
+  echolocation?: boolean;
+  flyby?: boolean;
   darkvision?: number;
   keenSenses?: readonly ("hearing" | "smell" | "sight")[];
   creatureType?: string;

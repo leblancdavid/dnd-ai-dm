@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern", "rocky-escarpment", "flooded-crossing", "snowbound-pass", "sunlit-clearing"]);
+export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern", "rocky-escarpment", "flooded-crossing", "snowbound-pass", "sunlit-clearing", "broken-bridge"]);
 export type EncounterPreset = z.infer<typeof EncounterPresetSchema>;
 
 const zoneId = z.string().min(1).max(80);
@@ -23,6 +23,7 @@ export const EncounterLayoutSchema = z.object({
     difficult: z.boolean().optional(),
     climb: z.literal(true).optional(),
     swim: z.literal(true).optional(),
+    fly: z.literal(true).optional(),
     blocksLineOfEffect: z.boolean().optional(),
   })).min(1).max(60),
   partyStart: zoneId,
@@ -38,8 +39,8 @@ export const EncounterLayoutSchema = z.object({
     ctx.addIssue({ code: "custom", message: "Encounter paths and starts must reference distinct, defined zones." });
     return;
   }
-  if (layout.paths.some(({ climb, swim }) => climb && swim)) {
-    ctx.addIssue({ code: "custom", path: ["paths"], message: "A path cannot require both climbing and swimming." });
+  if (layout.paths.some(({ climb, swim, fly }) => Number(Boolean(climb)) + Number(Boolean(swim)) + Number(Boolean(fly)) > 1)) {
+    ctx.addIssue({ code: "custom", path: ["paths"], message: "A path can require only one of climbing, swimming, or flying." });
   }
   const connected = new Set([layout.partyStart]);
   for (const _zone of layout.zones) {

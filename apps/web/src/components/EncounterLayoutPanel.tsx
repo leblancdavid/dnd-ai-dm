@@ -35,10 +35,11 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
       <details>
         <summary>Paths and distances</summary>
         <ul>
-          {layout.paths.map(({ from, to, feet, difficult, climb, swim, blocksLineOfEffect }, index) => (
+          {layout.paths.map(({ from, to, feet, difficult, climb, swim, fly, blocksLineOfEffect }, index) => (
             <li key={index}>{zones.get(from)} ↔ {zones.get(to)} · {feet} ft
               {climb ? " · climb" : ""}
               {swim ? " · swim" : ""}
+              {fly ? " · flight only" : ""}
               {difficult || isDifficultArea(combat, from) || isDifficultArea(combat, to) ? " · difficult terrain" : ""}
               {blocksLineOfEffect ? " · blocks direct attacks and spells" : ""}</li>
           ))}

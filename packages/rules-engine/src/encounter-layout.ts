@@ -8,6 +8,22 @@ import { monsterStats } from "./bestiary";
 import { combatConditions } from "./spell-conditions";
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
+  if (preset === "broken-bridge") return {
+    zones: [
+      { id: "exit", name: "Road", exit: true },
+      { id: "party", name: "Near bridgehead" },
+      { id: "bend", name: "Ravine path" },
+      { id: "enemy", name: "Far bridgehead" },
+    ],
+    paths: [
+      { from: "exit", to: "party", feet: 10 },
+      { from: "party", to: "enemy", feet: 20, fly: true },
+      { from: "party", to: "bend", feet: 25 },
+      { from: "bend", to: "enemy", feet: 25 },
+    ],
+    partyStart: "party",
+    enemyStart: "enemy",
+  };
   if (preset === "sunlit-clearing") {
     const approach = encounterLayout("open-approach");
     return {
@@ -126,11 +142,11 @@ export function suffersSunlightSensitivity(state: CombatState, actor: Combatant)
 }
 
 function adjacentPaths(layout: EncounterLayout, zoneId: string, clearPath = false) {
-  return layout.paths.flatMap(({ from, to, feet, difficult, climb, swim, blocksLineOfEffect }) => {
+  return layout.paths.flatMap(({ from, to, feet, difficult, climb, swim, fly, blocksLineOfEffect }) => {
     if (clearPath && blocksLineOfEffect) return [];
     const moveCost = difficult ? feet * 2 : feet;
-    if (from === zoneId) return [{ zoneId: to, feet, moveCost, climb, swim }];
-    if (to === zoneId) return [{ zoneId: from, feet, moveCost, climb, swim }];
+    if (from === zoneId) return [{ zoneId: to, feet, moveCost, climb, swim, fly, blocksLineOfEffect }];
+    if (to === zoneId) return [{ zoneId: from, feet, moveCost, climb, swim, fly, blocksLineOfEffect }];
     return [];
   });
 }
@@ -246,9 +262,13 @@ export function isHiddenFrom(target: Combatant, observer: Combatant): boolean {
 }
 
 export function canUseBlindsight(state: CombatState, observer: Combatant, target: Combatant): boolean {
-  const range = monsterStats(observer)?.blindsight;
+  const stats = monsterStats(observer);
+  const range = stats?.blindsight;
+  if (range === undefined) return false;
   const distance = encounterEffectDistance(state, observer, target);
-  return range !== undefined && distance !== null && distance <= range && !observer.conditions.includes("unconscious");
+  const conditions = combatConditions(observer);
+  return distance !== null && distance <= range && !conditions.includes("unconscious") &&
+    (!stats?.echolocation || !conditions.includes("deafened"));
 }
 
 /** Light spreads from each bearer along paths that admit line of effect. */
@@ -291,16 +311,22 @@ export function encounterSpeed(actor: Combatant): number {
   return actor.speed ?? monsterStats(actor)?.speed ?? 30;
 }
 
-type PathMode = "climb" | "swim";
+type PathMode = "climb" | "swim" | "fly";
 
 function specializedSpeed(actor: Combatant, mode?: PathMode): number | undefined {
   if (!mode) return undefined;
   const stats = monsterStats(actor);
+  if (mode === "fly") return stats?.flySpeed;
   return mode === "climb" ? stats?.climbSpeed : stats?.swimSpeed;
 }
 
-function pathMode(path: AdjacentPath): PathMode | undefined {
-  return path.climb ? "climb" : path.swim ? "swim" : undefined;
+function pathMode(actor: Combatant, path: AdjacentPath): PathMode | undefined {
+  if (path.climb) return "climb";
+  if (path.swim) return "swim";
+  const flySpeed = specializedSpeed(actor, "fly") ?? 0;
+  if (flySpeed > 0 && !actor.conditions.includes("prone") &&
+    (path.fly || (!path.blocksLineOfEffect && flySpeed > encounterSpeed(actor)))) return "fly";
+  return undefined;
 }
 
 export function effectiveSpeed(state: CombatState, actor: Combatant, mode?: PathMode): number {
@@ -334,10 +360,10 @@ export function isDifficultArea(state: CombatState, zoneId: string): boolean {
   return state.difficultAreas?.some(({ zoneIds }) => zoneIds.includes(zoneId)) ?? false;
 }
 
-function pathMovementCost(state: CombatState, actor: Combatant, from: string, path: AdjacentPath): number {
+function pathMovementCost(state: CombatState, actor: Combatant, from: string, path: AdjacentPath, mode: PathMode | undefined): number {
+  if (path.fly && mode !== "fly") return Infinity;
   const affected = isDifficultArea(state, from) || isDifficultArea(state, path.zoneId);
-  const terrainCost = affected ? path.feet * 2 : path.moveCost;
-  const mode = pathMode(path);
+  const terrainCost = mode === "fly" ? path.feet : affected ? path.feet * 2 : path.moveCost;
   const extraEffort = Boolean(mode && !specializedSpeed(actor, mode));
   const crawling = actor.conditions.includes("prone");
   return terrainCost + (Number(extraEffort) + Number(crawling)) * path.feet;
@@ -345,18 +371,20 @@ function pathMovementCost(state: CombatState, actor: Combatant, from: string, pa
 
 export function encounterMovementDistance(state: CombatState, actor: Combatant, from: string, to: string): number {
   return state.layout ? zoneDistance(state.layout, from, to, false,
-    (start, path) => pathMovementCost(state, actor, start, path)) : Infinity;
+    (start, path) => pathMovementCost(state, actor, start, path, pathMode(actor, path))) : Infinity;
 }
 
 export function encounterDestinations(state: CombatState, actor: Combatant) {
   const { layout } = state;
   if (!layout || !actor.zoneId) return [];
   const from = actor.zoneId;
-  return adjacentPaths(layout, from).map((path) => {
+  return adjacentPaths(layout, from).flatMap((path) => {
+    const mode = pathMode(actor, path);
+    const moveCost = pathMovementCost(state, actor, from, path, mode);
+    if (!Number.isFinite(moveCost)) return [];
     const zone = layout.zones.find(({ id }) => id === path.zoneId);
-    const moveCost = pathMovementCost(state, actor, from, path);
-    const movement = remainingMovement(state, actor, pathMode(path));
-    return { ...path, moveCost, movement, name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false };
+    const movement = remainingMovement(state, actor, mode);
+    return [{ ...path, moveCost, movement, flying: mode === "fly", name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false }];
   });
 }
 

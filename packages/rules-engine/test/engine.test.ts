@@ -630,6 +630,53 @@ describe("supplies and tactical effects", () => {
     expect(resolveMonsterTurn(start("wolf"), seq(0))?.log).toContain("moves 30 ft");
   });
 
+  it("uses a flight-only shortcut at flying speed and leaves the ground route available", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "eagle", count: 1 }],
+      layout: encounterLayout("broken-bridge"), rng: seq(0, 0.99),
+    });
+    const [eagle, hero] = combat.combatants;
+    expect(encounterDestinations(combat, eagle).find(({ fly }) => fly)).toMatchObject({
+      zoneId: "party", flying: true, moveCost: 20, movement: 60,
+    });
+    expect(encounterDestinations(combat, { ...eagle, conditions: ["prone"] }).some(({ fly }) => fly)).toBe(false);
+    expect(moveCombatant(combat, hero, "enemy").ok).toBe(false);
+    expect(encounterDestinations(combat, hero).some(({ zoneId }) => zoneId === "bend")).toBe(true);
+    expect(encounterEffectDistance(combat, eagle, hero)).toBe(20);
+    const result = resolveMonsterTurn(combat, seq(0.9));
+    expect(result?.state.combatants[0].zoneId).toBe("party");
+    expect(result?.log).toContain("moves 20 ft");
+  });
+
+  it("lets an owl fly out of reach without offering the opportunity attack a hawk would provoke", () => {
+    const takeTurn = (kind: "owl" | "hawk") => {
+      const combat = startCombat({
+        characters: [character, { ...character, id: "scout" }], monsters: [{ kind, count: 1 }],
+        layout: encounterLayout("broken-bridge"), rng: seq(0, 0, 0.99),
+      });
+      const [bird] = combat.combatants;
+      combat.combatants = combat.combatants.map((actor) => actor.id === "scout"
+        ? { ...actor, zoneId: "enemy", hiding: { from: [bird.id], stealth: 25 } } : actor);
+      return resolveMonsterTurn(combat, seq(0.9), undefined, undefined, () => true);
+    };
+    expect(takeTurn("hawk")?.state.pendingReaction).toMatchObject({ kind: "opportunity", targetId: "scout" });
+    const owl = takeTurn("owl");
+    expect(owl?.state.pendingReaction).toBeUndefined();
+    expect(owl?.state.combatants[0].zoneId).toBe("party");
+  });
+
+  it("lets a bat sense a creature in darkness through Echolocation until deafened", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "bat", count: 1 }],
+      layout: encounterLayout("unlit-cavern"), rng: seq(0, 0.99),
+    });
+    const [bat, hero] = combat.combatants;
+    const nearby = { ...hero, zoneId: "middle" };
+    expect(canSeeCombatant(combat, bat, hero)).toBe(false);
+    expect(canSeeCombatant(combat, bat, nearby)).toBe(true);
+    expect(canSeeCombatant(combat, { ...bat, conditions: ["deafened"] }, nearby)).toBe(false);
+  });
+
   it("applies save-based venom separately from critical weapon dice and the poisoned condition", () => {
     const hero = { ...character, hp: 100, maxHp: 100 };
     const combat = startCombat({

@@ -1159,7 +1159,7 @@ function pushFromArea(state: CombatState, source: Combatant, target: Combatant, 
   while (moved.zoneId && feet < limit) {
     const distance = encounterEffectDistance(state, source, moved) ?? Infinity;
     const paths = clearPathsFrom(state, moved.zoneId).filter((path) =>
-      path.feet <= limit - feet && (distance !== 0 || path.zoneId === toward) &&
+      !path.fly && path.feet <= limit - feet && (distance !== 0 || path.zoneId === toward) &&
       encounterEffectDistance(state, source, { ...moved, zoneId: path.zoneId }) === distance + path.feet);
     const next = paths.sort((a, b) => b.feet - a.feet)[0];
     if (!next) break;
@@ -1583,7 +1583,8 @@ function approachHero(
         .filter(({ remaining }) => remaining < distance)
         .sort((a, b) => a.path.moveCost + a.remaining - (b.path.moveCost + b.remaining))[0]?.path;
     if (!path) break;
-    const reactor = offerOpportunity && heroOpportunityAttackers(nextState, actor, path.zoneId).find(offerOpportunity);
+    const evadesOpportunity = path.flying && monsterStats(actor)?.flyby;
+    const reactor = !evadesOpportunity && offerOpportunity && heroOpportunityAttackers(nextState, actor, path.zoneId).find(offerOpportunity);
     const disengage = reactor && monsterStats(actor)?.nimbleEscape && spendBonusAction(turn);
     if (disengage && disengage.ok) {
       nextState = { ...nextState, turn: { ...disengage.turn, disengaged: true } };

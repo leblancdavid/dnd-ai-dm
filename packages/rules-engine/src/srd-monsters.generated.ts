@@ -197,6 +197,39 @@ export const SRD_MONSTERS = {
     "creatureType": "humanoid",
     "blurb": "Scimitar: 5 ft reach. Light Crossbow: 80/320 ft."
   },
+  "bat": {
+    "key": "bat",
+    "name": "Bat",
+    "hp": 1,
+    "ac": 12,
+    "xp": 10,
+    "strength": 2,
+    "dex": 15,
+    "speed": 5,
+    "flySpeed": 30,
+    "size": "Tiny",
+    "passivePerception": 11,
+    "saves": {
+      "str": -4,
+      "dex": 2,
+      "con": -1,
+      "int": -4,
+      "wis": 1,
+      "cha": -3
+    },
+    "blindsight": 60,
+    "keenSenses": [
+      "hearing"
+    ],
+    "attackBonus": 0,
+    "damage": "1",
+    "damageType": "piercing",
+    "meleeName": "Bite",
+    "meleeReach": 5,
+    "echolocation": true,
+    "creatureType": "beast",
+    "blurb": "Bite: 5 ft reach. Fly: 30 ft. Keen hearing. Echolocation."
+  },
   "berserker": {
     "key": "berserker",
     "name": "Berserker",
@@ -561,6 +594,37 @@ export const SRD_MONSTERS = {
     "meleeReach": 5,
     "creatureType": "beast",
     "blurb": "Hooves: 5 ft reach."
+  },
+  "eagle": {
+    "key": "eagle",
+    "name": "Eagle",
+    "hp": 3,
+    "ac": 12,
+    "xp": 10,
+    "strength": 6,
+    "dex": 15,
+    "speed": 10,
+    "flySpeed": 60,
+    "size": "Small",
+    "passivePerception": 14,
+    "saves": {
+      "str": -2,
+      "dex": 2,
+      "con": 0,
+      "int": -4,
+      "wis": 2,
+      "cha": -2
+    },
+    "keenSenses": [
+      "sight"
+    ],
+    "attackBonus": 4,
+    "damage": "1d4+2",
+    "damageType": "slashing",
+    "meleeName": "Talons",
+    "meleeReach": 5,
+    "creatureType": "beast",
+    "blurb": "Talons: 5 ft reach. Fly: 60 ft. Keen sight."
   },
   "fire_giant": {
     "key": "fire_giant",
@@ -1024,6 +1088,37 @@ export const SRD_MONSTERS = {
     "creatureType": "humanoid",
     "blurb": "Longsword: 5 ft reach. Shortsword: 5 ft reach. Heavy Crossbow: 100/400 ft. Multiattack: Longsword, then Longsword, then Shortsword. Fire Breath: 15 ft cone; recharge 5–6. Darkvision: 60 ft."
   },
+  "hawk": {
+    "key": "hawk",
+    "name": "Hawk",
+    "hp": 1,
+    "ac": 13,
+    "xp": 10,
+    "strength": 5,
+    "dex": 16,
+    "speed": 10,
+    "flySpeed": 60,
+    "size": "Tiny",
+    "passivePerception": 14,
+    "saves": {
+      "str": -3,
+      "dex": 3,
+      "con": -1,
+      "int": -4,
+      "wis": 2,
+      "cha": -2
+    },
+    "keenSenses": [
+      "sight"
+    ],
+    "attackBonus": 5,
+    "damage": "1",
+    "damageType": "slashing",
+    "meleeName": "Talons",
+    "meleeReach": 5,
+    "creatureType": "beast",
+    "blurb": "Talons: 5 ft reach. Fly: 60 ft. Keen sight."
+  },
   "hell_hound": {
     "key": "hell_hound",
     "name": "Hell Hound",
@@ -1345,6 +1440,41 @@ export const SRD_MONSTERS = {
       "poisoned"
     ],
     "blurb": "Morningstar: 5 ft reach. Darkvision: 60 ft. Undead Fortitude."
+  },
+  "owl": {
+    "key": "owl",
+    "name": "Owl",
+    "hp": 1,
+    "ac": 11,
+    "xp": 10,
+    "strength": 3,
+    "dex": 13,
+    "speed": 5,
+    "flySpeed": 60,
+    "size": "Tiny",
+    "passivePerception": 13,
+    "stealth": 3,
+    "saves": {
+      "str": -4,
+      "dex": 1,
+      "con": -1,
+      "int": -4,
+      "wis": 1,
+      "cha": -2
+    },
+    "darkvision": 120,
+    "keenSenses": [
+      "hearing",
+      "sight"
+    ],
+    "attackBonus": 3,
+    "damage": "1",
+    "damageType": "slashing",
+    "meleeName": "Talons",
+    "meleeReach": 5,
+    "flyby": true,
+    "creatureType": "beast",
+    "blurb": "Talons: 5 ft reach. Darkvision: 120 ft. Fly: 60 ft. Keen hearing and sight. Flyby."
   },
   "owlbear": {
     "key": "owlbear",
@@ -1788,6 +1918,38 @@ export const SRD_MONSTERS = {
     ],
     "creatureType": "humanoid",
     "blurb": "Longsword: 5 ft reach. Shortsword: 5 ft reach. Heavy Crossbow: 100/400 ft. Multiattack: Longsword, then Longsword, then Shortsword."
+  },
+  "vulture": {
+    "key": "vulture",
+    "name": "Vulture",
+    "hp": 5,
+    "ac": 10,
+    "xp": 10,
+    "strength": 7,
+    "dex": 10,
+    "speed": 10,
+    "flySpeed": 50,
+    "passivePerception": 13,
+    "saves": {
+      "str": -2,
+      "dex": 0,
+      "con": 1,
+      "int": -4,
+      "wis": 1,
+      "cha": -3
+    },
+    "keenSenses": [
+      "sight",
+      "smell"
+    ],
+    "attackBonus": 2,
+    "damage": "1d4",
+    "damageType": "piercing",
+    "meleeName": "Beak",
+    "meleeReach": 5,
+    "packTactics": true,
+    "creatureType": "beast",
+    "blurb": "Beak: 5 ft reach. Fly: 50 ft. Keen sight and smell. Pack Tactics."
   },
   "weasel": {
     "key": "weasel",

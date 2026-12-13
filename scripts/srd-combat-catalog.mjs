@@ -14,6 +14,8 @@ const traits = {
   "Sunlight Sensitivity": { flag: "sunlightSensitivity", text: /^While in sunlight, the kobold has disadvantage on attack rolls, as well as on Wisdom \(Perception\) checks that rely on sight\.$/ },
   "Undead Fortitude": { flag: "undeadFortitude", text: /^If damage reduces the zombie to 0 hit points, it must make a Constitution saving throw with a DC of 5\+the damage taken, unless the damage is radiant or from a critical hit\. On a success, the zombie drops to 1 hit point instead\.$/ },
   Illumination: { flag: "illumination", text: /^The beetle sheds bright light in a 10-foot radius and dim light for an additional 10 ft\.\.?$/ },
+  Echolocation: { flag: "echolocation", text: /^The bat can't use its blindsight while deafened\.$/ },
+  Flyby: { flag: "flyby", text: /^The owl doesn't provoke opportunity attacks when it flies out of an enemy's reach\.$/ },
 };
 const meleeAttack = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one (?:target|creature)\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage\.$/;
 const flatMeleeAttack = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one (?:target|creature)\. Hit: (\d{1,3}) (\w+) damage\.$/;
@@ -25,6 +27,7 @@ const twoClawGrab = /, and the target is grappled \(escape DC (\d+)\)\. The \w+ 
 const breathAttack = /^The .+ exhales .+ in a (\d+)-foot (cone|line)\. Each creature in that area must make a DC (\d+) (Dexterity|Constitution) saving throw, taking \d+ \((\d+d\d+)\) (\w+) damage on a failed save, or half as much damage on a successful one\.$/;
 const keenSenses = {
   "Keen Hearing": { text: "hearing", senses: ["hearing"] },
+  "Keen Sight": { text: "sight", senses: ["sight"] },
   "Keen Smell": { text: "smell", senses: ["smell"] },
   "Keen Hearing and Smell": { text: "hearing or smell", senses: ["hearing", "smell"] },
   "Keen Hearing and Sight": { text: "hearing or sight", senses: ["hearing", "sight"] },
@@ -107,8 +110,10 @@ function buildMonster(monster) {
   const speed = distance(monster.speed.walk);
   const climbSpeed = distance(monster.speed.climb);
   const swimSpeed = distance(monster.speed.swim);
+  // Audit flying stat blocks in CR order. Other flight profiles remain subject to review.
+  const flySpeed = monster.challenge_rating === 0 ? distance(monster.speed.fly) : undefined;
   const modes = Object.keys(monster.speed);
-  const supportedSpeeds = { walk: speed, climb: climbSpeed, swim: swimSpeed };
+  const supportedSpeeds = { walk: speed, climb: climbSpeed, swim: swimSpeed, fly: flySpeed };
   if (!(speed > 0) || modes.some((mode) => !(supportedSpeeds[mode] > 0))) {
     blockers.push(`movement: ${modes.join(", ")}`);
   }
@@ -242,7 +247,7 @@ function buildMonster(monster) {
   return {
     monster: {
       key, name: monster.name, hp: monster.hit_points, ac: armor.value, xp: monster.xp,
-      strength: monster.strength, dex: monster.dexterity, speed, climbSpeed, swimSpeed,
+      strength: monster.strength, dex: monster.dexterity, speed, climbSpeed, swimSpeed, flySpeed,
       ...(monster.size !== "Medium" && { size: monster.size }),
       passivePerception, stealth, saves, ...senses,
       ...(keen.size && { keenSenses: [...keen] }),
@@ -261,7 +266,8 @@ function buildMonster(monster) {
         teleport && `Teleport: up to ${teleport.range} ft with one bite; recharge ${teleport.recharge}–6.`,
         senses.darkvision && `Darkvision: ${senses.darkvision} ft.`,
         climbSpeed && `Climb: ${climbSpeed} ft.`,
-        swimSpeed && `Swim: ${swimSpeed} ft.`,
+         swimSpeed && `Swim: ${swimSpeed} ft.`,
+         flySpeed && `Fly: ${flySpeed} ft.`,
         keen.size && `Keen ${[...keen].join(" and ")}.`,
         ...Object.entries(traits).filter(([, { flag }]) => flags[flag]).map(([name]) => `${name}.`)].filter(Boolean).join(" "),
     },
