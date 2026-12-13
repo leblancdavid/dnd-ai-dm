@@ -75,6 +75,59 @@ test("older story entries load on demand from the History tab", async ({ page, r
   await expect(page.locator("#view-History").getByText(`Log entry ${STORY_PAGE_SIZE}`, { exact: true })).toBeVisible();
 });
 
+test("story accordions explain saved checks and notes in table language", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A mountain trail", tone: "eerie" },
+  }));
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` },
+    data: { status: "active" },
+  }));
+  const backup = await json<Record<string, unknown>>(await request.get("/api/table/export", {
+    headers: { authorization: `Bearer ${host.token}` },
+  }));
+  const reason = "Trace the freshest marks through falling snow";
+  const fact = "The tracks lead toward the abandoned watchtower.";
+  const characterId = "347cd141-d2c5-435d-aa05-57e68e36dfa4";
+  const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", {
+    data: { ...backup, messages: [{
+      id: "trail-check", campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", content: "Gudrun points toward the watchtower.",
+      createdAt: new Date().toISOString(),
+      toolEvents: [
+        {
+          name: "ability_check",
+          input: { characterId, skill: "survival", reason, dc: 12 },
+          result: {
+            ok: true,
+            summary: `Gudrun Wyrdhammer — Survival check for "${reason}": d20 9+1 = 10 vs DC 10 — SUCCESS`,
+            check: { natural: 9, discarded: null, modifier: 1, total: 10, dc: 10, success: true },
+            proficient: false,
+          },
+        },
+        { name: "remember", input: { fact }, result: { ok: true, summary: `Remembered: ${fact}` } },
+      ],
+    }] },
+  }));
+  await openTable(page, restored);
+  await page.getByRole("tab", { name: "History" }).click();
+  const history = page.locator("#view-History");
+  const check = history.locator(".tool-chip").filter({ hasText: "Ability check" });
+  const checkHeading = check.locator("summary");
+  await expect(checkHeading).toContainText("Check · d20+1");
+  await checkHeading.focus();
+  await checkHeading.press("Enter");
+  await expect(check.getByText(reason, { exact: true })).toBeVisible();
+  await expect(check.getByText("Success against DC 10", { exact: true })).toBeVisible();
+  await expect(check.getByText("Not proficient", { exact: true })).toBeVisible();
+
+  const note = history.locator(".tool-chip").filter({ hasText: "Noted" });
+  await note.locator("summary").click();
+  await expect(note.locator(".tool-detail")).toHaveText(fact);
+  await expect(history.locator(".tool-chip pre")).toHaveCount(0);
+  await expect(check).not.toContainText(characterId);
+});
+
 test("the current scene illustration stays centered as the narration grows", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A marsh inn", tone: "eerie" },

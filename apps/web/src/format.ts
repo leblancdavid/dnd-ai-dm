@@ -1,4 +1,4 @@
-import type { LifeState } from "@dnd/shared";
+import { ABILITY_LABELS, SKILL_LABELS, type LifeState, type ToolEvent } from "@dnd/shared";
 
 export function lifeLabel(life: LifeState | undefined): string {
   if (!life) return "";
@@ -70,15 +70,15 @@ const TOOL_LABELS: Record<string, string> = {
 export function toolLabel(name: string): string {
   return Object.hasOwn(TOOL_LABELS, name)
     ? TOOL_LABELS[name]
-    : name.replace(/_/g, " ");
+    : name.replace(/[_-]/g, " ").replace(/^\w/, (letter) => letter.toUpperCase());
 }
 
 export function toolSummary(result: unknown): string | null {
   if (typeof result === "string") return result;
   if (!result || typeof result !== "object") return null;
   const record = result as Record<string, unknown>;
-  if (typeof record.summary === "string") return record.summary;
   if (typeof record.error === "string") return record.error;
+  if (typeof record.summary === "string") return record.summary;
   return null;
 }
 
@@ -86,4 +86,56 @@ export function toolFailed(result: unknown): boolean {
   if (!result || typeof result !== "object") return false;
   const record = result as Record<string, unknown>;
   return record.ok === false || typeof record.error === "string";
+}
+
+function toolRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined;
+}
+
+function namedValue<T extends string>(labels: Record<T, string>, value: unknown): string | undefined {
+  return typeof value === "string" && Object.hasOwn(labels, value) ? labels[value as T] : undefined;
+}
+
+export function toolDetails({ name, input, result }: ToolEvent) {
+  const request = toolRecord(input);
+  const data = toolRecord(result);
+  const failed = toolFailed(result);
+  const note = name === "remember" && typeof request?.fact === "string" ? request.fact : null;
+  const summary = (!failed && note) || toolSummary(result) || (failed ? "Could not resolve this action." : null);
+  const facts: { label: string; value: string }[] = [];
+  const add = (label: string, value: unknown) => {
+    if (typeof value === "string" && value.trim()) facts.push({ label, value });
+  };
+
+  add("Reason", request?.reason);
+  if (name === "combat_ruling") add("Proposal", request?.intent);
+  add("Skill", namedValue(SKILL_LABELS, request?.skill));
+  add("Ability", namedValue(ABILITY_LABELS, request?.ability));
+
+  if (data && !failed) {
+    const check = toolRecord(data.check) ?? toolRecord(data.save) ?? toolRecord(data.roll);
+    // Use the resolved DC: campaign difficulty can change the requested one.
+    const dc = check?.dc ?? data.dc;
+    const success = check?.success ?? data.success;
+    if (typeof success === "boolean" && (name !== "combat_ruling" || typeof dc === "number")) {
+      const outcome = success ? "Success" : "Failure";
+      add("Outcome", typeof dc === "number" ? `${outcome} against DC ${dc}` : outcome);
+    } else if (typeof dc === "number") {
+      add("Difficulty", `DC ${dc}`);
+    }
+    if (typeof data.proficient === "boolean") {
+      add("Proficiency", data.proficient ? "Proficient" : "Not proficient");
+    }
+
+    const attack = toolRecord(data.attack);
+    if (typeof attack?.hit === "boolean") {
+      add("Attack", attack.hit ? (attack.critical ? "Critical hit" : "Hit") : "Miss");
+    }
+    const damage = toolRecord(data.damage)?.amount ?? data.damage;
+    if (typeof damage === "number" && attack?.hit !== false) add("Damage dealt", `${damage} HP`);
+    if (typeof data.hpRestored === "number") add("Healing", `${data.hpRestored} HP restored`);
+  }
+
+  return { summary, facts, failed };
 }

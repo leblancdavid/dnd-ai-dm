@@ -2068,15 +2068,18 @@ button:disabled {
   font-size: 0.71875rem;
 }
 
-.tool-chip summary {
+.tool-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 11px;
   list-style: none;
-  cursor: pointer;
   color: var(--text-soft);
+}
+
+.tool-chip summary {
+  cursor: pointer;
 }
 
 .tool-chip summary::-webkit-details-marker {
@@ -2111,32 +2114,68 @@ button:disabled {
   white-space: nowrap;
 }
 
+.tool-chevron {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-inline: auto 2px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+
+.tool-chip[open] .tool-chevron {
+  transform: rotate(225deg);
+}
+
+.tool-chip[open] .tool-preview {
+  display: none;
+}
+
 .tool-detail {
   display: grid;
-  gap: 8px;
-  padding: 8px 11px 10px;
+  gap: 10px;
+  padding: 10px 11px 12px;
   border-top: 1px solid var(--line);
-}
-
-.tool-key {
-  display: block;
-  font-size: 0.5625rem;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-bottom: 3px;
-}
-
-.tool-detail pre {
-  margin: 0;
-  max-height: 150px;
-  overflow: auto;
-  font-size: 0.65625rem;
-  line-height: 1.5;
   color: var(--text-soft);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.tool-recap,
+.tool-facts,
+.tool-facts dd {
+  margin: 0;
+}
+
+.tool-recap,
+.tool-facts dd {
   white-space: pre-wrap;
-  word-break: break-word;
+}
+
+.tool-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tool-facts > div {
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--recess);
+}
+
+.tool-facts dt {
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.tool-facts dd {
+  color: var(--text);
 }
 
 .tool-pending .tool-mark {
