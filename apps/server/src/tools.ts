@@ -52,6 +52,8 @@ import {
   monsterParryBonus,
   currentCombatant,
   damageHero,
+  damageForSavingThrow,
+  useLegendaryResistance,
   dancingLightsBlocker,
   EXPLORATION_CANTRIP_EFFECTS,
   type ExplorationCantripEffect,
@@ -1280,10 +1282,10 @@ export function buildTools(
         if (zoneSpell && combat && zoneId) {
           const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, ctx.rng, upcastDamageType);
           if (!burst) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
-           const affected = burst.results.map(({ targetId, name, save, damage, hp, maxHp, life, pushedFeet, pushedTo, condition, ...effects }) => {
+           const affected = burst.results.map(({ targetId, name, save, damage, hp, maxHp, life, pushedFeet, pushedTo, condition, legendaryResistance, ...effects }) => {
              const defender = combat.combatants.find(({ id }) => id === targetId);
              const enemy = defender?.kind === "monster";
-             const saveLine = enemy ? (save?.success ? "save succeeds" : "save fails") : save
+             const saveLine = legendaryResistance ? "save succeeds with Legendary Resistance" : enemy ? (save?.success ? "save succeeds" : "save fails") : save
               ? `${save.total} vs DC ${save.dc} (${save.success ? "success" : "failure"})`
               : `automatic failure vs DC ${burst.dc}`;
             const status = life ? `, ${life.status}` : hp === 0 ? ", down" : "";
@@ -1546,16 +1548,22 @@ export function buildTools(
           const cover = combat && attacker && defender && ability === "dex" && spell.key !== "sacred_flame"
             ? encounterCoverBonus(combat, attacker, defender)
             : 0;
-          const save = automaticallyFailsCombatSave(defender, ability) ? null : savingThrow({
+           const rolled = automaticallyFailsCombatSave(defender, ability) ? null : savingThrow({
             modifier: targetSaveModifier(target, ability) + cover,
             dc,
             mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability, "spell"),
             rng: ctx.rng,
           });
-           const saveNote = defender?.kind === "monster" ? `${ABILITY_LABELS[ability]} save ${save?.success ? "succeeds" : "fails"}` : save
+           const resisted = defender ? useLegendaryResistance(defender, rolled,
+             mockery || !spell.damageType || !monsterStats(defender)?.damageImmunities?.includes(spell.damageType)) : undefined;
+           const save = resisted?.save ?? rolled;
+           const success = resisted?.success ?? save?.success;
+           const saveNote = resisted?.legendaryResistance ? `${ABILITY_LABELS[ability]} save succeeds with Legendary Resistance`
+             : defender?.kind === "monster" ? `${ABILITY_LABELS[ability]} save ${success ? "succeeds" : "fails"}` : save
             ? `${ABILITY_LABELS[ability]} save d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}`
             : `${ABILITY_LABELS[ability]} save automatically fails (DC ${dc})`;
-          const dealt = save?.success ? (spell.halfOnSave ? Math.floor(damage.total / 2) : 0) : damage.total;
+           const dealt = defender ? damageForSavingThrow(defender, ability, damage.total, success, spell.halfOnSave)
+             : success ? (spell.halfOnSave ? Math.floor(damage.total / 2) : 0) : damage.total;
           let effect = "";
           const hit = dealt > 0 ? damageTarget(target, dealt, false, spell.damageType, {
             disintegrates: spell.key === "disintegrate",
@@ -1572,16 +1580,21 @@ export function buildTools(
               ? findCombatant(target)?.name
               : findCharacter(target)?.name) ??
             "the target";
-          const stateLine = hit
+           const stateLine = hit
              ? ` ${targetName} takes ${hit.damage} ${spell.damageType ?? ""} damage. ${targetName}: ${defender?.kind === "monster"
                ? combatantReadiness(hit) : `${hit.hp}/${hit.maxHp} HP${hit.life ? ` (${hit.life.status})` : ""}`}.`
-            : ` ${targetName} takes no damage.`;
+             : ` ${targetName} takes no damage.`;
+           const updated = resisted?.legendaryResistance && ctx.combat ? {
+             ...ctx.combat, combatants: ctx.combat.combatants.map((actor) => actor.id === resisted.target.id
+               ? { ...actor, legendaryResistanceSpent: resisted.target.legendaryResistanceSpent } : actor),
+           } : ctx.combat;
           return finish(
             `${caster.name} casts ${spell.name}. ${targetName}: ${saveNote}.${stateLine}${effect}${describeDamageEffects(targetName, hit ?? {}, defender?.kind === "monster")}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
               save,
+               ...(resisted?.legendaryResistance && { legendaryResistance: true }),
               damageRoll: damage,
               damage: hit?.damage ?? 0,
               targetHp: hit?.hp ?? null,
@@ -1591,7 +1604,7 @@ export function buildTools(
                fortitude: hit?.fortitude,
               deathWard: hit?.deathWard,
               disintegrated: hit?.disintegrated,
-            },
+             }, updated,
           );
         }
 
@@ -1695,7 +1708,11 @@ export function buildTools(
             outcome: deathSave.outcome,
           });
         }
-        const { state: next, outcome, conditionSaves } = advanceTurn(combat);
+        const { state: next, outcome, conditionSaves, legendaryAttacks } = advanceTurn(combat, ctx.rng, ctx.difficulty,
+          (target, ability) => {
+            const character = findCharacter(target.id);
+            return character ? savingThrowModifier(character, ability) : 0;
+          });
         for (const combatant of next.combatants) {
           if (combatant.kind !== "pc") continue;
           const character = findCharacter(combatant.id);
@@ -1707,13 +1724,14 @@ export function buildTools(
         if (outcome !== "ongoing") {
           if (outcome === "victory") ctx.saveCombat(next);
           if (ctx.combat) ctx.saveCombat(null);
-          return ok(
-            outcome === "victory"
+          const summary = outcome === "victory"
               ? "Victory — every enemy is down. Combat ends."
               : outcome === "retreat"
                 ? "Retreat — no heroes remain in the fight. Combat ends."
-                : "Defeat — the party is down. Combat ends.",
-            { outcome, combat: null },
+                : "Defeat — the party is down. Combat ends.";
+          return ok(
+            [...(legendaryAttacks ?? []).map(({ log }) => log), summary].join(" "),
+             { outcome, combat: null, legendaryAttacks },
           );
         }
 
@@ -1726,9 +1744,9 @@ export function buildTools(
           ? ctx.players.find((player) => player.id === ownerId)?.name
           : null;
          return ok(
-           [...(conditionSaves ?? []).map(describeConditionSave),
+            [...(conditionSaves ?? []).map(describeConditionSave), ...(legendaryAttacks ?? []).map(({ log }) => log),
              `Round ${next.round}. It is now ${currentCombatantNext?.name}'s turn (${currentCombatantNext?.id})${owner ? `, played by ${owner}` : ""}.`].join(" "),
-           { combat: next, outcome, targets: conditionSaves },
+            { combat: next, outcome, targets: conditionSaves, legendaryAttacks },
         );
       },
     }),

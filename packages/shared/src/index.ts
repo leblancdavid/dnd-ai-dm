@@ -460,20 +460,30 @@ export const VenomEffectSchema = z.object({
   Math.max(unconsciousUntilRound ?? 0, sleepUntilRound ?? 0, paralyzedUntilRound ?? 0) <= expiresRound);
 
 export const RepeatingPoisonSchema = z.object({
-  expiresRound: roundNumber,
+  expiresRound: roundNumber.optional(),
   dc: z.number().int().min(1).max(30),
   saveModifier: z.number().int().min(-30).max(30),
   blocksHealing: z.literal(true).optional(),
+  ongoingDamage: z.literal("6d6").optional(),
+}).refine(({ expiresRound, ongoingDamage }) => expiresRound !== undefined || ongoingDamage !== undefined);
+
+export const HydraStateSchema = z.object({
+  heads: z.number().int().nonnegative().safe(),
+  lostHeads: z.number().int().nonnegative().safe(),
+  damageThisTurn: z.number().int().nonnegative().safe(),
+  damageTurnId: z.string().min(1).max(600).optional(),
+  fireSinceTurn: z.boolean(),
 });
 
 export const MonsterAilmentSchema = z.object({
-  effect: z.enum(["cockatrice_bite", "ghoul_claws", "ghast_claws", "blinding_breath", "blinding_spittle", "sleep_breath", "paralyzing_breath"]),
-  condition: z.enum(["restrained", "petrified", "paralyzed", "blinded", "unconscious"]),
-  expiresRound: roundNumber,
+  effect: z.enum(["cockatrice_bite", "ghoul_claws", "ghast_claws", "blinding_breath", "blinding_spittle", "sleep_breath", "paralyzing_breath", "chuul_tentacles", "petrifying_breath", "paralyzing_touch"]),
+  condition: z.enum(["restrained", "petrified", "paralyzed", "blinded", "unconscious", "poisoned"]),
+  expiresRound: roundNumber.optional(),
   dc: z.number().int().min(1).max(30),
   saveModifier: z.number().int().min(-30).max(30),
   sourceId: z.string().min(1).max(200).optional(),
-});
+}).refine(({ effect, condition, expiresRound }) =>
+  expiresRound !== undefined || (effect === "petrifying_breath" && condition === "petrified"));
 export type MonsterAilment = z.infer<typeof MonsterAilmentSchema>;
 
 export const BlindnessDeafnessChoiceSchema = z.enum(["blinded", "deafened"]);
@@ -545,19 +555,25 @@ export interface Combatant {
   monsterSlotsUsed?: number[];
   helpedBy?: string[];
   grapple?: z.infer<typeof GrappleSchema>;
-  size?: "Tiny" | "Small" | "Medium" | "Large" | "Huge";
+  size?: "Tiny" | "Small" | "Medium" | "Large" | "Huge" | "Gargantuan";
   /** Observable reach used when previewing movement for players. */
   meleeReaches?: number[];
   shedsLight?: boolean;
   timedEffects?: z.infer<typeof TimedCombatEffectSchema>[];
   venom?: z.infer<typeof VenomEffectSchema>;
   repeatingPoison?: z.infer<typeof RepeatingPoisonSchema>;
+  persistentPoison?: true;
   monsterAilments?: MonsterAilment[];
   elf?: true;
   ignited?: true;
   surprisedAtStart?: true;
   surpriseAttackSpent?: true;
   relentlessSpent?: true;
+  regenerationSuppressed?: true;
+  hydra?: z.infer<typeof HydraStateSchema>;
+  legendaryResistanceSpent?: number;
+  legendaryActionsSpent?: number;
+  healingTouchSpent?: number;
   /** Present while a shrieker is sounding; tail is turns left after the trigger leaves. */
   shriek?: { tail?: number };
   bloodDrain?: { targetId: string; drained: number };
@@ -668,7 +684,9 @@ export const CombatTurnSchema = z.object({
   monsterSneakAttackSpent: z.literal(true).optional(),
   pounceTargetId: combatTargetId.optional(),
   monsterFollowUpTargetId: combatTargetId.optional(),
+  monsterPreviousTargetId: combatTargetId.optional(),
   monsterRangedVolley: z.literal(true).optional(),
+  monsterReeled: z.literal(true).optional(),
   rechargeChecked: z.literal(true).optional(),
   dashed: z.boolean().optional(),
   extraDashes: z.number().int().min(1).max(2).optional(),

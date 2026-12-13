@@ -15,6 +15,7 @@ import {
   VenomEffectSchema,
   RepeatingPoisonSchema,
   MonsterAilmentSchema,
+  HydraStateSchema,
   EncounterLayoutSchema,
   GuidingLightSchema,
   HidingSchema,
@@ -139,16 +140,22 @@ const ArchiveSchema = z.object({
       monsterSlotsUsed: z.array(z.number().int().nonnegative().safe()).max(9).optional(),
       helpedBy: z.array(id).optional(),
       grapple: GrappleSchema.optional(),
-  size: z.enum(["Tiny", "Small", "Medium", "Large", "Huge"]).optional(),
+  size: z.enum(["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"]).optional(),
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
       venom: VenomEffectSchema.optional(),
       repeatingPoison: RepeatingPoisonSchema.optional(),
-      monsterAilments: z.array(MonsterAilmentSchema).max(7).optional(),
+      persistentPoison: z.literal(true).optional(),
+      monsterAilments: z.array(MonsterAilmentSchema).max(9).optional(),
       elf: z.literal(true).optional(),
       ignited: z.literal(true).optional(),
       surprisedAtStart: z.literal(true).optional(),
       surpriseAttackSpent: z.literal(true).optional(),
       relentlessSpent: z.literal(true).optional(),
+      regenerationSuppressed: z.literal(true).optional(),
+      hydra: HydraStateSchema.optional(),
+      legendaryResistanceSpent: z.number().int().positive().max(3).optional(),
+      legendaryActionsSpent: z.number().int().positive().max(3).optional(),
+      healingTouchSpent: z.number().int().positive().max(4).optional(),
       shriek: z.object({ tail: z.number().int().min(0).max(3).optional() }).optional(),
       bloodDrain: z.object({ targetId: z.string().min(1), drained: z.number().int().min(0).max(9) }).optional(),
       spellConditions: z.array(SpellConditionSchema).max(100).optional(),
@@ -265,7 +272,8 @@ function hasValidLinks(archive: Archive): boolean {
     const exits = new Set(combat.layout.zones.filter(({ exit }) => exit).map(({ id }) => id));
     if (combat.combatants.some(({ zoneId }) => !zoneId || !zones.has(zoneId))) return false;
     if (combat.difficultAreas?.some(({ sourceId, zoneIds, expiresRound }) =>
-      !combat.combatants.some(({ id, kind }) => id === sourceId && kind === "pc") ||
+      !combat.combatants.some((source) => source.id === sourceId &&
+        (source.kind === "pc" || monsterStats(source)?.spellcasting?.prepared.some((key) => SPELLS[key].areaDifficultTerrain))) ||
       new Set(zoneIds).size !== zoneIds.length || zoneIds.some((id) => !zones.has(id)) ||
       expiresRound < combat.round || expiresRound > combat.round + 1)) return false;
     if (combat.combatants.some(({ withdrawn, kind, hp, zoneId }) =>
@@ -291,6 +299,14 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat?.combatants.some((actor) => actor.bloodDrain && (!monsterStats(actor)?.bloodDrain ||
     !combat.combatants.some(({ kind, id, zoneId }) => kind === "pc" && id === actor.bloodDrain?.targetId && zoneId === actor.zoneId)))) return false;
   if (combat?.combatants.some((actor) => actor.shriek && !monsterStats(actor)?.shrieker)) return false;
+  if (combat?.combatants.some((actor) => actor.regenerationSuppressed &&
+    !monsterStats(actor)?.regeneration && !monsterStats(actor)?.vampireRegeneration)) return false;
+  if (combat?.combatants.some((actor) => actor.hydra && (!monsterStats(actor)?.hydraHeads ||
+    (actor.hydra.heads === 0 && actor.hp > 0)))) return false;
+  if (combat?.combatants.some((actor) =>
+    (actor.legendaryResistanceSpent ?? 0) > (monsterStats(actor)?.legendaryResistance ?? 0) ||
+    (actor.legendaryActionsSpent ?? 0) > (monsterStats(actor)?.legendaryAttack?.uses ?? 0) ||
+    (actor.healingTouchSpent ?? 0) > (monsterStats(actor)?.healingTouch?.uses ?? 0))) return false;
   if (combat?.combatants.some(({ id, minorIllusion }) => minorIllusion &&
     (!combat.layout?.zones.some((zone) => zone.id === minorIllusion.zoneId) ||
       new Set(minorIllusion.discernedBy).size !== minorIllusion.discernedBy.length ||
@@ -365,6 +381,7 @@ function hasValidLinks(archive: Archive): boolean {
     }
   }
   const turn = combat?.turn;
+  if (combat && turn?.monsterReeled && (!monsterStats(combat.combatants[combat.turnIndex])?.reelFeet || turn.monsterAttacks !== 4)) return false;
   if (combat && turn?.chargeFrom) {
     const attacker = combat.combatants[combat.turnIndex];
     const charge = attacker && monsterStats(attacker)?.charge;
@@ -395,6 +412,9 @@ function hasValidLinks(archive: Archive): boolean {
     if (!attacker || !monsterStats(attacker)?.followUpOnHit || turn.monsterAttacks !== 1 ||
       !combat.combatants.some(({ id, kind }) => id === turn.monsterFollowUpTargetId && kind === "pc")) return false;
   }
+  if (combat && turn?.monsterPreviousTargetId &&
+    (!monsterStats(combat.combatants[combat.turnIndex])?.distinctMeleeTargets || turn.monsterAttacks !== 1 ||
+      !combat.combatants.some(({ id, kind }) => id === turn.monsterPreviousTargetId && kind === "pc"))) return false;
   if (turn?.opportunityPassed?.some((id) => !combat?.combatants.some((entry) => entry.kind === "pc" && entry.id === id))) return false;
   if (turn && ((turn.surgeAction && !turn.actionSurged) ||
     (turn.surgeWeaponAttacks && turn.surgeAction !== "other") || (turn.weaponAttacks && turn.action !== "other"))) return false;
@@ -498,12 +518,13 @@ export function importCampaign(input: unknown) {
     ));
     const concentrationIds = new Map(archive.combat?.combatants.flatMap(({ concentration }) =>
       concentration ? [[concentration.id, newId()] as const] : []));
+    const turnId = newId();
     const combat = archive.combat && {
       ...archive.combat,
       ...(archive.combat.turn && {
         turn: {
           ...archive.combat.turn,
-          id: newId(),
+           id: turnId,
           ...(archive.combat.turn.proposal && { proposal: { ...archive.combat.turn.proposal, id: newId() } }),
           ...(archive.combat.turn.opportunityPassed && {
             opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
@@ -511,6 +532,9 @@ export function importCampaign(input: unknown) {
            ...(archive.combat.turn.pounceTargetId && { pounceTargetId: combatantIds.get(archive.combat.turn.pounceTargetId)! }),
            ...(archive.combat.turn.monsterFollowUpTargetId && {
              monsterFollowUpTargetId: combatantIds.get(archive.combat.turn.monsterFollowUpTargetId)!,
+           }),
+           ...(archive.combat.turn.monsterPreviousTargetId && {
+             monsterPreviousTargetId: combatantIds.get(archive.combat.turn.monsterPreviousTargetId)!,
            }),
           ...(archive.combat.turn.pendingAttack && { pendingAttack: {
             ...archive.combat.turn.pendingAttack,
@@ -541,8 +565,11 @@ export function importCampaign(input: unknown) {
       }),
       difficultAreas: archive.combat.difficultAreas?.map((area) => ({ ...area, sourceId: combatantIds.get(area.sourceId)! })),
       combatants: archive.combat.combatants.map((combatant) => ({
-        ...combatant,
-        id: combatantIds.get(combatant.id)!,
+         ...combatant,
+         id: combatantIds.get(combatant.id)!,
+         hydra: combatant.hydra ? { ...combatant.hydra,
+           damageTurnId: combatant.hydra.damageTurnId && combatant.hydra.damageTurnId === archive.combat?.turn?.id ? turnId : undefined,
+         } : undefined,
         helpedBy: combatant.helpedBy?.map((id) => combatantIds.get(id)).filter((id): id is string => id !== undefined),
         grapple: combatant.grapple
           ? { ...combatant.grapple, sourceId: combatantIds.get(combatant.grapple.sourceId)! }

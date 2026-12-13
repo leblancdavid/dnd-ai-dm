@@ -9,16 +9,21 @@ export interface MonsterAttack {
   damageType: DamageType;
   knockdownDc?: number;
   knockdownMaxSize?: "Medium";
+  targetMaxSize?: "Medium";
+  cannotTargetHeld?: true;
+  requiresHeldOrIncapacitated?: true;
+  magicalWeapon?: true;
   poison?: { dc: number; damage: string; negatedOnSave?: boolean };
-  venom?: { dc: number; rounds: number; unconsciousMargin?: number; unconsciousMinutes?: string; wakesOnDamage?: boolean;
-    repeatSave?: boolean; blocksHealing?: true };
+  venom?: { dc: number; unconsciousMargin?: number; unconsciousMinutes?: string; wakesOnDamage?: boolean;
+    repeatSave?: boolean; blocksHealing?: true; ongoingDamage?: "6d6" } & ({ rounds: number; persistent?: never } | { persistent: true; rounds?: never });
   paralyticOnZero?: "poison" | "hit";
   proneTargetOnly?: boolean;
   sameZoneOnly?: boolean;
-  conditionOnHit?: { effect: "cockatrice_bite" | "ghoul_claws" | "ghast_claws"; dc: number };
+  conditionOnHit?: { effect: "cockatrice_bite" | "ghoul_claws" | "ghast_claws" | "paralyzing_touch"; dc: number };
+  slaying?: { dc: number; hpLimit: number };
   extraDamage?: { damage: string; damageType: DamageType };
   grapple?: { dc: number; reach: number; capacity: number; restrains: boolean; maxSize?: "Medium" | "Large" | "Huge";
-    blinds?: true; escapeDisadvantage?: true };
+    blinds?: true; escapeDisadvantage?: true; allowAttackWhileFull?: true };
 }
 
 export interface MonsterRangedAttack extends MonsterAttack {
@@ -39,13 +44,15 @@ interface BreathBase {
   recharge?: number;
   shape?: DirectionalArea["shape"];
   radius?: number;
+  durationRounds?: number;
+  magical?: true;
   saveAbility?: "dex" | "con" | "str";
 }
 
 export type MonsterBreath = BreathBase & (
-  { damage: string; damageType: DamageType; effect?: never; pushFeet?: never } |
-  { effect: "blinding_breath" | "sleep_breath" | "paralyzing_breath" | "blinding_spittle"; damage?: never; damageType?: never; pushFeet?: never } |
-  { pushFeet: number; damage?: never; damageType?: never; effect?: never }
+  { damage: string; damageType: DamageType; flingOnFailure?: number; visibleTargets?: number; effect?: never; pushFeet?: never } |
+  { effect: "blinding_breath" | "sleep_breath" | "paralyzing_breath" | "blinding_spittle" | "petrifying_breath"; damage?: never; damageType?: never; pushFeet?: never; flingOnFailure?: never; visibleTargets?: never } |
+  { pushFeet: number; damage?: never; damageType?: never; effect?: never; flingOnFailure?: never; visibleTargets?: never }
 );
 
 export interface MonsterSpellcasting {
@@ -55,6 +62,7 @@ export interface MonsterSpellcasting {
   attackBonus: number;
   slots: readonly number[];
   prepared: readonly SpellKey[];
+  atWill?: readonly SpellKey[];
 }
 
 export interface Monster extends MonsterAttack {
@@ -69,7 +77,7 @@ export interface Monster extends MonsterAttack {
   swimSpeed?: number;
   flySpeed?: number;
   burrowSpeed?: number;
-  size?: "Tiny" | "Small" | "Large" | "Huge";
+  size?: "Tiny" | "Small" | "Large" | "Huge" | "Gargantuan";
   passivePerception: number;
   stealth?: number;
   rangedAttack?: MonsterRangedAttack;
@@ -81,10 +89,13 @@ export interface Monster extends MonsterAttack {
   alternateMelee?: readonly MonsterMeleeAttack[];
   /** Weapon indices in order; -1 is the main melee weapon. */
   meleeSequence?: readonly number[];
+  meleeFallback?: number;
+  distinctMeleeTargets?: true;
   breath?: MonsterBreath;
   alternateBreath?: MonsterBreath;
   breathNeedsFreeGrapple?: boolean;
   breathAfterMelee?: boolean;
+  breathReplacesFirstAttack?: true;
   teleport?: { range: number; recharge: number };
   spellcasting?: MonsterSpellcasting;
   /** Saving throw modifiers for the abilities that spells commonly target. */
@@ -109,6 +120,7 @@ export interface Monster extends MonsterAttack {
   illumination?: boolean;
   livingIllumination?: boolean;
   devilsSight?: boolean;
+  truesight?: number;
   /** A swim speed with no land movement. */
   swimOnly?: boolean;
   underwaterCamouflage?: boolean;
@@ -119,17 +131,34 @@ export interface Monster extends MonsterAttack {
   followUpOnHit?: boolean;
   sureFooted?: boolean;
   relentless?: number;
+  regeneration?: number;
+  vampireRegeneration?: number;
+  livingRegeneration?: number;
+  lightningAbsorption?: true;
+  acidAbsorption?: true;
+  fireAbsorption?: true;
+  fireAura?: { radius: number; damage: string };
+  hydraHeads?: number;
+  legendaryResistance?: number;
+  legendaryAttack?: { uses: number; weapon: MonsterMeleeAttack };
+  healingTouch?: { dice: string; uses: number };
+  reelFeet?: number;
+  tentacleVenomDc?: number;
   stoneCamouflage?: boolean;
   swarm?: { weakenedDamage: string };
   martialAdvantage?: string;
   aggressive?: boolean;
   gnomeCunning?: boolean;
   nonmagicalWeaponResistance?: boolean;
+  nonmagicalResistanceTypes?: readonly DamageType[];
   nonmagicalWeaponImmunity?: boolean;
   ignitedIllumination?: boolean;
   shadowStealth?: boolean;
   surpriseAttack?: string;
   ambusher?: boolean;
+  assassinate?: true;
+  evasion?: true;
+  invisible?: true;
   brave?: boolean;
   engulf?: { dc: number; initialDamage: string; ongoingDamage: string };
   deathGlareDc?: number;
@@ -142,7 +171,7 @@ export interface Monster extends MonsterAttack {
   parryBonus?: number;
   shrieker?: boolean;
   bloodDrain?: string;
-  smotherDamage?: string;
+  grappleDamage?: { damage: string; type: DamageType };
   consumeLifeDc?: number;
   conditionImmunities?: readonly string[];
   damageImmunities?: readonly DamageType[];

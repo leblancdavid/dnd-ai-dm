@@ -16,6 +16,7 @@ import {
   CLASS_PRESETS,
   combatAttackMode,
   combatConditions,
+  combatOutcome,
   conditionCriticalOnHit,
   canTargetCombatant,
   canSeeCombatant,
@@ -28,6 +29,7 @@ import {
   combatSaveMode,
   combatTurn,
   currentCombatant,
+  damageForSavingThrow,
   consumeAttackAdvantages,
   FEATS,
   createCharacterDraft,
@@ -59,6 +61,7 @@ import {
   resolveAmbush,
   resolveMonsterTurn,
   venomSleepTargets,
+  wakeCreature,
   resolveManeuver,
   resolveShieldReaction,
   resolveSpellBurst,
@@ -1302,6 +1305,456 @@ describe("supplies and tactical effects", () => {
     const result = resolveMonsterTurn(scared, seq(0))!;
     expect(result.breath?.ability).toBe("Death Glare");
     expect(result.state.combatants[1]).toMatchObject({ hp: 0, life: { status: "dying" } });
+  });
+
+  it("keeps a troll at zero HP in the encounter until it regenerates or dies on its turn", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "troll", count: 1 }], rng: seq(0.99, 0) });
+    const [hero, troll] = combat.combatants;
+    const fallen = resolveCombatDamage(troll, troll.hp, false, seq(0), "slashing", combat, true).target;
+    const down = { ...combat, combatants: [hero, fallen] };
+    expect(combatOutcome(down)).toBe("ongoing");
+    expect(canTargetCombatant(down, hero, fallen)).toBe(true);
+    const revived = advanceTurn(down);
+    expect(currentCombatant(revived.state)?.hp).toBe(10);
+    expect(currentCombatant(revived.state)?.conditions).not.toContain("unconscious");
+
+    const burned = resolveCombatDamage(fallen, 1, false, seq(0), "fire", down).target;
+    const finished = advanceTurn({ ...down, combatants: [hero, burned] });
+    expect(finished.outcome).toBe("victory");
+    expect(finished.state.combatants[1].conditions).toContain("dead");
+  });
+
+  it("lets a chuul use tentacles after two pincers and clears paralysis with the poison save", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "chuul", count: 1 }], rng: seq(0, 0.99) });
+    const first = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    expect(first.action?.grapple?.escapeDc).toBe(14);
+    const second = resolveMonsterTurn(first.state, seq(0.9, 0, 0))!;
+    expect(second.action?.attack.hit).toBe(true);
+    const tentacles = resolveMonsterTurn(second.state, seq(0))!;
+    expect(tentacles.breath).toMatchObject({ ability: "Tentacles", targets: [{ condition: "paralyzed" }] });
+    expect(combatConditions(tentacles.state.combatants[1])).toEqual(expect.arrayContaining(["grappled", "poisoned", "paralyzed"]));
+    const cleared = advanceTurn(tentacles.state, seq(0.99));
+    expect(combatConditions(cleared.state.combatants[1])).toEqual(["grappled"]);
+  });
+
+  it("wakes a victim of couatl venom by shaking them while preserving the poison", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "couatl", count: 1 }], rng: seq(0, 0.99) });
+    const bite = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    const sleeper = bite.state.combatants[1];
+    expect(bite.log).toContain("with Bite");
+    expect(combatConditions(sleeper)).toContain("unconscious");
+    expect(combatConditions(resolveCombatDamage(sleeper, 1).target)).toContain("unconscious");
+    expect(combatConditions(wakeCreature(sleeper))).toContain("poisoned");
+    expect(combatConditions(wakeCreature(sleeper))).not.toContain("unconscious");
+  });
+
+  it("won’t let a giant crocodile tail-slap the hero it just bit and restrained", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const ally = { ...hero, id: "crocodile-ally", name: "Second Hero" };
+    const combat = startCombat({ characters: [hero, ally], monsters: [{ kind: "giant_crocodile", count: 1 }], rng: seq(0, 0, 0.99) });
+    const bite = resolveMonsterTurn(combat, seq(0.9, 0, 0, 0))!;
+    expect(bite.action?.grapple).toMatchObject({ escapeDc: 16, restrained: true });
+    const tail = resolveMonsterTurn(bite.state, seq(0.9, 0, 0, 0))!;
+    expect(tail.log).toContain("with Tail");
+    expect(tail.action?.targetId).not.toBe(bite.action!.targetId);
+  });
+
+  it("uses Whirlwind in the air elemental’s zone and flings a failed save along a clear path", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const party = [hero, { ...hero, id: "whirlwind-ally" }, { ...hero, id: "whirlwind-third" }];
+    const combat = startCombat({
+      characters: party, monsters: [{ kind: "air_elemental", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0, 0, 0.99),
+    });
+    const ready = { ...combat, combatants: combat.combatants.map((actor) => ({ ...actor, zoneId: "enemy" })) };
+    const whirlwind = resolveMonsterTurn(ready, seq(0, 0, 0, 0, 0, 0, 0, 0, 0))!;
+    expect(whirlwind.breath).toMatchObject({ ability: "Whirlwind", targets: [
+      { pushedFeet: 20, damage: 5 }, { pushedFeet: 20, damage: 5 }, { pushedFeet: 20, damage: 5 },
+    ] });
+    expect(whirlwind.state.combatants.slice(1).every((actor) => actor.conditions.includes("prone") && actor.zoneId !== "enemy")).toBe(true);
+  });
+
+  it("resolves both weretiger hybrid claws before its bonus-action pounce bite", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const layout = encounterLayout("close-quarters");
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "weretiger_hybrid", count: 1 }], rng: seq(0, 0.99),
+      layout: { ...layout, paths: layout.paths.map((path) => ({ ...path, feet: path.from === "exit" ? path.feet : 15 })) },
+    });
+    const first = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    expect(first.log).toContain("with Claw (1/2)");
+    expect(first.state.turn?.pounceTargetId).toBe(hero.id);
+    const second = resolveMonsterTurn(first.state, seq(0.9, 0.9, 0))!;
+    expect(second.log).toContain("with Claw (2/2)");
+    const bonus = resolveMonsterTurn(second.state, seq(0.9, 0.9, 0))!;
+    expect(bonus.log).toContain("with Bite (bonus action)");
+    expect(currentCombatant(bonus.state)?.id).toBe(hero.id);
+  });
+
+  it("heals a lightning-absorbing golem without damaging it", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "flesh_golem", count: 1 }], rng: seq(0, 0.99) });
+    const golem = { ...combat.combatants[0], hp: 88 };
+    const lightning = resolveCombatDamage(golem, 10, false, seq(0), "lightning", combat);
+    expect(lightning).toMatchObject({ damage: 0, restored: 5, target: { hp: 93 } });
+    expect(resolveCombatDamage(golem, 10, false, seq(0), "fire", combat).target.hp).toBe(78);
+  });
+
+  it("lets gorgon breath petrify only after a second failed save and keeps the effect past a day", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "gorgon", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const breathed = resolveMonsterTurn(combat, seq(0))!;
+    expect(breathed.breath).toMatchObject({ ability: "Petrifying Breath", targets: [{ condition: "restrained" }] });
+    const saved = advanceTurn(breathed.state, seq(0.99));
+    expect(combatConditions(saved.state.combatants[1])).not.toContain("restrained");
+    const failed = advanceTurn(breathed.state, seq(0));
+    expect(failed.conditionSaves?.[0]).toMatchObject({ effect: "petrifying_breath", petrified: true });
+    const later = advanceTurn({ ...failed.state, round: failed.state.round + 14401 });
+    expect(combatConditions(currentCombatant(later.state)!)).toContain("petrified");
+  });
+
+  it("lets a roper reel a grappled target before following up with a bite", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "roper", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const grabbed = resolveMonsterTurn(combat, seq(0.9))!;
+    expect(grabbed.action?.grapple).toMatchObject({ escapeDc: 15, restrained: true });
+    const reeled = resolveMonsterTurn(grabbed.state)!;
+    expect(reeled.log).toContain("reels in");
+    expect(reeled.state.combatants[1].zoneId).toBe(reeled.state.combatants[0].zoneId);
+    const bite = resolveMonsterTurn(reeled.state, seq(0.9, 0.9, 0, 0, 0, 0))!;
+    expect(bite.log).toContain("with Bite");
+    expect(currentCombatant(bite.state)?.id).toBe(hero.id);
+  });
+
+  it("distinguishes vampire spawn regeneration from troll regeneration", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "vampire_spawn", count: 1 }], rng: seq(0.99, 0) });
+    const [hero, full] = combat.combatants;
+    const vampire = { ...full, hp: 50 };
+    const fire = resolveCombatDamage(vampire, 5, false, seq(0), "fire", combat).target;
+    const radiant = resolveCombatDamage(vampire, 5, false, seq(0), "radiant", combat).target;
+    expect(currentCombatant(advanceTurn({ ...combat, combatants: [hero, fire] }).state)?.hp).toBe(55);
+    expect(currentCombatant(advanceTurn({ ...combat, combatants: [hero, radiant] }).state)?.hp).toBe(45);
+    const fallen = resolveCombatDamage(vampire, 60, false, seq(0), "slashing", combat).target;
+    expect(combatOutcome({ ...combat, combatants: [hero, fallen] })).toBe("victory");
+  });
+
+  it("lets the night hag cast three darts at will and the mage spend a slot on a positioned area spell", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const hagCombat = startCombat({ characters: [hero], monsters: [{ kind: "night_hag", count: 1 }], rng: seq(0, 0.99) });
+    const darts = resolveMonsterTurn(hagCombat, seq(0))!;
+    expect(darts.spell).toMatchObject({ spell: "magic_missile", darts: 3, damage: 6 });
+    expect(darts.state.combatants[0].monsterSlotsUsed).toBeUndefined();
+
+    const ally = { ...hero, id: "mage-ally", name: "Second Hero" };
+    const mageCombat = startCombat({
+      characters: [hero, ally], monsters: [{ kind: "mage", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0, 0.99),
+    });
+    const blast = resolveMonsterTurn(mageCombat, seq(0))!;
+    expect(blast.spell?.spell).toBe("cone_of_cold");
+    expect(blast.spell?.targets?.map(({ targetId }) => targetId)).toEqual([hero.id, ally.id]);
+    expect(blast.state.combatants[0].monsterSlotsUsed?.[4]).toBe(1);
+  });
+
+  it("uses chimera fire breath in place of the bite, then attacks with horns and claws without recharging early", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "chimera", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99),
+    });
+    const ready = { ...combat, combatants: combat.combatants.map((actor) => ({ ...actor, zoneId: "enemy" })) };
+    const breath = resolveMonsterTurn(ready, seq(0))!;
+    expect(breath.breath?.ability).toBe("Fire Breath");
+    const horns = resolveMonsterTurn(breath.state, seq(0.9, 0))!;
+    expect(horns.log).toContain("with Horns (2/3)");
+    expect(horns.recharge).toBeUndefined();
+    const claws = resolveMonsterTurn(horns.state, seq(0.9, 0, 0))!;
+    expect(claws.log).toContain("with Claws (3/3)");
+    expect(currentCombatant(claws.state)?.id).toBe(hero.id);
+  });
+
+  it("tracks the hydra’s head loss once per damaging turn and regrows twice as many unless burned", () => {
+    const hero = { ...character, hp: 80, maxHp: 80 };
+    const ally = { ...hero, id: "hydra-ally", name: "Second Hero" };
+    const combat = startCombat({ characters: [hero, ally], monsters: [{ kind: "hydra", count: 1 }], rng: seq(0.99, 0.9, 0) });
+    const damageHydra = (state: CombatState, amount: number, type: "slashing" | "fire" = "slashing"): CombatState => ({
+      ...state, combatants: state.combatants.map((target) => target.monsterKind === "hydra"
+        ? resolveCombatDamage(target, amount, false, seq(0), type, state).target : target),
+    });
+    const first = damageHydra(damageHydra(combat, 15), 10);
+    expect(first.combatants[2].hydra?.heads).toBe(4);
+    const extra = damageHydra(first, 25);
+    expect(extra.combatants[2].hydra?.heads).toBe(4);
+    const second = damageHydra(advanceTurn(extra).state, 25);
+    const hydraTurn = advanceTurn(second).state;
+    expect(currentCombatant(hydraTurn)?.hydra?.heads).toBe(3);
+    const biteOne = resolveMonsterTurn(hydraTurn, seq(0))!;
+    const biteTwo = resolveMonsterTurn(biteOne.state, seq(0))!;
+    const biteThree = resolveMonsterTurn(biteTwo.state, seq(0))!;
+    expect(biteThree.log).toContain("(3/3)");
+    expect(biteThree.state.combatants[2]).toMatchObject({ hp: 137, hydra: { heads: 7, lostHeads: 0 } });
+
+    const burned = damageHydra(advanceTurn(first).state, 1, "fire");
+    const ended = advanceTurn(advanceTurn(burned).state);
+    expect(ended.state.combatants[2]).toMatchObject({ hp: 146, hydra: { heads: 4, lostHeads: 0 } });
+  });
+
+  it("applies the assassin’s first-turn advantage, surprise critical, and Evasion", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "assassin", count: 1 }], rng: seq(0, 0.99) });
+    const [assassin, target] = combat.combatants;
+    const prepared = { ...combat, combatants: [assassin, { ...target, surprised: true }] };
+    const result = resolveMonsterTurn(prepared, seq(0, 0.9, 0, 0))!;
+    expect(result.action?.attack).toMatchObject({ critical: true, attack: { mode: "advantage" } });
+    expect(damageForSavingThrow(assassin, "dex", 21, true, true)).toBe(0);
+    expect(damageForSavingThrow(assassin, "dex", 21, false, true)).toBe(10);
+  });
+
+  it("keeps a tyrannosaurus from using both attacks against the same hero even if its bite misses", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const ally = { ...hero, id: "tyrannosaurus-ally", name: "Second Hero" };
+    const combat = startCombat({ characters: [hero, ally], monsters: [{ kind: "tyrannosaurus_rex", count: 1 }], rng: seq(0, 0, 0.99) });
+    const bite = resolveMonsterTurn(combat, seq(0))!;
+    expect(bite.action?.attack.hit).toBe(false);
+    const tail = resolveMonsterTurn(bite.state, seq(0.9, 0, 0, 0))!;
+    expect(tail.log).toContain("with Tail");
+    expect(tail.action?.targetId).not.toBe(bite.action!.targetId);
+  });
+
+  it("keeps the invisible stalker unseen after an attack", () => {
+    const combat = startCombat({ characters: [{ ...character, hp: 50, maxHp: 50 }],
+      monsters: [{ kind: "invisible_stalker", count: 1 }], rng: seq(0, 0.99) });
+    const [stalker, hero] = combat.combatants;
+    expect(canSeeCombatant(combat, hero, stalker)).toBe(false);
+    const hit = resolveMonsterTurn(combat, seq(0, 0.9, 0, 0))!;
+    expect(hit.action?.attack.attack.mode).toBe("advantage");
+    expect(canSeeCombatant(hit.state, hit.state.combatants[1], hit.state.combatants[0])).toBe(false);
+  });
+
+  it("applies chain-devil damage at the start of the restrained target’s turn", () => {
+    const combat = startCombat({ characters: [{ ...character, hp: 50, maxHp: 50 }],
+      monsters: [{ kind: "chain_devil", count: 1 }], rng: seq(0, 0.99) });
+    const first = resolveMonsterTurn(combat, seq(0.9, 0, 0))!;
+    expect(first.action?.grapple).toMatchObject({ escapeDc: 14, restrained: true });
+    const second = resolveMonsterTurn(first.state, seq(0, 0, 0, 0))!;
+    expect(second.action?.attack.hit).toBe(false);
+    expect(currentCombatant(second.state)?.hp).toBe(42);
+  });
+
+  it("absorbs acid with a clay golem and regenerates a living shield guardian", () => {
+    const clay = startCombat({ characters: [character], monsters: [{ kind: "clay_golem", count: 1 }], rng: seq(0, 0.99) });
+    expect(resolveCombatDamage({ ...clay.combatants[0], hp: 50 }, 12, false, seq(0), "acid", clay))
+      .toMatchObject({ damage: 0, restored: 12, target: { hp: 62 } });
+    const guardian = startCombat({ characters: [character], monsters: [{ kind: "shield_guardian", count: 1 }], rng: seq(0.99, 0) });
+    const [hero, construct] = guardian.combatants;
+    const burned = resolveCombatDamage({ ...construct, hp: 50 }, 5, false, seq(0), "fire", guardian).target;
+    expect(currentCombatant(advanceTurn({ ...guardian, combatants: [hero, burned] }).state)?.hp).toBe(55);
+  });
+
+  it("spends an adult dragon’s three Legendary Resistance uses on failed area saves", () => {
+    const wizard: Character = { ...character, className: "wizard", level: 5 };
+    const combat = startCombat({ characters: [wizard], monsters: [{ kind: "adult_white_dragon", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0) });
+    let state = combat;
+    for (let used = 1; used <= 3; used += 1) {
+      const blast = resolveSpellBurst(state, wizard, SPELLS.fireball, "enemy", 3, () => 0, () => 0)!;
+      expect(blast.results[0]).toMatchObject({ damage: 4, legendaryResistance: true, save: { success: true } });
+      expect(blast.state.combatants[1].legendaryResistanceSpent).toBe(used);
+      state = blast.state;
+    }
+    const fourth = resolveSpellBurst(state, wizard, SPELLS.fireball, "enemy", 3, () => 0, () => 0)!;
+    expect(fourth.results[0]).toMatchObject({ damage: 8, save: { success: false } });
+    expect(fourth.results[0].legendaryResistance).toBeUndefined();
+  });
+
+  it("does not spend Legendary Resistance against damage an adult dragon is immune to", () => {
+    const wizard: Character = { ...character, className: "wizard", level: 5 };
+    const combat = startCombat({ characters: [wizard], monsters: [{ kind: "adult_brass_dragon", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0) });
+    const blast = resolveSpellBurst(combat, wizard, SPELLS.fireball, "enemy", 3, () => 0, () => 0)!;
+    expect(blast.results[0].damage).toBe(0);
+    expect(blast.state.combatants[1].legendaryResistanceSpent).toBeUndefined();
+  });
+
+  it("has a deva heal and clear an adjacent ally’s poison, spending one Healing Touch", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "deva", count: 1 }, { kind: "guard", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99, 0) });
+    const ready = { ...combat, combatants: combat.combatants.map((actor) =>
+      actor.monsterKind === "guard" ? { ...actor, hp: 3, persistentPoison: true as const } : actor) };
+    const result = resolveMonsterTurn(ready, () => 0)!;
+    expect(result.log).toContain("uses Healing Touch");
+    const patient = result.state.combatants.find(({ monsterKind }) => monsterKind === "guard")!;
+    expect(patient.hp).toBe(9);
+    expect(combatConditions(patient)).not.toContain("poisoned");
+    expect(result.state.combatants[0].healingTouchSpent).toBe(1);
+  });
+
+  it("keeps Erinyes arrow poison until it is cured instead of giving a repeat save", () => {
+    const hero = { ...character, hp: 75, maxHp: 75 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "erinyes", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99) });
+    const shot = resolveMonsterTurn(combat, seq(0.9, 0, 0, 0, 0, 0))!;
+    const target = shot.state.combatants[1];
+    expect(shot.log).toContain("with Longbow");
+    expect(target.persistentPoison).toBe(true);
+    expect(target.repeatingPoison).toBeUndefined();
+    expect(combatConditions(clearCombatConditions(target, ["poisoned"]).actor)).not.toContain("poisoned");
+  });
+
+  it("lets combat truesight see an invisible stalker", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "gynosphinx", count: 1 }, { kind: "invisible_stalker", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0, 0.99, 0.9) });
+    const sphinx = combat.combatants.find(({ monsterKind }) => monsterKind === "gynosphinx")!;
+    const stalker = combat.combatants.find(({ monsterKind }) => monsterKind === "invisible_stalker")!;
+    const hero = combat.combatants.find(({ kind }) => kind === "pc")!;
+    expect(canSeeCombatant(combat, hero, stalker)).toBe(false);
+    expect(canSeeCombatant(combat, sphinx, stalker)).toBe(true);
+  });
+
+  it("aims a storm giant’s Lightning Strike at a distant group and rolls separate saves", () => {
+    const hero = { ...character, hp: 75, maxHp: 75 };
+    const ally = { ...hero, id: "lightning-ally", name: "Second Hero" };
+    const combat = startCombat({ characters: [hero, ally], monsters: [{ kind: "storm_giant", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0, 0.99) });
+    const result = resolveMonsterTurn(combat, seq(...Array<number>(13).fill(0), 0.99))!;
+    expect(result.breath).toMatchObject({ ability: "Lightning Strike", targets: [{ damage: 12 }, { damage: 6 }] });
+    expect(result.state.combatants[0].breathSpent).toBe(true);
+  });
+
+  it("lets a kraken strike three separate heroes with Lightning Storm on successive turns", () => {
+    const heroes = ["Ari", "Bran", "Cora", "Dara"].map((name) => ({ ...character, id: name, name, hp: 100, maxHp: 100 }));
+    const combat = startCombat({ characters: heroes, monsters: [{ kind: "kraken", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0, 0, 0, 0.99) });
+    const storm = resolveMonsterTurn(combat, seq(...Array<number>(5).fill(0), ...Array<number>(4).fill(0.9), ...Array<number>(6).fill(0)))!;
+    expect(storm.breath).toMatchObject({ ability: "Lightning Storm", targets: [{ damage: 4 }, { damage: 40 }, { damage: 4 }] });
+    expect(storm.state.combatants[0].breathSpent).toBeUndefined();
+    const nextTurn = heroes.reduce((state) => advanceTurn(state).state, storm.state);
+    expect(resolveMonsterTurn(nextTurn, seq(0))?.breath?.ability).toBe("Lightning Storm");
+  });
+
+  it("lets a lich use Power Word Kill against an eligible hero and spend its ninth-level slot", () => {
+    const hero = { ...character, hp: 95, maxHp: 95 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "lich", count: 1 }], rng: seq(0, 0.99) });
+    const result = resolveMonsterTurn(combat, seq(0))!;
+    expect(result.spell).toMatchObject({ spell: "power_word_kill", slotLevel: 9, targetHp: 0, killed: true });
+    expect(result.state.combatants[0].monsterSlotsUsed?.[8]).toBe(1);
+    expect(result.state.combatants[1].life?.status).toBe("dead");
+  });
+
+  it("lets a hero save at the end of their turn against a lich’s Paralyzing Touch", () => {
+    const hero = { ...character, hp: 10, maxHp: 10 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "lich", count: 1 }], rng: seq(0, 0.99) });
+    combat.combatants[0].monsterSlotsUsed = [4, 3, 3, 3, 3, 1, 1, 1, 1];
+    const hit = resolveMonsterTurn(combat, seq(0.8, 0, 0, 0, 0))!;
+    expect(hit.action?.ailment, hit.log ?? undefined).toMatchObject({ condition: "paralyzed", save: { dc: 18, success: false } });
+    const cleared = advanceTurn(hit.state, seq(0.99));
+    expect(cleared.conditionSaves).toMatchObject([{ effect: "paralyzing_touch", save: { success: true } }]);
+    expect(combatConditions(cleared.state.combatants[1])).not.toContain("paralyzed");
+  });
+
+  it("applies the solar’s Slaying Longbow after damage and lets Death Ward prevent the death", () => {
+    const hero = { ...character, hp: 195, maxHp: 195 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "solar", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99) });
+    const bowHit = () => seq(0.8, ...Array<number>(9).fill(0));
+    const slain = resolveMonsterTurn(combat, bowHit())!;
+    expect(slain.action?.slaying).toMatchObject({ killed: true, warded: false, save: { dc: 15, success: false } });
+    expect(slain.state.combatants[1].life?.status).toBe("dead");
+    combat.combatants[1].deathWardExpiresRound = 10;
+    const saved = resolveMonsterTurn(combat, bowHit())!;
+    expect(saved.action?.slaying).toMatchObject({ killed: false, warded: true });
+    expect(saved.state.combatants[1]).toMatchObject({ hp: 181, deathWardExpiresRound: undefined });
+  });
+
+  it("uses the tarrasque’s full multiattack and its legendary tail’s Strength save", () => {
+    const hero = { ...character, hp: 400, maxHp: 400 };
+    let state = startCombat({ characters: [hero], monsters: [{ kind: "tarrasque", count: 1 }], rng: seq(0, 0.99) });
+    for (const [index, weapon] of ["Bite", "Claw", "Claw", "Horns", "Tail"].entries()) {
+      const step = resolveMonsterTurn(state, seq(0))!;
+      expect(step.log).toContain(`with ${weapon} (${index + 1}/5)`);
+      state = step.state;
+    }
+    const ended = advanceTurn(state, seq(0.8, 0, 0, 0, 0, 0.6), undefined, () => 8);
+    expect(ended.legendaryAttacks).toMatchObject([{ action: { knockdown: { save: { dc: 20, modifier: 8, success: true } } } }]);
+  });
+
+  it("spends at most three dragon Tail actions between turns and refreshes them at turn start", () => {
+    const heroes = ["Ari", "Bran", "Cora", "Dara"].map((name) => ({ ...character, id: name, name, hp: 100, maxHp: 100 }));
+    let state = startCombat({
+      characters: heroes, monsters: [{ kind: "adult_black_dragon", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0.99, 0.99, 0.99, 0),
+    });
+    const dragonId = state.combatants[4].id;
+    for (const [index, target] of heroes.entries()) {
+      const ended = advanceTurn(state, seq(0.9, 0, 0));
+      if (index < 3) {
+        expect(ended.legendaryAttacks).toMatchObject([{ action: { monsterId: dragonId, targetId: target.id, damage: 8 } }]);
+        expect(ended.state.combatants[4].legendaryActionsSpent).toBe(index + 1);
+      } else {
+        expect(ended.legendaryAttacks).toBeUndefined();
+        expect(currentCombatant(ended.state)?.id).toBe(dragonId);
+        expect(currentCombatant(ended.state)?.legendaryActionsSpent).toBeUndefined();
+      }
+      state = ended.state;
+    }
+  });
+
+  it("does not spend a legendary Tail action on a hero out of reach", () => {
+    const state = startCombat({ characters: [character], monsters: [{ kind: "ancient_white_dragon", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0) });
+    const ended = advanceTurn(state);
+    expect(ended.legendaryAttacks).toBeUndefined();
+    expect(ended.state.combatants[0].hp).toBe(character.hp);
+  });
+
+  it("heals the iron golem with fire damage instead of reducing its HP", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "iron_golem", count: 1 }], rng: seq(0, 0.99) });
+    const golem = { ...combat.combatants[0], hp: 190 };
+    const result = resolveCombatDamage(golem, 12, false, seq(0), "fire", combat);
+    expect(result).toMatchObject({ damage: 0, restored: 12, target: { hp: 202 } });
+  });
+
+  it("deals fire damage only to creatures within the balor’s turn-start aura", () => {
+    const hero = { ...character, hp: 50, maxHp: 50 };
+    const ally = { ...hero, id: "aura-ally", name: "Further Hero" };
+    const combat = startCombat({ characters: [hero, ally], monsters: [{ kind: "balor", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0.9, 0) });
+    const ready = { ...combat, combatants: combat.combatants.map((actor) => actor.id === hero.id ? { ...actor, zoneId: "middle" } : actor) };
+    const ended = advanceTurn(advanceTurn(ready).state, seq(0, 0, 0));
+    expect(currentCombatant(ended.state)?.monsterKind).toBe("balor");
+    expect(ended.state.combatants.slice(0, 2).map(({ hp }) => hp)).toEqual([47, 50]);
+  });
+
+  it("ticks pit fiend venom at turn start and ends its healing block on a successful repeat save", () => {
+    const hero = { ...character, hp: 100, maxHp: 100 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "pit_fiend", count: 1 }], rng: seq(0, 0.99) });
+    const bite = resolveMonsterTurn(combat, seq(0.9, 0, 0, 0, 0, 0), undefined, undefined, undefined, () => 2)!;
+    expect(bite.log).toContain("with Bite");
+    expect(bite.state.combatants[1].repeatingPoison).toMatchObject({ dc: 21, ongoingDamage: "6d6", blocksHealing: true });
+    const afflicted = advanceTurn(bite.state, seq(0, 0, 0, 0, 0, 0)).state;
+    expect(currentCombatant(afflicted)?.hp).toBe(82);
+    expect(heal(afflicted.combatants[1], 10).hp).toBe(82);
+    const saved = advanceTurn(afflicted, seq(0.99)).state;
+    expect(saved.combatants[1].repeatingPoison).toBeUndefined();
+    expect(heal(saved.combatants[1], 10).hp).toBe(92);
+  });
+
+  it("runs all six marilith sword attacks and the tail attack in one initiative turn", () => {
+    const combat = startCombat({ characters: [{ ...character, hp: 100, maxHp: 100 }],
+      monsters: [{ kind: "marilith", count: 1 }], rng: seq(0, 0.99) });
+    let state = combat;
+    for (let attack = 1; attack <= 7; attack += 1) {
+      const step = resolveMonsterTurn(state, seq(0))!;
+      expect(step.log).toContain(`with ${attack === 7 ? "Tail" : "Longsword"} (${attack}/7)`);
+      state = step.state;
+    }
+    expect(currentCombatant(state)?.kind).toBe("pc");
   });
 
   it("applies save-based venom separately from critical weapon dice and the poisoned condition", () => {

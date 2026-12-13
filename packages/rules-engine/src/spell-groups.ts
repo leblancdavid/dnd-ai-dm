@@ -2,7 +2,7 @@ import type { Ability, Character, Combatant, CombatState } from "@dnd/shared";
 import {
   automaticallyFailsCombatSave, clearMockery, combatActionTargets, combatArmorClass, combatAttackMode, combatSaveMode,
   combatTargetBlocker, conditionCriticalOnHit, consumeAttackAdvantages, consumeTrueStrike, currentCombatant, describeDamageEffects, heal, rangedAttackThreatened,
-  randomId, resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, type DamageEffects,
+  damageForSavingThrow, randomId, resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, useLegendaryResistance, type DamageEffects,
 } from "./combat";
 import { defaultRng, rollAttack, rollExpression, savingThrow, type Rng } from "./dice";
 import { encounterCoverBonus, encounterEffectDistance } from "./encounter-layout";
@@ -13,6 +13,7 @@ import {
 import { revealCombatant } from "./stealth";
 import { lifeAtZero } from "./vitality";
 import { reconcileSpellConditions } from "./spell-conditions";
+import { monsterStats } from "./bestiary";
 
 export function spellChainSecondaryTargets(state: CombatState, spell: Spell, primary: Combatant): Combatant[] {
   if (spell.group?.kind !== "chain" || !state.layout) return [];
@@ -180,13 +181,17 @@ export function resolveSpellGroup(
       const primary = spell.group?.kind === "chain" && id !== targetIds[0]
         ? next.combatants.find(({ id }) => id === targetIds[0]) : undefined;
       const cover = ability === "dex" ? encounterCoverBonus(next, primary ?? source, target) : 0;
-      const save = automaticallyFailsCombatSave(target, ability) ? null : savingThrow({
+       const rolled = automaticallyFailsCombatSave(target, ability) ? null : savingThrow({
         modifier: saveModifier(target, ability) + cover, dc, mode: combatSaveMode(target, ability, "spell"), rng,
       });
-      const dealt = save?.success ? (spell.halfOnSave ? Math.floor(damageRoll.total / 2) : 0) : damageRoll.total;
-      const hit = resolveCombatDamage(target, dealt, false, rng, spell.damageType, next);
+       const resisted = useLegendaryResistance(target, rolled,
+         !spell.damageType || !monsterStats(target)?.damageImmunities?.includes(spell.damageType));
+       const { save, success } = resisted;
+       const dealt = damageForSavingThrow(target, ability, damageRoll.total, success, spell.halfOnSave);
+       const hit = resolveCombatDamage(resisted.target, dealt, false, rng, spell.damageType, next);
       affected = hit.target;
-      const check = target.kind === "monster" ? (save?.success ? "save succeeds" : "save fails")
+       const check = resisted.legendaryResistance ? "save succeeds with Legendary Resistance"
+         : target.kind === "monster" ? (success ? "save succeeds" : "save fails")
         : save ? `${save.total} vs DC ${dc}` : `automatic failure vs DC ${dc}`;
       const summary = `${target.name}: ${ability.toUpperCase()} ${check}, ${hit.damage} damage.${describeDamageEffects(target.name, hit, target.kind === "monster")}`;
       targets.push({ ...result, hp: affected.hp, save, damage: hit.damage, concentration: hit.concentration,

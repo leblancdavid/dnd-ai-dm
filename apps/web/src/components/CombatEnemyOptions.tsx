@@ -5,6 +5,7 @@ import {
   encounterDestinations,
   encounterDistance,
   isHiddenFrom,
+  isCombatTarget,
   opportunityAttackers,
   placeCombatant,
   characterSpells,
@@ -38,7 +39,7 @@ export function combatEnemyLabels(combat: CombatState): Map<string, string> {
 export default function CombatEnemyOptions({ character, combat, actor, enemyLabels, disabled, onChoose, onMove }: Props) {
   const [expanded, setExpanded] = useState("");
   const enemies = combat.combatants.filter((enemy) =>
-    enemy.kind === "monster" && !enemy.withdrawn && enemy.hp > 0 && !isHiddenFrom(enemy, actor),
+    enemy.kind === "monster" && isCombatTarget(enemy) && !isHiddenFrom(enemy, actor),
   );
   if (!enemies.length) return null;
 

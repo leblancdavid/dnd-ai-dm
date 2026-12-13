@@ -1,5 +1,6 @@
 import type { Combatant, CombatState } from "@dnd/shared";
 import { isUndeadOrConstruct, type Monster } from "./bestiary";
+import { spellAreaOrigins } from "./combat";
 import { canSeeCombatant, encounterEffectDistance, hasClearPath, isHiddenFrom } from "./encounter-layout";
 import { SPELLS, spellRangeFeet, spellUsesZones, type Spell } from "./spells";
 
@@ -7,10 +8,12 @@ export interface MonsterSpellChoice {
   spell: Spell;
   target: Combatant;
   slotLevel: number;
+  originId?: string;
 }
 
 function monsterCastLevel(caster: Combatant, stats: Monster, spell: Spell): number | null {
   if (spell.level === 0) return 0;
+  if (stats.spellcasting?.atWill?.includes(spell.key)) return spell.level;
   const index = stats.spellcasting?.slots.findIndex((maximum, index) =>
     index + 1 >= spell.level && (caster.monsterSlotsUsed?.[index] ?? 0) < maximum) ?? -1;
   return index < 0 ? null : index + 1;
@@ -31,13 +34,22 @@ export function monsterSpellOptions(
   if (!stats.spellcasting || state.turn?.monsterAttacks) return options;
   for (const key of stats.spellcasting.prepared) {
     const spell = SPELLS[key];
-    if (spell.group && !spell.condition) continue;
+    if (spell.group && !spell.condition && spell.group.kind !== "darts") continue;
     const bonus = spell.castingTime === "bonus action";
     if (bonus ? state.turn?.bonusSpell || state.turn?.bonusActionUsed : state.turn?.action) continue;
     if (spell.level > 0 && !bonus && state.turn?.bonusSpell) continue;
     const slotLevel = monsterCastLevel(caster, stats, spell);
     const range = spellRangeFeet(spell);
-    if (slotLevel === null || range === null) continue;
+    if (slotLevel === null) continue;
+    if (spellUsesZones(spell)) {
+      if (spell.resolution === "save" && spell.saveAbility && heroes.length) {
+        for (const { id } of spellAreaOrigins(state, caster, spell)) {
+          options.push({ spell, target: heroes[0], slotLevel, originId: id });
+        }
+      }
+      continue;
+    }
+    if (range === null) continue;
     const reachable = (target: Combatant) => hasClearPath(state, caster, target) &&
       (encounterEffectDistance(state, caster, target) ?? 0) <= range &&
       (spell.requiresSight ? canSeeCombatant(state, caster, target) : !isHiddenFrom(target, caster));
@@ -50,8 +62,15 @@ export function monsterSpellOptions(
           candidate.hp <= candidate.maxHp / 2 && !isUndeadOrConstruct(candidate) && reachable(candidate))
         .sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
       if (target) options.push({ spell, target, slotLevel });
-    } else if (!spellUsesZones(spell) && (spell.resolution === "attack" || spell.resolution === "save" || (spell.condition && !caster.concentration))) {
-      for (const target of heroes.filter(reachable)) options.push({ spell, target, slotLevel });
+    } else if (spell.resolution === "kill") {
+      for (const target of heroes.filter((target) => target.hp <= 100 && target.deathWardExpiresRound === undefined && reachable(target))) {
+        options.push({ spell, target, slotLevel });
+      }
+    } else if (spell.group?.kind === "darts" || spell.resolution === "attack" || spell.resolution === "save" || (spell.condition && !caster.concentration)) {
+      for (const target of heroes.filter(reachable)) {
+        if (spell.condition?.startingHpLimit !== undefined && target.hp > spell.condition.startingHpLimit) continue;
+        options.push({ spell, target, slotLevel });
+      }
     }
   }
   return options;

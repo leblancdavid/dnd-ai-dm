@@ -334,11 +334,12 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
   const stats = monsterStats(observer);
   if (stats?.shrieker || stats?.blindBeyondBlindsight) return false;
   const range = observer.darkvision ?? stats?.darkvision ?? 0;
+  const truesight = stats?.truesight !== undefined && (encounterEffectDistance(state, observer, target) ?? 0) <= stats.truesight;
   const hasDarkvision = Boolean(zone?.darkness && range > 0 && (encounterEffectDistance(state, observer, target) ?? Infinity) <= range);
   const hasLight = !zone?.darkness || (zone.darkness === "natural" && Boolean(encounterIllumination(state, zone.id))) ||
     (hasDarkvision && (zone.darkness === "natural" || Boolean(stats?.devilsSight)));
   return !combatConditions(observer).some((condition) => condition === "blinded" || condition === "unconscious") &&
-    !target.conditions.includes("invisible") && !zone?.obscured && hasLight &&
+    (truesight || !target.conditions.includes("invisible")) && !zone?.obscured && (truesight || hasLight) &&
     hasClearPath(state, observer, target) && !isHiddenFrom(target, observer);
 }
 

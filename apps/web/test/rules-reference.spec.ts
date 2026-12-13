@@ -6,7 +6,7 @@ test.use({
   },
 });
 
-test("the monster reference distinguishes playable stat blocks from reference-only entries", async ({ page }) => {
+test("the monster reference shows engine support alongside SRD stat blocks", async ({ page }) => {
   await page.goto("/#/rules/monsters");
   await page.getByLabel("Game support").selectOption("playable");
   await page.getByRole("searchbox", { name: "Search monsters" }).fill("Zombie");
@@ -16,6 +16,6 @@ test("the monster reference distinguishes playable stat blocks from reference-on
 
   await page.goto("/#/rules/monsters/ancient-red-dragon");
   await expect(page.getByRole("heading", { name: "Ancient Red Dragon", exact: true })).toBeVisible();
-  await expect(page.getByText(/CR 24 · Reference only/)).toBeVisible();
+  await expect(page.getByText(/CR 24 · Partial engine support/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Legendary actions" })).toBeVisible();
 });

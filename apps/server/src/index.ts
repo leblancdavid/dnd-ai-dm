@@ -966,6 +966,8 @@ function persistMonsterTurn(
     messages.push(message);
   }
   if (saves) messages.push(saves);
+  const legendary = legendaryAttackMessage(campaignId, result.legendaryAttacks);
+  if (legendary) messages.push(legendary);
   if (result.outcome !== "ongoing") {
     messages.push(combatOutcomeMessage(campaignId, result.outcome, result.state));
   }
@@ -987,20 +989,30 @@ function conditionSaveMessage(campaignId: string, saves: MonsterTurnResult["cond
   };
 }
 
+function legendaryAttackMessage(campaignId: string, attacks: MonsterTurnResult["legendaryAttacks"]): ChatMessage | null {
+  if (!attacks?.length) return null;
+  return {
+    ...dmMessage(campaignId, attacks.map(({ log }) => log).join(" ")),
+    toolEvents: attacks.map(({ action }) => ({ name: "attack",
+      input: { attackerId: action.monsterId, targetId: action.targetId, legendary: true }, result: action })),
+  };
+}
+
 function heroCombatSave(target: { id: string }, ability: Ability): number {
   const character = getCharacterById(target.id);
   return character ? savingThrowModifier(character, ability) : 0;
 }
 
 function resolveAutomaticTurn(campaignId: string, combat: CombatState) {
-  const skipped = resolveSurprisedTurn(combat);
+  const difficulty = getCampaignPlay(campaignId).session.difficulty;
+  const skipped = resolveSurprisedTurn(combat, undefined, difficulty, heroCombatSave);
   if (skipped) return skipped;
   return resolveMonsterTurn(combat, undefined, (target) => {
     const character = getCharacterById(target.id);
     if (!character?.playerId) return undefined;
     if (character.className === "rogue" && character.level >= 5) return "uncanny-dodge";
     return shieldSpellSlots(character).length > 0 ? "shield" : undefined;
-  }, getCampaignPlay(campaignId).session.difficulty, (hero) => {
+  }, difficulty, (hero) => {
     const character = getCharacterById(hero.id);
     if (!character?.playerId) return false;
     const weapon = characterWeapon(character);
@@ -1012,8 +1024,10 @@ function resolveAutomaticTurn(campaignId: string, combat: CombatState) {
  * Resolve enemy and surprised turns until a player can act or react.
  */
 function runAutomaticTurns(campaignId: string, previousTurn?: string | null): void {
-  // A monster can check recharge and then take up to three weapon attacks in one turn.
-  const limit = 3 * MAX_ENCOUNTER_MONSTERS + (getCombat(campaignId)?.combatants.length ?? 0);
+  const roster = getCombat(campaignId)?.combatants ?? [];
+  // A full monster turn may involve recharge, reactions, and as many as seven separate attacks.
+  const extraHeads = roster.reduce((sum, actor) => sum + Math.max(0, (actor.hydra?.heads ?? 0) - 7), 0);
+  const limit = 10 * MAX_ENCOUNTER_MONSTERS + roster.length + extraHeads;
   for (let step = 0; step < limit; step += 1) {
     const combat = getCombat(campaignId);
     if (!combat?.active) return;
@@ -3730,11 +3744,16 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         toolEvents: [{ name: "stabilize", input, result: { roll: aid.roll, dc: aid.dc, success: aid.success } }],
       };
     } else if (input.kind === "end-turn") {
-      const advanced = advanceTurn(combat);
+      const advanced = advanceTurn(combat, undefined, getCampaignPlay(campaignId).session.difficulty, heroCombatSave);
       outcome = advanced.outcome;
       outcomeState = advanced.state;
       persistCombat(campaignId, advanced.state);
       message = conditionSaveMessage(campaignId, advanced.conditionSaves) ?? dmMessage(campaignId, `${actor.name} ends ${possessive} turn.`);
+      const legendary = legendaryAttackMessage(campaignId, advanced.legendaryAttacks);
+      if (legendary) {
+        message.content += ` ${legendary.content}`;
+        message.toolEvents.push(...legendary.toolEvents);
+      }
     } else if (input.kind === "move" || input.kind === "retreat") {
       if (input.expectedMovementSpent !== (combat.turn?.movementSpent ?? 0)) {
         return { error: "Your position already changed. Choose a path from your current position." };
@@ -4227,14 +4246,19 @@ app.post("/api/table/advance", async (request, reply) => {
       publishCombatMessages(messages, save.state, save.outcome);
     }
   } else {
-    const { state, outcome, conditionSaves } = advanceTurn(combat);
-    const message = outcome === "ongoing" ? conditionSaveMessage(auth.campaign.id, conditionSaves)
-      : combatOutcomeMessage(auth.campaign.id, outcome, state);
+    const campaignId = auth.campaign.id;
+    const { state, outcome, conditionSaves, legendaryAttacks } = advanceTurn(
+      combat, undefined, getCampaignPlay(campaignId).session.difficulty, heroCombatSave,
+    );
+    const messages = [
+      conditionSaveMessage(campaignId, conditionSaves), legendaryAttackMessage(campaignId, legendaryAttacks),
+      outcome === "ongoing" ? null : combatOutcomeMessage(campaignId, outcome, state),
+    ].filter((message): message is ChatMessage => Boolean(message));
     inTransaction(() => {
-      persistCombat(auth.campaign.id, state);
-      if (message) insertCombatMessage(message);
+      persistCombat(campaignId, state);
+      for (const message of messages) insertCombatMessage(message);
     });
-    if (message) publishCombatMessages([message], state, outcome);
+    if (messages.length) publishCombatMessages(messages, state, outcome);
   }
 
   // Keep handing enemy turns to the engine until a hero is up again.

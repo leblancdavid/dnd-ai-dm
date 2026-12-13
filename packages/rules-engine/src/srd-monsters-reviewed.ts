@@ -1,4 +1,9 @@
 import type { Monster } from "./bestiary";
+import { REVIEWED_CR_FIVE_AND_SIX } from "./srd-monsters-cr-five-six";
+import { REVIEWED_CR_SIX_TO_NINE } from "./srd-monsters-cr-six-to-nine";
+import { REVIEWED_CR_TEN_TO_THIRTEEN } from "./srd-monsters-cr-ten-to-thirteen";
+import { REVIEWED_CR_FOURTEEN_TO_TWENTY } from "./srd-monsters-cr-fourteen-to-twenty";
+import { REVIEWED_CR_TWENTY_ONE_AND_ABOVE } from "./srd-monsters-cr-twenty-one-and-above";
 
 const swarmResistances = ["bludgeoning", "piercing", "slashing"] as const;
 const swarmImmunities = ["charmed", "frightened", "grappled", "paralyzed", "petrified", "prone", "restrained", "stunned"] as const;
@@ -28,9 +33,34 @@ const werewolf = {
   keenSenses: ["hearing", "smell"], nonmagicalWeaponImmunity: true,
   saves: { str: 2, dex: 1, con: 2, int: 0, wis: 0, cha: 0 }, attackBonus: 4, damageType: "piercing",
 } as const;
+const wereboar = {
+  creatureType: "humanoid", hp: 78, speed: 30, strength: 17, dex: 10, passivePerception: 12, xp: 1100,
+  nonmagicalWeaponImmunity: true, relentless: 14, saves: { str: 3, dex: 0, con: 2, int: 0, wis: 0, cha: -1 },
+  attackBonus: 5, damage: "2d6+3",
+} as const;
+const weretiger = {
+  creatureType: "humanoid", hp: 120, ac: 12, speed: 30, strength: 17, dex: 15, stealth: 4, passivePerception: 15,
+  xp: 1100, darkvision: 60, keenSenses: ["hearing", "smell"], nonmagicalWeaponImmunity: true,
+  saves: { str: 3, dex: 2, con: 3, int: 0, wis: 1, cha: 0 }, attackBonus: 5,
+} as const;
+const tigerBow = { name: "Longbow", attackBonus: 4, damage: "1d8+2", damageType: "piercing", range: 150, longRange: 600 } as const;
+const tigerPounce = {
+  ...weretiger, meleeName: "Claw", damage: "1d8+3", damageType: "slashing", charge: { feet: 15, dc: 14 }, pounce: true,
+  alternateMelee: [{ meleeName: "Bite", meleeReach: 5, attackBonus: 5, damage: "1d10+3", damageType: "piercing" }],
+} as const;
+const elementalImmunities = ["exhaustion", "paralyzed", "petrified", "poisoned", "unconscious"] as const;
+const amorphousElemental = {
+  creatureType: "elemental", size: "Large", passivePerception: 10, xp: 1800, darkvision: 60,
+  conditionImmunities: [...elementalImmunities, "grappled", "prone", "restrained"], nonmagicalWeaponResistance: true, meleeAttacks: 2,
+} as const;
 
 // SRD 5.1 stat blocks that need rules the strict importer cannot yet infer.
 export const REVIEWED_SRD_MONSTERS = {
+  ...REVIEWED_CR_FIVE_AND_SIX,
+  ...REVIEWED_CR_SIX_TO_NINE,
+  ...REVIEWED_CR_TEN_TO_THIRTEEN,
+  ...REVIEWED_CR_FOURTEEN_TO_TWENTY,
+  ...REVIEWED_CR_TWENTY_ONE_AND_ABOVE,
   boar: {
     key: "boar", name: "Boar", creatureType: "beast",
     hp: 11, ac: 11, speed: 40, strength: 13, dex: 11, passivePerception: 9, xp: 50,
@@ -766,7 +796,8 @@ export const REVIEWED_SRD_MONSTERS = {
     damageImmunities: ["poison", "psychic"], conditionImmunities: ["blinded", "charmed", "deafened", "frightened", "paralyzed", "petrified", "poisoned"],
     saves: { str: 3, dex: 2, con: 0, int: -5, wis: -4, cha: -5 },
     attackBonus: 5, damage: "0", damageType: "bludgeoning", meleeName: "Smother",
-    grapple: { dc: 13, reach: 5, capacity: 1, restrains: true, maxSize: "Medium", blinds: true }, smotherDamage: "2d6+3",
+    grapple: { dc: 13, reach: 5, capacity: 1, restrains: true, maxSize: "Medium", blinds: true },
+    grappleDamage: { damage: "2d6+3", type: "bludgeoning" },
     blurb: "Smother grapples, restrains, and blinds a Medium or smaller creature, dealing damage at the start of its turns. Damage Transfer, suffocation, and Antimagic Susceptibility are adjudicated by the DM.",
   },
   swarm_of_poisonous_snakes: {
@@ -971,5 +1002,183 @@ export const REVIEWED_SRD_MONSTERS = {
     attackBonus: 7, damage: "2d8+5", damageType: "slashing", meleeName: "Battleaxe",
     alternateMelee: [{ meleeName: "Morningstar", meleeReach: 5, attackBonus: 7, damage: "2d8+5", damageType: "piercing" }], meleeSequence: [-1, 0],
     blurb: "Two Heads grants advantage on Perception; attacks with a battleaxe and morningstar. Two Heads’ saving throw advantages and Wakeful are adjudicated by the DM.",
+  },
+  black_pudding: {
+    key: "black_pudding", name: "Black Pudding", creatureType: "ooze", size: "Large", hp: 85, ac: 7, speed: 20, climbSpeed: 20,
+    strength: 16, dex: 5, passivePerception: 8, xp: 1100, blindsight: 60, blindBeyondBlindsight: true,
+    saves: { str: 3, dex: -3, con: 3, int: -5, wis: -2, cha: -5 },
+    damageImmunities: ["acid", "cold", "lightning", "slashing"], conditionImmunities: ["blinded", "charmed", "deafened", "exhaustion", "frightened", "prone"],
+    attackBonus: 5, damage: "1d6+3", damageType: "bludgeoning", meleeName: "Pseudopod", extraDamage: { damage: "4d8", damageType: "acid" },
+    blurb: "Pseudopod deals bludgeoning and acid damage. Corrosion, Split, and unusual climbing and squeezing are adjudicated by the DM.",
+  },
+  chuul: {
+    key: "chuul", name: "Chuul", creatureType: "aberration", size: "Large", hp: 93, ac: 16, speed: 30, swimSpeed: 30, amphibious: true,
+    strength: 19, dex: 10, passivePerception: 14, xp: 1100, darkvision: 60, damageImmunities: ["poison"], conditionImmunities: ["poisoned"],
+    saves: { str: 4, dex: 0, con: 3, int: -3, wis: 0, cha: -3 },
+    attackBonus: 6, damage: "2d6+4", damageType: "bludgeoning", meleeName: "Pincer", meleeReach: 10, meleeAttacks: 2,
+    grapple: { dc: 14, reach: 10, capacity: 2, restrains: false, maxSize: "Large" }, tentacleVenomDc: 13,
+    blurb: "Two pincers hold up to two creatures. Tentacles can poison and paralyze a held creature; repeat saves end both effects. Sense Magic is adjudicated by the DM.",
+  },
+  couatl: {
+    key: "couatl", name: "Couatl", creatureType: "celestial", hp: 97, ac: 19, speed: 30, flySpeed: 90,
+    strength: 16, dex: 20, passivePerception: 15, xp: 1100, darkvision: 120, magicalWeapon: true,
+    damageResistances: ["radiant"], damageImmunities: ["psychic"], nonmagicalWeaponImmunity: true,
+    saves: { str: 3, dex: 5, con: 5, int: 4, wis: 7, cha: 6 },
+    attackBonus: 8, damage: "1d6+5", damageType: "piercing", meleeName: "Bite", venom: { dc: 13, rounds: 14400, unconsciousMargin: 1 },
+    alternateMelee: [{ meleeName: "Constrict", meleeReach: 10, attackBonus: 6, damage: "2d6+3", damageType: "bludgeoning",
+      magicalWeapon: true, targetMaxSize: "Medium", grapple: { dc: 15, reach: 10, capacity: 1, restrains: true } }],
+    blurb: "Magical attacks. A failed bite save causes poison and unconsciousness; an adjacent ally can wake the target. Constrict restrains a Medium or smaller creature. Truesight beyond darkvision, innate spells, Shielded Mind, and Change Shape are adjudicated by the DM.",
+  },
+  ghost: {
+    key: "ghost", name: "Ghost", creatureType: "undead", hp: 45, ac: 11, speed: 0, flySpeed: 40,
+    strength: 7, dex: 13, passivePerception: 11, xp: 1100, darkvision: 60, nonmagicalWeaponResistance: true,
+    damageResistances: ["acid", "fire", "lightning", "thunder"], damageImmunities: ["cold", "necrotic", "poison"],
+    conditionImmunities: ["charmed", "exhaustion", "frightened", "grappled", "paralyzed", "petrified", "poisoned", "prone", "restrained"],
+    saves: { str: -2, dex: 1, con: 0, int: 0, wis: 1, cha: 3 },
+    attackBonus: 5, damage: "4d6+3", damageType: "necrotic", meleeName: "Withering Touch",
+    blurb: "Flies and deals necrotic damage with Withering Touch. Horrifying Visage, Possession, and incorporeal and ethereal traits are adjudicated by the DM.",
+  },
+  lamia: {
+    key: "lamia", name: "Lamia", creatureType: "monstrosity", size: "Large", hp: 97, ac: 13, speed: 30,
+    strength: 16, dex: 13, stealth: 3, passivePerception: 12, xp: 1100, darkvision: 60,
+    saves: { str: 3, dex: 1, con: 2, int: 2, wis: 2, cha: 3 },
+    attackBonus: 5, damage: "2d10+3", damageType: "slashing", meleeName: "Claws", meleeSequence: [-1, 0],
+    alternateMelee: [{ meleeName: "Dagger", meleeReach: 5, attackBonus: 5, damage: "1d4+3", damageType: "piercing" }],
+    blurb: "Claws and dagger multiattack. Intoxicating Touch and innate spells are adjudicated by the DM.",
+  },
+  red_dragon_wyrmling: {
+    ...wyrmling, key: "red_dragon_wyrmling", name: "Red Dragon Wyrmling", hp: 75, ac: 17, climbSpeed: 30,
+    strength: 19, dex: 10, stealth: 2, xp: 1100, damageImmunities: ["fire"],
+    saves: { str: 4, dex: 2, con: 5, int: 1, wis: 2, cha: 4 },
+    attackBonus: 6, damage: "1d10+4", extraDamage: { damage: "1d6", damageType: "fire" },
+    breath: { name: "Fire Breath", shape: "cone", range: 15, dc: 13, recharge: 5, damage: "7d6", damageType: "fire" },
+    blurb: "Climbs and flies. Bite adds fire damage, and Fire Breath recharges on 5–6.",
+  },
+  succubus_incubus: {
+    key: "succubus_incubus", name: "Succubus/Incubus", creatureType: "fiend", hp: 66, ac: 15, speed: 30, flySpeed: 60,
+    strength: 8, dex: 17, stealth: 7, passivePerception: 15, xp: 1100, darkvision: 60, nonmagicalWeaponResistance: true,
+    damageResistances: ["cold", "fire", "lightning", "poison"], saves: { str: -1, dex: 3, con: 1, int: 2, wis: 1, cha: 5 },
+    attackBonus: 5, damage: "1d6+3", damageType: "slashing", meleeName: "Claw",
+    blurb: "Fiend form with claws, flight, and damage resistances. Charm, Draining Kiss, shapechanging, telepathy, and Etherealness are adjudicated by the DM.",
+  },
+  wereboar_boar: {
+    ...wereboar, key: "wereboar_boar", name: "Wereboar (Boar Form)", ac: 11, speed: 40,
+    damageType: "slashing", meleeName: "Tusks", charge: { feet: 15, damage: "2d6", dc: 13 },
+    blurb: "Charging Tusks and Relentless. Shapechanging, lycanthropy, and silvered-weapon exceptions are adjudicated by the DM.",
+  },
+  wereboar_human: {
+    ...wereboar, key: "wereboar_human", name: "Wereboar (Humanoid Form)", ac: 10,
+    damageType: "bludgeoning", meleeName: "Maul", meleeAttacks: 2,
+    blurb: "Two maul attacks and Relentless. Shapechanging and the silvered-weapon exception are adjudicated by the DM.",
+  },
+  wereboar_hybrid: {
+    ...wereboar, key: "wereboar_hybrid", name: "Wereboar (Hybrid Form)", ac: 11,
+    damageType: "slashing", meleeName: "Tusks", charge: { feet: 15, damage: "2d6", dc: 13 }, meleeSequence: [-1, 0],
+    alternateMelee: [{ meleeName: "Maul", meleeReach: 5, attackBonus: 5, damage: "2d6+3", damageType: "bludgeoning" }],
+    blurb: "Uses Tusks and Maul, with Charge and Relentless. Two-maul attacks, shapechanging, lycanthropy, and the silvered-weapon exception are adjudicated by the DM.",
+  },
+  weretiger_human: {
+    ...weretiger, key: "weretiger_human", name: "Weretiger (Humanoid Form)",
+    damage: "1d6+3", damageType: "slashing", meleeName: "Scimitar", meleeAttacks: 2, rangedAttack: tigerBow, rangedAttacks: 2,
+    blurb: "Two scimitar or two longbow attacks. Shapechanging and the silvered-weapon exception are adjudicated by the DM.",
+  },
+  weretiger_hybrid: {
+    ...tigerPounce, key: "weretiger_hybrid", name: "Weretiger (Hybrid Form)",
+    meleeSequence: [-1, -1], rangedAttack: tigerBow, rangedAttacks: 2,
+    blurb: "Two claw attacks or two longbow shots, with Pounce on a charging claw hit. Scimitar attacks, shapechanging, lycanthropy, and the silvered-weapon exception are adjudicated by the DM.",
+  },
+  weretiger_tiger: {
+    ...tigerPounce, key: "weretiger_tiger", name: "Weretiger (Tiger Form)", speed: 40,
+    blurb: "Claw or Bite, with a bonus-action Bite after Pounce. Shapechanging, lycanthropy, and the silvered-weapon exception are adjudicated by the DM.",
+  },
+  air_elemental: {
+    ...amorphousElemental, key: "air_elemental", name: "Air Elemental", hp: 90, ac: 15, speed: 0, flySpeed: 90, strength: 14, dex: 20,
+    damageResistances: ["lightning", "thunder"], damageImmunities: ["poison"], saves: { str: 2, dex: 5, con: 2, int: -2, wis: 0, cha: -2 },
+    attackBonus: 8, damage: "2d8+5", damageType: "bludgeoning", meleeName: "Slam",
+    breath: { name: "Whirlwind", range: 0, dc: 13, recharge: 4, saveAbility: "str", damage: "3d8+2", damageType: "bludgeoning", flingOnFailure: 20 },
+    blurb: "Flies and uses two Slam attacks or a rechargeable Whirlwind in its own zone. Whirlwind deals damage, knocks prone, and can force movement along a randomly chosen clear route. Collisions, Air Form, and sustained hovering are adjudicated by the DM.",
+  },
+  bulette: {
+    key: "bulette", name: "Bulette", creatureType: "monstrosity", size: "Large", hp: 94, ac: 17, speed: 40, burrowSpeed: 40,
+    strength: 19, dex: 11, passivePerception: 16, xp: 1800, darkvision: 60,
+    saves: { str: 4, dex: 0, con: 5, int: -4, wis: 0, cha: -3 },
+    attackBonus: 7, damage: "4d12+4", damageType: "piercing", meleeName: "Bite",
+    blurb: "Burrow 40 ft and a heavy Bite. Tremorsense and both leap abilities are adjudicated by the DM.",
+  },
+  earth_elemental: {
+    key: "earth_elemental", name: "Earth Elemental", creatureType: "elemental", size: "Large", hp: 126, ac: 17, speed: 30, burrowSpeed: 30,
+    strength: 20, dex: 8, passivePerception: 10, xp: 1800, darkvision: 60,
+    damageVulnerabilities: ["thunder"], damageImmunities: ["poison"], nonmagicalWeaponResistance: true,
+    conditionImmunities: elementalImmunities, saves: { str: 5, dex: -1, con: 5, int: -3, wis: 0, cha: -3 },
+    attackBonus: 8, damage: "2d8+5", damageType: "bludgeoning", meleeName: "Slam", meleeReach: 10, meleeAttacks: 2,
+    blurb: "Burrows and makes two 10-foot Slam attacks. Tremorsense, Earth Glide beyond marked burrowing routes, and Siege Monster are adjudicated by the DM.",
+  },
+  fire_elemental: {
+    ...amorphousElemental, key: "fire_elemental", name: "Fire Elemental", hp: 102, ac: 13, speed: 50, strength: 10, dex: 17,
+    livingIllumination: true, damageImmunities: ["fire", "poison"], saves: { str: 0, dex: 3, con: 3, int: -2, wis: 0, cha: -2 },
+    attackBonus: 6, damage: "2d6+3", damageType: "fire", meleeName: "Touch",
+    blurb: "Lights its zone and makes two fire Touch attacks. Igniting targets, Fire Form contact effects, and Water Susceptibility are adjudicated by the DM.",
+  },
+  giant_crocodile: {
+    key: "giant_crocodile", name: "Giant Crocodile", creatureType: "beast", size: "Huge", hp: 85, ac: 14, speed: 30, swimSpeed: 50,
+    strength: 21, dex: 9, stealth: 5, passivePerception: 10, xp: 1800,
+    saves: { str: 5, dex: -1, con: 3, int: -4, wis: 0, cha: -2 },
+    attackBonus: 8, damage: "3d10+5", damageType: "piercing", meleeName: "Bite",
+    grapple: { dc: 16, reach: 5, capacity: 1, restrains: true }, meleeSequence: [-1, 0],
+    alternateMelee: [{ meleeName: "Tail", meleeReach: 10, attackBonus: 8, damage: "2d8+5", damageType: "bludgeoning",
+      knockdownDc: 16, cannotTargetHeld: true }],
+    blurb: "Bite restrains one target; Tail can knock a different target prone. Hold Breath is adjudicated by the DM.",
+  },
+  giant_shark: {
+    key: "giant_shark", name: "Giant Shark", creatureType: "beast", size: "Huge", hp: 126, ac: 13, speed: 0, swimSpeed: 50, swimOnly: true,
+    strength: 23, dex: 11, passivePerception: 13, xp: 1800, blindsight: 60, bloodFrenzy: true,
+    saves: { str: 6, dex: 0, con: 5, int: -5, wis: 0, cha: -3 },
+    attackBonus: 9, damage: "3d10+6", damageType: "piercing", meleeName: "Bite",
+    blurb: "Swim-only predator with blindsight and Blood Frenzy against wounded targets.",
+  },
+  gladiator: {
+    key: "gladiator", name: "Gladiator", creatureType: "humanoid", hp: 112, ac: 16, speed: 30,
+    strength: 18, dex: 15, passivePerception: 11, xp: 1800, brave: true, parryBonus: 3,
+    saves: { str: 7, dex: 5, con: 6, int: 0, wis: 1, cha: 2 },
+    attackBonus: 7, damage: "2d6+4", damageType: "piercing", meleeName: "Spear", meleeSequence: [0, -1, -1],
+    alternateMelee: [{ meleeName: "Shield Bash", meleeReach: 5, attackBonus: 7, damage: "2d4+4", damageType: "bludgeoning",
+      knockdownDc: 15, knockdownMaxSize: "Medium" }],
+    rangedAttack: { name: "Spear", attackBonus: 7, damage: "2d6+4", damageType: "piercing", range: 20, longRange: 60 }, rangedAttacks: 2,
+    blurb: "Shield Bash and two spear thrusts, or two thrown spears. Brave and +3 Parry. Changing weapon grip is adjudicated by the DM.",
+  },
+  salamander: {
+    key: "salamander", name: "Salamander", creatureType: "elemental", size: "Large", hp: 90, ac: 15, speed: 30,
+    strength: 18, dex: 14, passivePerception: 10, xp: 1800, darkvision: 60,
+    damageImmunities: ["fire"], damageVulnerabilities: ["cold"], nonmagicalWeaponResistance: true,
+    saves: { str: 4, dex: 2, con: 2, int: 0, wis: 0, cha: 1 },
+    attackBonus: 7, damage: "2d6+4", damageType: "piercing", meleeName: "Spear", extraDamage: { damage: "1d6", damageType: "fire" },
+    rangedAttack: { name: "Spear", attackBonus: 7, damage: "2d6+4", damageType: "piercing", range: 20, longRange: 60,
+      extraDamage: { damage: "1d6", damageType: "fire" } },
+    alternateMelee: [{ meleeName: "Tail", meleeReach: 10, attackBonus: 7, damage: "2d6+4", damageType: "bludgeoning",
+      extraDamage: { damage: "2d6", damageType: "fire" }, grapple: { dc: 14, reach: 10, capacity: 1, restrains: true } }],
+    meleeSequence: [-1, 0],
+    blurb: "Heated spear and restraining Tail, or a thrown spear. Heated Body, the tail’s automatic hit against a held target, and thrown-spear multiattack are adjudicated by the DM.",
+  },
+  triceratops: {
+    key: "triceratops", name: "Triceratops", creatureType: "beast", size: "Huge", hp: 95, ac: 13, speed: 50,
+    strength: 22, dex: 9, passivePerception: 10, xp: 1800, saves: { str: 6, dex: -1, con: 3, int: -4, wis: 0, cha: -3 },
+    attackBonus: 9, damage: "4d8+6", damageType: "piercing", meleeName: "Gore", charge: { feet: 20, dc: 13 }, pounce: true,
+    alternateMelee: [{ meleeName: "Stomp", meleeReach: 5, attackBonus: 9, damage: "3d10+6", damageType: "bludgeoning", proneTargetOnly: true }],
+    blurb: "Trampling Charge can knock a target prone and then follow with a bonus-action Stomp.",
+  },
+  troll: {
+    key: "troll", name: "Troll", creatureType: "giant", size: "Large", hp: 84, ac: 15, speed: 30,
+    strength: 18, dex: 13, passivePerception: 12, xp: 1800, darkvision: 60, keenSenses: ["smell"], regeneration: 10,
+    saves: { str: 4, dex: 1, con: 5, int: -2, wis: -1, cha: -2 },
+    attackBonus: 7, damage: "1d6+4", damageType: "piercing", meleeName: "Bite", meleeSequence: [-1, 0, 0],
+    alternateMelee: [{ meleeName: "Claw", meleeReach: 5, attackBonus: 7, damage: "2d6+4", damageType: "slashing" }],
+    blurb: "Bite and two claws. Regains 10 HP at turn start, including from 0 HP, unless acid or fire prevents its next regeneration.",
+  },
+  water_elemental: {
+    ...amorphousElemental, key: "water_elemental", name: "Water Elemental", hp: 114, ac: 14, speed: 30, swimSpeed: 90,
+    strength: 18, dex: 14, damageResistances: ["acid"], damageImmunities: ["poison"],
+    saves: { str: 4, dex: 2, con: 4, int: -3, wis: 0, cha: -1 },
+    attackBonus: 7, damage: "2d8+4", damageType: "bludgeoning", meleeName: "Slam",
+    blurb: "Swim 90 ft and two Slam attacks. Water Form, Freeze, and Whelm are adjudicated by the DM.",
   },
 } as const satisfies Record<string, Monster>;
