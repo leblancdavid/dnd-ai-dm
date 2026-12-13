@@ -24,6 +24,7 @@ process.env.DB_PATH = path.join(
 );
 
 const { buildTools } = await import("../src/tools");
+const { BENCHMARK_PARTY, benchmarkParty } = await import("../src/combat-benchmark-party");
 type Tools = ReturnType<typeof buildTools>;
 type ToolContext = import("../src/tools").ToolContext;
 
@@ -140,6 +141,7 @@ function harness(
     combat?: CombatState | null;
     difficulty?: ToolContext["difficulty"];
     redirectDisruptiveActions?: boolean;
+    preparedRosters?: string[][];
   } = {},
 ): Harness {
   let currentParty = party.map((character) => ({ ...character }));
@@ -174,7 +176,7 @@ function harness(
     },
   };
   return {
-    tools: buildTools(context, undefined, false, { redirectDisruptiveActions: options.redirectDisruptiveActions }),
+    tools: buildTools(context, undefined, false, { redirectDisruptiveActions: options.redirectDisruptiveActions, preparedRosters: options.preparedRosters }),
     party: () => currentParty,
     combat: () => currentCombat,
   };
@@ -189,6 +191,24 @@ it("keeps an established foe alone instead of scaling the encounter to two", asy
   assert.equal((await run(established.tools, "start_combat", { ...proposal, fixedRoster: true })).ok, true);
   assert.equal(planned.combat()?.combatants.filter(({ monsterKind }) => monsterKind === "bandit").length, 2);
   assert.equal(established.combat()?.combatants.filter(({ monsterKind }) => monsterKind === "bandit").length, 1);
+});
+
+it("checks the real party before starting a prepared fight, without changing an established roster", async () => {
+  const party = benchmarkParty(4, 5, BENCHMARK_PARTY, true);
+  const proposal = { reason: "The satyrs charge", monsters: [{ kind: "satyr", count: 5 }], layout: "close-quarters" };
+  const prepared = harness(party, { preparedRosters: [Array<string>(5).fill("satyr")] });
+  const established = harness(party);
+  assert.equal((await run(prepared.tools, "start_combat", proposal)).ok, true);
+  const size = prepared.combat()!.combatants.filter(({ kind }) => kind === "monster").length;
+  assert.ok(size > 0 && size < 5);
+  assert.equal((await run(established.tools, "start_combat", { ...proposal, fixedRoster: true })).ok, true);
+  assert.equal(established.combat()!.combatants.filter(({ kind }) => kind === "monster").length, 5);
+  const lone = harness(benchmarkParty(1, 1, BENCHMARK_PARTY));
+  const rejected = await run(lone.tools, "start_combat", {
+    reason: "An ogre blocks the road", monsters: [{ kind: "ogre", count: 1 }], preparedRoster: true,
+  });
+  assert.equal(rejected.code, "encounter_replan");
+  assert.equal(lone.combat(), null);
 });
 
 it("starts a deadly established fight with the exact roster even when a foe exceeds the single-monster budget", async () => {

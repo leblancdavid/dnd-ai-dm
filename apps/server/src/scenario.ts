@@ -21,6 +21,7 @@ import { mockScenario } from "./mock-scenario";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { sceneClarityGuidance, storyLanguageGuidance } from "./story-language";
+import { reviewCampaignEncounters } from "./campaign-encounter-review";
 
 type CampaignBrief = z.output<typeof NewCampaignSchema>;
 type ReportProgress = (stage: CampaignCreationStage) => void;
@@ -107,6 +108,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "For each battle, put a concrete, observable warning and immediate stakes in its setup. In its trigger, identify the action or escalation that makes the fight begin. For a genuine ambush, plan the first thing the heroes can perceive as it breaks. Give individual enemies distinguishable visible behavior or roles, and note terrain or objectives that can change as the fight develops.",
     "Put at least one puzzle or clue-based deduction on the ordinary main route. Prepare observable clues players can reason from, a solution or test, and a fallback with a different cost or benefit. Checks can uncover clues or offer hints; a player who reasons out a working solution need not roll to validate it. Telegraph traps and give bypasses and consequences. Specify where treasure is found or earned and exactly what is awarded. Keep rewards and noncombat challenges usable across the requested range; avoid requiring a particular class or number of simultaneous actions.",
     `Include combat using only these exact monster keys: ${monsters.join(", ")}. A roster lists one key per creature, up to six creatures and at most three different kinds. Use the specified hero level for each act. Tune the minimum roster for the smallest party. Give one full replacement roster per larger supported party size, scaling the threat for that size. Leave both monsterKeys and partyVariants empty for noncombat.`,
+    "Design ordinary battles for the party to usually win while paying a meaningful cost. XP alone is not enough: combat benchmarks found that swarms and rechargeable area or breath attacks can be much deadlier than their XP band suggests. For solo and low-level heroes, start with modest opposition and be especially cautious about several attacks landing before a hero can act. Use objectives, cover, warning signs, and chances to separate enemies or weaken the starting force to make fights interesting, rather than adding bodies or relying on surprise, a particular class, or full resources. A finale can feel climactic without forcing deadly odds. Avoid exact enemy counts in prose: the combat safety check can trim repeat foes before the plan is saved.",
     "Write a public opening meant to be read aloud, roughly 200–260 words across worldIntroduction, openingScene, and openingHook. Use only prose in these fields, without headings. In worldIntroduction, give a brief, distinctive impression of the wider world and zoom quickly into the starting region. Use an everyday custom, landmark, or livelihood to make the region feel inhabited. Name intermediate places only if they help explain where the story starts.",
     "In openingScene, bring the focus down to the blueprint's opening area. Give the party a brief shared situation at that moment, such as taking shelter from the rain or waiting for a ferry. Describe a few things they can see, hear, or smell, and what people nearby are doing. Explain why the party is there only if the brief establishes a shared reason. End on a quiet beat: the table will introduce the actual player characters here before the hook. Do not invent characters, personal actions, motives, or backstories.",
     "In openingHook, let one change in that same scene bring the starting quest into focus. Give the players a concrete goal, a reason to care, and an observable inconsistency or unanswered question they can immediately investigate. Before naming an unfamiliar NPC, show a visible detail or action and let the party learn their name in the scene. Introduce at most one named NPC before the first decision; use consistent descriptions for everyone else.",
@@ -160,7 +162,10 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     }
     reportProgress?.("checking");
     try {
-      return preparePlan(input, scenario);
+      const prepared = preparePlan(input, scenario);
+      const plan = await reviewCampaignEncounters(prepared.plan);
+      const reviewedScenario = ScenarioSchema.parse({ ...prepared.scenario, blueprint: { ...prepared.scenario.blueprint, encounters: plan.encounters } });
+      return { scenario: reviewedScenario, plan };
     } catch (error) {
       feedback = error instanceof z.ZodError ? describeIssues(error) : String(error);
     }

@@ -8,7 +8,7 @@ import { simulateMatchup, simulationRng, type SimulationScenario } from "./comba
 type Matchup = ReturnType<typeof simulateMatchup>;
 type SelectionScenario = Omit<SimulationScenario, "monsters">;
 
-const targets = {
+export const ENCOUNTER_TARGETS = {
   story: { win: 0.99, death: 0.01, rating: "easy", share: 0.60, pressure: 0.65 },
   standard: { win: 0.95, death: 0.02, rating: "pressured", share: 0.50, pressure: 1 },
   challenging: { win: 0.90, death: 0.04, rating: "close", share: 0.35, pressure: 1.30 },
@@ -59,7 +59,7 @@ function normalizeRoster(monsters: readonly MonsterGroup[]) {
 
 const percent = (fraction: number) => `${(fraction * 100).toFixed(2)}%`;
 
-function evaluate(result: Matchup, target: (typeof targets)[CampaignDifficulty], validation: boolean) {
+function evaluate(result: Matchup, target: (typeof ENCOUNTER_TARGETS)[CampaignDifficulty], validation: boolean) {
   const reasons: string[] = [];
   if (result.ratings.unresolved > 0) reasons.push(`Unresolved fights: ${percent(result.ratings.unresolved)}.`);
   const minimumWin = validation ? result.winInterval95[0] : result.winRate;
@@ -90,7 +90,7 @@ export function selectEncounter(
   candidates: readonly (readonly MonsterGroup[])[],
   { seed, screeningTrials, validationTrials }: { seed: number; screeningTrials: number; validationTrials: number },
 ) {
-  const target = targets[scenario.difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY];
+  const target = ENCOUNTER_TARGETS[scenario.difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY];
   const rng = simulationRng(seed);
   const screeningSeed = nextSeed(rng);
   const validationSeed = nextSeed(rng);

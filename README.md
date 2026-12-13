@@ -466,8 +466,16 @@ The provisional targets are:
 
 Validation uses the lower 95% confidence bound for wins and the upper bound
 for the chance that at least one hero dies. The fight mix uses the observed
-rates, and any unresolved fights prevent a recommendation. These are offline
-benchmarks; the live encounter generator does not use them.
+rates, and any unresolved fights prevent a recommendation.
+
+AI campaign creation uses a smaller screening pass: 50 seeded simulations
+per roster with benchmark heroes at the act's level and each supported party
+size. It can trim duplicate enemies, and asks the model to revise a draft if
+the roster still looks too lethal. Before starting a prepared fight whose
+opposition is still unrevealed, the DM can run that screen with the actual
+heroes, their remaining resources, and the selected difficulty and layout.
+These checks flag obvious mismatches; they cannot predict how every party
+will play. Mock campaign drafts use their scripted rosters.
 
 ## API surface
 

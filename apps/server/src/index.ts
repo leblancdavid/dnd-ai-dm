@@ -1261,6 +1261,8 @@ async function runTurnChain(
         return null;
       }, decisionScope === "party", {
         combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
+        preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
+          kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
         ...(skillRound && !before?.active && {
           stageSkillCheck: (characterId, check, changedCircumstances) => {

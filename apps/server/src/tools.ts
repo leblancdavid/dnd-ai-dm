@@ -229,12 +229,14 @@ export function buildTools(
   resolvingPartyDecision = false,
   options?: {
     combatParty?: () => Character[];
+    preparedRosters?: readonly (readonly string[])[];
     redirectDisruptiveActions?: boolean;
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; inspiration?: { id: string; spend: boolean } };
   },
 ) {
+  const preparedRosters = new Set(options?.preparedRosters?.map((keys) => [...keys].sort().join(",")));
   const findCombatant = (id: string) =>
     ctx.combat?.combatants.find((combatant) => combatant.id === id && !combatant.withdrawn) ?? null;
 
@@ -516,7 +518,7 @@ export function buildTools(
 
     start_combat: tool({
       description:
-        "Start combat and roll initiative. Include a public leadIn so players know what turns the scene into a fight. Supply either monsters or a single reachable bystander. For established monsters, set fixedRoster. Only call when no combat is active.",
+        "Start combat and roll initiative. Include a public leadIn so players know what turns the scene into a fight. Supply either monsters or a single reachable bystander. Set preparedRoster for a campaign blueprint fight whose numbers are still unrevealed, or fixedRoster for established opposition. Only call when no combat is active.",
       parameters: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
         leadIn: z.string().trim().min(1).max(500).optional()
@@ -527,6 +529,7 @@ export function buildTools(
         bystander: z.string().trim().min(1).max(80).optional()
           .describe("Public name or familiar description of one reachable noncombatant; capitalize the first letter. Omit monsters and layout."),
         fixedRoster: z.boolean().optional().describe("Keep the supplied combatants exactly, even if the encounter is Deadly. Use for established opposition."),
+        preparedRoster: z.boolean().optional().describe("Review the campaign blueprint roster against the actual party, trimming unnamed copies if needed. Never use with fixedRoster or a bystander."),
         layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
         surprise: EncounterSurpriseSchema.optional().describe(
           "Only for an established ambush: list surprised conscious hero IDs and zero-based surprised monster indices in the expanded fixed roster.",
@@ -534,10 +537,11 @@ export function buildTools(
         ambushBy: AmbushSideSchema.optional()
           .describe("Roll Stealth against passive Perception when this whole side is attempting an ambush. Omit manual surprise."),
       }),
-      execute: async ({ reason, leadIn, monsters, bystander, layout, fixedRoster, surprise, ambushBy }) => {
+      execute: async ({ reason, leadIn, monsters, bystander, layout, fixedRoster, preparedRoster, surprise, ambushBy }) => {
         if (bystander ? monsters || layout : !monsters) {
           return fail("Choose either a single bystander without a layout or a monster roster.");
         }
+        if (preparedRoster && (fixedRoster || bystander)) return fail("A prepared roster cannot also be fixed or contain a bystander.");
         if (bystander && options?.redirectDisruptiveActions) {
           return fail("The host has chosen to redirect attacks on bystanders. Leave the attempt unperformed and offer alternatives.");
         }
@@ -571,9 +575,24 @@ export function buildTools(
           };
         }
         const budget = encounterBudget(combatParty, ctx.difficulty);
+        const position = layout ? encounterLayout(layout) : undefined;
+        const rosterKey = roster.flatMap(({ kind, count }) => Array<string>(count).fill(kind)).sort().join(",");
+        const checkPrepared = !fixedRoster && !bystander && (preparedRoster || preparedRosters.has(rosterKey));
+        const reviewed = checkPrepared
+          ? (await import("./campaign-encounter-review")).reviewEncounterRoster({ party: combatParty, difficulty: ctx.difficulty, layout: position }, roster)
+          : null;
+        if (reviewed && ctx.combat?.active) return fail("Combat is already active.");
+        if (reviewed && !reviewed.monsters) {
+          return {
+            ...fail(`This prepared roster is too risky or could not be verified for the current party (${reviewed.reason}). ` +
+              "Keep the established threat in the story. For still-unseen opposition, choose weaker foes consistent with the scene or let the heroes earn an advantage before combat. Do not use fixedRoster to bypass this check."),
+            code: "encounter_replan",
+          };
+        }
         const encounter = bystander || fixedRoster
           ? { monsters: roster, score: scoreEncounter(budget, roster) }
-          : balanceEncounter(combatParty, roster, ctx.difficulty);
+          : reviewed?.monsters ? { monsters: reviewed.monsters, score: scoreEncounter(budget, reviewed.monsters) }
+            : balanceEncounter(combatParty, roster, ctx.difficulty);
         if (!encounter) {
           return {
             ...fail("There is no balanced roster with these foes. If they are established and engaging now, retry with fixedRoster. Otherwise choose weaker foes that fit this scene or present a noncombat threat and ask how the heroes respond."),
@@ -589,7 +608,7 @@ export function buildTools(
         const initiative = startCombat({
           characters: combatParty,
           monsters: encounter.monsters,
-          layout: layout ? encounterLayout(layout) : undefined,
+          layout: position,
           surprise,
         });
         const ambush = ambushBy ? resolveAmbush(initiative, combatParty, ambushBy) : null;
