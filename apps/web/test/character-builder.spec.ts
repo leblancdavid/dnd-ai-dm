@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import type { Character, SessionResponse } from "@dnd/shared";
+import { characterNamePools, type Character, type SessionResponse } from "@dnd/shared";
 
 test.use({
   baseURL: async ({}, use) => {
@@ -26,6 +26,8 @@ test("guided build preserves choices when going back and saves the reviewed char
   await page.getByLabel("Name", { exact: true }).fill("Ash");
   await expect(next).toBeDisabled();
   await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("female");
+  await expect(next).toBeDisabled();
+  await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("human");
   await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("rogue");
   await next.click();
   await page.getByText("Customize ability scores").click();
@@ -59,6 +61,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   await page.getByRole("button", { name: "Quick build", exact: true }).click();
   await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("male");
   const name = page.getByLabel("Name", { exact: true });
+  await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("human");
   await expect(name).toHaveValue(/^\S+ \S+$/);
   const humanName = await name.inputValue();
   await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("half_elf");
@@ -139,19 +142,34 @@ test("random profiles follow ancestry while preserving player edits", async ({ p
   });
 });
 
-test("quick build rerolls names and saves an edited name", async ({ page, request }) => {
+test("quick build rolls names for the selected gender and saves an edited name", async ({ page, request }) => {
   await joinBuilder(page, request);
   await page.getByRole("button", { name: "Quick build", exact: true }).click();
-  await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("male");
+  const gender = page.getByRole("combobox", { name: "Gender", exact: true });
+  const ancestry = page.getByRole("combobox", { name: "Ancestry", exact: true });
   const name = page.getByLabel("Name", { exact: true });
+  const randomName = page.getByRole("button", { name: "Random name", exact: true });
+  await expect(name).toHaveValue("");
+  await expect(randomName).toBeDisabled();
+  await gender.selectOption("male");
+  await gender.press("Tab");
+  await expect(ancestry).toBeFocused();
+  await expect(name).toHaveValue("");
+  await expect(randomName).toBeDisabled();
+  await ancestry.selectOption("half_elf");
   const original = await name.inputValue();
-  await page.getByRole("button", { name: "Random name", exact: true }).click();
-  await expect(name).not.toHaveValue(original);
-  await expect(name).toHaveValue(/^\S+ \S+$/);
+  expect(characterNamePools.half_elf.first.male).toContain(original.split(" ")[0]);
+  await gender.selectOption("female");
+  const femaleName = await name.inputValue();
+  expect(characterNamePools.half_elf.first.female).toContain(femaleName.split(" ")[0]);
+  await randomName.click();
+  await expect(name).not.toHaveValue(femaleName);
+  expect(characterNamePools.half_elf.first.female).toContain((await name.inputValue()).split(" ")[0]);
   await name.fill("");
   await expect(page.getByRole("button", { name: "Create character", exact: true })).toBeDisabled();
   await name.fill("Ash Voss");
-  await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("high_elf");
+  await gender.selectOption("male");
+  await ancestry.selectOption("high_elf");
   await expect(name).toHaveValue("Ash Voss");
   await page.getByText("Character profile (optional)", { exact: true }).click();
   await page.getByLabel("Appearance (optional)").fill("Their boots are flecked with silver paint.");

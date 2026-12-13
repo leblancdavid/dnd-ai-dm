@@ -12,9 +12,10 @@ export function npcNameCandidates(countPerAncestry: number, establishedText: rea
 
   const groups: string[] = [];
   for (const [ancestry, { first, last }] of Object.entries(characterNamePools)) {
+    const firstNames = [...first.male, ...first.female, ...(first.neutral ?? [])];
     const names: string[] = [];
     for (let index = 0; index < countPerAncestry; index++) {
-      const availableFirst = first.filter((name) => !used.has(name.toLowerCase()));
+      const availableFirst = firstNames.filter((name) => !used.has(name.toLowerCase()));
       if (!availableFirst.length) break;
       const given = availableFirst[randomInt(availableFirst.length)];
       const availableLast = last.filter((name) => name !== given && !used.has(name.toLowerCase()));

@@ -57,9 +57,9 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const [name, setName] = useState<string>();
   const [gender, setGender] = useState<CharacterGender>();
-  const [generatedName, setGeneratedName] = useState(() => randomCharacterName("human"));
+  const [generatedName, setGeneratedName] = useState("");
   const [selectedLevel, setSelectedLevel] = useState(1);
-  const [lineageKey, setLineageKey] = useState<Lineage["key"] | "custom">("human");
+  const [lineageKey, setLineageKey] = useState<Lineage["key"] | "custom">();
   const [customAncestry, setCustomAncestry] = useState("");
   const [halfElfAbilities, setHalfElfAbilities] = useState<Extract<Lineage, { key: "half_elf" }>["abilityChoices"]>(["dex", "con"]);
   const [halfElfSkills, setHalfElfSkills] = useState<[Skill, Skill]>(["perception", "persuasion"]);
@@ -86,21 +86,22 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     : assigned ?? (method === "rolled" ? rolls[className] : undefined) ?? standardArrayFor(preset);
 
   const ancestryChoice = quick && lineageKey === "custom" ? "human" : lineageKey;
+  const profileAncestry = ancestryChoice ?? "human";
   const profile = {
     ...profileDraft,
-    ...(appearanceVariant !== undefined && { appearance: characterProfileAppearance(ancestryChoice, appearanceVariant, gender) }),
+    ...(appearanceVariant !== undefined && { appearance: characterProfileAppearance(profileAncestry, appearanceVariant, gender) }),
     ...(backgroundVariant !== undefined && { background: characterProfileBackground(backgroundVariant, gender) }),
   };
   const displayName = name ?? (quick ? generatedName : "");
   const [firstBonus, secondBonus] = preset.abilityPriority.filter((ability) => ability !== "cha");
-  const lineage: Lineage | undefined = ancestryChoice === "custom" ? undefined
+  const lineage: Lineage | undefined = !ancestryChoice || ancestryChoice === "custom" ? undefined
     : ancestryChoice === "half_elf" ? {
         key: ancestryChoice,
         abilityChoices: quick ? [firstBonus, secondBonus] : halfElfAbilities,
         skillChoices: quick ? ["perception", "persuasion"] : halfElfSkills,
       }
     : { key: ancestryChoice };
-  const ancestry = lineage ? LINEAGES[lineage.key].name : customAncestry.trim();
+  const ancestry = lineage ? LINEAGES[lineage.key].name : ancestryChoice === "custom" ? customAncestry.trim() : "";
   const classSkills = (quick ? undefined : skillPicks) ?? defaultClassSkills(className, lineage);
   const skillOptions = classSkillOptions(className, lineage);
   const input = {
@@ -129,7 +130,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
 
   const rollProfile = () => {
     if (submitting) return;
-    const rolled = randomCharacterProfile(ancestryChoice, profile, gender);
+    const rolled = randomCharacterProfile(profileAncestry, profile, gender);
     setAppearanceVariant(rolled.appearanceVariant);
     setBackgroundVariant(rolled.backgroundVariant);
     setProfileDraft({});
@@ -195,49 +196,54 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
       <h3 className="creator-step" tabIndex={-1} ref={stepHeading}>
         {quick ? "Quick build" : `Step ${step + 1} of ${STEPS.length}: ${STEPS[step]}`}
       </h3>
-      {quick && <p className="muted small">Keep the suggested name, roll a new one, or enter your own. We’ll set up your scores, skills, starting gear, and any spells.</p>}
+      {quick && <p className="muted small">Choose a gender and ancestry to get a suggested name. You can keep it, roll a new one, or enter your own. We’ll set up your scores, skills, starting gear, and any spells.</p>}
 
       {(quick || step === 0) && <>
         <fieldset className="class-fieldset field-grid" disabled={submitting} aria-label="Character basics">
-          <div className={quick ? "creator-name" : undefined}>
-            <label className="field">
-              <span>Name</span>
-              <input
-                value={displayName}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="Kaelen Voss"
-                maxLength={60}
-                required
-              />
-            </label>
-            {quick && (
-              <button type="button" className="chip" onClick={() => {
-                setGeneratedName(randomCharacterName(ancestryChoice === "custom" ? "human" : ancestryChoice, displayName.trim()));
-                setName(undefined);
-              }}>Random name</button>
-            )}
-          </div>
-          <CharacterGenderField gender={gender} onChange={setGender} required />
+          <CharacterGenderField gender={gender} onChange={(next) => {
+            setGender(next);
+            if (ancestryChoice) setGeneratedName(randomCharacterName(ancestryChoice === "custom" ? "human" : ancestryChoice, next));
+          }} required />
           <label className="field">
             <span>Ancestry</span>
-            <select value={ancestryChoice} onChange={(event) => {
-              const next = event.target.value as typeof lineageKey;
+            <select value={ancestryChoice ?? ""} required onChange={(event) => {
+              const next = event.target.value as NonNullable<typeof lineageKey>;
               setLineageKey(next);
-              setGeneratedName(randomCharacterName(next === "custom" ? "human" : next));
+              if (gender) setGeneratedName(randomCharacterName(next === "custom" ? "human" : next, gender));
               setSkillPicks(undefined);
             }}>
+              <option value="" disabled>Choose ancestry</option>
               {LINEAGE_KEYS.map((key) => (
                 <option key={key} value={key}>{LINEAGES[key].name}</option>
               ))}
               {!quick && <option value="custom">Custom (no rules bonuses)</option>}
             </select>
           </label>
-          {!lineage && (
+          {ancestryChoice === "custom" && (
             <label className="field">
               <span>Custom ancestry name</span>
               <input value={customAncestry} onChange={(event) => setCustomAncestry(event.target.value)} maxLength={60} required />
             </label>
           )}
+          <div className={quick ? "creator-name" : undefined}>
+            <label className="field">
+              <span>Name</span>
+              <input
+                value={displayName}
+                onChange={(event) => setName(event.target.value)}
+                placeholder={quick ? undefined : "Kaelen Voss"}
+                maxLength={60}
+                required
+              />
+            </label>
+            {quick && (
+              <button type="button" className="chip" disabled={!gender || !ancestryChoice} onClick={() => {
+                if (!gender || !ancestryChoice || ancestryChoice === "custom") return;
+                setGeneratedName(randomCharacterName(ancestryChoice, gender, displayName));
+                setName(undefined);
+              }}>Random name</button>
+            )}
+          </div>
           <label className="field">
             <span>Class</span>
             <select value={className} onChange={(event) => {
@@ -397,7 +403,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
         </label>
       </>}
 
-      {(quick || atReview) && <>
+      {((quick && ancestryChoice) || atReview) && <>
         <p>{preview.name && <><strong>{preview.name}</strong> · </>}Level {preview.level} {ancestry} {preset.label}{gender && ` · ${CHARACTER_GENDERS[gender].label}`}</p>
         <dl className="preview-stats">
           <div><dt>Hit points</dt><dd>{preview.maxHp}</dd></div>

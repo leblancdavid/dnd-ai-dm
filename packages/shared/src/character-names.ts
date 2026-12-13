@@ -1,16 +1,24 @@
-import type { Lineage } from "./index";
+import type { CharacterGender, Lineage } from "./index";
 
-export const characterNamePools = {
+export const characterNamePools: Record<Lineage["key"], {
+  first: Record<CharacterGender, string[]> & { neutral?: string[] };
+  last: string[];
+}> = {
   human: {
-    first: [
-      "Alden", "Bryn", "Cora", "Darian", "Elin", "Gareth", "Iona", "Kaelen", "Mara", "Nessa", "Rowan", "Tavin",
-      "Adela", "Alaric", "Amabel", "Anselm", "Audra", "Bastien", "Beatrix", "Beren", "Cedric", "Celia", "Clovis", "Damaris",
-      "Dorian", "Edric", "Elodie", "Emrys", "Etta", "Felix", "Fia", "Florian", "Galen", "Gisela", "Hadrien", "Hester",
-      "Idris", "Imogen", "Isolde", "Jarek", "Jessa", "Jory", "Kasim", "Kezia", "Leander", "Leonie", "Lina", "Lucan",
-      "Maelis", "Marek", "Marisol", "Matteo", "Merryn", "Nadia", "Nahla", "Nikol", "Odelia", "Oren", "Pavel", "Petra",
-      "Quentin", "Rafi", "Rhea", "Ronan", "Sabine", "Samira", "Silas", "Soren", "Tamsin", "Tarek", "Tess", "Tomas",
-      "Una", "Vera", "Yara", "Zaid", "Asha", "Ciro", "Farah", "Hana", "Ines", "Luz", "Naveen", "Yusuf",
-    ],
+    first: {
+      male: [
+        "Alden", "Darian", "Gareth", "Kaelen", "Rowan", "Tavin", "Alaric", "Anselm", "Bastien", "Beren", "Cedric", "Clovis",
+        "Dorian", "Edric", "Emrys", "Felix", "Florian", "Galen", "Hadrien", "Idris", "Jarek", "Jory", "Kasim", "Leander", "Lucan",
+        "Marek", "Matteo", "Nikol", "Oren", "Pavel", "Quentin", "Rafi", "Ronan", "Silas", "Soren", "Tarek", "Tomas", "Zaid",
+        "Ciro", "Naveen", "Yusuf",
+      ],
+      female: [
+        "Cora", "Bryn", "Elin", "Iona", "Mara", "Nessa", "Adela", "Amabel", "Audra", "Beatrix", "Celia", "Damaris",
+        "Elodie", "Etta", "Fia", "Gisela", "Hester", "Imogen", "Isolde", "Jessa", "Kezia", "Leonie", "Lina", "Maelis",
+        "Marisol", "Merryn", "Nadia", "Nahla", "Odelia", "Petra", "Rhea", "Sabine", "Samira", "Tamsin", "Tess", "Una",
+        "Vera", "Yara", "Asha", "Farah", "Hana", "Ines", "Luz",
+      ],
+    },
     last: [
       "Ashford", "Blackwell", "Briarwood", "Dunmere", "Fenwick", "Greyhaven", "Lockwood", "Reed", "Thorne", "Voss", "Ward", "Westfall",
       "Aldrich", "Almeida", "Ardent", "Arkwright", "Avery", "Barrow", "Bellamy", "Bennett", "Beringer", "Blythe", "Bowen", "Bracken",
@@ -22,15 +30,20 @@ export const characterNamePools = {
     ],
   },
   hill_dwarf: {
-    first: [
-      "Bera", "Brom", "Dagna", "Dorrin", "Edda", "Fritha", "Gundra", "Hrold", "Kelda", "Orik", "Torvik", "Yrsa",
-      "Albrik", "Alfhild", "Arnbjorn", "Aska", "Audun", "Barda", "Bergit", "Birna", "Bodil", "Bolgar", "Borga", "Brand",
-      "Brynja", "Dagrim", "Dagnaar", "Dalk", "Disa", "Dolgrun", "Dotta", "Durnan", "Eirik", "Eldri", "Erna", "Eskil",
-      "Faldrik", "Fressa", "Finngar", "Frigg", "Garda", "Garim", "Gerda", "Gisli", "Gorm", "Greta", "Grimnir", "Gudrun",
-      "Halda", "Hallvard", "Hegga", "Helgund", "Hilda", "Hjort", "Holgar", "Hulda", "Ingvar", "Jorunn", "Kargan", "Karna",
-      "Korrun", "Leif", "Lodur", "Magda", "Marn", "Molda", "Morgran", "Njal", "Ragna", "Ragnvald", "Runa", "Sigrid",
-      "Skaldi", "Sten", "Svana", "Thora", "Thrain", "Ulfar", "Unafrid", "Urd", "Valda", "Vigdis", "Yngvar", "Yngvi",
-    ],
+    first: {
+      male: [
+        "Brom", "Dorrin", "Hrold", "Orik", "Torvik", "Albrik", "Arnbjorn", "Audun", "Bolgar", "Brand", "Dagrim", "Dagnaar",
+        "Dalk", "Dolgrun", "Durnan", "Eirik", "Eskil", "Faldrik", "Finngar", "Garim", "Gisli", "Gorm", "Grimnir", "Hallvard",
+        "Helgund", "Hjort", "Holgar", "Ingvar", "Kargan", "Korrun", "Leif", "Lodur", "Marn", "Morgran", "Njal", "Ragnvald",
+        "Skaldi", "Sten", "Thrain", "Ulfar", "Yngvar", "Yngvi",
+      ],
+      female: [
+        "Bera", "Dagna", "Edda", "Fritha", "Gundra", "Kelda", "Yrsa", "Alfhild", "Aska", "Barda", "Bergit", "Birna",
+        "Bodil", "Borga", "Brynja", "Disa", "Dotta", "Eldri", "Erna", "Fressa", "Frigg", "Garda", "Gerda", "Greta",
+        "Gudrun", "Halda", "Hegga", "Hilda", "Hulda", "Jorunn", "Karna", "Magda", "Molda", "Ragna", "Runa", "Sigrid",
+        "Svana", "Thora", "Unafrid", "Urd", "Valda", "Vigdis",
+      ],
+    },
     last: [
       "Anvilhand", "Basaltbeard", "Copperdelve", "Deepmantle", "Forgeward", "Granitehelm", "Hammerfast", "Ironvein", "Oakenshield", "Silverpick", "Stonebraid", "Undercrag",
       "Amberkiln", "Ashenforge", "Basaltheart", "Bellowsmith", "Blackbasin", "Bolder", "Brassmantle", "Bronzehook", "Chalkknuckle", "Cinderpot", "Coalbraid", "Copperlock",
@@ -42,15 +55,20 @@ export const characterNamePools = {
     ],
   },
   high_elf: {
-    first: [
-      "Aelar", "Caelir", "Elaris", "Faelwen", "Ilyara", "Laerith", "Lethiel", "Maereth", "Nuala", "Saelorn", "Thalanil", "Vaelis",
-      "Adanwe", "Aerandir", "Ailune", "Alentha", "Althir", "Amariel", "Ancalen", "Aranel", "Arannis", "Aredhel", "Asterin", "Avariel",
-      "Belarion", "Caladyn", "Celeth", "Ciryen", "Daelen", "Dorlian", "Eilinel", "Elaith", "Elenvar", "Eloweth", "Eryndor", "Ethiriel",
-      "Faenor", "Felariel", "Galendir", "Gwyneira", "Haelias", "Halaeth", "Idril", "Ithara", "Ivorel", "Lairiel", "Lanther", "Lorien",
-      "Luneth", "Mellonar", "Merien", "Mithren", "Naevys", "Neldor", "Nimriel", "Nymira", "Olaeth", "Orilune", "Raelith", "Rilion",
-      "Salith", "Selanar", "Silvar", "Syraleth", "Taerion", "Telari", "Thessiel", "Tiravel", "Ulara", "Uthir", "Valanthe", "Vesryn",
-      "Viranel", "Wynlith", "Yllara", "Yvaine", "Zelanth", "Zephyrel", "Caerwyn", "Eirlys", "Lunara", "Rhoswen", "Solas", "Tavriel",
-    ],
+    first: {
+      male: [
+        "Aelar", "Caelir", "Saelorn", "Thalanil", "Vaelis", "Adanwe", "Aerandir", "Althir", "Ancalen", "Arannis", "Belarion",
+        "Caladyn", "Ciryen", "Daelen", "Dorlian", "Elaith", "Elenvar", "Eryndor", "Faenor", "Galendir", "Haelias", "Ivorel",
+        "Lanther", "Lorien", "Mellonar", "Mithren", "Neldor", "Rilion", "Selanar", "Silvar", "Taerion", "Tiravel", "Uthir",
+        "Vesryn", "Viranel", "Zelanth", "Zephyrel", "Caerwyn", "Solas", "Tavriel",
+      ],
+      female: [
+        "Elaris", "Faelwen", "Ilyara", "Laerith", "Lethiel", "Maereth", "Nuala", "Ailune", "Alentha", "Amariel", "Aranel",
+        "Aredhel", "Asterin", "Avariel", "Celeth", "Eilinel", "Eloweth", "Ethiriel", "Felariel", "Gwyneira", "Halaeth", "Idril",
+        "Ithara", "Lairiel", "Luneth", "Merien", "Naevys", "Nimriel", "Nymira", "Olaeth", "Orilune", "Raelith", "Salith",
+        "Syraleth", "Telari", "Thessiel", "Ulara", "Valanthe", "Wynlith", "Yllara", "Yvaine", "Eirlys", "Lunara", "Rhoswen",
+      ],
+    },
     last: [
       "Dawnweaver", "Gladeveil", "Ithilvar", "Larksong", "Moonbough", "Nightbloom", "Silverleaf", "Starwhisper", "Summerglen", "Thaloriel", "Vaeloran", "Windpetal",
       "Aelthalas", "Aeranthil", "Aldarien", "Amaranthine", "Ambaril", "Anilvar", "Arasil", "Auroralace", "Belvathir", "Boughwarden", "Cloudmere", "Crownwillow",
@@ -62,15 +80,19 @@ export const characterNamePools = {
     ],
   },
   lightfoot_halfling: {
-    first: [
-      "Bess", "Bramble", "Clover", "Corin", "Daisy", "Ello", "Hattie", "Milo", "Nim", "Perrin", "Pippa", "Tansy",
-      "Abby", "Albie", "Alma", "Amos", "Archie", "Barney", "Bea", "Benny", "Bertie", "Blossom", "Bonnie", "Burl",
-      "Cecil", "Cherry", "Clary", "Clem", "Della", "Dill", "Dot", "Ebb", "Effie", "Elspeth", "Errol", "Fenn",
-      "Fern", "Flick", "Flora", "Freddy", "Gertie", "Ginny", "Harper", "Hazel", "Hob", "Holly", "Ivy", "Jem",
-      "Jessamy", "Lark", "Lettie", "Lottie", "Lou", "Maisie", "Maple", "Marigold", "Midge", "Millie", "Moss", "Nell",
-      "Nettie", "Nibs", "Nora", "Ollie", "Otis", "Peony", "Pipkin", "Poppy", "Posy", "Rosie", "Rufus", "Sorrel",
-      "Teddy", "Tillie", "Tobin", "Toffee", "Wilf", "Wren", "Basil", "Kit", "Mallow", "Merritt", "Ned", "Rue",
-    ],
+    first: {
+      male: [
+        "Corin", "Bramble", "Ello", "Milo", "Nim", "Perrin", "Albie", "Amos", "Archie", "Barney", "Benny", "Bertie", "Burl",
+        "Cecil", "Clem", "Dill", "Ebb", "Errol", "Fenn", "Flick", "Freddy", "Hob", "Jem", "Moss", "Nibs", "Ollie", "Otis",
+        "Pipkin", "Rufus", "Teddy", "Tobin", "Toffee", "Wilf", "Basil", "Kit", "Mallow", "Merritt", "Ned",
+      ],
+      female: [
+        "Bess", "Clover", "Daisy", "Hattie", "Pippa", "Tansy", "Abby", "Alma", "Bea", "Blossom", "Bonnie", "Cherry", "Clary",
+        "Della", "Dot", "Effie", "Elspeth", "Fern", "Flora", "Gertie", "Ginny", "Harper", "Hazel", "Holly", "Ivy", "Jessamy",
+        "Lark", "Lettie", "Lottie", "Lou", "Maisie", "Maple", "Marigold", "Midge", "Millie", "Nell", "Nettie", "Nora",
+        "Peony", "Poppy", "Posy", "Rosie", "Sorrel", "Tillie", "Wren", "Rue",
+      ],
+    },
     last: [
       "Barleybrook", "Bramblefoot", "Butterwick", "Goodbarrel", "Greenbottle", "Hilltopple", "Honeycroft", "Merrythistle", "Quickstep", "Underbough", "Warmkettle", "Willowbank",
       "Acornwell", "Applecart", "Autumnale", "Baker", "Bannock", "Beanfield", "Beechcroft", "Berrybrook", "Bluegate", "Breadbasket", "Broomhill", "Burrows",
@@ -82,15 +104,20 @@ export const characterNamePools = {
     ],
   },
   dragonborn: {
-    first: [
-      "Arjhan", "Balasar", "Daar", "Eshim", "Ghesh", "Harann", "Jheri", "Kriv", "Mishann", "Nadarr", "Sora", "Vezera",
-      "Aashir", "Abrax", "Akesh", "Arzeth", "Athrak", "Azara", "Baalen", "Barash", "Brezhan", "Daavra", "Darzen", "Draxan",
-      "Draveth", "Ekkar", "Ezrava", "Faarin", "Farzesh", "Ghaara", "Ghavar", "Grezar", "Hadrash", "Heskan", "Hizra", "Irazeth",
-      "Jhara", "Jhezar", "Kaavra", "Kadrash", "Kezrik", "Khazra", "Korsh", "Krazhan", "Laazir", "Larash", "Mazar", "Medrash",
-      "Merazha", "Morzhek", "Naaver", "Neshra", "Nirzhan", "Orazek", "Orzath", "Paarash", "Qirash", "Rathar", "Ravak", "Rezhara",
-      "Rhazir", "Rhiava", "Saaren", "Sarkesh", "Savrax", "Shadzar", "Sharra", "Sivrax", "Surina", "Taarvek", "Tarhun", "Thazir",
-      "Thraava", "Torinn", "Urazha", "Vaarak", "Vaarka", "Vasharr", "Vezhar", "Vraka", "Xarash", "Yarvek", "Zarash", "Zevran",
-    ],
+    first: {
+      male: [
+        "Arjhan", "Balasar", "Ghesh", "Kriv", "Nadarr", "Aashir", "Abrax", "Arzeth", "Athrak", "Baalen", "Barash", "Brezhan",
+        "Darzen", "Draxan", "Draveth", "Ekkar", "Farzesh", "Ghavar", "Grezar", "Hadrash", "Heskan", "Jhezar", "Kadrash",
+        "Kezrik", "Korsh", "Krazhan", "Mazar", "Medrash", "Morzhek", "Nirzhan", "Orazek", "Orzath", "Paarash", "Rathar",
+        "Ravak", "Rhazir", "Sarkesh", "Savrax", "Shadzar", "Sivrax", "Taarvek", "Tarhun", "Thazir", "Torinn", "Vaarak",
+        "Vasharr", "Vezhar", "Xarash", "Yarvek", "Zevran",
+      ],
+      female: [
+        "Daar", "Eshim", "Harann", "Jheri", "Mishann", "Sora", "Vezera", "Akesh", "Azara", "Daavra", "Ezrava", "Faarin",
+        "Ghaara", "Hizra", "Irazeth", "Jhara", "Kaavra", "Khazra", "Laazir", "Larash", "Merazha", "Naaver", "Neshra", "Qirash",
+        "Rezhara", "Rhiava", "Saaren", "Sharra", "Surina", "Thraava", "Urazha", "Vaarka", "Vraka", "Zarash",
+      ],
+    },
     last: [
       "Ashcrest", "Bronzeflare", "Daardendros", "Emberclaw", "Flintscale", "Goldspire", "Kesthazar", "Rhazekhan", "Stormfang", "Thunderspine", "Varkresh", "Zorvath",
       "Aarkhos", "Akrazor", "Amberhorn", "Arathkar", "Ashtalon", "Azrakar", "Baharash", "Blazethroat", "Brassridge", "Brimstone", "Cindercrown", "Cloudspine",
@@ -102,15 +129,20 @@ export const characterNamePools = {
     ],
   },
   rock_gnome: {
-    first: [
-      "Bix", "Dabble", "Fenna", "Fizbit", "Glim", "Lilli", "Nackle", "Nissa", "Orlo", "Pim", "Tilli", "Zook",
-      "Albi", "Bailin", "Bazz", "Bimble", "Binzi", "Blinn", "Boddynock", "Bruni", "Bunnet", "Cassi", "Chiz", "Coggle",
-      "Daffi", "Dandi", "Dimble", "Dink", "Dotti", "Duvvi", "Elliquin", "Farn", "Fennel", "Fizzik", "Flicki", "Frizzle",
-      "Garrick", "Gilda", "Glinta", "Gnib", "Gobbin", "Greeble", "Hedzi", "Higgle", "Ippi", "Jib", "Jigget", "Jinxie",
-      "Kazzi", "Kipper", "Kizzi", "Knack", "Lemm", "Linni", "Looby", "Ludo", "Mabbi", "Mikka", "Mink", "Moggin",
-      "Nimzi", "Nix", "Nori", "Obble", "Oggi", "Oona", "Pellin", "Pibli", "Pock", "Poffi", "Quib", "Ribbi",
-      "Rill", "Rizzi", "Rollo", "Sibbin", "Snib", "Sprock", "Tidbit", "Tink", "Ulli", "Wizzi", "Yip", "Zella",
-    ],
+    first: {
+      male: [
+        "Orlo", "Bix", "Fizbit", "Glim", "Nackle", "Pim", "Zook", "Bailin", "Bazz", "Bimble", "Blinn", "Boddynock", "Bunnet",
+        "Chiz", "Coggle", "Dimble", "Dink", "Elliquin", "Farn", "Fizzik", "Garrick", "Gnib", "Gobbin", "Higgle", "Jib",
+        "Jigget", "Kipper", "Knack", "Lemm", "Looby", "Ludo", "Moggin", "Obble", "Oggi", "Pellin", "Pock", "Quib",
+        "Rollo", "Sibbin", "Snib", "Sprock", "Tidbit", "Ulli", "Yip",
+      ],
+      female: [
+        "Fenna", "Dabble", "Lilli", "Nissa", "Tilli", "Albi", "Binzi", "Bruni", "Cassi", "Daffi", "Dandi", "Dotti", "Duvvi",
+        "Fennel", "Flicki", "Frizzle", "Gilda", "Glinta", "Greeble", "Hedzi", "Ippi", "Jinxie", "Kazzi", "Kizzi", "Linni",
+        "Mabbi", "Mikka", "Mink", "Nimzi", "Nix", "Nori", "Oona", "Pibli", "Poffi", "Ribbi", "Rill", "Rizzi", "Tink",
+        "Wizzi", "Zella",
+      ],
+    },
     last: [
       "Brassbutton", "Cogwhistle", "Flintfidget", "Geargrin", "Kettlewink", "Marblemill", "Pebblerivet", "Rattlepin", "Sparkspindle", "Ticktumble", "Wheelwick", "Wobblecog",
       "Amberlens", "Axlepocket", "Bellcrank", "Bitwell", "Boltwhisk", "Bottlespinner", "Brassbuckle", "Brasswick", "Bubblepipe", "Byrnekin", "Camlever", "Chimepin",
@@ -122,15 +154,19 @@ export const characterNamePools = {
     ],
   },
   half_elf: {
-    first: [
-      "Ari", "Cailen", "Elara", "Fenris", "Isil", "Liora", "Miren", "Naeris", "Ren", "Selan", "Talia", "Varis",
-      "Adryn", "Alina", "Amren", "Anwen", "Arlen", "Arlyn", "Aveline", "Avren", "Bela", "Briala", "Caelia", "Calan",
-      "Calista", "Carys", "Ceryn", "Dalen", "Dara", "Delyth", "Eamon", "Eira", "Elian", "Elowen", "Emara", "Enna",
-      "Eren", "Eris", "Farin", "Faylin", "Galenna", "Gwyn", "Ilar", "Ilona", "Imriel", "Irina", "Jalen", "Jorin",
-      "Kaia", "Kieran", "Laeris", "Leora", "Lindenna", "Lirien", "Lysa", "Maela", "Maris", "Merris", "Mira", "Nerys",
-      "Nial", "Nivara", "Odel", "Oriana", "Raelin", "Raina", "Rielle", "Salen", "Seren", "Siana", "Silwen", "Siona",
-      "Sylas", "Taelin", "Taran", "Tevara", "Tirian", "Vaila", "Verin", "Viana", "Wylan", "Ylian", "Yrien", "Zinnia",
-    ],
+    first: {
+      male: [
+        "Cailen", "Ari", "Fenris", "Isil", "Ren", "Selan", "Varis", "Adryn", "Amren", "Arlen", "Avren", "Calan", "Ceryn",
+        "Dalen", "Eamon", "Elian", "Eren", "Farin", "Ilar", "Imriel", "Jalen", "Jorin", "Kieran", "Lirien", "Merris", "Nial",
+        "Odel", "Salen", "Sylas", "Taelin", "Taran", "Tirian", "Verin", "Wylan", "Ylian", "Yrien",
+      ],
+      female: [
+        "Elara", "Liora", "Miren", "Naeris", "Talia", "Alina", "Anwen", "Arlyn", "Aveline", "Bela", "Briala", "Caelia",
+        "Calista", "Carys", "Dara", "Delyth", "Eira", "Elowen", "Emara", "Enna", "Eris", "Faylin", "Galenna", "Gwyn",
+        "Ilona", "Irina", "Kaia", "Laeris", "Leora", "Lindenna", "Lysa", "Maela", "Maris", "Mira", "Nerys", "Nivara",
+        "Oriana", "Raelin", "Raina", "Rielle", "Seren", "Siana", "Silwen", "Siona", "Tevara", "Vaila", "Viana", "Zinnia",
+      ],
+    },
     last: [
       "Alderwind", "Brookvale", "Evenstar", "Foxgrove", "Hawthorne", "Larkspur", "Mistwood", "Oakmere", "Riversong", "Sableleaf", "Vale", "Wintermere",
       "Albright", "Alverin", "Amberglen", "Arden", "Aspenfold", "Banks", "Bellmere", "Birchway", "Blackfern", "Blythewood", "Brightwater", "Caldwell",
@@ -142,15 +178,20 @@ export const characterNamePools = {
     ],
   },
   half_orc: {
-    first: [
-      "Baggi", "Brakka", "Dren", "Grenda", "Henk", "Keth", "Magra", "Ogrin", "Ront", "Shura", "Thokk", "Vola",
-      "Agar", "Agga", "Argha", "Arruk", "Azug", "Bagrak", "Barka", "Bazg", "Belg", "Borgaash", "Brug", "Chaga",
-      "Darg", "Darra", "Dorgha", "Druk", "Dugrim", "Ekk", "Ergha", "Farga", "Garok", "Gesha", "Ghor", "Gorka",
-      "Grel", "Grish", "Gruum", "Hagra", "Hark", "Hesh", "Horga", "Igar", "Irga", "Jagar", "Jorga", "Kagra",
-      "Karg", "Kasha", "Korg", "Kragh", "Krasha", "Kurg", "Lagha", "Lokra", "Lurg", "Makra", "Mazog", "Moga",
-      "Morg", "Nagha", "Narka", "Nesh", "Ogha", "Orruk", "Ragnaar", "Raska", "Roga", "Rokk", "Rugha", "Shaga",
-      "Sharn", "Skara", "Tagga", "Torga", "Truk", "Ugra", "Ulg", "Urga", "Varg", "Vesha", "Wargan", "Zogga",
-    ],
+    first: {
+      male: [
+        "Dren", "Henk", "Keth", "Ogrin", "Ront", "Thokk", "Agar", "Arruk", "Azug", "Bagrak", "Bazg", "Belg", "Borgaash",
+        "Brug", "Darg", "Druk", "Dugrim", "Ekk", "Garok", "Ghor", "Grel", "Grish", "Gruum", "Hark", "Hesh", "Igar",
+        "Jagar", "Karg", "Korg", "Kragh", "Kurg", "Lurg", "Mazog", "Morg", "Nesh", "Orruk", "Ragnaar", "Rokk", "Truk",
+        "Ulg", "Varg", "Wargan",
+      ],
+      female: [
+        "Baggi", "Brakka", "Grenda", "Magra", "Shura", "Vola", "Agga", "Argha", "Barka", "Chaga", "Darra", "Dorgha",
+        "Ergha", "Farga", "Gesha", "Gorka", "Hagra", "Horga", "Irga", "Jorga", "Kagra", "Kasha", "Krasha", "Lagha",
+        "Lokra", "Makra", "Moga", "Nagha", "Narka", "Ogha", "Raska", "Roga", "Rugha", "Shaga", "Sharn", "Skara",
+        "Tagga", "Torga", "Ugra", "Urga", "Vesha", "Zogga",
+      ],
+    },
     last: [
       "Ashhide", "Bloodoak", "Bonecleaver", "Cragborn", "Dusttusk", "Emberjaw", "Gorevine", "Ironbrow", "Redmaw", "Ridgewalker", "Stormscar", "Wolfmark",
       "Ashridge", "Axeroot", "Barrowjaw", "Bearclaw", "Blackcairn", "Blackhide", "Boarcrest", "Boldtusk", "Bonehook", "Boulderback", "Briartusk", "Broadscar",
@@ -162,15 +203,22 @@ export const characterNamePools = {
     ],
   },
   tiefling: {
-    first: [
-      "Akra", "Amity", "Arix", "Desire", "Etzara", "Hope", "Iados", "Kallista", "Reverie", "Riven", "Skamos", "Zhera",
-      "Absolution", "Adras", "Ambition", "Arameth", "Aster", "Azazel", "Azoria", "Bellava", "Bravery", "Cadence", "Candor", "Carmis",
-      "Chalice", "Charity", "Chorus", "Cindra", "Comfort", "Concord", "Courage", "Damarax", "Davor", "Delight", "Discord", "Dramas",
-      "Echo", "Ember", "Endeavor", "Enigma", "Erathis", "Excellence", "Fable", "Fate", "Felicity", "Ferox", "Fidelity", "Fortune",
-      "Glory", "Grief", "Harmony", "Harvest", "Haven", "Hesper", "Honor", "Jubilee", "Karaz", "Lazara", "Levena", "Lysandra",
-      "Malice", "Mercy", "Mirage", "Mirth", "Morveth", "Muse", "Nemeia", "Nox", "Orias", "Patience", "Promise", "Prudence",
-      "Purpose", "Resolve", "Rhapsody", "Sable", "Solace", "Temerity", "Thamuz", "Valor", "Verity", "Vesper", "Warden", "Zeal",
-    ],
+    first: {
+      male: [
+        "Iados", "Arix", "Skamos", "Adras", "Arameth", "Azazel", "Carmis", "Damarax", "Davor", "Dramas", "Erathis", "Ferox",
+        "Hesper", "Karaz", "Morveth", "Orias", "Thamuz", "Valor", "Warden",
+      ],
+      female: [
+        "Kallista", "Akra", "Amity", "Etzara", "Hope", "Zhera", "Azoria", "Bellava", "Cadence", "Charity", "Cindra",
+        "Felicity", "Harmony", "Lazara", "Levena", "Lysandra", "Mercy", "Nemeia", "Patience", "Prudence", "Verity",
+      ],
+      neutral: [
+        "Desire", "Reverie", "Riven", "Absolution", "Ambition", "Aster", "Bravery", "Candor", "Chalice", "Chorus", "Comfort",
+        "Concord", "Courage", "Delight", "Discord", "Echo", "Ember", "Endeavor", "Enigma", "Excellence", "Fable", "Fate",
+        "Fidelity", "Fortune", "Glory", "Grief", "Harvest", "Haven", "Honor", "Jubilee", "Malice", "Mirage", "Mirth",
+        "Muse", "Nox", "Promise", "Purpose", "Resolve", "Rhapsody", "Sable", "Solace", "Temerity", "Vesper", "Zeal",
+      ],
+    },
     last: [
       "Ashveil", "Cinderfall", "Duskfire", "Emberglass", "Helltide", "Infernis", "Mournlight", "Nightbrand", "Sablethorn", "Smokeward", "Velkyn", "Whisperflame",
       "Acheron", "Afterlight", "Agramor", "Ashenmark", "Ashwrit", "Baleth", "Banecrest", "Blackglass", "Blazemark", "Brassseal", "Candlecroft", "Carthis",
@@ -181,16 +229,16 @@ export const characterNamePools = {
       "Sootveil", "Soulglass", "Sulfurcliff", "Sunless", "Tarnis", "Tenebros", "Thornseal", "Umberveil", "Vhalor", "Wellsmoke", "Witchwick", "Zarathis",
     ],
   },
-} satisfies Record<Lineage["key"], { first: string[]; last: string[] }>;
+};
 
 function pick(names: readonly string[]): string {
   return names[Math.floor(Math.random() * names.length)];
 }
 
-export function randomCharacterName(lineage: Lineage["key"], previousName?: string): string {
+export function randomCharacterName(lineage: Lineage["key"], gender: CharacterGender, previousName?: string): string {
   const { first, last } = characterNamePools[lineage];
   const previousParts = previousName?.trim().toLowerCase().split(/\s+/u) ?? [];
-  const firstName = pick(first.filter((name) => name.toLowerCase() !== previousParts[0]));
+  const firstName = pick(first[gender].filter((name) => name.toLowerCase() !== previousParts[0]));
   const lastName = pick(last.filter((name) => name.toLowerCase() !== previousParts.at(-1)));
   return `${firstName} ${lastName}`;
 }
