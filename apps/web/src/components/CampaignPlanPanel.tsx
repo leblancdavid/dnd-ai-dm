@@ -1,9 +1,9 @@
-import { CAMPAIGN_LENGTH_LABELS, ONE_OFF_PACING, encounterMonsters, plannedPartySize, type CampaignPlan } from "@dnd/shared";
+import { CAMPAIGN_LENGTH_LABELS, encounterMonsters, oneOffPacing, plannedPartySize, type CampaignPlan } from "@dnd/shared";
 
 export default function CampaignPlanPanel({ plan, partySize, entryLevel }: { plan: CampaignPlan; partySize: number; entryLevel?: number }) {
   const areaNames = new Map(plan.areas.map(({ id, name }) => [id, name]));
   const { levelRange, partyRange, preparation, oneOffHours, oneOffRoute } = plan;
-  const pacing = oneOffHours && ONE_OFF_PACING[oneOffHours];
+  const pacing = oneOffHours && oneOffPacing(oneOffHours, oneOffRoute);
   const rosterSize = partyRange && plannedPartySize(partyRange, partySize);
   return (
     <details className="panel campaign-plan">
@@ -18,7 +18,7 @@ export default function CampaignPlanPanel({ plan, partySize, entryLevel }: { pla
               <li key={`${kind}:${index}`}>
                 {kind === "puzzle"
                   ? preparation?.puzzles[index]?.title
-                  : `Combat at ${areaNames.get(plan.encounters[index].areaId)}`} · ~{pacing.beats[position].minutes} min
+                   : `${kind === "investigation" ? "Investigation" : "Combat"} at ${areaNames.get(plan.encounters[index].areaId)}`} · ~{pacing.beats[position].minutes} min
               </li>
             ))}
             <li>Payoff · ~{pacing.payoff} min</li>

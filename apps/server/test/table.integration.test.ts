@@ -1246,12 +1246,22 @@ describe("campaign plans and session decisions", () => {
       assert.equal(plan.oneOffHours, hour);
       assert.equal(plan.mainStory.milestones.length, 1);
       const route = plan.oneOffRoute!;
+      assert.equal(route.filter(({ kind }) => kind === "investigation").length, hour === 1 ? 1 : 0);
       assert.equal(route.filter(({ kind }) => kind === "puzzle").length, hour);
       assert.equal(route.filter(({ kind }) => kind === "combat").length, hour < 3 ? 1 : 2);
       assert.deepEqual(route.at(-1), { kind: "combat", index: plan.mainStory.climax?.encounterIndex });
       const { opening, beats, payoff } = ONE_OFF_PACING[hour];
       assert.equal(opening + beats.reduce((total, { minutes }) => total + minutes, 0) + payoff, hour * 60);
-      assert.equal(CampaignPlanSchema.safeParse({ ...plan, oneOffRoute: route.slice(1) }).success, false);
+      if (hour === 1) {
+        assert.equal(plan.encounters[route[0].index].kind, "exploration");
+        assert.equal(CampaignPlanSchema.safeParse({ ...plan, oneOffRoute: route.slice(1) }).success, true,
+          "Saved one-hour plans with the original route still load.");
+        assert.equal(CampaignPlanSchema.safeParse({
+          ...plan, oneOffRoute: [{ kind: "investigation", index: plan.mainStory.climax!.encounterIndex }, ...route.slice(1)],
+        }).success, false);
+      } else {
+        assert.equal(CampaignPlanSchema.safeParse({ ...plan, oneOffRoute: route.slice(1) }).success, false);
+      }
       assert.equal(CampaignPlanSchema.safeParse({
         ...plan, oneOffRoute: [{ kind: "puzzle", index: 15 }, ...route.slice(1)],
       }).success, false);

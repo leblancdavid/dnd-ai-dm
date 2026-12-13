@@ -242,12 +242,29 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
       },
     });
   }
-  const oneOffRoute = pacing?.beats.map(({ kind }, position, beats) => ({
-    kind,
-    index: kind === "puzzle"
-      ? beats.slice(0, position).filter((beat) => beat.kind === "puzzle").length
-      : position === beats.length - 1 ? 0 : earlierFight,
-  }));
+  const investigationIndex = encounters.length;
+  if (oneOff && hours === 1) {
+    encounters.push({
+      areaId: "marsh", kind: "exploration",
+      setup: "At an old watch post, a cracked bronze model of the drowned bell sits beside a channel gauge. When the distant bell rings, cracks in the bank knit together for a moment, but the gauge climbs toward a red line marked with the mill's wheel.",
+      objective: "Compare the model's repaired seams with the bank and trace the gauge's relief channel toward the mill. The bell holds something shut as it rings; releasing pressure through the wheel can buy time at the cost of sending water toward the mill.",
+      alternatives: "If the party follows the sound straight to the chamber, the same pulse briefly seals cracks there. A flow diagram on the exposed stair shows the channel, but reaching it leaves the party in sight of the drowned dead and with less warning for the mill.",
+      monsterKeys: [],
+      prep: {
+        act: 1,
+        trigger: "The party follows the bell or checks the flooding road; a toll makes the gauge jump as they pass the watch post.",
+        aftermath: "The party can warn the mill or ask Ansel to open the upper stair before entering. Recognizing the channel markings identifies the relief wheel and what using it would put at risk.",
+        partyVariants: [],
+      },
+    });
+  }
+  const oneOffRoute = pacing?.beats.map(({ kind }, position, beats) => {
+    if (kind === "investigation") return { kind, index: investigationIndex };
+    if (kind === "puzzle") {
+      return { kind, index: beats.slice(0, position).filter((beat) => beat.kind === "puzzle").length };
+    }
+    return { kind, index: position === beats.length - 1 ? 0 : earlierFight };
+  });
 
   return {
     title: input.name || "The Bell Beneath the Marsh",

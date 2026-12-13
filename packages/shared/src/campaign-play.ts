@@ -19,7 +19,9 @@ export type OneOffHours = z.infer<typeof OneOffHoursSchema>;
 export const DEFAULT_ONE_OFF_HOURS: OneOffHours = 1;
 
 export const ONE_OFF_PACING = {
-  1: { opening: 10, beats: [{ kind: "puzzle", minutes: 20 }, { kind: "combat", minutes: 25 }], payoff: 5 },
+  1: { opening: 10, beats: [
+    { kind: "investigation", minutes: 15 }, { kind: "puzzle", minutes: 15 }, { kind: "combat", minutes: 15 },
+  ], payoff: 5 },
   2: { opening: 15, beats: [
     { kind: "puzzle", minutes: 25 }, { kind: "puzzle", minutes: 30 }, { kind: "combat", minutes: 40 },
   ], payoff: 10 },
@@ -31,6 +33,10 @@ export const ONE_OFF_PACING = {
     { kind: "puzzle", minutes: 25 }, { kind: "puzzle", minutes: 30 }, { kind: "combat", minutes: 40 },
     { kind: "puzzle", minutes: 30 }, { kind: "puzzle", minutes: 25 }, { kind: "combat", minutes: 55 },
   ], payoff: 15 },
+} as const;
+
+const LEGACY_ONE_HOUR_PACING = {
+  opening: 10, beats: [{ kind: "puzzle", minutes: 20 }, { kind: "combat", minutes: 25 }], payoff: 5,
 } as const;
 
 const key = z.string().min(1).max(80);
@@ -136,11 +142,19 @@ export const CampaignBlueprintSchema = z.object({
   detourGuidance: detail,
   preparation: preparation.optional(),
   oneOffRoute: z.array(z.object({
-    kind: z.enum(["puzzle", "combat"]),
+    kind: z.enum(["investigation", "puzzle", "combat"]),
     index: z.number().int().min(0).max(15)
-      .describe("Zero-based index in preparation.puzzles for puzzles or encounters for combat."),
+      .describe("Zero-based index in preparation.puzzles for puzzles or in encounters for combat and investigation (exploration encounter)."),
   })).min(2).max(6).optional().describe("Ordered main-route beats for a timed one-off, ending in the climax battle."),
 });
+
+export function oneOffPacing(hours: OneOffHours, route: z.infer<typeof CampaignBlueprintSchema>["oneOffRoute"]) {
+  // Older one-hour plans have a two-beat route and still use their original timing.
+  if (hours === 1 && route?.length === 2 && route[0].kind === "puzzle" && route[1].kind === "combat") {
+    return LEGACY_ONE_HOUR_PACING;
+  }
+  return ONE_OFF_PACING[hours];
+}
 
 // Existing plans and backups may omit the new fields; generation must supply them.
 export const GeneratedBlueprintSchema = CampaignBlueprintSchema.extend({
@@ -207,7 +221,7 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
     issue("oneOffHours", "Only one-off campaigns have a target duration in hours.");
   }
   if (oneOffHours !== undefined) {
-    const { beats } = ONE_OFF_PACING[oneOffHours];
+    const { beats } = oneOffPacing(oneOffHours, oneOffRoute);
     if (!plan.preparation || !oneOffRoute || oneOffRoute.length !== beats.length ||
       beats.some(({ kind }, i) => oneOffRoute[i]?.kind !== kind)) {
       issue("oneOffRoute", `Prepare the ${oneOffHours}-hour main route in this order: ${beats.map(({ kind }) => kind).join(", ")}.`);
@@ -217,8 +231,8 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
         const ref = `${kind}:${index}`;
         const exists = kind === "puzzle"
           ? !!plan.preparation.puzzles[index]
-          : plan.encounters[index]?.kind === "combat";
-        if (!exists || seen.has(ref)) issue(["oneOffRoute", i], "Reference a distinct prepared puzzle or combat encounter.");
+          : plan.encounters[index]?.kind === (kind === "investigation" ? "exploration" : "combat");
+        if (!exists || seen.has(ref)) issue(["oneOffRoute", i], "Reference a distinct prepared puzzle, exploration encounter for investigation, or combat encounter.");
         seen.add(ref);
       }
       if (oneOffRoute.at(-1)?.index !== plan.mainStory.climax?.encounterIndex) {
