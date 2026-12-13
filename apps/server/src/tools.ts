@@ -215,7 +215,11 @@ const AbilityEnum = z.enum([...ABILITIES] as [Ability, ...Ability[]]);
 const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
 const ExplorationCantripSchema = z.object({
   effect: z.enum(Object.keys(EXPLORATION_CANTRIP_EFFECTS) as [ExplorationCantripEffect, ...ExplorationCantripEffect[]]),
-  detail: z.string().trim().min(1).max(160).describe("The specific object, flame, plant, sound, or sensory effect in the established scene."),
+  detail: z.string().trim().min(1).max(160).describe("The specific object or effect in the established scene."),
+  carriedPounds: z.number().nonnegative().optional()
+    .describe("Required for Mage Hand: total weight in pounds the hand would carry, or 0 if it carries nothing."),
+  breakInches: z.number().positive().optional()
+    .describe("Required for Mending: the longest dimension of the single break or tear, in inches."),
 });
 
 export function resolveSkillCheck(
@@ -944,7 +948,7 @@ export function buildTools(
            .describe("For Dancing Lights, up to three extra light zones beyond the first zoneId."),
          minorIllusion: MinorIllusionInputSchema.optional().describe("For Minor Illusion, the sound or small object image to place."),
          explorationCantrip: ExplorationCantripSchema.optional().describe(
-           "One declared instant effect for Druidcraft, Prestidigitation, or Thaumaturgy. Check its range, target, and limits in the scene before calling.",
+           "One declared scene effect for Druidcraft, Prestidigitation, Thaumaturgy, Mage Hand, or Mending. Check range, target, and timing before calling.",
          ),
         companionId: z.string().min(1).max(200).optional().describe("One adjacent willing ally to bring along with Dimension Door."),
         upcastDamageType: DamageTypeSchema.optional().describe("For an upcast Flame Strike, choose fire or radiant for its extra dice. Defaults to fire."),
@@ -1015,10 +1019,18 @@ export function buildTools(
           if (!explorationCantrip || !spell.explorationEffects.includes(explorationCantrip.effect)) {
             return fail(`Choose one supported effect for ${spell.name}: ${spell.explorationEffects.join(", ")}.`);
           }
-          const { effect, detail } = explorationCantrip;
+          const { effect, detail, carriedPounds, breakInches } = explorationCantrip;
+          if (spellKey === "mage_hand") {
+            if (carriedPounds === undefined) return fail("Specify the weight Mage Hand would carry, or 0 if it carries nothing.");
+            if (carriedPounds > 10) return fail("Mage Hand cannot carry more than 10 pounds.");
+          } else if (carriedPounds !== undefined) return fail("Carried weight is only used for Mage Hand.");
+          if (spellKey === "mending") {
+            if (breakInches === undefined) return fail("Specify the longest dimension of the break or tear in inches.");
+            if (breakInches > 12) return fail("Mending cannot repair a break or tear longer than 1 foot.");
+          } else if (breakInches !== undefined) return fail("Break dimensions are only used for Mending.");
           const { label, rule } = EXPLORATION_CANTRIP_EFFECTS[effect];
           return ok(`${character.name} casts ${spell.name}: ${label.toLowerCase()} (${detail}).`,
-            { spell: spellKey, effect, detail, rule, range: spell.range });
+            { spell: spellKey, ...explorationCantrip, rule, range: spell.range, castingTime: spell.castingTime });
         }
         if (spell.temporaryHp && !combat) return fail(`${spell.name}'s temporary hit points are tracked during combat only.`);
         if ((spell.key === "protection_from_poison" || spell.key === "death_ward") && !combat) {

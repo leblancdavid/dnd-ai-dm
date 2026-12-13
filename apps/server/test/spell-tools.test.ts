@@ -267,6 +267,36 @@ it("uses the adjusted DC to resolve hero checks and saves", async (t) => {
 });
 
 describe("cast_spell tool", () => {
+  it("checks Mage Hand's carried weight and Mending's break size", async () => {
+    const wizard = makeCharacter("wizard", "wizard", { cantrips: ["mage_hand", "mending"] });
+    const { tools, party } = harness([wizard], { actingId: wizard.id });
+    const mageHand = { spell: "mage_hand", explorationCantrip: { effect: "retrieve", detail: "a flask from the open crate" } };
+    const mending = { spell: "mending", explorationCantrip: { effect: "repair", detail: "the tear in the sail" } };
+    assert.match((await run(tools, "cast_spell", mageHand)).error ?? "", /Specify the weight/);
+    assert.match((await run(tools, "cast_spell", mending)).error ?? "", /Specify the longest dimension/);
+
+    const carry = (carriedPounds: number) => run(tools, "cast_spell", {
+      ...mageHand, explorationCantrip: { ...mageHand.explorationCantrip, carriedPounds },
+    });
+    assert.partialDeepStrictEqual(await carry(10), { ok: true, range: "30 feet", carriedPounds: 10 });
+    assert.match((await carry(10.1)).error ?? "", /cannot carry more than 10 pounds/);
+    assert.equal((await run(tools, "cast_spell", {
+      ...mageHand, explorationCantrip: { effect: "open_with_hand", detail: "the unlocked cabinet", carriedPounds: 0 },
+    })).ok, true);
+
+    const repair = (breakInches: number) => run(tools, "cast_spell", {
+      ...mending, explorationCantrip: { ...mending.explorationCantrip, breakInches },
+    });
+    assert.partialDeepStrictEqual(await repair(12), { ok: true, range: "touch", castingTime: "1 minute", breakInches: 12 });
+    assert.match((await repair(12.1)).error ?? "", /longer than 1 foot/);
+    assert.deepEqual(party()[0], wizard);
+
+    const combat = combatWith(wizard);
+    const encounter = harness([wizard], { actingId: wizard.id, combat });
+    assert.match((await run(encounter.tools, "cast_spell", mending)).error ?? "", /during exploration/);
+    assert.deepEqual(encounter.combat(), combat);
+  });
+
   it("resolves each exploration cantrip only for a known, supported effect without spending slots", async () => {
     const casts = [
       { className: "druid", spell: "druidcraft", effect: "bloom", detail: "the closed rosebud", range: "30 feet" },

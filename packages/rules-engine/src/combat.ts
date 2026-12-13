@@ -215,6 +215,9 @@ export function spendCombatAction(
   if (spell?.castingTime === "reaction") {
     return { ok: false, error: "Reactions require a trigger and are not available as turn actions." };
   }
+  if (spell?.castingTime === "1 minute") {
+    return { ok: false, error: "This spell takes 1 minute to cast." };
+  }
   if (spell?.castingTime === "bonus action") {
     if (turn.bonusSpell || turn.bonusActionUsed) return { ok: false, error: "Your bonus action has already been used." };
     if (turn.action === "leveled-spell" || turn.surgeAction === "leveled-spell") {

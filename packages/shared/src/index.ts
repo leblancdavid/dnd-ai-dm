@@ -120,6 +120,8 @@ export const SPELL_KEYS = [
   "druidcraft",
   "prestidigitation",
   "thaumaturgy",
+  "mage_hand",
+  "mending",
   "ice_storm",
   "flame_strike",
 ] as const;

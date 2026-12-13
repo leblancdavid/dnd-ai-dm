@@ -15,7 +15,9 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
   const [detail, setDetail] = useState("");
   const spells = characterSpells(character).filter(({ key, castingTime }) => key !== "message" && castingTime !== "reaction");
   const explorationSpell = spells.find(({ key, explorationEffects }) => explorationEffects && action === key);
-  const selectedEffect = effect && explorationSpell?.explorationEffects?.includes(effect) ? EXPLORATION_CANTRIP_EFFECTS[effect] : undefined;
+  const effects = explorationSpell?.explorationEffects ?? [];
+  const effectKey = effects.length === 1 ? effects[0] : effect;
+  const selectedEffect = effectKey && effects.includes(effectKey) ? EXPLORATION_CANTRIP_EFFECTS[effectKey] : undefined;
   const slotLevels = spellSlotsFor(character.className, character.level)
     .flatMap((_, index) => remainingSlots(character, index + 1) > 0 ? [index + 1] : []);
   const weapon = characterWeapon(character);
@@ -72,10 +74,10 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
           <>
             <label className="field">
               <span>Effect</span>
-              <select disabled={disabled} value={selectedEffect ? effect : ""} required
-                onChange={(event) => setEffect(explorationSpell.explorationEffects?.find((key) => key === event.target.value))}>
+              <select disabled={disabled} value={selectedEffect ? effectKey : ""} required
+                onChange={(event) => setEffect(effects.find((key) => key === event.target.value))}>
                 <option value="">Choose an effect</option>
-                {explorationSpell.explorationEffects?.map((key) => (
+                {effects.map((key) => (
                   <option key={key} value={key}>{EXPLORATION_CANTRIP_EFFECTS[key].label}</option>
                 ))}
               </select>

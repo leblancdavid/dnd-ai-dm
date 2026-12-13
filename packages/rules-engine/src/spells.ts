@@ -34,6 +34,12 @@ export const EXPLORATION_CANTRIP_EFFECTS = {
   sound: { label: "Create a brief sound", rule: "Create an instantaneous sound at a point in range. The sound does not deal damage or inflict conditions." },
   open: { label: "Open an unlocked door or window", rule: "Cause an unlocked door or window to fly open. This does not unlock or break it." },
   close: { label: "Close an unlocked door or window", rule: "Cause an unlocked door or window to slam shut. This does not lock or break it." },
+  manipulate: { label: "Manipulate an object", rule: "Use the hand on an object within 30 feet. It cannot attack, activate magic items, or carry more than 10 pounds." },
+  open_with_hand: { label: "Open an unlocked door or container", rule: "Use the hand to open an unlocked door or container within 30 feet. It cannot pick a lock or force it open." },
+  stow: { label: "Stow an item in an open container", rule: "Use the hand to put an item weighing no more than 10 pounds into an open container within 30 feet." },
+  retrieve: { label: "Retrieve an item from an open container", rule: "Use the hand to retrieve an item weighing no more than 10 pounds from an open container within 30 feet." },
+  pour: { label: "Pour out a vial", rule: "Use the hand to pour out a vial within 30 feet. It cannot attack or activate a magic item." },
+  repair: { label: "Mend a single break or tear", rule: "Spend 1 uninterrupted minute touching the object. The break must be at most 1 foot in every dimension. Mending repairs physical damage without restoring lost magic or creature HP." },
 } as const;
 
 export type ExplorationCantripEffect = keyof typeof EXPLORATION_CANTRIP_EFFECTS;
@@ -45,7 +51,7 @@ export interface Spell {
   level: number;
   school: string;
   classes: ClassName[];
-  castingTime: "action" | "bonus action" | "reaction";
+  castingTime: "action" | "bonus action" | "reaction" | "1 minute";
   range: string;
   duration: string;
   requiresSight?: boolean;
@@ -91,7 +97,7 @@ export interface Spell {
 
 /** The combat picker needs an explicit target and an implemented resolution. */
 export function supportsCombatSpell(spell: Spell): boolean {
-  return spell.castingTime !== "reaction" && spell.resolution !== "utility" &&
+  return (spell.castingTime === "action" || spell.castingTime === "bonus action") && spell.resolution !== "utility" &&
     (!spell.concentration || spell.resolution === "ward" || spell.resolution === "condition") &&
     (Boolean(spell.directionalArea) || spell.range === "self" || !spell.range.startsWith("self"));
 }
@@ -109,6 +115,18 @@ export function spellRangeFeet(spell: Spell): number | null {
 }
 
 export const SPELLS: Record<SpellKey, Spell> = {
+  mage_hand: {
+    key: "mage_hand", name: "Mage Hand", level: 0, school: "conjuration",
+    classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "30 feet", duration: "1 minute",
+    resolution: "utility", explorationEffects: ["manipulate", "open_with_hand", "stow", "retrieve", "pour"],
+    description: "Conjure a hand to handle objects within 30 feet. It cannot attack, activate magic items, or carry more than 10 pounds.",
+  },
+  mending: {
+    key: "mending", name: "Mending", level: 0, school: "transmutation",
+    classes: ["bard", "cleric", "druid", "sorcerer", "wizard"], castingTime: "1 minute", range: "touch", duration: "Instantaneous",
+    resolution: "utility", explorationEffects: ["repair"],
+    description: "Repair one break or tear no larger than 1 foot in any dimension in an object you touch. This cannot restore lost magic.",
+  },
   druidcraft: {
     key: "druidcraft", name: "Druidcraft", level: 0, school: "transmutation",
     classes: ["druid"], castingTime: "action", range: "30 feet", duration: "Instantaneous",
