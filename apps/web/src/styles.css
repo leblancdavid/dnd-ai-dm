@@ -1560,6 +1560,14 @@ button:disabled {
   margin-top: 14px;
 }
 
+.character-action-menu {
+  margin-top: 12px;
+}
+
+.character-action-menu .field {
+  margin-top: 8px;
+}
+
 .decision-progress p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

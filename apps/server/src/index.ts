@@ -1264,6 +1264,7 @@ async function runTurnChain(
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
+        ...(decisionScope === "party" && { freePlayCasterIds: skillActions?.map(({ characterId }) => characterId) ?? [] }),
         ...(skillRound && !before?.active && {
           stageSkillCheck: (characterId, check, changedCircumstances) => {
             if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";

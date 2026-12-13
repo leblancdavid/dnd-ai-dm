@@ -142,6 +142,7 @@ function harness(
     difficulty?: ToolContext["difficulty"];
     redirectDisruptiveActions?: boolean;
     preparedRosters?: string[][];
+    freePlayCasterIds?: string[];
   } = {},
 ): Harness {
   let currentParty = party.map((character) => ({ ...character }));
@@ -176,7 +177,11 @@ function harness(
     },
   };
   return {
-    tools: buildTools(context, undefined, false, { redirectDisruptiveActions: options.redirectDisruptiveActions, preparedRosters: options.preparedRosters }),
+    tools: buildTools(context, undefined, false, {
+      redirectDisruptiveActions: options.redirectDisruptiveActions,
+      preparedRosters: options.preparedRosters,
+      freePlayCasterIds: options.freePlayCasterIds,
+    }),
     party: () => currentParty,
     combat: () => currentCombat,
   };
@@ -262,6 +267,20 @@ it("uses the adjusted DC to resolve hero checks and saves", async (t) => {
 });
 
 describe("cast_spell tool", () => {
+  it("spends the declaring hero's slot during a shared free-play round", async () => {
+    const cleric = makeCharacter("cleric", "cleric", { preparedSpells: ["cure_wounds"], hp: 1 });
+    const other = makeCharacter("cleric", "other", { preparedSpells: ["cure_wounds"] });
+    const { tools, party } = harness([cleric, other], { actingId: other.id, freePlayCasterIds: [cleric.id] });
+    const cast = { spell: "cure_wounds", targetId: cleric.id };
+    assert.equal((await run(tools, "cast_spell", cast)).ok, false);
+    assert.equal((await run(tools, "cast_spell", { ...cast, casterId: other.id })).ok, false);
+    assert.equal((await run(tools, "cast_spell", { ...cast, casterId: cleric.id })).ok, true);
+    const [healed, untouched] = party();
+    assert.ok(healed.hp > cleric.hp);
+    assert.equal(healed.slotsUsed[0], 1);
+    assert.deepEqual(untouched.slotsUsed, other.slotsUsed);
+  });
+
   it("lets Vicious Mockery hinder a monster's next attack exactly once", async (t) => {
     const bard = makeCharacter("bard", "pc-bard");
     const h = harness([bard], { actingId: bard.id, combat: combatWith(bard) });

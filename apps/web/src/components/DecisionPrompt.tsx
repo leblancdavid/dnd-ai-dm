@@ -1,21 +1,26 @@
 import { useState } from "react";
-import type { AnswerDecisionInput, PlayerDecisionView } from "@dnd/shared";
+import type { AnswerDecisionInput, Character, PlayerDecisionView } from "@dnd/shared";
+import CharacterActionMenu from "./CharacterActionMenu";
 import Composer from "./Composer";
 import DecisionCountdown from "./DecisionCountdown";
 
 interface Props {
   decision: PlayerDecisionView;
+  character: Character | null;
   hidden: boolean;
   secondsLeft?: number | null;
   onAnswer: (input: AnswerDecisionInput) => Promise<unknown>;
 }
 
-export default function DecisionPrompt({ decision, hidden, secondsLeft, onAnswer }: Props) {
+export default function DecisionPrompt({ decision, character, hidden, secondsLeft, onAnswer }: Props) {
   const [sending, setSending] = useState(false);
   const [secret, setSecret] = useState(false);
-  const [showCustomAction, setShowCustomAction] = useState(false);
+  const [draft, setDraft] = useState<{ text: string; version: number }>();
   const [error, setError] = useState<string | null>(null);
   const canAnswer = !hidden && secondsLeft !== 0;
+  const startDraft = (text: string) => {
+    setDraft((previous) => ({ text, version: (previous?.version ?? 0) + 1 }));
+  };
 
   const submit = async (input: AnswerDecisionInput): Promise<boolean> => {
     if (!canAnswer || sending) return false;
@@ -61,20 +66,26 @@ export default function DecisionPrompt({ decision, hidden, secondsLeft, onAnswer
         ))}
       </div>
       <div className="decision-actions">
-        {!showCustomAction && (
-          <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => setShowCustomAction(true)}>
+        {!draft && (
+          <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => startDraft("")}>
             Choose my own action
           </button>
         )}
         <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
         <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "pass" })}>Pass</button>
       </div>
-      {showCustomAction && (
+      {character && character.hp > 0 && (
+        <CharacterActionMenu key={character.id} character={character} disabled={sending || !canAnswer} onChoose={startDraft} />
+      )}
+      {draft && (
         <Composer
+          key={draft.version}
           autoFocus
+          initialText={draft.text}
           disabled={!canAnswer}
           sending={sending}
           placeholder="Type or dictate what you want to do…"
+          hint={draft.text ? "Add a target or describe what you want to accomplish." : undefined}
           submitLabel={secret ? "Send secret action" : "Submit answer"}
           onSend={(content) => submit({ kind: "custom", content })}
         />

@@ -231,6 +231,7 @@ export function buildTools(
     combatParty?: () => Character[];
     preparedRosters?: readonly (readonly string[])[];
     redirectDisruptiveActions?: boolean;
+    freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; inspiration?: { id: string; spend: boolean } };
@@ -392,7 +393,7 @@ export function buildTools(
       },
     }) }),
     ask_player: tool({
-      description: "In free play, ask a question with two to four concrete actions. Plan each suggestion's skill check or no-roll outcome before offering it. Target one seat or group in the same scene. Use after resolving the current action, then wait.",
+      description: "In free play, ask a question with three or four concrete actions. Plan each suggestion's skill check or no-roll outcome before offering it. Target one seat or group in the same scene. Use after resolving the current action, then wait.",
       parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
@@ -876,6 +877,7 @@ export function buildTools(
         "Resolve a known spell, spending its slot and applying its effects. Area spells use zoneId. Group spells use targetIds; Mass Cure Wounds uses both zoneId and targetIds. Magic Missile can also use targetId to focus all darts on one creature.",
       parameters: z.object({
         spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
+        casterId: z.string().optional().describe("Character id of the hero who declared the spell. Required for shared free-play decisions; omit otherwise."),
         targetId: z
           .string()
           .optional()
@@ -904,8 +906,15 @@ export function buildTools(
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-      resolve: ({ spell: spellKey, targetId, targetIds, zoneId, companionId, slotLevel, upcastDamageType, condition, restoreCondition, energyType, advantage }) => {
-        const character = ctx.actingCharacter;
+      resolve: ({ spell: spellKey, casterId, targetId, targetIds, zoneId, companionId, slotLevel, upcastDamageType, condition, restoreCondition, energyType, advantage }) => {
+        const casterIds = ctx.combat?.active ? undefined : options?.freePlayCasterIds;
+        if (casterIds && (!casterId || !casterIds.includes(casterId))) {
+          return fail("Choose the character id of a hero who declared this spell in the current round.");
+        }
+        if (!casterIds && casterId && casterId !== ctx.actingCharacter?.id) {
+          return fail("Only the acting character can cast this spell.");
+        }
+        const character = casterIds && casterId ? findCharacter(casterId) : ctx.actingCharacter;
         if (!character || character.hp <= 0) {
           return fail(
             "No conscious player character is taking this turn, so no spell can be cast.",
@@ -1040,7 +1049,7 @@ export function buildTools(
             };
             ctx.saveCombat(currentCombatant(next)?.hp === 0 ? advanceTurn(next, ctx.rng).state : reconcileSpellConditions(next));
           }
-          if (slotsUsed) ctx.saveCharacter({ ...(ctx.actingCharacter ?? character), slotsUsed });
+          if (slotsUsed) ctx.saveCharacter({ ...(findCharacter(character.id) ?? character), slotsUsed });
           return ok(summary, extra);
         };
         const caster = character;

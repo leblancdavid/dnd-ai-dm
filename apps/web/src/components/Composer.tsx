@@ -8,6 +8,7 @@ interface Props {
   hint?: string;
   submitLabel?: string;
   autoFocus?: boolean;
+  initialText?: string;
   onSend: (content: string) => Promise<boolean>;
 }
 
@@ -18,9 +19,10 @@ export default function Composer({
   hint,
   submitLabel = "Act",
   autoFocus = false,
+  initialText = "",
   onSend,
 }: Props) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const { listening, supported, toggle, stop } = useDictation((transcript) => {
     setText((current) => (current.trim() ? `${current.trim()} ${transcript}` : transcript).slice(0, 2000));
   });

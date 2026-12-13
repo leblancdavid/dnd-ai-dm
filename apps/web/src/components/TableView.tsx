@@ -1286,6 +1286,7 @@ export default function TableView({ session, onLeave }: Props) {
               <DecisionPrompt
                 key={decision.id}
                 decision={decision}
+                character={myCharacter}
                 secondsLeft={secondsLeft}
                 hidden={!showDecisionPrompt || tab !== "Story"}
                 onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}

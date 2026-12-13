@@ -270,6 +270,43 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(speaker).toHaveAttribute("aria-pressed", "false");
 });
 
+test("players can draft a spell from their sheet as an answer to a story decision", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A riverside inn", tone: "eerie" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Healer" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const character = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Healer", className: "cleric", ancestry: "Human" },
+  }));
+  await json(await request.post(`/api/table/characters/${character.id}/prepared-spells`, {
+    headers, data: { spells: ["cure_wounds"] },
+  }));
+  await openTable(page, player);
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  }));
+
+  const prompt = page.getByRole("region", { name: "What do you do first?" });
+  await expect(prompt.locator(".decision-options button")).toHaveCount(3);
+  await prompt.getByText("Character actions", { exact: true }).click();
+  const actions = prompt.getByLabel("Choose an action for Healer");
+  await actions.selectOption({ label: "Cure Wounds (level 1 slot)" });
+  await prompt.getByRole("button", { name: "Draft action" }).click();
+  const editor = prompt.getByRole("textbox");
+  await expect(editor).toHaveValue("I cast Cure Wounds using a level 1 slot.");
+  const content = "I cast Cure Wounds using a level 1 slot on the injured ferryman.";
+  await editor.fill(content);
+  await prompt.getByRole("button", { name: "Send action privately to the DM" }).click();
+  const answer = page.waitForResponse((response) => /\/decisions\/[^/]+\/answer$/.test(response.url()));
+  await prompt.getByRole("button", { name: "Send secret action" }).click();
+  const response = await answer;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toEqual({ kind: "custom", content, secret: true });
+});
+
 test("an exploration check opens a roll dialog and uses the character sheet modifier", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A riverside inn", tone: "eerie" },
