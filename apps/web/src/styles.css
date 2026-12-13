@@ -1428,6 +1428,125 @@ button:disabled {
   overflow: hidden;
 }
 
+.dm-story-content {
+  display: contents;
+}
+
+.player-story-reading.table-layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 100%;
+  overflow-y: auto;
+}
+
+.table-workspace:has(.player-story-reading:not([hidden])) .encounter-jump {
+  display: inline-flex;
+}
+
+.player-story-reading .sidebar {
+  height: auto;
+  overflow: visible;
+}
+
+.player-transcript-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--recess);
+  z-index: 1;
+}
+
+.player-transcript-toolbar .story-narration {
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+}
+
+.transcript-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.transcript-label {
+  padding-inline: 8px;
+  color: var(--gold-bright);
+  font: 700 0.75rem var(--ui-font);
+}
+
+.player-transcript {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.player-transcript-archive {
+  overflow-y: auto;
+}
+
+.player-story-layout:not(.player-story-reading) .player-transcript {
+  flex: 0 1 auto;
+  max-height: min(28%, 10rem);
+  border-bottom: 1px solid var(--line);
+}
+
+.player-story-layout:not(.player-story-reading) .player-transcript .story-feed,
+.player-story-layout:not(.player-story-reading) .player-transcript .message {
+  padding-block: 6px;
+}
+
+.player-story-reading .player-transcript .message {
+  width: min(100%, 76ch);
+  margin-inline: auto;
+}
+
+.player-story-actions {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: clamp(10px, 2vw, 24px);
+  z-index: 1;
+}
+
+.player-story-reading .player-story-actions {
+  flex: 0 0 auto;
+  max-height: 28%;
+  padding: 0;
+}
+
+.player-story-reading .player-story-actions:has(> .panel) {
+  padding: 8px 12px;
+}
+
+.player-story-actions > * {
+  width: min(100%, 42rem);
+}
+
+.player-action-controls > h2 {
+  margin-bottom: 12px;
+  color: var(--gold-bright);
+  font-size: clamp(1.25rem, 3vw, 1.75rem);
+  text-align: center;
+}
+
+.player-action-controls .decision-options button {
+  border-color: var(--gold-line);
+  background: var(--gold-dim);
+}
+
+.player-action-controls .decision-options button:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: var(--recess);
+}
+
 .story-narration,
 .narrator-settings {
   display: flex;
@@ -2360,7 +2479,7 @@ button:disabled {
   padding: 12px 16px 14px;
 }
 
-.story-column > .composer {
+.dm-story-content > .composer {
   padding-inline: 26px;
 }
 
@@ -3526,6 +3645,30 @@ button:disabled {
     min-height: 0;
   }
 
+  .table-page-player-story {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .player-story-layout.table-layout {
+    grid-template-rows: 100%;
+    overflow-y: auto;
+  }
+
+  .player-story-layout .story-column {
+    height: 100%;
+  }
+
+  .player-story-layout .player-transcript .story-feed {
+    height: auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  .player-story-layout .story-reading-art > .scene-illustration {
+    width: min(100%, 30svh);
+  }
+
   .story-column .story-feed {
     min-height: min(12rem, 36svh);
     max-height: clamp(10rem, 48svh, 26rem);
@@ -3693,7 +3836,8 @@ button:disabled {
     padding-inline: 12px;
   }
 
-  .story-column > :is(.story-narration, .composer, .combat-actions),
+  .story-column > :is(.story-narration, .combat-actions),
+  .dm-story-content > .composer,
   .story-feed {
     padding-inline: 12px;
   }

@@ -34,6 +34,7 @@ interface Props {
   canIllustrate?: boolean;
   showImages?: boolean;
   pinSceneImage?: boolean;
+  latestOnly?: boolean;
 }
 
 function StoryWaiting({ label }: { label: string }) {
@@ -97,6 +98,7 @@ function NarratedPassage({ parts, clip, onReveal }: {
 
 export default function StoryStream({
   messages, draft, myPlayerId, visible, token, playback, narrationOnly, canIllustrate, showImages = true, pinSceneImage,
+  latestOnly = false,
 }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -104,6 +106,7 @@ export default function StoryStream({
   const previouslyPaced = useRef(false);
   const atOpening = messages.length <= 1 && !draft;
   const lastMessageId = messages.at(-1)?.id;
+  const visibleMessages = latestOnly ? messages.slice(-1) : messages;
   const { part, queued, sharedMessageId, paceDraft, resolving } = playback;
   const pacedDraft = Boolean(draft && paceDraft);
   const paced = pacedDraft || Boolean(sharedMessageId) || queued.size > 0;
@@ -118,7 +121,7 @@ export default function StoryStream({
     : undefined;
   const followLatest = useCallback((passage?: HTMLElement) => {
     const element = feed.current;
-    if (!element || !visible || !pinned.current) return;
+    if (!element || !visible || latestOnly || !pinned.current) return;
     if (passage) {
       const bounds = element.getBoundingClientRect();
       const bottom = passage.getBoundingClientRect().bottom;
@@ -128,11 +131,11 @@ export default function StoryStream({
       element.scrollTop = element.scrollHeight;
     }
     autoScrollTop.current = element.scrollTop;
-  }, [visible]);
+  }, [latestOnly, visible]);
 
   const onScroll = () => {
     const element = feed.current;
-    if (!element) return;
+    if (!element || latestOnly) return;
     if (Math.abs(element.scrollTop - autoScrollTop.current) < 1) return;
     pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
   };
@@ -141,7 +144,14 @@ export default function StoryStream({
     const element = feed.current;
     const ended = previouslyPaced.current && !paced;
     previouslyPaced.current = paced;
-    if (!element || !visible || !pinned.current) return;
+    if (!element || !visible) return;
+    if (latestOnly) {
+      element.scrollTop = 0;
+      autoScrollTop.current = 0;
+      pinned.current = true;
+      return;
+    }
+    if (!pinned.current) return;
     if (!paced) {
       if (atOpening && !waitingForDraft && !ended) {
         element.scrollTop = 0;
@@ -150,14 +160,14 @@ export default function StoryStream({
         followLatest();
       }
     }
-  }, [visible, atOpening, lastMessageId, draft, paced, waitingForDraft, followLatest]);
+  }, [visible, latestOnly, atOpening, lastMessageId, draft, paced, waitingForDraft, followLatest]);
 
   const storyFeed = (
     <div className="story-feed" ref={feed} onScroll={onScroll}>
-      {messages.map((message) => {
+      {visibleMessages.map((message) => {
         if (message.role === "assistant") {
           const narration = message.narration ?? [];
-          const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
+          const narrating = !latestOnly && narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
           const illustrated = showImages && message.hasSceneImage && message.id !== pinnedImageId;
           return (
             <article key={message.id} className="message message-dm" data-message-id={message.id}>

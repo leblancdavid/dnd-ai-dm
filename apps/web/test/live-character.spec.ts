@@ -331,11 +331,13 @@ test("follows opening audio and resolves suggested and custom answers together",
   const speaker = page.getByRole("button", { name: "Read aloud", exact: true });
   await expect(speaker).toHaveCount(0);
   await warmup;
+  const openingAudio = page.waitForRequest((req) =>
+    req.url().endsWith("/api/table/narration") && !req.postDataJSON().prefetch);
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
   await expect(speaker).toHaveAttribute("aria-pressed", "true");
+  await openingAudio;
 
   const feed = page.locator(".story-feed");
-  await expect.poll(() => feed.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   const opening = page.getByRole("region", { name: "What do you do first?" });
   const privacy = opening.getByRole("button", { name: "Send action privately to the DM" });
   await expect(privacy).toHaveAttribute("aria-pressed", "false");
@@ -353,6 +355,8 @@ test("follows opening audio and resolves suggested and custom answers together",
   await storyTab.click();
   await opening.getByRole("button", { name: suggestion }).click();
   await expect(opening).toBeHidden();
+  await expect(page.getByRole("button", { name: "Expand transcript" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Browse transcript history" })).toBeVisible();
   await expect(page.locator(".turn-banner")).toContainText("Answer submitted");
   await expect(page.locator(".turn-banner")).toContainText("Waiting for Lookout to respond. No action needed from you.");
   const waiting = await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }));
@@ -366,11 +370,24 @@ test("follows opening audio and resolves suggested and custom answers together",
   }));
   await expect(waitingBadges).toHaveCount(0);
   await storyTab.click();
-  await expect(feed.getByText(suggestion, { exact: true })).toBeVisible();
-  await expect(feed.getByText("I watch the road from the window.", { exact: true })).toBeVisible();
-  await expect(feed.locator("article:not(.message-draft)").getByText(/The party has answered/)).toBeVisible();
   await speaker.click();
   const nextPrompt = page.getByRole("region", { name: "What do you do next?" });
+  const transcriptToggle = page.getByRole("button", { name: /^(Expand|Collapse) transcript$/ });
+  await expect(nextPrompt).toBeVisible();
+  await expect(transcriptToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(feed.locator("article")).toHaveCount(1);
+  await expect(feed.getByText(/The party has answered/)).toBeVisible();
+  const previewHeight = (await feed.boundingBox())!.height;
+  await transcriptToggle.click();
+  await expect(transcriptToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(nextPrompt).toBeHidden();
+  await expect(feed.getByText(suggestion, { exact: true })).toBeVisible();
+  await expect(feed.getByText("I watch the road from the window.", { exact: true })).toBeVisible();
+  expect((await feed.boundingBox())!.height).toBeGreaterThan(previewHeight);
+  await page.getByRole("button", { name: "Browse transcript history" }).click();
+  await expect(page.locator("#player-transcript").getByRole("heading", { name: "Story history" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to live transcript" }).click();
+  await transcriptToggle.click();
   await expect(nextPrompt).toBeVisible();
   await expect(nextPrompt.getByRole("textbox")).toBeHidden();
   await expect(nextPrompt.locator(".decision-options button")).toHaveCount(0);
@@ -383,6 +400,8 @@ test("follows opening audio and resolves suggested and custom answers together",
   await json(await request.post(`/api/table/decisions/${next.id}/answer`, {
     headers: lookoutHeaders, data: { kind: "pass" },
   }));
+  await expect(transcriptToggle).toHaveAttribute("aria-expanded", "false");
+  await transcriptToggle.click();
   await expect(feed.getByText(nextAction, { exact: true })).toBeVisible();
   await page.reload();
   await expect(speaker).toHaveAttribute("aria-pressed", "false");
@@ -516,6 +535,7 @@ test("offensive spells default to the closest eligible enemy and allow an overri
 });
 
 test("an exploration check opens a roll dialog and uses the character sheet modifier", async ({ page, request }) => {
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A riverside inn", tone: "eerie" },
   }));
@@ -558,6 +578,7 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
   const adjustment = check.check.modifier;
   await expect(overlay.locator(".dice-modifier").first()).toHaveText(`${adjustment < 0 ? "−" : "+"} ${Math.abs(adjustment)}`);
   await page.getByRole("tab", { name: "Story", exact: true }).click();
+  await page.getByRole("button", { name: "Expand transcript" }).click();
   await expect(page.getByText("Scout rolls Athletics.")).toBeVisible();
   await expect(overlay).toBeHidden();
 });
@@ -720,8 +741,9 @@ test("only the DM can restart the story and return connected players to the lobb
   }));
 
   const feed = page.locator(".story-feed");
-  await expect(feed.getByText("Opening scene", { exact: true })).toBeVisible();
   await expect(feed.getByText(/Find the ferryman/)).toBeVisible();
+  await page.getByRole("button", { name: "Expand transcript" }).click();
+  await expect(feed.getByText("Opening scene", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Restart story" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Campaign progress" })).toHaveCount(0);
   expect((await request.post("/api/table/story/restart", { headers })).status()).toBe(403);
