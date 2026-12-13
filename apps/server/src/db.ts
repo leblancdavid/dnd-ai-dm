@@ -130,6 +130,7 @@ ensureColumn("characters", "supplies_json", "supplies_json TEXT");
 ensureColumn("characters", "lineage_json", "lineage_json TEXT");
 ensureColumn("characters", "profile_json", "profile_json TEXT");
 ensureColumn("characters", "gender", "gender TEXT");
+ensureColumn("characters", "cantrips_json", "cantrips_json TEXT");
 ensureColumn(
   "characters",
   "slots_used_json",
@@ -235,6 +236,7 @@ function rowToCharacter(row: Row): Character {
     xp: num(row, "xp"),
     slotsUsed: parseJson<number[]>(row.slots_used_json, []),
     preparedSpells: parseJson<SpellKey[]>(row.prepared_spells_json, []),
+    cantrips: row.cantrips_json ? parseJson<SpellKey[] | undefined>(row.cantrips_json, undefined) : undefined,
     asiTaken: num(row, "asi_taken"),
     feats: parseJson<FeatKey[]>(row.feats_json, []),
     abilities: parseJson<AbilityScores>(row.abilities_json, {
@@ -568,8 +570,8 @@ export function insertCharacter(character: Character): void {
   db.prepare(
     `INSERT INTO characters
       (id, campaign_id, player_id, name, gender, ancestry, class_name, level, xp, slots_used_json, prepared_spells_json, asi_taken, feats_json, abilities_json,
-       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, profile_json, created_at, lineage_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, profile_json, created_at, lineage_json, cantrips_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     character.id,
     character.campaignId,
@@ -597,6 +599,7 @@ export function insertCharacter(character: Character): void {
     character.profile ? JSON.stringify(character.profile) : null,
     character.createdAt,
     character.lineage ? JSON.stringify(character.lineage) : null,
+    character.cantrips ? JSON.stringify(character.cantrips) : null,
   );
 }
 
@@ -609,7 +612,7 @@ export function updateCharacter(character: Character): void {
     `UPDATE characters SET
       player_id = ?, name = ?, gender = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, prepared_spells_json = ?, asi_taken = ?, feats_json = ?, abilities_json = ?,
        max_hp = ?, hp = ?, life_json = ?, supplies_json = ?, ac = ?, proficiency_bonus = ?, skills_json = ?,
-       notes = ?, backstory = ?, profile_json = ?
+        notes = ?, backstory = ?, profile_json = ?, cantrips_json = ?
      WHERE id = ?`,
   ).run(
     character.playerId,
@@ -634,6 +637,7 @@ export function updateCharacter(character: Character): void {
     character.notes,
     character.backstory,
     character.profile ? JSON.stringify(character.profile) : null,
+    character.cantrips ? JSON.stringify(character.cantrips) : null,
     character.id,
   );
 }
@@ -683,6 +687,11 @@ export function getStoryPage(campaignId: string, viewer: Pick<Player, "id" | "ro
 export function getMessage(campaignId: string, id: string): ChatMessage | null {
   const row = db.prepare(`SELECT ${messageColumns} FROM messages WHERE id = ? AND campaign_id = ?`).get(id, campaignId) as Row | undefined;
   return row ? rowToMessage(row) : null;
+}
+
+export function updateMessageToolEvents(message: ChatMessage): void {
+  db.prepare("UPDATE messages SET tool_events_json = ? WHERE campaign_id = ? AND id = ?")
+    .run(JSON.stringify(message.toolEvents), message.campaignId, message.id);
 }
 
 export function saveMessageNarration(message: ChatMessage): boolean {

@@ -2164,6 +2164,18 @@ button:disabled {
 .dice-facet-front { fill: var(--gold-bright); }
 .dice-edges { fill: none; stroke: #0005; }
 
+.roll-die-icon {
+  width: 1.65em;
+  height: 1.65em;
+  vertical-align: middle;
+  margin-inline-end: .35em;
+}
+
+.roll-die-icon text {
+  fill: #171124;
+  font: 700 30px system-ui, sans-serif;
+}
+
 .dice-piece text {
   fill: light-dark(#281b0e, #24180d);
   font: 700 26px var(--mono);
@@ -3989,10 +4001,11 @@ button:disabled {
   gap: 10px;
 }
 
-.prepared-cantrips {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.prepared-panel fieldset {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
 }
 
 .prepared-label {

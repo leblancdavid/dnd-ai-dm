@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern", "rocky-escarpment", "flooded-crossing", "snowbound-pass"]);
+export const EncounterPresetSchema = z.enum(["close-quarters", "open-approach", "barricaded-approach", "shadowed-ruins", "unlit-cavern", "rocky-escarpment", "flooded-crossing", "snowbound-pass", "sunlit-clearing"]);
 export type EncounterPreset = z.infer<typeof EncounterPresetSchema>;
 
 const zoneId = z.string().min(1).max(80);
@@ -14,6 +14,7 @@ export const EncounterLayoutSchema = z.object({
     obscured: z.literal("heavy").optional(),
     darkness: z.enum(["natural", "magical"]).optional(),
     snowy: z.literal(true).optional(),
+    sunlight: z.literal(true).optional(),
   })).min(2).max(20),
   paths: z.array(z.object({
     from: zoneId,

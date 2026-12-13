@@ -1,16 +1,18 @@
-import { useId, useRef, useState, type FormEvent } from "react";
-import { ABILITY_LABELS, EnergyDamageTypeSchema, characterSupplies, type Character, type CombatActionInput, type CombatState, type DamageType, type EnergyDamageType, type RestorableCondition } from "@dnd/shared";
+import { useId, useState, type FormEvent } from "react";
+import { ABILITY_LABELS, EnergyDamageTypeSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type RestorableCondition } from "@dnd/shared";
 import {
   actionSurgeRemaining,
   areaUpcastDamageTypes,
   characterSpells,
   characterWeapon,
+  shillelaghWeapon,
   combatActionTargets,
   combatConditions,
   combatSpellSlotLevels,
   combatTargetBlocker,
   combatTurn,
   currentCombatant,
+  dancingLightsBlocker,
   encounterDestinations,
   encounterEffectDistance,
   formatModifier,
@@ -23,6 +25,7 @@ import {
   layOnHandsRemaining,
   layOnHandsTargets,
   maneuverTargets,
+  minorIllusionOptions,
   nearbyEnemies,
   opportunityAttackers,
   parseDice,
@@ -31,6 +34,7 @@ import {
   remainingSlots,
   retreatMovementCost,
   rageUses,
+  rollCantripSource,
   shoveDestinations,
   spellAreaOrigins,
   spellAreaTargets,
@@ -56,6 +60,13 @@ import {
 } from "@dnd/rules-engine";
 import CombatEnemyOptions, { combatEnemyLabels } from "./CombatEnemyOptions";
 import LayOnHandsControls from "./LayOnHandsControls";
+import DieIcon from "./DieIcon";
+
+const categories = ["Attacks", "Spells", "Class abilities", "Defense & movement", "Support & items"] as const;
+
+function targetHealth(target: Combatant) {
+  return target.kind === "monster" ? combatantReadiness(target) : `${target.hp}/${target.maxHp} HP`;
+}
 
 function actionDice(
   character: Character,
@@ -102,6 +113,7 @@ interface Props {
 
 export default function CombatActionsPanel({ character, combat, disabled, onAction }: Props) {
   const [choice, setChoice] = useState("attack");
+  const [category, setCategory] = useState<typeof categories[number]>("Attacks");
   const [selectionId, setSelectionId] = useState("");
   const [groupSelections, setGroupSelections] = useState<string[]>([]);
   const [chosenSlot, setChosenSlot] = useState(0);
@@ -114,10 +126,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const [pushZone, setPushZone] = useState("");
   const [inspirationTarget, setInspirationTarget] = useState("");
   const [reckless, setReckless] = useState(false);
-  const actionField = useRef<HTMLSelectElement>(null);
+  const [selectedGuidance, setSelectedGuidance] = useState<string>();
+  const [illusionKind, setIllusionKind] = useState<"image" | "sound">("image");
+  const [illusionDescription, setIllusionDescription] = useState("");
   const dicePreviewId = useId();
   const turn = combatTurn(combat);
   const actor = currentCombatant(combat);
+  const guidanceId = actor && rollCantripSource(combat, actor.id, "guidance")?.concentration?.id;
+  const useGuidance = Boolean(guidanceId && selectedGuidance === guidanceId);
   const enemyLabels = combatEnemyLabels(combat);
   const supplies = characterSupplies(character);
   const bonusUsed = turn.bonusSpell || turn.bonusActionUsed;
@@ -129,11 +145,18 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const help = choice === "help";
   const allies = actor ? stabilizationTargets(combat, actor) : [];
   const spell = spells.find(({ key }) => key === choice);
+  const usesTargetForm = category === "Attacks" || (category === "Spells" && Boolean(spell)) || category === "Support & items";
   const selfSpell = spell?.range === "self";
   const groupSpell = spell?.group ? spell : undefined;
   const areaSpell = spellUsesZones(spell) ? spell : undefined;
   const origins = actor && areaSpell ? spellAreaOrigins(combat, actor, areaSpell) : [];
   const origin = origins.find(({ id }) => id === selectionId);
+  const placingLights = areaSpell?.key === "dancing_lights";
+  const placingIllusion = areaSpell?.key === "minor_illusion";
+  const illusions = actor ? minorIllusionOptions(combat, actor) : [];
+  const additionalLightZones = groupSelections.filter(Boolean);
+  const lightsError = placingLights && actor && origin
+    ? dancingLightsBlocker(combat, actor, [origin.id, ...additionalLightZones]) : undefined;
   const companions = actor && areaSpell ? spellTeleportCompanions(combat, actor, areaSpell) : [];
   const companion = companions.find(({ id }) => id === companionId);
   const areaTargets = origin && areaSpell ? spellAreaTargets(combat, origin.id, areaSpell) : [];
@@ -142,7 +165,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
     : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
     : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell);
-  const weapon = characterWeapon(character);
+  const weapon = characterWeapon(character, actor ?? undefined);
   const heldTarget = actor && combat.combatants.find(({ grapple }) => grapple?.sourceId === actor.id);
   const monsterGrapple = actor?.grapple && "escapeDc" in actor.grapple ? actor.grapple : undefined;
   const handsBlocked = Boolean(choice === "attack" && weapon.twoHanded && heldTarget);
@@ -156,7 +179,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const rageRemaining = Math.max(0, rageUses(character.level) - (supplies.rageSpent ?? 0));
   const surgeRemaining = actionSurgeRemaining(character);
   const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
-  const targetOptions = targets.map((candidate) => {
+  const targetOptions = targets.filter(({ id }) => spell?.key !== "produce_flame" || combat.layout || id !== actor?.id).map((candidate) => {
     const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
     return { candidate, distance, inRange: Boolean(areaSpell) || distance === null || (range !== null && distance <= range) };
   });
@@ -192,7 +215,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     ? validateSpellGroupTargets(combat, character, groupSpell, slotLevel ?? groupSpell.level, groupTargets, origin?.id)
     : undefined;
   const groupReady = Boolean(groupSpell && !groupError);
-  const dice = noSlot || help ? null : shove || grapple ? "Athletics vs. target Athletics or Acrobatics"
+  const holdingFlame = spell?.key === "produce_flame" && target?.id === actor?.id;
+  const dice = noSlot || help || holdingFlame ? null : shove || grapple ? "Athletics vs. target Athletics or Acrobatics"
+    : spell?.key === "light" && target?.kind === "monster" ? "Target Dexterity save (d20)"
     : actionDice(character, weapon, spell, slotLevel ?? 0, Boolean(actor?.rage), stabilize, upcastDamageType);
 
   const chooseAction = (action: string, targetId = "") => {
@@ -218,7 +243,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (disabled || !budget.ok || noSlot || handsBlocked || (spell && actor?.rage)) return;
+    if (!usesTargetForm || disabled || !budget.ok || noSlot || handsBlocked || (spell && actor?.rage)) return;
     if (groupSpell) {
       if (groupReady) onAction({
         kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id,
@@ -227,13 +252,19 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       return;
     }
     if (areaSpell && origin) {
-      onAction({ kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, upcastDamageType, companionId: companion?.id });
+      if (lightsError || (placingIllusion && !illusionDescription.trim())) return;
+      onAction({
+        kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, upcastDamageType, companionId: companion?.id,
+        ...(placingLights && { additionalLightZones }),
+        ...(placingIllusion && { minorIllusion: { kind: illusionKind, description: illusionDescription } }),
+      });
       return;
     }
     if (!target) return;
     if (shove || grapple || help) {
-      onAction(shove ? { kind: "shove", turnId: turn.id, targetId: target.id, zoneId: pushDestination }
-        : { kind: grapple ? "grapple" : "help", turnId: turn.id, targetId: target.id });
+      onAction(shove ? { kind: "shove", turnId: turn.id, targetId: target.id, zoneId: pushDestination, useGuidance }
+        : grapple ? { kind: "grapple", turnId: turn.id, targetId: target.id, useGuidance }
+          : { kind: "help", turnId: turn.id, targetId: target.id });
       return;
     }
     onAction(stabilize
@@ -269,88 +300,149 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           {" · "}Bonus action {bonusUsed ? "used" : "available"}
         </span>
       </div>
-      {actor && (
+      <div className="combat-action-buttons" role="group" aria-label="Action category">
+        {categories.map((item) => (
+          <button key={item} type="button" className={category === item ? "primary-button" : "ghost-button"}
+            aria-pressed={category === item} onClick={() => {
+              if (item === category) return;
+              setCategory(item);
+              chooseAction(item === "Spells" ? spells[0]?.key ?? "" : item === "Support & items" ? "help" : "attack");
+            }}>{item}</button>
+        ))}
+      </div>
+      {actor && <details className="combat-enemies">
+        <summary>Browse actions by enemy</summary>
         <CombatEnemyOptions character={character} combat={combat} actor={actor} enemyLabels={enemyLabels}
           disabled={disabled}
           onChoose={(action, enemyId) => {
+            setCategory(spells.some(({ key }) => key === action) ? "Spells" : action === "help" ? "Support & items" : "Attacks");
             chooseAction(action, enemyId);
-            actionField.current?.focus();
           }}
           onMove={moveTo} />
-      )}
-      <button
+      </details>}
+      {category === "Defense & movement" && <button
         className="ghost-button"
-        type="button"
+        type="button" title="Attacks you can see have disadvantage against you, and you have advantage on Dexterity saves until your next turn."
         disabled={disabled || !actionAvailable}
         onClick={() => onAction({ kind: "dodge", turnId: turn.id })}
       >
         Dodge (action)
-      </button>
-      <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
-        onClick={() => onAction({ kind: "search", turnId: turn.id })}>
+      </button>}
+      {guidanceId && category !== "Spells" && category !== "Class abilities" && (
+        <label>
+          <input type="checkbox" checked={useGuidance} disabled={disabled}
+            onChange={(event) => setSelectedGuidance(event.target.checked ? guidanceId : undefined)} />
+          {" "}Add Guidance (1d4) to my next ability check
+        </label>
+      )}
+      {category === "Support & items" && <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
+        title="Make a Perception check to find hidden creatures."
+        onClick={() => onAction({ kind: "search", turnId: turn.id, useGuidance })}>
         Search (action)
-      </button>
-      {actor?.conditions.includes("prone") && (
+      </button>}
+      {category === "Support & items" && illusions.map(({ illusion, investigate, touch }) => (
+        <div className="combat-action-buttons" key={illusion.id}>
+          <span className="small">{illusion.kind === "sound" ? "Sound" : "Image"}: {illusion.description}</span>
+          {investigate && <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
+            onClick={() => onAction({ kind: "inspect-minor-illusion", turnId: turn.id, illusionId: illusion.id, method: "investigate", useGuidance })}>
+            Investigate (action)
+          </button>}
+          {touch && <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
+            onClick={() => onAction({ kind: "inspect-minor-illusion", turnId: turn.id, illusionId: illusion.id, method: "touch" })}>
+            Touch image (action)
+          </button>}
+        </div>
+      ))}
+      {category === "Spells" && actor?.minorIllusion && (
+        <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
+          onClick={() => onAction({ kind: "dismiss-minor-illusion", turnId: turn.id })}>
+          Dismiss Minor Illusion (action)
+        </button>
+      )}
+      {category === "Spells" && actor?.lightSpell && (
+        <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
+          onClick={() => onAction({ kind: "dismiss-light", turnId: turn.id, spell: "light" })}>
+          Dismiss Light (action)
+        </button>
+      )}
+      {category === "Spells" && actor?.produceFlameExpiresRound !== undefined && (
+        <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
+          onClick={() => onAction({ kind: "dismiss-light", turnId: turn.id, spell: "produce_flame" })}>
+          Extinguish flame (action)
+        </button>
+      )}
+      {category === "Spells" && actor?.concentration?.dancingLights && (
+        <DancingLightsMovement
+          key={JSON.stringify([actor.concentration.id, actor.concentration.dancingLights])}
+          actor={actor} combat={combat} positions={actor.concentration.dancingLights} disabled={Boolean(disabled || bonusUsed)}
+          onMove={(zoneIds) => onAction({ kind: "move-dancing-lights", turnId: turn.id, zoneIds })}
+        />
+      )}
+      {category === "Defense & movement" && actor?.conditions.includes("prone") && (
         <button className="ghost-button" type="button" disabled={disabled || movement < standUpCost(combat, actor)}
           onClick={() => onAction({ kind: "stand", turnId: turn.id })}>
           Stand up ({standUpCost(combat, actor)} ft of movement)
         </button>
       )}
-      {heldTarget && (
+      {category === "Attacks" && heldTarget && (
         <button className="ghost-button" type="button" disabled={disabled}
           onClick={() => onAction({ kind: "release-grapple", turnId: turn.id, targetId: heldTarget.id })}>
           Release {heldTarget.name}
         </button>
       )}
-      {monsterGrapple && (
+      {category === "Defense & movement" && monsterGrapple && (
         <div className="combat-action-buttons">
-          <span className="small">Escape grapple · DC {monsterGrapple.escapeDc} · uses an action</span>
+          <span className="small">Escape grapple · uses an action</span>
           <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
-            onClick={() => onAction({ kind: "escape-grapple", turnId: turn.id, skill: "athletics" })}>
+            onClick={() => onAction({ kind: "escape-grapple", turnId: turn.id, skill: "athletics", useGuidance })}>
             Roll Athletics
           </button>
           <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
-            onClick={() => onAction({ kind: "escape-grapple", turnId: turn.id, skill: "acrobatics" })}>
+            onClick={() => onAction({ kind: "escape-grapple", turnId: turn.id, skill: "acrobatics", useGuidance })}>
             Roll Acrobatics
           </button>
         </div>
       )}
-      <div className="combat-action-buttons">
+      {category === "Defense & movement" && <div className="combat-action-buttons">
         <button className="ghost-button" type="button" disabled={disabled || !actionAvailable || !canHide}
-          onClick={() => onAction({ kind: "hide", turnId: turn.id })}>
+           onClick={() => onAction({ kind: "hide", turnId: turn.id, useGuidance })}>
           Hide (action)
         </button>
         {cunningAction && (
           <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !canHide}
-            onClick={() => onAction({ kind: "hide", turnId: turn.id, bonus: true })}>
+             onClick={() => onAction({ kind: "hide", turnId: turn.id, bonus: true, useGuidance })}>
             Hide (Cunning Action)
           </button>
         )}
         {!canHide && <span className="muted small">Hide where an enemy can’t see you.</span>}
-      </div>
-      {supplies.healingPotions > 0 && (
-        <button className="ghost-button" type="button" disabled={disabled || !actionAvailable || !injured} onClick={() => onAction({ kind: "drink-potion", turnId: turn.id })}>
+      </div>}
+      {category === "Support & items" && supplies.healingPotions > 0 && (
+        <button className="ghost-button" type="button" title="Drink a healing potion to regain 2d4 + 2 HP." disabled={disabled || !actionAvailable || !injured} onClick={() => onAction({ kind: "drink-potion", turnId: turn.id })}>
           Drink potion (action)
         </button>
       )}
+      {category === "Class abilities" && <>
+      {!["fighter", "paladin", "barbarian", "bard"].includes(character.className) && (
+        <p className="muted small">{cunningAction ? "Cunning Action is under Defense & movement." : "No class actions available here."}</p>
+      )}
       {character.className === "fighter" && character.level >= 2 && (
-        <button className="ghost-button" type="button" disabled={disabled || turn.actionSurged || surgeRemaining === 0}
+        <button className="ghost-button" type="button" title="Gain one additional action this turn." disabled={disabled || turn.actionSurged || surgeRemaining === 0}
           onClick={() => onAction({ kind: "action-surge", turnId: turn.id })}>
           {turn.actionSurged ? "Action Surge used this turn" : `Action Surge (${surgeRemaining} left)`}
         </button>
       )}
       {character.className === "paladin" && actor && (
-        <LayOnHandsControls targets={layOnHandsTargets(combat, actor)} remaining={layOnHandsRemaining(character)}
+        <div title="Spend points from your Lay on Hands pool to restore HP to a nearby ally or yourself."><LayOnHandsControls targets={layOnHandsTargets(combat, actor)} remaining={layOnHandsRemaining(character)}
           disabled={disabled || !actionAvailable}
-          onHeal={(targetId, points) => onAction({ kind: "lay-on-hands", turnId: turn.id, targetId, points })} />
+          onHeal={(targetId, points) => onAction({ kind: "lay-on-hands", turnId: turn.id, targetId, points })} /></div>
       )}
       {character.className === "fighter" && (
-        <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
+        <button className="ghost-button" type="button" title="Regain 1d10 plus your fighter level in HP." disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
           {supplies.secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind (bonus action)"}
         </button>
       )}
       {character.className === "barbarian" && (
-        <button className="ghost-button" type="button" disabled={disabled || bonusUsed || (!actor?.rage && rageRemaining === 0)}
+        <button className="ghost-button" type="button" title="While raging, Strength melee attacks deal extra damage and you resist bludgeoning, piercing, and slashing. You cannot cast or concentrate on spells." disabled={disabled || bonusUsed || (!actor?.rage && rageRemaining === 0)}
           onClick={() => onAction({ kind: actor?.rage ? "end-rage" : "rage", turnId: turn.id })}>
           {actor?.rage ? "End Rage (bonus action)" : `Rage (bonus action · ${Number.isFinite(rageRemaining) ? rageRemaining : "unlimited"} left)`}
         </button>
@@ -365,13 +457,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
               {bardTargets.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
-          <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !bardUses || !bardTarget}
+          <button className="ghost-button" type="button" title="Give an ally a die they can add to a supported attack, check, or saving throw." disabled={disabled || bonusUsed || !bardUses || !bardTarget}
             onClick={() => bardTarget && onAction({ kind: "inspire", turnId: turn.id, targetId: bardTarget.id })}>
             Inspire (bonus action)
           </button>
         </div>
       )}
-      {zone && (
+      </>}
+      {category === "Defense & movement" && zone && (
         <div className="combat-movement">
           <p className="muted small">{zone.name} · {movement} ft of movement left</p>
           <label className="field">
@@ -438,24 +531,34 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           )}
         </div>
       )}
-      <div className="combat-action-fields">
+      {category === "Spells" && !spells.length && <p className="muted small">No prepared combat spells.</p>}
+      {usesTargetForm && <><div className="combat-action-fields">
         <label className="field">
-          <span>Action</span>
-          <select ref={actionField} disabled={disabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
+          <span>{category === "Spells" ? "Spell" : "Action"}</span>
+           <select disabled={disabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
+             {category === "Attacks" && <>
              <option value="attack">Attack · {weapon.name}</option>
              <option value="shove">Shove · replaces one attack</option>
              <option value="grapple" disabled={Boolean(heldTarget || supplies.equipment?.shield)}>
                Grapple · {heldTarget || supplies.equipment?.shield ? "requires a free hand" : "replaces one attack"}
              </option>
+             </>}
+             {category === "Support & items" && <>
              <option value="help">Help · give an ally advantage</option>
-            {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
-            {spells.map((candidate) => (
-               <option key={candidate.key} value={candidate.key} disabled={Boolean(actor?.rage || (spellUsesZones(candidate) && !combat.layout))}>
-                 {candidate.name} · {spellUsesZones(candidate) && !combat.layout ? "requires positioned combat" : candidate.castingTime}
-              </option>
-            ))}
+             {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
+             </>}
+             {category === "Spells" && spells.map((candidate) => {
+               const needsPosition = !combat.layout && (spellUsesZones(candidate) || candidate.key === "light");
+               const needsWeapon = candidate.key === "shillelagh" && !shillelaghWeapon(character);
+               return (
+                 <option key={candidate.key} value={candidate.key} disabled={Boolean(actor?.rage || needsPosition || needsWeapon)}>
+                   {candidate.name} · {needsWeapon ? "equip a club or quarterstaff" : needsPosition ? "requires positioned combat" : candidate.castingTime}
+                 </option>
+               );
+             })}
           </select>
         </label>
+        {spell && <p className="small" aria-live="polite">{spell.description}</p>}
         {choice === "attack" && canBeReckless && !turn.weaponAttacks && (
           <label>
             <input type="checkbox" checked={reckless} disabled={disabled || !budget.ok}
@@ -465,7 +568,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         )}
          {areaSpell && (
           <label className="field">
-             <span>{areaSpell.teleport ? "Destination zone" : areaSpell.directionalArea ? "Aim zone" : "Center zone"}</span>
+              <span>{placingIllusion ? "Illusion zone" : placingLights ? "First light zone"
+                : areaSpell.teleport ? "Destination zone" : areaSpell.directionalArea ? "Aim zone" : "Center zone"}</span>
              <select disabled={disabled || !origins.length} value={origin?.id ?? ""} onChange={(event) => {
                setSelectionId(event.target.value);
                setGroupSelections([]);
@@ -476,7 +580,38 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
                </option>)}
             </select>
           </label>
-          )}
+           )}
+           {placingIllusion && (
+             <>
+               <label className="field">
+                 <span>Illusion type</span>
+                 <select disabled={disabled} value={illusionKind} onChange={(event) =>
+                   setIllusionKind(event.target.value === "sound" ? "sound" : "image")}>
+                   <option value="image">Small object image</option>
+                   <option value="sound">Sound</option>
+                 </select>
+               </label>
+               <label className="field">
+                 <span>Illusion description</span>
+                 <input disabled={disabled} value={illusionDescription} maxLength={120} required
+                   onChange={(event) => setIllusionDescription(event.target.value)} />
+               </label>
+             </>
+           )}
+           {placingLights && origin && Array.from({ length: 3 }, (_, index) => (
+             <label className="field" key={index}>
+               <span>Light {index + 2} zone (optional)</span>
+               <select value={groupSelections[index] ?? ""} disabled={disabled} onChange={(event) => {
+                 const zoneId = event.target.value;
+                 setGroupSelections((current) => Array.from({ length: 3 }, (_, position) =>
+                   position === index ? zoneId : current[position] ?? ""));
+               }}>
+                 <option value="">No light</option>
+                 {origins.map(({ id, name }) => <option key={id} value={id}
+                   disabled={id === origin.id || (groupSelections.includes(id) && groupSelections[index] !== id)}>{name}</option>)}
+               </select>
+             </label>
+           ))}
           {groupSpell && (!areaSpell || origin) ? (
            Array.from({ length: groupCount }, (_, index) => (
              <label className="field" key={index}>
@@ -491,7 +626,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
                   <option value="">{chain && index > 0 && !chainPrimary ? "Choose the first target" : "Choose a target"}</option>
                   {(chain && index > 0 ? jumpOptions : targetOptions).map(({ candidate, distance, inRange }) => (
                    <option key={candidate.id} value={candidate.id} disabled={!inRange}>
-                     {enemyLabels.get(candidate.id) ?? candidate.name}{candidate.id === character.id ? " (self)" : ""} · {candidate.hp}/{candidate.maxHp} HP
+                      {enemyLabels.get(candidate.id) ?? candidate.name}{candidate.id === character.id ? " (self)" : ""} · {targetHealth(candidate)}
                      {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
                      {!inRange ? " (out of range)" : ""}
                    </option>
@@ -509,7 +644,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
               <option value="">{targets.length ? "Choose a target" : "No eligible targets"}</option>
               {targetOptions.map(({ candidate, distance, inRange }) => (
                 <option key={candidate.id} value={candidate.id} disabled={!inRange}>
-                    {enemyLabels.get(candidate.id) ?? candidate.name}{candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · {candidate.hp}/{candidate.maxHp} HP
+                     {spell?.key === "produce_flame" && candidate.id === character.id ? "Hold flame (self)"
+                        : `${enemyLabels.get(candidate.id) ?? candidate.name}${candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · ${targetHealth(candidate)}`}
                   {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
                   {!inRange ? " (out of range)" : ""}
                 </option>
@@ -594,7 +730,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
            </label>
          )}
       </div>
-       {origin && areaSpell && !areaSpell.teleport && (
+       {origin && areaSpell && !areaSpell.teleport && !placingLights && !placingIllusion && (
         <p className="small" aria-live="polite">
            <strong>{areaSpell.directionalArea
              ? `${areaSpell.directionalArea.length} ft ${areaSpell.directionalArea.shape}:`
@@ -605,18 +741,55 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         </p>
       )}
        {!budget.ok && <p className="muted small">{budget.error}</p>}
-       {groupError && <p className="muted small" aria-live="polite">{groupError}</p>}
+        {groupError && <p className="muted small" aria-live="polite">{groupError}</p>}
+        {lightsError && <p className="muted small" aria-live="polite">{lightsError}</p>}
       {handsBlocked && <p className="muted small">Release your grapple to attack with {weapon.name}.</p>}
-      {dice && <p className="roll-preview small" id={dicePreviewId}><strong>Dice:</strong> {dice}</p>}
-      <div className="decision-actions combat-action-buttons">
-        <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
-            disabled={disabled || !budget.ok || (groupSpell ? !groupReady : !target && !origin) || noSlot || handsBlocked || Boolean(spell && actor?.rage)}>
-          {stabilize ? "Roll Medicine check" : shove ? "Roll shove" : grapple ? "Roll grapple" : help ? "Help" : spell ? "Cast spell" : "Roll attack"}
-        </button>
+       {dice && <p className="roll-preview small" id={dicePreviewId}><strong>Dice:</strong> {dice}</p>}
+       </>}
+       <div className="decision-actions combat-action-buttons">
+         {usesTargetForm && <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
+             disabled={disabled || !budget.ok || (groupSpell ? !groupReady : !target && !origin) || Boolean(lightsError) ||
+               (placingIllusion && !illusionDescription.trim()) || noSlot || handsBlocked || Boolean(spell && actor?.rage)}>
+           {(dice?.includes("d20") || shove || grapple) && <DieIcon sides={20} className="roll-die-icon" />}
+           {stabilize ? "Roll Medicine check" : shove ? "Roll shove" : grapple ? "Roll grapple" : help ? "Help"
+             : spell ? spell.resolution === "attack" && !spell.group && !holdingFlame ? "Roll spell attack" : "Cast spell" : "Roll attack"}
+         </button>}
         <button className="ghost-button" type="button" disabled={disabled} onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
           End turn
         </button>
       </div>
     </form>
+  );
+}
+
+function DancingLightsMovement({ actor, combat, positions, disabled, onMove }: {
+  actor: Combatant;
+  combat: CombatState;
+  positions: string[];
+  disabled: boolean;
+  onMove: (zoneIds: string[]) => void;
+}) {
+  const [destinations, setDestinations] = useState(positions);
+  const blocker = dancingLightsBlocker(combat, actor, destinations, positions);
+  const stationary = positions.every((zoneId, index) => zoneId === destinations[index]);
+  return (
+    <details>
+      <summary>Move Dancing Lights</summary>
+      {destinations.map((zoneId, index) => (
+        <label className="field" key={index}>
+          <span>Light {index + 1} destination</span>
+          <select disabled={disabled} value={zoneId} onChange={(event) => {
+            const destination = event.target.value;
+            setDestinations((current) => current.map((id, position) => index === position ? destination : id));
+          }}>
+            {combat.layout?.zones.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+      ))}
+      {blocker && <p className="muted small">{blocker}</p>}
+      <button className="ghost-button" type="button" disabled={disabled || stationary || Boolean(blocker)} onClick={() => onMove(destinations)}>
+        Move lights (bonus action)
+      </button>
+    </details>
   );
 }

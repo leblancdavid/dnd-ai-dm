@@ -4,6 +4,7 @@ import {
   ABILITY_LABELS,
   CombatRulingDraftSchema,
   SKILL_LABELS,
+  combatantReadiness,
   type CampaignDifficulty,
   type Character,
   type CombatRulingInput,
@@ -105,8 +106,10 @@ export function resolveCombatRuling(
     ? combat.combatants.map((candidate) => candidate.id === wounded.target.id ? wounded.target : candidate)
     : combat.combatants;
   const outcomeText = success ? input.success : input.failure;
+  const enemy = wounded?.target.kind === "monster";
   const damageLog = wounded && damage
-    ? ` ${wounded.target.name} takes ${wounded.damage} ${damage.type} damage (${wounded.target.hp}/${wounded.target.maxHp} HP).${describeDamageEffects(wounded.target.name, wounded)}`
+    ? ` ${wounded.target.name} takes ${wounded.damage} ${damage.type} damage (${enemy
+      ? combatantReadiness(wounded.target) : `${wounded.target.hp}/${wounded.target.maxHp} HP`}).${describeDamageEffects(wounded.target.name, wounded, enemy)}`
     : "";
   return {
     ok: true as const,

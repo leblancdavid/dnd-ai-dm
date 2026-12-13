@@ -158,8 +158,8 @@ export default function StoryStream({
                   20
                 </span>
                 <span className="message-author">Dungeon Master</span>
-                {message.privateTo && <span>Secret</span>}
-                <time>{formatClock(message.createdAt)}</time>
+                 {message.privateTo && <span>Secret</span>}
+               <time>{formatClock(message.createdAt)}</time>
               </header>
               {message.toolEvents.length > 0 && (
                 <div className="tool-row">
@@ -193,7 +193,8 @@ export default function StoryStream({
               <span className="message-author">
                 {mine ? "You" : message.authorName ?? "Player"}
               </span>
-              {message.privateTo && <span>Secret</span>}
+               {message.privateTo && <span>{message.toolEvents.some(({ name }) =>
+                 name === "message_spell" || name === "message_spell_reply") ? "Message · private" : "Secret"}</span>}
               <time>{formatClock(message.createdAt)}</time>
             </header>
             <p className="message-line">{message.content}</p>

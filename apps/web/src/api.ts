@@ -8,6 +8,7 @@ import type {
   CampaignDifficulty,
   CampaignPlayView,
   CampaignProgressCommand,
+  CastMessageSpellInput,
   Character,
   ChatMessage,
   ChatGptModelSettings,
@@ -428,6 +429,13 @@ export const api = {
       { method: "POST", body: JSON.stringify({ content, turnId }) },
       token,
     ),
+
+  castMessage: (token: string, input: CastMessageSpellInput) =>
+    request<{ ok: true }>("/api/table/spells/message", { method: "POST", body: JSON.stringify(input) }, token),
+
+  replyToMessage: (token: string, messageId: string, content: string) =>
+    request<{ ok: true }>(`/api/table/spells/message/${encodeURIComponent(messageId)}/reply`,
+      { method: "POST", body: JSON.stringify({ content }) }, token),
 
   combatAction: (token: string, input: CombatActionInput) =>
     request<{ ok: boolean; turn: TurnInfo } & RollFeedback>(

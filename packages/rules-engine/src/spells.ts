@@ -22,7 +22,7 @@ import type { DirectionalArea } from "./encounter-layout";
 
 export { SPELL_KEYS, type SpellKey };
 
-export type SpellResolution = "attack" | "save" | "auto" | "heal" | "restore" | "stabilize" | "ward" | "condition" | "teleport" | "utility";
+export type SpellResolution = "attack" | "save" | "auto" | "heal" | "restore" | "stabilize" | "ward" | "condition" | "teleport" | "kill" | "utility";
 
 export interface Spell {
   key: SpellKey;
@@ -82,7 +82,8 @@ export function supportsCombatSpell(spell: Spell): boolean {
 }
 
 export function spellUsesZones(spell?: Spell): boolean {
-  return Boolean(spell?.areaRadiusFeet || spell?.directionalArea || spell?.teleport);
+  return Boolean(spell?.areaRadiusFeet || spell?.directionalArea || spell?.teleport ||
+    spell?.key === "dancing_lights" || spell?.key === "minor_illusion");
 }
 
 export function spellRangeFeet(spell: Spell): number | null {
@@ -93,6 +94,66 @@ export function spellRangeFeet(spell: Spell): number | null {
 }
 
 export const SPELLS: Record<SpellKey, Spell> = {
+  minor_illusion: {
+    key: "minor_illusion", name: "Minor Illusion", level: 0, school: "illusion",
+    classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "30 feet", duration: "1 minute",
+    resolution: "ward",
+    description: "Create a sound or an image of an object no larger than a 5-foot cube. A creature can investigate it, and touching an image reveals the illusion.",
+  },
+  message: {
+    key: "message", name: "Message", level: 0, school: "transmutation",
+    classes: ["bard", "sorcerer", "wizard"], castingTime: "action", range: "120 feet", duration: "1 round",
+    resolution: "utility",
+    description: "Whisper to another player character. Only that seat and the host receive it, and the recipient can whisper one reply.",
+  },
+  dancing_lights: {
+    key: "dancing_lights", name: "Dancing Lights", level: 0, school: "evocation",
+    classes: ["bard", "sorcerer", "wizard"], castingTime: "action", range: "120 feet", duration: "Concentration, up to 1 minute",
+    resolution: "ward", concentration: { spell: "dancing_lights", rounds: 10 },
+    description: "Place up to four lights, each shedding dim light for 10 feet. Move them up to 60 feet as a bonus action while concentrating.",
+  },
+  guidance: {
+    key: "guidance", name: "Guidance", level: 0, school: "divination",
+    classes: ["cleric", "druid"], castingTime: "action", range: "touch", duration: "Concentration, up to 1 minute",
+    resolution: "ward", concentration: { spell: "guidance", rounds: 10 },
+    description: "A willing creature can add 1d4 to one supported ability check before the spell ends.",
+  },
+  resistance: {
+    key: "resistance", name: "Resistance", level: 0, school: "abjuration",
+    classes: ["cleric", "druid"], castingTime: "action", range: "touch", duration: "Concentration, up to 1 minute",
+    resolution: "ward", concentration: { spell: "resistance", rounds: 10 },
+    description: "A willing creature can add 1d4 to one host-requested saving throw in combat before the spell ends.",
+  },
+  shillelagh: {
+    key: "shillelagh", name: "Shillelagh", level: 0, school: "transmutation",
+    classes: ["druid"], castingTime: "bonus action", range: "self", duration: "1 minute",
+    resolution: "ward",
+    description: "Enchant a club or quarterstaff you are holding. It deals 1d8 magical damage and can use your spellcasting ability for melee attack and damage rolls.",
+  },
+  light: {
+    key: "light", name: "Light", level: 0, school: "evocation",
+    classes: ["bard", "cleric", "sorcerer", "wizard"], castingTime: "action", range: "touch", duration: "1 hour",
+    resolution: "ward",
+    description: "Light an object carried by a creature. It sheds bright light for 20 feet and dim light for 20 more. An enemy can avoid the spell with a Dexterity save.",
+  },
+  produce_flame: {
+    key: "produce_flame", name: "Produce Flame", level: 0, school: "conjuration",
+    classes: ["druid"], castingTime: "action", range: "30 feet", duration: "10 minutes",
+    resolution: "attack", attackType: "ranged", damage: "1d8", damageType: "fire",
+    description: "Target yourself to hold a flame that sheds bright light for 10 feet and dim light for 10 more. Target another creature to hurl the flame, ending the light.",
+  },
+  chill_touch: {
+    key: "chill_touch", name: "Chill Touch", level: 0, school: "necromancy",
+    classes: ["sorcerer", "warlock", "wizard"], castingTime: "action", range: "120 feet", duration: "1 round",
+    resolution: "attack", attackType: "ranged", damage: "1d8", damageType: "necrotic",
+    description: "On a hit, the target cannot regain HP until your next turn. Undead also have disadvantage on attacks against you through the end of that turn.",
+  },
+  true_strike: {
+    key: "true_strike", name: "True Strike", level: 0, school: "divination",
+    classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "30 feet", duration: "Concentration, up to 1 round",
+    resolution: "ward", concentration: { spell: "true_strike", rounds: 1 },
+    description: "On your next turn, gain advantage on your first attack roll against the chosen target while concentrating.",
+  },
   fire_bolt: {
     key: "fire_bolt",
     name: "Fire Bolt",
@@ -350,7 +411,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     damageType: "thunder",
     halfOnSave: true,
     upcastDice: 1,
-    description: "Creatures within 10 feet of the chosen point make a Constitution save, taking half damage on a success.",
+    description: "Creatures within 10 feet make a Constitution save, with disadvantage for inorganic creatures. Success halves the damage.",
   },
   fireball: {
     key: "fireball",
@@ -369,6 +430,38 @@ export const SPELLS: Record<SpellKey, Spell> = {
     halfOnSave: true,
     upcastDice: 1,
     description: "Creatures within 20 feet of the chosen point make a Dexterity save, taking half damage on a success.",
+  },
+  circle_of_death: {
+    key: "circle_of_death", name: "Circle of Death", level: 6, school: "necromancy",
+    classes: ["sorcerer", "warlock", "wizard"], castingTime: "action", range: "150 feet", duration: "Instantaneous",
+    resolution: "save", areaRadiusFeet: 60, saveAbility: "con", damage: "8d6", damageType: "necrotic", halfOnSave: true,
+    upcastDice: 2,
+    description: "Creatures within 60 feet make a Constitution save against necrotic damage, taking half damage on a success.",
+  },
+  sunburst: {
+    key: "sunburst", name: "Sunburst", level: 8, school: "evocation",
+    classes: ["druid", "sorcerer", "wizard"], castingTime: "action", range: "150 feet", duration: "Instantaneous",
+    resolution: "save", areaRadiusFeet: 60, saveAbility: "con", damage: "12d6", damageType: "radiant", halfOnSave: true,
+    condition: { spell: "sunburst", default: "blinded", rounds: 10 },
+    description: "Creatures within 60 feet take radiant damage and are blinded on a failed Constitution save. Undead and oozes have disadvantage on the initial save. Success halves damage and prevents blindness.",
+  },
+  death_ward: {
+    key: "death_ward", name: "Death Ward", level: 4, school: "abjuration",
+    classes: ["cleric", "paladin"], castingTime: "action", range: "touch", duration: "8 hours",
+    resolution: "ward",
+    description: "Once during the duration, the target drops to 1 HP instead of 0 from damage, or avoids an effect that would kill it without damage.",
+  },
+  disintegrate: {
+    key: "disintegrate", name: "Disintegrate", level: 6, school: "transmutation",
+    classes: ["sorcerer", "wizard"], castingTime: "action", range: "60 feet", duration: "Instantaneous",
+    requiresSight: true, resolution: "save", saveAbility: "dex", damage: "10d6+40", damageType: "force", upcastDice: 3,
+    description: "A visible creature takes force damage on a failed Dexterity save and disintegrates if the damage drops it to 0 HP.",
+  },
+  power_word_kill: {
+    key: "power_word_kill", name: "Power Word Kill", level: 9, school: "enchantment",
+    classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "60 feet", duration: "Instantaneous",
+    requiresSight: true, resolution: "kill",
+    description: "A visible creature with 100 current HP or fewer dies instantly unless a ward protects it.",
   },
   shield: {
     key: "shield",
@@ -617,14 +710,21 @@ export function knownSpellsFor(className: ClassName, level: number): Spell[] {
   return [...cantripsFor(className, level), ...preparableSpellsFor(className, level)];
 }
 
-/** Cantrips a class can cast at a level. These are always available. */
-export function cantripsFor(className: ClassName, level: number): Spell[] {
-  if (maxSpellLevelFor(className, level) <= 0) return [];
+export function cantripLimit(className: ClassName, level: number): number {
+  if (className === "paladin" || className === "ranger" || maxSpellLevelFor(className, level) <= 0) return 0;
   const base = className === "sorcerer" ? 4 : className === "wizard" || className === "cleric" ? 3 : 2;
-  const limit = base + Number(level >= 4) + Number(level >= 10);
+  return base + Number(level >= 4) + Number(level >= 10);
+}
+
+export function cantripOptions(className: ClassName, lineage?: Lineage): Spell[] {
   return SPELL_KEYS.map((key) => SPELLS[key])
-    .filter((spell) => spell.classes.includes(className) && spell.level === 0)
-    .slice(0, limit);
+    .filter((spell) => spell.classes.includes(className) && spell.level === 0 &&
+      (!lineage || spell.key !== "toll_the_dead"));
+}
+
+/** Default cantrips for a character with no explicit selection. */
+export function cantripsFor(className: ClassName, level: number): Spell[] {
+  return cantripOptions(className).slice(0, cantripLimit(className, level));
 }
 
 /** Leveled spells of the class a character could prepare right now. */
@@ -649,6 +749,7 @@ export interface SpellPreparer {
   abilities: Record<Ability, number>;
   lineage?: Lineage;
   preparedSpells?: SpellKey[];
+  cantrips?: SpellKey[];
 }
 
 /**
@@ -708,8 +809,10 @@ export function characterSpells(character: SpellPreparer): Spell[] {
     character.className,
     character.level,
   ).filter((spell) => prepared.has(spell.key));
-  const cantrips = cantripsFor(character.className, character.level)
-    .filter((spell) => !character.lineage || spell.key !== "toll_the_dead");
+  const cantrips = character.cantrips
+    ? cantripOptions(character.className, character.lineage).filter(({ key }) => character.cantrips!.includes(key))
+      .slice(0, cantripLimit(character.className, character.level))
+    : cantripsFor(character.className, character.level).filter(({ key }) => !character.lineage || key !== "toll_the_dead");
   return [...cantrips, ...leveled];
 }
 
@@ -724,6 +827,7 @@ export type PrepareSpellsResult<T> =
 export function prepareSpells<T extends SpellPreparer>(
   character: T,
   spells: SpellKey[],
+  cantrips?: SpellKey[],
 ): PrepareSpellsResult<T> {
   if (castingAbilityFor(character.className) === null) {
     return {
@@ -757,10 +861,18 @@ export function prepareSpells<T extends SpellPreparer>(
   if (spells.length === 0 && cap > 0) {
     return { ok: false, error: "Prepare at least one spell." };
   }
+  if (cantrips !== undefined && !validCantripSelection(character, cantrips)) {
+    return { ok: false, error: `Choose up to ${cantripLimit(character.className, character.level)} different cantrips available to this character.` };
+  }
   const ordered = SPELL_KEYS.filter((key) => spells.includes(key));
-  return { ok: true, character: { ...character, preparedSpells: ordered } };
+  return { ok: true, character: { ...character, preparedSpells: ordered, ...(cantrips && { cantrips }) } };
 }
 
+export function validCantripSelection(character: SpellPreparer, cantrips: SpellKey[]): boolean {
+  const options = cantripOptions(character.className, character.lineage);
+  return cantrips.length > 0 && cantrips.length <= cantripLimit(character.className, character.level) &&
+    new Set(cantrips).size === cantrips.length && cantrips.every((key) => options.some((spell) => spell.key === key));
+}
 /** Everything spellcasting needs from a character sheet. */
 export interface SpellCaster {
   className: ClassName;

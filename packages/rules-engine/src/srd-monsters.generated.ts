@@ -38,6 +38,75 @@ export const SRD_MONSTERS = {
     "creatureType": "beast",
     "blurb": "Fist: 5 ft reach, two attacks. Rock: 25/50 ft. Climb: 30 ft."
   },
+  "awakened_shrub": {
+    "key": "awakened_shrub",
+    "name": "Awakened Shrub",
+    "hp": 10,
+    "ac": 9,
+    "xp": 10,
+    "strength": 3,
+    "dex": 8,
+    "speed": 20,
+    "size": "Small",
+    "passivePerception": 10,
+    "saves": {
+      "str": -4,
+      "dex": -1,
+      "con": 0,
+      "int": 0,
+      "wis": 0,
+      "cha": -2
+    },
+    "attackBonus": 1,
+    "damage": "1d4-1",
+    "damageType": "slashing",
+    "meleeName": "Rake",
+    "meleeReach": 5,
+    "falseAppearance": true,
+    "damageResistances": [
+      "piercing"
+    ],
+    "damageVulnerabilities": [
+      "fire"
+    ],
+    "creatureType": "plant",
+    "blurb": "Rake: 5 ft reach. False Appearance."
+  },
+  "awakened_tree": {
+    "key": "awakened_tree",
+    "name": "Awakened Tree",
+    "hp": 59,
+    "ac": 13,
+    "xp": 450,
+    "strength": 19,
+    "dex": 6,
+    "speed": 20,
+    "size": "Huge",
+    "passivePerception": 10,
+    "saves": {
+      "str": 4,
+      "dex": -2,
+      "con": 2,
+      "int": 0,
+      "wis": 0,
+      "cha": -2
+    },
+    "attackBonus": 6,
+    "damage": "3d6+4",
+    "damageType": "bludgeoning",
+    "meleeName": "Slam",
+    "meleeReach": 10,
+    "falseAppearance": true,
+    "damageResistances": [
+      "bludgeoning",
+      "piercing"
+    ],
+    "damageVulnerabilities": [
+      "fire"
+    ],
+    "creatureType": "plant",
+    "blurb": "Slam: 10 ft reach. False Appearance."
+  },
   "axe_beak": {
     "key": "axe_beak",
     "name": "Axe Beak",
@@ -652,6 +721,35 @@ export const SRD_MONSTERS = {
     "creatureType": "beast",
     "blurb": "Bite: 10 ft reach. Constrict: 5 ft reach. Constrict: grapples and restrains (escape DC 16). Swim: 30 ft."
   },
+  "giant_fire_beetle": {
+    "key": "giant_fire_beetle",
+    "name": "Giant Fire Beetle",
+    "hp": 4,
+    "ac": 13,
+    "xp": 10,
+    "strength": 8,
+    "dex": 10,
+    "speed": 30,
+    "size": "Small",
+    "passivePerception": 8,
+    "saves": {
+      "str": -1,
+      "dex": 0,
+      "con": 1,
+      "int": -5,
+      "wis": -2,
+      "cha": -4
+    },
+    "blindsight": 30,
+    "attackBonus": 1,
+    "damage": "1d6-1",
+    "damageType": "slashing",
+    "meleeName": "Bite",
+    "meleeReach": 5,
+    "illumination": true,
+    "creatureType": "beast",
+    "blurb": "Bite: 5 ft reach. Illumination."
+  },
   "giant_lizard": {
     "key": "giant_lizard",
     "name": "Giant Lizard",
@@ -863,6 +961,69 @@ export const SRD_MONSTERS = {
     "creatureType": "humanoid",
     "blurb": "Spear: 5 ft reach. Spear: 20/60 ft."
   },
+  "half_red_dragon_veteran": {
+    "key": "half_red_dragon_veteran",
+    "name": "Half-Red Dragon Veteran",
+    "hp": 65,
+    "ac": 18,
+    "xp": 1800,
+    "strength": 16,
+    "dex": 13,
+    "speed": 30,
+    "passivePerception": 12,
+    "saves": {
+      "str": 3,
+      "dex": 1,
+      "con": 2,
+      "int": 0,
+      "wis": 0,
+      "cha": 0
+    },
+    "blindsight": 10,
+    "darkvision": 60,
+    "attackBonus": 5,
+    "damage": "1d8+3",
+    "damageType": "slashing",
+    "meleeName": "Longsword",
+    "meleeReach": 5,
+    "alternateMelee": [
+      {
+        "attackBonus": 5,
+        "damage": "1d6+3",
+        "damageType": "piercing",
+        "meleeName": "Shortsword",
+        "meleeReach": 5
+      }
+    ],
+    "rangedAttack": {
+      "attackBonus": 3,
+      "damage": "1d10+1",
+      "damageType": "piercing",
+      "name": "Heavy Crossbow",
+      "range": 100,
+      "longRange": 400
+    },
+    "meleeSequence": [
+      -1,
+      -1,
+      0
+    ],
+    "breath": {
+      "name": "Fire Breath",
+      "shape": "cone",
+      "range": 15,
+      "saveAbility": "dex",
+      "dc": 15,
+      "damage": "7d6",
+      "damageType": "fire",
+      "recharge": 5
+    },
+    "damageResistances": [
+      "fire"
+    ],
+    "creatureType": "humanoid",
+    "blurb": "Longsword: 5 ft reach. Shortsword: 5 ft reach. Heavy Crossbow: 100/400 ft. Multiattack: Longsword, then Longsword, then Shortsword. Fire Breath: 15 ft cone; recharge 5–6. Darkvision: 60 ft."
+  },
   "hell_hound": {
     "key": "hell_hound",
     "name": "Hell Hound",
@@ -1007,6 +1168,44 @@ export const SRD_MONSTERS = {
     "creatureType": "beast",
     "blurb": "Bite: 5 ft reach. Keen hearing and smell. Pack Tactics."
   },
+  "kobold": {
+    "key": "kobold",
+    "name": "Kobold",
+    "hp": 5,
+    "ac": 12,
+    "xp": 25,
+    "strength": 7,
+    "dex": 15,
+    "speed": 30,
+    "size": "Small",
+    "passivePerception": 8,
+    "saves": {
+      "str": -2,
+      "dex": 2,
+      "con": -1,
+      "int": -1,
+      "wis": -2,
+      "cha": -1
+    },
+    "darkvision": 60,
+    "attackBonus": 4,
+    "damage": "1d4+2",
+    "damageType": "piercing",
+    "meleeName": "Dagger",
+    "meleeReach": 5,
+    "rangedAttack": {
+      "attackBonus": 4,
+      "damage": "1d4+2",
+      "damageType": "bludgeoning",
+      "name": "Sling",
+      "range": 30,
+      "longRange": 120
+    },
+    "sunlightSensitivity": true,
+    "packTactics": true,
+    "creatureType": "humanoid",
+    "blurb": "Dagger: 5 ft reach. Sling: 30/120 ft. Darkvision: 60 ft. Pack Tactics. Sunlight Sensitivity."
+  },
   "lizard": {
     "key": "lizard",
     "name": "Lizard",
@@ -1066,6 +1265,86 @@ export const SRD_MONSTERS = {
     "knockdownDc": 11,
     "creatureType": "beast",
     "blurb": "Bite: 5 ft reach. Knockdown: DC 11 Strength save. Keen hearing and smell."
+  },
+  "ogre": {
+    "key": "ogre",
+    "name": "Ogre",
+    "hp": 59,
+    "ac": 11,
+    "xp": 450,
+    "strength": 19,
+    "dex": 8,
+    "speed": 40,
+    "size": "Large",
+    "passivePerception": 8,
+    "saves": {
+      "str": 4,
+      "dex": -1,
+      "con": 3,
+      "int": -3,
+      "wis": -2,
+      "cha": -2
+    },
+    "darkvision": 60,
+    "attackBonus": 6,
+    "damage": "2d8+4",
+    "damageType": "bludgeoning",
+    "meleeName": "Greatclub",
+    "meleeReach": 5,
+    "alternateMelee": [
+      {
+        "attackBonus": 6,
+        "damage": "2d6+4",
+        "damageType": "piercing",
+        "meleeName": "Javelin",
+        "meleeReach": 5
+      }
+    ],
+    "rangedAttack": {
+      "attackBonus": 6,
+      "damage": "2d6+4",
+      "damageType": "piercing",
+      "name": "Javelin",
+      "range": 30,
+      "longRange": 120
+    },
+    "creatureType": "giant",
+    "blurb": "Greatclub: 5 ft reach. Javelin: 5 ft reach. Javelin: 30/120 ft. Darkvision: 60 ft."
+  },
+  "ogre_zombie": {
+    "key": "ogre_zombie",
+    "name": "Ogre Zombie",
+    "hp": 85,
+    "ac": 8,
+    "xp": 450,
+    "strength": 19,
+    "dex": 6,
+    "speed": 30,
+    "size": "Large",
+    "passivePerception": 8,
+    "saves": {
+      "str": 4,
+      "dex": -2,
+      "con": 4,
+      "int": -4,
+      "wis": 0,
+      "cha": -3
+    },
+    "darkvision": 60,
+    "attackBonus": 6,
+    "damage": "2d8+4",
+    "damageType": "bludgeoning",
+    "meleeName": "Morningstar",
+    "meleeReach": 5,
+    "undeadFortitude": true,
+    "damageImmunities": [
+      "poison"
+    ],
+    "creatureType": "undead",
+    "conditionImmunities": [
+      "poisoned"
+    ],
+    "blurb": "Morningstar: 5 ft reach. Darkvision: 60 ft. Undead Fortitude."
   },
   "owlbear": {
     "key": "owlbear",
@@ -1350,6 +1629,47 @@ export const SRD_MONSTERS = {
     "creatureType": "beast",
     "blurb": "Sting: 5 ft reach. Poison: DC 9 Constitution save for half damage."
   },
+  "scout": {
+    "key": "scout",
+    "name": "Scout",
+    "hp": 16,
+    "ac": 13,
+    "xp": 100,
+    "strength": 11,
+    "dex": 14,
+    "speed": 30,
+    "passivePerception": 15,
+    "stealth": 6,
+    "saves": {
+      "str": 0,
+      "dex": 2,
+      "con": 1,
+      "int": 0,
+      "wis": 1,
+      "cha": 0
+    },
+    "keenSenses": [
+      "hearing",
+      "sight"
+    ],
+    "attackBonus": 4,
+    "damage": "1d6+2",
+    "damageType": "piercing",
+    "meleeName": "Shortsword",
+    "meleeReach": 5,
+    "rangedAttack": {
+      "attackBonus": 4,
+      "damage": "1d8+2",
+      "damageType": "piercing",
+      "name": "Longbow",
+      "range": 150,
+      "longRange": 600
+    },
+    "meleeAttacks": 2,
+    "rangedAttacks": 2,
+    "creatureType": "humanoid",
+    "blurb": "Shortsword: 5 ft reach, two attacks. Longbow: 150/600 ft, two attacks. Keen hearing and sight."
+  },
   "thug": {
     "key": "thug",
     "name": "Thug",
@@ -1420,6 +1740,54 @@ export const SRD_MONSTERS = {
     "packTactics": true,
     "creatureType": "humanoid",
     "blurb": "Spear: 5 ft reach. Spear: 20/60 ft. Pack Tactics."
+  },
+  "veteran": {
+    "key": "veteran",
+    "name": "Veteran",
+    "hp": 58,
+    "ac": 17,
+    "xp": 700,
+    "strength": 16,
+    "dex": 13,
+    "speed": 30,
+    "passivePerception": 12,
+    "saves": {
+      "str": 3,
+      "dex": 1,
+      "con": 2,
+      "int": 0,
+      "wis": 0,
+      "cha": 0
+    },
+    "attackBonus": 5,
+    "damage": "1d8+3",
+    "damageType": "slashing",
+    "meleeName": "Longsword",
+    "meleeReach": 5,
+    "alternateMelee": [
+      {
+        "attackBonus": 5,
+        "damage": "1d6+3",
+        "damageType": "piercing",
+        "meleeName": "Shortsword",
+        "meleeReach": 5
+      }
+    ],
+    "rangedAttack": {
+      "attackBonus": 3,
+      "damage": "1d10+1",
+      "damageType": "piercing",
+      "name": "Heavy Crossbow",
+      "range": 100,
+      "longRange": 400
+    },
+    "meleeSequence": [
+      -1,
+      -1,
+      0
+    ],
+    "creatureType": "humanoid",
+    "blurb": "Longsword: 5 ft reach. Shortsword: 5 ft reach. Heavy Crossbow: 100/400 ft. Multiattack: Longsword, then Longsword, then Shortsword."
   },
   "weasel": {
     "key": "weasel",
@@ -1566,5 +1934,39 @@ export const SRD_MONSTERS = {
     "knockdownDc": 13,
     "creatureType": "monstrosity",
     "blurb": "Bite: 5 ft reach. Knockdown: DC 13 Strength save. Darkvision: 60 ft. Keen hearing and smell."
+  },
+  "zombie": {
+    "key": "zombie",
+    "name": "Zombie",
+    "hp": 22,
+    "ac": 8,
+    "xp": 50,
+    "strength": 13,
+    "dex": 6,
+    "speed": 20,
+    "passivePerception": 8,
+    "saves": {
+      "str": 1,
+      "dex": -2,
+      "con": 3,
+      "int": -4,
+      "wis": 0,
+      "cha": -3
+    },
+    "darkvision": 60,
+    "attackBonus": 3,
+    "damage": "1d6+1",
+    "damageType": "bludgeoning",
+    "meleeName": "Slam",
+    "meleeReach": 5,
+    "undeadFortitude": true,
+    "damageImmunities": [
+      "poison"
+    ],
+    "creatureType": "undead",
+    "conditionImmunities": [
+      "poisoned"
+    ],
+    "blurb": "Slam: 5 ft reach. Darkvision: 60 ft. Undead Fortitude."
   }
 } as const satisfies Record<string, Monster>;

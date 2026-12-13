@@ -102,6 +102,21 @@ export const SPELL_KEYS = [
   "dimension_door",
   "false_life",
   "heroism",
+  "circle_of_death",
+  "sunburst",
+  "death_ward",
+  "power_word_kill",
+  "disintegrate",
+  "chill_touch",
+  "true_strike",
+  "light",
+  "produce_flame",
+  "shillelagh",
+  "guidance",
+  "resistance",
+  "dancing_lights",
+  "message",
+  "minor_illusion",
   "ice_storm",
   "flame_strike",
 ] as const;
@@ -277,6 +292,7 @@ export interface Character {
    * always available. Casting a leveled spell requires it to be prepared.
    */
   preparedSpells: SpellKey[];
+  cantrips?: SpellKey[];
   /** Ability Score Improvements already spent (feats consume the same slots). */
   asiTaken: number;
   /** Feats chosen instead of Ability Score Improvements. */
@@ -321,13 +337,18 @@ export const GuidingLightSchema = z.object({
 export const EnergyDamageTypeSchema = z.enum(["acid", "cold", "fire", "lightning", "thunder"]);
 export type EnergyDamageType = z.infer<typeof EnergyDamageTypeSchema>;
 
+const lightZoneId = z.string().min(1).max(80);
+export const DancingLightsZonesSchema = z.array(lightZoneId).min(1).max(4);
+
 export const CombatConcentrationSchema = z.object({
   id: z.string().min(1).max(200),
-  spell: z.enum(["shield_of_faith", "blur", "expeditious_retreat", "hold_person", "hold_monster", "protection_from_energy", "heroism"]),
+  spell: z.enum(["shield_of_faith", "blur", "expeditious_retreat", "hold_person", "hold_monster", "protection_from_energy",
+    "heroism", "true_strike", "guidance", "resistance", "dancing_lights"]),
   targetId: z.string().min(1).max(200),
   expiresRound: z.number().int().positive().safe(),
   saveModifier: z.number().int(),
   energyType: EnergyDamageTypeSchema.optional(),
+  dancingLights: DancingLightsZonesSchema.optional(),
 });
 export type CombatConcentration = z.infer<typeof CombatConcentrationSchema>;
 
@@ -387,7 +408,7 @@ export const ShieldReactionInputSchema = z.discriminatedUnion("response", [
 export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
 export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   z.object({ response: z.literal("uncanny-dodge"), id: reactionId }),
-).or(z.object({ response: z.literal("roll-save"), id: reactionId }))
+).or(z.object({ response: z.literal("roll-save"), id: reactionId, useResistance: z.boolean().optional() }))
   .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }));
 export type CombatReactionInput = z.infer<typeof CombatReactionInputSchema>;
 
@@ -416,9 +437,10 @@ export const GrappleSchema = z.union([
 ]);
 
 export const TimedCombatEffectSchema = z.object({
-  spell: z.literal("ray_of_frost"),
+  spell: z.enum(["ray_of_frost", "chill_touch"]),
   sourceId: z.string().min(1).max(200),
   expiresRound: roundNumber,
+  endsAtTurnEnd: z.literal(true).optional(),
 });
 
 export const BlindnessDeafnessChoiceSchema = z.enum(["blinded", "deafened"]);
@@ -426,7 +448,7 @@ export const RestorableConditionSchema = z.enum(["blinded", "deafened", "paralyz
 export type RestorableCondition = z.infer<typeof RestorableConditionSchema>;
 export const SpellConditionSchema = z.object({
   sourceId: z.string().min(1).max(200),
-  spell: z.enum(["hold_person", "hold_monster", "blindness_deafness", "power_word_stun"]),
+  spell: z.enum(["hold_person", "hold_monster", "blindness_deafness", "power_word_stun", "sunburst"]),
   condition: z.enum(["paralyzed", "blinded", "deafened", "stunned"]),
   concentrationId: z.string().min(1).max(200).optional(),
   expiresRound: roundNumber.optional(),
@@ -434,6 +456,28 @@ export const SpellConditionSchema = z.object({
   saveModifier: z.number().int(),
 });
 export type SpellCondition = z.infer<typeof SpellConditionSchema>;
+
+export const LightSpellSchema = z.object({
+  targetId: z.string().min(1).max(200),
+  expiresRound: roundNumber,
+});
+
+export const ShillelaghEffectSchema = z.object({
+  weapon: z.enum(["club", "quarterstaff"]),
+  expiresRound: roundNumber,
+});
+
+export const MinorIllusionInputSchema = z.object({
+  kind: z.enum(["image", "sound"]),
+  description: z.string().trim().min(1).max(120),
+});
+export const MinorIllusionEffectSchema = MinorIllusionInputSchema.extend({
+  id: z.string().min(1).max(200),
+  zoneId: z.string().min(1).max(80),
+  dc: z.number().int().positive(),
+  expiresRound: roundNumber,
+  discernedBy: z.array(z.string().min(1).max(200)).max(100),
+});
 
 export const TemporaryHitPointsSchema = z.object({
   amount: z.number().int().positive(),
@@ -468,7 +512,10 @@ export interface Combatant {
   monsterSlotsUsed?: number[];
   helpedBy?: string[];
   grapple?: z.infer<typeof GrappleSchema>;
-  size?: "Small" | "Medium";
+  size?: "Tiny" | "Small" | "Medium" | "Large" | "Huge";
+  /** Observable reach used when previewing movement for players. */
+  meleeReaches?: number[];
+  shedsLight?: boolean;
   timedEffects?: z.infer<typeof TimedCombatEffectSchema>[];
   spellConditions?: SpellCondition[];
   temporaryHp?: z.infer<typeof TemporaryHitPointsSchema>;
@@ -478,6 +525,11 @@ export interface Combatant {
   passivePerception?: number;
   darkvision?: number;
   poisonProtectionExpiresRound?: number;
+  deathWardExpiresRound?: number;
+  lightSpell?: z.infer<typeof LightSpellSchema>;
+  produceFlameExpiresRound?: number;
+  shillelagh?: z.infer<typeof ShillelaghEffectSchema>;
+  minorIllusion?: z.infer<typeof MinorIllusionEffectSchema>;
   speed?: number;
   hp: number;
   life?: LifeState;
@@ -567,6 +619,7 @@ export const CombatTurnSchema = z.object({
   opportunityDestination: z.string().min(1).max(80).optional(),
   opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
   monsterAttacks: z.number().int().positive().optional(),
+  monsterRangedVolley: z.literal(true).optional(),
   rechargeChecked: z.literal(true).optional(),
   dashed: z.boolean().optional(),
   extraDashes: z.number().int().min(1).max(2).optional(),
@@ -578,6 +631,15 @@ export const CombatTurnSchema = z.object({
     id: reactionId,
     targetId: z.string().min(1).max(200),
     attack: AttackD20Schema,
+    damage: z.object({
+      expression: z.string().min(1),
+      critical: z.boolean(),
+      sneakDice: z.number().int().nonnegative().optional(),
+    }).optional(),
+    spell: z.object({
+      key: SpellKeySchema,
+      slotLevel: z.number().int().min(1).max(9).optional(),
+    }).optional(),
   }).optional(),
 });
 export type CombatTurn = z.infer<typeof CombatTurnSchema>;
@@ -585,6 +647,7 @@ export type CombatTurn = z.infer<typeof CombatTurnSchema>;
 export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId, reckless: z.boolean().optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
+  z.object({ kind: z.literal("roll-attack-damage"), turnId: z.string().min(1), id: reactionId }),
   z.object({ kind: z.literal("inspire"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("spell"),
@@ -602,6 +665,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     spell: SpellKeySchema,
     zoneId: z.string().min(1).max(80),
     companionId: combatTargetId.optional(),
+    additionalLightZones: z.array(lightZoneId).max(3).optional(),
+    minorIllusion: MinorIllusionInputSchema.optional(),
     upcastDamageType: DamageTypeSchema.optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
@@ -615,6 +680,13 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({ kind: z.literal("end-turn"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("dismiss-light"), turnId: z.string().min(1), spell: z.enum(["light", "produce_flame"]) }),
+  z.object({ kind: z.literal("move-dancing-lights"), turnId: z.string().min(1), zoneIds: DancingLightsZonesSchema }),
+  z.object({ kind: z.literal("dismiss-minor-illusion"), turnId: z.string().min(1) }),
+  z.object({
+    kind: z.literal("inspect-minor-illusion"), turnId: z.string().min(1), illusionId: z.string().min(1).max(200),
+    method: z.enum(["investigate", "touch"]), useGuidance: z.boolean().optional(),
+  }),
   z.object({ kind: z.literal("death-save"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
@@ -625,15 +697,17 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("dash"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("disengage"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
-  z.object({ kind: z.literal("hide"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
+  z.object({ kind: z.literal("hide"), turnId: z.string().min(1), bonus: z.boolean().optional(), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
-  z.object({ kind: z.literal("search"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("search"), turnId: z.string().min(1), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("stand"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("help"), turnId: z.string().min(1), targetId: combatTargetId }),
-  z.object({ kind: z.literal("shove"), turnId: z.string().min(1), targetId: combatTargetId, zoneId: z.string().min(1).max(80).optional() }),
-  z.object({ kind: z.literal("grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("shove"), turnId: z.string().min(1), targetId: combatTargetId, zoneId: z.string().min(1).max(80).optional(),
+    useGuidance: z.boolean().optional() }),
+  z.object({ kind: z.literal("grapple"), turnId: z.string().min(1), targetId: combatTargetId, useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("release-grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
-  z.object({ kind: z.literal("escape-grapple"), turnId: z.string().min(1), skill: z.enum(["athletics", "acrobatics"]) }),
+  z.object({ kind: z.literal("escape-grapple"), turnId: z.string().min(1), skill: z.enum(["athletics", "acrobatics"]),
+    useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("action-surge"), turnId: z.string().min(1) }),
   z.object({
@@ -686,6 +760,26 @@ export interface ToolEvent {
   name: string;
   input: unknown;
   result: unknown;
+}
+
+const messageSpellText = z.string().trim().min(1).max(500);
+export const CastMessageSpellSchema = z.object({
+  targetId: z.string().min(1).max(200),
+  content: messageSpellText,
+  turnId: z.string().min(1).optional(),
+});
+export type CastMessageSpellInput = z.infer<typeof CastMessageSpellSchema>;
+export const ReplyToMessageSpellSchema = z.object({ content: messageSpellText });
+const messageReplyState = { replied: z.literal(true).optional() };
+export const MessageSpellWindowSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("exploration"), expiresAt: z.number().int().nonnegative(), ...messageReplyState }),
+  z.object({ kind: z.literal("combat"), round: z.number().int().positive(), marker: z.string().min(1), ...messageReplyState }),
+]);
+export type MessageSpellWindow = z.infer<typeof MessageSpellWindowSchema>;
+
+export function messageSpellWindow(message: ChatMessage): MessageSpellWindow | undefined {
+  const event = message.toolEvents.find(({ name }) => name === "message_spell");
+  return MessageSpellWindowSchema.safeParse(event?.result).data;
 }
 
 export * from "./narration";
@@ -753,7 +847,7 @@ export interface TableState {
 
 export const ScenarioSchema = z.object({
   title: z.string().describe("Evocative campaign title"),
-  premise: z.string().describe("Two or three sentences describing the central conflict"),
+  premise: z.string().describe("Two or three spoiler-free sentences introducing the situation as it appears at the start"),
   setting: z.string().describe("Where and when the story takes place"),
   tone: z.string().describe("The emotional register, e.g. grim, heroic, whimsical"),
   worldIntroduction: z.string().trim().min(1).max(1000)
@@ -843,7 +937,7 @@ export type AmbushSide = z.infer<typeof AmbushSideSchema>;
 export interface StartCombatInput {
   surprise?: EncounterSurprise;
   ambushBy?: AmbushSide;
-  monsters: { kind: string; count: number }[];
+  monsters: { kind: string; count: number; name?: string }[];
   balance?: boolean;
   reason?: string;
   layout?: EncounterPreset;
@@ -897,8 +991,8 @@ export const TakeFeatSchema = z.object({
 export type TakeFeatInput = z.infer<typeof TakeFeatSchema>;
 
 export const PrepareSpellsSchema = z.object({
-  /** Leveled spells to prepare; cantrips are always available. */
   spells: z.array(SpellKeySchema).max(30),
+  cantrips: z.array(SpellKeySchema).min(1).max(6).optional(),
 });
 export type PrepareSpellsInput = z.infer<typeof PrepareSpellsSchema>;
 

@@ -57,6 +57,7 @@ export interface Monster extends MonsterAttack {
   passivePerception: number;
   stealth?: number;
   rangedAttack?: MonsterRangedAttack;
+  rangedAttacks?: number;
   meleeName?: string;
   meleeReach?: number;
   meleeAttacks?: number;
@@ -76,8 +77,12 @@ export interface Monster extends MonsterAttack {
   darkvision?: number;
   keenSenses?: readonly ("hearing" | "smell" | "sight")[];
   creatureType?: string;
+  inorganic?: boolean;
   magicResistance?: boolean;
   snowCamouflage?: boolean;
+  falseAppearance?: boolean;
+  sunlightSensitivity?: boolean;
+  illumination?: boolean;
   conditionImmunities?: readonly string[];
   damageImmunities?: readonly DamageType[];
   damageResistances?: readonly DamageType[];
@@ -188,6 +193,7 @@ export const BESTIARY = {
     name: "Zombie",
     creatureType: "undead",
     damageImmunities: ["poison"],
+    conditionImmunities: ["poisoned"],
     passivePerception: 8,
     hp: 22,
     ac: 8,
@@ -289,8 +295,11 @@ export const BESTIARY = {
     attackBonus: 6,
     damage: "2d8+4",
     damageType: "bludgeoning",
+    meleeName: "Greatclub",
+    alternateMelee: [{ meleeName: "Javelin", meleeReach: 5, attackBonus: 6, damage: "2d6+4", damageType: "piercing" }],
+    rangedAttack: { name: "Javelin", attackBonus: 6, damage: "2d6+4", damageType: "piercing", range: 30, longRange: 120 },
     xp: 450,
-    blurb: "A brute that hits like a falling tree.",
+    blurb: "Greatclub in melee, or a javelin with a range of 30/120 ft.",
     saves: { con: 3, wis: -1 },
   },
   dragon_wyrmling: {
@@ -332,6 +341,7 @@ export const BESTIARY = {
   },
   awakened_shrub: {
     key: "awakened_shrub",
+    falseAppearance: true,
     name: "Awakened Shrub",
     creatureType: "plant",
     passivePerception: 10,
@@ -354,6 +364,7 @@ export const BESTIARY = {
     key: "stone_sentinel",
     name: "Stone Sentinel",
     creatureType: "construct",
+    inorganic: true,
     passivePerception: 10,
     hp: 90,
     ac: 16,
@@ -391,6 +402,7 @@ export const BESTIARY = {
     key: "iron_colossus",
     name: "Iron Colossus",
     creatureType: "construct",
+    inorganic: true,
     passivePerception: 14,
     hp: 185,
     ac: 18,

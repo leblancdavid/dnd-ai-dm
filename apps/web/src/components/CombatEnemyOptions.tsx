@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Character, Combatant, CombatState } from "@dnd/shared";
+import { combatantReadiness, type Character, type Combatant, type CombatState } from "@dnd/shared";
 import {
   combatEnemyActions,
   encounterDestinations,
@@ -7,6 +7,7 @@ import {
   isHiddenFrom,
   opportunityAttackers,
   placeCombatant,
+  characterSpells,
 } from "@dnd/rules-engine";
 
 interface Props {
@@ -57,7 +58,7 @@ export default function CombatEnemyOptions({ character, combat, actor, enemyLabe
               <button className="ghost-button combat-enemy-toggle" type="button" aria-expanded={open}
                 onClick={() => setExpanded(open ? "" : enemy.id)}>
                 <strong>{enemyLabels.get(enemy.id)}</strong>
-                <span className="muted small">{zone && `${zone.name} · `}{distanceLabel}</span>
+                 <span className="muted small">{combatantReadiness(enemy)} · {zone && `${zone.name} · `}{distanceLabel}</span>
               </button>
               {open && (
                 <EnemyDetails character={character} combat={combat} actor={actor} enemy={enemy}
@@ -74,6 +75,7 @@ export default function CombatEnemyOptions({ character, combat, actor, enemyLabe
 function EnemyDetails({ character, combat, actor, enemy, enemyLabels, disabled, onChoose, onMove }:
   Props & { enemy: Combatant }) {
   const actions = combatEnemyActions(combat, character, actor, enemy);
+  const descriptions = new Map<string, string>(characterSpells(character).map(({ key, description }) => [key, description]));
   const available = actions.filter(({ blocker }) => !blocker);
   const blocked = actions.filter(({ blocker }) => blocker);
   const approaches = blocked.length ? encounterDestinations(combat, actor).flatMap((path) => {
@@ -91,7 +93,8 @@ function EnemyDetails({ character, combat, actor, enemy, enemyLabels, disabled, 
         <ul>
           {available.map(({ key, name, cost, note }) => (
             <li key={key}>
-              <button className="ghost-button" type="button" disabled={disabled} onClick={() => onChoose(key, enemy.id)}>
+              <button className="ghost-button" type="button" disabled={disabled}
+                title={descriptions.get(key) ?? note ?? undefined} onClick={() => onChoose(key, enemy.id)}>
                 Choose {name}
               </button>
               <span className="muted small"> · {cost}{note && ` · ${note}`}</span>

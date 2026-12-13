@@ -8,6 +8,18 @@ import { monsterStats } from "./bestiary";
 import { combatConditions } from "./spell-conditions";
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
+  if (preset === "sunlit-clearing") {
+    const approach = encounterLayout("open-approach");
+    return {
+      ...approach,
+      zones: [
+        { id: "exit", name: "Shaded trail", exit: true },
+        { id: "party", name: "Clearing edge", sunlight: true },
+        { id: "middle", name: "Open clearing", sunlight: true },
+        { id: "enemy", name: "Shaded treeline" },
+      ],
+    };
+  }
   if (preset === "snowbound-pass") return {
     zones: [
       { id: "exit", name: "Sheltered bend", exit: true },
@@ -106,6 +118,11 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
     partyStart: "party",
     enemyStart: "enemy",
   };
+}
+
+export function suffersSunlightSensitivity(state: CombatState, actor: Combatant): boolean {
+  return Boolean(monsterStats(actor)?.sunlightSensitivity &&
+    state.layout?.zones.some(({ id, sunlight, darkness }) => id === actor.zoneId && sunlight && !darkness));
 }
 
 function adjacentPaths(layout: EncounterLayout, zoneId: string, clearPath = false) {
@@ -234,13 +251,37 @@ export function canUseBlindsight(state: CombatState, observer: Combatant, target
   return range !== undefined && distance !== null && distance <= range && !observer.conditions.includes("unconscious");
 }
 
-export function canSeeCombatant(state: CombatState, observer: Combatant, target: Combatant): boolean {
+/** Light spreads from each bearer along paths that admit line of effect. */
+export function encounterIllumination(state: CombatState, zoneId: string): "bright" | "dim" | undefined {
+  const { layout } = state;
+  if (!layout || layout.zones.some(({ id, darkness }) => id === zoneId && darkness === "magical")) return;
+  let dim = false;
+  for (const actor of state.combatants) {
+    const concentration = actor.concentration;
+    if (concentration?.dancingLights && actor.hp > 0 && !actor.withdrawn && concentration.expiresRound > state.round) {
+      dim ||= concentration.dancingLights.some((id) => zoneDistance(layout, id, zoneId, true) <= 10);
+    }
+    const shortLight = (actor.produceFlameExpiresRound ?? 0) > state.round || actor.shedsLight || monsterStats(actor)?.illumination;
+    const light = actor.lightSpell;
+    const bearer = light && light.expiresRound > state.round ? state.combatants.find(({ id }) => id === light.targetId) : undefined;
+    for (const [source, bright] of [[shortLight ? actor : undefined, 10], [bearer, 20]] as const) {
+      if (!source?.zoneId || source.withdrawn) continue;
+      const distance = zoneDistance(layout, source.zoneId, zoneId, true);
+      if (distance <= bright) return "bright";
+      dim ||= distance <= bright * 2;
+    }
+  }
+  return dim ? "dim" : undefined;
+}
+
+export function canSeeCombatant(state: CombatState, observer: Combatant, target: Combatant, useBlindsight = true): boolean {
   if (observer.id === target.id) return true;
-  if (canUseBlindsight(state, observer, target)) return true;
+  if (useBlindsight && canUseBlindsight(state, observer, target)) return true;
   const zone = state.layout?.zones.find(({ id }) => id === target.zoneId);
   const range = observer.darkvision ?? monsterStats(observer)?.darkvision ?? 0;
-  const hasLight = !zone?.darkness || (zone.darkness === "natural" && range > 0 &&
-    (encounterEffectDistance(state, observer, target) ?? Infinity) <= range);
+  const hasLight = !zone?.darkness || (zone.darkness === "natural" &&
+    (Boolean(encounterIllumination(state, zone.id)) ||
+      (range > 0 && (encounterEffectDistance(state, observer, target) ?? Infinity) <= range)));
   return !combatConditions(observer).some((condition) => condition === "blinded" || condition === "unconscious") &&
     !target.conditions.includes("invisible") && !zone?.obscured && hasLight &&
     hasClearPath(state, observer, target) && !isHiddenFrom(target, observer);

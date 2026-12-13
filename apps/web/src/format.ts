@@ -55,6 +55,7 @@ const TOOL_LABELS: Record<string, string> = {
   start_combat: "Combat begins",
   spawn_monster: "Reinforcements",
   attack: "Attack",
+  attack_damage: "Damage",
   opportunity_attack: "Opportunity attack",
   death_save: "Death save",
   stabilize: "Stabilize",

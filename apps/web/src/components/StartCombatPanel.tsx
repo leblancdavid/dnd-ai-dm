@@ -52,6 +52,7 @@ export default function StartCombatPanel({
   onError,
 }: Props) {
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [names, setNames] = useState<Record<string, string>>({});
   const [reason, setReason] = useState("");
   const [layout, setLayout] = useState<EncounterPreset | "">("close-quarters");
   const [starting, setStarting] = useState(false);
@@ -60,14 +61,14 @@ export default function StartCombatPanel({
   const [surprised, setSurprised] = useState<string[]>([]);
   const [ambushBy, setAmbushBy] = useState<AmbushSide | "">("");
 
-  const monsters = MONSTER_KEYS.flatMap((kind) => counts[kind] ? [{ kind, count: counts[kind]! }] : []);
+  const monsters = MONSTER_KEYS.flatMap((kind) => counts[kind] ? [{ kind, count: counts[kind]!, name: names[kind]?.trim() || undefined }] : []);
   const budget = encounterBudget(party, difficulty);
   const proposed = scoreEncounter(budget, monsters);
   const allowedRoster = monsters.length <= MAX_ENCOUNTER_GROUPS && proposed.count <= MAX_ENCOUNTER_MONSTERS;
   const balanced = balance && allowedRoster && monsters.length > 0 ? balanceEncounter(party, monsters, difficulty) : null;
-  const enemies = (balanced?.monsters ?? monsters).flatMap(({ kind, count }) =>
+  const enemies = (balanced?.monsters ?? monsters).flatMap(({ kind, count, name }) =>
     Array.from({ length: count }, (_, index) => ({
-      key: `monster:${kind}:${index}`, name: `${BESTIARY[kind].name}${count > 1 ? ` ${index + 1}` : ""}`,
+      key: `monster:${kind}:${name ?? ""}:${index}`, name: `${name ?? BESTIARY[kind].name}${count > 1 ? ` ${index + 1}` : ""}`,
     })));
   const consciousHeroes = party.filter(({ hp }) => hp > 0);
   const canStart = !starting && !disabled && allowedRoster && budget.heroes > 0 &&
@@ -84,6 +85,7 @@ export default function StartCombatPanel({
       nextCounts[monster] = (nextCounts[monster] ?? 0) + 1;
     }
     setCounts(nextCounts);
+    setNames({});
   };
 
   const setCount = (kind: string, value: number) => {
@@ -95,6 +97,7 @@ export default function StartCombatPanel({
     const encounter = randomEncounter(party, difficulty);
     if (!encounter) return;
     setCounts(Object.fromEntries(encounter.monsters.map(({ kind, count }) => [kind, count])));
+    setNames({});
     setBalance(true);
   };
 
@@ -115,6 +118,7 @@ export default function StartCombatPanel({
         ...(ambushBy ? { ambushBy } : heroIds.length || monsterIndices.length ? { surprise: { heroIds, monsterIndices } } : {}),
       });
       setCounts({});
+      setNames({});
       setReason("");
       setSurprised([]);
       setAmbushBy("");
@@ -187,7 +191,7 @@ export default function StartCombatPanel({
       {balance && allowedRoster && proposed.count > 0 && budget.heroes > 0 && (
         <p className="small" aria-live="polite">
           {balanced
-            ? `Balanced roster: ${balanced.monsters.map(({ kind, count }) => `${count} × ${BESTIARY[kind].name}`).join(", ")} (${scoreLabel(balanced.score)}).`
+            ? `Balanced roster: ${balanced.monsters.map(({ kind, count, name }) => `${count} × ${name ?? BESTIARY[kind].name}`).join(", ")} (${scoreLabel(balanced.score)}).`
             : "No suitable fight with these enemies. Choose weaker foes or turn off balancing to use the exact roster."}
           {balanced && balanced.score.difficulty !== budget.target && " These enemies cannot reach the target difficulty."}
         </p>
@@ -208,7 +212,14 @@ export default function StartCombatPanel({
                 <span className="monster-stats">
                   saves {formatMonsterSaves(monster)}
                 </span>
-                <span className="monster-blurb">{monster.blurb}</span>
+                  <span className="monster-blurb">{monster.blurb}</span>
+                  {count > 0 && (
+                    <label className="field">
+                      <span>Public name (optional)</span>
+                      <input value={names[kind] ?? ""} maxLength={80} placeholder={monster.name}
+                        onChange={(event) => setNames({ ...names, [kind]: event.target.value })} />
+                    </label>
+                  )}
               </div>
               <input
                 className="monster-count"
@@ -237,6 +248,7 @@ export default function StartCombatPanel({
           <option value="rocky-escarpment">Rocky escarpment · a climbing shortcut and a switchback</option>
           <option value="flooded-crossing">Flooded crossing · a swim or a longer footbridge route</option>
           <option value="snowbound-pass">Snowbound pass · snowy terrain and an icy drift</option>
+          <option value="sunlit-clearing">Sunlit clearing · open sunlight and shaded edges</option>
           <option value="">Theater of the mind · no measured positions</option>
         </select>
       </label>
@@ -253,7 +265,7 @@ export default function StartCombatPanel({
             <option value="monsters">Roll Stealth for the enemies</option>
           </select>
         </label>
-        {ambushBy ? <p className="muted small">Choose this when the entire attacking side can attempt to hide. The engine compares their Stealth checks to each defender’s passive Perception.</p> : (
+        {ambushBy ? <p className="muted small">Choose this when the entire attacking side is concealed. The engine compares Stealth checks to each defender’s passive Perception. Motionless creatures with False Appearance don’t roll.</p> : (
           <>
             <p className="muted small">Mark the creatures that did not notice a threat. They cannot move or act on their first turn, or react before it ends.</p>
             <fieldset>

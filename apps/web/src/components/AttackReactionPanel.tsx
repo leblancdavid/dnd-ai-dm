@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { ABILITY_LABELS, type CampaignDifficulty, type Character, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
+import { ABILITY_LABELS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
 import { SHIELD_AC_BONUS, SPELLS, characterWeapon, formatModifier, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 
 interface Props {
   reaction: PendingCombatReaction;
   target: Character;
+  combatant?: Combatant;
+  resistanceAvailable?: boolean;
   attackerName: string;
   difficulty: CampaignDifficulty;
   isOwner: boolean;
@@ -12,7 +14,9 @@ interface Props {
   onRespond: (input: CombatReactionInput) => void;
 }
 
-export default function AttackReactionPanel({ reaction, target, attackerName, difficulty, isOwner, disabled, onRespond }: Props) {
+export default function AttackReactionPanel({
+  reaction, target, combatant, resistanceAvailable, attackerName, difficulty, isOwner, disabled, onRespond,
+}: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
   if (reaction.kind === "save") {
     return (
@@ -24,11 +28,17 @@ export default function AttackReactionPanel({ reaction, target, attackerName, di
           onClick={() => onRespond({ id: reaction.id, response: "roll-save" })}>
           {isOwner ? "Roll saving throw" : `Roll for ${target.name}`}
         </button>
+        {resistanceAvailable && (
+          <button className="ghost-button" type="button" disabled={disabled}
+            onClick={() => onRespond({ id: reaction.id, response: "roll-save", useResistance: true })}>
+            Roll with Resistance (1d4)
+          </button>
+        )}
       </section>
     );
   }
   if (reaction.kind === "opportunity") {
-    const weapon = characterWeapon(target);
+    const weapon = characterWeapon(target, combatant);
     return (
       <section className="combat-actions" aria-label="Opportunity attack details">
         <p>{attackerName} is leaving {isOwner ? "your" : `${target.name}’s`} reach.</p>

@@ -307,6 +307,37 @@ test("players can draft a spell from their sheet as an answer to a story decisio
   expect(response.request().postDataJSON()).toEqual({ kind: "custom", content, secret: true });
 });
 
+test("the combat spell picker places a Minor Illusion in an encounter zone", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "An empty hall", tone: "eerie" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const wizard = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: "wizard", ancestry: "Human" },
+  }));
+  await json(await request.post(`/api/table/characters/${wizard.id}/prepared-spells`, {
+    headers, data: { spells: wizard.preparedSpells, cantrips: ["minor_illusion"] },
+  }));
+  await openTable(page, player);
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders,
+    data: { layout: "close-quarters", monsters: [{ kind: "goblin", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+  }));
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Spells", exact: true }).click();
+  await actions.getByRole("combobox", { name: "Spell", exact: true }).selectOption("minor_illusion");
+  await actions.getByRole("combobox", { name: "Illusion zone" }).selectOption("middle");
+  await actions.getByLabel("Illusion description").fill("A small crate");
+  await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
+  await expect(page.getByText("Image: A small crate", { exact: true })).toBeVisible();
+  await expect(actions.getByRole("button", { name: "Dismiss Minor Illusion (action)" })).toBeDisabled();
+});
+
 test("an exploration check opens a roll dialog and uses the character sheet modifier", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A riverside inn", tone: "eerie" },
@@ -574,7 +605,7 @@ test("enemy options update after moving into melee and spending an attack", asyn
   }));
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
   await json(await request.post("/api/table/combat/start", {
-    headers: hostHeaders, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1 }] },
+    headers: hostHeaders, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1, name: "Soot Monster" }] },
   }));
   const state = await json<TableState>(await request.get("/api/table", { headers }));
   const target = state.combat?.combatants.find(({ kind }) => kind === "monster");
@@ -587,11 +618,12 @@ test("enemy options update after moving into melee and spending an attack", asyn
   }
 
   const enemies = page.getByRole("region", { name: "Enemy options" });
-  const zombie = enemies.getByRole("button", { name: /Zombie.*Barricade.*10 ft away/ });
+  await page.getByText("Browse actions by enemy", { exact: true }).click();
+  const zombie = enemies.getByRole("button", { name: /Soot Monster.*Barricade.*10 ft away/ });
   await zombie.click();
   await expect(enemies.getByText(/Out of range/)).toBeVisible();
   await enemies.getByRole("button", { name: "Move to Barricade · 10 ft (20 ft movement)" }).click();
-  await expect(enemies.getByRole("button", { name: /Zombie.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
+  await expect(enemies.getByRole("button", { name: /Soot Monster.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
   await enemies.getByRole("button", { name: /Choose Attack/ }).click();
 
   const actions = page.getByRole("form", { name: "Combat actions" });
@@ -602,15 +634,21 @@ test("enemy options update after moving into melee and spending an attack", asyn
     response.url().endsWith("/api/table/combat/actions") && response.request().postDataJSON()?.kind === "attack");
   await rollAttack.click();
   expect((await attackResponse).ok()).toBe(true);
-  await expect(enemies.getByText(/Your action has already been used/)).toBeVisible();
   const afterAttack = await json<TableState>(await request.get("/api/table", { headers }));
   const attackMessage = afterAttack.messages.findLast(({ toolEvents }) =>
     toolEvents.some(({ name }) => name === "attack"));
-  const attack = (attackMessage?.toolEvents[0].result as { attack: { attack: { natural: number; total: number } } }).attack.attack;
+  const roll = (attackMessage?.toolEvents[0].result as { attack: { attack?: { natural: number; total: number }; natural: number; total: number } }).attack;
+  const attack = roll.attack ?? roll;
   await expect(page.locator(".dice-overlay-settled .dice-piece text")).toHaveText(String(attack.natural));
   const attackDice = page.locator(".roll-result").filter({ hasText: /Attack · d20/ }).last();
   await expect(attackDice.locator(".roll-face")).toHaveText(String(attack.natural));
   await expect(attackDice.locator("strong")).toHaveText(`= ${attack.total}`);
+  if (afterAttack.combat?.turn?.pendingAttack?.damage) {
+    const damage = page.getByRole("button", { name: "Roll damage", exact: true });
+    await expect(damage.locator("svg")).toBeVisible();
+    await damage.click();
+    await expect(damage).toBeHidden();
+  }
 
   await page.getByRole("tab", { name: "Character" }).click();
   const prompt = page.getByRole("dialog", { name: "Saving throw" });
@@ -623,8 +661,12 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(prompt).toBeHidden();
   await expect(page.getByRole("tab", { name: "Character" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Story", exact: true }).click();
-  await expect(page.getByText(/Guard — Dexterity save for Falling rubble/)).toBeVisible();
   await expect(page.locator(".roll-result").filter({ hasText: /Save · d20/ })).toBeVisible();
+  const afterSave = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(afterSave.messages.flatMap(({ toolEvents }) => toolEvents).findLast(({ name }) => name === "saving_throw")).toMatchObject({
+    input: { targetId: state.turn.activeCombatantId, ability: "dex", reason: "Falling rubble" },
+    result: { dc: 13 },
+  });
 });
 
 test("a player proposes an improvised action and the host resolves it after reloading", async ({ page, browser, baseURL, request }) => {
@@ -665,7 +707,11 @@ test("a player proposes an improvised action and the host resolves it after relo
   await panel.getByLabel("Damage amount").fill("2");
   await panel.getByRole("button", { name: "Apply ruling" }).click();
   await expect(panel).toBeHidden();
-  await expect(page.getByText(/The stone clips the giant rat.*2 bludgeoning damage/)).toBeVisible();
+  await expect(page.getByText("Combat ruling", { exact: true })).toBeVisible();
+  const encounter = page.getByRole("complementary", { name: "Encounter" });
+  const rat = encounter.getByRole("listitem").filter({ hasText: "Giant Rat" });
+  await expect(rat).toContainText("Wounded");
+  await expect(rat).not.toContainText("HP");
   await expect(composer).toBeEnabled();
   await dmPage.close();
 });
@@ -712,7 +758,7 @@ test("open character sheets follow live progression, spell slots, and temporary 
   const ward = priestPage.getByRole("checkbox", { name: /Shield of Faith/ });
   try {
     // Keep only Shield of Faith prepared so the combat action is predictable.
-    const checked = priestPage.locator(".prepared-panel input:checked");
+    const checked = priestPage.getByRole("group", { name: "Leveled spells" }).getByRole("checkbox", { checked: true });
     while (await checked.count()) {
       await checked.first().uncheck();
     }

@@ -1,7 +1,7 @@
 import type { Ability, Character, Combatant, CombatState } from "@dnd/shared";
 import {
   automaticallyFailsCombatSave, clearMockery, combatActionTargets, combatArmorClass, combatAttackMode, combatSaveMode,
-  combatTargetBlocker, conditionCriticalOnHit, consumeAttackAdvantages, currentCombatant, describeDamageEffects, heal, rangedAttackThreatened,
+  combatTargetBlocker, conditionCriticalOnHit, consumeAttackAdvantages, consumeTrueStrike, currentCombatant, describeDamageEffects, heal, rangedAttackThreatened,
   randomId, resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, type DamageEffects,
 } from "./combat";
 import { defaultRng, rollAttack, rollExpression, savingThrow, type Rng } from "./dice";
@@ -134,7 +134,7 @@ export function resolveSpellGroup(
       targets.push({
         name: target.name, targetId: id, hp: hit.target.hp, damage: hit.damage,
         concentration: hit.concentration, fortitude: hit.fortitude, absorbed: hit.absorbed,
-        summary: `${target.name}: ${count} ${count === 1 ? "dart" : "darts"}, ${outcome}.${describeDamageEffects(target.name, hit)}`,
+        summary: `${target.name}: ${count} ${count === 1 ? "dart" : "darts"}, ${outcome}.${describeDamageEffects(target.name, hit, target.kind === "monster")}`,
       });
     }
     return {
@@ -169,11 +169,12 @@ export function resolveSpellGroup(
       });
       const hit = resolveCombatDamage(consumeAttackAdvantages(next, source, target), attack.damage?.total ?? 0, attack.critical, rng, spell.damageType, next);
       affected = hit.target;
-      const summary = `${target.name}: ${attack.attack.total} vs AC ${attack.targetAc} — ${attack.hit
-        ? `${attack.critical ? "critical hit" : "hit"} for ${hit.damage} damage` : "miss"}.${describeDamageEffects(target.name, hit)}`;
+      const summary = `${target.name}: ${attack.attack.total}${target.kind === "pc" ? ` vs AC ${attack.targetAc}` : ""} — ${attack.hit
+        ? `${attack.critical ? "critical hit" : "hit"} for ${hit.damage} damage` : "miss"}.${describeDamageEffects(target.name, hit, target.kind === "monster")}`;
       targets.push({ ...result, hp: affected.hp, attack, damage: hit.damage, concentration: hit.concentration,
         fortitude: hit.fortitude, absorbed: hit.absorbed, summary });
-      next = { ...next, combatants: next.combatants.map((actor) => actor.id === source.id ? clearMockery(revealCombatant(actor)) : actor) };
+      next = { ...next, combatants: next.combatants.map((actor) => actor.id === source.id
+        ? clearMockery(revealCombatant(consumeTrueStrike(next, actor, target))) : actor) };
     } else if (damageRoll && spell.saveAbility && dc !== null) {
       const ability = spell.saveAbility;
       const primary = spell.group?.kind === "chain" && id !== targetIds[0]
@@ -185,8 +186,9 @@ export function resolveSpellGroup(
       const dealt = save?.success ? (spell.halfOnSave ? Math.floor(damageRoll.total / 2) : 0) : damageRoll.total;
       const hit = resolveCombatDamage(target, dealt, false, rng, spell.damageType, next);
       affected = hit.target;
-      const check = save ? `${save.total} vs DC ${dc}` : `automatic failure vs DC ${dc}`;
-      const summary = `${target.name}: ${ability.toUpperCase()} ${check}, ${hit.damage} damage.${describeDamageEffects(target.name, hit)}`;
+      const check = target.kind === "monster" ? (save?.success ? "save succeeds" : "save fails")
+        : save ? `${save.total} vs DC ${dc}` : `automatic failure vs DC ${dc}`;
+      const summary = `${target.name}: ${ability.toUpperCase()} ${check}, ${hit.damage} damage.${describeDamageEffects(target.name, hit, target.kind === "monster")}`;
       targets.push({ ...result, hp: affected.hp, save, damage: hit.damage, concentration: hit.concentration,
         fortitude: hit.fortitude, absorbed: hit.absorbed, summary });
     } else if (healing) {

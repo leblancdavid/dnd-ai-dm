@@ -420,7 +420,7 @@ describe("supplies and tactical effects", () => {
 
   it("charges climbing movement and gives imported climbers a viable shortcut", () => {
     const layout = encounterLayout("rocky-escarpment");
-    const start = (kind: "giant_lizard" | "ogre") => startCombat({
+    const start = (kind: "giant_lizard" | "wolf") => startCombat({
       characters: [character], monsters: [{ kind, count: 1 }], layout, rng: seq(0, 0.99),
     });
     const combat = start("giant_lizard");
@@ -432,8 +432,7 @@ describe("supplies and tactical effects", () => {
     const base = { ...hero, zoneId: "middle" };
     expect(moveCombatant(combat, base, "enemy").ok).toBe(false);
     expect(resolveMonsterTurn(combat, seq(0, 0))?.state.combatants.find(({ id }) => id === lizard.id)?.zoneId).toBe("party");
-    const ogre = start("ogre");
-    const moved = resolveMonsterTurn(ogre, seq(0, 0));
+    const moved = resolveMonsterTurn(start("wolf"), seq(0, 0));
     expect(moved?.state.combatants.find(({ kind }) => kind === "monster")?.zoneId).toBe("party");
     expect(moved?.log).toContain("moves 40 ft");
   });
@@ -529,6 +528,26 @@ describe("supplies and tactical effects", () => {
     expect(withdrew?.state.combatants[0].zoneId).not.toBe("party");
   });
 
+  it("upcasts Circle of Death across clear zones and applies Shatter's material-specific save", () => {
+    const wizard = { ...character, className: "wizard" as const, level: 15 };
+    const state = startCombat({
+      characters: [wizard], monsters: [{ kind: "stone_sentinel", count: 1 }, { kind: "ogre", count: 1 }],
+      layout: encounterLayout("shadowed-ruins"), rng: seq(0.99, 0.4, 0),
+    });
+    const [caster, sentinel, ogre] = state.combatants;
+    state.combatants = [caster, sentinel, { ...ogre, zoneId: "exit" }];
+    const circle = resolveSpellBurst(state, wizard, SPELLS.circle_of_death, "enemy", 7, () => 0, seq(...Array(10).fill(0), 0.99, 0));
+    expect(circle?.damageParts).toMatchObject([{ type: "necrotic", roll: { expression: "10d6" } }]);
+    expect(circle?.results).toMatchObject([
+      { targetId: caster.id, save: { success: true }, damage: 5 },
+      { targetId: sentinel.id, save: { success: false } },
+    ]);
+    const shatter = resolveSpellBurst(state, wizard, SPELLS.shatter, "enemy", 2, () => 0, seq(0, 0, 0, 0.99, 0));
+    expect(shatter?.results).toMatchObject([
+      { targetId: sentinel.id, save: { mode: "disadvantage", success: false }, damage: 3 },
+    ]);
+  });
+
   it("uses Dimension Door to bypass a sight-blocked corner with one nearby companion", () => {
     const caster = { ...character, lineage: { key: "rock_gnome" } as const };
     const larger = { ...character, id: "larger" };
@@ -599,7 +618,7 @@ describe("supplies and tactical effects", () => {
   });
 
   it("uses swim speed for a flooded shortcut while land creatures take the footbridge", () => {
-    const start = (kind: "poisonous_snake" | "ogre") => startCombat({
+    const start = (kind: "poisonous_snake" | "wolf") => startCombat({
       characters: [character], monsters: [{ kind, count: 1 }], layout: encounterLayout("flooded-crossing"), rng: seq(0, 0.99),
     });
     const combat = start("poisonous_snake");
@@ -608,7 +627,7 @@ describe("supplies and tactical effects", () => {
     expect(encounterDestinations(combat, hero).find(({ swim }) => swim)?.moveCost).toBe(20);
     expect(encounterDestinations(combat, snake).find(({ swim }) => swim)?.moveCost).toBe(10);
     expect(resolveMonsterTurn(combat, seq(0))?.log).toContain("moves 20 ft");
-    expect(resolveMonsterTurn(start("ogre"), seq(0))?.log).toContain("moves 30 ft");
+    expect(resolveMonsterTurn(start("wolf"), seq(0))?.log).toContain("moves 30 ft");
   });
 
   it("applies save-based venom separately from critical weapon dice and the poisoned condition", () => {
@@ -1451,12 +1470,29 @@ describe("surprise", () => {
     const heroes = [scout, fighter, lookout];
     const encounter = startCombat({ characters: heroes, monsters: [{ kind: "goblin", count: 2 }], rng: seq(0, 0, 0, 0.9, 0.8) });
     const ambush = resolveAmbush(encounter, heroes, "monsters", seq(0.99, 0.2))!;
-    expect(ambush.checks.map(({ roll }) => roll.total)).toEqual([26, 11]);
+    expect(ambush.checks.map(({ roll }) => roll?.total)).toEqual([26, 11]);
     expect(ambush.defenders.filter(({ surprised }) => surprised).map(({ id }) => id)).toEqual([fighter.id]);
     const surprised = ambush.state.combatants.findIndex(({ id }) => id === fighter.id);
     const next = resolveSurprisedTurn({ ...ambush.state, turnIndex: surprised })!;
     expect(next.log).toContain("Fighter is surprised");
     expect(next.state.combatants[surprised].surprised).toBeUndefined();
+  });
+
+  it("treats motionless awakened plants as undetected without rolling Stealth", () => {
+    const heroes = [character, { ...character, id: "lookout", feats: ["alert" as const] }];
+    const encounter = startCombat({
+      characters: heroes, monsters: [{ kind: "awakened_tree", count: 1 }, { kind: "awakened_shrub", count: 1 }],
+      rng: seq(0.9, 0.8, 0.1, 0),
+    });
+    const ambush = resolveAmbush(encounter, heroes, "monsters", () => { throw new Error("unexpected Stealth roll"); })!;
+    expect(ambush.checks.map(({ roll }) => roll)).toEqual([null, null]);
+    expect(ambush.defenders.filter(({ surprised }) => surprised).map(({ id }) => id)).toEqual([character.id]);
+
+    const mixed = startCombat({
+      characters: [character], monsters: [{ kind: "awakened_tree", count: 1 }, { kind: "goblin", count: 1 }],
+      rng: seq(0.9, 0.1, 0),
+    });
+    expect(resolveAmbush(mixed, [character], "monsters", seq(0))?.defenders[0].surprised).toBe(false);
   });
 
   it("blocks a surprised monster's opportunity attack only until its first turn ends", () => {
@@ -1474,6 +1510,96 @@ describe("surprise", () => {
 });
 
 describe("deterministic monster turns", () => {
+  it("lets an illusory sound distract a monster that lost track of the party until the monster discerns it", () => {
+    const state = startCombat({
+      characters: [character], monsters: [{ kind: "goblin", count: 1 }],
+      layout: encounterLayout("shadowed-ruins"), rng: seq(0, 0.99),
+    });
+    const [goblin, hero] = state.combatants;
+    state.combatants[1] = {
+      ...hero, zoneId: "middle", hiding: { from: [goblin.id], stealth: 15 },
+      minorIllusion: { id: "sound", kind: "sound", zoneId: "enemy", description: "A dropped coin", dc: 13, expiresRound: 11, discernedBy: [] },
+    };
+    const first = resolveMonsterTurn(state, seq(0.9))!;
+    expect(first.action).toBeNull();
+    expect(first.illusionInspection).toMatchObject({ illusionId: "sound", success: true });
+    expect(first.state.combatants[1].minorIllusion?.discernedBy).toEqual([goblin.id]);
+    const next = resolveMonsterTurn(advanceTurn(first.state).state, seq(0))!;
+    expect(next.search).toMatchObject({ observerId: goblin.id });
+    expect(next.illusionInspection).toBeUndefined();
+  });
+
+  it("keeps a scout committed to two longbow attacks across a reaction", () => {
+    const state = startCombat({
+      characters: [{ ...character, hp: 60, maxHp: 60 }], monsters: [{ kind: "scout", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const [scout, hero] = state.combatants;
+    const first = resolveMonsterTurn(state, seq(0))!;
+    expect(first.log).toContain("Longbow (1/2)");
+    expect(first.state.turn).toMatchObject({ monsterAttacks: 1, monsterRangedVolley: true });
+
+    const second = resolveMonsterTurn(first.state, seq(0.9), () => "shield")!;
+    expect(second.state.pendingShield).toMatchObject({ attackerId: scout.id, targetId: hero.id, ranged: true });
+    const finished = resolveShieldReaction(second.state, false, seq(0))!;
+    expect(finished.log).toContain("Longbow (2/2)");
+    expect(finished.action?.attack.damage?.expression).toBe("1d8+2");
+    expect(finished.state.turnIndex).toBe(1);
+    expect(finished.state.turn?.monsterRangedVolley).toBeUndefined();
+
+    const deafened = { ...scout, conditions: ["deafened"] };
+    const hidden = { ...hero, hiding: { from: [scout.id], stealth: 10 } };
+    expect(searchForHidden({ ...state, combatants: [deafened, hidden] }, deafened, seq(0, 0.9)).roll.mode).toBe("advantage");
+  });
+
+  it("uses one-handed longswords in the veteran's sequence and reserves the ogre's javelin for range", () => {
+    const hero = { ...character, hp: 60, maxHp: 60 };
+    const state = startCombat({
+      characters: [hero], monsters: [{ kind: "veteran", count: 1 }], rng: seq(0, 0.99),
+    });
+    const first = resolveMonsterTurn(state, seq(0.9, 0))!;
+    const second = resolveMonsterTurn(first.state, seq(0.9, 0))!;
+    const third = resolveMonsterTurn(second.state, seq(0.9, 0))!;
+    expect([first, second, third].map(({ action }) => action?.attack.damage?.expression)).toEqual(["1d8+3", "1d8+3", "1d6+3"]);
+    expect(third.state.turnIndex).toBe(1);
+    expect(BESTIARY.half_red_dragon_veteran.breath).toMatchObject({ name: "Fire Breath", range: 15, recharge: 5 });
+
+    const approach = startCombat({
+      characters: [hero], monsters: [{ kind: "ogre", count: 1 }], layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    expect(resolveMonsterTurn(approach, seq(0.9, 0.9, 0, 0))?.log).toContain("with Javelin");
+  });
+
+  it("applies Sunlight Sensitivity to a kobold in direct sunlight and cancels Pack Tactics", () => {
+    const state = startCombat({
+      characters: [character], monsters: [{ kind: "kobold", count: 2 }],
+      layout: encounterLayout("sunlit-clearing"), rng: seq(0, 0.99, 0.5),
+    });
+    const [kobold, ally, hero] = state.combatants;
+    const positioned = { ...state, combatants: [{ ...kobold, zoneId: "party" }, { ...ally, zoneId: "party" }, hero] };
+    const [attacker] = positioned.combatants;
+    expect(combatAttackMode(attacker, hero, false, false, 0, positioned)).toBe("disadvantage");
+    expect(combatAttackMode(kobold, hero, false, false, 40, state)).toBe("normal");
+    const attack = resolveMonsterTurn(positioned, seq(0.9, 0));
+    expect(attack?.action?.attack.attack.mode).toBe("normal");
+
+    const hiding = { ...hero, hiding: { from: [attacker.id], stealth: 10 } };
+    expect(searchForHidden({ ...positioned, combatants: [attacker, hiding] }, attacker, seq(0.9, 0)).roll.mode).toBe("disadvantage");
+    const cannotSee = { ...attacker, conditions: ["blinded"] };
+    expect(searchForHidden({ ...positioned, combatants: [cannotSee, hiding] }, cannotSee, seq(0.9)).roll.mode).toBe("normal");
+  });
+
+  it("lets an ogre zombie survive lethal damage except for critical hits or radiant damage", () => {
+    const state = startCombat({ characters: [character], monsters: [{ kind: "ogre_zombie", count: 1 }], rng: seq(0.9, 0) });
+    const ogre = { ...state.combatants[1], hp: 3, conditions: ["poisoned"] };
+    expect(combatConditions(ogre)).not.toContain("poisoned");
+    expect(resolveCombatDamage(ogre, 8, false, seq(0.9))).toMatchObject({ target: { hp: 1 }, fortitude: { dc: 13, success: true } });
+    expect(resolveCombatDamage(ogre, 8, false, seq(0)).target.hp).toBe(0);
+    const noRoll = () => { throw new Error("unexpected Undead Fortitude roll"); };
+    expect(resolveCombatDamage(ogre, 8, true, noRoll).target.hp).toBe(0);
+    expect(resolveCombatDamage(ogre, 8, false, noRoll, "radiant").target.hp).toBe(0);
+  });
+
   const encounter: CombatState = {
     active: true,
     round: 1,
@@ -1898,6 +2024,19 @@ describe("removeCombatant", () => {
 });
 
 describe("zero HP and recovery", () => {
+  it("heals ordinary combatants but blocks healing during Chill Touch", () => {
+    for (const combatant of [pcCombatant, monsterCombatant]) {
+      const wounded = { ...combatant, hp: 1 };
+      const chilled = {
+        ...wounded,
+        timedEffects: [{ spell: "chill_touch" as const, sourceId: "caster", expiresRound: 2 }],
+      };
+
+      expect(heal(wounded, 2).hp).toBe(3);
+      expect(heal(chilled, 2)).toBe(chilled);
+    }
+  });
+
   it("handles natural 1, three failures, and prevents ordinary healing of the dead", () => {
     const fallen = damageHero(character, character.hp);
     const first = rollDeathSave(fallen, seq(0))?.target;

@@ -22,7 +22,7 @@ export function combatSpellSlotLevels(character: Character, spell: Spell): numbe
 /** The same target and turn checks used to submit a weapon attack or single-target spell. */
 export function combatEnemyActions(state: CombatState, character: Character, actor: Combatant, enemy: Combatant) {
   const turn = combatTurn(state);
-  const weapon = characterWeapon(character);
+  const weapon = characterWeapon(character, actor);
   const distance = encounterEffectDistance(state, actor, enemy);
   const normalRange = weapon.range ?? 5;
   const turnBlocker = pendingCombatReaction(state) ? "Finish the pending reaction first."

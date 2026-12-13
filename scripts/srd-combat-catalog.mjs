@@ -10,6 +10,10 @@ const traits = {
   Reckless: { flag: "recklessAttack", text: /^At the start of its turn, the \w+ can gain advantage on all melee weapon attack rolls(?: it makes)? during that turn, but attack rolls against it have advantage until the start of its next turn\.$/ },
   "Magic Resistance": { flag: "magicResistance", text: /^The .+ has advantage on saving throws against spells and other magical effects\.$/ },
   "Snow Camouflage": { flag: "snowCamouflage", text: /^The .+ has advantage on Dexterity \(Stealth\) checks made to hide in snowy terrain\.$/ },
+  "False Appearance": { flag: "falseAppearance", text: /^While the (shrub|tree) remains motionless, it is indistinguishable from a normal \1\.$/ },
+  "Sunlight Sensitivity": { flag: "sunlightSensitivity", text: /^While in sunlight, the kobold has disadvantage on attack rolls, as well as on Wisdom \(Perception\) checks that rely on sight\.$/ },
+  "Undead Fortitude": { flag: "undeadFortitude", text: /^If damage reduces the zombie to 0 hit points, it must make a Constitution saving throw with a DC of 5\+the damage taken, unless the damage is radiant or from a critical hit\. On a success, the zombie drops to 1 hit point instead\.$/ },
+  Illumination: { flag: "illumination", text: /^The beetle sheds bright light in a 10-foot radius and dim light for an additional 10 ft\.\.?$/ },
 };
 const meleeAttack = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one (?:target|creature)\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage\.$/;
 const flatMeleeAttack = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one (?:target|creature)\. Hit: (\d{1,3}) (\w+) damage\.$/;
@@ -23,16 +27,20 @@ const keenSenses = {
   "Keen Hearing": { text: "hearing", senses: ["hearing"] },
   "Keen Smell": { text: "smell", senses: ["smell"] },
   "Keen Hearing and Smell": { text: "hearing or smell", senses: ["hearing", "smell"] },
+  "Keen Hearing and Sight": { text: "hearing or sight", senses: ["hearing", "sight"] },
   "Keen Sight and Smell": { text: "sight or smell", senses: ["sight", "smell"] },
 };
 const rangedAttack = /^Ranged Weapon Attack: [+-]\d+ to hit, range (\d+)\/(\d+) ft\., one (?:target|creature)\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage\.$/;
+const thrownAttack = /^Melee or Ranged Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\. or range (\d+)\/(\d+) ft\., one target\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage\.$/;
 const versatileAttack = /^Melee or Ranged Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\. or range (\d+)\/(\d+) ft\., one target\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage,? or \d+ \(([\d d+-]+)\) (\w+) damage if used with two hands to make a melee attack\.$/;
+const versatileMelee = /^Melee Weapon Attack: [+-]\d+ to hit, reach (\d+) ft\., one target\. Hit: \d+ \(([\d d+-]+)\) (\w+) damage, or \d+ \(([\d d+-]+)\) (\w+) damage if used with two hands\.$/;
+const veteranMultiattack = "The veteran makes two longsword attacks. If it has a shortsword drawn, it can also make a shortsword attack.";
 
 function distance(value) {
   return /^\d+ ft\.$/.test(value) ? Number.parseInt(value, 10) : undefined;
 }
 
-function weapon(action, hasShield) {
+function weapon(action, oneHanded) {
   const prone = knockdown.exec(action.desc);
   const poison = poisonSave.exec(action.desc);
   const extra = extraDamage.exec(action.desc);
@@ -46,22 +54,27 @@ function weapon(action, hasShield) {
   const attackText = prone ? action.desc.slice(0, prone.index) : suffix ? `${action.desc.slice(0, suffix.index)}.` : action.desc;
   const melee = meleeAttack.exec(attackText) ?? flatMeleeAttack.exec(attackText);
   const ranged = rangedAttack.exec(action.desc);
+  const thrown = thrownAttack.exec(action.desc);
   const versatile = versatileAttack.exec(action.desc);
-  if (!melee && !ranged && !versatile) return;
+  const meleeOnly = versatileMelee.exec(action.desc);
+  const both = thrown ?? versatile;
+  if (!melee && !ranged && !both && !meleeOnly) return;
   const options = action.damage[0].from?.options;
-  const damage = versatile ? options?.find(({ notes }) => notes === "One handed") : action.damage[0];
-  const dice = (melee?.[2] ?? ranged?.[3] ?? versatile[4]).replaceAll(" ", "");
-  const type = melee?.[3] ?? ranged?.[4] ?? versatile[5];
+  const hasVersatileDamage = versatile || meleeOnly;
+  const damage = hasVersatileDamage ? options?.find(({ notes }) => notes === "One handed") : action.damage[0];
+  const dice = (melee?.[2] ?? ranged?.[3] ?? both?.[4] ?? meleeOnly[2]).replaceAll(" ", "");
+  const type = melee?.[3] ?? ranged?.[4] ?? both?.[5] ?? meleeOnly[3];
   if (damage?.damage_dice !== dice || damage.damage_type?.index !== type || !damageTypes.has(type)) return;
   const attack = { attackBonus: action.attack_bonus, damage: dice, damageType: type };
-  const twoHanded = versatile && !hasShield ? options?.find(({ notes }) => notes === "Two handed") : undefined;
-  if (versatile && !hasShield &&
-    (!twoHanded || twoHanded.damage_dice !== versatile[6].replaceAll(" ", "") || twoHanded.damage_type?.index !== versatile[7] ||
-      !damageTypes.has(versatile[7]))) return;
-  const meleeDamage = twoHanded ? { ...attack, damage: twoHanded.damage_dice, damageType: twoHanded.damage_type.index } : attack;
+  const twoHanded = hasVersatileDamage ? options?.find(({ notes }) => notes === "Two handed") : undefined;
+  const twoHandDice = versatile?.[6] ?? meleeOnly?.[4];
+  const twoHandType = versatile?.[7] ?? meleeOnly?.[5];
+  if (hasVersatileDamage && (!twoHanded || twoHanded.damage_dice !== twoHandDice.replaceAll(" ", "") ||
+    twoHanded.damage_type?.index !== twoHandType || !damageTypes.has(twoHandType))) return;
+  const meleeDamage = twoHanded && !oneHanded ? { ...attack, damage: twoHanded.damage_dice, damageType: twoHandType } : attack;
   return {
-    melee: melee || versatile ? {
-      ...meleeDamage, meleeName: action.name, meleeReach: Number((melee || versatile)[1]),
+    melee: melee || both || meleeOnly ? {
+      ...meleeDamage, meleeName: action.name, meleeReach: Number((melee ?? both ?? meleeOnly)[1]),
       ...(prone && { knockdownDc: Number(prone[1]) }),
       ...(poison && { poison: { dc: Number(poison[1]), damage: poison[2] } }),
       ...(extra && { extraDamage: { damage: extra[1], damageType: extra[2] } }),
@@ -69,8 +82,8 @@ function weapon(action, hasShield) {
         dc: Number(grab[1]), reach: Number(melee[1]), capacity: claws ? 2 : 1, restrains: Boolean(constrict),
       } }),
     } : undefined,
-    ranged: ranged || versatile ? {
-      ...attack, name: action.name, range: Number(ranged?.[1] ?? versatile[2]), longRange: Number(ranged?.[2] ?? versatile[3]),
+    ranged: ranged || both ? {
+      ...attack, name: action.name, range: Number(ranged?.[1] ?? both[2]), longRange: Number(ranged?.[2] ?? both[3]),
     } : undefined,
   };
 }
@@ -109,7 +122,7 @@ function buildMonster(monster) {
   const armor = monster.armor_class[0];
   if (monster.armor_class.length !== 1 || !["armor", "natural", "dex"].includes(armor?.type)) blockers.push("variable armor class");
   const conditionImmunities = monster.condition_immunities.map(({ index }) => index);
-  if (conditionImmunities.some((condition) => !["blinded", "deafened", "paralyzed", "stunned"].includes(condition))) {
+  if (conditionImmunities.some((condition) => !["blinded", "deafened", "paralyzed", "poisoned", "stunned"].includes(condition))) {
     blockers.push("condition immunities");
   }
   if (monster.reactions?.length) blockers.push("reactions");
@@ -145,6 +158,8 @@ function buildMonster(monster) {
   let multiattack;
   let rechargeableBreath;
   let teleport;
+  const hasOffhand = ["veteran", "half-red-dragon-veteran"].includes(monster.index) &&
+    monster.actions?.some(({ name, desc }) => name === "Multiattack" && desc === veteranMultiattack);
   for (const action of monster.actions ?? []) {
     if (action.name === "Multiattack") {
       if (multiattack) blockers.push("multiple multiattack options");
@@ -162,7 +177,7 @@ function buildMonster(monster) {
       rechargeableBreath = pattern;
       continue;
     }
-    const attack = weapon(action, armor?.armor?.some(({ index }) => index === "shield"));
+    const attack = weapon(action, hasOffhand || armor?.armor?.some(({ index }) => index === "shield"));
     if (!attack) blockers.push(`action: ${action.name}`);
     if (attack?.melee) melee.push(attack.melee);
     if (attack?.ranged) ranged.push(attack.ranged);
@@ -171,11 +186,25 @@ function buildMonster(monster) {
     blockers.push("unsupported weapon options");
   }
   let meleeAttacks;
+  let rangedAttacks;
   let sequenceNames;
   if (multiattack) {
     const steps = multiattack.actions;
     const listedPair = /^The .+ makes two attacks: one with its ([\w ]+) and one with its ([\w ]+)\.$/i.exec(multiattack.desc);
-    if (monster.index === "giant-scorpion" && multiattack.desc === "The scorpion makes three attacks: two with its claws and one with its sting." &&
+    const options = multiattack.action_options;
+    const choices = options?.from?.options;
+    if (hasOffhand && multiattack.desc === veteranMultiattack &&
+      melee.some(({ meleeName }) => meleeName === "Longsword") && melee.some(({ meleeName }) => meleeName === "Shortsword")) {
+      // The source's structured count for Shortsword conflicts with the stat block text.
+      sequenceNames = ["Longsword", "Longsword", "Shortsword"];
+    } else if (multiattack.desc === "The scout makes two melee attacks or two ranged attacks." &&
+      options?.choose === 1 && options.type === "action" && choices?.length === 2 && melee.length === 1 && ranged.length === 1 &&
+      choices.every(({ option_type, action_name, count, type }) => option_type === "action" && count === 2 &&
+        (type === "melee" && action_name === melee[0].meleeName || type === "ranged" && action_name === ranged[0].name)) &&
+      new Set(choices.map(({ type }) => type)).size === 2) {
+      meleeAttacks = 2;
+      rangedAttacks = 2;
+    } else if (monster.index === "giant-scorpion" && multiattack.desc === "The scorpion makes three attacks: two with its claws and one with its sting." &&
       melee.some(({ meleeName, grapple }) => meleeName === "Claw" && grapple?.capacity === 2) &&
       melee.some(({ meleeName, poison }) => meleeName === "Sting" && poison)) {
       sequenceNames = ["Claw", "Claw", "Sting"];
@@ -217,11 +246,11 @@ function buildMonster(monster) {
       ...(monster.size !== "Medium" && { size: monster.size }),
       passivePerception, stealth, saves, ...senses,
       ...(keen.size && { keenSenses: [...keen] }),
-      ...primary, ...(alternateMelee.length && { alternateMelee }), rangedAttack: ranged[0], meleeAttacks, meleeSequence,
+      ...primary, ...(alternateMelee.length && { alternateMelee }), rangedAttack: ranged[0], meleeAttacks, rangedAttacks, meleeSequence,
       breath: rechargeableBreath, teleport, ...flags, ...damageLists,
       creatureType: monster.type,
       ...(conditionImmunities.length && { conditionImmunities }),
-      blurb: [...weaponText, ranged[0] && `${ranged[0].name}: ${ranged[0].range}/${ranged[0].longRange} ft.`,
+      blurb: [...weaponText, ranged[0] && `${ranged[0].name}: ${ranged[0].range}/${ranged[0].longRange} ft${rangedAttacks ? ", two attacks" : ""}.`,
         sequenceNames && `Multiattack: ${sequenceNames.join(", then ")}.`,
         primary.knockdownDc && `Knockdown: DC ${primary.knockdownDc} Strength save.`,
         ...melee.filter(({ grapple }) => grapple).map(({ meleeName, grapple }) =>

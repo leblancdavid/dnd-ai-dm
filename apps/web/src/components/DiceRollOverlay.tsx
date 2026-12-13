@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { DiceResult } from "../roll-results";
+import DieIcon from "./DieIcon";
 
 const tumbleMs = 780;
 const resultMs = 3600;
@@ -49,14 +50,7 @@ export default function DiceRollOverlay({ id, rolls, onDismiss }: {
     <div className={`dice-overlay${settled ? " dice-overlay-settled" : ""}`}>
       <div className="dice-overlay-title">{primary.label}</div>
       <div className="dice-stage" aria-hidden="true">
-        <svg className="dice-piece" viewBox="0 0 104 108">
-          <path className="dice-shell" d="M52 4 97 29 97 79 52 104 7 79 7 29Z" />
-          <path className="dice-facet-light" d="M52 4 7 29 23 73ZM52 4 81 73 97 29Z" />
-          <path className="dice-facet-dark" d="M7 79 23 73 52 104ZM97 79 81 73 52 104Z" />
-          <path className="dice-facet-front" d="M52 16 81 73 23 73Z" />
-          <path className="dice-edges" d="M52 4 52 16 7 29 23 73 7 79M52 16 97 29 81 73 97 79M23 73 52 104 81 73" />
-          <text x="52" y="62" textAnchor="middle">{face}</text>
-        </svg>
+        <DieIcon className="dice-piece" sides={primary.sides} face={face} />
       </div>
       <div className="dice-overlay-result" role="status" aria-atomic="true">
         {settled ? (
@@ -67,6 +61,7 @@ export default function DiceRollOverlay({ id, rolls, onDismiss }: {
               <div className="dice-extra">
                 {extra.slice(0, 2).map((roll, index) => (
                   <div key={index}>
+                    <DieIcon sides={roll.sides} className="roll-die-icon" />
                     <span className="dice-result-label">{roll.label} · {roll.expression}</span>
                     <RollEquation roll={roll} />
                   </div>

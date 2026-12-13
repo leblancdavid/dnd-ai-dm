@@ -1,10 +1,11 @@
-import type { Character, LifeState } from "@dnd/shared";
+import type { Character, Combatant, LifeState } from "@dnd/shared";
 import { abilityModifier, defaultRng, rollD20, rollDie, type Rng } from "./dice";
 
 interface Vitality {
   hp: number;
   maxHp: number;
   life?: LifeState;
+  timedEffects?: Combatant["timedEffects"];
 }
 
 export function lifeAtZero(target: Vitality): LifeState | undefined {
@@ -46,8 +47,12 @@ export function damageHero<T extends Vitality>(target: T, amount: number, critic
   };
 }
 
+export function healingBlocked(target: Pick<Vitality, "timedEffects">): boolean {
+  return Boolean(target.timedEffects?.some(({ spell, endsAtTurnEnd }) => spell === "chill_touch" && !endsAtTurnEnd));
+}
+
 export function healHero<T extends Vitality>(target: T, amount: number): T {
-  if (lifeAtZero(target)?.status === "dead") return target;
+  if (lifeAtZero(target)?.status === "dead" || healingBlocked(target)) return target;
   const hp = Math.min(target.maxHp, target.hp + Math.max(0, Math.floor(amount)));
   return hp > 0 ? { ...target, hp, life: undefined } : target;
 }

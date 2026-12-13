@@ -1,5 +1,5 @@
 import type { CombatState } from "@dnd/shared";
-import { isDifficultArea } from "@dnd/rules-engine";
+import { encounterIllumination, isDifficultArea } from "@dnd/rules-engine";
 
 export default function EncounterLayoutPanel({ combat }: { combat: CombatState }) {
   const { layout } = combat;
@@ -11,15 +11,23 @@ export default function EncounterLayoutPanel({ combat }: { combat: CombatState }
       <ul>
         {layout.zones.map((zone) => {
           const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
+          const illumination = zone.darkness && encounterIllumination(combat, zone.id);
+          const illusions = combat.combatants.flatMap(({ minorIllusion }) =>
+            minorIllusion?.zoneId === zone.id && minorIllusion.expiresRound > combat.round ? [minorIllusion] : []);
           return (
             <li key={zone.id}>
               <strong>
                 {zone.name}{zone.threeQuartersCover ? " (three-quarters cover)" : zone.halfCover ? " (half cover)" : ""}
-                {zone.obscured ? " · heavily obscured" : ""}{zone.darkness ? ` · ${zone.darkness} darkness` : ""}
+                {zone.obscured ? " · heavily obscured" : ""}
+                {illumination ? ` · ${illumination} light` : zone.darkness ? ` · ${zone.darkness} darkness` : ""}
                 {zone.snowy ? " · snow" : ""}
+                {zone.sunlight ? " · sunlight" : ""}
                 {isDifficultArea(combat, zone.id) ? " · difficult terrain" : ""}:
               </strong>{" "}
-              {occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}
+               {occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}
+               {illusions.map(({ id, kind, description }) => (
+                 <p className="muted small" key={id}>{kind === "sound" ? "Sound" : "Image"}: {description}</p>
+               ))}
             </li>
           );
         })}

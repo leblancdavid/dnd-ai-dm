@@ -58,7 +58,7 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
   }
 
   const attack = record(data.attack);
-  add("Attack", attack?.attack ?? attack);
+  if (!data.attackAlreadyRolled) add("Attack", attack?.attack ?? attack);
   add("Check", data.check);
   add("Opposed check", data.opposition);
   add("Save", data.save);
@@ -81,6 +81,8 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
   add("Sneak Attack", data.sneakAttack);
   add("Healing", data.healing);
   add("Roll", data.roll);
+  add("Guidance", data.guidance);
+  add("Resistance", data.resistance);
 
   const ambush = record(data.ambush) ?? data;
   if (Array.isArray(ambush.checks)) {

@@ -11,12 +11,13 @@ export function resolveAmbush(state: CombatState, characters: Character[], side:
   const heroes = new Map(characters.map((character) => [character.id, character]));
   const checks = state.combatants.filter((actor) => actor.kind === ambushers && canConcentrate(actor)).map((actor) => {
     const hero = heroes.get(actor.id);
-    const roll = hero ? rollHeroStealth(actor, hero, rng) : rollMonsterStealth(actor, rng, state);
+    const roll = monsterStats(actor)?.falseAppearance ? null
+      : hero ? rollHeroStealth(actor, hero, rng) : rollMonsterStealth(actor, rng, state);
     return { id: actor.id, name: actor.name, roll };
   });
   if (!checks.length) return null;
 
-  const weakest = Math.min(...checks.map(({ roll }) => roll.total));
+  const weakest = Math.min(...checks.flatMap(({ roll }) => roll ? [roll.total] : []));
   const defenders = state.combatants.filter((actor) => actor.kind !== ambushers && canConcentrate(actor)).map((actor) => {
     const hero = heroes.get(actor.id);
     const passive = hidingPerception(actor, hero ? passiveSkillScore(hero, "perception") : monsterStats(actor)?.passivePerception ?? 10);
@@ -31,5 +32,5 @@ export function resolveAmbush(state: CombatState, characters: Character[], side:
 }
 
 export function describeAmbush(checks: NonNullable<ReturnType<typeof resolveAmbush>>["checks"]): string {
-  return `Ambush Stealth: ${checks.map(({ name, roll }) => `${name} ${roll.total}`).join(", ")}.`;
+  return `Ambush: ${checks.map(({ name, roll }) => `${name} ${roll ? `Stealth ${roll.total}` : "(False Appearance)"}`).join(", ")}.`;
 }

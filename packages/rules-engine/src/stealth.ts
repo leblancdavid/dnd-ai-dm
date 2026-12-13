@@ -2,7 +2,7 @@ import type { Character, Combatant, CombatState } from "@dnd/shared";
 import { monsterStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type Rng } from "./dice";
-import { canSeeCombatant, isHiddenFrom } from "./encounter-layout";
+import { canSeeCombatant, isHiddenFrom, suffersSunlightSensitivity } from "./encounter-layout";
 import { skillCheckModifier } from "./skills";
 import { combatConditions } from "./spell-conditions";
 
@@ -30,21 +30,21 @@ export function hasKeenPerception(actor: Combatant): boolean {
 }
 
 export function hidingPerception(actor: Combatant, base = passivePerception(actor)): number {
-  const impaired = actor.conditions.some((condition) => condition === "poisoned" || condition === "exhausted");
+  const impaired = impairedStealth(actor);
   const keen = hasKeenPerception(actor);
   return base + (keen === impaired ? 0 : keen ? 5 : -5);
 }
 
 function impairedStealth(actor: Combatant): boolean {
-  return actor.conditions.some((condition) => condition === "poisoned" || condition === "exhausted");
+  return combatConditions(actor).some((condition) => condition === "poisoned" || condition === "exhausted");
 }
 
-export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rng) {
+export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rng, bonus = 0) {
   // The three starting kits use scale mail or chain mail. Currently all
   // equippable reward armors leave Stealth rolls unaffected.
   const noisyArmor = !character.supplies?.equipment?.armor && ["cleric", "fighter", "paladin"].includes(character.className);
   const disadvantaged = noisyArmor || impairedStealth(actor);
-  return rollD20(skillCheckModifier(character, "stealth"), disadvantaged ? "disadvantage" : "normal", rng);
+  return rollD20(skillCheckModifier(character, "stealth") + bonus, disadvantaged ? "disadvantage" : "normal", rng);
 }
 
 export function rollMonsterStealth(actor: Combatant, rng?: Rng, state?: CombatState) {
@@ -65,8 +65,8 @@ function rollHide(state: CombatState, actor: Combatant, check: () => ReturnType<
   return { roll, actor: { ...actor, hiding: from.length ? { from, stealth: roll.total } : undefined } };
 }
 
-export function rollCombatHide(state: CombatState, actor: Combatant, character: Character, rng?: Rng) {
-  return rollHide(state, actor, () => rollHeroStealth(actor, character, rng));
+export function rollCombatHide(state: CombatState, actor: Combatant, character: Character, rng?: Rng, bonus = 0) {
+  return rollHide(state, actor, () => rollHeroStealth(actor, character, rng, bonus));
 }
 
 export function rollMonsterHide(state: CombatState, actor: Combatant, rng?: Rng) {
@@ -92,12 +92,17 @@ export function updateHiding(state: CombatState): CombatState {
 }
 
 export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10) {
-  const disadvantaged = observer.conditions.some((condition) => condition === "poisoned" || condition === "exhausted");
-  const keen = hasKeenPerception(observer);
+  const keenNonvisual = hasKeenPerception(observer);
+  const canHear = !combatConditions(observer).includes("deafened");
+  const candidates = state.combatants.filter((target) => target.hp > 0 && !target.withdrawn && isHiddenFrom(target, observer));
+  const visible = candidates.filter((target) => canSeeCombatant(state, observer, revealCombatant(target)));
+  const sightBased = !keenNonvisual && visible.length > 0 && (visible.length === candidates.length || !canHear);
+  const keenSight = sightBased && monsterStats(observer)?.keenSenses?.includes("sight") &&
+    !combatConditions(observer).includes("blinded");
+  const keen = keenNonvisual || Boolean(keenSight);
+  const disadvantaged = impairedStealth(observer) || (sightBased && suffersSunlightSensitivity(state, observer));
   const roll = rollD20(modifier, keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage", rng);
-  const found = state.combatants.filter((target) => target.hiding && target.hp > 0 && !target.withdrawn &&
-    isHiddenFrom(target, observer) && roll.total > target.hiding.stealth &&
-    (keen || !combatConditions(observer).includes("deafened") || canSeeCombatant(state, observer, revealCombatant(target))));
+  const found = (keenNonvisual || canHear ? candidates : visible).filter((target) => roll.total > target.hiding!.stealth);
   return {
     roll, found,
     state: {

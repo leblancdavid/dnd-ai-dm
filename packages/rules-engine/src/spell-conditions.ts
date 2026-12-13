@@ -1,15 +1,19 @@
 import type { Combatant, CombatState, RestorableCondition, SpellCondition } from "@dnd/shared";
 import { canConcentrate, combatSaveMode } from "./combat";
+import { monsterStats } from "./bestiary";
 import { savingThrow, type Rng } from "./dice";
+import { zoneDistance } from "./encounter-layout";
 import { SPELLS } from "./spells";
 
 export function combatConditions(actor: Combatant): readonly string[] {
   const restrained = actor.grapple && "restrains" in actor.grapple && actor.grapple.restrains;
-  if (!actor.spellConditions?.length && !restrained && !actor.heroism?.length) return actor.conditions;
+  const immunities = monsterStats(actor)?.conditionImmunities;
+  if (!actor.spellConditions?.length && !restrained && !actor.heroism?.length && !immunities?.length) return actor.conditions;
   const conditions = [
     ...actor.conditions, ...(actor.spellConditions ?? []).map(({ condition }) => condition), ...(restrained ? ["restrained"] : []),
   ];
-  return [...new Set(actor.heroism?.length ? conditions.filter((condition) => condition !== "frightened") : conditions)];
+  return [...new Set(conditions.filter((condition) =>
+    !immunities?.includes(condition) && !(actor.heroism?.length && condition === "frightened")))];
 }
 
 export function grantTemporaryHp(actor: Combatant, pool: NonNullable<Combatant["temporaryHp"]>): Combatant {
@@ -71,6 +75,7 @@ export function clearCombatConditions(actor: Combatant, choices: readonly Restor
 
 /** Remove effects whose duration or concentration has ended, preserving ordinary conditions. */
 export function reconcileSpellConditions(state: CombatState): CombatState {
+  state = reconcileDancingLights(state);
   if (!state.combatants.some((actor) => actor.spellConditions?.length ||
     actor.concentration?.spell === "hold_person" || actor.concentration?.spell === "hold_monster")) return reconcileTemporaryHp(state);
   const order = new Map(state.combatants.map((actor, index) => [actor.id, index]));
@@ -102,6 +107,23 @@ export function reconcileSpellConditions(state: CombatState): CombatState {
     return { ...actor, concentration: targetId === undefined ? undefined : { ...concentration, targetId } };
   });
   return reconcileTemporaryHp(changed ? { ...state, combatants } : state);
+}
+
+function reconcileDancingLights(state: CombatState): CombatState {
+  const { layout } = state;
+  if (!state.combatants.some(({ concentration }) => concentration?.dancingLights)) return state;
+  const combatants = state.combatants.map((actor) => {
+    const concentration = actor.concentration;
+    if (!concentration?.dancingLights) return actor;
+    if (!layout || !actor.zoneId || !canConcentrate(actor)) return { ...actor, concentration: undefined };
+    const from = actor.zoneId;
+    const inRange = concentration.dancingLights.filter((zone) => zoneDistance(layout, from, zone) <= 120);
+    const remaining = inRange.length <= 1 ? inRange : inRange.filter((zone) =>
+      inRange.some((nearby) => nearby !== zone && zoneDistance(layout, zone, nearby) <= 20));
+    if (remaining.length === concentration.dancingLights.length) return actor;
+    return { ...actor, concentration: remaining.length ? { ...concentration, dancingLights: remaining } : undefined };
+  });
+  return { ...state, combatants };
 }
 
 export interface ConditionSave {

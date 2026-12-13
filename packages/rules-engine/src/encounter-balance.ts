@@ -17,7 +17,7 @@ export const MAX_ENCOUNTER_GROUPS = 3;
 export const MAX_MONSTERS_PER_GROUP = 12;
 export const MAX_ENCOUNTER_MONSTERS = 18;
 
-export type MonsterGroup = { kind: MonsterKey; count: number };
+export type MonsterGroup = { kind: MonsterKey; count: number; name?: string };
 type Hero = Pick<Character, "level" | "hp">;
 
 export function encounterSceneParty(scenes: PartyScenes | undefined, party: readonly Character[]): Character[] {
@@ -84,8 +84,11 @@ export function balanceEncounter(
   for (const { kind, count } of proposed) counts.set(kind, (counts.get(kind) ?? 0) + count);
   const kinds = [...counts.keys()];
   const eligible = kinds.filter((kind) => BESTIARY[kind].xp <= budget.singleMonsterLimit);
+  const named = proposed.filter(({ name }) => Boolean(name));
   let best: { monsters: MonsterGroup[]; score: ReturnType<typeof scoreEncounter>; distance: number; changes: number } | null = null;
   for (const monsters of rosters(eligible)) {
+    if (kinds.some((kind) => named.reduce((total, group) => total + (group.kind === kind ? group.count : 0), 0) >
+      (monsters.find((group) => group.kind === kind)?.count ?? 0))) continue;
     const score = scoreEncounter(budget, monsters);
     if (score.count === 0 || score.adjustedXp >= budget.deadly) continue;
     const distance = bandDistance(budget, score.adjustedXp);
@@ -95,7 +98,13 @@ export function balanceEncounter(
       best = { monsters, score, distance, changes };
     }
   }
-  return best && { monsters: best.monsters, score: best.score };
+  if (!best) return null;
+  const monsters = best.monsters.flatMap(({ kind, count }) => {
+    const groups = named.filter((group) => group.kind === kind);
+    const unnamed = count - groups.reduce((total, group) => total + group.count, 0);
+    return unnamed ? [...groups, { kind, count: unnamed }] : groups;
+  });
+  return { monsters, score: best.score };
 }
 
 export function randomEncounter(

@@ -1,6 +1,7 @@
 import type { ToolEvent } from "@dnd/shared";
 import { toolFailed, toolLabel, toolSummary } from "../format";
 import { toolDice } from "../roll-results";
+import DieIcon from "./DieIcon";
 
 export default function ToolChip({ event }: { event: ToolEvent }) {
   const pending = event.result == null;
@@ -24,9 +25,9 @@ export default function ToolChip({ event }: { event: ToolEvent }) {
         )}
         {dice.length > 0 && (
           <span className="roll-results">
-            {dice.map(({ label, expression, faces, discarded, mode, total }, index) => (
+            {dice.map(({ label, expression, sides, faces, discarded, mode, total }, index) => (
               <span className="roll-result" key={index}>
-                <span>{label} · {expression}{mode && ` (${mode})`}:</span>
+                <span><DieIcon sides={sides} className="roll-die-icon" />{label} · {expression}{mode && ` (${mode})`}:</span>
                 {faces.map((face, die) => <span className="roll-face" key={die}>{face}</span>)}
                 {discarded !== undefined && (
                   <span className="roll-face roll-discarded">{discarded} discarded</span>

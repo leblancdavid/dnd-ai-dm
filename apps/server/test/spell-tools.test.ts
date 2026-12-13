@@ -11,7 +11,7 @@ import type {
   CombatState,
   Player,
 } from "@dnd/shared";
-import { advanceTurn, BESTIARY, combatAttackMode, createCharacterDraft, encounterLayout, remainingMovement, resolveCombatDamage, resolveMonsterTurn } from "@dnd/rules-engine";
+import { advanceTurn, BESTIARY, combatAttackMode, createCharacterDraft, encounterIllumination, encounterLayout, remainingMovement, resolveCombatDamage, resolveMonsterTurn } from "@dnd/rules-engine";
 
 // Tools open the same SQLite module as the server, so point it at a throwaway
 // database before importing them. No listener or real narration is involved.
@@ -279,6 +279,119 @@ describe("cast_spell tool", () => {
     assert.ok(healed.hp > cleric.hp);
     assert.equal(healed.slotsUsed[0], 1);
     assert.deepEqual(untouched.slotsUsed, other.slotsUsed);
+  });
+
+  it("holds Produce Flame as a portable light, then extinguishes it even when the hurl misses", async (t) => {
+    const druid = makeCharacter("druid", "pc-druid", { cantrips: ["produce_flame"] });
+    const state = combatWith(druid);
+    const layout = encounterLayout("shadowed-ruins");
+    state.layout = { ...layout, zones: layout.zones.map((zone) => ({ ...zone, darkness: "natural" })) };
+    state.combatants[0].zoneId = "party";
+    state.combatants[1].zoneId = "enemy";
+    const h = harness([druid], { actingId: druid.id, combat: state });
+    const hold = await run(h.tools, "cast_spell", { spell: "produce_flame", targetId: druid.id });
+    assert.equal(hold.ok, true);
+    const lit = h.combat()!;
+    assert.equal(lit.combatants[0].produceFlameExpiresRound, 101);
+    assert.equal(encounterIllumination(lit, "middle"), "bright");
+    assert.equal(encounterIllumination(lit, "enemy"), "dim");
+    assert.equal(encounterIllumination(lit, "exit"), undefined, "Light does not bend around a blocked path");
+    const expired = advanceTurn({ ...lit, round: 100, turnIndex: 1 }).state;
+    assert.equal(expired.combatants[0].produceFlameExpiresRound, undefined);
+
+    const ready = advanceTurn(advanceTurn(lit).state).state;
+    const next = harness([druid], { actingId: druid.id, combat: ready });
+    t.mock.method(Math, "random", () => 0);
+    const attempt = await run(next.tools, "cast_spell", { spell: "produce_flame", targetId: "mon-1" });
+    assert.equal(attempt.ok, true);
+    assert.match(attempt.summary ?? "", /MISS/);
+    assert.equal(next.combat()?.combatants[0].produceFlameExpiresRound, undefined);
+    assert.equal(encounterIllumination(next.combat()!, "enemy"), undefined);
+  });
+
+  it("grants True Strike advantage only on the next turn and spends it on the first attack against that target", async (t) => {
+    const wizard = makeCharacter("wizard", "pc-wizard", { cantrips: ["true_strike", "fire_bolt"] });
+    const combat = combatWith(wizard);
+    combat.combatants[1] = { ...combat.combatants[1], hp: 60, maxHp: 60 };
+    const h = harness([wizard], { actingId: wizard.id, combat });
+    assert.equal((await run(h.tools, "cast_spell", { spell: "true_strike", targetId: "mon-1" })).ok, true);
+    const cast = h.combat()!;
+    const [source, target] = cast.combatants;
+    assert.equal(combatAttackMode(source, target, false, false, null, cast), "normal");
+    const ready = advanceTurn(advanceTurn(cast).state).state;
+    const [caster, enemy] = ready.combatants;
+    assert.equal(combatAttackMode(caster, enemy, false, false, null, ready), "advantage");
+    assert.equal(combatAttackMode(caster, { ...enemy, id: "other" }, false, false, null, ready), "normal");
+    const next = harness([wizard], { actingId: wizard.id, combat: ready });
+    t.mock.method(Math, "random", () => 0);
+    const attack = await run(next.tools, "cast_spell", { spell: "fire_bolt", targetId: "mon-1" });
+    assert.equal(attack.ok, true);
+    assert.equal(attack.attack?.attack.mode, "advantage");
+    assert.equal(next.combat()?.combatants[0].concentration, undefined);
+  });
+
+  it("casts Death Ward once, and only consumes it when damage would reduce the target to zero", async () => {
+    const cleric = makeCharacter("cleric", "cleric", { level: 7, preparedSpells: ["death_ward"] });
+    const h = harness([cleric], { actingId: cleric.id, combat: combatWith(cleric) });
+    const cast = await run(h.tools, "cast_spell", { spell: "death_ward" });
+    assert.equal(cast.ok, true);
+    assert.equal(h.party()[0].slotsUsed[3], 1);
+    const warded = h.combat()!.combatants[0];
+    assert.equal(warded.deathWardExpiresRound, 4801);
+    const padded = { ...warded, temporaryHp: { amount: 3 } };
+    const firstHit = resolveCombatDamage(padded, warded.hp);
+    assert.equal(firstHit.target.hp, 3);
+    assert.equal(firstHit.target.deathWardExpiresRound, 4801);
+    const lethal = resolveCombatDamage(firstHit.target, warded.maxHp + 5, true);
+    assert.equal(lethal.deathWard, true);
+    assert.equal(lethal.target.hp, 1);
+    assert.equal(lethal.target.deathWardExpiresRound, undefined);
+    assert.equal(resolveCombatDamage(lethal.target, 1).target.life?.status, "dying");
+    const expired = advanceTurn({ ...h.combat()!, round: 4800, turnIndex: 1 }).state;
+    assert.equal(expired.combatants[0].deathWardExpiresRound, undefined);
+  });
+
+  it("applies Power Word Kill at 100 current HP without rolling, unless Death Ward protects the target", async (t) => {
+    const wizard = makeCharacter("wizard", "wizard", { level: 17, preparedSpells: ["power_word_kill"] });
+    const random = t.mock.method(Math, "random", () => { throw new Error("Power Word Kill does not roll"); });
+    const castAt = async (hp: number, deathWardExpiresRound?: number) => {
+      const combat = combatWith(wizard);
+      combat.combatants[1] = { ...combat.combatants[1], hp, maxHp: 150, deathWardExpiresRound, temporaryHp: { amount: 20 } };
+      const h = harness([wizard], { actingId: wizard.id, combat });
+      const cast = await run(h.tools, "cast_spell", { spell: "power_word_kill", targetId: "mon-1" });
+      assert.equal(cast.ok, true);
+      assert.equal(h.party()[0].slotsUsed[8], 1);
+      return h.combat()!.combatants[1];
+    };
+    assert.equal((await castAt(101, 5)).deathWardExpiresRound, 5);
+    assert.equal((await castAt(101)).hp, 101);
+    const warded = await castAt(100, 5);
+    assert.equal(warded.deathWardExpiresRound, undefined);
+    assert.equal(warded.hp, 100);
+    assert.equal((await castAt(100)).hp, 0);
+    assert.equal(random.mock.callCount(), 0);
+  });
+
+  it("disintegrates a hero only if the damage drops them to zero despite Death Ward", async (t) => {
+    const wizard = makeCharacter("wizard", "wizard", { level: 13, preparedSpells: ["disintegrate"] });
+    const fighter = makeCharacter("fighter", "fighter", { hp: 45, maxHp: 70 });
+    const random = t.mock.method(Math, "random", () => 0);
+    const castAtAlly = async (deathWardExpiresRound?: number) => {
+      const combat = combatWith(wizard);
+      combat.combatants.push({ ...combatWith(fighter).combatants[0], deathWardExpiresRound });
+      const h = harness([wizard, fighter], { actingId: wizard.id, combat });
+      const cast = await run(h.tools, "cast_spell", { spell: "disintegrate", targetId: fighter.id, slotLevel: 7 });
+      assert.equal(cast.ok, true);
+      assert.equal(h.party()[0].slotsUsed[6], 1);
+      return { cast, ally: h.combat()!.combatants[2] };
+    };
+    const protectedAlly = await castAtAlly(5);
+    assert.equal(random.mock.callCount(), 14, "13 damage dice and one save");
+    assert.equal(protectedAlly.ally.hp, 1);
+    assert.match(protectedAlly.cast.summary ?? "", /Death Ward leaves/);
+    const destroyed = await castAtAlly();
+    assert.equal(destroyed.ally.life?.status, "dead");
+    assert.match(destroyed.cast.summary ?? "", /disintegrates/);
   });
 
   it("lets Vicious Mockery hinder a monster's next attack exactly once", async (t) => {

@@ -1,5 +1,5 @@
 import { combatantReadiness, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
-import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction } from "@dnd/rules-engine";
+import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 interface Props {
@@ -41,12 +41,13 @@ export default function CombatTracker({
       <ol className="combat-list">
         {combat.combatants.map((combatant) => {
           const isCurrent = current?.id === combatant.id;
+          const showStats = isDm || combatant.kind === "pc";
           const owner =
             combatant.kind === "pc" && combatant.playerId
               ? players.find((player) => player.id === combatant.playerId)?.name
               : null;
           const monster =
-            combatant.kind === "monster" &&
+            isDm && combatant.kind === "monster" &&
             combatant.monsterKind &&
             isMonsterKey(combatant.monsterKind)
               ? BESTIARY[combatant.monsterKind]
@@ -71,24 +72,24 @@ export default function CombatTracker({
                 combatant.hp === 0 ? " down" : ""
               }${combatant.kind === "monster" ? " monster" : ""}`}
             >
-              <span className="initiative" title="Initiative">
-                {combatant.initiative}
+              <span className="initiative" title={showStats ? "Initiative" : "Turn order"}>
+                {showStats ? combatant.initiative : "◆"}
               </span>
               <div className="combatant-main">
                 <div className="combatant-line">
                   <strong>{combatant.name}</strong>
                   {owner && <span className="combatant-owner">{owner}</span>}
                 </div>
-                <div className="hp-track" aria-hidden="true">
+                {showStats && <div className="hp-track" aria-hidden="true">
                   <span style={{ width: `${hpPercent}%` }} />
-                </div>
+                </div>}
                 <div className="combatant-meta">
-                  <span>
+                  {showStats && <span>
                     {combatant.hp}/{combatant.maxHp} HP
-                  </span>
+                  </span>}
                   {combatant.kind === "monster" && <span>{combatantReadiness(combatant)}</span>}
                   {position && <span>{position}</span>}
-                  <span>AC {ac}{warded ? " (Shield of Faith)" : ""}</span>
+                  {showStats && <span>AC {ac}{warded ? " (Shield of Faith)" : ""}</span>}
                   {combatant.shielded && <span className="conditions">Shield</span>}
                   {combatant.surprised && <span className="conditions">Surprised</span>}
                   {combatant.rage && <span className="conditions">Raging</span>}
@@ -105,14 +106,17 @@ export default function CombatTracker({
                     <span className="downed">{lifeLabel(lifeAtZero(combatant))}</span>
                   )}
                   {combatant.kind === "pc" && combatant.withdrawn && <span className="conditions">retreated</span>}
-                   {combatant.temporaryHp && <span className="conditions">{combatant.temporaryHp.amount} temporary HP</span>}
+                    {showStats && combatant.temporaryHp && <span className="conditions">{combatant.temporaryHp.amount} temporary HP</span>}
                    {combatant.heroism?.length ? <span className="conditions">Heroism</span> : null}
                    {combatant.poisonProtectionExpiresRound !== undefined && <span className="conditions">Protected from poison</span>}
+                   {combatant.deathWardExpiresRound !== undefined && <span className="conditions">Death Ward</span>}
+                   {combatant.shillelagh && <span className="conditions">Shillelagh</span>}
                    {concentration && <span className="conditions">Concentrating: {SPELLS[concentration.spell].name}
                      {concentration.energyType ? ` (${concentration.energyType})` : ""}</span>}
                   {combatant.timedEffects?.some(({ spell }) => spell === "ray_of_frost") && (
                     <span className="conditions">Ray of Frost: −10 ft speed</span>
                   )}
+                  {healingBlocked(combatant) && <span className="conditions">Chill Touch: cannot heal</span>}
                 </div>
                 {concentration && (isDm || combatant.playerId === viewerId) && (
                   <button

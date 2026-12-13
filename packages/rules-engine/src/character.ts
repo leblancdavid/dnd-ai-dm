@@ -1,7 +1,7 @@
-import { SKILLS, type Ability, type Character, type ClassName, type CharacterSupplies, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
+import { SKILLS, type Ability, type Character, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
 import { abilityModifier, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus } from "./feats";
-import { maxSpellLevelFor, normalizePreparedSpells } from "./spells";
+import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 
 export interface WeaponPreset {
@@ -81,7 +81,15 @@ export function weaponForEquipment(character: Pick<Character, "className" | "lin
   return equipped ? WEAPONS[equipped] : startingWeapon(character);
 }
 
-export function characterWeapon(character: Pick<Character, "className" | "abilities" | "supplies" | "proficiencyBonus" | "lineage">) {
+export function shillelaghWeapon(character: Pick<Character, "className" | "supplies" | "lineage">): "club" | "quarterstaff" | undefined {
+  const weapon = weaponForEquipment(character, character.supplies?.equipment?.weapon);
+  return weapon === WEAPONS.club ? "club" : weapon === WEAPONS.quarterstaff ? "quarterstaff" : undefined;
+}
+
+export function characterWeapon(
+  character: Pick<Character, "className" | "abilities" | "supplies" | "proficiencyBonus" | "lineage">,
+  actor?: Pick<Combatant, "shillelagh">,
+) {
   const equipped = character.supplies?.equipment?.weapon;
   const weapon = weaponForEquipment(character, equipped);
   const { className, abilities, lineage } = character;
@@ -90,10 +98,14 @@ export function characterWeapon(character: Pick<Character, "className" | "abilit
     (lineage?.key === "hill_dwarf" && equipped === "warhammer");
   const isProficient = !proficiency || proficiency.includes(className) || ancestryProficient;
   const monkWeapon = className === "monk" && equipped && ["quarterstaff", "club", "dagger", "mace", "shortsword"].includes(equipped);
-  const ability = weapon.finesse || monkWeapon ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
+  const baseAbility = weapon.finesse || monkWeapon ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
+  const magical = Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
+  const castingAbility = magical ? castingAbilityFor(className) : null;
+  const ability = castingAbility && abilities[castingAbility] >= abilities[baseAbility] ? castingAbility : baseAbility;
   const modifier = abilityModifier(character.abilities[ability]);
   const heavyDisadvantage = Boolean(weapon.heavy && lineage && LINEAGES[lineage.key].size === "Small");
-  return { ...weapon, ability, modifier, heavyDisadvantage, attackBonus: modifier + (isProficient ? character.proficiencyBonus : 0) };
+  return { ...weapon, ...(magical && { damage: "1d8", magical }), ability, modifier, heavyDisadvantage,
+    attackBonus: modifier + (isProficient ? character.proficiencyBonus : 0) };
 }
 
 function startingWeapon(character: Pick<Character, "className" | "lineage">): WeaponPreset {
@@ -303,6 +315,7 @@ export interface CharacterDraft {
   slotsUsed: number[];
   /** Leveled spells prepared; cantrips are always available. */
   preparedSpells: SpellKey[];
+  supplies?: CharacterSupplies;
   /** Ability Score Improvements already spent. */
   asiTaken: number;
   /** Feats chosen instead of Ability Score Improvements. */
@@ -524,6 +537,9 @@ export function createCharacterDraft(input: {
     xp,
     slotsUsed: [],
     preparedSpells: [],
+    ...(input.className === "druid" && {
+      supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, equipment: { items: ["quarterstaff"], armor: null, weapon: null } },
+    }),
     asiTaken: 0,
     feats: [],
     abilities,
