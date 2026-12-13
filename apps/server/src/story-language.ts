@@ -1,4 +1,4 @@
-import { DEFAULT_STORY_LANGUAGE, type StoryLanguage } from "@dnd/shared";
+import { CHARACTER_GENDERS, DEFAULT_STORY_LANGUAGE, type CharacterGender, type StoryLanguage } from "@dnd/shared";
 
 const guidance: Record<StoryLanguage, string> = {
   adult: "Write for adults using clear, natural prose. Use varied sentences and precise vocabulary where they suit the scene.",
@@ -11,6 +11,15 @@ export const sceneClarityGuidance = [
   "Use a clear subject and verb for each new action. Name the object again if a pronoun could refer to more than one thing. Use the same words for recurring objects; distinguish separate objects explicitly (such as the chain the party recovered and a second chain attached to a shutter).",
   "Say what changed, who or what caused it when the heroes can tell, and why it matters right now. For a clue or puzzle, distinguish what the heroes see from what it might mean. Give them a concrete next step or a clear trade-off without revealing the solution.",
 ].join(" ");
+
+export const characterPronounGuidance =
+  "When referring to one player character in the third person, use that character's listed pronouns or name. Use the current pronouns even if earlier story text used different ones. If no pronouns are listed or the reference would be unclear, use the character's name. Use plural they/them normally for groups.";
+
+export function narrationPronouns(gender?: CharacterGender): string | undefined {
+  if (!gender) return undefined;
+  const { subject, object, possessive, reflexive } = CHARACTER_GENDERS[gender];
+  return `${subject}/${object}/${possessive}/${reflexive}`;
+}
 
 export function storyLanguageGuidance(level: StoryLanguage = DEFAULT_STORY_LANGUAGE): string {
   return `${guidance[level]} Adjust the wording while preserving the story's facts, tone, and game rules.`;

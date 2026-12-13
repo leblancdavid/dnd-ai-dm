@@ -1,6 +1,7 @@
 import {
   ABILITIES,
   ABILITY_LABELS,
+  CHARACTER_GENDERS,
   SKILLS,
   SKILL_LABELS,
   type Character,
@@ -78,6 +79,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
           <h3>{character.name}</h3>
           <p>
             Level {character.level} {preset.label} · {character.ancestry}
+            {character.gender && ` · ${CHARACTER_GENDERS[character.gender].label}`}
             {" · "}{walkingSpeedFor(character)} ft.
             {ownerName ? ` · played by ${ownerName}` : ""}
           </p>

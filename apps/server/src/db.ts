@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { CampaignSessionSchema, fixSentenceSpacing } from "@dnd/shared";
+import { CampaignSessionSchema, CharacterGenderSchema, fixSentenceSpacing } from "@dnd/shared";
 import { updateGrapples } from "@dnd/rules-engine";
 import type {
   AbilityScores,
@@ -71,6 +71,7 @@ db.exec(`
     campaign_id TEXT NOT NULL,
     player_id TEXT,
     name TEXT NOT NULL,
+    gender TEXT,
     ancestry TEXT NOT NULL DEFAULT '',
     class_name TEXT NOT NULL,
     level INTEGER NOT NULL DEFAULT 1,
@@ -128,6 +129,7 @@ ensureColumn("characters", "life_json", "life_json TEXT");
 ensureColumn("characters", "supplies_json", "supplies_json TEXT");
 ensureColumn("characters", "lineage_json", "lineage_json TEXT");
 ensureColumn("characters", "profile_json", "profile_json TEXT");
+ensureColumn("characters", "gender", "gender TEXT");
 ensureColumn(
   "characters",
   "slots_used_json",
@@ -219,11 +221,13 @@ function rowToCharacter(row: Row): Character {
   const supplies = parseJson<CharacterSupplies | null>(row.supplies_json, null);
   const lineage = parseJson<Character["lineage"]>(row.lineage_json, undefined);
   const profile = parseJson<Character["profile"]>(row.profile_json, undefined);
+  const { data: gender } = CharacterGenderSchema.safeParse(row.gender);
   return {
     id: str(row, "id"),
     campaignId: str(row, "campaign_id"),
     playerId: nullableStr(row, "player_id"),
     name: str(row, "name"),
+    ...(gender && { gender }),
     ancestry: str(row, "ancestry"),
     ...(lineage && { lineage }),
     className: str(row, "class_name") as ClassName,
@@ -563,14 +567,15 @@ export function getCharacterById(id: string): Character | null {
 export function insertCharacter(character: Character): void {
   db.prepare(
     `INSERT INTO characters
-      (id, campaign_id, player_id, name, ancestry, class_name, level, xp, slots_used_json, prepared_spells_json, asi_taken, feats_json, abilities_json,
+      (id, campaign_id, player_id, name, gender, ancestry, class_name, level, xp, slots_used_json, prepared_spells_json, asi_taken, feats_json, abilities_json,
        max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, profile_json, created_at, lineage_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     character.id,
     character.campaignId,
     character.playerId,
     character.name,
+    character.gender ?? null,
     character.ancestry,
     character.className,
     character.level,
@@ -602,13 +607,14 @@ export function deleteCharacter(characterId: string): void {
 export function updateCharacter(character: Character): void {
   db.prepare(
     `UPDATE characters SET
-      player_id = ?, name = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, prepared_spells_json = ?, asi_taken = ?, feats_json = ?, abilities_json = ?,
+      player_id = ?, name = ?, gender = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, prepared_spells_json = ?, asi_taken = ?, feats_json = ?, abilities_json = ?,
        max_hp = ?, hp = ?, life_json = ?, supplies_json = ?, ac = ?, proficiency_bonus = ?, skills_json = ?,
        notes = ?, backstory = ?, profile_json = ?
      WHERE id = ?`,
   ).run(
     character.playerId,
     character.name,
+    character.gender ?? null,
     character.ancestry,
     character.className,
     character.level,

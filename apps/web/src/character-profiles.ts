@@ -1,4 +1,4 @@
-import type { CharacterProfile, Lineage } from "@dnd/shared";
+import { CHARACTER_GENDERS, type CharacterGender, type CharacterProfile, type Lineage } from "@dnd/shared";
 
 type ProfileAncestry = Lineage["key"] | "custom";
 // Every ancestry has the same number of variants so a rolled look can follow a change of ancestry.
@@ -242,7 +242,7 @@ const appearances = {
   custom: [
     "A faded traveling cloak is fastened with a copper pin shaped like a leaf.",
     "Their coat is embroidered with tiny waves, and a string of polished stones hangs from their belt.",
-    "They wear a bright orange scarf and carry a travel bag covered in careful repairs.",
+    "They wear a bright orange scarf. They carry a travel bag covered in careful repairs.",
     "A little brass bell hangs from their satchel, its clapper wrapped in cloth to keep it quiet.",
     "Their traveling clothes are dyed in shades of blue, with a different button stitched to every pocket.",
     "A checked satchel hangs from a broad strap embroidered with small red flowers.",
@@ -254,12 +254,12 @@ const appearances = {
     "A brass compass hangs from a narrow chain outside their dark traveling coat.",
     "Their clothes are a patchwork of undyed wool and slate-blue linen, with red yarn tracing the seams.",
     "A long canvas coat is pinned closed with a black button worn smooth at its edges.",
-    "They wear a cobalt sash and carry a roll of travel papers in a leather tube stamped with stars.",
+    "They wear a cobalt sash. They carry a roll of travel papers in a leather tube stamped with stars.",
     "Their bright white collar contrasts with a russet coat. A small strip of patterned silk is knotted to their pack.",
     "A plain charcoal cape is edged with tiny stitches, each a different shade of green.",
     "A painted wooden brooch holds their traveling cloak. The paint has worn away around the edges.",
     "Their dark traveling clothes have cuffs dipped in saffron dye. A thin copper chain holds an amber bead.",
-    "They wear a handwoven shawl patterned with wide uneven stripes and carry a neatly repaired satchel.",
+    "They wear a handwoven shawl patterned with wide uneven stripes. They carry a neatly repaired satchel.",
     "A pendant of dark polished stone rests against a soft cream traveling coat.",
     "Their plum-colored hood has white waves stitched along the edge. A coil of red cord hangs from their pack.",
     "Their pale canvas jacket has a bright green lining that shows when the wind catches it.",
@@ -270,44 +270,72 @@ const appearances = {
 // These backgrounds can belong to any ancestry or class. Each pairs a former life with a trait.
 const backgrounds = [
   "They once kept a lighthouse burning through winter storms. They rarely speak first, but they always notice who has been left out.",
-  "They grew up ferrying travelers across a river. They laugh at their own jokes and remember every name they hear.",
+  "They grew up ferrying travelers across a river. They laugh at their own jokes. They remember every name they hear.",
   "They used to paint scenery for a traveling theater. They are quick with praise and hopeless at keeping a straight face.",
-  "They apprenticed to a bookbinder. They ask blunt questions, then listen carefully to the answers.",
+  "They apprenticed to a bookbinder. They ask blunt questions, then they listen carefully to the answers.",
   "They worked in a busy bakery before taking to the road. They are patient with people and terribly impatient with locked doors.",
-  "They mapped trails for a caravan company. They like to have a plan and quietly make a second one when nobody is looking.",
-  "They tended an orchard with their family. They give practical gifts and think a shared meal can settle almost any argument.",
+  "They mapped trails for a caravan company. They like to have a plan. They quietly make a second one when nobody is looking.",
+  "They tended an orchard with their family. They give practical gifts. They think a shared meal can settle almost any argument.",
   "They repaired clocks for a living. Small mysteries delight them, especially when someone insists there is nothing to figure out.",
   "They carried letters between distant towns. They are quick to befriend strangers and slow to give their word.",
-  "They made pottery for a market stall. They are quietly competitive and insist that winning is beside the point.",
-  "They helped run a roadside inn. They keep a level head in a crisis and get flustered when anyone thanks them.",
+  "They made pottery for a market stall. They are quietly competitive, though they insist that winning is beside the point.",
+  "They helped run a roadside inn. They keep a level head in a crisis, but they get flustered when anyone thanks them.",
   "They spent a summer guiding people through mountain passes and never quite went home. They tell the truth gently, even when it stings.",
   "They learned to mend sails in a crowded harbor. They are happiest working beside someone, even when neither feels like talking.",
-  "They sold flowers outside a city gate. They collect rumors for fun and refuse to pass along a cruel one.",
-  "They taught children to read in a village school. They encourage second chances and keep score during every game.",
+  "They sold flowers outside a city gate. They collect rumors for fun, but they refuse to pass along a cruel one.",
+  "They taught children to read in a village school. They encourage second chances, but they keep score during every game.",
   "They kept records for a busy ferry house. They trust hunches more than figures, though they will never admit it to an accountant.",
-  "They looked after animals at a roadside stable. They greet every animal politely and are suspicious of people who never laugh.",
-  "They made lanterns from colored glass. They take their time making friends and find a reason to celebrate whenever they can.",
+  "They looked after animals at a roadside stable. They greet every animal politely, but they are suspicious of people who never laugh.",
+  "They made lanterns from colored glass. They take their time making friends. They find a reason to celebrate whenever they can.",
   "They once ran a stall that traded secondhand tools. They love a good bargain and will give away their last useful thing if someone needs it.",
-  "They played music at wedding feasts. They know how to draw a shy person into a conversation, but avoid being the center of one themselves.",
+  "They played music at wedding feasts. They know how to draw a shy person into a conversation, but they avoid being the center of one themselves.",
   "They handled accounts for a public bathhouse. They are generous with strangers and stubborn about being in anyone's debt.",
   "They helped restore a neglected public garden. They are sunny company in bad weather and quietly fierce about promises.",
   "They delivered meals to night workers at the docks. They are comfortable with silence and fiercely loyal to anyone who shares their bread.",
   "They used to judge pies at village fairs. They have exacting standards, a surprisingly silly laugh, and a soft spot for earnest beginners.",
 ] as const satisfies ProfileOptions;
 
-export function characterProfileAppearance(ancestry: ProfileAncestry, variant: number): string {
-  return appearances[ancestry][variant];
+// These conjugations apply to the written templates above, never to player-authored text.
+const singularVerbs: Record<string, string> = {
+  are: "is", ask: "asks", avoid: "avoids", carry: "carries", collect: "collects", encourage: "encourages",
+  find: "finds", get: "gets", give: "gives", greet: "greets", grin: "grins", have: "has", hear: "hears",
+  insist: "insists", keep: "keeps", know: "knows", laugh: "laughs", like: "likes", listen: "listens",
+  love: "loves", make: "makes", notice: "notices", peek: "peeks", refuse: "refuses", remember: "remembers",
+  smile: "smiles", speak: "speaks", stand: "stands", take: "takes", tell: "tells", think: "thinks",
+  trust: "trusts", tuck: "tucks", turn: "turns", walk: "walks", wear: "wears",
+};
+
+function profileText(template: string, gender?: CharacterGender): string {
+  if (!gender) return template;
+  const { subject, object, possessive, reflexive } = CHARACTER_GENDERS[gender];
+  const matchCase = (word: string, replacement: string) =>
+    word[0] === word[0].toUpperCase() ? replacement[0].toUpperCase() + replacement.slice(1) : replacement;
+  return template
+    .replace(/\b(they)( (?:(?:always|once|quietly|rarely) )?)([a-z]+)\b/gi,
+      (_match, pronoun: string, between: string, verb: string) =>
+        `${matchCase(pronoun, subject)}${between}${singularVerbs[verb] ?? verb}`)
+    .replace(/\b(their|them|themselves)\b/gi, (word) => {
+      const pronoun = word.toLowerCase();
+      return matchCase(word, pronoun === "their" ? possessive : pronoun === "them" ? object : reflexive);
+    });
 }
 
-function pickDifferent(options: readonly string[], previous?: string): string {
-  const choices = options.filter((option) => option !== previous?.trim());
+export function characterProfileAppearance(ancestry: ProfileAncestry, variant: number, gender?: CharacterGender): string {
+  return profileText(appearances[ancestry][variant], gender);
+}
+
+export function characterProfileBackground(variant: number, gender?: CharacterGender): string {
+  return profileText(backgrounds[variant], gender);
+}
+
+function pickDifferent(options: readonly string[], previous?: string): number {
+  const choices = options.flatMap((option, index) => option === previous?.trim() ? [] : [index]);
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
-export function randomCharacterProfile(ancestry: ProfileAncestry, previous: CharacterProfile) {
-  const options: readonly string[] = appearances[ancestry];
+export function randomCharacterProfile(ancestry: ProfileAncestry, previous: CharacterProfile, gender?: CharacterGender) {
   return {
-    appearanceVariant: options.indexOf(pickDifferent(options, previous.appearance)),
-    background: pickDifferent(backgrounds, previous.background),
+    appearanceVariant: pickDifferent(appearances[ancestry].map((text) => profileText(text, gender)), previous.appearance),
+    backgroundVariant: pickDifferent(backgrounds.map((text) => profileText(text, gender)), previous.background),
   };
 }

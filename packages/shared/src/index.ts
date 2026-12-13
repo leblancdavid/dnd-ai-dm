@@ -241,12 +241,26 @@ export const CharacterProfileSchema = z.object({
   appearance || background ? { ...(appearance && { appearance }), ...(background && { background }) } : undefined);
 export type CharacterProfile = NonNullable<z.output<typeof CharacterProfileSchema>>;
 
+export const CharacterGenderSchema = z.enum(["male", "female"]);
+export type CharacterGender = z.infer<typeof CharacterGenderSchema>;
+export const CHARACTER_GENDERS = {
+  male: { label: "Male", subject: "he", object: "him", possessive: "his", reflexive: "himself" },
+  female: { label: "Female", subject: "she", object: "her", possessive: "her", reflexive: "herself" },
+} as const satisfies Record<CharacterGender, {
+  label: string;
+  subject: string;
+  object: string;
+  possessive: string;
+  reflexive: string;
+}>;
+
 export interface Character {
   id: string;
   campaignId: string;
   /** The owning player, or null for an unclaimed character. */
   playerId: string | null;
   name: string;
+  gender?: CharacterGender;
   ancestry: string;
   lineage?: Lineage;
   className: ClassName;
@@ -837,6 +851,7 @@ export interface StartCombatInput {
 
 export const NewCharacterSchema = z.object({
   name: z.string().trim().min(1).max(60),
+  gender: CharacterGenderSchema.optional(),
   ancestry: z.string().trim().min(1).max(60),
   className: ClassNameSchema,
   level: CharacterLevelSchema.optional(),
@@ -851,6 +866,7 @@ export type NewCharacterInput = z.input<typeof NewCharacterSchema>;
 
 export const UpdateCharacterSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
+  gender: CharacterGenderSchema.optional(),
   ancestry: z.string().trim().min(1).max(60).optional(),
   backstory: z.string().trim().max(2000).optional(),
   notes: z.string().trim().max(2000).optional(),

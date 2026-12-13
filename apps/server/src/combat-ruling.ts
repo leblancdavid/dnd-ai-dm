@@ -29,10 +29,11 @@ import {
 } from "@dnd/rules-engine";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { env } from "./env";
+import { characterPronounGuidance, narrationPronouns } from "./story-language";
 
 export async function suggestCombatRuling(context: {
   intent: string;
-  hero: Pick<Character, "name" | "className" | "level" | "skills">;
+  hero: Pick<Character, "name" | "gender" | "className" | "level" | "skills">;
   encounter: string;
   recentStory: string[];
 }) {
@@ -44,8 +45,10 @@ export async function suggestCombatRuling(context: {
     "For a check with a skill, name the skill; otherwise use null. Use a base difficulty class, usually 10, 15, or 20.",
     "Say whether this spends the hero's action. For a no-roll ruling put the result in success and repeat it in failure.",
     "Describe only plausible immediate outcomes in one sentence each. Do not roll, award damage numbers, spend resources, or change the encounter.",
+    characterPronounGuidance,
   ].join("\n");
-  const prompt = JSON.stringify(context);
+  const { gender, ...hero } = context.hero;
+  const prompt = JSON.stringify({ ...context, hero: { ...hero, pronouns: narrationPronouns(gender) } });
   const signal = AbortSignal.timeout(12_000);
   return env.dmMode === "chatgpt"
     ? generateWithChatGpt(system, prompt, CombatRulingDraftSchema, { signal, schemaName: "combat_ruling" })

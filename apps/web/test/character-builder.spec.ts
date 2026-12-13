@@ -24,6 +24,8 @@ test("guided build preserves choices when going back and saves the reviewed char
   const next = page.getByRole("button", { name: "Next", exact: true });
   await expect(next).toBeDisabled();
   await page.getByLabel("Name", { exact: true }).fill("Ash");
+  await expect(next).toBeDisabled();
+  await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("female");
   await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("rogue");
   await next.click();
   await page.getByText("Customize ability scores").click();
@@ -41,7 +43,7 @@ test("guided build preserves choices when going back and saves the reviewed char
   await expect(page.getByLabel("Backstory (optional)")).toHaveValue("Looking for a missing sibling.");
   await next.click();
   await expect(page.getByRole("heading", { name: "Step 4 of 4: Review" })).toBeFocused();
-  await expect(page.getByText(/Level 1 Human Rogue/)).toBeVisible();
+  await expect(page.getByText(/Level 1 Human Rogue · Female/)).toBeVisible();
   await page.getByRole("button", { name: "Enter the story" }).click();
   const sheet = page.locator(".sheet");
   await expect(sheet.getByRole("heading", { name: "Ash" })).toBeVisible();
@@ -55,6 +57,7 @@ test("guided build preserves choices when going back and saves the reviewed char
 test("quick build saves a higher-level caster without manual choices", async ({ page, request }) => {
   await joinBuilder(page, request, 5);
   await page.getByRole("button", { name: "Quick build", exact: true }).click();
+  await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("male");
   const name = page.getByLabel("Name", { exact: true });
   await expect(name).toHaveValue(/^\S+ \S+$/);
   const humanName = await name.inputValue();
@@ -74,6 +77,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   const character: Character = await response.json();
   expect(character).toMatchObject({
     name: halfElfName,
+    gender: "male",
     level: 5,
     xp: 6500,
     proficiencyBonus: 3,
@@ -89,6 +93,8 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
 test("random profiles follow ancestry while preserving player edits", async ({ page, request }) => {
   await joinBuilder(page, request);
   await page.getByRole("button", { name: "Quick build", exact: true }).click();
+  const gender = page.getByRole("combobox", { name: "Gender", exact: true });
+  await gender.selectOption("male");
   const ancestry = page.getByRole("combobox", { name: "Ancestry", exact: true });
   await ancestry.selectOption("dragonborn");
   await page.getByText("Character profile (optional)", { exact: true }).click();
@@ -99,11 +105,15 @@ test("random profiles follow ancestry while preserving player edits", async ({ p
   await randomize.click();
   await expect(appearance).toHaveValue(/scales|muzzle/i);
   await expect(background).not.toHaveValue("");
+  await expect(background).toHaveValue(/\bHe\b/);
   const firstAppearance = await appearance.inputValue();
   const firstBackground = await background.inputValue();
   await randomize.click();
   await expect(appearance).not.toHaveValue(firstAppearance);
   await expect(background).not.toHaveValue(firstBackground);
+  await gender.selectOption("female");
+  await expect(background).toHaveValue(/\bShe\b/);
+  await expect(background).not.toHaveValue(/\b(?:they|them|their)\b/i);
 
   await background.fill("They repair old musical instruments.");
   await ancestry.selectOption("tiefling");
@@ -124,6 +134,7 @@ test("random profiles follow ancestry while preserving player edits", async ({ p
   expect(response.ok(), await response.text()).toBe(true);
   expect(await response.json()).toMatchObject({
     lineage: { key: "high_elf" },
+    gender: "female",
     profile: { appearance: rolledAppearance, background: rolledBackground },
   });
 });
@@ -131,6 +142,7 @@ test("random profiles follow ancestry while preserving player edits", async ({ p
 test("quick build rerolls names and saves an edited name", async ({ page, request }) => {
   await joinBuilder(page, request);
   await page.getByRole("button", { name: "Quick build", exact: true }).click();
+  await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("male");
   const name = page.getByLabel("Name", { exact: true });
   const original = await name.inputValue();
   await page.getByRole("button", { name: "Random name", exact: true }).click();
@@ -150,6 +162,7 @@ test("quick build rerolls names and saves an edited name", async ({ page, reques
   await expect(sheet.getByText(/Their boots are flecked with silver paint/)).toBeVisible();
 
   await sheet.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("female");
   await page.getByLabel("Appearance (optional)").fill("");
   await page.getByLabel("Public background (optional)").fill("They used to paint stage scenery.");
   await page.getByRole("button", { name: "Save changes", exact: true }).click();
@@ -157,4 +170,5 @@ test("quick build rerolls names and saves an edited name", async ({ page, reques
   await partyProfile.getByText("Character profile", { exact: true }).click();
   await expect(partyProfile.getByText(/They used to paint stage scenery/)).toBeVisible();
   await expect(partyProfile.getByText(/silver paint/)).toHaveCount(0);
+  await expect(sheet.getByText(/· Female ·/)).toBeVisible();
 });

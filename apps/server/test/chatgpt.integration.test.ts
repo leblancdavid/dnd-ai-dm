@@ -141,23 +141,27 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(body.temperature, undefined);
         if (body.text?.format.name === "session_recap") {
           assert.match(body.instructions, /Write for younger readers/);
-          const { transcript } = JSON.parse(body.input[0].content);
+          const { transcript, heroes } = JSON.parse(body.input[0].content);
           assert.ok(transcript.some(({ text }: { text: string }) => text === ferryOutcome));
+          assert.deepEqual(heroes, [{ name: "Scout", pronouns: "he/him/his/himself" }]);
           return events({ type: "response.output_text.delta", delta: JSON.stringify({ recap: "You searched the ferry and found the missing rope." }) },
             { type: "response.completed", response: { output: [] } });
         }
         if (body.text?.format.name === "combat_narration") {
           const { actions } = JSON.parse(body.input[0].content) as {
-            actions: { result: string; scene: { combatants: { name: string; footing: string }[] } }[];
+            actions: { result: string; scene: { combatants: { name: string; footing: string; pronouns?: string }[] } }[];
           };
           const dodge = actions.findIndex(({ result }) => result.includes("Dodges"));
           if (dodge >= 0) {
+            assert.match(actions[dodge].result, /her next turn/);
             assert.ok(actions[dodge].scene.combatants.some(({ name, footing }) =>
               name === "The older woman" && footing === "Unhurt"));
+            assert.ok(actions[dodge].scene.combatants.some(({ name, pronouns }) =>
+              name === "Lookout" && pronouns === "she/her/her/herself"));
           }
           return events({
             type: "response.output_text.delta",
-            delta: JSON.stringify({ beats: dodge < 0 ? [] : [{ action: dodge, prose: "Lookout shifts their weight, ready to duck aside." }] }),
+            delta: JSON.stringify({ beats: dodge < 0 ? [] : [{ action: dodge, prose: "Lookout shifts her weight, ready to duck aside." }] }),
           }, { type: "response.completed", response: { output: [] } });
         }
         if (body.text) {
@@ -180,6 +184,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             { type: "response.completed", response: { output: [] } });
         }
         assert.match(body.instructions, narrationLanguage);
+        assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
         const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
           item.call_id === "unnecessary-check" && "output" in item);
         if (unnecessaryCheck) {
@@ -500,7 +505,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const playerHeaders = { authorization: `Bearer ${player.token}` };
   const hero = await app.inject({
     method: "POST", url: "/api/table/characters", headers: playerHeaders,
-    payload: { name: "Scout", className: "rogue", ancestry: "Human" },
+    payload: { name: "Scout", gender: "male", className: "rogue", ancestry: "Human" },
   });
   assert.equal(hero.statusCode, 200, hero.body);
   const scout = hero.json<Character>();
@@ -603,7 +608,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   })).json<SessionResponse>();
   assert.equal((await app.inject({
     method: "POST", url: "/api/table/characters", headers: { authorization: `Bearer ${secondPlayer.token}` },
-    payload: { name: "Lookout", className: "fighter", ancestry: "Human" },
+    payload: { name: "Lookout", gender: "female", className: "fighter", ancestry: "Human" },
   })).statusCode, 200);
   splitScenes = [
     { location: "the ferry", playerIds: [player.state.me.id] },
@@ -734,7 +739,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     dodgeNarration = current.messages.find(({ id }) => id === dodgeId)?.narration;
     if (!dodgeNarration?.length) await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  assert.deepEqual(dodgeNarration, ["Lookout shifts their weight, ready to duck aside."]);
+  assert.deepEqual(dodgeNarration, ["Lookout shifts her weight, ready to duck aside."]);
   const ended = await app.inject({ method: "POST", url: "/api/table/end-combat", headers: hostHeaders });
   assert.equal(ended.statusCode, 200, ended.body);
   assert.equal((await app.inject({

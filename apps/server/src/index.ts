@@ -19,6 +19,7 @@ import {
   CAMPAIGN_CREATION_STREAM,
   CampaignDifficultySchema,
   CampaignProgressCommandSchema,
+  CHARACTER_GENDERS,
   CombatActionSchema,
   CombatRulingInputSchema,
   DEFAULT_DECISION_SECONDS,
@@ -774,7 +775,7 @@ function publishCombatMessages(messages: ChatMessage[], combat: CombatState): vo
   for (const message of messages) broadcastMessage(message);
   if (env.mock || !messages.length) return;
   const campaignId = messages[0].campaignId;
-  const scene = combatScene(combat);
+  const scene = combatScene(combat, getCharacters(campaignId));
   const beats = messages.map((message) => ({ message, scene }));
   const queue = combatNarrationQueues.get(campaignId);
   if (queue) {
@@ -2027,6 +2028,7 @@ app.patch("/api/table/session", async (request, reply) => {
         const summary = await describeSessionRecap(
           getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
           recap.partyDecision ? recap : { ...recap, pendingDecision: null },
+          getCharacters(campaignId),
           previousPause,
           play.session.storyLanguage,
         );
@@ -2569,6 +2571,7 @@ app.post("/api/table/characters", async (request, reply) => {
     campaignId: auth.campaign.id,
     playerId: auth.player.id,
     ...draft,
+    ...(input.gender && { gender: input.gender }),
     ...(input.profile && { profile: input.profile }),
     createdAt: new Date().toISOString(),
   };
@@ -2703,6 +2706,7 @@ app.patch("/api/table/characters/:id", async (request, reply) => {
   const updated: Character = {
     ...character,
     ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.gender !== undefined ? { gender: input.gender } : {}),
     ...(input.ancestry !== undefined ? { ancestry: input.ancestry } : {}),
     ...(input.backstory !== undefined ? { backstory: input.backstory } : {}),
     ...(input.notes !== undefined ? { notes: input.notes } : {}),
@@ -3149,7 +3153,7 @@ app.post("/api/table/combat/rulings/suggest", async (request, reply) => {
   try {
     const draft = await suggestCombatRuling({
       intent: proposal.content,
-      hero: { name: hero.name, className: hero.className, level: hero.level, skills: hero.skills },
+      hero: { name: hero.name, gender: hero.gender, className: hero.className, level: hero.level, skills: hero.skills },
       encounter: combat.combatants.filter(({ hp, withdrawn }) => hp > 0 && !withdrawn)
         .map(({ name, zoneId }) => {
           const zone = combat.layout?.zones.find(({ id }) => id === zoneId);
@@ -3416,6 +3420,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   if (input.kind !== "death-save" && input.kind !== "end-turn" && !canTakeCombatAction(actor)) {
     return reply.code(409).send({ error: "This character cannot take a combat action." });
   }
+  const possessive = character.gender ? CHARACTER_GENDERS[character.gender].possessive : "their";
 
   const applied = inTransaction(() => {
     const messages: ChatMessage[] = [];
@@ -3453,7 +3458,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       outcome = advanced.outcome;
       outcomeState = advanced.state;
       persistCombat(campaignId, advanced.state);
-      message = conditionSaveMessage(campaignId, advanced.conditionSaves) ?? dmMessage(campaignId, `${actor.name} ends their turn.`);
+      message = conditionSaveMessage(campaignId, advanced.conditionSaves) ?? dmMessage(campaignId, `${actor.name} ends ${possessive} turn.`);
     } else if (input.kind === "move" || input.kind === "retreat") {
       if (input.expectedMovementSpent !== (combat.turn?.movementSpent ?? 0)) {
         return { error: "Your position already changed. Choose a path from your current position." };
@@ -3541,7 +3546,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
               ...(starting && { concentration: undefined }),
             } : candidate),
         });
-        message = dmMessage(campaignId, `${actor.name} ${starting ? "enters a Rage" : "ends their Rage"}.`);
+        message = dmMessage(campaignId, `${actor.name} ${starting ? "enters a Rage" : `ends ${possessive} Rage`}.`);
       }
     } else if (input.kind === "second-wind" || input.kind === "drink-potion") {
       const currentTurn = combatTurn(combat);
@@ -3587,7 +3592,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       persistCombat(campaignId, maneuver.state);
       const description = success
         ? input.kind === "grapple" ? "is grappled" : destination ? `is pushed to ${destination.name}` : "falls prone"
-        : input.kind === "grapple" ? "avoids the grapple" : "holds their ground";
+        : input.kind === "grapple" ? "avoids the grapple" : "stands firm";
       const contest = check && opposition ? `: Athletics ${check.total} vs ${defenseAbility === "str" ? "Athletics" : "Acrobatics"} ${opposition.total}` : "";
       message = {
         ...dmMessage(campaignId, `${actor.name} tries to ${input.kind} ${target.name}${contest} — ${target.name} ${description}.`),
@@ -3623,7 +3628,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         combatants: combat.combatants.map((candidate) =>
           candidate.id === actor.id ? { ...candidate, conditions: [...candidate.conditions, "dodging"] } : candidate),
       });
-      message = dmMessage(campaignId, `${actor.name} Dodges until the start of their next turn.`);
+      message = dmMessage(campaignId, `${actor.name} Dodges until the start of ${possessive} next turn.`);
     } else if (input.kind === "hide") {
       if (input.bonus && (character.className !== "rogue" || character.level < 2)) {
         return { error: "Cunning Action requires a level 2 rogue." };
@@ -3659,7 +3664,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       persistCombat(campaignId, { ...combat, turn });
       message = dmMessage(campaignId, input.kind === "dash"
         ? `${actor.name} uses Dash, gaining additional movement this turn.`
-        : `${actor.name} Disengages; their movement will not provoke opportunity attacks this turn.`);
+        : `${actor.name} Disengages; ${possessive} movement will not provoke opportunity attacks this turn.`);
     } else {
       if (input.kind === "finish-inspired-attack" && (!pending || pending.id !== input.id)) {
         return { error: "That attack is no longer waiting for Bardic Inspiration." };

@@ -13,7 +13,7 @@ import {
   type StoryDetail,
   type StoryLanguage,
 } from "@dnd/shared";
-import { sceneClarityGuidance, storyLanguageGuidance } from "./story-language";
+import { characterPronounGuidance, narrationPronouns, sceneClarityGuidance, storyLanguageGuidance } from "./story-language";
 import {
   BESTIARY,
   CLASS_PRESETS,
@@ -97,10 +97,12 @@ function characterSheet(character: Character, players: Player[]): string {
   )} · Passive Investigation ${passiveSkillScore(character, "investigation")}`;
   const supplies = characterSupplies(character);
   const weapon = characterWeapon(character);
+  const pronouns = narrationPronouns(character.gender);
 
   return [
     `### ${character.name} (character id: ${character.id})${Owner ? ` — played by ${Owner}` : ""}`,
     `Level ${character.level} ${preset.label} (${character.ancestry})`,
+    pronouns ? `Pronouns: ${pronouns}` : "",
     `HP ${character.hp}/${character.maxHp} · AC ${character.ac} · Proficiency +${character.proficiencyBonus} · XP ${character.xp}`,
     `Abilities: ${abilities}`,
     `Skills: ${
@@ -205,6 +207,7 @@ export function buildSystemPrompt(args: {
 
 ## Narrative voice
 - Narrate in second person and present tense, addressing the party as a group or the acting character by name.
+- ${characterPronounGuidance}
 - Introduce player characters by their full character names. In later narration and decision prompts, normally use their first names. Use their full names when needed for clarity, such as when two heroes share a first name.
 - ${storyDetailGuidance[args.storyDetail ?? DEFAULT_STORY_DETAIL]} Keep quick actions and urgent moments brief. When the scene changes, establish where the party is and what is immediately happening before introducing new names or leads. Build each beat on the party's last action or the situation already in play.
 - Save the fuller treatment for conversations, discoveries, and major developments. Vary how you open story beats.

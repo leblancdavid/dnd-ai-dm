@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ABILITIES,
   ABILITY_LABELS,
+  CHARACTER_GENDERS,
   CLASS_NAMES,
   LINEAGE_KEYS,
   SKILLS,
@@ -9,6 +10,7 @@ import {
   randomCharacterName,
   type Ability,
   type AbilityScores,
+  type CharacterGender,
   type CharacterProfile,
   type ClassName,
   type Lineage,
@@ -31,9 +33,10 @@ import {
   walkingSpeedFor,
 } from "@dnd/rules-engine";
 import { api } from "../api";
-import { characterProfileAppearance, randomCharacterProfile } from "../character-profiles";
+import { characterProfileAppearance, characterProfileBackground, randomCharacterProfile } from "../character-profiles";
 import { mod, signed } from "../format";
 import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
+import { CharacterGenderField } from "./CharacterGenderField";
 
 const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
 const STEPS = ["Basics", "Ability scores", "Skills & story", "Review"] as const;
@@ -53,6 +56,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [step, setStep] = useState(0);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const [name, setName] = useState<string>();
+  const [gender, setGender] = useState<CharacterGender>();
   const [generatedName, setGeneratedName] = useState(() => randomCharacterName("human"));
   const [selectedLevel, setSelectedLevel] = useState(1);
   const [lineageKey, setLineageKey] = useState<Lineage["key"] | "custom">("human");
@@ -68,6 +72,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [backstory, setBackstory] = useState("");
   const [profileDraft, setProfileDraft] = useState<CharacterProfile>({});
   const [appearanceVariant, setAppearanceVariant] = useState<number>();
+  const [backgroundVariant, setBackgroundVariant] = useState<number>();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -81,9 +86,10 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     : assigned ?? (method === "rolled" ? rolls[className] : undefined) ?? standardArrayFor(preset);
 
   const ancestryChoice = quick && lineageKey === "custom" ? "human" : lineageKey;
-  const profile = appearanceVariant === undefined ? profileDraft : {
+  const profile = {
     ...profileDraft,
-    appearance: characterProfileAppearance(ancestryChoice, appearanceVariant),
+    ...(appearanceVariant !== undefined && { appearance: characterProfileAppearance(ancestryChoice, appearanceVariant, gender) }),
+    ...(backgroundVariant !== undefined && { background: characterProfileBackground(backgroundVariant, gender) }),
   };
   const displayName = name ?? (quick ? generatedName : "");
   const [firstBonus, secondBonus] = preset.abilityPriority.filter((ability) => ability !== "cha");
@@ -99,6 +105,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const skillOptions = classSkillOptions(className, lineage);
   const input = {
     name: displayName.trim(),
+    gender,
     ancestry,
     className,
     level,
@@ -111,19 +118,21 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   };
   const preview = createCharacterDraft(input);
   const weapon = characterWeapon(preview);
-  const validBasics = Boolean(input.name && ancestry);
+  const validBasics = Boolean(input.name && ancestry && gender);
   const atReview = step === STEPS.length - 1;
 
   const updateProfile = (next: CharacterProfile) => {
     if (next.appearance !== profile.appearance) setAppearanceVariant(undefined);
+    if (next.background !== profile.background) setBackgroundVariant(undefined);
     setProfileDraft(next);
   };
 
   const rollProfile = () => {
     if (submitting) return;
-    const rolled = randomCharacterProfile(ancestryChoice, profile);
+    const rolled = randomCharacterProfile(ancestryChoice, profile, gender);
     setAppearanceVariant(rolled.appearanceVariant);
-    setProfileDraft({ background: rolled.background });
+    setBackgroundVariant(rolled.backgroundVariant);
+    setProfileDraft({});
   };
 
   const changeMode = (nextQuick: boolean) => {
@@ -208,6 +217,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
               }}>Random name</button>
             )}
           </div>
+          <CharacterGenderField gender={gender} onChange={setGender} required />
           <label className="field">
             <span>Ancestry</span>
             <select value={ancestryChoice} onChange={(event) => {
@@ -388,7 +398,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
       </>}
 
       {(quick || atReview) && <>
-        <p>{preview.name && <><strong>{preview.name}</strong> · </>}Level {preview.level} {ancestry} {preset.label}</p>
+        <p>{preview.name && <><strong>{preview.name}</strong> · </>}Level {preview.level} {ancestry} {preset.label}{gender && ` · ${CHARACTER_GENDERS[gender].label}`}</p>
         <dl className="preview-stats">
           <div><dt>Hit points</dt><dd>{preview.maxHp}</dd></div>
           <div><dt>Armor class</dt><dd>{preview.ac}</dd></div>

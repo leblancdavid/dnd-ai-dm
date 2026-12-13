@@ -1081,7 +1081,7 @@ export function buildTools(
           const expiresRound = combat.round + spell.temporaryHp.rounds;
           const protectedActor = grantTemporaryHp(actor, { amount: roll.total, expiresRound });
           const next = { ...combat, combatants: combat.combatants.map((candidate) => candidate.id === actor.id ? protectedActor : candidate) };
-          const benefit = protectedActor === actor ? `keeps their ${actor.temporaryHp?.amount} temporary HP` : `gains ${roll.total} temporary HP`;
+          const benefit = protectedActor === actor ? `keeps ${actor.temporaryHp?.amount} temporary HP` : `gains ${roll.total} temporary HP`;
           return finish(`${caster.name} casts ${spell.name} (${roll.total} rolled) and ${benefit}.${slotNote}`,
             { spell: spell.key, slotLevel: slotUsed, roll, temporaryHp: protectedActor.temporaryHp }, next);
         }

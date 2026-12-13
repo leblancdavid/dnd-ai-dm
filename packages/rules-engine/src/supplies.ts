@@ -1,4 +1,4 @@
-import { characterSupplies, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
+import { CHARACTER_GENDERS, characterSupplies, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
 import { armorClassFor, canEquipArmor, canEquipShield, CLASS_PRESETS, gearName, isGearWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { restoreSpellSlots, spellSlotsFor } from "./spells";
@@ -44,7 +44,8 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     }
     const ac = armorClassFor(CLASS_PRESETS[character.className], character.abilities, equipment.armor, character.lineage, equipment.shield);
     const target = { ...character, ac, supplies: { ...next, equipment } };
-    const action = item ? `equips ${gearName(item)}` : slot === "shield" ? "removes their shield" : `returns to their starting ${slot}`;
+    const possessive = character.gender ? CHARACTER_GENDERS[character.gender].possessive : "their";
+    const action = item ? `equips ${gearName(item)}` : slot === "shield" ? `removes ${possessive} shield` : `returns to ${possessive} starting ${slot}`;
     return { ok: true as const, target, roll: null, action };
   }
   if (character.hp === character.maxHp && (input.kind !== "short-rest" || input.hitDice > 0)) {

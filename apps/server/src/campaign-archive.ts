@@ -1,6 +1,7 @@
 import {
   AbilityScoresSchema,
   CampaignPlaySchema,
+  CharacterGenderSchema,
   CharacterProfileSchema,
   CharacterSuppliesSchema,
   ClassNameSchema,
@@ -89,6 +90,7 @@ const ArchiveSchema = z.object({
     campaignId: id,
     playerId: id.nullable(),
     name: z.string(),
+    gender: CharacterGenderSchema.optional(),
     ancestry: z.string(),
     lineage: LineageSchema.optional(),
     className: ClassNameSchema,

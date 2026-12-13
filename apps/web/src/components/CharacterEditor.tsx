@@ -3,6 +3,7 @@ import type { Character, CharacterProfile } from "@dnd/shared";
 import { api } from "../api";
 import { ANCESTRIES } from "../ancestries";
 import { CharacterProfileFields } from "./CharacterProfile";
+import { CharacterGenderField } from "./CharacterGenderField";
 
 interface Props {
   token: string;
@@ -24,6 +25,7 @@ export default function CharacterEditor({
   onError,
 }: Props) {
   const [name, setName] = useState(character.name);
+  const [gender, setGender] = useState(character.gender);
   const [ancestry, setAncestry] = useState(character.ancestry);
   const [backstory, setBackstory] = useState(character.backstory);
   const [profile, setProfile] = useState<CharacterProfile>(character.profile ?? {});
@@ -32,6 +34,7 @@ export default function CharacterEditor({
 
   const dirty =
     name.trim() !== character.name ||
+    gender !== character.gender ||
     ancestry.trim() !== character.ancestry ||
     backstory.trim() !== character.backstory ||
     (profile.appearance?.trim() ?? "") !== (character.profile?.appearance ?? "") ||
@@ -45,6 +48,7 @@ export default function CharacterEditor({
     try {
       await api.updateCharacter(token, character.id, {
         name: name.trim(),
+        gender,
         ancestry: ancestry.trim(),
         backstory: backstory.trim(),
         profile,
@@ -71,6 +75,7 @@ export default function CharacterEditor({
             autoFocus
           />
         </label>
+        <CharacterGenderField gender={gender} onChange={setGender} />
         <label className="field">
           <span>Ancestry</span>
           <input
