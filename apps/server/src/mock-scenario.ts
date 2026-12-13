@@ -345,7 +345,9 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         ],
         climax: {
           encounterIndex: 0,
-          decision: "The party can protect the bell and restore its seal, or open the relief channel from the upper landing at the cost of flooding the mill yard.",
+          decision: oneOff
+            ? "From outside the chamber, the party can see both controls before the dead close in. Approach along the stone rail to defend the bell fitting and spare the mill, or take the upper landing to fight near the relief wheel and divert the surge into the mill yard."
+            : "The party can protect the bell and restore its seal, or open the relief channel from the upper landing at the cost of flooding the mill yard.",
           payoff: "Show the party where the surge goes: the river falls below the doorsteps, rushes into the mill yard, or forces the people they warned to flee to high ground.",
           ...(oneOff && {
             requiredBattle: {
@@ -362,7 +364,14 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         ],
       },
       sideStories: [
-        { title: "The missing brother", areaId: "marsh", hook: "Mara asks you to look for her brother.", outcome: "Bring him back from a reed island or let him find his own way to shelter after the surge." },
+        oneOff ? {
+          title: "The missing brother",
+          areaId: "marsh",
+          hook: "At the last dry step before the chamber, Mara's brother calls from a stranded punt. The party can pull him ashore to warn the mill or borrow his punt to reach the upper landing unseen, leaving him on high ground without a way to warn the workers.",
+          outcome: "A warning clears the mill yard before anyone opens the relief wheel. Using the punt instead gives the party an unseen approach to the covered landing. If they pass him by, he finds his own way to shelter after the surge.",
+        } : {
+          title: "The missing brother", areaId: "marsh", hook: "Mara asks you to look for her brother.", outcome: "Bring him back from a reed island or let him find his own way to shelter after the surge.",
+        },
         ...activeChapters.map(({ sideStory }) => sideStory),
       ],
       npcs: [
@@ -373,7 +382,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
       encounters,
       oneOffRoute,
       detourGuidance: oneOff
-        ? "Travelers report bones climbing from the flood and carry evacuation warnings. If the heroes abandon the chamber, the seal breaks; evacuation can save people but leaves the streets flooded and the drowned dead loose."
+        ? "If the party makes quick progress toward the chamber, bring The missing brother to their approach: a stranded punt has drifted to the last dry step. They can answer him or keep going without stopping. Travelers report bones climbing from the flood and carry evacuation warnings. If the heroes abandon the chamber, the seal breaks; evacuation can save people but leaves the streets flooded and the drowned dead loose."
         : "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
       preparation: {
         history: [
