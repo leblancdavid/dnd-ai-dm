@@ -24,6 +24,20 @@ export { SPELL_KEYS, type SpellKey };
 
 export type SpellResolution = "attack" | "save" | "auto" | "heal" | "restore" | "stabilize" | "ward" | "condition" | "teleport" | "kill" | "utility";
 
+export const EXPLORATION_CANTRIP_EFFECTS = {
+  bloom: { label: "Open a bud, flower, or seed pod", rule: "Make an existing flower bloom, leaf bud open, or seed pod open. This does not grow or create a plant." },
+  sensory: { label: "Create a harmless sensory effect", rule: "Create a harmless, instantaneous sensory effect that fits in a 5-foot cube." },
+  ignite: { label: "Light a small flame", rule: "Light an existing candle, torch, or small campfire. This does not ignite creatures or other objects." },
+  extinguish: { label: "Snuff out a small flame", rule: "Snuff out a candle, torch, or small campfire." },
+  clean: { label: "Clean a small object", rule: "Clean an object no larger than 1 cubic foot. This does not repair it or remove magical effects." },
+  soil: { label: "Soil a small object", rule: "Soil an object no larger than 1 cubic foot. This does not damage it or make it poisonous." },
+  sound: { label: "Create a brief sound", rule: "Create an instantaneous sound at a point in range. The sound does not deal damage or inflict conditions." },
+  open: { label: "Open an unlocked door or window", rule: "Cause an unlocked door or window to fly open. This does not unlock or break it." },
+  close: { label: "Close an unlocked door or window", rule: "Cause an unlocked door or window to slam shut. This does not lock or break it." },
+} as const;
+
+export type ExplorationCantripEffect = keyof typeof EXPLORATION_CANTRIP_EFFECTS;
+
 export interface Spell {
   key: SpellKey;
   name: string;
@@ -57,6 +71,7 @@ export interface Spell {
     | { kind: "chain"; count: number; jumpFeet: number }
     | { kind: "cluster"; count: number; spreadFeet?: number };
   resolution: SpellResolution;
+  explorationEffects?: readonly ExplorationCantripEffect[];
   attackType?: "melee" | "ranged";
   saveAbility?: Ability;
   /** Damage dice at the spell's base level, e.g. "1d10". */
@@ -94,6 +109,24 @@ export function spellRangeFeet(spell: Spell): number | null {
 }
 
 export const SPELLS: Record<SpellKey, Spell> = {
+  druidcraft: {
+    key: "druidcraft", name: "Druidcraft", level: 0, school: "transmutation",
+    classes: ["druid"], castingTime: "action", range: "30 feet", duration: "Instantaneous",
+    resolution: "utility", explorationEffects: ["bloom", "sensory", "ignite", "extinguish"],
+    description: "Open a bud, flower, or seed pod; create a harmless sensory effect; or light or snuff out a small flame.",
+  },
+  prestidigitation: {
+    key: "prestidigitation", name: "Prestidigitation", level: 0, school: "transmutation",
+    classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "10 feet", duration: "Up to 1 hour",
+    resolution: "utility", explorationEffects: ["sensory", "ignite", "extinguish", "clean", "soil"],
+    description: "Create a harmless sensory effect, light or snuff out a small flame, or clean or soil a small object.",
+  },
+  thaumaturgy: {
+    key: "thaumaturgy", name: "Thaumaturgy", level: 0, school: "transmutation",
+    classes: ["cleric"], castingTime: "action", range: "30 feet", duration: "Up to 1 minute",
+    resolution: "utility", explorationEffects: ["sound", "open", "close"],
+    description: "Create a brief sound at a point in range, or open or close an unlocked door or window.",
+  },
   minor_illusion: {
     key: "minor_illusion", name: "Minor Illusion", level: 0, school: "illusion",
     classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "30 feet", duration: "1 minute",

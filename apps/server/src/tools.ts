@@ -51,6 +51,8 @@ import {
   currentCombatant,
   damageHero,
   dancingLightsBlocker,
+  EXPLORATION_CANTRIP_EFFECTS,
+  type ExplorationCantripEffect,
   spellAreaOrigins,
   killCombatant,
   describeDeathSave,
@@ -211,6 +213,10 @@ const EncounterMonstersSchema = z.array(CombatMonsterSchema.extend({
 })).min(1).max(MAX_ENCOUNTER_GROUPS);
 const AbilityEnum = z.enum([...ABILITIES] as [Ability, ...Ability[]]);
 const SpellKeySchema = z.enum([...SPELL_KEYS] as [SpellKey, ...SpellKey[]]);
+const ExplorationCantripSchema = z.object({
+  effect: z.enum(Object.keys(EXPLORATION_CANTRIP_EFFECTS) as [ExplorationCantripEffect, ...ExplorationCantripEffect[]]),
+  detail: z.string().trim().min(1).max(160).describe("The specific object, flame, plant, sound, or sensory effect in the established scene."),
+});
 
 export function resolveSkillCheck(
   character: Character, input: SkillCheck, difficulty?: CampaignDifficulty, combatant?: Combatant | null,
@@ -937,6 +943,9 @@ export function buildTools(
          additionalLightZones: z.array(z.string().min(1).max(80)).max(3).optional()
            .describe("For Dancing Lights, up to three extra light zones beyond the first zoneId."),
          minorIllusion: MinorIllusionInputSchema.optional().describe("For Minor Illusion, the sound or small object image to place."),
+         explorationCantrip: ExplorationCantripSchema.optional().describe(
+           "One declared instant effect for Druidcraft, Prestidigitation, or Thaumaturgy. Check its range, target, and limits in the scene before calling.",
+         ),
         companionId: z.string().min(1).max(200).optional().describe("One adjacent willing ally to bring along with Dimension Door."),
         upcastDamageType: DamageTypeSchema.optional().describe("For an upcast Flame Strike, choose fire or radiant for its extra dice. Defaults to fire."),
         condition: BlindnessDeafnessChoiceSchema.optional().describe("For Blindness/Deafness, choose blinded or deafened. Defaults to blinded."),
@@ -958,7 +967,7 @@ export function buildTools(
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-        resolve: ({ spell: spellKey, casterId, targetId, targetIds, zoneId, additionalLightZones, minorIllusion,
+        resolve: ({ spell: spellKey, casterId, targetId, targetIds, zoneId, additionalLightZones, minorIllusion, explorationCantrip,
           companionId, slotLevel, upcastDamageType, condition, restoreCondition, energyType, advantage }) => {
         const casterIds = ctx.combat?.active ? undefined : options?.freePlayCasterIds;
         if (casterIds && (!casterId || !casterIds.includes(casterId))) {
@@ -975,6 +984,7 @@ export function buildTools(
         }
          const spell = SPELLS[spellKey];
          if (spell.key === "message") return fail("Use the Message panel to send a private whisper to another seat.");
+         if (explorationCantrip && !spell.explorationEffects) return fail(`${spell.name} does not have an exploration cantrip effect.`);
          if (additionalLightZones && spell.key !== "dancing_lights") return fail(`${spell.name} does not place lights.`);
          if (Boolean(minorIllusion) !== (spell.key === "minor_illusion")) {
            return fail(minorIllusion ? `${spell.name} does not create an illusion.` : "Choose a sound or image for Minor Illusion.");
@@ -996,6 +1006,20 @@ export function buildTools(
         }
 
         const combat = ctx.combat?.active ? ctx.combat : null;
+        if (spell.explorationEffects) {
+          if (combat) return fail(`${spell.name}'s scene effects are resolved during exploration.`);
+          if (slotLevel !== undefined) return fail("Cantrips do not use a spell slot.");
+          if (targetId !== undefined || targetIds !== undefined || zoneId !== undefined) {
+            return fail(`Describe the scene target in the ${spell.name} effect instead of passing a creature or zone id.`);
+          }
+          if (!explorationCantrip || !spell.explorationEffects.includes(explorationCantrip.effect)) {
+            return fail(`Choose one supported effect for ${spell.name}: ${spell.explorationEffects.join(", ")}.`);
+          }
+          const { effect, detail } = explorationCantrip;
+          const { label, rule } = EXPLORATION_CANTRIP_EFFECTS[effect];
+          return ok(`${character.name} casts ${spell.name}: ${label.toLowerCase()} (${detail}).`,
+            { spell: spellKey, effect, detail, rule, range: spell.range });
+        }
         if (spell.temporaryHp && !combat) return fail(`${spell.name}'s temporary hit points are tracked during combat only.`);
         if ((spell.key === "protection_from_poison" || spell.key === "death_ward") && !combat) {
           return fail(`${spell.name} is tracked during combat only.`);

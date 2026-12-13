@@ -267,6 +267,36 @@ it("uses the adjusted DC to resolve hero checks and saves", async (t) => {
 });
 
 describe("cast_spell tool", () => {
+  it("resolves each exploration cantrip only for a known, supported effect without spending slots", async () => {
+    const casts = [
+      { className: "druid", spell: "druidcraft", effect: "bloom", detail: "the closed rosebud", range: "30 feet" },
+      { className: "wizard", spell: "prestidigitation", effect: "clean", detail: "the muddy key", range: "10 feet" },
+      { className: "cleric", spell: "thaumaturgy", effect: "open", detail: "the unlocked window", range: "30 feet" },
+    ] as const;
+    for (const { className, spell, effect, detail, range } of casts) {
+      const hero = makeCharacter(className, className, { cantrips: [spell] });
+      const { tools, party } = harness([hero], { actingId: hero.id });
+      const input = { spell, explorationCantrip: { effect, detail } };
+      const result = await run(tools, "cast_spell", input);
+      assert.equal(result.ok, true);
+      assert.partialDeepStrictEqual(result, { spell, effect, detail, range });
+      assert.deepEqual(party()[0], hero);
+      assert.match((await run(tools, "cast_spell", { spell })).error ?? "", /Choose one supported effect/);
+      assert.match((await run(tools, "cast_spell", { ...input, slotLevel: 1 })).error ?? "", /do not use a spell slot/);
+
+      const combat = combatWith(hero);
+      const encounter = harness([hero], { actingId: hero.id, combat });
+      assert.match((await run(encounter.tools, "cast_spell", input)).error ?? "", /during exploration/);
+      assert.deepEqual(encounter.combat(), combat);
+    }
+
+    const cleric = makeCharacter("cleric", "cleric", { cantrips: ["thaumaturgy"] });
+    const { tools } = harness([cleric], { actingId: cleric.id });
+    const explorationCantrip = { effect: "clean", detail: "the muddy key" };
+    assert.match((await run(tools, "cast_spell", { spell: "thaumaturgy", explorationCantrip })).error ?? "", /Choose one supported effect/);
+    assert.match((await run(tools, "cast_spell", { spell: "prestidigitation", explorationCantrip })).error ?? "", /does not have Prestidigitation prepared/);
+  });
+
   it("spends the declaring hero's slot during a shared free-play round", async () => {
     const cleric = makeCharacter("cleric", "cleric", { preparedSpells: ["cure_wounds"], hp: 1 });
     const other = makeCharacter("cleric", "other", { preparedSpells: ["cure_wounds"] });

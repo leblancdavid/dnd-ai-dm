@@ -282,7 +282,7 @@ test("players can draft a spell from their sheet as an answer to a story decisio
     headers, data: { name: "Healer", className: "cleric", ancestry: "Human" },
   }));
   await json(await request.post(`/api/table/characters/${character.id}/prepared-spells`, {
-    headers, data: { spells: ["cure_wounds"] },
+    headers, data: { spells: ["cure_wounds"], cantrips: ["thaumaturgy"] },
   }));
   await openTable(page, player);
   await json(await request.patch("/api/table/session", {
@@ -293,9 +293,16 @@ test("players can draft a spell from their sheet as an answer to a story decisio
   await expect(prompt.locator(".decision-options button")).toHaveCount(3);
   await prompt.getByText("Character actions", { exact: true }).click();
   const actions = prompt.getByLabel("Choose an action for Healer");
+  const editor = prompt.locator("textarea");
+  await actions.selectOption({ label: "Thaumaturgy (cantrip)" });
+  await expect(prompt.getByRole("button", { name: "Draft action" })).toBeDisabled();
+  await prompt.getByRole("combobox", { name: "Effect", exact: true }).selectOption("open");
+  await expect(prompt.getByText(/30 feet.*does not unlock or break it/)).toBeVisible();
+  await prompt.getByRole("textbox", { name: "Target or effect details" }).fill("the inn's unlocked shutters");
+  await prompt.getByRole("button", { name: "Draft action" }).click();
+  await expect(editor).toHaveValue("I cast Thaumaturgy to open an unlocked door or window: the inn's unlocked shutters");
   await actions.selectOption({ label: "Cure Wounds (level 1 slot)" });
   await prompt.getByRole("button", { name: "Draft action" }).click();
-  const editor = prompt.getByRole("textbox");
   await expect(editor).toHaveValue("I cast Cure Wounds using a level 1 slot.");
   const content = "I cast Cure Wounds using a level 1 slot on the injured ferryman.";
   await editor.fill(content);
