@@ -295,6 +295,17 @@ const backgrounds = [
   "They used to judge pies at village fairs. They have exacting standards, a surprisingly silly laugh, and a soft spot for earnest beginners.",
 ] as const satisfies ProfileOptions;
 
+const backstories = [
+  "I promised an old friend I'd finish the journey we started together. I still carry the map we drew, even though half the landmarks are wrong.",
+  "A traveling storyteller once told a tale about my hometown that no one there could remember. I set out to find where the story came from.",
+  "I spent years saving for a quiet life. Then I realized the best part of every day was hearing where other travelers had been.",
+  "A stranger helped me when I had nowhere to go. I never learned their name, but I try to pass that kindness on whenever I can.",
+  "I found a letter tucked inside a secondhand book. It was never delivered, and I've made it my business to see it reach the right door.",
+  "My family has a tradition of bringing home one good story from every trip. I've been away long enough that I'll need a whole evening to tell mine.",
+  "Someone once bet me I'd never make it past the next town. The wager was settled years ago, but I still like finding out what's around the bend.",
+  "I used to mark every place I wanted to visit on the back of a scrap of canvas. There's barely any room left, so now I mark the places I've actually seen.",
+];
+
 // These conjugations apply to the written templates above, never to player-authored text.
 const singularVerbs: Record<string, string> = {
   are: "is", ask: "asks", avoid: "avoids", carry: "carries", collect: "collects", encourage: "encourages",
@@ -333,9 +344,13 @@ function pickDifferent(options: readonly string[], previous?: string): number {
   return choices[Math.floor(Math.random() * choices.length)];
 }
 
-export function randomCharacterProfile(ancestry: ProfileAncestry, previous: CharacterProfile, gender?: CharacterGender) {
+export function randomCharacterProfile(ancestry: ProfileAncestry, previous: CharacterProfile = {}, gender?: CharacterGender) {
   return {
     appearanceVariant: pickDifferent(appearances[ancestry].map((text) => profileText(text, gender)), previous.appearance),
     backgroundVariant: pickDifferent(backgrounds.map((text) => profileText(text, gender)), previous.background),
   };
+}
+
+export function randomCharacterBackstory(): string {
+  return backstories[pickDifferent(backstories)];
 }

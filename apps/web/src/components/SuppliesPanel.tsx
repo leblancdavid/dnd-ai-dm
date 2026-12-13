@@ -2,6 +2,8 @@ import { useState } from "react";
 import { characterSupplies, GearKeySchema, type Character, type UseSuppliesInput } from "@dnd/shared";
 import { arcaneRecoveryOptions, canEquipArmor, canEquipShield, CLASS_PRESETS, gearName, isGearWeapon, layOnHandsRemaining, lifeAtZero, weaponForEquipment } from "@dnd/rules-engine";
 import LayOnHandsControls from "./LayOnHandsControls";
+import RuleHelp from "./RuleHelp";
+import { classAbilityHelp } from "../class-ability-help";
 
 interface Props {
   character: Character;
@@ -59,9 +61,12 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
         Drink potion
       </button>
       {character.className === "fighter" && (
-        <button className="ghost-button" type="button" disabled={!canHeal || secondWindSpent} onClick={() => onUse({ kind: "second-wind", revision })}>
-          {secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind"}
-        </button>
+        <div className="rule-help-row">
+          <button className="ghost-button" type="button" disabled={!canHeal || secondWindSpent} onClick={() => onUse({ kind: "second-wind", revision })}>
+            {secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind"}
+          </button>
+          <RuleHelp name="Second Wind" description={classAbilityHelp.secondWind(character.level)} />
+        </div>
       )}
       {character.className === "paladin" && (
         <LayOnHandsControls targets={party.filter((hero) => hero.hp < hero.maxHp && lifeAtZero(hero)?.status !== "dead")}
@@ -80,7 +85,12 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
         </label>
         {arcane.slots.some((count) => count > 0) && (
           <fieldset disabled={disabled || character.hp === 0}>
-            <legend>Arcane Recovery ({recoveryCost}/{arcane.budget} slot levels)</legend>
+            <legend>
+              <span className="rule-help-row">
+                Arcane Recovery ({recoveryCost}/{arcane.budget} slot levels)
+                <RuleHelp name="Arcane Recovery" description={classAbilityHelp.arcaneRecovery} />
+              </span>
+            </legend>
             {arcane.slots.map((maximum, index) => {
               if (!maximum) return null;
               const level = index + 1;

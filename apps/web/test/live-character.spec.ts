@@ -825,9 +825,12 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(enemies.getByRole("button", { name: /Soot Monster.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
   const actions = page.getByRole("form", { name: "Combat actions" });
   await actions.getByRole("button", { name: "Class abilities", exact: true }).click();
+  await actions.getByRole("button", { name: "About Second Wind", exact: true }).click();
   await expect(actions.getByText(/Regain 1d10 \+ 1 HP/)).toBeVisible();
   await expect(actions.getByRole("button", { name: "Second Wind (bonus action)", exact: true }))
     .toHaveAccessibleDescription(/Recharges after a short or long rest/);
+  await page.keyboard.press("Escape");
+  await expect(actions.getByText(/Regain 1d10 \+ 1 HP/)).toBeHidden();
   await actions.getByRole("button", { name: "Attacks", exact: true }).click();
   await expect(actions.getByRole("combobox", { name: "Target", exact: true })).toHaveValue(target!.id);
   const rollAttack = actions.getByRole("button", { name: "Roll attack", exact: true });

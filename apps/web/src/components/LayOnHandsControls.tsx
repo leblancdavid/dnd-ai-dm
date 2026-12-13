@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { classAbilityHelp } from "../class-ability-help";
+import RuleHelp from "./RuleHelp";
 
 interface Props {
   targets: { id: string; name: string; hp: number; maxHp: number }[];
@@ -15,7 +17,12 @@ export default function LayOnHandsControls({ targets, remaining, disabled, onHea
   const amount = Math.min(points, max);
   return (
     <fieldset className="combat-action-fields">
-      <legend>Lay on Hands · {remaining} HP remaining</legend>
+      <legend>
+        <span className="rule-help-row">
+          Lay on Hands · {remaining} HP remaining
+          <RuleHelp name="Lay on Hands" description={classAbilityHelp.layOnHands} />
+        </span>
+      </legend>
       <label className="field">
         <span>Wounded hero</span>
         <select value={target?.id ?? ""} disabled={disabled || remaining === 0 || targets.length === 0}

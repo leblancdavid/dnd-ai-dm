@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { classAbilityHelp } from "../class-ability-help";
+import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { ABILITY_LABELS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
 import { SHIELD_AC_BONUS, SPELLS, characterWeapon, formatModifier, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 
@@ -66,7 +68,12 @@ export default function AttackReactionPanel({
 
   return (
     <section className="combat-actions" aria-label={label}>
-      <strong>{label}</strong>
+      <div className="rule-help-row">
+        <strong>{label}</strong>
+        {isOwner && (shield
+          ? <SpellHelp spell={SPELLS.shield} />
+          : <RuleHelp name="Uncanny Dodge" description={classAbilityHelp.uncannyDodge} />)}
+      </div>
       <p>
         {attackerName} rolled {reaction.attack.total}{incomingSpell ? ` with ${incomingSpell}` : ""} against {target.name}&rsquo;s AC {reaction.targetAc}.
         {shield && critical && " A natural 20 still hits through Shield."}

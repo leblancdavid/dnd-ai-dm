@@ -891,6 +891,11 @@ export interface TurnInfo {
   activeCombatantId: string | null;
 }
 
+export interface LobbyReadiness {
+  readyPlayerIds: string[];
+  countdown: { endsAt: number; serverTime: number } | null;
+}
+
 export interface TableState {
   /** The player whose token produced this snapshot. */
   me: Player;
@@ -901,6 +906,7 @@ export interface TableState {
   messages: ChatMessage[];
   turn: TurnInfo;
   onlinePlayerIds: string[];
+  lobby: LobbyReadiness;
   play: CampaignPlayView;
   /** Present when the host can generate scene illustrations. */
   sceneImagesEnabled?: true;
@@ -1129,6 +1135,7 @@ export type TableEvent =
   | { type: "scene-images-expired"; messageIds: string[] }
   | { type: "turn"; turn: TurnInfo }
   | { type: "presence"; onlinePlayerIds: string[] }
+  | { type: "lobby-readiness"; lobby: LobbyReadiness }
   | { type: "campaign-play"; play: CampaignPlayView }
   | { type: "players"; players: Player[] }
   | DmEvent;

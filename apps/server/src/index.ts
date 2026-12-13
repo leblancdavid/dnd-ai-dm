@@ -460,6 +460,68 @@ function broadcastState(campaignId: string): void {
   });
 }
 
+const LOBBY_COUNTDOWN_MS = 10_000;
+const lobbyReadiness = new Map<string, {
+  ready: Set<string>;
+  countdown?: { endsAt: number; timeout: ReturnType<typeof setTimeout> };
+}>();
+
+function lobbyView(campaignId: string) {
+  const lobby = lobbyReadiness.get(campaignId);
+  return {
+    readyPlayerIds: lobby ? [...lobby.ready] : [],
+    countdown: lobby?.countdown ? { endsAt: lobby.countdown.endsAt, serverTime: Date.now() } : null,
+  };
+}
+
+function clearLobbyReadiness(campaignId: string): void {
+  const countdown = lobbyReadiness.get(campaignId)?.countdown;
+  if (countdown) clearTimeout(countdown.timeout);
+  lobbyReadiness.delete(campaignId);
+}
+
+function allPlayersReady(campaignId: string, ready: Set<string>): boolean {
+  const players = getPlayers(campaignId).filter(({ role }) => role === "player");
+  return players.length > 0 && players.every(({ id, characterId }) => characterId && ready.has(id));
+}
+
+function syncLobbyReadiness(campaignId: string): void {
+  const lobby = lobbyReadiness.get(campaignId);
+  if (!lobby) return;
+
+  if (!allPlayersReady(campaignId, lobby.ready)) {
+    if (lobby.countdown) clearTimeout(lobby.countdown.timeout);
+    delete lobby.countdown;
+  } else if (!lobby.countdown) {
+    const endsAt = Date.now() + LOBBY_COUNTDOWN_MS;
+    const timeout = setTimeout(() => {
+      if (lobby.countdown?.timeout !== timeout) return;
+      delete lobby.countdown;
+      const play = getCampaignPlay(campaignId);
+      if (play.session.status === "lobby" && play.pendingOpening && !resolving.has(campaignId) &&
+        allPlayersReady(campaignId, lobby.ready)) {
+        try {
+          openSession(campaignId, play, play.pendingOpening);
+          return;
+        } catch (error) {
+          app.log.error(error, "Could not start the session");
+          broadcast(campaignId, { type: "error", message: "Could not start the session." });
+        }
+      }
+      broadcast(campaignId, { type: "lobby-readiness", lobby: lobbyView(campaignId) });
+    }, LOBBY_COUNTDOWN_MS);
+    timeout.unref();
+    lobby.countdown = { endsAt, timeout };
+  }
+
+  if (lobby.ready.size === 0) clearLobbyReadiness(campaignId);
+  broadcast(campaignId, { type: "lobby-readiness", lobby: lobbyView(campaignId) });
+}
+
+function clearPlayerReady(campaignId: string, playerId: string): void {
+  if (lobbyReadiness.get(campaignId)?.ready.delete(playerId)) syncLobbyReadiness(campaignId);
+}
+
 function computeTurn(campaignId: string): TurnInfo {
   if (resolving.has(campaignId)) {
     const narrationMessageId = sharedNarration.get(campaignId)?.messageId;
@@ -498,6 +560,7 @@ function buildState(player: Player): TableState {
     messages: getStoryPage(campaign.id, me, STORY_PAGE_SIZE).messages.map((message) => me.role === "dm" ? message : playerMessage(message)),
     turn: computeTurn(campaign.id),
     onlinePlayerIds: onlinePlayerIds(campaign.id),
+    lobby: lobbyView(campaign.id),
     play: playView(play, me.id, me.role),
     ...(me.role === "dm" && sceneImagesConfigured() && { sceneImagesEnabled: true }),
     ...(me.role === "dm" && !env.mock && { combatRulingSuggestionsEnabled: true }),
@@ -1783,6 +1846,7 @@ app.post("/api/join", async (request, reply) => {
     const token = randomUUID();
     const seatCode = uniqueSeatCode(campaign.id);
     disconnectPlayer(campaign.id, existing.id);
+    clearPlayerReady(campaign.id, existing.id);
     setPlayerToken(existing.id, token);
     setPlayerSeatCode(existing.id, seatCode);
     if (input.name && input.name !== existing.name) {
@@ -1817,6 +1881,7 @@ app.post("/api/join", async (request, reply) => {
     type: "players",
     players: getPlayers(campaign.id),
   });
+  syncLobbyReadiness(campaign.id);
 
   return { token, seatCode, state: buildState(player) };
 });
@@ -2096,6 +2161,76 @@ app.patch("/api/table/progress", async (request, reply) => {
   return playView(play, auth.player.id, auth.player.role);
 });
 
+function openSession(campaignId: string, play: CampaignPlay, pendingOpening: string): void {
+  play.session.status = "active";
+  delete play.pendingOpening;
+  play.openingDecision ??= play.pendingOpeningDecision ?? legacyOpeningDecision(pendingOpening);
+  play.pendingOpeningDecision = play.openingDecision;
+  const characters = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
+  const party = getPlayers(campaignId).flatMap(({ role, characterId }) => {
+    const character = role === "player" && characterId ? characters.get(characterId) : undefined;
+    return character ? [character] : [];
+  });
+  const content = openingWithParty(pendingOpening, party);
+  const opening = dmMessage(campaignId, content, storyNarration(content));
+  const playback = waitForNarration(opening, play);
+  if (playback) {
+    resolving.add(campaignId);
+    broadcastTurn(campaignId);
+  } else {
+    updateAutomaticDecision(campaignId, play);
+  }
+  try {
+    commitPlayUpdate(campaignId, play, opening);
+  } catch (error) {
+    sharedNarration.get(campaignId)?.finish();
+    resolving.delete(campaignId);
+    broadcastTurn(campaignId);
+    throw error;
+  }
+  clearLobbyReadiness(campaignId);
+  broadcast(campaignId, { type: "lobby-readiness", lobby: lobbyView(campaignId) });
+  if (playback) void playback.then(() => {
+    resolving.delete(campaignId);
+    broadcastTurn(campaignId);
+  }).catch((error) => app.log.error(error, "Could not open the first decision"));
+  const [backdrop, hook] = pendingOpening.split(openingHookSeparator, 2);
+  const setting = backdrop.split("**Opening scene**\n\n").at(-1);
+  illustrateAutomatically(campaignId, opening.id, [setting, hook].filter(Boolean).join("\n\n"));
+}
+
+app.patch("/api/table/ready", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const { campaign, player } = auth;
+  if (player.role !== "player") {
+    return reply.code(403).send({ error: "Only players mark themselves ready." });
+  }
+  const { ready } = z.object({ ready: z.boolean() }).parse(request.body);
+  const play = getCampaignPlay(campaign.id);
+  if (play.session.status !== "lobby") {
+    return reply.code(409).send({ error: "Readiness can only be changed in the waiting room." });
+  }
+  if (ready && !player.characterId) {
+    return reply.code(409).send({ error: "Set up your character before marking yourself ready." });
+  }
+  if (ready && !play.pendingOpening) {
+    return reply.code(409).send({ error: "The opening scene is missing." });
+  }
+  if (ready) {
+    let lobby = lobbyReadiness.get(campaign.id);
+    if (!lobby) {
+      lobby = { ready: new Set() };
+      lobbyReadiness.set(campaign.id, lobby);
+    }
+    lobby.ready.add(player.id);
+    syncLobbyReadiness(campaign.id);
+  } else {
+    clearPlayerReady(campaign.id, player.id);
+  }
+  return reply.code(204).send();
+});
+
 app.patch("/api/table/session", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -2112,39 +2247,7 @@ app.patch("/api/table/session", async (request, reply) => {
     if (status === "active") {
       const { pendingOpening } = play;
       if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
-      play.session.status = status;
-      delete play.pendingOpening;
-      play.openingDecision ??= play.pendingOpeningDecision ?? legacyOpeningDecision(pendingOpening);
-      play.pendingOpeningDecision = play.openingDecision;
-      const characters = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
-      const party = getPlayers(campaignId).flatMap(({ role, characterId }) => {
-        const character = role === "player" && characterId ? characters.get(characterId) : undefined;
-        return character ? [character] : [];
-      });
-      const content = openingWithParty(pendingOpening, party);
-      const opening = dmMessage(campaignId, content, storyNarration(content));
-      const playback = waitForNarration(opening, play);
-      if (playback) {
-        resolving.add(campaignId);
-        broadcastTurn(campaignId);
-      } else {
-        updateAutomaticDecision(campaignId, play);
-      }
-      try {
-        commitPlayUpdate(campaignId, play, opening);
-      } catch (error) {
-        sharedNarration.get(campaignId)?.finish();
-        resolving.delete(campaignId);
-        broadcastTurn(campaignId);
-        throw error;
-      }
-      if (playback) void playback.then(() => {
-        resolving.delete(campaignId);
-        broadcastTurn(campaignId);
-      }).catch((error) => app.log.error(error, "Could not open the first decision"));
-      const [backdrop, hook] = pendingOpening.split(openingHookSeparator, 2);
-      const setting = backdrop.split("**Opening scene**\n\n").at(-1);
-      illustrateAutomatically(campaignId, opening.id, [setting, hook].filter(Boolean).join("\n\n"));
+      openSession(campaignId, play, pendingOpening);
     }
     return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
   }
@@ -2675,8 +2778,11 @@ app.get("/api/table/events", async (request, reply) => {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    set?.delete(client);
-    if (set && set.size === 0) connections.delete(campaignId);
+    const wasConnected = set.delete(client);
+    if (set.size === 0 && connections.get(campaignId) === set) connections.delete(campaignId);
+    if (wasConnected && ![...set].some(({ playerId }) => playerId === client.playerId)) {
+      clearPlayerReady(campaignId, client.playerId);
+    }
     if (client.narrator && ![...(set ?? [])].some(({ narrator }) => narrator)) {
       sharedNarration.get(campaignId)?.finish();
     }
@@ -2829,6 +2935,7 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
   removeCombatantById(auth.campaign.id, character.id);
   if (character.playerId) {
     setPlayerCharacter(character.playerId, null);
+    clearPlayerReady(auth.campaign.id, character.playerId);
   }
   deleteCharacter(character.id);
   touchCampaign(auth.campaign.id);
@@ -3127,12 +3234,14 @@ app.delete("/api/table/players/:id", async (request, reply) => {
   }
   disconnectPlayer(auth.campaign.id, target.id);
   deletePlayer(target.id);
+  lobbyReadiness.get(auth.campaign.id)?.ready.delete(target.id);
   touchCampaign(auth.campaign.id);
   broadcast(auth.campaign.id, {
     type: "players",
     players: getPlayers(auth.campaign.id),
   });
   broadcastState(auth.campaign.id);
+  syncLobbyReadiness(auth.campaign.id);
   syncSceneRoster(auth.campaign.id);
   broadcastTurn(auth.campaign.id);
   return { ok: true };
@@ -4307,6 +4416,7 @@ app.delete("/api/campaigns/:id", async (request, reply) => {
   }
   deleteCampaign(id);
   clearDecisionTimer(id);
+  clearLobbyReadiness(id);
   return { ok: true };
 });
 

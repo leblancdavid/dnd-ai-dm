@@ -2,6 +2,7 @@ import { useState } from "react";
 import { SKILL_LABELS, type Character } from "@dnd/shared";
 import { characterSpells, characterWeapon, EXPLORATION_CANTRIP_EFFECTS, remainingSlots, spellSlotsFor,
   type ExplorationCantripEffect } from "@dnd/rules-engine";
+import { SpellHelp } from "./RuleHelp";
 
 interface Props {
   character: Character;
@@ -13,13 +14,23 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
   const [action, setAction] = useState("");
   const [effect, setEffect] = useState<ExplorationCantripEffect>();
   const [detail, setDetail] = useState("");
-  const spells = characterSpells(character).filter(({ key, castingTime }) => key !== "message" && castingTime !== "reaction");
-  const explorationSpell = spells.find(({ key, explorationEffects }) => explorationEffects && action === key);
+  const slotLevels = spellSlotsFor(character.className, character.level)
+    .flatMap((_, index) => remainingSlots(character, index + 1) > 0 ? [index + 1] : []);
+  const spellOptions = characterSpells(character)
+    .filter(({ key, castingTime }) => key !== "message" && castingTime !== "reaction")
+    .map((spell) => {
+      const slot = slotLevels.find((level) => level >= spell.level);
+      const unavailable = spell.level > 0 && slot === undefined;
+      const slotText = spell.level === 0 ? "cantrip" : unavailable ? "no slots left" : `level ${slot} slot`;
+      const casting = spell.level > 0 && slot !== undefined ? ` using a level ${slot} slot` : "";
+      const value = spell.explorationEffects ? spell.key : `I cast ${spell.name}${casting}.`;
+      return { spell, value, slotText, unavailable };
+    });
+  const selectedSpell = spellOptions.find(({ value }) => value === action)?.spell;
+  const explorationSpell = selectedSpell?.explorationEffects ? selectedSpell : undefined;
   const effects = explorationSpell?.explorationEffects ?? [];
   const effectKey = effects.length === 1 ? effects[0] : effect;
   const selectedEffect = effectKey && effects.includes(effectKey) ? EXPLORATION_CANTRIP_EFFECTS[effectKey] : undefined;
-  const slotLevels = spellSlotsFor(character.className, character.level)
-    .flatMap((_, index) => remainingSlots(character, index + 1) > 0 ? [index + 1] : []);
   const weapon = characterWeapon(character);
 
   return (
@@ -42,20 +53,11 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             setDetail("");
           }}>
             <option value="">Choose a spell, skill, or weapon…</option>
-            {spells.length > 0 && (
+            {spellOptions.length > 0 && (
               <optgroup label="Cast a spell">
-                {spells.map((spell) => {
-                  const slot = slotLevels.find((level) => level >= spell.level);
-                  const unavailable = spell.level > 0 && slot === undefined;
-                  const slotText = spell.level === 0 ? "cantrip" : unavailable ? "no slots left" : `level ${slot} slot`;
-                  const casting = spell.level > 0 && slot !== undefined ? ` using a level ${slot} slot` : "";
-                  return (
-                    <option key={spell.key} disabled={unavailable}
-                      value={spell.explorationEffects ? spell.key : `I cast ${spell.name}${casting}.`}>
-                      {spell.name} ({slotText})
-                    </option>
-                  );
-                })}
+                {spellOptions.map(({ spell, value, slotText, unavailable }) => (
+                  <option key={spell.key} disabled={unavailable} value={value}>{spell.name} ({slotText})</option>
+                ))}
               </optgroup>
             )}
             {character.skills.length > 0 && (
@@ -70,6 +72,9 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             </optgroup>
           </select>
         </label>
+        {selectedSpell && <div className="rule-help-row">
+          <span className="small">{selectedSpell.name}</span> <SpellHelp spell={selectedSpell} />
+        </div>}
         {explorationSpell && (
           <>
             <label className="field">

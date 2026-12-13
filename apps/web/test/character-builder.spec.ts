@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { characterNamePools, type Character, type SessionResponse } from "@dnd/shared";
+import { SPELLS } from "@dnd/rules-engine";
 
 test.use({
   baseURL: async ({}, use) => {
@@ -17,6 +18,7 @@ async function joinBuilder(page: Page, request: APIRequestContext, level = 1) {
   await page.getByLabel("Your name").fill("Robin");
   await page.getByRole("button", { name: "Join the table" }).click();
   await page.getByRole("tab", { name: "Character" }).click();
+  return host;
 }
 
 test("guided build preserves choices when going back and saves the reviewed character", async ({ page, request }) => {
@@ -33,8 +35,9 @@ test("guided build preserves choices when going back and saves the reviewed char
   await page.getByText("Customize ability scores").click();
   await page.getByLabel("Dexterity base score").selectOption("14");
   await next.click();
-  await page.getByRole("button", { name: "Random profile", exact: true }).click();
-  await expect(page.getByLabel("Appearance (optional)")).not.toHaveValue("");
+  await expect(page.getByLabel("Appearance (optional)")).toHaveValue(/\S/);
+  await expect(page.getByLabel("Public background (optional)")).toHaveValue(/\S/);
+  await expect(page.getByLabel("Backstory (optional)")).toHaveValue(/\S/);
   await page.getByLabel("Appearance (optional)").fill("A silver clasp holds their cloak.");
   await page.getByLabel("Public background (optional)").fill("They worked on the river ferries.");
   await page.getByLabel("Backstory (optional)").fill("Looking for a missing sibling.");
@@ -86,11 +89,73 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
     proficiencyBonus: 3,
     asiTaken: 1,
     abilities: { int: 18 },
+    backstory: expect.stringMatching(/\S/),
+    profile: { appearance: expect.stringMatching(/\S/), background: expect.stringMatching(/\S/) },
   });
   expect(character.hp).toBe(character.maxHp);
   expect(new Set(character.skills).size).toBe(4);
   expect(character.preparedSpells.length).toBeGreaterThan(0);
-  await expect(page.locator(".sheet").getByRole("heading", { name: character.name })).toBeVisible();
+  const sheet = page.locator(".sheet");
+  await expect(sheet.getByRole("heading", { name: character.name })).toBeVisible();
+  const spell = SPELLS[character.preparedSpells[0]];
+  const sheetHelp = sheet.getByRole("button", { name: `About ${spell.name}`, exact: true });
+  await sheetHelp.focus();
+  await sheetHelp.press("Enter");
+  await expect(sheet.getByText(spell.description, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet.getByText(spell.description, { exact: true })).toBeHidden();
+
+  const preparation = page.locator(".prepared-option").filter({
+    has: page.getByRole("button", { name: `About ${spell.name}`, exact: true }),
+  });
+  const checkbox = preparation.getByRole("checkbox");
+  await expect(checkbox).toBeChecked();
+  await preparation.getByRole("button", { name: `About ${spell.name}`, exact: true }).click();
+  await expect(preparation.getByText(spell.description, { exact: true })).toBeVisible();
+  await expect(checkbox).toBeChecked();
+});
+
+test("the waiting room starts only after all players stay ready for the countdown", async ({ page, request }) => {
+  const host = await joinBuilder(page, request);
+  const joined = await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Rowan" },
+  });
+  expect(joined.ok()).toBe(true);
+  const other: SessionResponse = await joined.json();
+  const headers = { Authorization: `Bearer ${other.token}` };
+  const otherCharacter = await request.post("/api/table/characters", {
+    headers, data: { name: "Rowan", ancestry: "Human", className: "fighter", gender: "male" },
+  });
+  expect(otherCharacter.ok(), await otherCharacter.text()).toBe(true);
+
+  await page.getByRole("button", { name: "Quick build", exact: true }).click();
+  await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("female");
+  await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("human");
+  await page.getByRole("button", { name: "Create character", exact: true }).click();
+  await page.getByRole("tab", { name: "Waiting room" }).click();
+
+  const ready = page.getByRole("button", { name: "Ready", exact: true });
+  const cancel = page.getByRole("button", { name: "Cancel ready", exact: true });
+  const timer = page.getByRole("timer");
+  await ready.click();
+  await expect(page.getByText("1 of 2 players ready.")).toBeVisible();
+  await expect(timer).toHaveCount(0);
+
+  const otherReady = await request.patch("/api/table/ready", { headers, data: { ready: true } });
+  expect(otherReady.ok()).toBe(true);
+  await expect(timer).toHaveText(/Starting in \d+s/);
+  const firstCountdown = (await (await request.get("/api/table", { headers })).json()) as SessionResponse["state"];
+  expect(firstCountdown.lobby.countdown!.endsAt - firstCountdown.lobby.countdown!.serverTime).toBeGreaterThan(8_000);
+  await cancel.click();
+  await expect(page.getByText("1 of 2 players ready.")).toBeVisible();
+  await expect(timer).toHaveCount(0);
+
+  await ready.click();
+  await expect(timer).toHaveText(/Starting in \d+s/);
+  const secondCountdown = (await (await request.get("/api/table", { headers })).json()) as SessionResponse["state"];
+  expect(secondCountdown.lobby.countdown!.endsAt).toBeGreaterThan(firstCountdown.lobby.countdown!.endsAt);
+  await expect(page.getByText("The session has started.")).toBeVisible({ timeout: 12_000 });
+  await expect(page.locator(".story-column")).toBeVisible();
 });
 
 test("random profiles follow ancestry while preserving player edits", async ({ page, request }) => {

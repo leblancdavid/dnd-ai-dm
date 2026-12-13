@@ -26,7 +26,9 @@ import {
   xpToNextLevel,
 } from "@dnd/rules-engine";
 import { lifeLabel, mod, signed } from "../format";
+import { characterClassAbilityHelp } from "../class-ability-help";
 import { CharacterProfileDetails } from "./CharacterProfile";
+import RuleHelp, { SpellHelp } from "./RuleHelp";
 
 interface Props {
   character: Character;
@@ -52,6 +54,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
   const spellAttack = spellAttackBonus(character);
   const pendingAsis = pendingAbilityIncreases(character);
   const feats = character.feats ?? [];
+  const classAbilities = characterClassAbilityHelp(character);
   const passivePerception = passiveSkillScore(character, "perception");
   const passiveInvestigation = passiveSkillScore(character, "investigation");
 
@@ -196,6 +199,19 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
         </p>
       </div>
 
+      {classAbilities.length > 0 && (
+        <div className="sheet-line">
+          <span>Class abilities</span>
+          <p className="spell-list">
+            {classAbilities.map(({ name, description }) => (
+              <span key={name} className="spell-chip">
+                {name} <RuleHelp name={name} description={description} />
+              </span>
+            ))}
+          </p>
+        </div>
+      )}
+
       {feats.length > 0 && (
         <div className="sheet-line">
           <span>Feats</span>
@@ -241,16 +257,8 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
           <span>Spells</span>
           <p className="spell-list">
             {spells.map((spell) => (
-              <span
-                key={spell.key}
-                className={`spell-chip spell-level-${spell.level}`}
-                title={`${
-                  spell.level === 0
-                    ? "Cantrip"
-                    : `Level ${spell.level} ${spell.school}`
-                } · ${spell.range} · ${spell.description}`}
-              >
-                {spell.name}
+              <span key={spell.key} className={`spell-chip spell-level-${spell.level}`}>
+                {spell.name} <SpellHelp spell={spell} />
               </span>
             ))}
           </p>

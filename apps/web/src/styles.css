@@ -2887,9 +2887,64 @@ button:disabled {
   gap: 4px;
 }
 
+.rule-help-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rule-help {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--line-bright);
+  border-radius: 50%;
+  background: var(--recess);
+  color: var(--gold);
+  font: 600 0.75rem var(--ui-font);
+  cursor: help;
+}
+
+.rule-help:hover,
+.rule-help:focus-visible {
+  border-color: var(--gold);
+}
+
+.rule-help-popover {
+  position: fixed;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  box-sizing: border-box;
+  width: min(19rem, calc(100vw - 1rem));
+  max-height: min(18rem, 70vh);
+  overflow: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--line-bright);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 18px #0004;
+  font: 0.875rem/1.45 var(--ui-font);
+  letter-spacing: normal;
+  text-align: start;
+  white-space: normal;
+}
+
+.rule-help-popover > * {
+  display: block;
+}
+
+.rule-help-popover > * + * {
+  margin-top: 0.35rem;
+}
+
 .spell-chip {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 2px 7px;
   font-family: var(--ui-font);
   font-size: 0.65625rem;
@@ -4292,10 +4347,19 @@ button:disabled {
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--recess);
-  cursor: pointer;
   font-family: var(--ui-font);
   font-size: 0.65625rem;
   color: var(--text-soft);
+}
+
+.prepared-option label {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+  cursor: pointer;
 }
 
 .prepared-option:hover {
@@ -4309,11 +4373,13 @@ button:disabled {
 
 .prepared-option input {
   accent-color: var(--gold);
+  margin-inline: 0;
 }
 
 .prepared-name {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .prepared-level {

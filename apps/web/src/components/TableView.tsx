@@ -181,6 +181,7 @@ export default function TableView({ session, onLeave }: Props) {
   const sharedAudio = state?.me.role === "player" &&
     Boolean(state.play.session.dmOnlyNarration || state.play.session.streamMode);
   const secondsLeft = useDecisionCountdown(state?.play.session.decision?.timer);
+  const lobbySecondsLeft = useDecisionCountdown(state?.lobby.countdown ?? undefined);
 
   useEffect(() => {
     if (readAloud && !sharedAudio && sessionStatus === "lobby") {
@@ -444,6 +445,10 @@ export default function TableView({ session, onLeave }: Props) {
               ? { ...previous, onlinePlayerIds: event.onlinePlayerIds }
               : previous,
           );
+          break;
+        }
+        case "lobby-readiness": {
+          setState((previous) => previous && { ...previous, lobby: event.lobby });
           break;
         }
         case "players": {
@@ -794,7 +799,7 @@ export default function TableView({ session, onLeave }: Props) {
   }
 
   let placeholder = myCharacter ? `What does ${myCharacter.name} do?` : "What do you do?";
-  if (paused) placeholder = inLobby ? "Waiting for the host to start." : "The session is paused.";
+  if (paused) placeholder = inLobby ? "Waiting for the session to start." : "The session is paused.";
   else if (resolving) placeholder = "The table is resolving…";
   else if (proposal && isMyTurn) placeholder = "Your proposal is waiting for the host.";
   else if (!canAct) placeholder = "Waiting for your turn…";
@@ -1044,13 +1049,33 @@ export default function TableView({ session, onLeave }: Props) {
     />
   );
 
+  const readyPlayerIds = state.lobby.readyPlayerIds;
+  const amReady = readyPlayerIds.includes(state.me.id);
+  const readiness = (
+    <div>
+      <p role="status">
+        {lobbySecondsLeft === null
+          ? `${readyPlayerIds.length} of ${tablePlayers.length} players ready.`
+          : "Everyone is ready."}
+      </p>
+      {lobbySecondsLeft !== null && (
+        <p><span className="decision-countdown" role="timer">
+          {lobbySecondsLeft > 0 ? `Starting in ${lobbySecondsLeft}s` : "Starting…"}
+        </span></p>
+      )}
+    </div>
+  );
+
   const inviteCard = (
     <section className={`panel join-panel${inLobby ? " waiting-room-card" : ""}`}>
       <header className="panel-head">
         <h2>{inLobby ? "Waiting room" : "Invite the table"}</h2>
       </header>
       {inLobby && (
-        <p role="status">{connectedPlayers} of {tablePlayers.length} joined players connected.</p>
+        <>
+          <p role="status">{connectedPlayers} of {tablePlayers.length} joined players connected.</p>
+          {readiness}
+        </>
       )}
       <button
         type="button"
@@ -1105,13 +1130,22 @@ export default function TableView({ session, onLeave }: Props) {
       <header className="panel-head">
         <h2>{myCharacter ? "Ready to play" : "Set up your character"}</h2>
       </header>
-      <p role="status">
-        {myCharacter ? `${myCharacter.name} is ready. Waiting for the host to start the session.`
-          : "Create your character while you wait for the host to start the session."}
+      <p>
+        {myCharacter ? "The session starts in 10 seconds once everyone is ready. The DM can also start it at any time."
+          : "Set up your character before marking yourself ready."}
       </p>
-      <button type="button" className="primary-button" onClick={() => setTab("Character")}>
-        {myCharacter ? "View character" : "Set up character"}
-      </button>
+      {readiness}
+      <div className="editor-actions">
+        {myCharacter && (
+          <button type="button" className="primary-button" disabled={busy || connection !== "live"}
+            onClick={() => void runControl(() => api.setReady(session.token, !amReady))}>
+            {amReady ? "Cancel ready" : "Ready"}
+          </button>
+        )}
+        <button type="button" className={myCharacter ? "ghost-button" : "primary-button"} onClick={() => setTab("Character")}>
+          {myCharacter ? "View character" : "Set up character"}
+        </button>
+      </div>
     </section>
   );
 

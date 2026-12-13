@@ -63,6 +63,8 @@ import {
 import CombatEnemyOptions, { combatEnemyLabels } from "./CombatEnemyOptions";
 import LayOnHandsControls from "./LayOnHandsControls";
 import DieIcon from "./DieIcon";
+import RuleHelp, { SpellHelp } from "./RuleHelp";
+import { classAbilityHelp } from "../class-ability-help";
 
 const categories = ["Attacks", "Spells", "Class abilities", "Defense & movement", "Support & items"] as const;
 
@@ -70,19 +72,23 @@ function targetHealth(target: Combatant) {
   return target.kind === "monster" ? combatantReadiness(target) : `${target.hp}/${target.maxHp} HP`;
 }
 
-function DescribedAction({ children, description, disabled, onClick }: {
+function DescribedAction({ children, description, helpName, disabled, onClick }: {
   children: ReactNode;
   description: string;
+  helpName?: string;
   disabled?: boolean;
   onClick: () => void;
 }) {
   const descriptionId = useId();
   return (
     <div className="combat-action-detail">
-      <button className="ghost-button" type="button" aria-describedby={descriptionId} disabled={disabled} onClick={onClick}>
-        {children}
-      </button>
-      <p className="small" id={descriptionId}>{description}</p>
+      <div className="rule-help-row">
+        <button className="ghost-button" type="button" aria-describedby={descriptionId} disabled={disabled} onClick={onClick}>
+          {children}
+        </button>
+        {helpName && <RuleHelp name={helpName} description={description} descriptionId={descriptionId} />}
+      </div>
+      {!helpName && <p className="small" id={descriptionId}>{description}</p>}
     </div>
   );
 }
@@ -476,35 +482,37 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         </DescribedAction>
       )}
       {category === "Class abilities" && <>
-      {!["fighter", "paladin", "barbarian", "bard"].includes(character.className) && (
-        <p className="small">{cunningAction
-          ? "Cunning Action lets you Dash, Disengage, or Hide as a bonus action under Defense & movement."
-          : "No class actions available here."}</p>
-      )}
+      {cunningAction ? (
+        <div className="rule-help-row">
+          <p className="small">Use Cunning Action under Defense &amp; movement.</p>
+          <RuleHelp name="Cunning Action" description={classAbilityHelp.cunningAction} />
+        </div>
+      ) : !["fighter", "paladin", "barbarian", "bard"].includes(character.className) && (
+         <p className="small">No class actions available here.</p>
+       )}
       {character.className === "fighter" && character.level >= 2 && (
-        <DescribedAction description="Gain one extra action this turn without spending your bonus action. Uses return after a short or long rest."
+        <DescribedAction helpName="Action Surge" description={classAbilityHelp.actionSurge}
           disabled={disabled || turn.actionSurged || surgeRemaining === 0}
-          onClick={() => onAction({ kind: "action-surge", turnId: turn.id })}>
+           onClick={() => onAction({ kind: "action-surge", turnId: turn.id })}>
           {turn.actionSurged ? "Action Surge used this turn" : `Action Surge (${surgeRemaining} left)`}
         </DescribedAction>
       )}
       {character.className === "paladin" && actor && (
         <div className="combat-action-detail">
-          <p className="small">Use an action to restore HP to yourself or an ally within 5 feet. Each point spent from your pool restores 1 HP.</p>
           <LayOnHandsControls targets={layOnHandsTargets(combat, actor)} remaining={layOnHandsRemaining(character)}
             disabled={disabled || !actionAvailable}
             onHeal={(targetId, points) => onAction({ kind: "lay-on-hands", turnId: turn.id, targetId, points })} />
         </div>
       )}
       {character.className === "fighter" && (
-        <DescribedAction description={`Regain 1d10 + ${character.level} HP (your fighter level). Recharges after a short or long rest.`}
+        <DescribedAction helpName="Second Wind" description={classAbilityHelp.secondWind(character.level)}
           disabled={disabled || bonusUsed || !injured || supplies.secondWindSpent} onClick={() => onAction({ kind: "second-wind", turnId: turn.id })}>
           {supplies.secondWindSpent ? "Second Wind (rest to restore)" : "Second Wind (bonus action)"}
         </DescribedAction>
       )}
       {character.className === "barbarian" && (
-        <DescribedAction description={actor?.rage ? "End your rage and its bonuses early."
-          : `Deal +${rageDamage(character.level)} damage with Strength-based melee weapon attacks and resist bludgeoning, piercing, and slashing damage. You can’t cast or concentrate on spells while raging.`}
+        <DescribedAction helpName={actor?.rage ? "End Rage" : "Rage"}
+          description={actor?.rage ? "End your rage and its bonuses early as a bonus action." : classAbilityHelp.rage(character.level)}
           disabled={disabled || bonusUsed || (!actor?.rage && rageRemaining === 0)}
           onClick={() => onAction({ kind: actor?.rage ? "end-rage" : "rage", turnId: turn.id })}>
           {actor?.rage ? "End Rage (bonus action)" : `Rage (bonus action · ${Number.isFinite(rageRemaining) ? rageRemaining : "unlimited"} left)`}
@@ -520,7 +528,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
               {bardTargets.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
-          <DescribedAction description="Give an ally who can hear you within 60 feet a die they can add to one attack roll, ability check, or saving throw that supports it."
+          <DescribedAction helpName="Bardic Inspiration" description={classAbilityHelp.inspiration(character.level)}
             disabled={disabled || bonusUsed || !bardUses || !bardTarget}
             onClick={() => bardTarget && onAction({ kind: "inspire", turnId: turn.id, targetId: bardTarget.id })}>
             Inspire (bonus action)
@@ -626,20 +634,26 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         </label>
         {spell && (
           <div className="combat-action-detail" aria-live="polite">
-            <p className="small muted">
-              {spell.level ? `Level ${spell.level}` : "Cantrip"} · {spell.castingTime} · Range: {spell.range} · Duration: {spell.duration}
-              {spell.concentration && !spell.duration.toLowerCase().includes("concentration") && " · Concentration"}
-            </p>
+            <div className="rule-help-row">
+              <p className="small muted">
+                {spell.level ? `Level ${spell.level}` : "Cantrip"} · {spell.castingTime} · Range: {spell.range} · Duration: {spell.duration}
+                {spell.concentration && !spell.duration.toLowerCase().includes("concentration") && " · Concentration"}
+              </p>
+              <SpellHelp spell={spell} />
+            </div>
             <p className="small">{spell.description}</p>
           </div>
         )}
         {actionDescription && <p className="combat-action-detail small" aria-live="polite">{actionDescription}</p>}
         {choice === "attack" && canBeReckless && !turn.weaponAttacks && (
-          <label>
-            <input type="checkbox" checked={reckless} disabled={disabled || !budget.ok}
-              onChange={(event) => setReckless(event.target.checked)} />
-            {" "}Reckless Attack (advantage on this attack; incoming attacks have advantage until your next turn)
-          </label>
+          <div className="rule-help-row">
+            <label>
+              <input type="checkbox" checked={reckless} disabled={disabled || !budget.ok}
+                onChange={(event) => setReckless(event.target.checked)} />
+              {" "}Reckless Attack
+            </label>
+            <RuleHelp name="Reckless Attack" description={classAbilityHelp.recklessAttack} />
+          </div>
         )}
          {areaSpell && (
           <label className="field">

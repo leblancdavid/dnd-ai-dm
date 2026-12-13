@@ -9,6 +9,7 @@ import {
   preparableSpellsFor,
 } from "@dnd/rules-engine";
 import { api } from "../api";
+import { SpellHelp } from "./RuleHelp";
 
 interface Props {
   token: string;
@@ -108,12 +109,15 @@ export default function PreparedSpellsPanel({
             {availableCantrips.map((spell) => {
               const checked = selectedCantrips.includes(spell.key);
               return (
-                <label key={spell.key} className={`prepared-option${checked ? " chosen" : ""}`} title={spell.description}>
-                  <input type="checkbox" checked={checked} disabled={!checked && selectedCantrips.length >= cantripCap}
-                    onChange={() => setSelectedCantrips((current) => checked
-                      ? current.filter((key) => key !== spell.key) : [...current, spell.key])} />
-                  <span className="prepared-name">{spell.name}</span>
-                </label>
+                <div key={spell.key} className={`prepared-option${checked ? " chosen" : ""}`}>
+                  <label>
+                    <input type="checkbox" checked={checked} disabled={!checked && selectedCantrips.length >= cantripCap}
+                      onChange={() => setSelectedCantrips((current) => checked
+                        ? current.filter((key) => key !== spell.key) : [...current, spell.key])} />
+                    <span className="prepared-name">{spell.name}</span>
+                  </label>
+                  <SpellHelp spell={spell} />
+                </div>
               );
             })}
           </div>
@@ -126,20 +130,19 @@ export default function PreparedSpellsPanel({
           {options.map((spell) => {
             const checked = selected.includes(spell.key);
             return (
-              <label
-                key={spell.key}
-                className={`prepared-option${checked ? " chosen" : ""}`}
-                title={`${spell.school} · ${spell.range} · ${spell.description}`}
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggle(spell.key)}
-                  disabled={!checked && selected.length >= cap}
-                />
-                <span className="prepared-name">{spell.name}</span>
-                <span className="prepared-level">L{spell.level}</span>
-              </label>
+              <div key={spell.key} className={`prepared-option${checked ? " chosen" : ""}`}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggle(spell.key)}
+                    disabled={!checked && selected.length >= cap}
+                  />
+                  <span className="prepared-name">{spell.name}</span>
+                  <span className="prepared-level">L{spell.level}</span>
+                </label>
+                <SpellHelp spell={spell} />
+              </div>
             );
           })}
         </div>

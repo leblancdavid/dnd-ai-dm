@@ -33,10 +33,11 @@ import {
   walkingSpeedFor,
 } from "@dnd/rules-engine";
 import { api } from "../api";
-import { characterProfileAppearance, characterProfileBackground, randomCharacterProfile } from "../character-profiles";
+import { characterProfileAppearance, characterProfileBackground, randomCharacterBackstory, randomCharacterProfile } from "../character-profiles";
 import { mod, signed } from "../format";
 import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
 import { CharacterGenderField } from "./CharacterGenderField";
+import { SpellHelp } from "./RuleHelp";
 
 const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
 const STEPS = ["Basics", "Ability scores", "Skills & story", "Review"] as const;
@@ -69,10 +70,12 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [pointBuy, setPointBuy] = useState<AbilityScores>({ str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8 });
   const [rolls, setRolls] = useState<Partial<Record<ClassName, AbilityScores>>>({});
   const [assigned, setAssigned] = useState<AbilityScores>();
-  const [backstory, setBackstory] = useState("");
+  const [backstory, setBackstory] = useState(randomCharacterBackstory);
   const [profileDraft, setProfileDraft] = useState<CharacterProfile>({});
-  const [appearanceVariant, setAppearanceVariant] = useState<number>();
-  const [backgroundVariant, setBackgroundVariant] = useState<number>();
+  const [{ appearanceVariant, backgroundVariant }, setProfileVariants] = useState<{
+    appearanceVariant?: number;
+    backgroundVariant?: number;
+  }>(() => randomCharacterProfile("human"));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -114,7 +117,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     abilityMethod: quick ? undefined : method,
     lineage,
     classSkills,
-    backstory: quick ? undefined : backstory.trim() || undefined,
+    backstory: backstory.trim() || undefined,
     profile,
   };
   const preview = createCharacterDraft(input);
@@ -123,16 +126,16 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const atReview = step === STEPS.length - 1;
 
   const updateProfile = (next: CharacterProfile) => {
-    if (next.appearance !== profile.appearance) setAppearanceVariant(undefined);
-    if (next.background !== profile.background) setBackgroundVariant(undefined);
+    setProfileVariants({
+      appearanceVariant: next.appearance === profile.appearance ? appearanceVariant : undefined,
+      backgroundVariant: next.background === profile.background ? backgroundVariant : undefined,
+    });
     setProfileDraft(next);
   };
 
   const rollProfile = () => {
     if (submitting) return;
-    const rolled = randomCharacterProfile(profileAncestry, profile, gender);
-    setAppearanceVariant(rolled.appearanceVariant);
-    setBackgroundVariant(rolled.backgroundVariant);
+    setProfileVariants(randomCharacterProfile(profileAncestry, profile, gender));
     setProfileDraft({});
   };
 
@@ -176,6 +179,22 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
       setSubmitting(false);
     }
   };
+
+  const profileFields = (
+    <>
+      <CharacterProfileFields profile={profile} onChange={updateProfile} onRandomize={rollProfile} />
+      <label className="field">
+        <span>Backstory (optional)</span>
+        <textarea
+          value={backstory}
+          onChange={(event) => setBackstory(event.target.value)}
+          rows={3}
+          maxLength={2000}
+          placeholder="More about your hero's past. This won't be read at the opening."
+        />
+      </label>
+    </>
+  );
 
   return (
     <form className="creator" onSubmit={(event) => void submit(event)}>
@@ -272,7 +291,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
       {quick && (
         <details className="creator-options">
           <summary>Character profile (optional)</summary>
-          <CharacterProfileFields profile={profile} onChange={updateProfile} onRandomize={rollProfile} />
+          {profileFields}
         </details>
       )}
 
@@ -390,17 +409,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
             ))}
           </div>
         </details>
-        <CharacterProfileFields profile={profile} onChange={updateProfile} onRandomize={rollProfile} />
-        <label className="field">
-          <span>Backstory (optional)</span>
-          <textarea
-            value={backstory}
-            onChange={(event) => setBackstory(event.target.value)}
-            rows={3}
-            maxLength={2000}
-            placeholder="More about your hero's past. This won't be read at the opening."
-          />
-        </label>
+        {profileFields}
       </>}
 
       {((quick && ancestryChoice) || atReview) && <>
@@ -416,7 +425,14 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           <p className="muted small">{ABILITIES.map((ability) => `${ability.toUpperCase()} ${preview.abilities[ability]}`).join(" · ")}</p>
           <p className="muted small">Skills: {preview.skills.map((skill) => SKILL_LABELS[skill]).join(", ")}.</p>
           {preview.preparedSpells.length > 0 && (
-            <p className="muted small">Starting spells: {preview.preparedSpells.map((key) => SPELLS[key].name).join(", ")}.</p>
+            <div>
+              <p className="muted small">Starting spells</p>
+              <p className="spell-list">
+                {preview.preparedSpells.map((key) => (
+                  <span key={key} className="spell-chip">{SPELLS[key].name} <SpellHelp spell={SPELLS[key]} /></span>
+                ))}
+              </p>
+            </div>
           )}
           <CharacterProfileDetails profile={profile} />
           {backstory.trim() && <p className="muted small creator-backstory">{backstory.trim()}</p>}

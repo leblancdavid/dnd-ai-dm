@@ -261,6 +261,14 @@ export const api = {
       token,
     ),
 
+  setReady: async (token: string, ready: boolean) => {
+    await checkResponse(await fetch("/api/table/ready", {
+      method: "PATCH",
+      headers: { ...authHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ ready }),
+    }));
+  },
+
   restartStory: async (token: string) => {
     await checkResponse(await fetch("/api/table/story/restart", {
       method: "POST", headers: authHeaders(token),
