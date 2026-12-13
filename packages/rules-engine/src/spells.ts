@@ -431,6 +431,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
     attackType: "melee",
     damage: "3d10",
     damageType: "necrotic",
+    upcastDice: 1,
     description: "Necrotic energy withers a creature at the caster's touch.",
   },
   shield_of_faith: {
