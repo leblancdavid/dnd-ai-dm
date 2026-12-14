@@ -10,6 +10,7 @@ import {
   rollDice,
   rollExpression,
   savingThrow,
+  type Roll,
   type RollMode,
   type D20Result,
   type Rng,
@@ -50,7 +51,7 @@ import {
   retreatMovementCost,
   zoneDistance,
 } from "./encounter-layout";
-import { SPELLS, areaUpcastDamageTypes, spellAreaDamageExpressions, spellDamageExpression, spellDamageRoll, spellHealingRoll, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesZones, type Spell } from "./spells";
+import { SPELLS, areaUpcastDamageTypes, spellAreaDamageExpressions, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesZones, type Spell } from "./spells";
 import { monsterSpellOptions, monsterSlotsAfterCast, type MonsterSpellChoice } from "./monster-spells";
 import { clearCombatConditions, combatConditions, hasWakeableSleep, inflictMonsterAilment, reconcileSpellConditions, renewHeroism, resolveEndTurnConditionSaves, wakeCreature, type ConditionSave } from "./spell-conditions";
 import { damageHero, healingBlocked, healHero, isDying, lifeAtZero, rollDeathSave } from "./vitality";
@@ -1132,6 +1133,7 @@ export interface MonsterTurnResult {
   recharge?: { monsterId: string; ability: string; roll: ReturnType<typeof rollExpression>; recharged: boolean };
   breath?: {
     monsterId: string;
+    dartRolls?: { targetId: string; name: string; roll: Roll; blocked: boolean }[];
     ability: string;
     dc: number;
     damageRoll?: ReturnType<typeof rollExpression>;
@@ -2746,12 +2748,14 @@ function resolveMonsterSpell(
     resolution.healing = healing;
     summary = `${target.name} regains ${recipient.hp - target.hp} HP (${recipient.hp}/${recipient.maxHp} HP).`;
   } else if (spell.group?.kind === "darts" && spell.damage) {
-    const darts = spellTargetCount(spell, casting.level, slotLevel);
-    const damageRoll = rollExpression(spell.damage, rng);
-    const amount = target.shielded ? 0 : darts * monsterAttackDamage(damageRoll.total, difficulty);
+    const { damageRoll, rolls } = spellDartRolls(spell, casting.level, slotLevel, rng);
+    const darts = rolls.length;
+    const blocked = Boolean(target.shielded);
+    const amount = blocked ? 0 : rolls.reduce((total, roll) => total + monsterAttackDamage(roll.total, difficulty), 0);
     const aftermath = resolveCombatDamage(target, amount, false, rng, spell.damageType, state);
     recipient = aftermath.target;
-    Object.assign(resolution, { darts, damageRoll, damage: aftermath.damage, concentration: aftermath.concentration });
+    const dartRolls = rolls.map((roll) => ({ targetId: target.id, name: target.name, roll, blocked }));
+    Object.assign(resolution, { darts, dartRolls, damageRoll, damage: aftermath.damage, concentration: aftermath.concentration });
     summary = `${target.name} takes ${aftermath.damage} force damage from ${darts} darts.${describeDamageEffects(target.name, aftermath)}`;
   } else if (spell.resolution === "kill") {
     const warded = target.deathWardExpiresRound !== undefined;

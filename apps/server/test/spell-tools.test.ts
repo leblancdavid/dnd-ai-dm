@@ -66,6 +66,7 @@ interface ToolResult {
   slotLevel?: number;
   targetHp?: number | null;
   attack?: { attack: { mode: string } };
+  dartRolls?: unknown;
 }
 
 async function run(
@@ -686,15 +687,22 @@ describe("cast_spell tool", () => {
       combat.combatants[0], goblin, { ...goblin, id: "mon-2", shielded: true }, { ...goblin, id: "mon-3" },
     ];
     const h = harness([wizard], { combat, actingId: wizard.id });
-    const random = t.mock.method(Math, "random", () => 0.5);
+    const faces = [0, 0.25, 0.5, 0.75];
+    let next = 0;
+    const random = t.mock.method(Math, "random", () => faces[next++]);
     const cast = (targetIds: string[]) => run(h.tools, "cast_spell", {
       spell: "magic_missile", slotLevel: 2, targetIds,
     });
     assert.equal((await cast(["mon-1", "mon-2", "mon-1"])).ok, false);
     assert.equal(random.mock.callCount(), 0);
-    assert.equal((await cast(["mon-1", "mon-2", "mon-1", "mon-3"])).ok, true);
-    assert.equal(random.mock.callCount(), 1);
-    assert.deepEqual(h.combat()?.combatants.slice(1).map(({ hp }) => hp), [12, 20, 16]);
+    const result = await cast(["mon-1", "mon-2", "mon-1", "mon-3"]);
+    assert.equal(result.ok, true);
+    assert.equal(random.mock.callCount(), 4);
+    assert.deepEqual(result.dartRolls, ["mon-1", "mon-2", "mon-1", "mon-3"].map((targetId, index) => ({
+      targetId, name: goblin.name, blocked: index === 1,
+      roll: { count: 1, sides: 4, modifier: 1, expression: "1d4+1", rolls: [index + 1], total: index + 2 },
+    })));
+    assert.deepEqual(h.combat()?.combatants.slice(1).map(({ hp }) => hp), [14, 20, 15]);
     assert.equal(h.party()[0].slotsUsed[1], 1);
   });
 

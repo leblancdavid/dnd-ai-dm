@@ -1428,24 +1428,25 @@ button:disabled {
   overflow: hidden;
 }
 
-.dm-story-content {
-  display: contents;
-}
-
-.player-story-reading.table-layout {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 100%;
+.dm-table-controls {
+  flex: 0 0 auto;
+  max-height: 56%;
   overflow-y: auto;
+  border-bottom: 1px solid var(--line);
 }
 
-.table-workspace:has(.player-story-reading:not([hidden])) .encounter-jump {
-  display: inline-flex;
+.latest-roll {
+  padding: 10px 14px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--recess);
 }
 
-.player-story-reading .sidebar {
-  height: auto;
-  overflow: visible;
-}
+.latest-roll h3 { font-size: 0.95rem; margin-bottom: 6px; }
+.latest-roll .roll-results { display: grid; }
+.player-waiting { text-align: center; }
+.inline-prompt > * + * { margin-top: 10px; }
 
 .player-transcript-toolbar {
   display: flex;
@@ -1453,9 +1454,8 @@ button:disabled {
   align-items: center;
   gap: 4px 10px;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
+  border-top: 1px solid var(--line);
   background: var(--recess);
-  z-index: 1;
 }
 
 .player-transcript-toolbar .story-narration {
@@ -1478,9 +1478,10 @@ button:disabled {
 
 .player-transcript {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   min-height: 0;
+  max-height: min(32%, 16rem);
 }
 
 .player-transcript-archive {
@@ -1488,9 +1489,7 @@ button:disabled {
 }
 
 .player-story-layout:not(.player-story-reading) .player-transcript {
-  flex: 0 1 auto;
-  max-height: min(28%, 10rem);
-  border-bottom: 1px solid var(--line);
+  max-height: min(18%, 7rem);
 }
 
 .player-story-layout:not(.player-story-reading) .player-transcript .story-feed,
@@ -1516,25 +1515,15 @@ button:disabled {
   z-index: 1;
 }
 
-.player-story-reading .player-story-actions {
-  flex: 0 0 auto;
-  max-height: 28%;
-  padding: 0;
-}
-
-.player-story-reading .player-story-actions:has(> .panel) {
-  padding: 8px 12px;
-}
-
 .player-story-actions > * {
-  width: min(100%, 42rem);
+  width: min(100%, 54rem);
 }
 
-.player-action-controls > h2 {
-  margin-bottom: 12px;
-  color: var(--gold-bright);
-  font-size: clamp(1.25rem, 3vw, 1.75rem);
-  text-align: center;
+.improvised-action {
+  padding: 10px 14px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
 }
 
 .player-action-controls .decision-options button {
@@ -1676,6 +1665,11 @@ button:disabled {
   margin: 12px 0 0;
 }
 
+.decision-skip {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
 .decision-progress {
   margin-top: 14px;
 }
@@ -1698,7 +1692,6 @@ button:disabled {
   border-top: 1px solid var(--line);
 }
 
-.combat-action-status,
 .combat-action-fields {
   display: flex;
   flex-wrap: wrap;
@@ -1706,13 +1699,96 @@ button:disabled {
 }
 
 .combat-action-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   align-items: baseline;
   margin-bottom: 8px;
 }
 
-.combat-action-status span {
+.combat-action-status h2 {
+  font-size: 1.2rem;
+}
+
+.combat-turn-budget {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.combat-turn-budget > div {
+  padding: 7px 10px;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-sm);
+  background: var(--gold-dim);
+}
+
+.combat-turn-budget > [data-spent="true"] {
+  border-color: var(--line);
+  background: var(--recess);
+}
+
+.combat-turn-budget dt {
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
+}
+
+.combat-turn-budget dd {
+  margin: 2px 0 0;
+  color: var(--gold-bright);
+  font-weight: 700;
+}
+
+.combat-turn-budget [data-spent="true"] dd {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+@container story-column (max-width: 420px) {
+  .combat-turn-budget {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .combat-turn-budget > :nth-child(4) {
+    grid-column: 1 / -1;
+  }
+}
+
+.combat-bonus-hint {
+  margin: 8px 0;
+}
+
+.combat-action-cost {
+  align-self: end;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-sm);
+  color: var(--gold-bright);
+}
+
+.combat-action-picker {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--recess);
+}
+
+.combat-hit-targeting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.combat-submit {
+  justify-content: space-between;
+}
+
+.combat-enemies {
+  margin-top: 12px;
 }
 
 .combat-action-fields .field {
@@ -2387,19 +2463,38 @@ button:disabled {
   font: 600 1rem var(--ui-font);
 }
 
+.dice-overlay:not(.dice-inline) {
+  width: min(32rem, calc(100% - 24px));
+  max-height: 80dvh;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.dice-inline {
+  position: static;
+  width: 100%;
+  margin-bottom: 10px;
+  box-shadow: none;
+}
+
 .dice-stage {
-  display: grid;
-  place-items: center;
-  height: 108px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  min-height: 60px;
   background: radial-gradient(ellipse at 50% 84%, var(--gold-dim), transparent 55%);
   perspective: 320px;
 }
 
 .dice-piece {
-  width: 90px;
+  width: 58px;
   overflow: visible;
   filter: drop-shadow(0 6px 6px #0005);
 }
+
+.dice-piece-discarded { opacity: 0.5; }
 
 .dice-shell { fill: var(--gold); }
 .dice-facet-light { fill: #fff3; }
@@ -2425,8 +2520,17 @@ button:disabled {
 }
 
 .dice-overlay-result {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
   min-height: 2.8rem;
   color: var(--text);
+}
+
+.dice-group {
+  min-width: 0;
+  padding: 4px;
+  overflow-wrap: anywhere;
 }
 
 .dice-result-label,
@@ -2444,17 +2548,6 @@ button:disabled {
 
 .dice-equation strong { color: var(--gold-bright); }
 .dice-modifier { color: var(--text-soft); }
-
-.dice-extra {
-  display: grid;
-  gap: 5px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-
-.dice-extra .dice-equation { font-size: 0.83rem; }
-.dice-extra small { color: var(--muted); }
 
 @media (prefers-reduced-motion: no-preference) {
   .dice-piece {
@@ -2495,7 +2588,7 @@ button:disabled {
   padding: 12px 16px 14px;
 }
 
-.dm-story-content > .composer {
+.dm-table-controls > .composer {
   padding-inline: 26px;
 }
 
@@ -3908,7 +4001,7 @@ button:disabled {
   }
 
   .story-column > :is(.story-narration, .combat-actions),
-  .dm-story-content > .composer,
+  .dm-table-controls > .composer,
   .story-feed {
     padding-inline: 12px;
   }

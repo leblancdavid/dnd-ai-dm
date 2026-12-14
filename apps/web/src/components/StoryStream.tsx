@@ -194,7 +194,7 @@ export default function StoryStream({
                   <time>{formatClock(message.createdAt)}</time>
                 </header>
               )}
-              {message.toolEvents.length > 0 && (
+              {!latestOnly && message.toolEvents.length > 0 && (
                 <div className="tool-row">
                   {message.toolEvents.map((event, index) => (
                     <ToolChip key={`${message.id}-${index}`} event={event} />
@@ -252,7 +252,7 @@ export default function StoryStream({
             <span className="message-author">Dungeon Master</span>
             <span className="writing">writing…</span>
           </header>
-          {draft.tools.length > 0 && (
+          {!latestOnly && draft.tools.length > 0 && (
             <div className="tool-row">
               {draft.tools.map((event, index) => (
                 <ToolChip key={`draft-${index}`} event={event} />

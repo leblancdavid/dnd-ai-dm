@@ -1018,6 +1018,18 @@ export function spellDamageRoll(
   return rollExpression(expression, rng);
 }
 
+export function spellDartRolls(spell: Spell, casterLevel: number, slotLevel: number, rng: Rng) {
+  const damageRoll = spellDamageRoll(spell, casterLevel, slotLevel, rng)!;
+  const expression = spell.damage!;
+  const { count, modifier } = parseDice(expression)!;
+  const { sides } = damageRoll;
+  const rolls = Array.from({ length: damageRoll.count / count }, (_, index): Roll => {
+    const faces = damageRoll.rolls.slice(index * count, (index + 1) * count);
+    return { expression, count, sides, modifier, rolls: faces, total: faces.reduce((sum, face) => sum + face, modifier) };
+  });
+  return { damageRoll, rolls };
+}
+
 export function areaUpcastDamageTypes(spell: Spell, slotLevel: number): DamageType[] {
   return spell.secondaryAreaDamage?.chooseUpcast && spell.damageType && slotLevel > spell.level
     ? [spell.damageType, spell.secondaryAreaDamage.type] : [];

@@ -1487,8 +1487,9 @@ describe("supplies and tactical effects", () => {
   it("lets the night hag cast three darts at will and the mage spend a slot on a positioned area spell", () => {
     const hero = { ...character, hp: 100, maxHp: 100 };
     const hagCombat = startCombat({ characters: [hero], monsters: [{ kind: "night_hag", count: 1 }], rng: seq(0, 0.99) });
-    const darts = resolveMonsterTurn(hagCombat, seq(0))!;
-    expect(darts.spell).toMatchObject({ spell: "magic_missile", darts: 3, damage: 6 });
+    const darts = resolveMonsterTurn(hagCombat, seq(0, 0.25, 0.5))!;
+    expect(darts.spell).toMatchObject({ spell: "magic_missile", darts: 3, damage: 9 });
+    expect(darts.spell?.dartRolls?.map(({ roll }) => roll.total)).toEqual([2, 3, 4]);
     expect(darts.state.combatants[0].monsterSlotsUsed).toBeUndefined();
 
     const ally = { ...hero, id: "mage-ally", name: "Second Hero" };

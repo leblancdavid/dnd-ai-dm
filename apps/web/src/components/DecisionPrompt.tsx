@@ -39,7 +39,7 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
   return (
     <section className="panel" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
-        <p id="decision-question" className="decision-question">{decision.question}</p>
+        <h2 id="decision-question" className="decision-question">{decision.question}</h2>
         <button type="button" className={`ghost-button icon-toggle${secret ? " active" : ""}`}
           aria-label="Send action privately to the DM" aria-pressed={secret}
           disabled={sending || !canAnswer} onClick={() => setSecret(!secret)}>
@@ -71,8 +71,6 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
             Choose my own action
           </button>
         )}
-        <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
-        <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "pass" })}>Pass</button>
       </div>
       {character && character.hp > 0 && (
         <CharacterActionMenu key={character.id} character={character} disabled={sending || !canAnswer} onChoose={startDraft} />
@@ -90,6 +88,10 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
           onSend={(content) => submit({ kind: "custom", content })}
         />
       )}
+      <div className="decision-actions decision-skip">
+        <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "nothing" })}>Do nothing</button>
+        <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => void submit({ kind: "pass" })}>Pass</button>
+      </div>
       {error && <p className="form-error" role="alert">{error}</p>}
     </section>
   );

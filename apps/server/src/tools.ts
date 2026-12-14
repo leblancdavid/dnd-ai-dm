@@ -1286,7 +1286,8 @@ export function buildTools(
           const center = zoneId ? combat.layout?.zones.find(({ id }) => id === zoneId)?.name : undefined;
           return finish(
             `${caster.name} casts ${spell.name}${center ? ` centered on ${center}` : ""}. ${result.targets.map(({ summary }) => summary).join(" ")}${slotNote}`,
-            { spell: spell.key, slotLevel: slotUsed, zoneId, targets: result.targets, damage: result.damageRoll, healing: result.healing },
+            { spell: spell.key, slotLevel: slotUsed, zoneId, targets: result.targets, damage: result.damageRoll, healing: result.healing,
+              ...("dartRolls" in result && { dartRolls: result.dartRolls }) },
             result.state,
           );
         }

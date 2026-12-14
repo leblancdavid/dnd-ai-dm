@@ -4,10 +4,10 @@ import {
   combatTargetBlocker, conditionCriticalOnHit, consumeAttackAdvantages, consumeTrueStrike, currentCombatant, describeDamageEffects, heal, rangedAttackThreatened,
   damageForSavingThrow, randomId, resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, useLegendaryResistance, type DamageEffects,
 } from "./combat";
-import { defaultRng, rollAttack, rollExpression, savingThrow, type Rng } from "./dice";
+import { defaultRng, rollAttack, savingThrow, type Rng } from "./dice";
 import { encounterCoverBonus, encounterEffectDistance } from "./encounter-layout";
 import {
-  spellAttackBonus, spellcastingModifier, spellDamageExpression, spellDamageRoll, spellHealingRoll,
+  spellAttackBonus, spellcastingModifier, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll,
   spellRangeFeet, spellSaveDC, spellTargetCount, type Spell,
 } from "./spells";
 import { revealCombatant } from "./stealth";
@@ -122,14 +122,20 @@ export function resolveSpellGroup(
     return { ok: true as const, ...resolved, damageRoll: null, healing: null };
   }
   if (spell.group?.kind === "darts" && spell.damage) {
-    const counts = new Map<string, number>();
-    for (const id of targetIds) counts.set(id, (counts.get(id) ?? 0) + 1);
-    const damageRoll = rollExpression(spell.damage, rng);
+    const { damageRoll, rolls } = spellDartRolls(spell, caster.level, slotLevel, rng);
+    const allocations = new Map<string, { count: number; total: number }>();
+    const dartRolls = targetIds.map((targetId, index) => {
+      const target = state.combatants.find((actor) => actor.id === targetId)!;
+      const roll = rolls[index];
+      const { count, total } = allocations.get(targetId) ?? { count: 0, total: 0 };
+      allocations.set(targetId, { count: count + 1, total: total + roll.total });
+      return { targetId, name: target.name, roll, blocked: Boolean(target.shielded) };
+    });
     const updated = new Map<string, Combatant>();
     const targets: TargetResult[] = [];
-    for (const [id, count] of counts) {
+    for (const [id, { count, total }] of allocations) {
       const target = state.combatants.find((actor) => actor.id === id)!;
-      const hit = resolveCombatDamage(target, target.shielded ? 0 : count * damageRoll.total, false, rng, spell.damageType, state);
+      const hit = resolveCombatDamage(target, target.shielded ? 0 : total, false, rng, spell.damageType, state);
       updated.set(id, hit.target);
       const outcome = target.shielded ? "blocked by Shield" : `${hit.damage} ${spell.damageType} damage`;
       targets.push({
@@ -140,7 +146,7 @@ export function resolveSpellGroup(
     }
     return {
       ok: true as const, state: { ...state, combatants: state.combatants.map((actor) => updated.get(actor.id) ?? actor) },
-      targets, damageRoll, healing: null,
+      targets, damageRoll, dartRolls, healing: null,
     };
   }
   const damageRoll = spell.resolution === "save" ? spellDamageRoll(spell, caster.level, slotLevel, rng) : null;

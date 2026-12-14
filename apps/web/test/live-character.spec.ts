@@ -355,8 +355,8 @@ test("follows opening audio and resolves suggested and custom answers together",
   await storyTab.click();
   await opening.getByRole("button", { name: suggestion }).click();
   await expect(opening).toBeHidden();
-  await expect(page.getByRole("button", { name: "Expand transcript" })).toBeHidden();
-  await expect(page.getByRole("button", { name: "Browse transcript history" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Expand transcript" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Browse transcript history" })).toBeHidden();
   await expect(page.locator(".turn-banner")).toContainText("Answer submitted");
   await expect(page.locator(".turn-banner")).toContainText("Waiting for Lookout to respond. No action needed from you.");
   const waiting = await json<TableState>(await request.get("/api/table", { headers: lookoutHeaders }));
@@ -377,13 +377,13 @@ test("follows opening audio and resolves suggested and custom answers together",
   await expect(transcriptToggle).toHaveAttribute("aria-expanded", "false");
   await expect(feed.locator("article")).toHaveCount(1);
   await expect(feed.getByText(/The party has answered/)).toBeVisible();
-  const previewHeight = (await feed.boundingBox())!.height;
+  expect((await feed.boundingBox())!.y).toBeGreaterThan((await nextPrompt.boundingBox())!.y);
   await transcriptToggle.click();
   await expect(transcriptToggle).toHaveAttribute("aria-expanded", "true");
-  await expect(nextPrompt).toBeHidden();
+  await expect(nextPrompt).toBeVisible();
   await expect(feed.getByText(suggestion, { exact: true })).toBeVisible();
   await expect(feed.getByText("I watch the road from the window.", { exact: true })).toBeVisible();
-  expect((await feed.boundingBox())!.height).toBeGreaterThan(previewHeight);
+  expect((await feed.boundingBox())!.height).toBeLessThan((await page.locator(".player-story-actions").boundingBox())!.height);
   await page.getByRole("button", { name: "Browse transcript history" }).click();
   await expect(page.locator("#player-transcript").getByRole("heading", { name: "Story history" })).toBeVisible();
   await page.getByRole("button", { name: "Back to live transcript" }).click();
@@ -529,9 +529,16 @@ test("offensive spells default to the closest eligible enemy and allow an overri
   await expect(target).toHaveValue(far.id);
 
   await spell.selectOption("magic_missile");
+  await expect(target).toHaveValue(near.id);
+  await actions.getByRole("button", { name: "Split darts" }).click();
   for (const dart of [1, 2, 3]) {
     await expect(actions.getByRole("combobox", { name: `Dart ${dart} target` })).toHaveValue(near.id);
   }
+  await actions.getByRole("combobox", { name: "Dart 2 target" }).selectOption(far.id);
+  await actions.getByRole("button", { name: "Cast & roll 3 darts" }).click();
+  const dice = page.locator(".dice-overlay-settled .dice-group");
+  await expect(dice).toHaveCount(3);
+  await expect(dice.nth(1)).toContainText(`Dart 2 → ${far.name}`);
 });
 
 test("an exploration check opens a roll dialog and uses the character sheet modifier", async ({ page, request }) => {
@@ -740,6 +747,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   allowTurnAudio.resolve();
   for (const { viewer } of players) {
     await expect(viewer.getByRole("region", { name: "What do you do next?" })).toBeVisible();
+    await viewer.getByRole("button", { name: "Expand transcript" }).click();
     await expect(viewer.getByText("Scout’s plan: “Ask Mara about the town”", { exact: true })).toBeVisible();
     await expect(viewer.getByText("Lookout’s plan: “Ask Mara about the town”", { exact: true })).toBeVisible();
     await expect(viewer.getByText(/You hear a bell ring under the marsh/)).toBeVisible();
@@ -858,10 +866,13 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await page.getByRole("button", { name: "Join the table" }).click();
   const { token } = await (await joined).json() as SessionResponse;
   const headers = { authorization: `Bearer ${token}` };
-  await json(await request.post("/api/table/characters", {
+  const guard = await json<Character>(await request.post("/api/table/characters", {
     headers, data: { name: "Guard", className: "fighter", ancestry: "Human" },
   }));
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post(`/api/table/characters/${guard.id}/xp`, {
+    headers: hostHeaders, data: { amount: 6500 },
+  }));
   await json(await request.post("/api/table/combat/start", {
     headers: hostHeaders, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1, name: "Soot Monster" }] },
   }));
@@ -883,13 +894,21 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await enemies.getByRole("button", { name: "Move to Barricade · 10 ft (20 ft movement)" }).click();
   await expect(enemies.getByRole("button", { name: /Soot Monster.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
   const actions = page.getByRole("form", { name: "Combat actions" });
-  await actions.getByRole("button", { name: "Class abilities", exact: true }).click();
+  const budget = actions.locator(".combat-turn-budget");
+  const actionBudget = budget.locator("div").filter({ has: page.getByText("Action", { exact: true }) });
+  await expect(actionBudget).toContainText("Available");
+  await expect(budget).toContainText(/Movement\s*10 ft left/);
+  await actions.getByRole("button", { name: "Bonus actions", exact: true }).click();
   await actions.getByRole("button", { name: "About Second Wind", exact: true }).click();
-  await expect(actions.getByText(/Regain 1d10 \+ 1 HP/)).toBeVisible();
+  await expect(actions.getByText(/Regain 1d10 \+ 5 HP/)).toBeVisible();
   await expect(actions.getByRole("button", { name: "Second Wind (bonus action)", exact: true }))
     .toHaveAccessibleDescription(/Recharges after a short or long rest/);
   await page.keyboard.press("Escape");
-  await expect(actions.getByText(/Regain 1d10 \+ 1 HP/)).toBeHidden();
+  await expect(actions.getByText(/Regain 1d10 \+ 5 HP/)).toBeHidden();
+  await actions.getByRole("button", { name: "Class abilities", exact: true }).click();
+  await actions.getByRole("button", { name: "Action Surge (1 left)", exact: true }).click();
+  await expect(budget).toContainText(/Action Surge\s*Available/);
+  await expect(budget).toContainText(/Bonus action\s*Available/);
   await actions.getByRole("button", { name: "Attacks", exact: true }).click();
   await expect(actions.getByRole("combobox", { name: "Target", exact: true })).toHaveValue(target!.id);
   const rollAttack = actions.getByRole("button", { name: "Roll attack", exact: true });
@@ -904,15 +923,14 @@ test("enemy options update after moving into melee and spending an attack", asyn
   const roll = (attackMessage?.toolEvents[0].result as { attack: { attack?: { natural: number; total: number }; natural: number; total: number } }).attack;
   const attack = roll.attack ?? roll;
   await expect(page.locator(".dice-overlay-settled .dice-piece text")).toHaveText(String(attack.natural));
-  const attackDice = page.locator(".roll-result").filter({ hasText: /Attack · d20/ }).last();
-  await expect(attackDice.locator(".roll-face")).toHaveText(String(attack.natural));
-  await expect(attackDice.locator("strong")).toHaveText(`= ${attack.total}`);
+  await expect(page.locator(".dice-overlay-settled .dice-equation strong")).toHaveText(String(attack.total));
   if (afterAttack.combat?.turn?.pendingAttack?.damage) {
     const damage = page.getByRole("button", { name: "Roll damage", exact: true });
     await expect(damage.locator("svg")).toBeVisible();
     await damage.click();
     await expect(damage).toBeHidden();
   }
+  await expect(actionBudget).toContainText("1 attack left");
 
   await page.getByRole("tab", { name: "History" }).click();
   const history = page.getByRole("tabpanel", { name: "History" });
@@ -966,10 +984,11 @@ test("a player proposes an improvised action and the host resolves it after relo
   }));
 
   const composer = page.getByRole("textbox", { name: "What do you do?" });
+  await page.getByText("Propose a different action", { exact: true }).click();
   await composer.fill("I drop the loose stone next to the giant rat.");
   await page.getByRole("button", { name: "Act", exact: true }).click();
   await expect(page.getByRole("button", { name: "Withdraw proposal" })).toBeVisible();
-  await expect(composer).toBeDisabled();
+  await expect(composer).toBeHidden();
 
   const panel = dmPage.getByRole("region", { name: "Pending combat proposal" });
   await expect(panel.getByText("I drop the loose stone next to the giant rat.")).toBeVisible();
@@ -981,11 +1000,13 @@ test("a player proposes an improvised action and the host resolves it after relo
   await panel.getByLabel("Damage amount").fill("2");
   await panel.getByRole("button", { name: "Apply ruling" }).click();
   await expect(panel).toBeHidden();
+  await page.getByRole("button", { name: "Expand transcript" }).click();
   await expect(page.getByText("Combat ruling", { exact: true })).toBeVisible();
   const encounter = page.getByRole("complementary", { name: "Encounter" });
   const rat = encounter.getByRole("listitem").filter({ hasText: "Giant Rat" });
   await expect(rat).toContainText("Wounded");
   await expect(rat).not.toContainText("HP");
+  await page.getByText("Propose a different action", { exact: true }).click();
   await expect(composer).toBeEnabled();
   await dmPage.close();
 });
@@ -1070,11 +1091,20 @@ test("open character sheets follow live progression, spell slots, and temporary 
     state = await table();
   }
   expect(state.turn.activeCombatantId).toBe(priest.hero.id);
-  await json(await request.post("/api/table/combat/actions", {
-    headers: priest.headers, data: {
-      kind: "spell", spell: "shield_of_faith", slotLevel: 1, targetId: guard.hero.id, turnId: state.combat?.turn?.id,
-    },
-  }));
+  await priestPage.getByRole("tab", { name: "Story", exact: true }).click();
+  const actions = priestPage.getByRole("form", { name: "Combat actions" });
+  const budget = actions.locator(".combat-turn-budget");
+  await expect(budget).toContainText(/Bonus action\s*Available/);
+  await actions.getByRole("button", { name: "Bonus actions", exact: true }).click();
+  const bonusPick = actions.getByRole("combobox", { name: "Bonus spell or strike" });
+  await expect(bonusPick.locator("option")).toHaveCount(2);
+  await bonusPick.selectOption("shield_of_faith");
+  await actions.getByRole("combobox", { name: "Target", exact: true }).selectOption(guard.hero.id);
+  await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
+  await expect(budget).toContainText(/Bonus action\s*Spent/);
+  await expect(budget.locator("div").filter({ has: priestPage.getByText("Action", { exact: true }) })).toContainText("Available");
+  await expect(actions.getByRole("button", { name: "Cast spell", exact: true })).toBeDisabled();
+  await priestPage.getByRole("tab", { name: "Character" }).click();
   const armor = guard.sheet.locator(".stat").filter({ hasText: "Armor" }).locator("strong");
   await expect(armor).toHaveText(String(guard.hero.ac + 2));
   await expect(priest.sheet.locator(".slot-row").first()).toContainText("3/4");

@@ -20,16 +20,17 @@ function RollEquation({ roll }: { roll: DiceResult }) {
   );
 }
 
-export default function DiceRollOverlay({ id, rolls, characterName, onDismiss }: {
+export default function DiceRollOverlay({ id, rolls, characterName, inline, onSettled, onDismiss }: {
   id: string;
   rolls: DiceResult[];
   characterName?: string;
+  inline?: boolean;
+  onSettled?: (id: string) => void;
   onDismiss: (id: string) => void;
 }) {
   const [reduceMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  const [settled, setSettled] = useState(false);
+  const [settled, setSettled] = useState(reduceMotion);
   const [frame, setFrame] = useState(0);
-  const [primary, ...extra] = rolls;
 
   useEffect(() => {
     const duration = reduceMotion ? 0 : tumbleMs;
@@ -37,6 +38,7 @@ export default function DiceRollOverlay({ id, rolls, characterName, onDismiss }:
     const land = window.setTimeout(() => {
       window.clearInterval(frames);
       setSettled(true);
+      onSettled?.(id);
     }, duration);
     const dismiss = window.setTimeout(() => onDismiss(id), duration + resultMs);
     return () => {
@@ -44,34 +46,33 @@ export default function DiceRollOverlay({ id, rolls, characterName, onDismiss }:
       window.clearTimeout(land);
       window.clearTimeout(dismiss);
     };
-  }, [id, onDismiss, reduceMotion]);
+  }, [id, onDismiss, onSettled, reduceMotion]);
 
-  const face = settled ? primary.faces[0] : 1 + Math.floor(tumbleFaces[frame % tumbleFaces.length] * primary.sides);
+  const title = rolls.length === 1 ? rolls[0].label : `${rolls.length} rolls`;
   return (
-    <div className={`dice-overlay${settled ? " dice-overlay-settled" : ""}`}>
-      <div className="dice-overlay-title">{characterName ? `${characterName} · ${primary.label}` : primary.label}</div>
-      <div className="dice-stage" aria-hidden="true">
-        <DieIcon className="dice-piece" sides={primary.sides} face={face} />
-      </div>
+    <div className={`dice-overlay${inline ? " dice-inline" : ""}${settled ? " dice-overlay-settled" : ""}`}>
+      <div className="dice-overlay-title">{characterName ? `${characterName} · ${title}` : title}</div>
       <div className="dice-overlay-result" role="status" aria-atomic="true">
-        {settled ? (
-          <>
-            <div className="dice-result-label">{characterName && `${characterName} · `}{primary.label} · {primary.expression}</div>
-            <RollEquation roll={primary} />
-            {extra.length > 0 && (
-              <div className="dice-extra">
-                {extra.slice(0, 2).map((roll, index) => (
-                  <div key={index}>
-                    <DieIcon sides={roll.sides} className="roll-die-icon" />
-                    <span className="dice-result-label">{roll.label} · {roll.expression}</span>
-                    <RollEquation roll={roll} />
-                  </div>
+        {rolls.map((roll, index) => {
+          const faces = roll.discarded === undefined ? roll.faces : [...roll.faces, roll.discarded];
+          return (
+            <div className="dice-group" key={index}>
+              <div className="dice-stage" aria-hidden="true">
+                {faces.map((face, die) => (
+                  <DieIcon key={die} sides={roll.sides}
+                    className={`dice-piece${settled && die >= roll.faces.length ? " dice-piece-discarded" : ""}`}
+                    face={settled ? face : 1 + Math.floor(tumbleFaces[(frame + index * 2 + die * 3) % tumbleFaces.length] * roll.sides)} />
                 ))}
-                {extra.length > 2 && <small>More rolls {characterName ? "in the roll results" : "in the story log"}</small>}
               </div>
-            )}
-          </>
-        ) : <span className="dice-result-label">Rolling d{primary.sides}…</span>}
+              {settled ? (
+                <>
+                  <div className="dice-result-label">{roll.label} · {roll.expression}{roll.outcome && ` · ${roll.outcome}`}</div>
+                  <RollEquation roll={roll} />
+                </>
+              ) : <span className="dice-result-label">{rolls.length > 1 ? `${roll.label} · ` : ""}Rolling {faces.length === 1 ? `d${roll.sides}` : `${faces.length}d${roll.sides}`}…</span>}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

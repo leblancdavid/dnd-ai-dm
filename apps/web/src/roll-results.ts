@@ -8,6 +8,7 @@ export interface DiceResult {
   faces: number[];
   modifier: number;
   total: number;
+  outcome?: string;
   discarded?: number;
   mode?: "advantage" | "disadvantage";
 }
@@ -47,18 +48,21 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   if (!data || data.ok === false || typeof data.error === "string") return [];
 
   const dice: DiceResult[] = [];
-  const add = (label: string, value: unknown) => {
+  const add = (label: string, value: unknown, outcome?: string) => {
     const roll = diceResult(label, value);
-    if (roll) dice.push(roll);
+    if (roll?.faces.length) dice.push({ ...roll, outcome });
   };
 
+  const attackOutcome = (attack: Record<string, unknown> | undefined) =>
+    attack?.critical ? "Critical hit" : attack?.hit === true ? "Hit" : attack?.hit === false ? "Miss" : undefined;
   if (name === "death_save" && typeof data.natural === "number") {
     dice.push({ label: "Death save", expression: "d20", sides: 20, faces: [data.natural], modifier: 0, total: data.natural });
     return dice;
   }
 
   const attack = record(data.attack);
-  if (!data.attackAlreadyRolled) add("Attack", attack?.attack ?? attack);
+  if (!data.attackAlreadyRolled) add("Attack", attack?.attack ?? attack, attackOutcome(attack));
+  add("Damage", attack?.damage);
   const skill = record(input)?.skill;
   const checkLabel = typeof skill === "string" && Object.hasOwn(SKILL_LABELS, skill)
     ? `${SKILL_LABELS[skill as Skill]} check` : "Check";
@@ -76,13 +80,20 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   const extra = record(data.extraDamage);
   if (typeof extra?.type === "string") add(`${extra.type} damage`, extra.roll);
   add("Inspiration", data.inspiration);
-  if (Array.isArray(data.damageParts) && data.damageParts.length > 1) {
+  if (Array.isArray(data.dartRolls)) {
+    for (const [index, value] of data.dartRolls.entries()) {
+      const dart = record(value);
+      if (typeof dart?.name === "string") {
+        add(`Dart ${index + 1} → ${dart.name}`, dart.roll, dart.blocked ? "Blocked by Shield" : "Force damage");
+      }
+    }
+  } else if (Array.isArray(data.damageParts) && data.damageParts.length > 1) {
     for (const part of data.damageParts) {
       const damage = record(part);
       if (typeof damage?.type === "string") add(`${damage.type} damage`, damage.roll);
     }
-  } else {
-    add("Damage", attack?.damage ?? data.damageRoll ?? data.damage);
+  } else if (!attack?.damage) {
+    add("Damage", data.damageRoll ?? data.damage);
   }
   add("Sneak Attack", data.sneakAttack);
   add("Divine Smite (radiant)", data.divineSmite);
@@ -104,7 +115,7 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
       const affected = record(target);
       if (typeof affected?.name === "string") {
         const attack = record(affected.attack);
-        add(`${affected.name} attack`, attack?.attack);
+        add(`${affected.name} attack`, attack?.attack, attackOutcome(attack));
         add(`${affected.name} damage`, attack?.damage);
         add(`${affected.name} save`, affected.save);
         add(`${affected.name} Undead Fortitude`, affected.fortitude);
