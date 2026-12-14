@@ -26,6 +26,7 @@ export * from "./character-names";
 export * from "./encounter-layout";
 export * from "./equipment";
 export * from "./item-inventory";
+export * from "./player-tool-event";
 export * from "./skills";
 
 /* ------------------------------------------------------------------ */
@@ -1048,6 +1049,8 @@ export interface ChatMessage {
   content: string;
   /** Restricted to these seats and the host. An empty list is host-only. */
   privateTo?: string[];
+  /** Character who made the roll recorded in this mechanical result. */
+  playerRollBy?: string;
   /** Spoken story excerpts in playback order. Empty for table announcements and rules logs. */
   narration?: string[];
   combatTurn?: CombatLogTurn;

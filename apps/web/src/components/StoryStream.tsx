@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { fixSentenceSpacing, storyNarrationParts, type ChatMessage, type NarrationClip, type ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
+import { toolDice } from "../roll-results";
 import RichText from "./RichText";
+import RollResults from "./RollResults";
 import SceneIllustration, { IllustratePassage } from "./SceneIllustration";
 import ToolChip from "./ToolChip";
 
@@ -171,6 +173,17 @@ export default function StoryStream({
       {visibleMessages.map((message, index) => {
         if (message.role === "assistant") {
           const narration = message.narration ?? [];
+          const dice = narrationOnly && message.playerRollBy && !message.privateTo
+            ? message.toolEvents.flatMap(toolDice) : [];
+          const playerRoll = dice.length > 0 && (
+            <section className="latest-roll roll-outcome" aria-label={`${message.playerRollBy}’s roll`}>
+              <h3>{message.playerRollBy} · Dice roll</h3>
+              <RollResults dice={dice} />
+            </section>
+          );
+          if (narrationOnly && !narration.length) {
+            return playerRoll ? <article key={message.id} data-message-id={message.id}>{playerRoll}</article> : null;
+          }
           const combatTurn = message.combatTurn;
           const continuesTurn = combatTurn && visibleMessages[index - 1]?.combatTurn?.id === combatTurn.id;
           const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
@@ -194,7 +207,8 @@ export default function StoryStream({
                   <time>{formatClock(message.createdAt)}</time>
                 </header>
               )}
-              {!latestOnly && message.toolEvents.length > 0 && (
+              {playerRoll}
+              {!narrationOnly && !latestOnly && message.toolEvents.length > 0 && (
                 <div className="tool-row">
                   {message.toolEvents.map((event, index) => (
                     <ToolChip key={`${message.id}-${index}`} event={event} />

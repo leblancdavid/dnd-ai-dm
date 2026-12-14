@@ -232,6 +232,7 @@ const ArchiveSchema = z.object({
     privateTo: z.array(id).optional(),
     narration: z.array(z.string().min(1).max(280)).optional(),
     combatTurn: CombatLogTurnSchema.optional(),
+    playerRollBy: z.string().min(1).optional(),
     sceneImage: SceneImageSchema.optional(),
     toolEvents: z.array(z.object({
       name: z.string(),

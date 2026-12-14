@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { combatantReadiness, type ChatMessage, type CombatState } from "@dnd/shared";
+import { combatantReadiness, playerToolEvent, type ChatMessage, type CombatState } from "@dnd/shared";
 import { combatConditions } from "@dnd/rules-engine";
 import { InitiativeHeading } from "./CombatTracker";
 import StoryStream, { type DraftTurn, type StoryPlayback } from "./StoryStream";
@@ -15,11 +15,14 @@ interface Props {
 }
 
 export default function StreamStory({ messages, combat, token, playback, draft, children, footer }: Props) {
-  // Use the saved narration used for read-aloud. The full log also contains
-  // host directions, individual decision answers, and mechanical results.
+  // The shared screen uses saved read-aloud prose and public player rolls.
   const story = messages.flatMap((message) =>
-    message.role === "assistant" && message.narration?.length
-      ? [{ ...message, content: message.narration.join("\n\n"), toolEvents: [] }]
+    message.role === "assistant" && !message.privateTo && (message.narration?.length || message.playerRollBy)
+      ? [{
+          ...message,
+          content: message.narration?.join("\n\n") ?? "",
+          toolEvents: message.playerRollBy ? message.toolEvents.map(playerToolEvent) : [],
+        }]
       : [],
   );
 

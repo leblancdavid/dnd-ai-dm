@@ -46,6 +46,7 @@ import {
   StoryDetailSchema,
   StoryLanguageSchema,
   SKILL_LABELS,
+  playerToolEvent,
   SendMessageSchema,
   CombatReactionInputSchema,
   TakeFeatSchema,
@@ -271,7 +272,7 @@ import {
 } from "./campaign-archive";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatScene, narrateCombat } from "./combat-narration";
-import { playerCombat, playerMessage, playerToolEvent } from "./combat-view";
+import { playerCombat, playerMessage } from "./combat-view";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { env } from "./env";
@@ -617,12 +618,12 @@ function broadcastMessage(message: ChatMessage): void {
     canReadMessage(playerId, role, message.privateTo) ? { type: "message", message } : null);
 }
 
-function broadcastPlayerRoll(message: ChatMessage, characterName: string): void {
-  if (message.privateTo || !message.toolEvents.length) return;
+function broadcastPlayerRoll(message: ChatMessage): void {
+  if (message.privateTo || !message.playerRollBy || !message.toolEvents.length) return;
   const event: TableEvent = {
     type: "player-roll",
     messageId: message.id,
-    characterName,
+    characterName: message.playerRollBy,
     toolEvents: message.toolEvents.map(playerToolEvent),
   };
   broadcast(message.campaignId, ({ role }) => role === "dm" ? event : null);
@@ -2785,10 +2786,11 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     const result = resolveSkillCheck(hero, check, play.session.difficulty);
     const { summary } = result;
     const message = dmMessage(campaignId, `${hero.name} rolls ${SKILL_LABELS[check.skill]}.`);
+    message.playerRollBy = hero.name;
     message.toolEvents.push({ name: "ability_check", input: { characterId, ...check }, result });
     play.session.decision = null;
     commitPlayUpdate(campaignId, play, message);
-    broadcastPlayerRoll(message, hero.name);
+    broadcastPlayerRoll(message);
     void runTurnChain(
       campaignId,
       "Continue the submitted actions using the recorded checks. Narrate their consequences and resolve any other intentions that have not been resolved. Do not repeat the opening description of the round's intentions.",
@@ -3992,6 +3994,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const bonuses = (resistance.roll ? ` Resistance adds ${resistance.roll.total}.` : "") +
       (save && auraBonus ? ` Aura of Protection adds ${auraBonus}.` : "");
     const message = dmMessage(campaignId, `${character.name} — ${ABILITY_LABELS[pending.ability]} save for ${pending.reason}: ${result}${bonuses}`);
+    if (auth.player.role === "player") message.playerRollBy = character.name;
     message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save?.success ?? false,
       resistance: resistance.roll, ...(save && auraBonus && { auraBonus }) } }];
     const next = { ...resistance.state, pendingReaction: undefined };
@@ -4000,7 +4003,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       insertCombatMessage(message, combat);
     });
     publishCombatMessages(campaignId, [message], next);
-    if (auth.player.role === "player") broadcastPlayerRoll(message, character.name);
+    broadcastPlayerRoll(message);
     broadcastState(campaignId);
     return { ok: true, turn: computeTurn(campaignId), rollMessage: { id: message.id, toolEvents: message.toolEvents } };
   }
@@ -4031,6 +4034,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
         if (!result.ok) return result;
         state = context.combat ?? combat;
         message = dmMessage(campaignId, result.summary);
+        if (auth.player.role === "player") message.playerRollBy = character.name;
         message.toolEvents = [{ name: pending.hit ? "attack_damage" : "opportunity_attack",
           input: { ...attack, ...input }, result }];
       }
@@ -4046,7 +4050,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     });
     if (!applied.ok) return reply.code(409).send({ error: applied.error });
     publishCombatMessages(campaignId, applied.messages, applied.state, applied.outcome);
-    if (auth.player.role === "player") broadcastPlayerRoll(applied.message, character.name);
+    broadcastPlayerRoll(applied.message);
     void runAutomaticTurns(campaignId, combatTurn(combat).id);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
@@ -4661,6 +4665,9 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         toolEvents: [{ name, input: { ...input, ...(targetId && { targetId }) }, result }],
       };
     }
+    if (auth.player.role === "player" && input.kind !== "end-turn" && message.toolEvents.length) {
+      message.playerRollBy = actor.name;
+    }
     if (message.content) messages.push(message);
     if (outcome !== "ongoing") {
       messages.push(combatOutcomeMessage(campaignId, outcome, outcomeState));
@@ -4670,7 +4677,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   });
   if ("error" in applied) return reply.code(409).send({ error: applied.error });
   publishCombatMessages(campaignId, applied.messages, applied.state, applied.outcome);
-  if (auth.player.role === "player" && input.kind !== "end-turn") broadcastPlayerRoll(applied.message, actor.name);
+  broadcastPlayerRoll(applied.message);
   void runAutomaticTurns(campaignId, combatTurn(combat).id);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
@@ -4755,6 +4762,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     (hpRestored > 0 || !recovery) ? ` and regains ${hpRestored} HP` : "";
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
+    ...(auth.player.role === "player" && result.roll && { playerRollBy: character.name }),
     toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored, recoveredSlotLevels, pointsChanged } }],
   };
   inTransaction(() => {
@@ -4763,7 +4771,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     touchCampaign(campaignId);
   });
   broadcastMessage(message);
-  if (auth.player.role === "player") broadcastPlayerRoll(message, character.name);
+  broadcastPlayerRoll(message);
   broadcastState(campaignId);
   return result.target;
 });

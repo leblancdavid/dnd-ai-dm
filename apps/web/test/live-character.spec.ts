@@ -925,7 +925,7 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
   await expect(overlay).toBeHidden();
 });
 
-test("the DM sees public player dice live in both views and private dice stay off the stream", async ({ page, request }) => {
+test("public player dice stay in the shared story after refresh and private dice stay off the stream", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A riverside inn", tone: "eerie" },
@@ -966,12 +966,13 @@ test("the DM sees public player dice live in both views and private dice stay of
     return total;
   };
 
-  await checkOnDm("I swim across the raging river.", "Athletics");
+  const athleticsTotal = await checkOnDm("I swim across the raging river.", "Athletics");
   await expect(overlay).toBeHidden();
   await page.getByRole("button", { name: "Stream mode", exact: true }).click();
-  const total = await checkOnDm("I search the room for clues.", "Investigation");
-  const latest = page.getByRole("region", { name: "Latest player roll" });
-  await expect(latest.locator(".roll-result strong")).toHaveText(`= ${total}`);
+  const investigationTotal = await checkOnDm("I search the room for clues.", "Investigation");
+  const sharedStory = page.getByRole("region", { name: "Shared story" });
+  const sharedRolls = sharedStory.getByRole("region", { name: "Scout’s roll" });
+  await expect(sharedRolls.locator(".roll-result strong")).toHaveText([`= ${athleticsTotal}`, `= ${investigationTotal}`]);
   await expect(overlay).toBeHidden();
 
   await answer(await pendingDecision(), { kind: "custom", content: "I hide the amber key in my boot.", secret: true });
@@ -981,7 +982,13 @@ test("the DM sees public player dice live in both views and private dice stay of
     privateTo && toolEvents.some(({ name }) => name === "roll_dice"))).toBe(true);
   await expect(page.getByText(/amber key/)).toHaveCount(0);
   await expect(overlay).toBeHidden();
-  await expect(latest.locator(".roll-result strong")).toHaveText(`= ${total}`);
+  await expect(sharedStory.locator(".roll-result strong")).toHaveText([`= ${athleticsTotal}`, `= ${investigationTotal}`]);
+
+  await page.reload();
+  await expect(sharedRolls.locator(".roll-result strong")).toHaveText([`= ${athleticsTotal}`, `= ${investigationTotal}`]);
+  await expect(sharedStory.locator(".roll-result strong")).toHaveCount(2);
+  await expect(page.getByText(/amber key/)).toHaveCount(0);
+  await expect(overlay).toBeHidden();
 });
 
 test("a local table reveals prose with DM audio and waits for it before showing prompts", async ({

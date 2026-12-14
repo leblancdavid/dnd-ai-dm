@@ -1431,15 +1431,9 @@ export default function TableView({ session, onLeave }: Props) {
             </div>
           )}
           {inLobby ? inviteCard : (
-            <StreamStory key={campaignSession.storyRun} messages={state.messages.filter(({ privateTo }) => !privateTo)}
+            <StreamStory key={campaignSession.storyRun} messages={state.messages}
               combat={combat} draft={draft} playback={storyPlayback} token={session.token} footer={campaignResult}>
               {narrationControls}
-              {latestPlayerRoll && (
-                <section className="panel" aria-label="Latest player roll">
-                  <header className="panel-head"><h2>{latestPlayerRoll.characterName} · Latest roll</h2></header>
-                  <RollResults dice={latestPlayerRoll.dice} />
-                </section>
-              )}
             </StreamStory>
           )}
           {playerRollOverlay}
