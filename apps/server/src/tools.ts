@@ -34,7 +34,7 @@ import {
 } from "@dnd/shared";
 import {
   BESTIARY,
-  CLASS_PRESETS,
+  hasSavingThrowProficiency,
   MAX_ENCOUNTER_GROUPS,
   MAX_ENCOUNTER_MONSTERS,
   MAX_MONSTERS_PER_GROUP,
@@ -125,6 +125,12 @@ import {
   skillCheckModifier,
   reliableTalentMinimum,
   rageDamage,
+  brutalCriticalDice,
+  auraOfProtectionBonus,
+  hasImprovedDivineSmite,
+  protectionAuraFor,
+  mysticArcanumStatus,
+  spendMysticArcanum,
   sneakAttackDice,
   divineSmiteDice,
   divineSmiteSlots,
@@ -148,6 +154,10 @@ import {
   spendCombatAction,
   spendWeaponAttack,
   spendKi,
+  kiRemaining,
+  stunningStrikeDC,
+  resolveStunningStrike,
+  recoverOnInitiative,
   restoreSpellSlots,
   recoverLongRestSupplies,
   startCombat,
@@ -172,7 +182,7 @@ export interface ToolContext {
   readonly combat: CombatState | null;
   readonly difficulty?: CampaignDifficulty;
   readonly rng?: Rng;
-  saveCombat(combat: CombatState | null): void;
+  saveCombat(combat: CombatState | null, initiativeRecoveries?: Character[]): void;
   saveCharacter(character: Character): void;
   appendSummary(fact: string): void;
 }
@@ -266,7 +276,8 @@ export function buildTools(
     freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
-    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; monkStrike?: MonkStrike;
+    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number;
+      stunningStrike?: true; monkStrike?: MonkStrike;
       inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string };
   },
@@ -515,9 +526,10 @@ export function buildTools(
         }
 
         const target = findCombatant(character.id);
-        const modifier = savingThrowModifier(character, ability, target ?? undefined);
-        const proficient =
-          CLASS_PRESETS[character.className].saveProficiencies.includes(ability);
+        const aura = ctx.combat?.active ? auraOfProtectionBonus(ctx.combat, target)
+          : character.hp > 0 ? protectionAuraFor(character)?.bonus ?? 0 : 0;
+        const modifier = savingThrowModifier(character, ability, target ?? undefined) + aura;
+         const proficient = hasSavingThrowProficiency(character, ability);
         const dc = heroDifficultyClass(baseDc, ctx.difficulty);
         if (automaticallyFailsCombatSave(target, ability)) {
           return ok(`${character.name} automatically fails the ${ABILITY_LABELS[ability]} save for "${reason}" (DC ${dc}).`,
@@ -662,7 +674,8 @@ export function buildTools(
         });
         const ambush = ambushBy ? resolveAmbush(initiative, combatParty, ambushBy) : null;
         const combat = ambush?.state ?? initiative;
-        ctx.saveCombat(combat);
+        const recovery = combatParty.map(recoverOnInitiative).filter((entry) => entry !== null);
+        ctx.saveCombat(combat, recovery.map(({ character }) => character));
 
         const first = currentCombatant(combat);
         const order = combat.combatants
@@ -672,7 +685,8 @@ export function buildTools(
           )
           .join("; ");
         return ok(
-          `Combat begins (${reason}). ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}Initiative order: ${order}. First in initiative: ${first?.name}.`,
+          [`Combat begins (${reason}). ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}Initiative order: ${order}. First in initiative: ${first?.name}.`,
+            ...recovery.map(({ summary }) => summary)].join(" "),
           { combat, encounter, ...(leadIn && { leadIn }), ...(ambush && { ambush: { checks: ambush.checks, defenders: ambush.defenders } }) },
         );
       },
@@ -799,6 +813,13 @@ export function buildTools(
           spendWeaponAttack(inspirationChoice || finishingDamage ? { ...turn, pendingAttack: undefined } : turn, character, monkStrike);
         if (!spent.ok) return fail(spent.error);
         const weapon = characterWeapon(character, attacker, Boolean(monkStrike));
+        const flurryCost = monkStrike === "flurry-of-blows" ? 1 : 0;
+        const stunningDc = weapon.range ? null : stunningStrikeDC(character);
+        const canStun = stunningDc !== null && kiRemaining(character) > flurryCost;
+        const stunningStrike = options?.weaponAttack?.stunningStrike;
+        if (stunningStrike && (!canStun || !finishingDamage)) {
+          return fail("Stunning Strike requires a melee hit and 1 available ki point after any Flurry of Blows cost.");
+        }
         const smiteSlots = weapon.range ? [] : divineSmiteSlots(character);
         const smiteSlot = options?.weaponAttack?.smiteSlot;
         if (smiteSlot !== undefined && (!finishingDamage || !smiteSlots.includes(smiteSlot))) {
@@ -849,7 +870,7 @@ export function buildTools(
         const criticalOnHit = conditionCriticalOnHit(target, distance ?? range);
         const interactive = options?.weaponAttack?.interactive;
         if (interactive && opportunity && prompt?.kind === "opportunity" && !opportunityHit &&
-          smiteSlots.length && attackHits(attackRoll, ac)) {
+          (smiteSlots.length || canStun) && attackHits(attackRoll, ac)) {
           ctx.saveCombat({ ...combat, pendingReaction: { ...prompt, id: randomId(),
             hit: { attack: attackRoll, critical: attackRoll.natural === 20 || criticalOnHit } } });
           return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`, { attack: attackRoll });
@@ -870,8 +891,12 @@ export function buildTools(
           });
         }
         if (smiteSlot !== undefined && !attackHits(attackRoll, ac)) return fail("Divine Smite requires a successful hit.");
+        if (stunningStrike && !attackHits(attackRoll, ac)) return fail("Stunning Strike requires a successful hit.");
         const smiting = smiteSlot === undefined ? undefined : spendSpellSlot(character, smiteSlot);
         if (smiting && !smiting.ok) return fail(smiting.error);
+        const kiCost = flurryCost + Number(Boolean(stunningStrike));
+        const monk = kiCost ? spendKi(character, kiCost) : null;
+        if (kiCost && !monk) return fail("Not enough ki points are available.");
         const outcome = resolveRolledAttack(attackRoll, ac, damage, ctx.rng, criticalOnHit);
         const flurry = monkStrike === "flurry-of-blows" || monkStrike === "flurry-follow-up";
         const label = flurry ? " (Flurry of Blows)" : monkStrike === "martial-arts" ? " (Martial Arts)" : reason ? ` (${reason})` : "";
@@ -879,13 +904,22 @@ export function buildTools(
         const afterAttack = parry ? { ...cleared, reactionSpent: true } : cleared;
         const dice = outcome.hit ? pending?.damage?.sneakDice ??
           sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), outcome.attack.mode) : 0;
-        const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6, 0, ctx.rng) : null;
-        const divineSmite = smiteSlot === undefined ? undefined :
-          rollDice(divineSmiteDice(smiteSlot, outcome.critical, monsterStats(target)?.creatureType), 8, 0, ctx.rng);
-        const dealt = Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0));
-        const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical,
-          divineSmite && { amount: divineSmite.total, type: "radiant" });
-        const { target: wounded, concentration, fortitude, damage: appliedDamage } = aftermath;
+         const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6, 0, ctx.rng) : null;
+         const brutalDice = outcome.critical && !weapon.range ? brutalCriticalDice(character) : 0;
+         const brutalCritical = brutalDice ? rollDice(brutalDice, parsed.sides, 0, ctx.rng) : null;
+         const divineSmite = smiteSlot === undefined ? undefined :
+           rollDice(divineSmiteDice(smiteSlot, outcome.critical, monsterStats(target)?.creatureType), 8, 0, ctx.rng);
+         const improvedDivineSmite = outcome.hit && !weapon.range && hasImprovedDivineSmite(character)
+           ? rollDice(outcome.critical ? 2 : 1, 8, 0, ctx.rng) : undefined;
+         const radiantDamage = (divineSmite?.total ?? 0) + (improvedDivineSmite?.total ?? 0);
+         const dealt = Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0) + (brutalCritical?.total ?? 0));
+         const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical,
+           radiantDamage ? { amount: radiantDamage, type: "radiant" } : undefined);
+        const { target: damaged, concentration, fortitude, damage: appliedDamage } = aftermath;
+        const stunning = stunningStrike && stunningDc !== null
+          ? resolveStunningStrike(combat, attacking, damaged, stunningDc, saveModifierFor(damaged, "con"), ctx.rng)
+          : undefined;
+        const wounded = stunning?.target ?? damaged;
         const attackerAfter = clearMockery(revealCombatant({
           ...consumeTrueStrike(combat, attacking, target),
           ...(inspiration && { inspiration: undefined }),
@@ -901,27 +935,35 @@ export function buildTools(
             combatant.id === wounded.id ? wounded : combatant.id === attacking.id ? attackerAfter : combatant,
           ),
         };
-        if (monkStrike === "flurry-of-blows") {
-          const monk = spendKi(character);
-          if (!monk) return fail("No ki points are available.");
-          ctx.saveCharacter(monk);
-        }
+        if (monk) ctx.saveCharacter(monk);
         if (smiting?.ok) ctx.saveCharacter(smiting.character);
         ctx.saveCombat(nextCombat);
 
         const inspirationNote = inspiration ? ` (includes ${inspiration.total} from Bardic Inspiration)` : "";
-        const bonusNote = divineSmite ? `, including ${divineSmite.total} radiant from Divine Smite before reductions`
-          : sneakAttack ? `, including ${sneakAttack.total} Sneak Attack before reductions` : "";
+         const bonuses = [
+           divineSmite && `${divineSmite.total} radiant from Divine Smite`,
+           improvedDivineSmite && `${improvedDivineSmite.total} radiant from Improved Divine Smite`,
+           sneakAttack && `${sneakAttack.total} Sneak Attack`,
+           brutalCritical && `${brutalCritical.total} from Brutal Critical`,
+         ].filter(Boolean);
+         const bonusNote = bonuses.length ? `, including ${bonuses.join(" and ")} before reductions` : "";
+        const stunNote = !stunning ? "" : stunning.stunned ? ` ${target.name} is stunned.`
+          : stunning.immune ? ` ${target.name} is immune to Stunning Strike.`
+            : stunning.save ? ` ${target.name} resists Stunning Strike.` : "";
         const result = outcome.hit
-           ? `HIT${outcome.critical ? " (CRITICAL)" : ""} for ${appliedDamage} damage${bonusNote}. ${target.name}: ${target.kind === "monster" ? combatantReadiness(wounded) : `${wounded.hp}/${wounded.maxHp} HP${wounded.life ? ` (${wounded.life.status})` : ""}`}.${describeDamageEffects(target.name, aftermath, target.kind === "monster")}`
+           ? `HIT${outcome.critical ? " (CRITICAL)" : ""} for ${appliedDamage} damage${bonusNote}. ${target.name}: ${target.kind === "monster" ? combatantReadiness(wounded) : `${wounded.hp}/${wounded.maxHp} HP${wounded.life ? ` (${wounded.life.status})` : ""}`}.${describeDamageEffects(target.name, aftermath, target.kind === "monster")}${stunNote}`
            : parry ? `MISS. ${target.name} parries the blow.` : "MISS.";
         return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}`,
           {
             attack: outcome,
             ...(finishingDamage || inspirationChoice ? { attackAlreadyRolled: true } : {}),
             ...(inspiration && { inspiration }),
-            ...(sneakAttack && { sneakAttack }),
-            ...(divineSmite && { divineSmite }),
+             ...(sneakAttack && { sneakAttack }),
+             ...(brutalCritical && { brutalCritical }),
+             ...(divineSmite && { divineSmite }),
+             ...(improvedDivineSmite && { improvedDivineSmite }),
+            ...(stunning && { stunningStrike: { dc: stunningDc, save: stunning.save, immune: stunning.immune,
+              stunned: stunning.stunned, legendaryResistance: stunning.legendaryResistance } }),
             damage: appliedDamage,
             ...(weapon.magical && { magical: true }),
             targetHp: wounded.hp,
@@ -1175,22 +1217,24 @@ export function buildTools(
           }
         }
 
-        let slotUsed = 0;
-        let slotsRemaining: number | null = null;
-        let slotsUsed: number[] | undefined;
+         let slotUsed = 0;
+         let slotsRemaining: number | null = null;
+         let spentCaster: Character | undefined;
+         const arcanum = mysticArcanumStatus(character, spell);
         if (spell.level === 0 && slotLevel !== undefined) {
           return fail("Cantrips do not use a spell slot.");
         }
         if (spell.level > 0) {
-          const level = slotLevel ?? (character.className === "warlock" ? maxSpellLevelFor("warlock", character.level) : spell.level);
+           const level = slotLevel ?? (character.className === "warlock" && !arcanum
+             ? maxSpellLevelFor("warlock", character.level) : spell.level);
           if (level < spell.level) {
             return fail(
               `${spell.name} is a level ${spell.level} spell; it cannot be cast with a level ${level} slot.`,
             );
           }
-          const spent = spendSpellSlot(character, level);
-          if (!spent.ok) return fail(spent.error);
-          slotsUsed = spent.character.slotsUsed;
+           const spent = arcanum ? spendMysticArcanum(character, spell, level) : spendSpellSlot(character, level);
+           if (!spent.ok) return fail(spent.error);
+           spentCaster = spent.character;
           slotUsed = level;
           slotsRemaining = spent.remaining;
         }
@@ -1211,7 +1255,11 @@ export function buildTools(
             const visible = spell.key === "light" || spell.key === "produce_flame" || spell.key === "dancing_lights" ? updateHiding(next) : next;
             ctx.saveCombat(currentCombatant(visible)?.hp === 0 ? advanceTurn(visible, ctx.rng).state : reconcileSpellConditions(visible));
           }
-          if (slotsUsed) ctx.saveCharacter({ ...(findCharacter(character.id) ?? character), slotsUsed });
+           if (spentCaster) ctx.saveCharacter({
+             ...(findCharacter(character.id) ?? character),
+             slotsUsed: spentCaster.slotsUsed,
+             ...(arcanum && { supplies: spentCaster.supplies }),
+           });
           return ok(summary, extra);
         };
         const caster = character;
@@ -1219,8 +1267,8 @@ export function buildTools(
         if (upcastDamageType && !areaUpcastDamageTypes(spell, castLevel).includes(upcastDamageType)) {
           return fail(`${spell.name} cannot add upcast dice to ${upcastDamageType} damage at that slot level.`);
         }
-        const slotNote =
-          slotUsed > 0
+         const slotNote = arcanum ? " Spent this Mystic Arcanum until the next long rest."
+           : slotUsed > 0
             ? ` Spent a level ${slotUsed} slot (${slotsRemaining} remaining).`
             : "";
 
@@ -1268,7 +1316,7 @@ export function buildTools(
           const expiresRound = combat.round + (holdingFlame ? 100 : 600);
           const dc = spellSaveDC(caster)!;
           const save = bearer.kind !== source.kind && !automaticallyFailsCombatSave(bearer, "dex") ? savingThrow({
-            modifier: targetSaveModifier(target, "dex") + encounterCoverBonus(combat, source, bearer),
+            modifier: targetSaveModifier(target, "dex") + encounterCoverBonus(combat, source, bearer) + auraOfProtectionBonus(combat, bearer),
             dc, mode: combatSaveMode(bearer, "dex", "spell"), rng: ctx.rng,
           }) : null;
           const effect = holdingFlame ? { produceFlameExpiresRound: expiresRound }
@@ -1590,7 +1638,7 @@ export function buildTools(
             ? encounterCoverBonus(combat, attacker, defender)
             : 0;
            const rolled = automaticallyFailsCombatSave(defender, ability) ? null : savingThrow({
-            modifier: targetSaveModifier(target, ability) + cover,
+            modifier: targetSaveModifier(target, ability) + cover + auraOfProtectionBonus(combat, defender),
             dc,
             mode: blightsPlant ? "disadvantage" : combatSaveMode(defender, ability, "spell"),
             rng: ctx.rng,
@@ -1744,8 +1792,9 @@ export function buildTools(
         if (deathSave) {
           ctx.saveCombat(deathSave.state);
           if (deathSave.outcome !== "ongoing") ctx.saveCombat(null);
-          return ok(describeDeathSave(deathSave.target.name, deathSave.natural, deathSave.target), {
+          return ok(describeDeathSave(deathSave.target.name, deathSave.natural, deathSave.target, deathSave.auraBonus), {
             natural: deathSave.natural, hp: deathSave.target.hp, life: deathSave.target.life,
+            ...(deathSave.auraBonus && { auraBonus: deathSave.auraBonus }),
             outcome: deathSave.outcome,
           });
         }

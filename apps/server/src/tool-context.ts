@@ -1,6 +1,6 @@
 import type { Campaign, CampaignDifficulty, Character, CombatState, Player } from "@dnd/shared";
 import { combatOutcome, equalLife, reconcileSpellConditions, updateGrapples } from "@dnd/rules-engine";
-import { getCombat, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
+import { getCombat, inTransaction, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
 import type { ToolContext } from "./tools";
 
 export function createToolContext(
@@ -46,7 +46,7 @@ export function createToolContext(
     get combat() {
       return currentCombat;
     },
-    saveCombat(combat) {
+    saveCombat(combat, initiativeRecoveries = []) {
       if (combat) combat = updateGrapples(reconcileSpellConditions(combat));
       if (onVictory && currentCombat?.active && combat && combatOutcome(combat) === "victory") {
         onVictory(combat);
@@ -54,9 +54,27 @@ export function createToolContext(
         currentCombat = null;
         return;
       }
-      syncPartyFromCombat(combat);
+      const writeCombat = () => {
+        syncPartyFromCombat(combat);
+        dbSaveCombat(currentCampaign.id, combat);
+      };
+      if (initiativeRecoveries.length) {
+        const previousParty = currentParty;
+        const recovered = new Map(initiativeRecoveries.map((character) => [character.id, character]));
+        currentParty = previousParty.map((character) => recovered.get(character.id) ?? character);
+        try {
+          inTransaction(() => {
+            for (const character of initiativeRecoveries) updateCharacter(character);
+            writeCombat();
+          });
+        } catch (error) {
+          currentParty = previousParty;
+          throw error;
+        }
+      } else {
+        writeCombat();
+      }
       currentCombat = combat;
-      dbSaveCombat(currentCampaign.id, combat);
     },
     saveCharacter(next) {
       const index = currentParty.findIndex((character) => character.id === next.id);

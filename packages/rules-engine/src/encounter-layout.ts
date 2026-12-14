@@ -292,6 +292,24 @@ export function isHiddenFrom(target: Combatant, observer: Combatant): boolean {
   return target.hiding?.from.includes(observer.id) ?? false;
 }
 
+export function canUseBlindsense(state: CombatState, observer: Combatant, target: Combatant): boolean {
+  return Boolean(observer.blindsense && observer.hp > 0 && !observer.withdrawn &&
+    !combatConditions(observer).some((condition) => condition === "deafened" || condition === "unconscious") &&
+    (isHiddenFrom(target, observer) || combatConditions(target).includes("invisible")) &&
+    (encounterEffectDistance(state, observer, target) ?? Infinity) <= 10);
+}
+
+export function canSenseInvisibleCreature(state: CombatState, observer: Combatant, target: Combatant): boolean {
+  return Boolean(observer.feralSenses && observer.hp > 0 && !observer.withdrawn &&
+    !combatConditions(observer).some((condition) => condition === "blinded" || condition === "deafened" || condition === "unconscious") &&
+    combatConditions(target).includes("invisible") && !isHiddenFrom(target, observer) &&
+    (encounterEffectDistance(state, observer, target) ?? Infinity) <= 30);
+}
+
+export function canLocateCombatant(state: CombatState, observer: Combatant, target: Combatant): boolean {
+  return !isHiddenFrom(target, observer) || canUseBlindsight(state, observer, target) || canUseBlindsense(state, observer, target);
+}
+
 export function canUseBlindsight(state: CombatState, observer: Combatant, target: Combatant): boolean {
   const stats = wildShapeStats(observer) ?? monsterStats(observer);
   if (stats?.blindsight === undefined) return false;
@@ -340,7 +358,7 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
   const hasLight = !zone?.darkness || (zone.darkness === "natural" && Boolean(encounterIllumination(state, zone.id))) ||
     (hasDarkvision && (zone.darkness === "natural" || Boolean(stats?.devilsSight)));
   return !combatConditions(observer).some((condition) => condition === "blinded" || condition === "unconscious") &&
-    (truesight || !target.conditions.includes("invisible")) && !zone?.obscured && (truesight || hasLight) &&
+    (truesight || !combatConditions(target).includes("invisible")) && !zone?.obscured && (truesight || hasLight) &&
     hasClearPath(state, observer, target) && !isHiddenFrom(target, observer);
 }
 
@@ -406,7 +424,8 @@ function pathMovementCost(state: CombatState, actor: Combatant, from: string, pa
     return Infinity;
   }
   const affected = isDifficultArea(state, from) || isDifficultArea(state, path.zoneId);
-  const terrainCost = mode === "fly" ? path.feet : affected ? path.feet * 2 : path.moveCost;
+  const pathCost = actor.landsStride ? path.feet : path.moveCost;
+  const terrainCost = mode === "fly" ? path.feet : affected ? path.feet * 2 : pathCost;
   const extraEffort = Boolean(mode && !specializedSpeed(actor, mode));
   const crawling = actor.conditions.includes("prone");
   return terrainCost + (Number(extraEffort) + Number(crawling)) * path.feet;

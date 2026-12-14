@@ -14,6 +14,7 @@ import {
   SKILL_ABILITY,
   abilityCheck,
   abilityModifier,
+  auraOfProtectionBonus,
   automaticallyFailsCombatSave,
   canTakeCombatAction,
   combatCheckMode,
@@ -97,7 +98,8 @@ export function resolveCombatRuling(
       const minimumFace = skill ? reliableTalentMinimum(character, skill) : undefined;
       roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability), minimumFace });
     } else if (!automaticallyFailsCombatSave(actor, ability)) {
-      roll = savingThrow({ modifier: savingThrowModifier(character, ability, actor), dc, mode: combatSaveMode(actor, ability) });
+      roll = savingThrow({ modifier: savingThrowModifier(character, ability, actor) + auraOfProtectionBonus(combat, actor),
+        dc, mode: combatSaveMode(actor, ability) });
     }
     success = roll?.success ?? false;
     const label = skill ? SKILL_LABELS[skill] : ABILITY_LABELS[ability];

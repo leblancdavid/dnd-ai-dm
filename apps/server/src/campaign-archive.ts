@@ -14,6 +14,7 @@ import {
   TemporaryHitPointsSchema,
   TimedCombatEffectSchema,
   TurnedUndeadSchema,
+  KiStunSchema,
   WildShapeSchema,
   VenomEffectSchema,
   RepeatingPoisonSchema,
@@ -42,7 +43,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
-import { SPELLS, attackHits, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, divineSmiteSlots, expertiseLimit, monsterStats, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, spendWeaponAttack, validCantripSelection, weaponForEquipment, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
+import { EMPTY_BODY_KI_COST, FLEXIBLE_CASTING_COSTS, SPELLS, attackHits, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, combatClassFeatures, divineSmiteSlots, expertiseLimit, kiRemaining, monsterStats, mysticArcanumSpells, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, sorceryPointLimit, spellSlotCapacity, spendWeaponAttack, stunningStrikeDC, validCantripSelection, weaponForEquipment, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -151,6 +152,7 @@ const ArchiveSchema = z.object({
       persistentPoison: z.literal(true).optional(),
        monsterAilments: z.array(MonsterAilmentSchema).max(9).optional(),
        turnedUndead: TurnedUndeadSchema.optional(),
+       kiStuns: z.array(KiStunSchema).max(100).optional(),
        wildShape: WildShapeSchema.optional(),
       elf: z.literal(true).optional(),
       ignited: z.literal(true).optional(),
@@ -168,7 +170,15 @@ const ArchiveSchema = z.object({
       heroism: z.array(HeroismEffectSchema).max(100).optional(),
       temporaryHp: TemporaryHitPointsSchema.optional(),
       surprised: z.boolean().optional(),
-      alert: z.boolean().optional(),
+       alert: z.boolean().optional(),
+       evasion: z.boolean().optional(),
+       blindsense: z.boolean().optional(),
+       elusive: z.boolean().optional(),
+       purityOfBody: z.boolean().optional(),
+       landsStride: z.boolean().optional(),
+       feralSenses: z.boolean().optional(),
+       protectionAura: z.object({ bonus: z.number().int().min(1).max(10), radius: z.union([z.literal(10), z.literal(30)]) }).nullable().optional(),
+       emptyBodyExpiresRound: nonnegative.optional(),
       passivePerception: z.number().int().safe().optional(),
       darkvision: z.number().int().positive().safe().optional(),
       poisonProtectionExpiresRound: z.number().int().positive().safe().optional(),
@@ -268,14 +278,30 @@ function hasValidLinks(archive: Archive): boolean {
       new Set(expertise).size !== expertise.length || expertise.some((skill) => !skills.includes(skill)));
   })) return false;
   if (characters.some((character) => {
+    const { sorceryPointsSpent, createdSpellSlots } = character.supplies ?? {};
+    if (sorceryPointsSpent === undefined && createdSpellSlots === undefined) return false;
+    const limit = sorceryPointLimit(character);
+    const slots = spellSlotCapacity(character);
+    return !limit || (sorceryPointsSpent ?? 0) > limit ||
+      Boolean(createdSpellSlots?.some((count, index) => count > 0 && FLEXIBLE_CASTING_COSTS[index] > limit)) ||
+      character.slotsUsed.some((used, index) => used > (slots[index] ?? 0));
+  })) return false;
+  if (characters.some((character) => {
     const equipment = character.supplies?.equipment;
     return equipment?.shield && (!canEquipShield(character.className) || weaponForEquipment(character, equipment.weapon).twoHanded);
+  })) return false;
+  if (characters.some((character) => {
+    const spent = character.supplies?.arcanumSpent ?? [];
+    if (!spent.length) return false;
+    const ranks = new Set(mysticArcanumSpells(character).map(({ level }) => level));
+    return new Set(spent).size !== spent.length || spent.some((level) => !ranks.has(level));
   })) return false;
   if (characters.some(({ className, level, supplies }) => supplies &&
     (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter") ||
       (supplies.rageSpent && className !== "barbarian") ||
       (supplies.inspirationSpent && className !== "bard") ||
       (supplies.arcaneRecoverySpent && className !== "wizard") ||
+      (supplies.eldritchMasterSpent && (className !== "warlock" || level < 20)) ||
        (supplies.kiSpent && (className !== "monk" || level < 2 || supplies.kiSpent > level)) ||
        (supplies.channelDivinitySpent && (className !== "cleric" || supplies.channelDivinitySpent > channelDivinityUses(level))) ||
        (supplies.wildShapeSpent && (className !== "druid" || level < 2)) ||
@@ -397,7 +423,9 @@ function hasValidLinks(archive: Archive): boolean {
     if (reaction.hit) {
       const character = charactersById.get(hero.id);
       const { attack } = reaction.hit;
-      if (!character || characterWeapon(character, hero).range || !divineSmiteSlots(character).length ||
+      const hasChoice = character && (divineSmiteSlots(character).length ||
+        (stunningStrikeDC(character) !== null && kiRemaining(character) > 0));
+      if (!character || !hasChoice || characterWeapon(character, hero).range ||
         attack.total !== attack.natural + attack.modifier || !attackHits(attack, combatArmorClass(combat, mover, hero))) return false;
     }
   } else if (combat && (reaction?.kind === "shield" || reaction?.kind === "uncanny-dodge")) {
@@ -497,6 +525,35 @@ function hasValidLinks(archive: Archive): boolean {
     ) &&
     combat.combatants.every(({ guidingLight }) => !guidingLight ||
       combat.combatants.some(({ id }) => id === guidingLight.sourceId)) &&
+    combat.combatants.every(({ kiStuns }) => !kiStuns ||
+      (new Set(kiStuns.map(({ sourceId }) => sourceId)).size === kiStuns.length &&
+        kiStuns.every(({ sourceId, expiresRound }) => {
+          const monk = charactersById.get(sourceId);
+          return monk?.className === "monk" && monk.level >= 5 && expiresRound >= combat.round && expiresRound <= combat.round + 1 &&
+            combat.combatants.some((actor) => actor.id === sourceId && actor.kind === "pc");
+        }))) &&
+     (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, emptyBodyExpiresRound, landsStride, feralSenses, protectionAura }) => {
+       if (evasion === undefined && blindsense === undefined && elusive === undefined &&
+         purityOfBody === undefined && emptyBodyExpiresRound === undefined &&
+         landsStride === undefined && feralSenses === undefined && protectionAura === undefined) return true;
+       const character = charactersById.get(id);
+       if (kind !== "pc" || !character) return false;
+       const features = combatClassFeatures(character);
+       return (evasion === undefined || evasion === features.evasion) &&
+         (blindsense === undefined || blindsense === features.blindsense) &&
+         (elusive === undefined || elusive === features.elusive) &&
+         (purityOfBody === undefined || purityOfBody === features.purityOfBody) &&
+         (landsStride === undefined || landsStride === features.landsStride) &&
+         (feralSenses === undefined || feralSenses === features.feralSenses) &&
+         (protectionAura === undefined || (protectionAura?.bonus === features.protectionAura?.bonus &&
+           protectionAura?.radius === features.protectionAura?.radius)) &&
+         (emptyBodyExpiresRound === undefined || (character.className === "monk" && character.level >= 18 &&
+           (character.supplies?.kiSpent ?? 0) >= EMPTY_BODY_KI_COST &&
+           emptyBodyExpiresRound >= combat.round && emptyBodyExpiresRound <= combat.round + 10));
+     })) &&
+     combat.combatants.every((actor) => !actor.purityOfBody ||
+       (!actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.conditions.includes("poisoned") &&
+         !actor.monsterAilments?.some(({ effect }) => effect === "chuul_tentacles"))) &&
     combat.combatants.every(({ id, hiding }) => !hiding ||
       (new Set(hiding.from).size === hiding.from.length && hiding.from.every((observerId) =>
         observerId !== id && combat.combatants.some((candidate) => candidate.id === observerId)))) &&
@@ -633,6 +690,7 @@ export function importCampaign(input: unknown) {
          turnedUndead: combatant.turnedUndead
            ? { ...combatant.turnedUndead, sourceId: combatantIds.get(combatant.turnedUndead.sourceId)! }
            : undefined,
+         kiStuns: combatant.kiStuns?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
          timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
          monsterAilments: combatant.monsterAilments?.map((effect) => ({
            ...effect, ...(effect.sourceId && { sourceId: combatantIds.get(effect.sourceId)! }),

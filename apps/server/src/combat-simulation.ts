@@ -1,8 +1,8 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type Campaign, type CampaignDifficulty, type Character, type Combatant, type CombatState, type EncounterLayout, type Player } from "@dnd/shared";
 import {
   advanceTurn, characterWeapon, combatOutcome, currentCombatant, encounterBudget, lifeAtZero, pendingCombatReaction,
-  reconcileSpellConditions, remainingSlots, resolveAttackReaction, resolveCombatDeathSave, resolveMonsterTurn,
-  resolveSurprisedTurn, savingThrowModifier, scoreEncounter, shieldSpellSlots, spellSlotsFor, spendSpellSlot,
+  reconcileSpellConditions, recoverOnInitiative, remainingSlots, resolveAttackReaction, resolveCombatDeathSave, resolveMonsterTurn,
+  resolveSurprisedTurn, savingThrowModifier, scoreEncounter, shieldSpellSlots, spellSlotCapacity, spendSpellSlot,
   SHIELD_AC_BONUS, startCombat, updateGrapples, type CombatOutcome, type MonsterGroup, type Rng,
 } from "@dnd/rules-engine";
 import { playHeroTurn } from "./combat-simulation-policy";
@@ -85,7 +85,8 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
   validateScenario(scenario);
   const { monsters, layout, difficulty = DEFAULT_CAMPAIGN_DIFFICULTY, maxRounds = DEFAULT_SIMULATION_ROUNDS } = scenario;
   const rng = simulationRng(seed);
-  let party = [...scenario.party];
+  const startingParty = scenario.party.map((hero) => recoverOnInitiative(hero)?.character ?? hero);
+  let party = startingParty;
   let combat = startCombat({ characters: party, monsters: [...monsters], layout, rng });
   const maxHp = party.reduce((total, hero) => total + hero.maxHp, 0);
   let lowestHpFraction = party.reduce((total, hero) => total + hero.hp, 0) / maxHp;
@@ -192,8 +193,8 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
   let inspirationsSpent = 0;
   let layOnHandsPointsSpent = 0;
   for (const [index, hero] of party.entries()) {
-    const initial = scenario.party[index]!;
-    for (const rank of spellSlotsFor(hero.className, hero.level).keys()) {
+    const initial = startingParty[index]!;
+    for (const rank of spellSlotCapacity(initial).keys()) {
       const available = remainingSlots(initial, rank + 1);
       const spent = available - remainingSlots(hero, rank + 1);
       startingSlotLevels += available * (rank + 1);

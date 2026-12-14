@@ -103,6 +103,7 @@ export const SPELL_KEYS = [
   "false_life",
   "heroism",
   "circle_of_death",
+  "finger_of_death",
   "sunburst",
   "death_ward",
   "power_word_kill",
@@ -222,14 +223,26 @@ export const CharacterSuppliesSchema = z.object({
   kiSpent: z.number().int().min(0).max(20).optional(),
   channelDivinitySpent: z.number().int().min(0).max(3).optional(),
   wildShapeSpent: z.number().int().min(0).max(2).optional(),
+  sorceryPointsSpent: z.number().int().min(0).max(20).optional(),
+  createdSpellSlots: z.array(z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 4)).max(5).optional(),
   arcaneRecoverySpent: z.boolean().optional(),
+  eldritchMasterSpent: z.boolean().optional(),
+  arcanumSpent: z.array(z.number().int().min(6).max(9)).max(4).optional(),
   equipment: EquipmentSchema.optional(),
 });
 export type CharacterSupplies = z.infer<typeof CharacterSuppliesSchema>;
 
+export const FlexibleCastingSchema = z.discriminatedUnion("direction", [
+  z.object({ direction: z.literal("create"), slotLevel: z.number().int().min(1).max(5) }),
+  z.object({ direction: z.literal("convert"), slotLevel: z.number().int().min(1).max(9) }),
+]);
+export type FlexibleCastingInput = z.infer<typeof FlexibleCastingSchema>;
+
 export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("drink-potion"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("second-wind"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("eldritch-master"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("flexible-casting"), revision: CharacterSuppliesSchema.shape.revision, conversion: FlexibleCastingSchema }),
   z.object({
     kind: z.literal("lay-on-hands"),
     revision: CharacterSuppliesSchema.shape.revision,
@@ -421,7 +434,7 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
 ).or(z.object({ response: z.literal("roll-save"), id: reactionId, useResistance: z.boolean().optional() }))
   .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
   .or(z.object({ response: z.literal("roll-opportunity-damage"), id: reactionId,
-    smiteSlot: z.number().int().min(1).max(5).optional() }));
+    smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional() }));
 export type CombatReactionInput = z.infer<typeof CombatReactionInputSchema>;
 
 const roundNumber = z.number().int().positive().safe();
@@ -552,6 +565,11 @@ export const TurnedUndeadSchema = z.object({
   expiresRound: roundNumber,
 });
 
+export const KiStunSchema = z.object({
+  sourceId: z.string().min(1).max(200),
+  expiresRound: roundNumber,
+});
+
 export const WildShapeFormSchema = z.enum(["boar", "wolf", "black_bear", "crocodile", "brown_bear", "giant_eagle"]);
 export type WildShapeForm = z.infer<typeof WildShapeFormSchema>;
 
@@ -589,6 +607,7 @@ export interface Combatant {
   persistentPoison?: true;
   monsterAilments?: MonsterAilment[];
   turnedUndead?: z.infer<typeof TurnedUndeadSchema>;
+  kiStuns?: z.infer<typeof KiStunSchema>[];
   wildShape?: z.infer<typeof WildShapeSchema>;
   elf?: true;
   ignited?: true;
@@ -608,6 +627,14 @@ export interface Combatant {
   heroism?: z.infer<typeof HeroismEffectSchema>[];
   surprised?: boolean;
   alert?: boolean;
+  evasion?: boolean;
+  blindsense?: boolean;
+  elusive?: boolean;
+  purityOfBody?: boolean;
+  emptyBodyExpiresRound?: number;
+  landsStride?: boolean;
+  feralSenses?: boolean;
+  protectionAura?: { bonus: number; radius: 10 | 30 } | null;
   passivePerception?: number;
   darkvision?: number;
   poisonProtectionExpiresRound?: number;
@@ -750,7 +777,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
   z.object({ kind: z.literal("roll-attack-damage"), turnId: z.string().min(1), id: reactionId,
-    smiteSlot: z.number().int().min(1).max(5).optional() }),
+    smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional() }),
   z.object({ kind: z.literal("inspire"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("spell"),
@@ -805,7 +832,9 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("hide"), turnId: z.string().min(1), bonus: z.boolean().optional(), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("patient-defense"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("empty-body"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("turn-undead"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("flexible-casting"), turnId: z.string().min(1), conversion: FlexibleCastingSchema }),
   z.object({ kind: z.literal("wild-shape"), turnId: z.string().min(1), form: WildShapeFormSchema }),
   z.object({ kind: z.literal("revert-wild-shape"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("step-of-the-wind"), turnId: z.string().min(1), movement: z.enum(["dash", "disengage"]) }),

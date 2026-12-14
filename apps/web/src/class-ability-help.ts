@@ -1,11 +1,13 @@
 import type { Character } from "@dnd/shared";
-import { inspirationDie, rageDamage, weaponAttacksPerAction } from "@dnd/rules-engine";
+import { brutalCriticalDice, hasEvasion, hasFeralInstinct, hasImprovedDivineSmite, inspirationDie, protectionAuraFor, rageDamage, weaponAttacksPerAction } from "@dnd/rules-engine";
 
 export const classAbilityHelp = {
   actionSurge: "Gain one extra action this turn without spending your bonus action. Uses return after a short or long rest.",
   arcaneRecovery: "Once per long rest, recover expended spell slots during a short rest. The slot levels you recover can total up to half your wizard level (rounded up), and each slot must be level 5 or lower.",
   cunningAction: "Dash, Disengage, or Hide as a bonus action instead of an action.",
   divineSmite: "After hitting with a melee weapon, spend a spell slot to add radiant damage: 2d8 for a 1st-level slot, plus 1d8 per slot level above 1st (up to 5d8). Add another 1d8 against a fiend or undead. A critical hit doubles these dice.",
+  emptyBody: "Spend 4 ki and an action to become invisible for 1 minute and gain resistance to all damage except force. Attacking does not end the effect.",
+  eldritchMaster: "Spend 1 minute entreating your patron outside combat to restore all expended Pact Magic slots. Once per long rest. Mystic Arcanum uses are not restored.",
   flurryOfBlows: "Immediately after attacking, spend 1 ki to make two unarmed strikes as a bonus action. Starting the flurry ends your Attack action.",
   ki: "You have ki points equal to your monk level. Spend them on Flurry of Blows, Patient Defense, or Step of the Wind. You regain spent ki on a short or long rest.",
   layOnHands: "Use an action in combat to heal yourself or a hero within 5 feet. Spend 1 point per HP restored from a pool of 5 points per paladin level. The pool refreshes on a long rest.",
@@ -14,6 +16,7 @@ export const classAbilityHelp = {
   recklessAttack: "On your first Strength-based melee weapon attack, choose to attack recklessly. Your Strength-based melee weapon attacks gain advantage this turn, and attacks against you gain advantage until your next turn.",
   uncannyDodge: "Use your reaction to halve the damage when a visible monster hits you with an attack on its turn.",
   stepOfTheWind: "Spend 1 ki to Dash or Disengage as a bonus action in a positioned encounter. Dash adds movement; Disengage prevents opportunity attacks when you move.",
+  vanish: "Use Hide as a bonus action. You cannot be tracked by nonmagical means unless you choose to leave a trail.",
   inspiration: (level: number) => `As a bonus action, give an ally who can hear you within 60 feet a d${inspirationDie(level)} to add to one weapon attack roll. Uses return after ${level >= 5 ? "a short or long rest" : "a long rest"}.`,
   rage: (level: number) => `Enter Rage as a bonus action. Gain advantage on Strength checks and saves, deal +${rageDamage(level)} damage with Strength-based melee weapon attacks, and resist bludgeoning, piercing, and slashing damage. You can’t cast or concentrate on spells while raging. Uses return after a long rest.`,
   secondWind: (level: number) => `Regain 1d10 + ${level} HP (your fighter level) as a bonus action in combat. Recharges after a short or long rest.`,
@@ -29,11 +32,14 @@ export function characterClassAbilityHelp(character: Character) {
       add("Rage", classAbilityHelp.rage(level));
       if (level >= 2) add("Reckless Attack", classAbilityHelp.recklessAttack);
       if (level >= 5) add("Fast Movement", "Your walking speed increases by 10 feet.");
+      if (hasFeralInstinct(character)) add("Feral Instinct", "Roll initiative with advantage. If surprised at the start of combat, you can enter Rage before doing anything else and take the rest of your first turn.");
+      if (level >= 9) add("Brutal Critical", `On a melee weapon critical hit, roll ${brutalCriticalDice(character)} extra weapon damage ${level < 13 ? "die" : "dice"}.`);
       break;
     case "bard":
       add("Bardic Inspiration", classAbilityHelp.inspiration(level));
       if (level >= 2) add("Jack of All Trades", "Add half your proficiency bonus, rounded down, to untrained ability checks, including initiative.");
       if (level >= 3) add("Expertise", "Double your proficiency bonus for two chosen skill proficiencies. Choose two more at level 10.");
+      if (level >= 20) add("Superior Inspiration", "When you roll initiative with no Bardic Inspiration uses left, regain one use.");
       break;
     case "druid":
       if (level >= 2) add("Wild Shape", "Spend an action and one use to take a beast form in combat. The form has its own hit points. You can revert as a bonus action, and either rest restores uses.");
@@ -52,10 +58,23 @@ export function characterClassAbilityHelp(character: Character) {
         add("Unarmored Movement", "Your walking speed increases while you wear no armor. The bonus starts at 10 feet and increases with monk level.");
       }
       if (level >= 6) add("Ki-Empowered Strikes", "Your unarmed strikes count as magical when checking resistance and immunity.");
+      if (level >= 5) add("Stunning Strike", "After a melee hit, spend 1 ki. The target must pass a Constitution save or be stunned through the end of your next turn.");
+      if (level >= 10) add("Purity of Body", "You are immune to poison damage, the poisoned condition, venom effects, and disease. The host adjudicates disease.");
+      if (level >= 18) add("Empty Body", classAbilityHelp.emptyBody);
+      if (level >= 20) add("Perfect Self", "When you roll initiative with no ki left, regain 4 ki points.");
       break;
-    case "paladin":
+    case "paladin": {
       add("Lay on Hands", classAbilityHelp.layOnHands);
       if (level >= 2) add("Divine Smite", classAbilityHelp.divineSmite);
+      const aura = protectionAuraFor(character);
+      if (aura) add("Aura of Protection", `While you are conscious, you and allies within ${aura.radius} feet gain +${aura.bonus} to saving throws. Only the strongest nearby Aura of Protection applies.`);
+      if (hasImprovedDivineSmite(character)) add("Improved Divine Smite", "Your melee weapon hits deal 1d8 extra radiant damage, or 2d8 on a critical hit. This does not spend a spell slot and stacks with Divine Smite.");
+      break;
+    }
+    case "ranger":
+      if (level >= 8) add("Land’s Stride", "Nonmagical difficult terrain costs no extra movement. The host adjudicates protection from nonmagical plants and advantage on saves against magical plants that impede movement.");
+      if (level >= 14) add("Vanish", classAbilityHelp.vanish);
+      if (level >= 18) add("Feral Senses", "Being unable to see a creature does not impose disadvantage on your attacks against it. While neither blinded nor deafened, you can locate invisible creatures within 30 feet on an encounter map unless they are hidden from you.");
       break;
     case "rogue":
       add("Expertise", "Double your proficiency bonus for two chosen skill proficiencies. Choose two more at level 6.");
@@ -63,9 +82,21 @@ export function characterClassAbilityHelp(character: Character) {
       add("Sneak Attack", `Once per turn, deal an extra ${Math.ceil(level / 2)}d6 damage on a hit with a finesse or ranged weapon if you have advantage, or if an eligible ally is within 5 feet of the target. The attack can’t have disadvantage.`);
       if (level >= 2) add("Cunning Action", classAbilityHelp.cunningAction);
       if (level >= 5) add("Uncanny Dodge", classAbilityHelp.uncannyDodge);
+      if (level >= 14) add("Blindsense", "While you can hear, you know the location of hidden or invisible creatures within 10 feet on an encounter map. You still can’t see them.");
+      if (level >= 15) add("Slippery Mind", "You gain proficiency in Wisdom saving throws.");
+      if (level >= 18) add("Elusive", "Attack rolls against you can’t have advantage while you aren’t incapacitated.");
+      break;
+    case "sorcerer":
+      if (level >= 2) {
+        add("Font of Magic", "You have sorcery points equal to your sorcerer level. A long rest restores all spent points.");
+        add("Flexible Casting", "As a bonus action in combat, spend sorcery points to create a spell slot of level 1–5, or spend a slot to regain points equal to its level, up to your maximum. Created slots vanish on a long rest.");
+      }
+      if (level >= 20) add("Sorcerous Restoration", "A short rest restores up to 4 spent sorcery points.");
       break;
     case "warlock":
       add("Pact Magic", "Your Pact Magic spell slots all share the same level. You regain them after a short or long rest.");
+      if (level >= 11) add("Mystic Arcanum", "Cast each of your granted 6th–9th-level arcanum spells once per long rest without spending a Pact Magic slot. A new rank unlocks at levels 11, 13, 15, and 17.");
+      if (level >= 20) add("Eldritch Master", classAbilityHelp.eldritchMaster);
       break;
     case "wizard":
       add("Arcane Recovery", classAbilityHelp.arcaneRecovery);
@@ -73,6 +104,7 @@ export function characterClassAbilityHelp(character: Character) {
   }
 
   const attacks = weaponAttacksPerAction(character);
+  if (hasEvasion(character)) add("Evasion", "On a Dexterity save that normally deals half damage on a success, take no damage on a success and half on a failure.");
   if (attacks > 1) add("Extra Attack", `You can make ${attacks} weapon attacks when you take the Attack action.`);
   return entries;
 }

@@ -62,12 +62,12 @@ export function healHero<T extends Vitality>(target: T, amount: number): T {
   return hp > 0 ? { ...target, hp, life: undefined } : target;
 }
 
-export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultRng) {
+export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultRng, modifier = 0) {
   const life = lifeAtZero(target);
   if (life?.status !== "dying") return null;
   const natural = rollDie(20, rng);
   if (natural === 20) return { natural, target: healHero(target, 1) };
-  if (natural < 10) {
+  if (natural === 1 || natural + modifier < 10) {
     return { natural, target: { ...target, life: addFailures(life, natural === 1 ? 2 : 1) } };
   }
   const successes = life.successes + 1;
@@ -75,13 +75,14 @@ export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultR
   return { natural, target: { ...target, life: next } };
 }
 
-export function describeDeathSave(name: string, natural: number, target: Vitality): string {
+export function describeDeathSave(name: string, natural: number, target: Vitality, auraBonus = 0): string {
   const life = lifeAtZero(target);
   const result = !life ? "regains 1 HP"
     : life.status === "dead" ? "dies"
     : life.status === "stable" ? "stabilizes at 0 HP"
     : `${life.successes} successes and ${life.failures} failures`;
-  return `${name} rolls ${natural} on a death saving throw — ${result}.`;
+  const roll = auraBonus ? `${natural} + ${auraBonus} from Aura of Protection = ${natural + auraBonus}` : String(natural);
+  return `${name} rolls ${roll} on a death saving throw — ${result}.`;
 }
 
 export function tryStabilize<T extends Vitality>(

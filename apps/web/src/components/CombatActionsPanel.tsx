@@ -2,8 +2,10 @@ import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { ABILITY_LABELS, EnergyDamageTypeSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type RestorableCondition } from "@dnd/shared";
 import {
   actionSurgeRemaining,
+  bonusHideFeature,
   areaUpcastDamageTypes,
   canUseMartialArts,
+  canRageThroughSurprise,
   channelDivinityRemaining,
   channelDivinityUses,
   characterSpells,
@@ -19,6 +21,7 @@ import {
   destroyUndeadThreshold,
   encounterDestinations,
   encounterEffectDistance,
+  EMPTY_BODY_KI_COST,
   formatModifier,
   hidingObservers,
   isEncounterExit,
@@ -31,6 +34,7 @@ import {
   layOnHandsTargets,
   maneuverTargets,
   minorIllusionOptions,
+  mysticArcanumStatus,
   attachedStirgesInReach,
   venomSleepTargets,
   nearbyEnemies,
@@ -43,6 +47,7 @@ import {
   rageUses,
   rollCantripSource,
   shoveDestinations,
+  sorceryPointLimit,
   spellAreaOrigins,
   spellAreaTargets,
   spellUsesZones,
@@ -68,6 +73,7 @@ import {
 } from "@dnd/rules-engine";
 import CombatEnemyOptions, { combatEnemyLabels } from "./CombatEnemyOptions";
 import LayOnHandsControls from "./LayOnHandsControls";
+import FlexibleCastingControls from "./FlexibleCastingControls";
 import DieIcon from "./DieIcon";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { classAbilityHelp } from "../class-ability-help";
@@ -226,7 +232,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const monsterGrapple = actor?.grapple && "escapeDc" in actor.grapple ? actor.grapple : undefined;
   const handsBlocked = Boolean(choice === "attack" && weapon.twoHanded && heldTarget);
   const canBeReckless = character.className === "barbarian" && character.level >= 2 && weapon.ability === "str" && !weapon.range;
-  const cunningAction = character.className === "rogue" && character.level >= 2;
+  const bonusHide = bonusHideFeature(character);
+  const cunningAction = bonusHide === "Cunning Action";
   const expeditiousDash = actor && isConcentratingOn(actor, "expeditious_retreat");
   const canHide = Boolean(actor && hidingObservers(combat, actor).length);
   const bardTargets = character.className === "bard" && actor ? inspirationTargets(combat, actor) : [];
@@ -258,6 +265,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const defaultTarget = eligibleTarget(selectionId) ?? nearestEnemy;
   const target = selfSpell ? eligibleTarget(actor?.id) : defaultTarget;
   const slots = spell ? combatSpellSlotLevels(character, spell) : [];
+  const arcanum = spell && mysticArcanumStatus(character, spell);
   const slotLevel = slots.includes(chosenSlot) ? chosenSlot : slots[0];
   const groupCount = groupSpell ? spellTargetCount(groupSpell, character.level, slotLevel ?? groupSpell.level) : 0;
   const repeatedHits = darts || groupSpell?.group?.kind === "rays";
@@ -288,9 +296,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const attacksLeft = !turn.flurryStrikes && turn.weaponAttacks ? attacksPerAction - turn.weaponAttacks : 0;
   const surgeAttacksLeft = turn.surgeWeaponAttacks ? attacksPerAction - turn.surgeWeaponAttacks : 0;
   const bonusMovement = zone && (cunningAction || expeditiousDash);
-  const hasBonusOptions = hasBonusTargetOptions || cunningAction || bonusMovement || actor?.concentration?.dancingLights ||
+  const hasBonusOptions = hasBonusTargetOptions || bonusHide || bonusMovement || actor?.concentration?.dancingLights ||
     ["fighter", "barbarian", "bard"].includes(character.className) ||
-    (character.className === "monk" && character.level >= 2);
+    (character.className === "monk" && character.level >= 2) || sorceryPointLimit(character) > 0;
   const atExit = actor ? isEncounterExit(combat, actor) : false;
   const moveThreats = actor && path ? opportunityAttackers(combat, actor, path.zoneId) : [];
   const retreatThreats = actor && atExit ? opportunityAttackers(combat, actor, null) : [];
@@ -378,6 +386,24 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     );
   }
 
+  if (actor && canRageThroughSurprise(combat, actor, character)) {
+    return (
+      <div className="combat-actions">
+        <p className="small">You are surprised. Use your bonus action to Rage and take the rest of your turn, or skip it.</p>
+        <div className="combat-action-buttons">
+          <button className="primary-button" type="button" disabled={disabled}
+            onClick={() => onAction({ kind: "rage", turnId: turn.id })}>
+            Rage and act
+          </button>
+          <button className="ghost-button" type="button" disabled={disabled}
+            onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
+            Skip turn
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <form className="combat-actions" onSubmit={submit} aria-label="Combat actions">
       <div className="combat-action-status">
@@ -429,7 +455,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
               : "Your character has no bonus actions here. You can still take a regular action."}
         </p>
       )}
-      {guidanceId && category !== "Spells" && category !== "Class abilities" && (!bonusCategory || cunningAction) && (
+      {(bonusCategory || classCategory) && (
+        <FlexibleCastingControls character={character} disabled={disabled || Boolean(bonusUsed)}
+          onConvert={(conversion) => onAction({ kind: "flexible-casting", turnId: turn.id, conversion })} />
+      )}
+      {guidanceId && category !== "Spells" && category !== "Class abilities" && (!bonusCategory || bonusHide) && (
         <label>
           <input type="checkbox" checked={useGuidance} disabled={disabled}
             onChange={(event) => setSelectedGuidance(event.target.checked ? guidanceId : undefined)} />
@@ -516,15 +546,15 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           </button>}
         </div>
       )}
-      {(category === "Defense & movement" || (bonusCategory && cunningAction)) && <div className="combat-action-buttons">
+      {(category === "Defense & movement" || (bonusCategory && bonusHide)) && <div className="combat-action-buttons">
         {!bonusCategory && <button className="ghost-button" type="button" disabled={disabled || !actionAvailable || !canHide}
            onClick={() => onAction({ kind: "hide", turnId: turn.id, useGuidance })}>
           Hide (action)
         </button>}
-        {cunningAction && (
+        {bonusHide && (
           <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !canHide}
              onClick={() => onAction({ kind: "hide", turnId: turn.id, bonus: true, useGuidance })}>
-             Hide (bonus action · Cunning Action)
+             Hide (bonus action · {bonusHide})
           </button>
         )}
         <p className="small">{canHide
@@ -538,7 +568,13 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         </DescribedAction>
       )}
       {(classCategory || bonusCategory) && <>
-      {classCategory && (cunningAction ? (
+      {classCategory && bonusHide === "Vanish" && (
+        <div className="rule-help-row">
+          <p className="small">Find Vanish under Bonus actions or Defense &amp; movement.</p>
+          <RuleHelp name="Vanish" description={classAbilityHelp.vanish} />
+        </div>
+      )}
+      {classCategory && bonusHide !== "Vanish" && (cunningAction ? (
         <div className="rule-help-row">
            <p className="small">Find Cunning Action under Bonus actions or Defense &amp; movement.</p>
           <RuleHelp name="Cunning Action" description={classAbilityHelp.cunningAction} />
@@ -562,6 +598,13 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       )}
       {character.className === "monk" && (
         <>
+          {classCategory && character.level >= 18 && (
+            <DescribedAction helpName="Empty Body" description={classAbilityHelp.emptyBody}
+              disabled={disabled || !actionAvailable || ki < EMPTY_BODY_KI_COST}
+              onClick={() => onAction({ kind: "empty-body", turnId: turn.id })}>
+              Empty Body (action · {EMPTY_BODY_KI_COST} ki)
+            </DescribedAction>
+          )}
           {martialArts && classCategory && (
             <div className="rule-help-row">
               <p className="small">Find Martial Arts{character.level >= 2 && " and Flurry of Blows"} under Bonus actions or Attacks.</p>
@@ -768,7 +811,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           </div>
         )}
         {actionDescription && <p className="combat-action-detail small" aria-live="polite">{actionDescription}</p>}
-        {spell && spell.level > 0 && (
+        {arcanum && <p className="small">Mystic Arcanum · {arcanum === "available" ? "1 use" : "spent until your next long rest"}</p>}
+        {spell && spell.level > 0 && !arcanum && (
           <label className="field">
             <span>Spell slot</span>
             <select disabled={disabled || noSlot} value={slotLevel ?? ""} onChange={(event) => {

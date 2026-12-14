@@ -97,6 +97,11 @@ invent a roll or quietly heal a character.
 - **Expertise and Reliable Talent** — rogues and bards can double proficiency
   for selected skills. From level 11, a rogue treats d20 results below 10 as
   10 on proficient ability checks.
+- **Evasion and Stunning Strike** — level-7 rogues and monks avoid or halve
+  damage from Dexterity saves that normally deal half damage on success.
+  Level-5 monks can spend ki after a melee hit to try to stun the target.
+- **Font of Magic** — sorcerers can convert sorcery points and spell slots
+  with Flexible Casting. Created slots expire on a long rest.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call. Read aloud is on by
   default; the speaker on the Story tab toggles it.

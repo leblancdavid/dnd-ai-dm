@@ -2,13 +2,15 @@ import { useState } from "react";
 import { classAbilityHelp } from "../class-ability-help";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { ABILITY_LABELS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
-import { SHIELD_AC_BONUS, SPELLS, characterWeapon, formatModifier, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+import { SHIELD_AC_BONUS, SPELLS, characterWeapon, formatModifier, hasImprovedDivineSmite, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
+import StunningStrikeControl from "./StunningStrikeControl";
 
 interface Props {
   reaction: PendingCombatReaction;
   target: Character;
   combatant?: Combatant;
+  auraBonus?: number;
   resistanceAvailable?: boolean;
   attackerName: string;
   difficulty: CampaignDifficulty;
@@ -18,7 +20,7 @@ interface Props {
 }
 
 export default function AttackReactionPanel({
-  reaction, target, combatant, resistanceAvailable, attackerName, difficulty, isOwner, disabled, onRespond,
+  reaction, target, combatant, auraBonus = 0, resistanceAvailable, attackerName, difficulty, isOwner, disabled, onRespond,
 }: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
   if (reaction.kind === "save") {
@@ -26,7 +28,8 @@ export default function AttackReactionPanel({
       <section className="combat-actions" aria-label="Saving throw details">
         <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save</strong>
         <p>{reaction.reason} · DC {heroDifficultyClass(reaction.dc, difficulty)}</p>
-        <p>Your character sheet: d20 {formatModifier(savingThrowModifier(target, reaction.ability))}</p>
+        <p>Your character sheet: d20 {formatModifier(savingThrowModifier(target, reaction.ability, combatant))}
+          {auraBonus > 0 && ` · Aura of Protection +${auraBonus}`}</p>
         <button className="primary-button" type="button" disabled={disabled}
           onClick={() => onRespond({ id: reaction.id, response: "roll-save" })}>
           {isOwner ? "Roll saving throw" : `Roll for ${target.name}`}
@@ -46,9 +49,16 @@ export default function AttackReactionPanel({
       return (
         <section className="combat-actions" aria-label="Opportunity attack damage">
           <p>{target.name} {reaction.hit.critical ? "scores a critical hit on" : "hits"} {attackerName} with {weapon.name}.</p>
+          {!weapon.range && hasImprovedDivineSmite(target) && (
+            <p>Improved Divine Smite adds {reaction.hit.critical ? "2d8" : "1d8"} radiant damage.</p>
+          )}
           {isOwner && (
-            <DivineSmiteControls character={target} critical={reaction.hit.critical} disabled={disabled}
-              onSmite={(smiteSlot) => onRespond({ id: reaction.id, response: "roll-opportunity-damage", smiteSlot })} />
+            <>
+              <DivineSmiteControls character={target} critical={reaction.hit.critical} disabled={disabled}
+                onSmite={(smiteSlot) => onRespond({ id: reaction.id, response: "roll-opportunity-damage", smiteSlot })} />
+              <StunningStrikeControl character={target} disabled={disabled}
+                onStun={() => onRespond({ id: reaction.id, response: "roll-opportunity-damage", stunningStrike: true })} />
+            </>
           )}
           <button className="primary-button" type="button" disabled={disabled}
             onClick={() => onRespond({ id: reaction.id, response: "roll-opportunity-damage" })}>Roll damage</button>

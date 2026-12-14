@@ -598,8 +598,14 @@ export function createCharacterDraft(input: {
 /** The fields a saving throw needs from a character sheet. */
 export interface SaveProficient {
   className: ClassName;
+  level?: number;
   abilities: Record<Ability, number>;
   proficiencyBonus: number;
+}
+
+export function hasSavingThrowProficiency(character: Pick<SaveProficient, "className" | "level">, ability: Ability): boolean {
+  return CLASS_PRESETS[character.className].saveProficiencies.includes(ability) ||
+    (ability === "wis" && character.className === "rogue" && (character.level ?? 1) >= 15);
 }
 
 /** d20 modifier for an ability save, including class proficiency. */
@@ -608,12 +614,9 @@ export function savingThrowModifier(
   ability: Ability,
   actor?: Pick<Combatant, "wildShape">,
 ): number {
-  const proficient = CLASS_PRESETS[character.className].saveProficiencies.includes(
-    ability,
-  );
   return (
     (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
-    (proficient ? character.proficiencyBonus : 0)
+    (hasSavingThrowProficiency(character, ability) ? character.proficiencyBonus : 0)
   );
 }
 

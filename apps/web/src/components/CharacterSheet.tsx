@@ -19,10 +19,12 @@ import {
   pendingAbilityIncreases,
   prepareCapFor,
   savingThrowModifier,
+  hasSavingThrowProficiency,
   skillCheckModifier,
   spellAttackBonus,
   spellSaveDC,
-  spellSlotsFor,
+  spellSlotCapacity,
+  mysticArcanumStatus,
   walkingSpeedFor,
   wildShapeStats,
   xpForLevel,
@@ -54,7 +56,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
   const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod } = characterWeapon(character, wildShape);
 
   const spells = characterSpells(character);
-  const slots = spellSlotsFor(character.className, character.level);
+  const slots = spellSlotCapacity(character);
   const preparedCap = prepareCapFor(character);
   const spellDc = spellSaveDC(character);
   const spellAttack = spellAttackBonus(character);
@@ -175,7 +177,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
           {ABILITIES.map((ability) => (
             <tr key={ability}>
               <th scope="row">{ABILITY_LABELS[ability]}</th>
-              <td>{preset.saveProficiencies.includes(ability) ? "Yes" : "—"}</td>
+              <td>{hasSavingThrowProficiency(character, ability) ? "Yes" : "—"}</td>
               <td>{signed(savingThrowModifier(character, ability, wildShape))}</td>
             </tr>
           ))}
@@ -253,7 +255,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
             Spell save DC {spellDc}
             {spellAttack !== null ? ` · ${signed(spellAttack)} to hit` : ""}
             {preparedCap > 0
-              ? ` · prepared ${spells.filter((spell) => spell.level > 0).length}/${preparedCap}`
+              ? ` · prepared ${spells.filter((spell) => spell.level > 0 && !mysticArcanumStatus(character, spell)).length}/${preparedCap}`
               : ""}
           </p>
         </div>
@@ -263,11 +265,14 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
         <div className="sheet-line">
           <span>Spells</span>
           <p className="spell-list">
-            {spells.map((spell) => (
-              <span key={spell.key} className={`spell-chip spell-level-${spell.level}`}>
-                {spell.name} <SpellHelp spell={spell} />
-              </span>
-            ))}
+            {spells.map((spell) => {
+              const arcanum = mysticArcanumStatus(character, spell);
+              return (
+                <span key={spell.key} className={`spell-chip spell-level-${spell.level}`}>
+                  {spell.name}{arcanum && ` · Mystic Arcanum (${arcanum})`} <SpellHelp spell={spell} />
+                </span>
+              );
+            })}
           </p>
         </div>
       )}
@@ -286,7 +291,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
                 <div className="slot-row" key={index + 1}>
                   <span className="slot-level">L{index + 1}</span>
                   <span className="slot-pips">
-                    {Array.from({ length: max }, (_, pip) => (
+                    {max <= 10 && Array.from({ length: max }, (_, pip) => (
                       <span
                         key={pip}
                         className={`slot-pip${pip < used ? " used" : ""}`}

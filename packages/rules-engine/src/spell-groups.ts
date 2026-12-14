@@ -1,5 +1,6 @@
 import type { Ability, Character, Combatant, CombatState } from "@dnd/shared";
 import {
+  auraOfProtectionBonus,
   automaticallyFailsCombatSave, clearMockery, combatActionTargets, combatArmorClass, combatAttackMode, combatSaveMode,
   combatTargetBlocker, conditionCriticalOnHit, consumeAttackAdvantages, consumeTrueStrike, currentCombatant, describeDamageEffects, heal, rangedAttackThreatened,
   damageForSavingThrow, randomId, resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, useLegendaryResistance, type DamageEffects,
@@ -187,8 +188,9 @@ export function resolveSpellGroup(
       const primary = spell.group?.kind === "chain" && id !== targetIds[0]
         ? next.combatants.find(({ id }) => id === targetIds[0]) : undefined;
       const cover = ability === "dex" ? encounterCoverBonus(next, primary ?? source, target) : 0;
-       const rolled = automaticallyFailsCombatSave(target, ability) ? null : savingThrow({
-        modifier: saveModifier(target, ability) + cover, dc, mode: combatSaveMode(target, ability, "spell"), rng,
+      const rolled = automaticallyFailsCombatSave(target, ability) ? null : savingThrow({
+        modifier: saveModifier(target, ability) + cover + auraOfProtectionBonus(next, target),
+        dc, mode: combatSaveMode(target, ability, "spell"), rng,
       });
        const resisted = useLegendaryResistance(target, rolled,
          !spell.damageType || !monsterStats(target)?.damageImmunities?.includes(spell.damageType));

@@ -10,13 +10,16 @@ import {
   spendWeaponAttack,
 } from "./combat";
 import { encounterEffectDistance } from "./encounter-layout";
-import { characterSpells, remainingSlots, spellRangeFeet, spellSlotsFor, spellUsesZones, supportsCombatSpell, type Spell } from "./spells";
+import { characterSpells, mysticArcanumStatus, spellRangeFeet, spellSlotCapacity, spellUsesZones, supportsCombatSpell, type Spell } from "./spells";
 
 export function combatSpellSlotLevels(character: Character, spell: Spell): number[] {
   if (!spell.level) return [];
-  return spellSlotsFor(character.className, character.level)
-    .map((_, index) => index + 1)
-    .filter((level) => level >= spell.level && remainingSlots(character, level) > 0);
+  const arcanum = mysticArcanumStatus(character, spell);
+  if (arcanum) return arcanum === "available" ? [spell.level] : [];
+  return spellSlotCapacity(character).flatMap((maximum, index) => {
+    const level = index + 1;
+    return level >= spell.level && maximum > (character.slotsUsed[index] ?? 0) ? [level] : [];
+  });
 }
 
 /** The same target and turn checks used to submit a weapon attack or single-target spell. */
@@ -60,7 +63,9 @@ export function combatEnemyActions(state: CombatState, character: Character, act
         const budget = spendCombatAction(turn, spell);
         const blocker = turnBlocker ?? (actor.rage ? "You cannot cast spells while raging." : null) ??
           (budget.ok ? null : budget.error) ??
-          (spell.level && !combatSpellSlotLevels(character, spell).length ? "No spell slots available." : null) ??
+          (spell.level && !combatSpellSlotLevels(character, spell).length
+            ? mysticArcanumStatus(character, spell) === "spent" ? "Mystic Arcanum is spent until a long rest." : "No spell slots available."
+            : null) ??
           targetBlocker(spellRangeFeet(spell), spell);
         return {
           key: spell.key,

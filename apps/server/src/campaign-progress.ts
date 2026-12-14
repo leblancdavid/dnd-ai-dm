@@ -12,7 +12,7 @@ import {
   type QuestUpdate,
   type ToolEvent,
 } from "@dnd/shared";
-import { damageHero, gearName, heroDifficultyClass, lifeAtZero, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
+import { damageHero, gearName, heroDifficultyClass, lifeAtZero, protectionAuraFor, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
 import { newId } from "./db";
 
 export function addQuestUpdate(current: CampaignProgress, questId: string, update: QuestUpdate):
@@ -124,7 +124,8 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
           return { ok: false, error: "Choose a living hero at this table for the trap saving throw." };
         }
         const dc = heroDifficultyClass(hazard.dexteritySaveDc, play.session.difficulty);
-        const save = savingThrow({ modifier: savingThrowModifier(target, "dex"), dc });
+        const aura = target.hp > 0 ? protectionAuraFor(target)?.bonus ?? 0 : 0;
+        const save = savingThrow({ modifier: savingThrowModifier(target, "dex") + aura, dc });
         const damage = save.success ? null : rollDice(hazard.damageDice, 6);
         if (damage) character = damageHero(target, damage.total);
         detail = ` ${target.name} ${save.success ? "succeeds on" : "fails"} a DC ${save.dc} Dexterity save (${save.total})${damage ? ` and takes ${damage.total} damage` : ""}.`;

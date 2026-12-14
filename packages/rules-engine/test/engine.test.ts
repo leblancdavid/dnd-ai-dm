@@ -9,6 +9,7 @@ import {
   applyDamage,
   applyFeat,
   applyLevel,
+  auraOfProtectionBonus,
   armorClassFor,
   asiSlotsFor,
   assumeWildShape,
@@ -16,12 +17,17 @@ import {
   BESTIARY,
   CLASS_PRESETS,
   combatAttackMode,
+  combatSpellSlotLevels,
   combatConditions,
   combatOutcome,
   conditionCriticalOnHit,
+  brutalCriticalDice,
+  canRageThroughSurprise,
   canTargetCombatant,
   canSeeCombatant,
   canTakeCombatAction,
+  canUseBlindsense,
+  canSenseInvisibleCreature,
   clearCombatConditions,
   attachedStirgesInReach,
   grantTemporaryHp,
@@ -69,6 +75,7 @@ import {
   resolveSpellTeleport,
   resolveSpellGroup,
   resolveSurprisedTurn,
+  resolveStunningStrike,
   resolveTurnUndead,
   resolveCombatDamage,
   resolveCombatDeathSave,
@@ -88,6 +95,7 @@ import {
   startCombat,
   recoverStableHero,
   recoverLongRestSupplies,
+  recoverOnInitiative,
   tryStabilize,
   xpForLevel,
   xpToNextLevel,
@@ -105,9 +113,12 @@ import {
   knownSpellsFor,
   maxPreparedSpells,
   maxSpellLevelFor,
+  mysticArcanumSpells,
+  mysticArcanumStatus,
   normalizePreparedSpells,
   prepareCapFor,
   prepareSpells,
+  protectionAuraFor,
   preparableSpellsFor,
   restoreSpellSlots,
   savingThrow,
@@ -123,6 +134,9 @@ import {
   spellSlotsFor,
   spellTargetCount,
   spendSpellSlot,
+  spendMysticArcanum,
+  sorceryPointsRemaining,
+  useFlexibleCasting,
   spendWeaponAttack,
   useSupplies,
   type Rng,
@@ -227,6 +241,299 @@ describe("SRD character builds", () => {
     expect(characterWeapon({ ...monk, level: 17 }).damage).toBe("1d10");
     const spent = { ...monk, level: 6, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, kiSpent: 2 } };
     expect(recoverLongRestSupplies(spent).supplies?.kiSpent).toBe(0);
+  });
+});
+
+describe("Mystic Arcanum and Eldritch Master", () => {
+  const warlock: Character = {
+    ...character, className: "warlock", level: 20, slotsUsed: [0, 0, 0, 0, 4],
+  };
+
+  it("grants one arcanum at each threshold and never treats it as a Pact Magic slot", () => {
+    expect([10, 11, 13, 15, 17].map((level) => mysticArcanumSpells({ className: "warlock", level }).length)).toEqual([0, 1, 2, 3, 4]);
+    const finger = SPELLS.finger_of_death;
+    expect(characterSpells(warlock)).toContain(finger);
+    expect(preparableSpellsFor("warlock", 20)).not.toContain(finger);
+    expect(combatSpellSlotLevels(warlock, finger)).toEqual([7]);
+    expect(spendSpellSlot(warlock, 7).ok).toBe(false);
+    expect(spendMysticArcanum(warlock, finger, 8).ok).toBe(false);
+    const spent = spendMysticArcanum(warlock, finger, 7);
+    if (!spent.ok) throw new Error(spent.error);
+    expect(spent.character.slotsUsed).toEqual(warlock.slotsUsed);
+    expect(combatSpellSlotLevels(spent.character, finger)).toEqual([]);
+    expect(mysticArcanumStatus(spent.character, SPELLS.circle_of_death)).toBe("available");
+  });
+
+  it("keeps arcanum spent after either form of Pact Magic recovery and resets both features on a long rest", () => {
+    const spell = SPELLS.power_word_stun;
+    const spent = spendMysticArcanum(warlock, spell, 8);
+    if (!spent.ok) throw new Error(spent.error);
+    const revision = spent.character.supplies!.revision;
+    const short = useSupplies(spent.character, { kind: "short-rest", hitDice: 0, revision });
+    expect(short).toMatchObject({ ok: true, target: { slotsUsed: [], supplies: { arcanumSpent: [8] } } });
+    const recovered = useSupplies(spent.character, { kind: "eldritch-master", revision });
+    if (!recovered.ok) throw new Error(recovered.error);
+    expect(recovered.target).toMatchObject({ slotsUsed: [], supplies: { eldritchMasterSpent: true, arcanumSpent: [8] } });
+    expect(useSupplies({ ...recovered.target, slotsUsed: [0, 0, 0, 0, 1] }, { kind: "eldritch-master", revision: revision + 1 }).ok).toBe(false);
+    const rested = recoverLongRestSupplies(restoreSpellSlots(recovered.target));
+    expect(mysticArcanumStatus(rested, spell)).toBe("available");
+    expect(rested.supplies?.eldritchMasterSpent).toBe(false);
+  });
+});
+
+describe("Aura of Protection", () => {
+  const paladin: Character = { ...character, id: "paladin", className: "paladin", level: 18, abilities: { ...character.abilities, cha: 18 } };
+  const layout = {
+    partyStart: "near", enemyStart: "far",
+    zones: [{ id: "near", name: "Near" }, { id: "far", name: "Far" }],
+    paths: [{ from: "near", to: "far", feet: 25 }],
+  };
+
+  it("changes radius at level 18, only uses the strongest aura, and requires a conscious paladin", () => {
+    const weaker = { ...paladin, id: "other-paladin", level: 6, abilities: { ...paladin.abilities, cha: 8 } };
+    expect(protectionAuraFor({ ...paladin, level: 17 })?.radius).toBe(10);
+    const state = startCombat({ characters: [paladin, character, weaker], monsters: [], layout, rng: seq(0.99, 0.7, 0) });
+    const [source, target, second] = state.combatants;
+    expect(auraOfProtectionBonus(state, target)).toBe(4);
+    expect(auraOfProtectionBonus(state, source)).toBe(4);
+    expect(auraOfProtectionBonus(state, { ...target, zoneId: "far" })).toBe(4);
+    const unconscious = { ...state, combatants: [{ ...source, conditions: ["unconscious"] }, target, second] };
+    expect(auraOfProtectionBonus(unconscious, target)).toBe(1);
+    expect(auraOfProtectionBonus(unconscious, { ...target, zoneId: "far" })).toBe(0);
+  });
+
+  it("applies to death and concentration saves at the time of the roll", () => {
+    const state = startCombat({ characters: [character, paladin], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0.3, 0) });
+    const [target, source, enemy] = state.combatants;
+    const downed = { ...target, hp: 0 };
+    const downedState = { ...state, combatants: [downed, source, enemy] };
+    expect(resolveCombatDeathSave(downedState, seq(0.25))).toMatchObject({
+      natural: 6, auraBonus: 4, target: { life: { status: "dying", successes: 1 } },
+    });
+    expect(resolveCombatDeathSave(downedState, seq(0))?.target.life).toMatchObject({ failures: 2 });
+    const concentrating: Combatant = { ...target,
+      concentration: { id: "cast", spell: "shield_of_faith", targetId: target.id, expiresRound: 3, saveModifier: 1 } };
+    expect(resolveCombatDamage(concentrating, 2, false, seq(0.25), "fire", state).concentration?.ended).toBe(false);
+    expect(resolveCombatDamage(concentrating, 2, false, seq(0.25), "fire", {
+      ...state, combatants: [target, { ...source, hp: 0 }, enemy],
+    }).concentration?.ended).toBe(true);
+  });
+});
+
+describe("Initiative resource recovery", () => {
+  it("restores four ki only for a level-20 monk who rolls initiative without any ki", () => {
+    const supplies = { revision: 2, healingPotions: 0, hitDiceSpent: 0, secondWindSpent: false, kiSpent: 20 };
+    const monk: Character = { ...character, className: "monk", level: 20, supplies };
+    const recovery = recoverOnInitiative(monk);
+    expect(recovery?.character.supplies).toEqual({ ...supplies, revision: 3, kiSpent: 16 });
+    expect(recoverOnInitiative(recovery!.character)).toBeNull();
+    expect(recoverOnInitiative({ ...monk, level: 19 })).toBeNull();
+    expect(recoverOnInitiative({ ...monk, hp: 0, life: { status: "dead" } })).toBeNull();
+  });
+
+  it("restores one use only when a level-20 bard has spent all inspiration", () => {
+    const supplies = { revision: 5, healingPotions: 1, hitDiceSpent: 2, secondWindSpent: false, inspirationSpent: 4 };
+    const bard: Character = { ...character, className: "bard", level: 20, abilities: { ...character.abilities, cha: 18 }, supplies };
+    expect(recoverOnInitiative(bard)?.character.supplies).toEqual({ ...supplies, revision: 6, inspirationSpent: 3 });
+    expect(recoverOnInitiative({ ...bard, supplies: { ...supplies, inspirationSpent: 3 } })).toBeNull();
+  });
+});
+
+describe("Land's Stride and Feral Senses", () => {
+  const ranger: Character = { ...character, className: "ranger", level: 18 };
+  const layout = {
+    partyStart: "trail", enemyStart: "brush",
+    zones: [{ id: "trail", name: "Trail" }, { id: "brush", name: "Brush" }, { id: "far", name: "Far" }],
+    paths: [{ from: "trail", to: "brush", feet: 15, difficult: true }, { from: "brush", to: "far", feet: 20 }],
+  };
+
+  it("ignores nonmagical difficult terrain from level 8 and retains other movement costs", () => {
+    const combat = startCombat({ characters: [ranger], monsters: [], layout, rng: seq(0) });
+    const [actor] = combat.combatants;
+    const beforeStride = startCombat({ characters: [{ ...ranger, level: 7 }], monsters: [], layout, rng: seq(0) });
+    expect(encounterDestinations(beforeStride, beforeStride.combatants[0])[0].moveCost).toBe(30);
+    expect(encounterDestinations(combat, actor)[0].moveCost).toBe(15);
+    expect(encounterDestinations(combat, { ...actor, conditions: ["prone"] })[0].moveCost).toBe(30);
+    const frozen = { ...combat, difficultAreas: [{ sourceId: actor.id, zoneIds: ["brush"], expiresRound: combat.round + 1 }] };
+    expect(encounterDestinations(frozen, actor)[0].moveCost).toBe(30);
+  });
+
+  it("locates nearby invisible creatures and removes only the unseen-target attack penalty", () => {
+    const combat = startCombat({ characters: [ranger], monsters: [{ kind: "ogre", count: 1 }], layout, rng: seq(0.99, 0) });
+    const [actor, ogre] = combat.combatants;
+    const enemy = { ...ogre, conditions: ["invisible"] };
+    expect(canSenseInvisibleCreature(combat, actor, enemy)).toBe(true);
+    expect(canSenseInvisibleCreature(combat, actor, { ...enemy, zoneId: "far" })).toBe(false);
+    expect(canSenseInvisibleCreature(combat, { ...actor, conditions: ["deafened"] }, enemy)).toBe(false);
+    const hidden = { ...enemy, hiding: { stealth: 20, from: [actor.id] } };
+    expect(canSenseInvisibleCreature(combat, actor, hidden)).toBe(false);
+    expect(canTargetCombatant(combat, actor, hidden)).toBe(false);
+    expect(canSeeCombatant(combat, actor, enemy)).toBe(false);
+    expect(canTargetCombatant(combat, actor, enemy, SPELLS.magic_missile)).toBe(false);
+    expect(combatAttackMode({ ...actor, feralSenses: false }, enemy, false, false, 15, combat)).toBe("disadvantage");
+    expect(combatAttackMode(actor, enemy, false, false, 15, combat)).toBe("normal");
+    expect(combatAttackMode(actor, enemy, false, true, 15, combat)).toBe("disadvantage");
+  });
+});
+
+describe("Purity of Body and Empty Body", () => {
+  it("prevents poison damage and venom from a quasit without preventing the claw damage", () => {
+    const run = (level: number) => {
+      const monk: Character = { ...character, className: "monk", level };
+      const combat = startCombat({ characters: [monk], monsters: [{ kind: "quasit", count: 1 }], rng: seq(0, 0.99) });
+      return resolveMonsterTurn(combat, seq(0.8, 0, 0, 0, 0))!;
+    };
+    const vulnerable = run(9);
+    expect(vulnerable.action?.poison?.damage).toBe(2);
+    expect(combatConditions(vulnerable.state.combatants[1])).toContain("poisoned");
+    const immune = run(10);
+    expect(immune.action?.damage).toBe(4);
+    expect(immune.action?.poison).toBeUndefined();
+    expect(immune.state.combatants[1].repeatingPoison).toBeUndefined();
+    expect(resolveCombatDamage(immune.state.combatants[1], 30, false, seq(), "poison").damage).toBe(0);
+  });
+
+  it("lets Empty Body resist non-force damage, and expires it at the start of the monk's turn", () => {
+    const monk: Character = { ...character, className: "monk", level: 18 };
+    const combat = startCombat({ characters: [monk], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const [hero, enemy] = combat.combatants;
+    const hidden = { ...hero, emptyBodyExpiresRound: combat.round + 1 };
+    const active = { ...combat, combatants: [hidden, enemy] };
+    expect(canSeeCombatant(active, enemy, hidden)).toBe(false);
+    expect(combatAttackMode(hidden, enemy, false, false, 5, active)).toBe("advantage");
+    expect(resolveCombatDamage(hidden, 9, false, seq(), "fire").damage).toBe(4);
+    expect(resolveCombatDamage(hidden, 9, false, seq(), "force").damage).toBe(9);
+
+    const enemyTurn = advanceTurn(active).state;
+    expect(combatConditions(enemyTurn.combatants[0])).toContain("invisible");
+    const monkTurn = advanceTurn(enemyTurn).state;
+    expect(monkTurn.combatants[0].emptyBodyExpiresRound).toBeUndefined();
+    expect(combatConditions(monkTurn.combatants[0])).not.toContain("invisible");
+  });
+});
+
+describe("High-level rogue defenses", () => {
+  const rogue: Character = { ...character, className: "rogue", level: 18, proficiencyBonus: 6 };
+
+  it("locates hidden or invisible foes within 10 feet without granting sight", () => {
+    const combat = startCombat({
+      characters: [rogue], monsters: [{ kind: "goblin", count: 1 }], rng: seq(0.99, 0),
+      layout: {
+        partyStart: "near", enemyStart: "foe",
+        zones: [{ id: "near", name: "Near" }, { id: "foe", name: "Foe" }, { id: "far", name: "Far" }],
+        paths: [{ from: "near", to: "foe", feet: 10 }, { from: "near", to: "far", feet: 15 }],
+      },
+    });
+    const [observer, goblin] = combat.combatants;
+    const hidden = { ...goblin, hiding: { from: [observer.id], stealth: 20 } };
+    expect(canUseBlindsense(combat, observer, hidden)).toBe(true);
+    expect(canTargetCombatant(combat, observer, hidden)).toBe(true);
+    expect(canSeeCombatant(combat, observer, hidden)).toBe(false);
+    expect(canTargetCombatant(combat, observer, hidden, SPELLS.magic_missile)).toBe(false);
+    expect(combatAttackMode(observer, hidden, false, false, 10, combat)).toBe("disadvantage");
+    expect(canUseBlindsense(combat, observer, { ...goblin, conditions: ["invisible"] })).toBe(true);
+    expect(canUseBlindsense(combat, observer, { ...hidden, zoneId: "far" })).toBe(false);
+    expect(canUseBlindsense(combat, { ...observer, conditions: ["deafened"] }, hidden)).toBe(false);
+  });
+
+  it("adds Wisdom save proficiency at 15 and prevents attack advantage at 18 unless incapacitated", () => {
+    expect(savingThrowModifier({ ...rogue, level: 14 }, "wis")).toBe(1);
+    expect(savingThrowModifier({ ...rogue, level: 15 }, "wis")).toBe(7);
+    expect(savingThrowModifier(rogue, "cha")).toBe(0);
+
+    const combat = startCombat({ characters: [rogue], monsters: [{ kind: "goblin", count: 1 }], rng: seq(0.99, 0) });
+    const [target, attacker] = combat.combatants;
+    expect(combatAttackMode(attacker, { ...target, elusive: false }, true)).toBe("advantage");
+    expect(combatAttackMode(attacker, target, true)).toBe("normal");
+    expect(combatAttackMode(attacker, target, true, true)).toBe("disadvantage");
+    expect(combatAttackMode(attacker, { ...target, conditions: ["stunned"] })).toBe("advantage");
+  });
+});
+
+describe("Feral Instinct and Brutal Critical", () => {
+  it("grants initiative advantage at level 7 and requires an available Rage to act while surprised", () => {
+    const barbarian: Character = { ...character, className: "barbarian", level: 7 };
+    const surprise = { heroIds: [barbarian.id], monsterIndices: [] };
+    const combat = startCombat({ characters: [barbarian], monsters: [], surprise, rng: seq(0, 0.99) });
+    const [actor] = combat.combatants;
+    const novice = { ...barbarian, level: 6 };
+    const earlier = startCombat({ characters: [novice], monsters: [], surprise, rng: seq(0, 0.99) });
+    expect(actor.initiative - earlier.combatants[0].initiative).toBe(19);
+    expect(canRageThroughSurprise(combat, actor, barbarian)).toBe(true);
+    expect(canRageThroughSurprise(combat, actor, novice)).toBe(false);
+    expect(canRageThroughSurprise(combat, { ...actor, conditions: ["stunned"] }, barbarian)).toBe(false);
+    expect(canRageThroughSurprise(combat, actor, {
+      ...barbarian, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, secondWindSpent: false, rageSpent: 4 },
+    })).toBe(false);
+  });
+
+  it("adds one, two, or three Brutal Critical dice at the barbarian's class thresholds", () => {
+    expect([8, 9, 12, 13, 16, 17, 20].map((level) =>
+      brutalCriticalDice({ className: "barbarian", level }))).toEqual([0, 1, 1, 2, 2, 3, 3]);
+    expect(brutalCriticalDice({ className: "fighter", level: 20 })).toBe(0);
+  });
+});
+
+describe("Flexible Casting", () => {
+  it("creates a slot above the normal progression and removes it on a long rest", () => {
+    const hero: Character = { ...character, className: "sorcerer", level: 6 };
+    expect(useFlexibleCasting({ ...hero, level: 1 }, { direction: "create", slotLevel: 1 }).ok).toBe(false);
+    expect(useFlexibleCasting(hero, { direction: "create", slotLevel: 5 }).ok).toBe(false);
+    expect(useFlexibleCasting(hero, { direction: "convert", slotLevel: 1 }).ok).toBe(false);
+    const created = useFlexibleCasting(hero, { direction: "create", slotLevel: 4 });
+    expect(created).toMatchObject({ ok: true, pointsChanged: -6 });
+    if (!created.ok) throw new Error(created.error);
+    const spent = spendSpellSlot(created.character, 4);
+    expect(spent).toMatchObject({ ok: true, remaining: 0 });
+    if (!spent.ok) throw new Error(spent.error);
+    expect(useFlexibleCasting(spent.character, { direction: "convert", slotLevel: 4 }).ok).toBe(false);
+    const rested = recoverLongRestSupplies(restoreSpellSlots(spent.character));
+    expect(sorceryPointsRemaining(rested)).toBe(6);
+    expect(spendSpellSlot(rested, 4).ok).toBe(false);
+  });
+
+  it("caps point recovery from slots and restores up to four points on a level-20 short rest", () => {
+    const hero: Character = { ...character, className: "sorcerer", level: 20 };
+    const created = useFlexibleCasting(hero, { direction: "create", slotLevel: 1 });
+    if (!created.ok) throw new Error(created.error);
+    const converted = useFlexibleCasting(created.character, { direction: "convert", slotLevel: 9 });
+    expect(converted).toMatchObject({ ok: true, pointsChanged: 2, character: { supplies: { sorceryPointsSpent: 0 } } });
+    const second = useFlexibleCasting(created.character, { direction: "create", slotLevel: 3 });
+    if (!second.ok) throw new Error(second.error);
+    const rest = { kind: "short-rest", revision: second.character.supplies!.revision, hitDice: 0 } as const;
+    expect(useSupplies({ ...second.character, level: 19 }, rest).ok).toBe(false);
+    expect(useSupplies(second.character, rest)).toMatchObject({
+      ok: true, regainedSorceryPoints: 4, target: { supplies: { sorceryPointsSpent: 3, createdSpellSlots: [1, 0, 1] } },
+    });
+  });
+});
+
+describe("Evasion and Stunning Strike", () => {
+  it("gives level-7 monks and rogues Evasion only against save-for-half Dexterity damage", () => {
+    for (const className of ["rogue", "monk", "fighter"] as const) {
+      for (const level of [6, 7]) {
+        const hero: Character = { ...character, className, level };
+        const [actor] = startCombat({ characters: [hero], monsters: [], rng: seq(0) }).combatants;
+        const evasive = className !== "fighter" && level === 7;
+        expect(damageForSavingThrow(actor, "dex", 21, true, true)).toBe(evasive ? 0 : 10);
+        expect(damageForSavingThrow(actor, "dex", 21, false, true)).toBe(evasive ? 10 : 21);
+        expect(damageForSavingThrow(actor, "dex", 21, false, false)).toBe(21);
+        expect(damageForSavingThrow(actor, "con", 21, false, true)).toBe(21);
+      }
+    }
+  });
+
+  it("expires an off-turn Stunning Strike at the end of the monk's upcoming turn", () => {
+    const monk: Character = { ...character, className: "monk", level: 5 };
+    const combat = startCombat({ characters: [monk], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0, 0.99) });
+    const [ogre, source] = combat.combatants;
+    const stopped = resolveStunningStrike(combat, source, ogre, 13, 3, seq(0));
+    expect(stopped.stunned).toBe(true);
+    expect(stopped.target.kiStuns).toEqual([{ sourceId: source.id, expiresRound: combat.round }]);
+    const next = resolveMonsterTurn({ ...combat, combatants: [stopped.target, source] }, seq(0))!;
+    expect(next.action).toBeNull();
+    expect(combatConditions(next.state.combatants[0])).toContain("stunned");
+    expect(combatConditions(advanceTurn(next.state).state.combatants[0])).not.toContain("stunned");
   });
 });
 

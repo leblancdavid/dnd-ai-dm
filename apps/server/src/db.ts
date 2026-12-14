@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { CampaignSessionSchema, CharacterGenderSchema, CombatLogTurnSchema, fixSentenceSpacing } from "@dnd/shared";
-import { updateGrapples } from "@dnd/rules-engine";
+import { clearCombatConditions, combatClassFeatures, updateGrapples } from "@dnd/rules-engine";
 import type {
   AbilityScores,
   Campaign,
@@ -542,7 +542,19 @@ export function getCombat(campaignId: string): CombatState | null {
     .prepare("SELECT combat_json FROM campaigns WHERE id = ?")
     .get(campaignId) as unknown as { combat_json?: unknown } | undefined;
   if (!row) return null;
-  return parseJson<CombatState | null>(row.combat_json, null);
+  const combat = parseJson<CombatState | null>(row.combat_json, null);
+  if (!combat?.active || !combat.combatants.some((actor) => actor.kind === "pc" &&
+    (actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
+      actor.purityOfBody === undefined || actor.landsStride === undefined ||
+      actor.feralSenses === undefined || actor.protectionAura === undefined))) return combat;
+  const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
+  return { ...combat, combatants: combat.combatants.map((actor) => {
+    const character = actor.kind === "pc" ? heroes.get(actor.id) : undefined;
+    if (!character) return actor;
+    const features = combatClassFeatures(character);
+    const immune = features.purityOfBody ? clearCombatConditions(actor, ["poisoned"]).actor : actor;
+    return { ...immune, ...features };
+  }) };
 }
 
 export function saveCombat(campaignId: string, combat: CombatState | null): void {

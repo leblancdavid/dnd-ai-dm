@@ -5,8 +5,8 @@
  * utility spells are left to the DM's narration.
  */
 
-import type { Ability, ClassName, CombatConcentration, DamageType, Lineage, RestorableCondition, SpellCondition } from "@dnd/shared";
-import { SPELL_KEYS, type SpellKey } from "@dnd/shared";
+import type { Ability, Character, CharacterSupplies, ClassName, CombatConcentration, DamageType, Lineage, RestorableCondition, SpellCondition } from "@dnd/shared";
+import { characterSupplies, SPELL_KEYS, type SpellKey } from "@dnd/shared";
 import {
   abilityModifier,
   defaultRng,
@@ -490,6 +490,12 @@ export const SPELLS: Record<SpellKey, Spell> = {
     upcastDice: 2,
     description: "Creatures within 60 feet make a Constitution save against necrotic damage, taking half damage on a success.",
   },
+  finger_of_death: {
+    key: "finger_of_death", name: "Finger of Death", level: 7, school: "necromancy",
+    classes: ["sorcerer", "warlock", "wizard"], castingTime: "action", range: "60 feet", duration: "Instantaneous",
+    requiresSight: true, resolution: "save", saveAbility: "con", damage: "7d8+30", damageType: "necrotic", halfOnSave: true,
+    description: "A visible creature makes a Constitution save against necrotic damage, taking half damage on a success. If this kills a humanoid, the host adjudicates it rising as a zombie.",
+  },
   sunburst: {
     key: "sunburst", name: "Sunburst", level: 8, school: "evocation",
     classes: ["druid", "sorcerer", "wizard"], castingTime: "action", range: "150 feet", duration: "Instantaneous",
@@ -759,7 +765,7 @@ export function maxSpellLevelFor(className: ClassName, level: number): number {
 
 /** Spells this class knows at a level, granted automatically for now. */
 export function knownSpellsFor(className: ClassName, level: number): Spell[] {
-  return [...cantripsFor(className, level), ...preparableSpellsFor(className, level)];
+  return [...cantripsFor(className, level), ...preparableSpellsFor(className, level), ...mysticArcanumSpells({ className, level })];
 }
 
 export function cantripLimit(className: ClassName, level: number): number {
@@ -865,7 +871,21 @@ export function characterSpells(character: SpellPreparer): Spell[] {
     ? cantripOptions(character.className, character.lineage).filter(({ key }) => character.cantrips!.includes(key))
       .slice(0, cantripLimit(character.className, character.level))
     : cantripsFor(character.className, character.level).filter(({ key }) => !character.lineage || key !== "toll_the_dead");
-  return [...cantrips, ...leveled];
+  return [...cantrips, ...leveled, ...mysticArcanumSpells(character)];
+}
+
+const MYSTIC_ARCANUM_SPELLS = ["circle_of_death", "finger_of_death", "power_word_stun", "power_word_kill"] as const;
+
+/** The supported Warlock arcanum at each rank is granted outside the Pact Magic list. */
+export function mysticArcanumSpells({ className, level }: Pick<SpellPreparer, "className" | "level">): Spell[] {
+  if (className !== "warlock" || level < 11) return [];
+  return MYSTIC_ARCANUM_SPELLS.slice(0, 1 + Math.floor((level - 11) / 2)).map((key) => SPELLS[key]);
+}
+
+export function mysticArcanumStatus(character: Pick<Character, "className" | "level" | "supplies">, spell: Spell):
+  "available" | "spent" | null {
+  if (!mysticArcanumSpells(character).some(({ key }) => key === spell.key)) return null;
+  return character.supplies?.arcanumSpent?.includes(spell.level) ? "spent" : "available";
 }
 
 export type PrepareSpellsResult<T> =
@@ -932,6 +952,16 @@ export interface SpellCaster {
   abilities: Record<Ability, number>;
   proficiencyBonus: number;
   slotsUsed: number[];
+  supplies?: CharacterSupplies;
+}
+
+/** Base slots plus slots created until the next long rest. */
+export function spellSlotCapacity(character: Pick<SpellCaster, "className" | "level" | "supplies">): number[] {
+  const base = spellSlotsFor(character.className, character.level);
+  const created = character.className === "sorcerer" ? character.supplies?.createdSpellSlots : undefined;
+  if (!created?.some(Boolean)) return base;
+  return Array.from({ length: Math.max(base.length, created.length) }, (_, index) =>
+    (base[index] ?? 0) + (created[index] ?? 0));
 }
 
 /** The ability modifier used for this character's spells. */
@@ -1082,13 +1112,13 @@ export function remainingSlots(
   character: SpellCaster,
   spellLevel: number,
 ): number {
-  const max = spellSlotsFor(character.className, character.level)[spellLevel - 1] ?? 0;
+  const max = spellSlotCapacity(character)[spellLevel - 1] ?? 0;
   return Math.max(0, max - (character.slotsUsed[spellLevel - 1] ?? 0));
 }
 
 export function shieldSpellSlots(character: SpellCaster & SpellPreparer): number[] {
   if (!characterSpells(character).some(({ key }) => key === "shield")) return [];
-  return spellSlotsFor(character.className, character.level)
+  return spellSlotCapacity(character)
     .map((_, index) => index + 1)
     .filter((level) => remainingSlots(character, level) > 0);
 }
@@ -1097,12 +1127,26 @@ export type SpendSlotResult<T> =
   | { ok: true; character: T; remaining: number }
   | { ok: false; error: string };
 
+export function spendMysticArcanum(character: Character, spell: Spell, level: number): SpendSlotResult<Character> {
+  if (level !== spell.level) return { ok: false, error: "Mystic Arcanum can only be cast at its own spell level." };
+  const status = mysticArcanumStatus(character, spell);
+  if (!status) return { ok: false, error: "This spell is not one of your Mystic Arcanum." };
+  if (status === "spent") return { ok: false, error: "This Mystic Arcanum is spent until you finish a long rest." };
+  const supplies = characterSupplies(character);
+  return {
+    ok: true,
+    character: { ...character, supplies: { ...supplies, revision: supplies.revision + 1,
+      arcanumSpent: [...(supplies.arcanumSpent ?? []), spell.level] } },
+    remaining: 0,
+  };
+}
+
 /** Marks one slot of the given level as spent. */
 export function spendSpellSlot<T extends SpellCaster>(
   character: T,
   spellLevel: number,
 ): SpendSlotResult<T> {
-  const max = spellSlotsFor(character.className, character.level)[spellLevel - 1] ?? 0;
+  const max = spellSlotCapacity(character)[spellLevel - 1] ?? 0;
   if (max <= 0) {
     return {
       ok: false,

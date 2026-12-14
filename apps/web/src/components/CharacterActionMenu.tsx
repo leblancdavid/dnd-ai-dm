@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { SKILL_LABELS, type Character } from "@dnd/shared";
-import { characterSpells, characterWeapon, EXPLORATION_CANTRIP_EFFECTS, remainingSlots, spellSlotsFor,
+import { characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, mysticArcanumStatus,
   type ExplorationCantripEffect } from "@dnd/rules-engine";
 import { SpellHelp } from "./RuleHelp";
 
@@ -14,15 +14,16 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
   const [action, setAction] = useState("");
   const [effect, setEffect] = useState<ExplorationCantripEffect>();
   const [detail, setDetail] = useState("");
-  const slotLevels = spellSlotsFor(character.className, character.level)
-    .flatMap((_, index) => remainingSlots(character, index + 1) > 0 ? [index + 1] : []);
   const spellOptions = characterSpells(character)
     .filter(({ key, castingTime }) => key !== "message" && castingTime !== "reaction")
     .map((spell) => {
-      const slot = slotLevels.find((level) => level >= spell.level);
+      const arcanum = mysticArcanumStatus(character, spell);
+      const [slot] = combatSpellSlotLevels(character, spell);
       const unavailable = spell.level > 0 && slot === undefined;
-      const slotText = spell.level === 0 ? "cantrip" : unavailable ? "no slots left" : `level ${slot} slot`;
-      const casting = spell.level > 0 && slot !== undefined ? ` using a level ${slot} slot` : "";
+      const slotText = arcanum ? `Mystic Arcanum · ${arcanum}`
+        : spell.level === 0 ? "cantrip" : unavailable ? "no slots left" : `level ${slot} slot`;
+      const casting = arcanum ? " using Mystic Arcanum"
+        : spell.level > 0 && slot !== undefined ? ` using a level ${slot} slot` : "";
       const value = spell.explorationEffects ? spell.key : `I cast ${spell.name}${casting}.`;
       return { spell, value, slotText, unavailable };
     });

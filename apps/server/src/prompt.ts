@@ -22,6 +22,7 @@ import {
   SPELLS,
   abilityModifier,
   combatArmorClass,
+  combatClassFeatures,
   currentCombatant,
   formatModifier,
   formatMonsterSaves,
@@ -34,7 +35,10 @@ import {
   remainingSlots,
   spellAttackBonus,
   spellSaveDC,
-  spellSlotsFor,
+  spellSlotCapacity,
+  sorceryPointLimit,
+  sorceryPointsRemaining,
+  mysticArcanumStatus,
 } from "@dnd/rules-engine";
 
 function ownerName(character: Character, players: Player[]): string | null {
@@ -54,7 +58,8 @@ function characterSheet(character: Character, players: Player[]): string {
 
   const spells = characterSpells(character);
   const preparedCap = prepareCapFor(character);
-  const slots = spellSlotsFor(character.className, character.level);
+  const slots = spellSlotCapacity(character);
+  const sorcery = sorceryPointLimit(character);
   const spellcasting =
     spells.length > 0
       ? [
@@ -70,12 +75,15 @@ function characterSheet(character: Character, players: Player[]): string {
                 .join(", ")}`
             : "no slots",
           preparedCap > 0
-            ? `prepared ${spells.filter((spell) => spell.level > 0).length}/${preparedCap}`
+            ? `prepared ${spells.filter((spell) => spell.level > 0 && !mysticArcanumStatus(character, spell)).length}/${preparedCap}`
             : "",
+          sorcery > 0 ? `sorcery points ${sorceryPointsRemaining(character)}/${sorcery}` : "",
           `spells ${spells
-            .map((spell) =>
-              spell.level === 0 ? `${spell.name} (cantrip)` : `${spell.name} (L${spell.level})`,
-            )
+            .map((spell) => {
+              const arcanum = mysticArcanumStatus(character, spell);
+              if (arcanum) return `${spell.name} (L${spell.level} Mystic Arcanum, ${arcanum})`;
+              return spell.level === 0 ? `${spell.name} (cantrip)` : `${spell.name} (L${spell.level})`;
+            })
             .join(", ")}`,
         ]
           .filter(Boolean)
@@ -111,6 +119,13 @@ function characterSheet(character: Character, players: Player[]): string {
         : "none"
     }`,
     passives,
+    combatClassFeatures(character).purityOfBody ? "Purity of Body: immune to disease and poison." : "",
+    character.className === "ranger" && character.level >= 8
+      ? "Land’s Stride: moves through nonmagical difficult terrain without extra movement, takes no damage from nonmagical plants with thorns or similar hazards, and has advantage on saves against magically created or manipulated plants that impede movement."
+      : "",
+    character.className === "ranger" && character.level >= 14
+      ? "Vanish: can hide as a bonus action in combat and cannot be tracked nonmagically unless leaving a trail intentionally."
+      : "",
     featLine,
     `Weapon: ${weapon.name} (${weapon.damage} + ${weapon.ability.toUpperCase()})`,
     spellcasting,

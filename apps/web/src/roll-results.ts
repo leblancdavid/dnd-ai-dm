@@ -58,7 +58,9 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   const attackOutcome = (attack: Record<string, unknown> | undefined) =>
     attack?.critical ? "Critical hit" : attack?.hit === true ? "Hit" : attack?.hit === false ? "Miss" : undefined;
   if (name === "death_save" && typeof data.natural === "number") {
-    dice.push({ label: "Death save", expression: "d20", sides: 20, faces: [data.natural], modifier: 0, total: data.natural });
+    const modifier = typeof data.auraBonus === "number" ? data.auraBonus : 0;
+    dice.push({ label: "Death save", expression: `d20${formatModifier(modifier)}`, sides: 20,
+      faces: [data.natural], modifier, total: data.natural + modifier });
     return dice;
   }
 
@@ -98,7 +100,11 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
     add("Damage", data.damageRoll ?? data.damage);
   }
   add("Sneak Attack", data.sneakAttack);
+  add("Brutal Critical", data.brutalCritical);
   add("Divine Smite (radiant)", data.divineSmite);
+  add("Improved Divine Smite (radiant)", data.improvedDivineSmite);
+  const stunning = record(data.stunningStrike);
+  add("Stunning Strike save", stunning?.save, stunning?.stunned ? "Stunned" : "Resisted");
   add("Healing", data.healing);
   add("Roll", data.roll);
   add("Guidance", data.guidance);

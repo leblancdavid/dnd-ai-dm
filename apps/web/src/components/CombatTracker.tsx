@@ -93,6 +93,7 @@ export default function CombatTracker({
                   {combatant.shielded && <span className="conditions">Shield</span>}
                   {combatant.surprised && <span className="conditions">Surprised</span>}
                   {combatant.rage && <span className="conditions">Raging</span>}
+                  {combatant.emptyBodyExpiresRound !== undefined && <span className="conditions">Empty Body</span>}
                   {combatant.wildShape && <span className="conditions">Wild Shape · {wildShapeStats(combatant)?.name}</span>}
                   {combatant.reckless && <span className="conditions">Reckless</span>}
                   {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}

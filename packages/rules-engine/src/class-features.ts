@@ -3,7 +3,7 @@ import { abilityModifier, type RollMode } from "./dice";
 import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
-import { healHero, lifeAtZero } from "./vitality";
+import { healHero, isDying, lifeAtZero } from "./vitality";
 
 export function rageUses(level: number): number {
   if (level >= 20) return Infinity;
@@ -17,6 +17,15 @@ export function rageDamage(level: number): number {
   return level >= 16 ? 4 : level >= 9 ? 3 : 2;
 }
 
+export function hasFeralInstinct(character: Pick<Character, "className" | "level">): boolean {
+  return character.className === "barbarian" && character.level >= 7;
+}
+
+export function brutalCriticalDice(character: Pick<Character, "className" | "level">): number {
+  if (character.className !== "barbarian" || character.level < 9) return 0;
+  return character.level >= 17 ? 3 : character.level >= 13 ? 2 : 1;
+}
+
 export function inspirationUses(character: Pick<Character, "abilities">): number {
   return Math.max(1, abilityModifier(character.abilities.cha));
 }
@@ -25,10 +34,63 @@ export function inspirationDie(level: number): 6 | 8 | 10 | 12 {
   return level >= 15 ? 12 : level >= 10 ? 10 : level >= 5 ? 8 : 6;
 }
 
+/** Recover exhausted resources when an eligible hero rolls initiative. */
+export function recoverOnInitiative(character: Character): { character: Character; summary: string } | null {
+  if (character.level < 20 || (character.hp <= 0 && !isDying(character))) return null;
+  const supplies = characterSupplies(character);
+  const revision = supplies.revision + 1;
+
+  if (character.className === "monk" && kiRemaining(character) === 0) {
+    return {
+      character: { ...character, supplies: { ...supplies, revision, kiSpent: character.level - 4 } },
+      summary: `${character.name} regains 4 ki with Perfect Self.`,
+    };
+  }
+  if (character.className === "bard" && (supplies.inspirationSpent ?? 0) >= inspirationUses(character)) {
+    return {
+      character: { ...character, supplies: { ...supplies, revision, inspirationSpent: inspirationUses(character) - 1 } },
+      summary: `${character.name} regains one use of Bardic Inspiration with Superior Inspiration.`,
+    };
+  }
+  return null;
+}
+
 export function weaponAttacksPerAction(character: Pick<Character, "className" | "level">): number {
   if (character.level < 5 || !["barbarian", "fighter", "monk", "paladin", "ranger"].includes(character.className)) return 1;
   if (character.className === "fighter" && character.level >= 11) return character.level >= 20 ? 4 : 3;
   return 2;
+}
+
+export function hasEvasion({ className, level }: Pick<Character, "className" | "level">): boolean {
+  return level >= 7 && (className === "rogue" || className === "monk");
+}
+
+export function combatClassFeatures(character: Pick<Character, "className" | "level" | "abilities">) {
+  const { className, level } = character;
+  return {
+    evasion: hasEvasion(character),
+    blindsense: className === "rogue" && level >= 14,
+    elusive: className === "rogue" && level >= 18,
+    purityOfBody: className === "monk" && level >= 10,
+    landsStride: className === "ranger" && level >= 8,
+    feralSenses: className === "ranger" && level >= 18,
+    protectionAura: protectionAuraFor(character),
+  };
+}
+
+export function protectionAuraFor(character: Pick<Character, "className" | "level" | "abilities">): NonNullable<Combatant["protectionAura"]> | null {
+  return character.className === "paladin" && character.level >= 6
+    ? { bonus: Math.max(1, abilityModifier(character.abilities.cha)), radius: character.level >= 18 ? 30 : 10 }
+    : null;
+}
+
+export function hasImprovedDivineSmite(character: Pick<Character, "className" | "level">): boolean {
+  return character.className === "paladin" && character.level >= 11;
+}
+
+export function bonusHideFeature({ className, level }: Pick<Character, "className" | "level">): "Cunning Action" | "Vanish" | undefined {
+  if (className === "rogue" && level >= 2) return "Cunning Action";
+  if (className === "ranger" && level >= 14) return "Vanish";
 }
 
 export function spendClassUse(character: Character, feature: "rage" | "inspiration") {
@@ -66,10 +128,17 @@ export function kiRemaining(character: Pick<Character, "className" | "level" | "
   return Math.max(0, character.level - (character.supplies?.kiSpent ?? 0));
 }
 
-export function spendKi(character: Character): Character | null {
-  if (character.hp <= 0 || !kiRemaining(character)) return null;
+export const EMPTY_BODY_KI_COST = 4;
+
+export function spendKi(character: Character, points = 1): Character | null {
+  if (character.hp <= 0 || !Number.isInteger(points) || points < 1 || points > kiRemaining(character)) return null;
   const supplies = characterSupplies(character);
-  return { ...character, supplies: { ...supplies, revision: supplies.revision + 1, kiSpent: (supplies.kiSpent ?? 0) + 1 } };
+  return { ...character, supplies: { ...supplies, revision: supplies.revision + 1, kiSpent: (supplies.kiSpent ?? 0) + points } };
+}
+
+export function stunningStrikeDC(character: Pick<Character, "className" | "level" | "abilities" | "proficiencyBonus">): number | null {
+  return character.className === "monk" && character.level >= 5
+    ? 8 + character.proficiencyBonus + abilityModifier(character.abilities.wis) : null;
 }
 
 export function channelDivinityUses(level: number): number {

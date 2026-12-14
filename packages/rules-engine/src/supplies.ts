@@ -2,6 +2,7 @@ import { CHARACTER_GENDERS, characterSupplies, type Character, type Equipment, t
 import { armorClassFor, canEquipArmor, canEquipShield, CLASS_PRESETS, gearName, isGearWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { restoreSpellSlots, spellSlotsFor } from "./spells";
+import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
 
 export function arcaneRecoveryOptions(character: Character) {
@@ -17,6 +18,22 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (input.revision !== supplies.revision) return { ok: false as const, error: "Supplies changed. Try again from the updated sheet." };
   if (character.hp === 0) return { ok: false as const, error: "A hero at 0 HP cannot use supplies." };
   const next = { ...supplies, revision: supplies.revision + 1 };
+  if (input.kind === "flexible-casting") {
+    const result = useFlexibleCasting(character, input.conversion);
+    return result.ok ? { ok: true as const, target: result.character, action: result.action, roll: null,
+      pointsChanged: result.pointsChanged } : result;
+  }
+  if (input.kind === "eldritch-master") {
+    if (character.className !== "warlock" || character.level < 20 || supplies.eldritchMasterSpent) {
+      return { ok: false as const, error: "Eldritch Master is available to level 20 warlocks once per long rest." };
+    }
+    if (!character.slotsUsed.some((used) => used > 0)) {
+      return { ok: false as const, error: "You have no expended Pact Magic slots to restore." };
+    }
+    const target = restoreSpellSlots({ ...character, supplies: { ...next, eldritchMasterSpent: true } });
+    return { ok: true as const, target, roll: null,
+      action: "spends 1 minute entreating their patron and restores all Pact Magic slots with Eldritch Master" };
+  }
   if (input.kind === "equip") {
     const equipment: Equipment = { ...(supplies.equipment ?? { items: [], armor: null, weapon: null }) };
     const { item, slot } = input;
@@ -76,6 +93,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const regainedKi = character.className === "monk" && (next.kiSpent ?? 0) > 0;
   const regainedChannelDivinity = character.className === "cleric" && (next.channelDivinitySpent ?? 0) > 0;
   const regainedWildShape = character.className === "druid" && (next.wildShapeSpent ?? 0) > 0;
+  const regainedSorceryPoints = sorcerousRestorationPoints(character);
   const recoverSlots = input.recoverSlots ?? [];
   const recoveredSlotLevels = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   if (recoveredSlotLevels > 0) {
@@ -86,7 +104,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     next.arcaneRecoverySpent = true;
   }
   if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge &&
-    !regainedKi && !regainedChannelDivinity && !regainedWildShape && !recoveredSlotLevels) {
+    !regainedKi && !regainedChannelDivinity && !regainedWildShape && !regainedSorceryPoints && !recoveredSlotLevels) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
@@ -97,6 +115,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (regainedKi) next.kiSpent = 0;
   if (regainedChannelDivinity) next.channelDivinitySpent = 0;
   if (regainedWildShape) next.wildShapeSpent = 0;
+  if (regainedSorceryPoints) next.sorceryPointsSpent = (next.sorceryPointsSpent ?? 0) - regainedSorceryPoints;
   const modifier = abilityModifier(character.abilities.con);
   const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
   const healing = roll?.rolls.reduce((total, die) => total + Math.max(0, die + modifier), 0) ?? 0;
@@ -107,7 +126,8 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
   return {
     ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action,
-    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, regainedKi, regainedChannelDivinity, regainedWildShape, recoveredSlotLevels,
+    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, regainedKi, regainedChannelDivinity,
+    regainedWildShape, regainedSorceryPoints, recoveredSlotLevels,
   };
 }
 
@@ -115,7 +135,8 @@ export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
-    !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent) return character;
+    !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
+    !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length) return character;
   return {
     ...character,
     supplies: {
@@ -130,7 +151,11 @@ export function recoverLongRestSupplies(character: Character): Character {
       ...(supplies.kiSpent && { kiSpent: 0 }),
       ...(supplies.channelDivinitySpent && { channelDivinitySpent: 0 }),
       ...(supplies.wildShapeSpent && { wildShapeSpent: 0 }),
+      ...(supplies.sorceryPointsSpent && { sorceryPointsSpent: 0 }),
+      ...(supplies.createdSpellSlots?.length && { createdSpellSlots: undefined }),
       ...(supplies.arcaneRecoverySpent && { arcaneRecoverySpent: false }),
+      ...(supplies.eldritchMasterSpent && { eldritchMasterSpent: false }),
+      ...(supplies.arcanumSpent?.length && { arcanumSpent: undefined }),
     },
   };
 }

@@ -1,5 +1,5 @@
 import type { Combatant, CombatState, MonsterAilment, RestorableCondition, SpellCondition } from "@dnd/shared";
-import { automaticallyFailsCombatSave, canConcentrate, combatSaveMode, useLegendaryResistance } from "./combat";
+import { auraOfProtectionBonus, automaticallyFailsCombatSave, canConcentrate, combatSaveMode, useLegendaryResistance } from "./combat";
 import { monsterStats } from "./bestiary";
 import { savingThrow, type Rng } from "./dice";
 import { zoneDistance } from "./encounter-layout";
@@ -10,7 +10,8 @@ export function combatConditions(actor: Combatant): readonly string[] {
   const blinded = actor.grapple && "blinds" in actor.grapple && actor.grapple.blinds;
   const immunities = monsterStats(actor)?.conditionImmunities;
   if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
-    !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length && !actor.turnedUndead) return actor.conditions;
+    !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length &&
+    !actor.turnedUndead && !actor.kiStuns?.length && !actor.purityOfBody && !actor.emptyBodyExpiresRound) return actor.conditions;
   const conditions = [
     ...actor.conditions, ...(actor.spellConditions ?? []).map(({ condition }) => condition), ...(restrained ? ["restrained"] : []),
     ...(blinded ? ["blinded"] : []),
@@ -20,9 +21,12 @@ export function combatConditions(actor: Combatant): readonly string[] {
     ...(actor.venom?.paralyzedUntilRound ? ["paralyzed"] : []),
     ...(actor.monsterAilments ?? []).map(({ condition }) => condition),
     ...(actor.turnedUndead ? ["turned"] : []),
+    ...(actor.kiStuns?.length ? ["stunned"] : []),
+    ...(actor.emptyBodyExpiresRound !== undefined ? ["invisible"] : []),
   ];
   return [...new Set(conditions.filter((condition) =>
-    !immunities?.includes(condition) && !(actor.heroism?.length && condition === "frightened")))];
+    !immunities?.includes(condition) && !(actor.heroism?.length && condition === "frightened") &&
+    !(actor.purityOfBody && condition === "poisoned")))];
 }
 
 export function grantTemporaryHp(actor: Combatant, pool: NonNullable<Combatant["temporaryHp"]>): Combatant {
@@ -197,6 +201,7 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
     return { state, saves: [] as ConditionSave[] };
   }
   const saves: ConditionSave[] = [];
+  const aura = auraOfProtectionBonus(state, actor);
   let updated = actor;
   const resolveSave = (roll: ReturnType<typeof savingThrow>) => {
     const resisted = useLegendaryResistance(updated, roll);
@@ -206,14 +211,14 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
   const spellConditions = actor.spellConditions?.filter((effect) => {
     const ability = SPELLS[effect.spell].saveAbility!;
     const result = resolveSave(savingThrow({
-      modifier: effect.saveModifier, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition), rng,
+      modifier: effect.saveModifier + aura, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition), rng,
     }));
     saves.push({ targetId: actor.id, name: actor.name, spell: effect.spell, ...result });
     return !result.save.success;
   });
   let repeatingPoison = actor.repeatingPoison;
   if (repeatingPoison) {
-    const result = resolveSave(savingThrow({ modifier: repeatingPoison.saveModifier, dc: repeatingPoison.dc,
+    const result = resolveSave(savingThrow({ modifier: repeatingPoison.saveModifier + aura, dc: repeatingPoison.dc,
       mode: combatSaveMode(actor, "con", "poison"), rng }));
     saves.push({ targetId: actor.id, name: actor.name, effect: "poison", ...result });
     if (result.save.success) repeatingPoison = undefined;
@@ -224,7 +229,7 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
     if (automaticallyFailsCombatSave(updated, ability)) continue;
     const against = ailment.effect === "cockatrice_bite" || ailment.effect === "paralyzing_touch" ? "spell"
       : ailment.effect === "chuul_tentacles" ? "poison" : undefined;
-    const result = resolveSave(savingThrow({ modifier: ailment.saveModifier, dc: ailment.dc,
+    const result = resolveSave(savingThrow({ modifier: ailment.saveModifier + aura, dc: ailment.dc,
       mode: combatSaveMode(updated, ability, against), rng }));
     const { save } = result;
     const petrifies = (ailment.effect === "cockatrice_bite" || ailment.effect === "petrifying_breath") && !save.success;

@@ -27,7 +27,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { characterWeapon, combatArmorClass, combatTurn, encounterSceneParty, formatModifier, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
+import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { toolDice, type DiceResult } from "../roll-results";
@@ -59,6 +59,7 @@ import DecisionCountdown, { useDecisionCountdown } from "./DecisionCountdown";
 import DiceRollOverlay from "./DiceRollOverlay";
 import DieIcon from "./DieIcon";
 import DivineSmiteControls from "./DivineSmiteControls";
+import StunningStrikeControl from "./StunningStrikeControl";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import ExpertisePanel from "./ExpertisePanel";
@@ -728,7 +729,7 @@ export default function TableView({ session, onLeave }: Props) {
     (isDm || name !== "Host") && (!inLobby || (name !== "History" && name !== "Journal")));
   const canAct =
     !paused && !resolving && !pendingReaction && !pendingAttack &&
-    (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !needsDeathSave && !proposal));
+    (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !current?.surprised && !needsDeathSave && !proposal));
   const inviteAddresses = inviteNetwork?.addresses ?? [];
   const selectedOrigin =
     inviteAddresses.find(({ origin }) => origin === inviteOrigin)?.origin ??
@@ -895,6 +896,8 @@ export default function TableView({ session, onLeave }: Props) {
   const pendingDamage = pendingAttack?.damage;
   const damageDice = pendingDamage && parseDice(pendingDamage.expression);
   const multiplier = pendingDamage?.critical ? 2 : 1;
+  const meleeWeaponHit = myCharacter && !pendingAttack?.spell && !characterWeapon(myCharacter, myCombatant).range;
+  const brutalDice = pendingDamage?.critical && meleeWeaponHit ? brutalCriticalDice(myCharacter) : 0;
   const damageExpression = damageDice ? `${damageDice.count * multiplier}d${damageDice.sides}${formatModifier(damageDice.modifier)}`
     : pendingDamage?.expression;
   const damageControlsDisabled = combatInputDisabled || roll?.phase === "rolling";
@@ -902,12 +905,22 @@ export default function TableView({ session, onLeave }: Props) {
     <PromptDialog key={pendingAttack.id} title={pendingDamage.critical ? "Critical hit!" : "Attack hits"} error={error}
       inline={tab === "Story"}>
       <p>Attack total <strong>{pendingAttack.attack.total}</strong> · {combat.combatants.find(({ id }) => id === pendingAttack.targetId)?.name}</p>
-      <p>Damage: {damageExpression}{pendingDamage.sneakDice ? ` + ${pendingDamage.sneakDice * multiplier}d6 Sneak Attack` : ""}</p>
+      <p>
+        Damage: {damageExpression}{pendingDamage.sneakDice ? ` + ${pendingDamage.sneakDice * multiplier}d6 Sneak Attack` : ""}
+        {brutalDice > 0 && damageDice && ` + ${brutalDice}d${damageDice.sides} Brutal Critical`}
+        {meleeWeaponHit && hasImprovedDivineSmite(myCharacter) && ` + ${multiplier}d8 radiant (Improved Divine Smite)`}
+      </p>
       {myCharacter && !pendingAttack.spell && !characterWeapon(myCharacter, myCombatant).range && (
-        <DivineSmiteControls character={myCharacter} critical={pendingDamage.critical} disabled={damageControlsDisabled}
-          onSmite={(smiteSlot) => void takeCombatAction({
-            kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, smiteSlot,
-          })} />
+        <>
+          <DivineSmiteControls character={myCharacter} critical={pendingDamage.critical} disabled={damageControlsDisabled}
+           onSmite={(smiteSlot) => void takeCombatAction({
+             kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, smiteSlot,
+           })} />
+          <StunningStrikeControl character={myCharacter} flurry={pendingAttack.monkStrike === "flurry-of-blows"}
+            disabled={damageControlsDisabled} onStun={() => void takeCombatAction({
+              kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, stunningStrike: true,
+            })} />
+        </>
       )}
       <button className="primary-button" type="button" disabled={damageControlsDisabled}
         onClick={() => void takeCombatAction({ kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id })}>
@@ -919,6 +932,7 @@ export default function TableView({ session, onLeave }: Props) {
   const combatDialog = !paused && !resolving && combat && !damagePrompt && (pendingReaction && reactionTarget && ownsReaction ? (
     <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
       <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} difficulty={difficulty}
+        auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
         resistanceAvailable={resistanceAvailable}
         attackerName={current?.name ?? "The monster"} isOwner disabled={combatInputDisabled}
         onRespond={(input) => void respondToReaction(input)} />
@@ -938,7 +952,7 @@ export default function TableView({ session, onLeave }: Props) {
     </PromptDialog>
   ) : isMyTurn && needsDeathSave && current && !pendingReaction ? (
     <PromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}>
-      <p>{current.name} · {lifeLabel(lifeAtZero(current))} · d20</p>
+      <p>{current.name} · {lifeLabel(lifeAtZero(current))} · d20{formatModifier(auraOfProtectionBonus(combat, current))}</p>
       <button className="primary-button" type="button" disabled={combatInputDisabled}
         onClick={() => void takeCombatAction({
           kind: "death-save", turnId: combatTurn(combat).id,
@@ -1077,7 +1091,7 @@ export default function TableView({ session, onLeave }: Props) {
   const messageCantrip = myCharacter && campaignSession.status === "active" && (
     <MessageCantripPanel
       token={session.token} character={myCharacter} characters={state.characters} messages={state.messages} combat={combat}
-      canAct={!combat || (isMyTurn && !pendingReaction && !pendingAttack && !proposal)} disabled={combatInputDisabled}
+      canAct={!combat || (isMyTurn && !current?.surprised && !pendingReaction && !pendingAttack && !proposal)} disabled={combatInputDisabled}
     />
   );
 
@@ -1434,6 +1448,7 @@ export default function TableView({ session, onLeave }: Props) {
                 reaction={pendingReaction}
                 target={reactionTarget}
                 combatant={reactingCombatant}
+                auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
                 resistanceAvailable={resistanceAvailable}
                 difficulty={difficulty}
                 attackerName={current?.name ?? "The monster"}

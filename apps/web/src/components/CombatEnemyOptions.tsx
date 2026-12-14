@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { combatantReadiness, type Character, type Combatant, type CombatState } from "@dnd/shared";
 import {
+  canLocateCombatant,
+  canSenseInvisibleCreature,
+  canUseBlindsense,
   combatEnemyActions,
   encounterDestinations,
   encounterDistance,
-  isHiddenFrom,
   isCombatTarget,
   opportunityAttackers,
   placeCombatant,
@@ -39,7 +41,7 @@ export function combatEnemyLabels(combat: CombatState): Map<string, string> {
 export default function CombatEnemyOptions({ character, combat, actor, enemyLabels, disabled, onChoose, onMove }: Props) {
   const [expanded, setExpanded] = useState("");
   const enemies = combat.combatants.filter((enemy) =>
-    enemy.kind === "monster" && isCombatTarget(enemy) && !isHiddenFrom(enemy, actor),
+    enemy.kind === "monster" && isCombatTarget(enemy) && canLocateCombatant(combat, actor, enemy),
   );
   if (!enemies.length) return null;
 
@@ -59,7 +61,11 @@ export default function CombatEnemyOptions({ character, combat, actor, enemyLabe
               <button className="ghost-button combat-enemy-toggle" type="button" aria-expanded={open}
                 onClick={() => setExpanded(open ? "" : enemy.id)}>
                 <strong>{enemyLabels.get(enemy.id)}</strong>
-                 <span className="muted small">{combatantReadiness(enemy)} · {zone && `${zone.name} · `}{distanceLabel}</span>
+                 <span className="muted small">
+                   {combatantReadiness(enemy)} · {zone && `${zone.name} · `}{distanceLabel}
+                   {canUseBlindsense(combat, actor, enemy) && " · Sensed by Blindsense"}
+                   {canSenseInvisibleCreature(combat, actor, enemy) && " · Located by Feral Senses"}
+                 </span>
               </button>
               {open && (
                 <EnemyDetails character={character} combat={combat} actor={actor} enemy={enemy}
@@ -118,7 +124,7 @@ function EnemyDetails({ character, combat, actor, enemy, enemyLabels, disabled, 
           <ul>
             {approaches.map(({ zoneId, name, feet, moveCost, movement, climb, swim, opened }) => {
               const threats = opportunityAttackers(combat, actor, zoneId).map(({ enemy: attacker }) =>
-                isHiddenFrom(attacker, actor) ? "a hidden enemy" : enemyLabels.get(attacker.id) ?? attacker.name);
+                canLocateCombatant(combat, actor, attacker) ? enemyLabels.get(attacker.id) ?? attacker.name : "a hidden enemy");
               return (
                 <li key={zoneId}>
                   <button className="ghost-button" type="button" disabled={disabled || moveCost > movement}

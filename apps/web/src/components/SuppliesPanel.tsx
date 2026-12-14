@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { characterSupplies, GearKeySchema, type Character, type UseSuppliesInput } from "@dnd/shared";
-import { arcaneRecoveryOptions, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
+import { arcaneRecoveryOptions, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, sorcerousRestorationPoints, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
+import FlexibleCastingControls from "./FlexibleCastingControls";
 import LayOnHandsControls from "./LayOnHandsControls";
 import RuleHelp from "./RuleHelp";
 import { classAbilityHelp } from "../class-ability-help";
@@ -24,7 +25,8 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
   const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent || wildShapeSpent) || recoveryCost > 0 ||
     (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
-    (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent));
+    (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent)) ||
+    sorcerousRestorationPoints(character) > 0;
   const minimumDice = hasShortRestRecovery ? 0 : 1;
   const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || hasShortRestRecovery);
   const diceToSpend = canHeal ? Math.min(remaining, Math.max(minimumDice, dice)) : 0;
@@ -79,6 +81,18 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
         <LayOnHandsControls targets={party.filter((hero) => hero.hp < hero.maxHp && lifeAtZero(hero)?.status !== "dead")}
           remaining={layOnHandsRemaining(character)} disabled={disabled || character.hp === 0}
           onHeal={(targetId, points) => onUse({ kind: "lay-on-hands", revision, targetId, points })} />
+      )}
+      <FlexibleCastingControls character={character} disabled={disabled}
+        onConvert={(conversion) => onUse({ kind: "flexible-casting", revision, conversion })} />
+      {character.className === "warlock" && character.level >= 20 && (
+        <div className="rule-help-row">
+          <button className="ghost-button" type="button"
+            disabled={disabled || character.hp <= 0 || character.supplies?.eldritchMasterSpent || !character.slotsUsed.some((used) => used > 0)}
+            onClick={() => onUse({ kind: "eldritch-master", revision })}>
+            {character.supplies?.eldritchMasterSpent ? "Eldritch Master (long rest to restore)" : "Eldritch Master (1 minute)"}
+          </button>
+          <RuleHelp name="Eldritch Master" description={classAbilityHelp.eldritchMaster} />
+        </div>
       )}
       <form className="journal-controls" onSubmit={(event) => {
         event.preventDefault();
