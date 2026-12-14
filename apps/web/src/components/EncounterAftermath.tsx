@@ -1,0 +1,51 @@
+import { EncounterAftermathSchema, type ChatMessage } from "@dnd/shared";
+
+export function latestEncounterAftermath(messages: ChatMessage[]) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role === "user" || message.combatTurn?.announcement ||
+      message.toolEvents.some(({ name }) => name === "start_combat") || message.content.includes("**Combat begins.**")) return;
+    const result = EncounterAftermathSchema.safeParse(message.toolEvents.find(({ name }) => name === "encounter_aftermath")?.result);
+    const legacyOutcome = /^\*\*(Victory|Defeat|Retreat|Combat ends)\.\*\*/.exec(message.content)?.[1];
+    const aftermath = result.success ? result.data : legacyOutcome ? {
+      outcome: legacyOutcome === "Combat ends" ? "ended" : legacyOutcome.toLowerCase(),
+      downedHeroes: [],
+    } : undefined;
+    if (aftermath) {
+      const loot = message.toolEvents.find(({ name }) => name === "encounter_loot")?.result;
+      const value = loot && typeof loot === "object" && "silverValue" in loot ? loot.silverValue : undefined;
+      return { id: message.id, ...aftermath, silverValue: typeof value === "number" && value > 0 ? value : 0 };
+    }
+  }
+}
+
+export default function EncounterAftermath({ result, question, onSupplies, onContinue }: {
+  result: NonNullable<ReturnType<typeof latestEncounterAftermath>>;
+  question?: string | null;
+  onSupplies?: () => void;
+  onContinue: () => void;
+}) {
+  const title = result.outcome === "victory" ? "Victory"
+    : result.outcome === "defeat" ? "Defeat" : result.outcome === "retreat" ? "Retreat" : "Encounter ended";
+  const gold = Math.floor(result.silverValue / 10);
+  const silver = result.silverValue % 10;
+  const treasure = [gold ? `${gold} gp` : "", silver ? `${silver} sp` : ""].filter(Boolean).join(" and ");
+  return (
+    <section className="encounter-aftermath" aria-label="Encounter aftermath">
+      <p className="eyebrow">Encounter aftermath</p>
+      <h2>{title}</h2>
+      {result.downedHeroes.length > 0 && <p>
+        <strong>{result.outcome === "retreat" ? "Down when the party retreated:" : "Down when combat ended:"}</strong> {result.downedHeroes.join(", ")}
+      </p>}
+      {question && <p><strong>Next question:</strong> {question}</p>}
+      {treasure && <details>
+        <summary>Review loot</summary>
+        <p>The story log recorded party treasure worth <strong>{treasure}</strong>.</p>
+      </details>}
+      <div className="aftermath-actions">
+        {onSupplies && <button type="button" className="ghost-button" onClick={onSupplies}>Open supplies</button>}
+        <button type="button" className="ghost-button" onClick={onContinue}>Continue the story</button>
+      </div>
+    </section>
+  );
+}

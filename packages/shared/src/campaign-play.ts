@@ -409,11 +409,23 @@ export type PlayerDecisionView = {
   waitingPlayerIds: string[];
   question: string | null;
   suggestions: string[];
+  ownAnswer?: { text: string; private: boolean; passedByHost: boolean };
   automatic?: true;
   scene?: string;
   timer?: z.infer<typeof DecisionTimerSchema> & { serverTime: number };
   skillCheck?: { skill: Skill; modifier: number; advantage?: boolean; disadvantage?: boolean };
 };
+
+export const EncounterAftermathSchema = z.object({
+  outcome: z.enum(["victory", "defeat", "retreat", "ended"]),
+  downedHeroes: z.array(z.string()),
+});
+
+export function encounterOpeningLine(description?: string): string {
+  const text = description?.trim();
+  return text ? `${text}${/[.!?]$/.test(text) ? "" : "."}`
+    : "There’s a moment to take in the threat. Then the confrontation breaks into action.";
+}
 
 export const PartyScenesSchema = z.array(z.object({
   location: z.string().trim().min(1).max(120),

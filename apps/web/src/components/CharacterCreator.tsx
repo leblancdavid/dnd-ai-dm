@@ -29,6 +29,7 @@ import {
   POINT_BUY_BUDGET,
   POINT_BUY_SCORES,
   SPELLS,
+  characterSpells,
   characterWeapon,
   classSkillOptions,
   createCharacterDraft,
@@ -45,9 +46,20 @@ import { mod, signed } from "../format";
 import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
 import { CharacterGenderField } from "./CharacterGenderField";
 import { SpellHelp } from "./RuleHelp";
+import { characterClassAbilityHelp } from "../class-ability-help";
 
 const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
 const STEPS = ["Basics", "Ability scores", "Skills & story", "Review"] as const;
+const PLAY_STYLES = [
+  { className: "fighter", label: "Protect the party", description: "Stand up front and hold your ground." },
+  { className: "rogue", label: "Sneak and scout", description: "Slip past danger and strike from cover." },
+  { className: "wizard", label: "Cast spells", description: "Use magic to solve problems and control the fight." },
+  { className: "cleric", label: "Heal and support", description: "Keep allies standing and shield them from harm." },
+] as const;
+const STARTER_ABILITIES: Partial<Record<ClassName, string>> = {
+  barbarian: "Rage", bard: "Bardic Inspiration", druid: "Wild Shape", fighter: "Second Wind",
+  monk: "Martial Arts", paladin: "Lay on Hands", rogue: "Sneak Attack",
+};
 
 interface Props {
   token: string;
@@ -133,6 +145,12 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   };
   const preview = createCharacterDraft(input);
   const weapon = characterWeapon(preview);
+  const reviewSpells = characterSpells(preview);
+  const starterSpells = [
+    reviewSpells.find(({ level, damage }) => level === 0 && damage) ?? reviewSpells.find(({ level }) => level === 0),
+    reviewSpells.find(({ level }) => level > 0),
+  ].flatMap((spell) => spell ? [spell] : []);
+  const starterAbility = characterClassAbilityHelp(preview).find(({ name }) => name === STARTER_ABILITIES[className]);
   const startingGear = preview.supplies?.equipment?.items.map(gearName) ?? [];
   const startingItems = preview.supplies?.inventory?.map(({ item, quantity }) =>
     `${quantity > 1 ? `${quantity} × ` : ""}${TRACKED_ITEMS.get(item)?.name ?? item}`) ?? [];
@@ -140,6 +158,13 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   if (startingPotions > 0) startingItems.push(`${startingPotions} × Potion of Healing`);
   const validBasics = Boolean(input.name && ancestry && gender);
   const atReview = step === STEPS.length - 1;
+  const chooseClass = (next: ClassName) => {
+    if (next === className) return;
+    setClassName(next);
+    setSkillPicks(undefined);
+    setAssigned(undefined);
+    if (method === "rolled" && !rolls[next]) setMethod("standard");
+  };
 
   const updateProfile = (next: CharacterProfile) => {
     setProfileVariants({
@@ -234,6 +259,16 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
       {quick && <p className="muted small">Choose a gender and ancestry to get a suggested name. You can keep it, roll a new one, or enter your own. We’ll set up your scores, skills, starting gear, and any spells.</p>}
 
       {(quick || step === 0) && <>
+        <div className="creator-play-styles" role="group" aria-label="How do you want to play?">
+          <h4>How do you want to play?</h4>
+          {PLAY_STYLES.map(({ className: suggestedClass, label, description }) => (
+            <button key={suggestedClass} type="button" className="ghost-button" disabled={submitting}
+              aria-pressed={className === suggestedClass} onClick={() => chooseClass(suggestedClass)}>
+              <strong>{label}</strong>
+              <span className="small">{CLASS_PRESETS[suggestedClass].label} · {description}</span>
+            </button>
+          ))}
+        </div>
         <fieldset className="class-fieldset field-grid" disabled={submitting} aria-label="Character basics">
           <CharacterGenderField gender={gender} onChange={(next) => {
             setGender(next);
@@ -299,13 +334,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           </div>
           <label className="field">
             <span>Class</span>
-            <select value={className} onChange={(event) => {
-              const next = event.target.value as ClassName;
-              setClassName(next);
-              setSkillPicks(undefined);
-              setAssigned(undefined);
-              if (method === "rolled" && !rolls[next]) setMethod("standard");
-            }}>
+            <select value={className} onChange={(event) => chooseClass(event.target.value as ClassName)}>
               {CLASS_NAMES.map((key) => <option key={key} value={key}>{CLASS_PRESETS[key].label}</option>)}
             </select>
           </label>
@@ -446,7 +475,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
         {profileFields}
       </>}
 
-      {((quick && ancestryChoice) || atReview) && <>
+      {((quick && ancestryChoice) || atReview) && <section className="creator-review" aria-label="Starting hero">
+        <h4>Ready for the table</h4>
         <p>{preview.name && <><strong>{preview.name}</strong> · </>}Level {preview.level} {ancestry} {preset.label}{gender && ` · ${CHARACTER_GENDERS[gender].label}`}</p>
         <dl className="preview-stats">
           <div><dt>Hit points</dt><dd>{preview.maxHp}</dd></div>
@@ -455,7 +485,17 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           <div><dt>Damage</dt><dd>{weapon.damage}{signed(weapon.modifier)}</dd></div>
           <div><dt>Walking speed</dt><dd>{walkingSpeedFor(preview)} ft.</dd></div>
         </dl>
-        {!quick && <>
+        <p className="muted small"><strong>Starting gear:</strong> {[...startingGear, ...startingItems].join(", ")}.</p>
+        <div className="creator-first-actions">
+          <h4>Actions to try</h4>
+          <ul>
+            <li><strong>Attack with {weapon.name}</strong> · {signed(weapon.attackBonus)} to hit</li>
+            {starterAbility && <li><strong>{starterAbility.name}</strong> · {starterAbility.description}</li>}
+            {starterSpells.map((spell) => <li key={spell.key}><strong>{spell.name}</strong> · {spell.level === 0 ? "Cantrip" : "Prepared spell"} <SpellHelp spell={spell} /></li>)}
+          </ul>
+        </div>
+        {!quick && <details className="creator-options">
+          <summary>Full character details</summary>
           <p className="muted small">{ABILITIES.map((ability) => `${ability.toUpperCase()} ${preview.abilities[ability]}`).join(" · ")}</p>
           <p className="muted small">Skills: {preview.skills.map((skill) => SKILL_LABELS[skill]).join(", ")}.</p>
           {preview.preparedSpells.length > 0 && (
@@ -470,10 +510,9 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           )}
           <CharacterProfileDetails profile={profile} />
           {backstory.trim() && <p className="muted small creator-backstory">{backstory.trim()}</p>}
-        </>}
-        <p className="muted small"><strong>Starting gear:</strong> {[...startingGear, ...startingItems].join(", ")}.</p>
+        </details>}
         {preview.asiTaken > 0 && <p className="muted small">Starting ability improvements are assigned automatically for your class.</p>}
-      </>}
+      </section>}
 
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="editor-actions">

@@ -61,6 +61,8 @@ import DieIcon from "./DieIcon";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
+import EncounterAftermath, { latestEncounterAftermath } from "./EncounterAftermath";
+import FieldMark from "./FieldMark";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import ExpertisePanel from "./ExpertisePanel";
 import MartialTrainingPanel from "./MartialTrainingPanel";
@@ -148,6 +150,7 @@ export default function TableView({ session, onLeave }: Props) {
   const [roll, setRoll] = useState<{ id: string; dice: DiceResult[]; outcome: string[]; phase: "rolling" | "settled" | "complete" } | null>(null);
   const [recapPreview, setRecapPreview] = useState<Awaited<ReturnType<typeof api.previewSessionRecap>> | null>(null);
   const [dismissedRecap, setDismissedRecap] = useState("");
+  const [dismissedAftermath, setDismissedAftermath] = useState("");
   const settleRoll = useCallback((id: string) => setRoll((current) =>
     current?.id === id && current.phase === "rolling" ? { ...current, phase: "settled" } : current), []);
   const dismissRoll = useCallback((id: string) => setRoll((current) =>
@@ -998,6 +1001,17 @@ export default function TableView({ session, onLeave }: Props) {
   const showCombatControls = hasCombatTurn && !combatPrompt && !showPlayerPrompt &&
     !pendingReaction && !pendingAttack && !paused && !resolving && !narrating && !proposal;
   const storyInFocus = !isDm && !showCombatControls && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
+  const aftermath = !isDm && !combat && !paused && !decision?.skillCheck ? latestEncounterAftermath(state.messages) : undefined;
+  const { areas, currentAreaId, pinnedQuestId, quests } = state.play.progress;
+  const sceneLocation = myScene?.location || areas.find(({ id }) => id === currentAreaId)?.name;
+  const pinnedLead = quests.find(({ id, status }) => id === pinnedQuestId && status === "active");
+  const openPinnedLead = () => {
+    setTab("Journal");
+    window.requestAnimationFrame(() => {
+      const heading = document.getElementById("journal-pinned-lead") ?? document.getElementById("campaign-journal-heading");
+      heading?.focus();
+    });
+  };
   const previousRecap = campaignSession.recaps?.find(({ number }) => number === campaignSession.number - 1);
   const recapKey = `${campaignSession.storyRun}:${previousRecap?.number}`;
   const skillCheck = decision?.skillCheck;
@@ -1562,6 +1576,16 @@ export default function TableView({ session, onLeave }: Props) {
               <Composer disabled={!canAct || tab !== "Story"} sending={sending} placeholder={placeholder} hint={hint} onSend={send} />
             </div>}
             {isDm ? storyLog : <>
+            {!paused && !combat && !skillCheck && (storyInFocus || pinnedLead) && (sceneLocation || pinnedLead) && (
+              <div className="story-scene-context" role="group" aria-label="Current scene">
+                {sceneLocation && <p className="story-scene-location">
+                  <FieldMark kind="place" /><span><span className="small muted">Location</span><strong>{sceneLocation}</strong></span>
+                </p>}
+                {pinnedLead && <button type="button" className="ghost-button story-scene-lead" onClick={openPinnedLead}>
+                  <FieldMark kind="clue" /><span><span className="small">Pinned lead</span><strong>{pinnedLead.title}</strong></span>
+                </button>}
+              </div>
+            )}
             {storyInFocus && !paused && previousRecap && dismissedRecap !== recapKey && (
               <details className="session-opening-recap" open>
                 <summary>Previously on · Session {previousRecap.number}</summary>
@@ -1571,6 +1595,36 @@ export default function TableView({ session, onLeave }: Props) {
             )}
             <div className="player-story-actions">
               <div className="player-action-controls">
+                {aftermath && aftermath.id !== dismissedAftermath && (
+                  <EncounterAftermath result={aftermath} question={isMyDecision ? decision?.question : undefined}
+                    onContinue={() => {
+                      setDismissedAftermath(aftermath.id);
+                      window.requestAnimationFrame(() => {
+                        const question = document.getElementById("decision-question");
+                        (question?.getClientRects().length ? question : document.getElementById("tab-Story"))?.focus();
+                      });
+                    }}
+                    onSupplies={myCharacter ? () => {
+                      setTab("Character");
+                      window.requestAnimationFrame(() => {
+                        const supplies = document.querySelector<HTMLDetailsElement>("#view-Character .sheet-supplies");
+                        if (supplies) {
+                          supplies.open = true;
+                          supplies.querySelector("summary")?.focus();
+                        }
+                      });
+                    } : undefined}
+                  />
+                )}
+                {answeredDecision && decision?.ownAnswer && !combat && (
+                  <section className="decision-receipt" aria-label="Your submitted decision" role="status">
+                    <p><strong>{decision.ownAnswer.passedByHost ? "Passed by the host" : "You chose:"}</strong>
+                      {!decision.ownAnswer.passedByHost && <> {decision.ownAnswer.text}</>}
+                    </p>
+                    <p className="small muted">{decision.ownAnswer.private ? "Private to you and the DM. " : ""}
+                      {paused ? "Your answer is saved for when the session resumes." : "Waiting for the rest of the party."}</p>
+                  </section>
+                )}
                 {localRollOverlay}
                 {tab === "Story" && damagePrompt}
                 {proposal && isMyTurn && (

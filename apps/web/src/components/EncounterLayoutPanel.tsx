@@ -83,12 +83,13 @@ function ZoneTokens({ occupants, targets }: { occupants: CombatState["combatants
   ))}</ul>;
 }
 
-export default function EncounterLayoutPanel({ combat, viewerId, showMovement = false, targetPreview, onChoose }: {
+export default function EncounterLayoutPanel({ combat, viewerId, showMovement = false, targetPreview, onChoose, setupPreview = false }: {
   combat: CombatState;
   viewerId?: string;
   showMovement?: boolean;
   targetPreview?: CombatTargetPreview;
   onChoose?: () => void;
+  setupPreview?: boolean;
 }) {
   const [listView, setListView] = useState(false);
   const [selectedZoneId, setSelectedZoneId] = useState<string>();
@@ -100,7 +101,7 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
   const illusions = combat.combatants.flatMap(({ minorIllusion }) =>
     minorIllusion && zones.has(minorIllusion.zoneId) && minorIllusion.expiresRound > combat.round ? [minorIllusion] : []);
   const viewer = combat.combatants.find(({ id, withdrawn }) => id === viewerId && !withdrawn);
-  const active = combat.combatants[combat.turnIndex];
+  const active = combat.active ? combat.combatants[combat.turnIndex] : undefined;
   const selected = layout.zones.find(({ id }) => id === (selectedZoneId ?? viewer?.zoneId ?? active?.zoneId))
     ?? layout.zones.find(({ id }) => id === layout.partyStart);
   const destinations = viewer && viewer.hp > 0 && showMovement && active?.id === viewer.id
@@ -127,13 +128,16 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
   return (
     <section className="panel encounter-layout">
       <header className="panel-head">
-        <h2>Encounter positions</h2>
+        <h2>{setupPreview ? "Starting positions" : "Encounter positions"}</h2>
         {route.length > 0 && (
           <button className="ghost-button encounter-view-toggle" type="button" onClick={() => setListView(!listView)}>
             {showMap ? "List view" : "Map view"}
           </button>
         )}
       </header>
+      {setupPreview && <p className="encounter-instruction small">
+        The party starts at <strong>{zones.get(layout.partyStart)}</strong>. Initiative hasn’t been rolled.
+      </p>}
       {preview && <p className="encounter-instruction small">
         {zoneAction ? `${zoneAction} on the map.` : `Tap a highlighted creature to choose your ${preview.firstTarget ? "first target" : "target"}.`}
         {" "}{preview.firstTarget ? "Set any remaining targets in Action setup." : "Confirm with your turn controls."}
@@ -227,7 +231,7 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
               {blocksLineOfEffect || burrow ? " · blocks direct attacks and spells" : ""}</li>
           ))}
         </ul>
-        <p className="muted small">Use Retreat at an exit to leave the encounter. Moving out of reach can provoke an opportunity attack.</p>
+        {!setupPreview && <p className="muted small">Use Retreat at an exit to leave the encounter. Moving out of reach can provoke an opportunity attack.</p>}
       </details>
     </section>
   );

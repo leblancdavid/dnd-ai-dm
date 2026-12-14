@@ -1,11 +1,13 @@
 import { useState } from "react";
 import {
   EncounterPresetSchema,
+  encounterOpeningLine,
   encounterMonsters,
   plannedPartySize,
   type CampaignDifficulty,
   type CampaignPlan,
   type Character,
+  type CombatState,
   type EncounterPreset,
   type AmbushSide,
 } from "@dnd/shared";
@@ -17,11 +19,13 @@ import {
   MONSTER_KEYS,
   balanceEncounter,
   encounterBudget,
+  encounterLayout,
   formatMonsterSaves,
   randomEncounter,
   scoreEncounter,
 } from "@dnd/rules-engine";
 import { api } from "../api";
+import EncounterLayoutPanel from "./EncounterLayoutPanel";
 
 interface Props {
   token: string;
@@ -60,6 +64,7 @@ export default function StartCombatPanel({
   const [balance, setBalance] = useState(true);
   const [surprised, setSurprised] = useState<string[]>([]);
   const [ambushBy, setAmbushBy] = useState<AmbushSide | "">("");
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const monsters = MONSTER_KEYS.flatMap((kind) => counts[kind] ? [{ kind, count: counts[kind]!, name: names[kind]?.trim() || undefined }] : []);
   const budget = encounterBudget(party, difficulty);
@@ -77,6 +82,13 @@ export default function StartCombatPanel({
   const range = plan?.partyRange;
   const rosterSize = range ? plannedPartySize(range, partySize) : partySize;
   const selected = selectedEncounter !== "" ? plan?.encounters[Number(selectedEncounter)] : undefined;
+  const previewLayout = previewOpen && layout ? encounterLayout(layout) : undefined;
+  const previewCombat: CombatState | undefined = previewLayout && {
+    active: false, layout: previewLayout, round: 1, turnIndex: 0,
+    combatants: party.map(({ id, name, hp, maxHp, ac }) => ({
+      id, name, hp, maxHp, ac, kind: "pc", conditions: [], initiative: 0, zoneId: previewLayout.partyStart,
+    })),
+  };
 
   const loadRoster = () => {
     if (!selected || !rosterSize) return;
@@ -291,6 +303,20 @@ export default function StartCombatPanel({
           maxLength={120}
         />
       </label>
+
+      <details className="encounter-setup-preview" onToggle={(event) => setPreviewOpen(event.currentTarget.open)}>
+        <summary>Preview the player view</summary>
+        {previewOpen && <div className="encounter-setup-preview-pages">
+          <section className="encounter-preview-opening" aria-label="Public opening narration">
+            <p className="eyebrow">Public opening</p>
+            <p>{encounterOpeningLine(reason)}</p>
+            {party.length > 0 && <p className="small"><strong>In this scene:</strong> {party.map(({ name }) => name).join(", ")}</p>}
+            <p className="small muted">Enemy details and rolled initiative aren’t part of the preview.</p>
+          </section>
+          {previewCombat ? <EncounterLayoutPanel key={layout} combat={previewCombat} setupPreview />
+            : <p className="small muted">Theater of the mind · no map or measured starting positions.</p>}
+        </div>}
+      </details>
 
       <button
         type="button"

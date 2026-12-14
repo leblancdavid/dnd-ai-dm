@@ -281,6 +281,85 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   await page.goto("/#/table");
 }
 
+test("an unanswered party decision keeps a private receipt visible only to its author after reconnecting", async ({ page, request }) => {
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A quiet crossroads", tone: "heroic" },
+  }));
+  const code = host.state.campaign.joinCode;
+  const scout = await json<SessionResponse>(await request.post("/api/join", { data: { code, name: "Scout" } }));
+  const guard = await json<SessionResponse>(await request.post("/api/join", { data: { code, name: "Guard" } }));
+  for (const player of [scout, guard]) {
+    await json(await request.post("/api/table/characters", {
+      headers: { authorization: `Bearer ${player.token}` },
+      data: { name: player.state.me.name, className: "fighter", ancestry: "Human" },
+    }));
+  }
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await openTable(page, scout);
+  const opening = page.getByRole("region", { name: "What do you do first?" });
+  await opening.getByRole("button", { name: "Send action privately to the DM" }).click();
+  await opening.getByRole("button", { name: "Choose my own action" }).click();
+  const answer = "I tuck the sealed note into my boot.";
+  await opening.getByRole("textbox").fill(answer);
+  await opening.getByRole("button", { name: "Send secret action" }).click();
+  const receipt = page.getByRole("status", { name: "Your submitted decision" });
+  await expect(receipt).toContainText(answer);
+  await page.reload();
+  await expect(receipt).toContainText(answer);
+  await expect(receipt).toContainText("Private to you and the DM.");
+  const other = await json<TableState>(await request.get("/api/table", { headers: { authorization: `Bearer ${guard.token}` } }));
+  expect(other.play.session.decision?.ownAnswer).toBeUndefined();
+  expect(JSON.stringify(other)).not.toContain(answer);
+});
+
+test("the host previews the opening and party positions, then players can open supplies from the aftermath", async ({ page, browser, request }) => {
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A blocked road", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Scout" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  await json(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${player.token}` }, data: { name: "Scout", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  await openTable(page, host);
+  await page.getByRole("tab", { name: "Host" }).click();
+  await page.getByLabel("Encounter layout").selectOption("barricaded-approach");
+  await page.getByLabel("Opening narration (optional)").fill("A warning whistle cuts through the trees");
+  await page.getByText("Preview the player view", { exact: true }).click();
+  const preview = page.locator(".encounter-setup-preview");
+  await expect(preview.getByRole("region", { name: "Public opening narration" })).toContainText("A warning whistle cuts through the trees.");
+  await expect(preview.getByRole("group", { name: "Encounter map" })).toContainText("Barricade");
+  await expect(preview).toContainText("The party starts at Party approach");
+  await expect(preview).not.toContainText(/\b(?:HP|AC)\b/);
+  const playerPage = await browser.newPage();
+  try {
+    await playerPage.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+    await openTable(playerPage, player);
+    await json(await request.post("/api/table/combat/start", {
+      headers, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1 }],
+        surprise: { heroIds: [], monsterIndices: [0] }, reason: "A warning whistle cuts through the trees" },
+    }));
+    await expect(playerPage.getByRole("complementary", { name: "Encounter" })).toBeVisible();
+    await expect.poll(async () => (await json<TableState>(await request.get("/api/table", { headers }))).turn.mode).not.toBe("resolving");
+    await json(await request.post("/api/table/end-combat", { headers }));
+    const aftermath = playerPage.getByRole("region", { name: "Encounter aftermath" });
+    await expect(aftermath.getByRole("heading", { name: "Encounter ended" })).toBeVisible();
+    await aftermath.getByRole("button", { name: "Open supplies" }).click();
+    await expect(playerPage.getByText("Inventory, supplies and short rest", { exact: true })).toBeFocused();
+    await playerPage.getByRole("tab", { name: "Story", exact: true }).click();
+    await aftermath.getByRole("button", { name: "Continue the story" }).click();
+    await expect(aftermath).toHaveCount(0);
+  } finally {
+    await playerPage.close();
+  }
+});
+
 test("the host reviews a recap before sharing it and players see it when the session resumes", async ({ page, browser, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A flooded abbey", tone: "heroic" },
@@ -908,11 +987,25 @@ test("only the DM can restart the story and return connected players to the lobb
   await expect(page.getByRole("heading", { name: "Where we left off" })).toBeVisible();
   const clueCard = page.locator(".journal-overview-card").filter({ has: page.getByRole("heading", { name: "Recent clues" }) });
   await expect(clueCard.getByRole("listitem")).toHaveCount(1);
+  const outcomes = page.locator("details").filter({ has: page.getByText("Exploration outcomes (2)", { exact: true }) });
+  await outcomes.getByText("Exploration outcomes (2)", { exact: true }).click();
+  const entries = outcomes.getByRole("list", { name: "Recorded journal entries" });
+  await expect(entries.getByRole("listitem")).toHaveCount(2);
+  await outcomes.getByLabel("Entry type").selectOption("clue");
+  await expect(entries.getByRole("listitem")).toHaveCount(1);
+  await outcomes.getByLabel("Search journal entries").fill("quicksilver");
+  await expect(outcomes.getByRole("status")).toHaveText("No matching journal entries.");
+  await outcomes.getByRole("button", { name: "Clear filters" }).click();
+  await expect(entries.getByRole("listitem")).toHaveCount(2);
   await page.getByRole("button", { name: "Pin Find the ferryman", exact: true }).click();
   await dm.getByRole("tab", { name: "Journal" }).click();
   await expect(dm.locator(".journal-pinned")).toContainText("Find the ferryman");
   await page.reload();
-  await page.getByRole("tab", { name: "Journal" }).click();
+  const currentTable = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  const scene = page.getByRole("group", { name: "Current scene" });
+  await expect(scene).toContainText(currentTable.play.progress.areas.find(({ id }) => id === currentTable.play.progress.currentAreaId)!.name);
+  await scene.getByRole("button", { name: /Pinned lead.*Find the ferryman/ }).click();
+  await expect(page.getByRole("heading", { name: "Pinned lead" })).toBeFocused();
   await expect(page.locator(".journal-pinned")).toContainText("Find the ferryman");
   await page.getByRole("button", { name: "Unpin lead" }).click();
   await expect(dm.getByRole("heading", { name: "Pinned lead" })).toHaveCount(0);

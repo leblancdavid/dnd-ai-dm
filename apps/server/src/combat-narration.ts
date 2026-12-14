@@ -7,8 +7,6 @@ import { generateWithChatGpt } from "./chatgpt-responses";
 import { env } from "./env";
 import { characterPronounGuidance, narrationPronouns, storyLanguageGuidance } from "./story-language";
 
-export const defaultCombatLeadIn = "There’s a moment to take in the threat. Then the confrontation breaks into action.";
-
 export function combatScene(combat: CombatState, party: Character[]) {
   const heroes = combat.combatants.filter(({ kind, hp, withdrawn }) => kind === "pc" && hp > 0 && !withdrawn);
   return {

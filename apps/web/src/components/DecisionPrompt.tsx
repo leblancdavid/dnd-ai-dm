@@ -39,7 +39,7 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
   return (
     <section className="panel" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
-        <h2 id="decision-question" className="decision-question">{decision.question}</h2>
+        <h2 id="decision-question" className="decision-question" tabIndex={-1}>{decision.question}</h2>
         <button type="button" className={`ghost-button icon-toggle${secret ? " active" : ""}`}
           aria-label="Send action privately to the DM" aria-pressed={secret}
           disabled={sending || !canAnswer} onClick={() => setSecret(!secret)}>

@@ -22,7 +22,7 @@ export const classAbilityHelp = {
   secondWind: (level: number) => `Regain 1d10 + ${level} HP (your fighter level) as a bonus action in combat. Recharges after a short or long rest.`,
 };
 
-export function characterClassAbilityHelp(character: Character) {
+export function characterClassAbilityHelp(character: Pick<Character, "className" | "level" | "abilities">) {
   const { className, level } = character;
   const entries: { name: string; description: string }[] = [];
   const add = (name: string, description: string) => entries.push({ name, description });

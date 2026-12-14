@@ -30,7 +30,8 @@ test("guided build preserves choices when going back and saves the reviewed char
   await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("female");
   await expect(next).toBeDisabled();
   await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("human");
-  await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("rogue");
+  await page.getByRole("button", { name: /^Sneak and scout/ }).click();
+  await expect(page.getByRole("combobox", { name: "Class", exact: true })).toHaveValue("rogue");
   await next.click();
   await page.getByText("Customize ability scores").click();
   await page.getByLabel("Dexterity base score").selectOption("14");
@@ -49,6 +50,7 @@ test("guided build preserves choices when going back and saves the reviewed char
   await next.click();
   await expect(page.getByRole("heading", { name: "Step 4 of 4: Review" })).toBeFocused();
   await expect(page.getByText(/Level 1 Human Rogue · Female/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Starting hero" })).toContainText("Sneak Attack");
   await page.getByRole("button", { name: "Enter the story" }).click();
   const sheet = page.locator(".sheet");
   await expect(sheet.getByRole("heading", { name: "Ash" })).toBeVisible();
@@ -70,7 +72,8 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("half_elf");
   await expect(name).not.toHaveValue(humanName);
   const halfElfName = await name.inputValue();
-  await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("wizard");
+  await page.getByRole("button", { name: /^Cast spells/ }).click();
+  await expect(page.getByRole("region", { name: "Starting hero" })).toContainText("Cantrip");
   const level = page.getByLabel("Starting level", { exact: true });
   await expect(level).toHaveValue("5");
   await expect(level).not.toBeEditable();

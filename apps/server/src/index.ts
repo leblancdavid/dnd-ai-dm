@@ -73,6 +73,7 @@ import {
   type CampaignCreationStage,
   type CampaignPlay,
   type CampaignPlayView,
+  encounterOpeningLine,
   type CampaignProgress,
   type FinalQuestStatus,
   type StoryStage,
@@ -268,7 +269,7 @@ import {
   importCampaign,
 } from "./campaign-archive";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
-import { combatScene, defaultCombatLeadIn, narrateCombat } from "./combat-narration";
+import { combatScene, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage, playerToolEvent } from "./combat-view";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
@@ -634,6 +635,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
   const { decision, recaps, spotlightTarget: _spotlightTarget, ...session } = play.session;
   const playerIds = decision ? decisionPlayerIds(decision) : [];
   const answered = new Set(decision?.answers.map(({ playerId }) => playerId));
+  const ownAnswer = decision?.answers.find(({ playerId }) => playerId === viewerId);
   const canSeeQuestion = role === "dm" || playerIds.includes(viewerId);
   const pendingCheck = canSeeQuestion ? decision?.skillCheck : undefined;
   const checkingHero = pendingCheck && getCharacterById(pendingCheck.characterId);
@@ -655,6 +657,11 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
         waitingPlayerIds: playerIds.filter((id) => !answered.has(id)),
         question: canSeeQuestion ? decision.question : null,
         suggestions: canSeeQuestion ? decision.suggestions : [],
+        ownAnswer: ownAnswer && {
+          text: decisionAnswerText(decision, ownAnswer.input) ?? "I rolled the requested check.",
+          private: "secret" in ownAnswer.input && ownAnswer.input.secret === true,
+          passedByHost: ownAnswer.passedByHost === true,
+        },
         automatic: decision.automatic,
         scene: decision.scene,
         skillCheck: pendingCheck && checkingHero ? {
@@ -1027,15 +1034,21 @@ async function drainCombatNarration(campaignId: string, queue: CombatBeat[]): Pr
   }
 }
 
-function combatOutcomeMessage(campaignId: string, outcome: "victory" | "defeat" | "retreat", state: CombatState): ChatMessage {
-  if (outcome === "retreat") return dmMessage(campaignId, "**Retreat.** No heroes remain in the fight. Any downed heroes were left behind.");
-  if (outcome === "defeat") return dmMessage(campaignId, "**Defeat.** The party is down, and combat ends.");
-  if (state.combatants.some(({ monsterKind }) => monsterKind === "bystander") &&
-    state.combatants.every(({ kind, monsterKind }) => kind === "pc" || monsterKind === "bystander")) {
-    return dmMessage(campaignId, "The confrontation ends.");
-  }
-  const loot = rollEncounterLoot(state);
-  const message = dmMessage(campaignId, "**Victory.** No enemies remain in the fight.");
+function combatOutcomeMessage(campaignId: string, outcome: CombatAftermath, state: CombatState): ChatMessage {
+  const bystandersOnly = outcome === "victory" && state.combatants.some(({ monsterKind }) => monsterKind === "bystander") &&
+    state.combatants.every(({ kind, monsterKind }) => kind === "pc" || monsterKind === "bystander");
+  const content = outcome === "retreat" ? "**Retreat.** No heroes remain in the fight. Any downed heroes were left behind."
+    : outcome === "defeat" ? "**Defeat.** The party is down, and combat ends."
+    : outcome === "ended" ? "**Combat ends.** The host ended the encounter."
+    : bystandersOnly ? "The confrontation ends." : "**Victory.** No enemies remain in the fight.";
+  const message = dmMessage(campaignId, content);
+  const downedHeroes = state.combatants.filter(({ kind, hp, withdrawn }) => kind === "pc" && hp <= 0 && !withdrawn)
+    .map(({ name }) => name);
+  message.toolEvents.push({
+    name: "encounter_aftermath", input: {},
+    result: { outcome: bystandersOnly ? "ended" : outcome, downedHeroes },
+  });
+  const loot = outcome === "victory" && !bystandersOnly ? rollEncounterLoot(state) : null;
   if (loot) {
     const gold = Math.floor(loot.silverValue / 10);
     const silver = loot.silverValue % 10;
@@ -1445,7 +1458,7 @@ async function runTurnChain(
       if (event.type === "tool-result" && event.name === "start_combat" && !before?.active &&
         event.result && typeof event.result === "object" && "ok" in event.result && event.result.ok) {
         openingCombat = "leadIn" in event.result && typeof event.result.leadIn === "string"
-          ? event.result.leadIn : defaultCombatLeadIn;
+          ? event.result.leadIn : encounterOpeningLine();
       }
       // Save and publish the opening story before revealing the encounter or
       // letting the first enemy act. Its initiative record is in the saved message.
@@ -3559,8 +3572,7 @@ app.post("/api/table/combat/start", async (request, reply) => {
   const order = combat.combatants
     .map((combatant) => `${combatant.name}${combatant.surprised ? " (surprised)" : ""}`)
     .join(", ");
-  const reason = input.reason?.trim();
-  const leadIn = reason ? `${reason}${/[.!?]$/.test(reason) ? "" : "."}` : defaultCombatLeadIn;
+  const leadIn = encounterOpeningLine(input.reason);
   const announcement = [
     `${leadIn}\n\n**Combat begins.** ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}Initiative: ${order}.`,
     ...recovery.map(({ summary }) => summary),
@@ -4834,7 +4846,7 @@ app.post("/api/table/end-combat", async (request, reply) => {
   if (!combat?.active) {
     return reply.code(409).send({ error: "There is no active combat." });
   }
-  const message = dmMessage(auth.campaign.id, "**Combat ends.** The host ended the encounter.");
+  const message = combatOutcomeMessage(auth.campaign.id, "ended", combat);
   inTransaction(() => {
     persistCombat(auth.campaign.id, { ...combat, active: false });
     insertCombatMessage(message, combat);

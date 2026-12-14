@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   QuestStatusSchema,
   EXPLORATION_LABELS,
@@ -25,6 +25,10 @@ interface Props {
   pinDisabled?: boolean;
 }
 
+function searchText(text: string) {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 export function SessionRecap({ recap }: { recap: NonNullable<CampaignSession["recaps"]>[number] }) {
   return (
     <article className="journal-recap">
@@ -46,6 +50,9 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
   const [minutes, setMinutes] = useState("");
   const [activity, setActivity] = useState("");
   const [title, setTitle] = useState("");
+  const [query, setQuery] = useState("");
+  const [outcomeKind, setOutcomeKind] = useState("all");
+  const searchField = useRef<HTMLInputElement>(null);
   const locations = new Map(progress.areas.map((area) => [area.id, area.name]));
   const current = progress.currentAreaId ? locations.get(progress.currentAreaId) : null;
   const reachable = new Set(plan?.routes.flatMap(({ from, to }) => {
@@ -63,6 +70,16 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
   const olderRecaps = recaps?.slice(0, -1).reverse() ?? [];
   const recentClues = progress.exploration.filter(({ kind }) => kind === "clue").slice(-3).reverse();
   const recentPeople = progress.exploration.filter(({ kind }) => kind === "npc").slice(-3).reverse();
+  const recordedKinds = [...new Set(progress.exploration.map(({ kind }) => kind))];
+  const kindFilter = recordedKinds.some((kind) => kind === outcomeKind) ? outcomeKind : "all";
+  const searchTerms = searchText(query.trim()).split(/\s+/).filter(Boolean);
+  const filteredOutcomes = progress.exploration.map((entry, position) => ({ entry, position })).reverse()
+    .filter(({ entry: { kind, areaId, text, mechanicalResult } }) => {
+      if (kindFilter !== "all" && kind !== kindFilter) return false;
+      if (!searchTerms.length) return true;
+      const searchable = searchText([EXPLORATION_LABELS[kind], locations.get(areaId), text, mechanicalResult].join(" "));
+      return searchTerms.every((term) => searchable.includes(term));
+    });
   const questClues = activeQuests.flatMap(({ id, title, updates }) => {
     const discovery = updates?.filter(({ kind }) => kind === "discovery").at(-1);
     return discovery ? [{ id, title, text: discovery.text }] : [];
@@ -114,11 +131,11 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
 
   return (
     <section className="panel campaign-journal">
-      <header className="panel-head"><h2>Campaign journal</h2></header>
+      <header className="panel-head"><h2 id="campaign-journal-heading" tabIndex={-1}>Campaign journal</h2></header>
       {pinnedQuest && <section className="journal-pinned">
         <FieldMark kind="clue" />
         <div>
-          <h3>Pinned lead</h3>
+          <h3 id="journal-pinned-lead" tabIndex={-1}>Pinned lead</h3>
           <p>{pinnedQuest.title}</p>
         </div>
         {onPin && <button type="button" className="ghost-button" disabled={pinDisabled} onClick={() => onPin(null)}>Unpin lead</button>}
@@ -238,12 +255,40 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
       {progress.exploration.length > 0 && (
         <details>
           <summary>Exploration outcomes ({progress.exploration.length})</summary>
-          <ul>
-            {progress.exploration.map(({ kind, areaId, text, mechanicalResult }, index) => (
-              <li key={index}>{kind === "npc" && <FieldMark kind="person" />}{kind === "clue" && <FieldMark kind="clue" />}
-                <strong>{EXPLORATION_LABELS[kind]}</strong> · {locations.get(areaId)}: {text}{mechanicalResult && ` ${mechanicalResult}`}</li>
+          <div className="journal-outcome-controls">
+            <label className="field">
+              <span>Search journal entries</span>
+              <input ref={searchField} type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+                placeholder="Name, place, or clue" />
+            </label>
+            <label className="field">
+              <span>Entry type</span>
+              <select value={kindFilter} onChange={(event) => setOutcomeKind(event.target.value)}>
+                <option value="all">All types</option>
+                {recordedKinds.map((kind) => <option key={kind} value={kind}>{EXPLORATION_LABELS[kind]}</option>)}
+              </select>
+            </label>
+            {(searchTerms.length > 0 || kindFilter !== "all") && <button className="ghost-button" type="button" onClick={() => {
+              setQuery("");
+              setOutcomeKind("all");
+              searchField.current?.focus();
+            }}>Clear filters</button>}
+          </div>
+          <p className="small muted" role="status">
+            {filteredOutcomes.length === 0 ? "No matching journal entries." :
+              `Showing ${filteredOutcomes.length} of ${progress.exploration.length} · newest first`}
+          </p>
+          {filteredOutcomes.length > 0 && <ul className="journal-outcomes" aria-label="Recorded journal entries">
+            {filteredOutcomes.map(({ entry: { kind, areaId, text, mechanicalResult }, position }) => (
+              <li key={position}>
+                <p className="journal-outcome-meta">
+                  {kind === "npc" && <FieldMark kind="person" />}{kind === "clue" && <FieldMark kind="clue" />}
+                  <strong>{EXPLORATION_LABELS[kind]}</strong>{locations.has(areaId) && ` · ${locations.get(areaId)}`}
+                </p>
+                <p>{text}{mechanicalResult && ` ${mechanicalResult}`}</p>
+              </li>
             ))}
-          </ul>
+          </ul>}
         </details>
       )}
       {onUpdate && plan && <ExplorationPanel progress={progress} plan={plan} characters={characters} disabled={disabled} onUpdate={onUpdate} />}
