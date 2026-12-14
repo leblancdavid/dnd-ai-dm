@@ -1961,6 +1961,22 @@ button:disabled {
   border-top: 1px dashed var(--line);
 }
 
+.message-combat {
+  padding: 10px 0 6px;
+}
+
+.message + .message-combat-continuation {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.combat-rules-log > summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
 .message-meta {
   display: flex;
   align-items: center;

@@ -106,13 +106,17 @@ export default function StoryStream({
   const previouslyPaced = useRef(false);
   const atOpening = messages.length <= 1 && !draft;
   const lastMessageId = messages.at(-1)?.id;
-  const visibleMessages = latestOnly ? messages.slice(-1) : messages;
   const { part, queued, sharedMessageId, paceDraft, resolving } = playback;
   const pacedDraft = Boolean(draft && paceDraft);
   const paced = pacedDraft || Boolean(sharedMessageId) || queued.size > 0;
   const hasDraftContent = Boolean(draft && (draft.text || draft.narration?.length || draft.tools.length));
   const waitingForDraft = resolving && !hasDraftContent && !paced;
+  let latestIndex = messages.length - 1;
+  while (latestIndex > 0 && messages[latestIndex].combatTurn?.announcement) latestIndex--;
   const activeMessageId = part?.messageId ?? sharedMessageId;
+  const activeMessage = latestOnly && activeMessageId ? messages.find(({ id }) => id === activeMessageId) : undefined;
+  const latest = activeMessage ?? messages[latestIndex];
+  const visibleMessages = !latestOnly ? messages : latest && !hasDraftContent ? [latest] : [];
   const currentPassage = activeMessageId && activeMessageId !== draft?.messageId
     ? messages.find(({ id }) => id === activeMessageId)
     : hasDraftContent ? draft : messages.filter(({ narration, hasSceneImage }) => narration?.length || hasSceneImage).at(-1);
@@ -164,21 +168,32 @@ export default function StoryStream({
 
   const storyFeed = (
     <div className="story-feed" ref={feed} onScroll={onScroll}>
-      {visibleMessages.map((message) => {
+      {visibleMessages.map((message, index) => {
         if (message.role === "assistant") {
           const narration = message.narration ?? [];
-          const narrating = !latestOnly && narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
+          const combatTurn = message.combatTurn;
+          const continuesTurn = combatTurn && visibleMessages[index - 1]?.combatTurn?.id === combatTurn.id;
+          const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
           const illustrated = showImages && message.hasSceneImage && message.id !== pinnedImageId;
+          const showRules = !latestOnly && combatTurn && !combatTurn.announcement && !narrationOnly && message.content &&
+            (message.toolEvents.length > 0 || (narration.length > 0 && narration.join(" ") !== message.content));
           return (
-            <article key={message.id} className="message message-dm" data-message-id={message.id}>
-              <header className="message-meta">
-                <span className="dm-sigil" aria-hidden="true">
-                  20
-                </span>
-                <span className="message-author">Dungeon Master</span>
-                 {message.privateTo && <span>Secret</span>}
-               <time>{formatClock(message.createdAt)}</time>
-              </header>
+            <article key={message.id}
+              className={`message message-dm${combatTurn ? " message-combat" : ""}${continuesTurn ? " message-combat-continuation" : ""}`}
+              data-message-id={message.id}>
+              {combatTurn ? !continuesTurn && (
+                <header className="message-meta">
+                  <span className="message-author">Round {combatTurn.round} · {combatTurn.actor}</span>
+                  <time>{formatClock(message.createdAt)}</time>
+                </header>
+              ) : (
+                <header className="message-meta">
+                  <span className="dm-sigil" aria-hidden="true">20</span>
+                  <span className="message-author">Dungeon Master</span>
+                  {message.privateTo && <span>Secret</span>}
+                  <time>{formatClock(message.createdAt)}</time>
+                </header>
+              )}
               {message.toolEvents.length > 0 && (
                 <div className="tool-row">
                   {message.toolEvents.map((event, index) => (
@@ -188,16 +203,24 @@ export default function StoryStream({
               )}
               <div className={illustrated ? "illustrated-passage" : undefined}>
                 <div>
-                  {narrating ? (
+                  {!combatTurn?.announcement && (narrating ? (
                     <NarratedPassage
                       parts={narration} clip={part?.messageId === message.id ? part : null}
                       onReveal={!part || part.messageId === message.id ? followLatest : undefined}
                     />
-                  ) : message.content && <RichText text={message.content} />}
+                  ) : combatTurn && narration.length > 0 ? (
+                    <RichText text={narration.join("\n\n")} />
+                  ) : !showRules && message.content && <RichText text={message.content} />)}
+                  {showRules && (
+                    <details className="combat-rules-log">
+                      <summary>Rules log</summary>
+                      <RichText text={message.content} />
+                    </details>
+                  )}
                 </div>
                 {illustrated && <SceneIllustration token={token} messageId={message.id} />}
               </div>
-              {!narrating && canIllustrate && !message.hasSceneImage && !message.privateTo && narration.length > 0 && (
+              {!narrating && canIllustrate && !combatTurn?.announcement && !message.hasSceneImage && !message.privateTo && narration.length > 0 && (
                 <IllustratePassage token={token} messageId={message.id} />
               )}
             </article>

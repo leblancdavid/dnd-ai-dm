@@ -165,11 +165,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         if (body.text?.format.name === "combat_narration") {
           const { actions } = JSON.parse(body.input[0].content) as {
-            actions: { result: string; scene: { combatants: { name: string; footing: string; pronouns?: string }[] } }[];
+            actions: { results: string[]; scene: { combatants: { name: string; footing: string; pronouns?: string }[] } }[];
           };
-          const dodge = actions.findIndex(({ result }) => result.includes("Dodges"));
+          const dodge = actions.findIndex(({ results }) => results.some((result) => result.includes("Dodges")));
           if (dodge >= 0) {
-            assert.match(actions[dodge].result, /her next turn/);
+            assert.match(actions[dodge].results.join(" "), /her next turn/);
             assert.ok(actions[dodge].scene.combatants.some(({ name, footing }) =>
               name === "The older woman" && footing === "Unhurt"));
             assert.ok(actions[dodge].scene.combatants.some(({ name, pronouns }) =>

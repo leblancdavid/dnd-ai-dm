@@ -433,8 +433,10 @@ export default function TableView({ session, onLeave }: Props) {
           setState((previous) =>
             previous ? { ...previous, turn: event.turn } : previous,
           );
+          if (sharedAudioRef.current && (event.turn.narrationMessageId || event.turn.mode !== "resolving")) {
+            setSpeaking((previous) => previous?.messageId === event.turn.narrationMessageId ? previous : null);
+          }
           if (event.turn.mode !== "resolving") {
-            if (sharedAudioRef.current) setSpeaking(null);
             discardDraft();
             setDraft(null);
           }
@@ -874,7 +876,7 @@ export default function TableView({ session, onLeave }: Props) {
   const multiplier = pendingDamage?.critical ? 2 : 1;
   const damageExpression = damageDice ? `${damageDice.count * multiplier}d${damageDice.sides}${formatModifier(damageDice.modifier)}`
     : pendingDamage?.expression;
-  const combatPrompt = !paused && !narrating && combat && (pendingReaction && reactionTarget && ownsReaction ? (
+  const combatPrompt = !paused && !resolving && combat && (pendingReaction && reactionTarget && ownsReaction ? (
     <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
       <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} difficulty={difficulty}
         resistanceAvailable={resistanceAvailable}
@@ -1406,7 +1408,7 @@ export default function TableView({ session, onLeave }: Props) {
               )}
             </div>
             {isDm && <>{messageCantrip}{campaignResult}</>}
-            {!narrating && pendingReaction && reactionTarget && isDm && !ownsReaction && (
+            {!resolving && pendingReaction && reactionTarget && isDm && !ownsReaction && (
               <AttackReactionPanel
                 key={pendingReaction.id}
                 reaction={pendingReaction}

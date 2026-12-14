@@ -855,6 +855,16 @@ test("enemy options update after moving into melee and spending an attack", asyn
     await expect(damage).toBeHidden();
   }
 
+  await page.getByRole("tab", { name: "History" }).click();
+  const history = page.getByRole("tabpanel", { name: "History" });
+  await expect(history.locator(".message-combat .message-author").filter({ hasText: /Round \d+ · Guard/ }).last()).toBeVisible();
+  const loggedAttack = history.locator(`[data-message-id="${attackMessage!.id}"]`);
+  await expect(loggedAttack.locator(".tool-chip")).toBeVisible();
+  await expect(loggedAttack.locator(".message-meta")).toHaveCount(0);
+  const rules = loggedAttack.getByText("Rules log", { exact: true });
+  await rules.click();
+  await expect(loggedAttack.locator(".combat-rules-log")).toHaveAttribute("open", "");
+
   await page.getByRole("tab", { name: "Character" }).click();
   const prompt = page.getByRole("dialog", { name: "Saving throw" });
   await json(await request.post("/api/table/combat/saves", {

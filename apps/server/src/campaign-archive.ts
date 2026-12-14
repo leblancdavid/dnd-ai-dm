@@ -6,6 +6,7 @@ import {
   CharacterSuppliesSchema,
   ClassNameSchema,
   CombatConcentrationSchema,
+  CombatLogTurnSchema,
   CombatTurnSchema,
   DifficultAreaSchema,
   GrappleSchema,
@@ -201,6 +202,7 @@ const ArchiveSchema = z.object({
     content: z.string(),
     privateTo: z.array(id).optional(),
     narration: z.array(z.string().min(1).max(280)).optional(),
+    combatTurn: CombatLogTurnSchema.optional(),
     sceneImage: SceneImageSchema.optional(),
     toolEvents: z.array(z.object({
       name: z.string(),
@@ -722,6 +724,9 @@ export function importCampaign(input: unknown) {
         id: newId(),
         campaignId,
         authorId: playerIds.get(message.authorId ?? "") ?? null,
+        ...(message.combatTurn && message.combatTurn.id === archive.combat?.turn?.id && {
+          combatTurn: { ...message.combatTurn, id: turnId },
+        }),
         ...(marker && { toolEvents: [{ name: "message_spell", input: {}, result: { ...window, marker } }] }),
         privateTo: message.privateTo?.flatMap((id) => {
           const restored = playerIds.get(id);

@@ -4559,4 +4559,88 @@ it("waits for the host and delivers the opening and resume to connected players"
   assert.equal((await api("POST", "/api/table/narration", {
     token: playerTokens[1], body: { voice: "bm_fable", source: { messageId: outcome?.id, part: 0 } },
   })).status, 404);
+
+  await t.test("keeps previews silent and narrates an enemy multiattack before the next turn", async (test) => {
+    const { saveCombat } = await import("../src/db");
+    const { body } = await api("POST", "/api/campaigns", { body: { setting: "A road", tone: "heroic" } });
+    const host = body as SessionResponse;
+    const { body: joined } = await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Guard" },
+    });
+    const { token } = joined as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Guard", className: "fighter", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    await startSession(host.token);
+    assert.equal((await api("PATCH", "/api/table/narration-settings", {
+      token: host.token, body: { dmOnlyNarration: true },
+    })).status, 200);
+    const rolls = [0.99, 0];
+    const combat = startCombat({
+      characters: [created.body as Character], monsters: [{ kind: "stone_sentinel", count: 1 }],
+      rng: () => rolls.shift() ?? 0,
+    });
+    saveCombat(host.state.campaign.id, combat);
+    const monster = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const attackRoll = [0.99];
+    test.mock.method(Math, "random", () => attackRoll.shift() ?? 0);
+    const connection = new AbortController();
+    test.after(() => connection.abort());
+    const response = await fetch(`${origin}/api/table/events?token=${host.token}&narrator=1`, {
+      signal: AbortSignal.any([connection.signal, AbortSignal.timeout(5000)]),
+    });
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream()).getReader();
+    assert.equal((await nextEvent(reader, "snapshot")).state.turn.activePlayerId, (joined as SessionResponse).state.me.id);
+
+    const readPassage = async () => {
+      for (;;) {
+        const { turn } = await nextEvent(reader, "turn");
+        if (turn.narrationMessageId) {
+          assert.equal(turn.activePlayerId, null);
+          const state = await table(token);
+          const message = state.messages.find(({ id }) => id === turn.narrationMessageId);
+          assert.ok(message?.narration?.length);
+          return { state, message };
+        }
+      }
+    };
+    const finish = async (messageId: string) => {
+      assert.equal((await api("POST", "/api/table/narration/finished", {
+        token: host.token, body: { messageId },
+      })).status, 204);
+    };
+    const endTurn = () => api("POST", "/api/table/combat/actions", {
+      token, body: { kind: "end-turn", turnId: combat.turn?.id },
+    });
+    assert.equal((await api("POST", "/api/table/combat/actions", {
+      token, body: { kind: "attack", targetId: monster.id, turnId: combat.turn?.id },
+    })).status, 200);
+    const preview = await table(token);
+    assert.deepEqual(preview.messages.at(-1)?.narration, []);
+    assert.equal(preview.turn.mode, "combat");
+    assert.equal((await rollPendingDamage(token)).status, 200);
+    const heroAction = await readPassage();
+    assert.equal(heroAction.message.combatTurn?.actor, "Guard");
+    assert.equal((await endTurn()).status, 409);
+    await finish(heroAction.message.id);
+    await settled(token);
+    assert.equal((await endTurn()).status, 200);
+
+    const enemyAction = await readPassage();
+    const enemyTurn = enemyAction.state.messages.filter(({ combatTurn }) =>
+      combatTurn?.id === enemyAction.message.combatTurn?.id);
+    assert.deepEqual(enemyTurn[0].narration, []);
+    assert.equal(enemyTurn[0].combatTurn?.announcement, true);
+    assert.equal(enemyTurn.filter(({ toolEvents }) => toolEvents.some(({ name }) => name === "attack")).length, 2);
+    assert.equal(enemyTurn.filter(({ narration }) => narration?.length).length, 1);
+    assert.ok(!enemyAction.state.messages.some(({ content }) => /Guard ends/.test(content)));
+    assert.ok(!enemyAction.state.messages.some(({ content }) => content === "Guard, it’s your turn."));
+    await finish(enemyAction.message.id);
+
+    const heroStart = await readPassage();
+    assert.equal(heroStart.message.content, "Guard, it’s your turn.");
+    await finish(heroStart.message.id);
+    assert.equal((await settled(token)).turn.activeCombatantId, combat.combatants[0].id);
+  });
 });

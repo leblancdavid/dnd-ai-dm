@@ -877,6 +877,14 @@ export function messageSpellWindow(message: ChatMessage): MessageSpellWindow | u
 
 export * from "./narration";
 
+export const CombatLogTurnSchema = z.object({
+  id: z.string().min(1),
+  actor: z.string().min(1),
+  round: z.number().int().positive(),
+  announcement: z.literal(true).optional(),
+});
+export type CombatLogTurn = z.infer<typeof CombatLogTurnSchema>;
+
 export interface ChatMessage {
   id: string;
   campaignId: string;
@@ -889,6 +897,7 @@ export interface ChatMessage {
   privateTo?: string[];
   /** Spoken story excerpts in playback order. Empty for table announcements and rules logs. */
   narration?: string[];
+  combatTurn?: CombatLogTurn;
   hasSceneImage?: true;
   toolEvents: ToolEvent[];
   createdAt: string;
