@@ -22,6 +22,7 @@ const sceneImageOpenAIQuality = process.env.SCENE_IMAGE_OPENAI_QUALITY?.trim().t
 export const env = {
   port: Number(process.env.PORT ?? 8787),
   openaiKey,
+  sceneImageAutoGenerate: process.env.SCENE_IMAGE_AUTO_GENERATE?.trim().toLowerCase() !== "false",
   sceneImageLocalUrl: process.env.SCENE_IMAGE_LOCAL_URL?.trim() ?? "",
   sceneImageLocalProfile: process.env.SCENE_IMAGE_LOCAL_PROFILE?.trim().toLowerCase() === "sdxl" ? "sdxl" : "sd15",
   sceneImageLocalSteps: Number.isInteger(sceneImageLocalSteps) && sceneImageLocalSteps >= 1 && sceneImageLocalSteps <= 100

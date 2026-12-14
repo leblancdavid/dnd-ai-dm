@@ -12,6 +12,7 @@ import { mockScenario } from "../src/mock-scenario";
 const directory = mkdtempSync(path.join(tmpdir(), "lorekeeper-chatgpt-"));
 process.env.DM_MODE = "chatgpt";
 process.env.OPENAI_API_KEY = "";
+process.env.SCENE_IMAGE_AUTO_GENERATE = "true";
 process.env.SCENE_IMAGE_LOCAL_URL = "";
 process.env.CHATGPT_MODEL = "";
 process.env.LOREKEEPER_NO_LISTEN = "1";

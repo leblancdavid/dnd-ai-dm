@@ -37,6 +37,7 @@ import { advanceTurn, awardXp, canSeeCombatant, characterWeapon, combatArmorClas
 // narration, never the developer's data or an OpenAI key.
 process.env.DM_MODE = "mock";
 process.env.OPENAI_API_KEY = "";
+process.env.SCENE_IMAGE_AUTO_GENERATE = "true";
 process.env.SCENE_IMAGE_LOCAL_URL = "";
 process.env.LOG_LEVEL = "silent";
 process.env.LOREKEEPER_NO_LISTEN = "1";
@@ -241,7 +242,7 @@ it("loads a bounded live log and pages older entries with seat privacy intact", 
   assert.equal(backup.messages.length, publicIds.length + 1);
 });
 
-it("uses local scene generation without a key and retries locally after an outage", async (test) => {
+it("keeps local scene generation on demand when automatic rendering is off and retries after an outage", async (test) => {
   const { env } = await import("../src/env");
   const { insertMessage } = await import("../src/db");
   const { default: sharp } = await import("sharp");
@@ -249,10 +250,12 @@ it("uses local scene generation without a key and retries locally after an outag
     create: { width: 1152, height: 768, channels: 3, background: "navy" },
   }).png().toBuffer();
   const previousKey = env.openaiKey;
+  const previousAutoGenerate = env.sceneImageAutoGenerate;
   const previousLocalUrl = env.sceneImageLocalUrl;
   const previousProfile = env.sceneImageLocalProfile;
   const previousSteps = env.sceneImageLocalSteps;
   env.openaiKey = "";
+  env.sceneImageAutoGenerate = false;
   env.sceneImageLocalUrl = "http://127.0.0.1:1234";
   env.sceneImageLocalProfile = "sd15";
   env.sceneImageLocalSteps = 32;
@@ -277,6 +280,10 @@ it("uses local scene generation without a key and retries locally after an outag
     const campaign = { name: "The Harbor", setting: "a port town", tone: "hopeful" };
     const host = (await api("POST", "/api/campaigns", { body: campaign })).body as SessionResponse;
     assert.equal(host.state.sceneImagesEnabled, true);
+    await startSession(host.token);
+    const opening = (await table(host.token)).messages[0];
+    assert.ok(opening?.narration?.length);
+    assert.equal(fetchImage.mock.callCount(), 0);
     const messageId = randomUUID();
     insertMessage({
       id: messageId, campaignId: host.state.campaign.id, role: "assistant",
@@ -305,6 +312,7 @@ it("uses local scene generation without a key and retries locally after an outag
     assert.deepEqual({ format, width, height }, { format: "webp", width: 1152, height: 768 });
   } finally {
     env.openaiKey = previousKey;
+    env.sceneImageAutoGenerate = previousAutoGenerate;
     env.sceneImageLocalUrl = previousLocalUrl;
     env.sceneImageLocalProfile = previousProfile;
     env.sceneImageLocalSteps = previousSteps;

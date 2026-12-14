@@ -1449,6 +1449,7 @@ async function runTurnChain(
 
     let stagedScenes: PartyScenes | undefined;
     const messageId = newId();
+    const autoIllustrate = env.sceneImageAutoGenerate && sceneImagesConfigured();
     const illustrateScene = (description: string, source: "cue" | "draft") => {
       if (draftSceneImages.has(campaignId)) return;
       draftSceneImages.set(campaignId, { messageId });
@@ -1538,7 +1539,7 @@ async function runTurnChain(
       scene: currentScene,
       context,
       onEvent,
-      ...(sceneImagesConfigured() && { onScene: (description: string) => illustrateScene(description, "cue") }),
+      ...(autoIllustrate && { onScene: (description: string) => illustrateScene(description, "cue") }),
     };
     const skillActions = skillRound?.actions.flatMap((action) => {
       const player = players.find(({ id }) => id === action.playerId);
@@ -1740,7 +1741,7 @@ async function runTurnChain(
         }
       }
       const transition = [bridge, handoffText].filter(Boolean).join("\n\n");
-      if (sceneImagesConfigured()) illustrateScene(transition, "draft");
+      if (autoIllustrate) illustrateScene(transition, "draft");
       onEvent({ type: "text", value: `${finalResult.text ? "\n\n" : ""}${transition}` });
       finalResult.text = [finalResult.text, transition].filter(Boolean).join("\n\n");
       narration.push(...storyNarration(transition));
@@ -2214,7 +2215,7 @@ function cleanUpSceneImages() {
 }
 
 function illustrateAutomatically(campaignId: string, messageId: string, description: string, source: SceneImageSource = "passage"): void {
-  if (!description.trim() || !sceneImagesConfigured()) return;
+  if (!env.sceneImageAutoGenerate || !description.trim() || !sceneImagesConfigured()) return;
   void requestSceneImage(campaignId, messageId, description, source).catch((error) => {
     if (error instanceof SceneImageError && error.status === 404) return;
     app.log.warn(error, "Automatic scene illustration failed");
