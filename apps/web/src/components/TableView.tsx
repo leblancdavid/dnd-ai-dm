@@ -27,7 +27,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { combatArmorClass, combatTurn, encounterSceneParty, formatModifier, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
+import { characterWeapon, combatArmorClass, combatTurn, encounterSceneParty, formatModifier, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { toolDice, type DiceResult } from "../roll-results";
@@ -58,6 +58,7 @@ import DecisionPrompt from "./DecisionPrompt";
 import DecisionCountdown, { useDecisionCountdown } from "./DecisionCountdown";
 import DiceRollOverlay from "./DiceRollOverlay";
 import DieIcon from "./DieIcon";
+import DivineSmiteControls from "./DivineSmiteControls";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import LevelUpPanel from "./LevelUpPanel";
@@ -658,7 +659,7 @@ export default function TableView({ session, onLeave }: Props) {
     rollCantripSource(combat, pendingReaction.targetId, "resistance"));
   const ownsReaction = reactionTarget?.playerId === state.me.id;
   const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
-    : pendingReaction?.kind === "opportunity" ? "Opportunity attack" : "Your reaction";
+    : pendingReaction?.kind === "opportunity" ? (pendingReaction.hit ? "Opportunity attack hits" : "Opportunity attack") : "Your reaction";
   const editingCharacter = editingCharacterId
     ? (state.characters.find(
         (character) => character.id === editingCharacterId,
@@ -884,6 +885,12 @@ export default function TableView({ session, onLeave }: Props) {
     <PromptDialog key={pendingAttack.id} title={pendingDamage.critical ? "Critical hit!" : "Attack hits"} error={error}>
       <p>{combat.combatants.find(({ id }) => id === pendingAttack.targetId)?.name} · {damageExpression}
         {pendingDamage.sneakDice ? ` + ${pendingDamage.sneakDice * multiplier}d6 Sneak Attack` : ""}</p>
+      {myCharacter && !pendingAttack.spell && !characterWeapon(myCharacter, myCombatant).range && (
+        <DivineSmiteControls character={myCharacter} critical={pendingDamage.critical} disabled={combatInputDisabled}
+          onSmite={(smiteSlot) => void takeCombatAction({
+            kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, smiteSlot,
+          })} />
+      )}
       <button className="primary-button" type="button" disabled={combatInputDisabled}
         onClick={() => void takeCombatAction({ kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id })}>
         {damageDice && <DieIcon sides={damageDice.sides} className="roll-die-icon" />}

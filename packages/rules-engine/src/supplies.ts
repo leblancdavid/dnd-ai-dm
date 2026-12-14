@@ -73,6 +73,8 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const regainedPactSlots = character.className === "warlock" && character.slotsUsed.some((used) => used > 0);
   const regainedInspiration = character.className === "bard" && character.level >= 5 && (next.inspirationSpent ?? 0) > 0;
   const regainedActionSurge = character.className === "fighter" && (next.actionSurgeSpent ?? 0) > 0;
+  const regainedKi = character.className === "monk" && (next.kiSpent ?? 0) > 0;
+  const regainedChannelDivinity = character.className === "cleric" && (next.channelDivinitySpent ?? 0) > 0;
   const recoverSlots = input.recoverSlots ?? [];
   const recoveredSlotLevels = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   if (recoveredSlotLevels > 0) {
@@ -82,7 +84,8 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     }
     next.arcaneRecoverySpent = true;
   }
-  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge && !recoveredSlotLevels) {
+  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge &&
+    !regainedKi && !regainedChannelDivinity && !recoveredSlotLevels) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
@@ -90,6 +93,8 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (regainedSecondWind) next.secondWindSpent = false;
   if (regainedInspiration) next.inspirationSpent = 0;
   if (regainedActionSurge) next.actionSurgeSpent = 0;
+  if (regainedKi) next.kiSpent = 0;
+  if (regainedChannelDivinity) next.channelDivinitySpent = 0;
   const modifier = abilityModifier(character.abilities.con);
   const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
   const healing = roll?.rolls.reduce((total, die) => total + Math.max(0, die + modifier), 0) ?? 0;
@@ -100,14 +105,15 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
   return {
     ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action,
-    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, recoveredSlotLevels,
+    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, regainedKi, regainedChannelDivinity, recoveredSlotLevels,
   };
 }
 
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
-    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent) return character;
+    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
+    !supplies.kiSpent && !supplies.channelDivinitySpent) return character;
   return {
     ...character,
     supplies: {
@@ -119,6 +125,8 @@ export function recoverLongRestSupplies(character: Character): Character {
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),
       ...(supplies.actionSurgeSpent && { actionSurgeSpent: 0 }),
       ...(supplies.layOnHandsSpent && { layOnHandsSpent: 0 }),
+      ...(supplies.kiSpent && { kiSpent: 0 }),
+      ...(supplies.channelDivinitySpent && { channelDivinitySpent: 0 }),
       ...(supplies.arcaneRecoverySpent && { arcaneRecoverySpent: false }),
     },
   };

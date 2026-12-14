@@ -2,6 +2,7 @@ import { characterSupplies, type Character, type Combatant, type CombatState, ty
 import { abilityModifier, type RollMode } from "./dice";
 import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions } from "./spell-conditions";
+import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, lifeAtZero } from "./vitality";
 
 export function rageUses(level: number): number {
@@ -58,6 +59,47 @@ export function spendActionSurge(character: Character): Character | null {
 
 export function layOnHandsRemaining(character: Pick<Character, "className" | "level" | "supplies">): number {
   return character.className === "paladin" ? Math.max(0, 5 * character.level - (character.supplies?.layOnHandsSpent ?? 0)) : 0;
+}
+
+export function kiRemaining(character: Pick<Character, "className" | "level" | "supplies">): number {
+  if (character.className !== "monk" || character.level < 2) return 0;
+  return Math.max(0, character.level - (character.supplies?.kiSpent ?? 0));
+}
+
+export function spendKi(character: Character): Character | null {
+  if (character.hp <= 0 || !kiRemaining(character)) return null;
+  const supplies = characterSupplies(character);
+  return { ...character, supplies: { ...supplies, revision: supplies.revision + 1, kiSpent: (supplies.kiSpent ?? 0) + 1 } };
+}
+
+export function channelDivinityUses(level: number): number {
+  return level >= 18 ? 3 : level >= 6 ? 2 : level >= 2 ? 1 : 0;
+}
+
+export function channelDivinityRemaining(character: Pick<Character, "className" | "level" | "supplies">): number {
+  if (character.className !== "cleric") return 0;
+  return Math.max(0, channelDivinityUses(character.level) - (character.supplies?.channelDivinitySpent ?? 0));
+}
+
+/** The encounter catalog uses SRD XP awards as its CR lookup. */
+export function destroyUndeadThreshold(level: number): { cr: string; xp: number } | undefined {
+  if (level >= 17) return { cr: "4", xp: 1100 };
+  if (level >= 14) return { cr: "3", xp: 700 };
+  if (level >= 11) return { cr: "2", xp: 450 };
+  if (level >= 8) return { cr: "1", xp: 200 };
+  if (level >= 5) return { cr: "1/2", xp: 100 };
+}
+
+export function divineSmiteSlots(character: Character): number[] {
+  if (character.className !== "paladin" || character.level < 2) return [];
+  return spellSlotsFor(character.className, character.level)
+    .map((_, index) => index + 1)
+    .filter((level) => remainingSlots(character, level) > 0);
+}
+
+export function divineSmiteDice(slotLevel: number, critical: boolean, creatureType?: string): number {
+  const bonus = creatureType === "undead" || creatureType === "fiend" ? 1 : 0;
+  return (Math.min(5, slotLevel + 1) + bonus) * (critical ? 2 : 1);
 }
 
 export function layOnHands(caster: Character, target: Character, points: number) {

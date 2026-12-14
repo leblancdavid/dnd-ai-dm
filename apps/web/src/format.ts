@@ -59,6 +59,7 @@ const TOOL_LABELS: Record<string, string> = {
   opportunity_attack: "Opportunity attack",
   death_save: "Death save",
   stabilize: "Stabilize",
+  "turn-undead": "Turn Undead",
   stable_recovery: "Recovery",
   apply_damage: "Damage",
   heal: "Healing",

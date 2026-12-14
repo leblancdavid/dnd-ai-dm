@@ -718,7 +718,8 @@ export const REVIEWED_SRD_MONSTERS = {
     saves: { str: 3, dex: 3, con: 0, int: 0, wis: 0, cha: -1 },
     attackBonus: 5, damage: "2d6+3", damageType: "slashing", meleeName: "Claws", conditionOnHit: { effect: "ghast_claws", dc: 10 },
     alternateMelee: [{ meleeName: "Bite", meleeReach: 5, attackBonus: 3, damage: "2d8+3", damageType: "piercing" }],
-    blurb: "Claws can paralyze non-undead creatures, including elves, with repeat saves. Stench and Turn Defiance are adjudicated by the DM.",
+    turnDefiance: true,
+    blurb: "Claws can paralyze non-undead creatures, including elves, with repeat saves. Turn Defiance helps the ghast and nearby ghouls resist turning. Stench is adjudicated by the DM.",
   },
   grick: {
     key: "grick", name: "Grick", creatureType: "monstrosity", hp: 27, ac: 14, speed: 30, climbSpeed: 30,

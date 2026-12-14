@@ -114,6 +114,8 @@ export interface Monster extends MonsterAttack {
   creatureType?: string;
   inorganic?: boolean;
   magicResistance?: boolean;
+  turnResistance?: true;
+  turnDefiance?: true;
   snowCamouflage?: boolean;
   falseAppearance?: boolean;
   sunlightSensitivity?: boolean;

@@ -68,6 +68,7 @@ import {
   resolveSpellTeleport,
   resolveSpellGroup,
   resolveSurprisedTurn,
+  resolveTurnUndead,
   resolveCombatDamage,
   resolveCombatDeathSave,
   resolveHeroGrappleEscape,
@@ -208,6 +209,45 @@ describe("SRD character builds", () => {
       supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, equipment: { items: ["shortsword"], weapon: "shortsword", armor: null } },
     };
     expect(characterWeapon(elf)).toMatchObject({ damage: "1d6", ability: "dex", attackBonus: 5 });
+  });
+
+  it("scales Martial Arts without shrinking weapon dice and makes unarmed strikes magical at level 6", () => {
+    const monk: Character = { ...character, ...createCharacterDraft({ name: "Jin", ancestry: "Human", className: "monk" }) };
+    expect(characterWeapon(monk)).toMatchObject({ damage: "1d6", ability: "dex", magical: false });
+    expect(characterWeapon(monk, undefined, true)).toMatchObject({ damage: "1d4", ability: "dex", magical: false });
+    expect(characterWeapon({ ...monk, level: 5 }, undefined, true)).toMatchObject({ damage: "1d6", magical: false });
+    expect(characterWeapon({ ...monk, level: 6 }, undefined, true)).toMatchObject({ damage: "1d6", magical: true });
+    expect(characterWeapon({ ...monk, level: 11 }).damage).toBe("1d8");
+    expect(characterWeapon({ ...monk, level: 17 }).damage).toBe("1d10");
+    const spent = { ...monk, level: 6, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, kiSpent: 2 } };
+    expect(recoverLongRestSupplies(spent).supplies?.kiSpent).toBe(0);
+  });
+});
+
+describe("Turn Undead", () => {
+  it("checks range and senses and honors turn-specific advantages and Legendary Resistance", () => {
+    const cleric: Character = { ...character, ...createCharacterDraft({ name: "Iona", ancestry: "Human", className: "cleric", level: 5 }) };
+    const state = startCombat({
+      characters: [cleric], monsters: [
+        { kind: "ghoul", count: 1 }, { kind: "ghast", count: 1 }, { kind: "lich", count: 1 },
+        { kind: "zombie", count: 1 }, { kind: "shadow", count: 1 },
+      ],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0, 0, 0, 0, 0),
+    });
+    const combatants = state.combatants.map((actor) => actor.id === cleric.id ? { ...actor, conditions: ["invisible"] }
+      : actor.monsterKind === "zombie" ? actor
+      : { ...actor, zoneId: "middle", ...(actor.monsterKind === "shadow" && { conditions: ["deafened"] }) });
+    const turned = resolveTurnUndead({ ...state, combatants }, cleric, seq(0, 0, 0, 0, 0, 0));
+    if (!turned.ok) throw new Error(turned.error);
+    expect(turned.targets).toHaveLength(3);
+    expect(turned.targets.every(({ save }) => save?.mode === "advantage")).toBe(true);
+    expect(turned.targets.find(({ name }) => name === "Lich")).toMatchObject({ success: true, legendaryResistance: true });
+    const ghoul = turned.state.combatants.find(({ monsterKind }) => monsterKind === "ghoul")!;
+    expect(ghoul.turnedUndead).toMatchObject({ sourceId: cleric.id, expiresRound: 11 });
+    expect(canTakeCombatAction(ghoul)).toBe(false);
+    expect(applyDamage(ghoul, 0).turnedUndead).toBeDefined();
+    expect(applyDamage(ghoul, 1).turnedUndead).toBeUndefined();
+    expect(recoverLongRestSupplies(turned.character).supplies?.channelDivinitySpent).toBe(0);
   });
 });
 

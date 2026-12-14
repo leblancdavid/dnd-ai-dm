@@ -1,5 +1,5 @@
 import { SKILLS, type Ability, type Character, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
-import { abilityModifier, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
+import { abilityModifier, parseDice, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
@@ -86,25 +86,38 @@ export function shillelaghWeapon(character: Pick<Character, "className" | "suppl
   return weapon === WEAPONS.club ? "club" : weapon === WEAPONS.quarterstaff ? "quarterstaff" : undefined;
 }
 
+export function canUseMartialArts(character: Pick<Character, "className" | "supplies">): boolean {
+  const equipment = character.supplies?.equipment;
+  return character.className === "monk" && !equipment?.armor && !equipment?.shield &&
+    (!equipment?.weapon || ["quarterstaff", "club", "dagger", "mace", "shortsword"].includes(equipment.weapon));
+}
+
 export function characterWeapon(
-  character: Pick<Character, "className" | "abilities" | "supplies" | "proficiencyBonus" | "lineage">,
+  character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage">,
   actor?: Pick<Combatant, "shillelagh">,
+  unarmed = false,
 ) {
   const equipped = character.supplies?.equipment?.weapon;
-  const weapon = weaponForEquipment(character, equipped);
+  const martialArts = canUseMartialArts(character);
+  const martialArtsSides = character.level >= 17 ? 10 : character.level >= 11 ? 8 : character.level >= 5 ? 6 : 4;
+  const weapon: WeaponPreset = unarmed
+    ? { name: "Unarmed Strike", damage: `1d${martialArtsSides}`, damageType: "bludgeoning", ability: "str" }
+    : weaponForEquipment(character, equipped);
   const { className, abilities, lineage } = character;
   const proficiency = equipped ? WEAPON_PROFICIENCIES[equipped] : undefined;
   const ancestryProficient = (lineage?.key === "high_elf" && (equipped === "longsword" || equipped === "shortsword")) ||
     (lineage?.key === "hill_dwarf" && equipped === "warhammer");
-  const isProficient = !proficiency || proficiency.includes(className) || ancestryProficient;
-  const monkWeapon = className === "monk" && equipped && ["quarterstaff", "club", "dagger", "mace", "shortsword"].includes(equipped);
-  const baseAbility = weapon.finesse || monkWeapon ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
-  const magical = Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
-  const castingAbility = magical ? castingAbilityFor(className) : null;
+  const isProficient = unarmed || !proficiency || proficiency.includes(className) || ancestryProficient;
+  const baseAbility = weapon.finesse || martialArts ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
+  const shillelagh = !unarmed && Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
+  const magical = shillelagh || (unarmed && character.className === "monk" && character.level >= 6);
+  const castingAbility = shillelagh ? castingAbilityFor(className) : null;
   const ability = castingAbility && abilities[castingAbility] >= abilities[baseAbility] ? castingAbility : baseAbility;
   const modifier = abilityModifier(character.abilities[ability]);
   const heavyDisadvantage = Boolean(weapon.heavy && lineage && LINEAGES[lineage.key].size === "Small");
-  return { ...weapon, ...(magical && { damage: "1d8", magical }), ability, modifier, heavyDisadvantage,
+  const baseDamage = shillelagh ? "1d8" : weapon.damage;
+  const damage = martialArts && (parseDice(baseDamage)?.sides ?? 0) < martialArtsSides ? `1d${martialArtsSides}` : baseDamage;
+  return { ...weapon, damage, magical, ability, modifier, heavyDisadvantage,
     attackBonus: modifier + (isProficient ? character.proficiencyBonus : 0) };
 }
 

@@ -3,6 +3,7 @@ import { classAbilityHelp } from "../class-ability-help";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { ABILITY_LABELS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
 import { SHIELD_AC_BONUS, SPELLS, characterWeapon, formatModifier, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+import DivineSmiteControls from "./DivineSmiteControls";
 
 interface Props {
   reaction: PendingCombatReaction;
@@ -41,6 +42,19 @@ export default function AttackReactionPanel({
   }
   if (reaction.kind === "opportunity") {
     const weapon = characterWeapon(target, combatant);
+    if (reaction.hit) {
+      return (
+        <section className="combat-actions" aria-label="Opportunity attack damage">
+          <p>{target.name} {reaction.hit.critical ? "scores a critical hit on" : "hits"} {attackerName} with {weapon.name}.</p>
+          {isOwner && (
+            <DivineSmiteControls character={target} critical={reaction.hit.critical} disabled={disabled}
+              onSmite={(smiteSlot) => onRespond({ id: reaction.id, response: "roll-opportunity-damage", smiteSlot })} />
+          )}
+          <button className="primary-button" type="button" disabled={disabled}
+            onClick={() => onRespond({ id: reaction.id, response: "roll-opportunity-damage" })}>Roll damage</button>
+        </section>
+      );
+    }
     return (
       <section className="combat-actions" aria-label="Opportunity attack details">
         <p>{attackerName} is leaving {isOwner ? "your" : `${target.name}’s`} reach.</p>

@@ -219,6 +219,8 @@ export const CharacterSuppliesSchema = z.object({
   inspirationSpent: z.number().int().nonnegative().safe().optional(),
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
+  kiSpent: z.number().int().min(0).max(20).optional(),
+  channelDivinitySpent: z.number().int().min(0).max(3).optional(),
   arcaneRecoverySpent: z.boolean().optional(),
   equipment: EquipmentSchema.optional(),
 });
@@ -401,6 +403,7 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
     kind: z.literal("opportunity"),
+    hit: z.object({ attack: AttackD20Schema, critical: z.boolean() }).optional(),
   }),
 ]);
 export type PendingCombatReaction = z.infer<typeof PendingCombatReactionSchema>;
@@ -414,7 +417,9 @@ export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
 export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   z.object({ response: z.literal("uncanny-dodge"), id: reactionId }),
 ).or(z.object({ response: z.literal("roll-save"), id: reactionId, useResistance: z.boolean().optional() }))
-  .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }));
+  .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
+  .or(z.object({ response: z.literal("roll-opportunity-damage"), id: reactionId,
+    smiteSlot: z.number().int().min(1).max(5).optional() }));
 export type CombatReactionInput = z.infer<typeof CombatReactionInputSchema>;
 
 const roundNumber = z.number().int().positive().safe();
@@ -540,6 +545,11 @@ export const DifficultAreaSchema = z.object({
   expiresRound: roundNumber,
 });
 
+export const TurnedUndeadSchema = z.object({
+  sourceId: z.string().min(1).max(200),
+  expiresRound: roundNumber,
+});
+
 export interface Combatant {
   id: string;
   name: string;
@@ -564,6 +574,7 @@ export interface Combatant {
   repeatingPoison?: z.infer<typeof RepeatingPoisonSchema>;
   persistentPoison?: true;
   monsterAilments?: MonsterAilment[];
+  turnedUndead?: z.infer<typeof TurnedUndeadSchema>;
   elf?: true;
   ignited?: true;
   surprisedAtStart?: true;
@@ -667,6 +678,9 @@ export const CombatRulingInputSchema = z.union([
 ]);
 export type CombatRulingInput = z.infer<typeof CombatRulingInputSchema>;
 
+const MonkStrikeSchema = z.enum(["unarmed", "martial-arts", "flurry-of-blows", "flurry-follow-up"]);
+export type MonkStrike = z.infer<typeof MonkStrikeSchema>;
+
 export const CombatTurnSchema = z.object({
   id: z.string().min(1),
   action: combatActionKind.nullable(),
@@ -679,6 +693,7 @@ export const CombatTurnSchema = z.object({
   chargeFrom: z.string().min(1).max(80).optional(),
   opportunityDestination: z.string().min(1).max(80).optional(),
   opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
+  turnedUndeadFlight: z.literal(true).optional(),
   monsterAttacks: z.number().int().positive().optional(),
   monsterAttackLimit: z.number().int().min(1).max(4).optional(),
   monsterSneakAttackSpent: z.literal(true).optional(),
@@ -693,11 +708,15 @@ export const CombatTurnSchema = z.object({
   disengaged: z.boolean().optional(),
   attackedHostile: z.boolean().optional(),
   weaponAttacks: z.number().int().min(1).max(4).optional(),
+  martialArtsReady: z.literal(true).optional(),
+  flurryReady: z.literal(true).optional(),
+  flurryStrikes: z.union([z.literal(1), z.literal(2)]).optional(),
   proposal: CombatProposalSchema.optional(),
   pendingAttack: z.object({
     id: reactionId,
     targetId: z.string().min(1).max(200),
     attack: AttackD20Schema,
+    monkStrike: MonkStrikeSchema.optional(),
     damage: z.object({
       expression: z.string().min(1),
       critical: z.boolean(),
@@ -712,9 +731,11 @@ export const CombatTurnSchema = z.object({
 export type CombatTurn = z.infer<typeof CombatTurnSchema>;
 
 export const CombatActionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId, reckless: z.boolean().optional() }),
+  z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId,
+    reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
-  z.object({ kind: z.literal("roll-attack-damage"), turnId: z.string().min(1), id: reactionId }),
+  z.object({ kind: z.literal("roll-attack-damage"), turnId: z.string().min(1), id: reactionId,
+    smiteSlot: z.number().int().min(1).max(5).optional() }),
   z.object({ kind: z.literal("inspire"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("spell"),
@@ -768,6 +789,9 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("disengage"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("hide"), turnId: z.string().min(1), bonus: z.boolean().optional(), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("patient-defense"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("turn-undead"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("step-of-the-wind"), turnId: z.string().min(1), movement: z.enum(["dash", "disengage"]) }),
   z.object({ kind: z.literal("search"), turnId: z.string().min(1), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("stand"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("help"), turnId: z.string().min(1), targetId: combatTargetId }),

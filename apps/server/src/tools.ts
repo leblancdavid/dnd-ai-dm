@@ -24,6 +24,7 @@ import {
   type Combatant,
   type CombatState,
   type CombatTurn,
+  type MonkStrike,
   type DamageType,
   type RestorableCondition,
   type PartyScenes,
@@ -72,6 +73,7 @@ import {
   isMonsterKey,
   characterSpells,
   characterWeapon,
+  canUseMartialArts,
   shillelaghWeapon,
   consumeAttackAdvantages,
   consumeTrueStrike,
@@ -123,6 +125,8 @@ import {
   skillCheckModifier,
   rageDamage,
   sneakAttackDice,
+  divineSmiteDice,
+  divineSmiteSlots,
   sortByInitiative,
   scoreEncounter,
   spellAttackBonus,
@@ -142,6 +146,7 @@ import {
   validateEncounterSurprise,
   spendCombatAction,
   spendWeaponAttack,
+  spendKi,
   restoreSpellSlots,
   recoverLongRestSupplies,
   startCombat,
@@ -259,7 +264,8 @@ export function buildTools(
     freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
-    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; inspiration?: { id: string; spend: boolean } };
+    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; monkStrike?: MonkStrike;
+      inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string };
   },
 ) {
@@ -775,19 +781,27 @@ export function buildTools(
         const turn = combatTurn(combat);
         const pending = turn.pendingAttack;
         const inspirationChoice = options?.weaponAttack?.inspiration;
-        const finishingDamage = options?.weaponAttack?.damageId !== undefined;
+        const opportunityHit = opportunity && prompt?.kind === "opportunity" ? prompt.hit : undefined;
+        const finishingDamage = Boolean(opportunityHit) || options?.weaponAttack?.damageId !== undefined;
         if (inspirationChoice && (!pending || pending.damage || inspirationChoice.id !== pending.id || pending.targetId !== targetId || !attacker.inspiration)) {
           return fail("That attack is no longer waiting for Bardic Inspiration.");
         }
-        if (finishingDamage && (!pending?.damage || pending.spell || pending.id !== options?.weaponAttack?.damageId || pending.targetId !== target.id)) {
+        if (!opportunity && finishingDamage &&
+          (!pending?.damage || pending.spell || pending.id !== options?.weaponAttack?.damageId || pending.targetId !== target.id)) {
           return fail("That attack is no longer waiting for damage.");
         }
         const character = findCharacter(attacker.id);
         if (!character) return fail("No character sheet found for that combatant.");
+        const monkStrike = inspirationChoice || finishingDamage ? pending?.monkStrike : options?.weaponAttack?.monkStrike;
         const spent = opportunity ? { ok: true as const, turn } :
-          spendWeaponAttack(inspirationChoice || finishingDamage ? { ...turn, pendingAttack: undefined } : turn, character);
+          spendWeaponAttack(inspirationChoice || finishingDamage ? { ...turn, pendingAttack: undefined } : turn, character, monkStrike);
         if (!spent.ok) return fail(spent.error);
-        const weapon = characterWeapon(character, attacker);
+        const weapon = characterWeapon(character, attacker, Boolean(monkStrike));
+        const smiteSlots = weapon.range ? [] : divineSmiteSlots(character);
+        const smiteSlot = options?.weaponAttack?.smiteSlot;
+        if (smiteSlot !== undefined && (!finishingDamage || !smiteSlots.includes(smiteSlot))) {
+          return fail("Divine Smite requires a melee weapon hit and an available paladin spell slot.");
+        }
         if (weapon.twoHanded && combat.combatants.some(({ grapple }) => grapple?.sourceId === attacker.id)) {
           return fail("Release your grapple before attacking with a two-handed weapon.");
         }
@@ -814,30 +828,36 @@ export function buildTools(
         const parsed = parseDice(weapon.damage);
         if (!parsed) return fail("The weapon has an invalid damage expression.");
         const damage = `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
-        const weaponName = weapon.magical ? `${weapon.name} (Shillelagh)` : weapon.name;
+        const weaponName = weapon.magical && !monkStrike ? `${weapon.name} (Shillelagh)` : weapon.name;
 
-        const rolled = pending?.attack ?? rollD20(weapon.attackBonus, mode, ctx.rng);
+        const rolled = opportunityHit?.attack ?? pending?.attack ?? rollD20(weapon.attackBonus, mode, ctx.rng);
         if (!opportunity && !pending && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
-            turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled } },
+            turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike } },
             combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? clearMockery(attacking) : candidate),
           });
           return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true, attack: rolled });
         }
         const inspiration = inspirationChoice?.spend && attacking.inspiration ? rollDice(1, attacking.inspiration.sides, 0, ctx.rng) : null;
         const attackRoll = inspiration ? { ...rolled, total: rolled.total + inspiration.total, modifier: rolled.modifier + inspiration.total } : rolled;
-         const baseAc = combatArmorClass(combat, target, attacking);
-         const parry = weapon.range || finishingDamage ? 0 : monsterParryBonus(combat, target, attacking, attackRoll, baseAc);
-         const ac = baseAc + parry;
+        const baseAc = combatArmorClass(combat, target, attacking);
+        const parry = weapon.range || finishingDamage ? 0 : monsterParryBonus(combat, target, attacking, attackRoll, baseAc);
+        const ac = baseAc + parry;
         const criticalOnHit = conditionCriticalOnHit(target, distance ?? range);
         const interactive = options?.weaponAttack?.interactive;
-        if (interactive && !finishingDamage && attackHits(attackRoll, ac)) {
+        if (interactive && opportunity && prompt?.kind === "opportunity" && !opportunityHit &&
+          smiteSlots.length && attackHits(attackRoll, ac)) {
+          ctx.saveCombat({ ...combat, pendingReaction: { ...prompt, id: randomId(),
+            hit: { attack: attackRoll, critical: attackRoll.natural === 20 || criticalOnHit } } });
+          return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`, { attack: attackRoll });
+        }
+        if (!opportunity && interactive && !finishingDamage && attackHits(attackRoll, ac)) {
           const dice = sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), attackRoll.mode);
           ctx.saveCombat({
             ...combat,
             turn: { ...turn, pendingAttack: {
-              id: randomId(), targetId, attack: attackRoll,
+              id: randomId(), targetId, attack: attackRoll, monkStrike,
               damage: { expression: damage, critical: attackRoll.natural === 20 || criticalOnHit, sneakDice: dice },
             } },
             combatants: combat.combatants.map((candidate) => candidate.id === attacking.id
@@ -847,35 +867,51 @@ export function buildTools(
             ...(!inspirationChoice && { attack: attackRoll }), ...(inspiration && { inspiration }),
           });
         }
+        if (smiteSlot !== undefined && !attackHits(attackRoll, ac)) return fail("Divine Smite requires a successful hit.");
+        const smiting = smiteSlot === undefined ? undefined : spendSpellSlot(character, smiteSlot);
+        if (smiting && !smiting.ok) return fail(smiting.error);
         const outcome = resolveRolledAttack(attackRoll, ac, damage, ctx.rng, criticalOnHit);
-        const label = reason ? ` (${reason})` : "";
-         const cleared = consumeAttackAdvantages(combat, attacker, target);
-         const afterAttack = parry ? { ...cleared, reactionSpent: true } : cleared;
+        const flurry = monkStrike === "flurry-of-blows" || monkStrike === "flurry-follow-up";
+        const label = flurry ? " (Flurry of Blows)" : monkStrike === "martial-arts" ? " (Martial Arts)" : reason ? ` (${reason})` : "";
+        const cleared = consumeAttackAdvantages(combat, attacker, target);
+        const afterAttack = parry ? { ...cleared, reactionSpent: true } : cleared;
         const dice = outcome.hit ? pending?.damage?.sneakDice ??
           sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), outcome.attack.mode) : 0;
         const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6, 0, ctx.rng) : null;
+        const divineSmite = smiteSlot === undefined ? undefined :
+          rollDice(divineSmiteDice(smiteSlot, outcome.critical, monsterStats(target)?.creatureType), 8, 0, ctx.rng);
         const dealt = Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0));
-         const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical);
+        const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical,
+          divineSmite && { amount: divineSmite.total, type: "radiant" });
         const { target: wounded, concentration, fortitude, damage: appliedDamage } = aftermath;
         const attackerAfter = clearMockery(revealCombatant({
           ...consumeTrueStrike(combat, attacking, target),
           ...(inspiration && { inspiration: undefined }),
           ...(opportunity && { reactionSpent: true }),
         }));
+        const readiesMartialArts = (!monkStrike || monkStrike === "unarmed") && canUseMartialArts(character);
         const nextCombat: CombatState = {
           ...combat,
           ...(opportunity && { pendingReaction: undefined }),
-          turn: opportunity ? turn : { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
+          turn: opportunity ? turn : { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind,
+            ...(readiesMartialArts && { martialArtsReady: true }) },
           combatants: combat.combatants.map((combatant) =>
             combatant.id === wounded.id ? wounded : combatant.id === attacking.id ? attackerAfter : combatant,
           ),
         };
+        if (monkStrike === "flurry-of-blows") {
+          const monk = spendKi(character);
+          if (!monk) return fail("No ki points are available.");
+          ctx.saveCharacter(monk);
+        }
+        if (smiting?.ok) ctx.saveCharacter(smiting.character);
         ctx.saveCombat(nextCombat);
 
         const inspirationNote = inspiration ? ` (includes ${inspiration.total} from Bardic Inspiration)` : "";
-        const sneakNote = sneakAttack ? `, including ${sneakAttack.total} Sneak Attack before reductions` : "";
+        const bonusNote = divineSmite ? `, including ${divineSmite.total} radiant from Divine Smite before reductions`
+          : sneakAttack ? `, including ${sneakAttack.total} Sneak Attack before reductions` : "";
         const result = outcome.hit
-           ? `HIT${outcome.critical ? " (CRITICAL)" : ""} for ${appliedDamage} damage${sneakNote}. ${target.name}: ${target.kind === "monster" ? combatantReadiness(wounded) : `${wounded.hp}/${wounded.maxHp} HP${wounded.life ? ` (${wounded.life.status})` : ""}`}.${describeDamageEffects(target.name, aftermath, target.kind === "monster")}`
+           ? `HIT${outcome.critical ? " (CRITICAL)" : ""} for ${appliedDamage} damage${bonusNote}. ${target.name}: ${target.kind === "monster" ? combatantReadiness(wounded) : `${wounded.hp}/${wounded.maxHp} HP${wounded.life ? ` (${wounded.life.status})` : ""}`}.${describeDamageEffects(target.name, aftermath, target.kind === "monster")}`
            : parry ? `MISS. ${target.name} parries the blow.` : "MISS.";
         return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}`,
           {
@@ -883,6 +919,7 @@ export function buildTools(
             ...(finishingDamage || inspirationChoice ? { attackAlreadyRolled: true } : {}),
             ...(inspiration && { inspiration }),
             ...(sneakAttack && { sneakAttack }),
+            ...(divineSmite && { divineSmite }),
             damage: appliedDamage,
             ...(weapon.magical && { magical: true }),
             targetHp: wounded.hp,

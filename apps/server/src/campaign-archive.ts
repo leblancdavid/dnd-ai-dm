@@ -12,6 +12,7 @@ import {
   HeroismEffectSchema,
   TemporaryHitPointsSchema,
   TimedCombatEffectSchema,
+  TurnedUndeadSchema,
   VenomEffectSchema,
   RepeatingPoisonSchema,
   MonsterAilmentSchema,
@@ -39,7 +40,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
-import { SPELLS, attackHits, canEquipShield, canSeeCombatant, monsterStats, pendingCombatReaction, shillelaghWeapon, spendWeaponAttack, validCantripSelection, weaponForEquipment, zoneDistance } from "@dnd/rules-engine";
+import { SPELLS, attackHits, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, divineSmiteSlots, monsterStats, pendingCombatReaction, shillelaghWeapon, spendWeaponAttack, validCantripSelection, weaponForEquipment, zoneDistance } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -145,7 +146,8 @@ const ArchiveSchema = z.object({
       venom: VenomEffectSchema.optional(),
       repeatingPoison: RepeatingPoisonSchema.optional(),
       persistentPoison: z.literal(true).optional(),
-      monsterAilments: z.array(MonsterAilmentSchema).max(9).optional(),
+       monsterAilments: z.array(MonsterAilmentSchema).max(9).optional(),
+       turnedUndead: TurnedUndeadSchema.optional(),
       elf: z.literal(true).optional(),
       ignited: z.literal(true).optional(),
       surprisedAtStart: z.literal(true).optional(),
@@ -264,6 +266,8 @@ function hasValidLinks(archive: Archive): boolean {
       (supplies.rageSpent && className !== "barbarian") ||
       (supplies.inspirationSpent && className !== "bard") ||
       (supplies.arcaneRecoverySpent && className !== "wizard") ||
+       (supplies.kiSpent && (className !== "monk" || level < 2 || supplies.kiSpent > level)) ||
+       (supplies.channelDivinitySpent && (className !== "cleric" || supplies.channelDivinitySpent > channelDivinityUses(level))) ||
       (supplies.actionSurgeSpent && (className !== "fighter" || level < 2 || supplies.actionSurgeSpent > (level >= 17 ? 2 : 1))) ||
       (supplies.layOnHandsSpent && (className !== "paladin" || supplies.layOnHandsSpent > level * 5))))) return false;
 
@@ -339,6 +343,20 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat?.combatants.some((actor) => actor.monsterSlotsUsed?.some((used, index) =>
     used > (monsterStats(actor)?.spellcasting?.slots[index] ?? 0)))) return false;
 
+  if (combat?.combatants.some((actor) => {
+    const turning = actor.turnedUndead;
+    if (!turning) return false;
+    const cleric = charactersById.get(turning.sourceId);
+    return monsterStats(actor)?.creatureType !== "undead" || actor.hp <= 0 || actor.withdrawn ||
+      cleric?.className !== "cleric" || cleric.level < 2 ||
+      !combat.combatants.some(({ id }) => id === turning.sourceId) ||
+      turning.expiresRound < combat.round || turning.expiresRound > combat.round + 10;
+  })) return false;
+  if (combat?.turn?.turnedUndeadFlight) {
+    const mover = combat.combatants[combat.turnIndex];
+    if (!mover || monsterStats(mover)?.creatureType !== "undead" || !combat.turn.dashed || combat.turn.action !== "other") return false;
+  }
+
   const reaction = pendingCombatReaction(combat);
   if (combat?.pendingShield && combat.pendingReaction) return false;
   if (combat && reaction?.kind === "save") {
@@ -352,6 +370,12 @@ function hasValidLinks(archive: Archive): boolean {
       mover?.id !== reaction.attackerId || mover.kind !== "monster" ||
       mover.hp <= 0 || hero?.kind !== "pc" || hero.hp <= 0 || hero.withdrawn || hero.reactionSpent ||
       !canSeeCombatant(combat, hero, mover)) return false;
+    if (reaction.hit) {
+      const character = charactersById.get(hero.id);
+      const { attack } = reaction.hit;
+      if (!character || characterWeapon(character, hero).range || !divineSmiteSlots(character).length ||
+        attack.total !== attack.natural + attack.modifier || !attackHits(attack, combatArmorClass(combat, mover, hero))) return false;
+    }
   } else if (combat && (reaction?.kind === "shield" || reaction?.kind === "uncanny-dodge")) {
     const { attackerId, targetId, attack, targetAc, kind } = reaction;
     const attacker = combat.combatants[combat.turnIndex];
@@ -422,14 +446,19 @@ function hasValidLinks(archive: Archive): boolean {
     const fighter = charactersById.get(combat.combatants[combat.turnIndex]?.id);
     if (fighter?.className !== "fighter" || fighter.level < 2) return false;
   }
+  if (combat?.active && (turn?.martialArtsReady || turn?.flurryReady || turn?.flurryStrikes)) {
+    const monk = charactersById.get(combat.combatants[combat.turnIndex]?.id);
+    if (!monk || !canUseMartialArts(monk) || !turn.weaponAttacks ||
+      (turn.flurryStrikes && (!turn.bonusActionUsed || !monk.supplies?.kiSpent))) return false;
+  }
   if (combat?.turn?.pendingAttack) {
-    const { targetId, attack, spell, damage } = combat.turn.pendingAttack;
+    const { targetId, attack, spell, damage, monkStrike } = combat.turn.pendingAttack;
     const attacker = combat.combatants[combat.turnIndex];
     const target = combat.combatants.find(({ id }) => id === targetId);
     const character = attacker && charactersById.get(attacker.id);
     if (!combat.active || reaction || attacker?.kind !== "pc" || !character ||
-      (!spell && !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character).ok) ||
-      (spell && (!damage || SPELLS[spell.key].resolution !== "attack" || Boolean(SPELLS[spell.key].group))) ||
+      (!spell && !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character, monkStrike).ok) ||
+      (spell && (monkStrike || !damage || SPELLS[spell.key].resolution !== "attack" || Boolean(SPELLS[spell.key].group))) ||
       (!damage && (!attacker.inspiration || attacker.inspiration.expiresRound <= combat.round)) || attacker.hp <= 0 ||
       !target || target.withdrawn || target.id === attacker.id || target.life?.status === "dead" ||
       (target.kind === "monster" && target.hp <= 0) || attack.total !== attack.natural + attack.modifier) return false;
@@ -574,9 +603,12 @@ export function importCampaign(input: unknown) {
         grapple: combatant.grapple
           ? { ...combatant.grapple, sourceId: combatantIds.get(combatant.grapple.sourceId)! }
           : undefined,
-        bloodDrain: combatant.bloodDrain
+         bloodDrain: combatant.bloodDrain
           ? { ...combatant.bloodDrain, targetId: combatantIds.get(combatant.bloodDrain.targetId)! }
-          : undefined,
+           : undefined,
+         turnedUndead: combatant.turnedUndead
+           ? { ...combatant.turnedUndead, sourceId: combatantIds.get(combatant.turnedUndead.sourceId)! }
+           : undefined,
          timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
          monsterAilments: combatant.monsterAilments?.map((effect) => ({
            ...effect, ...(effect.sourceId && { sourceId: combatantIds.get(effect.sourceId)! }),

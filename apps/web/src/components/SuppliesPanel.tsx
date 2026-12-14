@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { characterSupplies, GearKeySchema, type Character, type UseSuppliesInput } from "@dnd/shared";
-import { arcaneRecoveryOptions, canEquipArmor, canEquipShield, CLASS_PRESETS, gearName, isGearWeapon, layOnHandsRemaining, lifeAtZero, weaponForEquipment } from "@dnd/rules-engine";
+import { arcaneRecoveryOptions, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, weaponForEquipment } from "@dnd/rules-engine";
 import LayOnHandsControls from "./LayOnHandsControls";
 import RuleHelp from "./RuleHelp";
 import { classAbilityHelp } from "../class-ability-help";
@@ -14,7 +14,7 @@ interface Props {
 
 export default function SuppliesPanel({ character, party, disabled, onUse }: Props) {
   const [dice, setDice] = useState(1);
-  const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, actionSurgeSpent, equipment } = characterSupplies(character);
+  const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, actionSurgeSpent, kiSpent, channelDivinitySpent, equipment } = characterSupplies(character);
   const [recovery, setRecovery] = useState<{ revision: number; slots: number[] }>();
   const arcane = arcaneRecoveryOptions(character);
   const recoverSlots = arcane.slots.map((maximum, index) => Math.min(maximum,
@@ -22,7 +22,7 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
   const recoveryCost = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   const remaining = Math.max(0, character.level - hitDiceSpent);
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
-  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent) || recoveryCost > 0 ||
+  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent) || recoveryCost > 0 ||
     (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
     (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent));
   const minimumDice = hasShortRestRecovery ? 0 : 1;
@@ -32,6 +32,10 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
     <details>
       <summary>Supplies and short rest</summary>
       <p className="small">Potions of Healing: {healingPotions} · Hit Dice: {remaining}/{character.level}d{CLASS_PRESETS[character.className].hitDie}</p>
+      {character.className === "monk" && character.level >= 2 && <p className="small">Ki: {kiRemaining(character)}/{character.level}</p>}
+      {character.className === "cleric" && character.level >= 2 && (
+        <p className="small">Channel Divinity: {channelDivinityRemaining(character)}/{channelDivinityUses(character.level)}</p>
+      )}
       {equipment && (["weapon", "armor"] as const).map((slot) => {
         const options = equipment.items.filter((item) => item !== "shield" && isGearWeapon(item) === (slot === "weapon"));
         if (!options.length) return null;

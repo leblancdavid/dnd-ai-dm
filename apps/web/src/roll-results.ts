@@ -82,6 +82,7 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
     add("Damage", attack?.damage ?? data.damageRoll ?? data.damage);
   }
   add("Sneak Attack", data.sneakAttack);
+  add("Divine Smite (radiant)", data.divineSmite);
   add("Healing", data.healing);
   add("Roll", data.roll);
   add("Guidance", data.guidance);

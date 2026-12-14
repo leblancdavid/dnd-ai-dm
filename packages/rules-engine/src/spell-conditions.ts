@@ -10,7 +10,7 @@ export function combatConditions(actor: Combatant): readonly string[] {
   const blinded = actor.grapple && "blinds" in actor.grapple && actor.grapple.blinds;
   const immunities = monsterStats(actor)?.conditionImmunities;
   if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
-    !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length) return actor.conditions;
+    !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length && !actor.turnedUndead) return actor.conditions;
   const conditions = [
     ...actor.conditions, ...(actor.spellConditions ?? []).map(({ condition }) => condition), ...(restrained ? ["restrained"] : []),
     ...(blinded ? ["blinded"] : []),
@@ -19,6 +19,7 @@ export function combatConditions(actor: Combatant): readonly string[] {
     ...(actor.venom?.unconsciousUntilRound || actor.venom?.sleepUntilRound ? ["unconscious"] : []),
     ...(actor.venom?.paralyzedUntilRound ? ["paralyzed"] : []),
     ...(actor.monsterAilments ?? []).map(({ condition }) => condition),
+    ...(actor.turnedUndead ? ["turned"] : []),
   ];
   return [...new Set(conditions.filter((condition) =>
     !immunities?.includes(condition) && !(actor.heroism?.length && condition === "frightened")))];

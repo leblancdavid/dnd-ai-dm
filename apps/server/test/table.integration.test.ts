@@ -3470,6 +3470,221 @@ describe("structured combat", () => {
     assert.equal(final.characters.find(({ id }) => id === ally.hero.id)?.hp, 5);
   });
 
+  it("spends a paladin slot after a melee hit and doubles the undead bonus on a critical hit", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A haunted crypt", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Bri" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Bri", className: "paladin", ancestry: "Human" },
+    });
+    const leveled = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+      token: host.token, body: { amount: 6_500 },
+    });
+    assert.equal(leveled.status, 200);
+    const hero = (leveled.body as { character: Character }).character;
+    const initiative = [0.99, 0];
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "zombie", count: 1 }], rng: () => initiative.shift() ?? 0,
+    });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const zombie = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const act = (body: object) => api("POST", "/api/table/combat/actions", {
+      token, body: { ...body, turnId: combatTurn(combat).id },
+    });
+    const rolls = [0, 0.99];
+    const rng = t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    const attack = { kind: "attack", targetId: zombie.id };
+    assert.equal((await act(attack)).status, 200);
+    assert.equal((await table(token)).combat?.turn?.pendingAttack, undefined);
+    assert.equal((await act(attack)).status, 200);
+    const waiting = await table(token);
+    const pending = waiting.combat?.turn?.pendingAttack;
+    assert.equal(pending?.damage?.critical, true);
+    assert.deepEqual(waiting.characters[0].slotsUsed, []);
+    const damage = { kind: "roll-attack-damage", id: pending.id };
+    assert.equal((await act({ ...damage, smiteSlot: 3 })).status, 409);
+    assert.equal(rng.mock.callCount(), 2);
+    assert.equal((await act({ ...damage, smiteSlot: 2 })).status, 200);
+    assert.equal((await act({ ...damage, smiteSlot: 2 })).status, 409);
+    const after = await table(host.token);
+    assert.equal(after.combat?.turn?.weaponAttacks, 2);
+    assert.deepEqual(after.characters[0].slotsUsed, [0, 1]);
+    const result = after.messages.at(-1)?.toolEvents?.[0]?.result as { divineSmite: { total: number } };
+    assert.equal(result.divineSmite.total, 8);
+    assert.equal(rng.mock.callCount(), 12);
+    assert.match(after.messages.at(-1)?.content ?? "", /8 radiant from Divine Smite/);
+  });
+
+  it("resolves a monk's bonus strikes and ki moves without spending the action or ki twice", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A ruined dojo", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Jin" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Jin", className: "monk", ancestry: "Human" },
+    });
+    const leveled = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+      token: host.token, body: { amount: 900 },
+    });
+    assert.equal(leveled.status, 200);
+    const hero = (leveled.body as { character: Character }).character;
+    const initiative = [0.99, 0];
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift() ?? 0,
+    });
+    const enemy = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, {
+      ...combat, combatants: combat.combatants.map((actor) => actor.id === hero.id ? { ...actor, zoneId: enemy.zoneId } : actor),
+    });
+
+    let roll = 0.75;
+    t.mock.method(Math, "random", () => roll);
+    const act = async (body: object) => {
+      const turn = (await table(token)).combat?.turn;
+      assert.ok(turn);
+      return api("POST", "/api/table/combat/actions", { token, body: { ...body, turnId: turn.id } });
+    };
+    const attack = (monkStrike?: string) => act({ kind: "attack", targetId: enemy.id, monkStrike });
+    const hit = async (monkStrike?: string) => {
+      assert.equal((await attack(monkStrike)).status, 200);
+      assert.equal((await rollPendingDamage(token)).status, 200);
+    };
+    const nextTurn = async () => {
+      roll = 0;
+      assert.equal((await act({ kind: "end-turn" })).status, 200);
+      roll = 0.75;
+    };
+    assert.equal((await attack("martial-arts")).status, 409);
+    assert.equal((await attack("flurry-of-blows")).status, 409);
+    await hit();
+    assert.equal((await attack("martial-arts")).status, 200);
+    const martialArts = (await table(token)).combat?.turn?.pendingAttack;
+    assert.match(martialArts?.damage?.expression ?? "", /^1d4/);
+    assert.equal(martialArts?.attack.modifier, characterWeapon(hero).attackBonus);
+    assert.equal((await rollPendingDamage(token)).status, 200);
+    assert.equal((await act({ kind: "patient-defense" })).status, 409);
+    assert.equal((await table(token)).characters[0].supplies?.kiSpent, undefined);
+
+    await nextTurn();
+    await hit("unarmed");
+    await hit("flurry-of-blows");
+    assert.equal((await attack("flurry-of-blows")).status, 409);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const restored = (imported.body as SessionResponse).state;
+    assert.equal(restored.combat?.turn?.flurryStrikes, 1);
+    assert.equal(restored.characters[0].supplies?.kiSpent, 1);
+    await hit("flurry-follow-up");
+    assert.equal((await attack("flurry-follow-up")).status, 409);
+    const afterFlurry = await table(token);
+    assert.equal(afterFlurry.combat?.turn?.weaponAttacks, 1);
+    assert.equal(afterFlurry.characters[0].supplies?.kiSpent, 1);
+
+    await nextTurn();
+    assert.equal((await act({ kind: "patient-defense" })).status, 200);
+    const defended = await table(token);
+    assert.equal(defended.combat?.turn?.action, null);
+    assert.ok(defended.combat?.combatants.find(({ id }) => id === hero.id)?.conditions.includes("dodging"));
+    await nextTurn();
+    assert.equal((await act({ kind: "step-of-the-wind", movement: "dash" })).status, 200);
+    const dashed = await table(token);
+    assert.equal(dashed.combat?.turn?.dashed, true);
+    assert.equal(dashed.combat?.turn?.action, null);
+    assert.equal(dashed.characters[0].supplies?.kiSpent, 3);
+    await nextTurn();
+    assert.equal((await act({ kind: "step-of-the-wind", movement: "disengage" })).status, 409);
+    assert.equal((await api("POST", "/api/table/end-combat", { token: host.token })).status, 200);
+    const rested = await api("POST", `/api/table/characters/${hero.id}/supplies`, {
+      token, body: { kind: "short-rest", hitDice: 0, revision: dashed.characters[0].supplies?.revision },
+    });
+    assert.equal(rested.status, 200);
+    assert.equal((rested.body as Character).supplies?.kiSpent, 0);
+  });
+
+  it("destroys weak undead, restores a stronger undead's interrupted flight, and recovers Channel Divinity", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A burial crypt", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Iona" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Iona", className: "cleric", ancestry: "Human" },
+    });
+    const leveled = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+      token: host.token, body: { amount: 6_500 },
+    });
+    assert.equal(leveled.status, 200);
+    const hero = (leveled.body as { character: Character }).character;
+    const initiative = [0.99, 0, 0];
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "zombie", count: 1 }, { kind: "wight", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift() ?? 0,
+    });
+    const zombie = combat.combatants.find(({ monsterKind }) => monsterKind === "zombie")!;
+    const wight = combat.combatants.find(({ monsterKind }) => monsterKind === "wight")!;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, {
+      ...combat, combatants: combat.combatants.map((actor) => actor.id === wight.id ? { ...actor, zoneId: "middle" } : actor),
+    });
+    t.mock.method(Math, "random", () => 0);
+    const act = async (body: object) => {
+      const turn = (await table(token)).combat?.turn;
+      assert.ok(turn);
+      return api("POST", "/api/table/combat/actions", { token, body: { ...body, turnId: turn.id } });
+    };
+    assert.equal((await act({ kind: "turn-undead" })).status, 200);
+    assert.equal((await act({ kind: "turn-undead" })).status, 409);
+    const turning = await table(host.token);
+    assert.equal(turning.characters[0].supplies?.channelDivinitySpent, 1);
+    assert.deepEqual(turning.characters[0].slotsUsed, []);
+    assert.equal(turning.combat?.combatants.find(({ id }) => id === zombie.id)?.hp, 0);
+    assert.equal(turning.combat?.combatants.find(({ id }) => id === wight.id)?.turnedUndead?.sourceId, hero.id);
+
+    assert.equal((await act({ kind: "end-turn" })).status, 200);
+    const escaping = await table(host.token);
+    const prompt = escaping.combat?.pendingReaction;
+    assert.equal(prompt?.kind, "opportunity");
+    assert.equal(prompt.attackerId, wight.id);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const copy = imported.body as SessionResponse;
+    const copiedPrompt = copy.state.combat?.pendingReaction;
+    const copiedWight = copy.state.combat?.combatants.find(({ monsterKind }) => monsterKind === "wight");
+    assert.equal(copiedPrompt?.kind, "opportunity");
+    assert.equal(copiedPrompt.attackerId, copiedWight?.id);
+    assert.equal(copiedWight?.turnedUndead?.sourceId, copy.state.characters[0].id);
+    for (const [hostToken, id] of [[host.token, prompt.id], [copy.token, copiedPrompt.id]]) {
+      assert.equal((await api("POST", "/api/table/combat/reactions", { token: hostToken, body: { id, response: "pass" } })).status, 200);
+      const released = await table(hostToken);
+      const fled = released.combat?.combatants.find(({ monsterKind }) => monsterKind === "wight");
+      assert.equal(fled?.zoneId, "enemy");
+      assert.ok(fled.turnedUndead);
+      assert.ok(released.messages.some(({ content }) => content.includes("flees 5 ft")));
+    }
+    assert.equal((await act({ kind: "spell", spell: "sacred_flame", targetId: wight.id })).status, 200);
+    assert.equal((await table(host.token)).combat?.combatants.find(({ id }) => id === wight.id)?.turnedUndead, undefined);
+    assert.equal((await api("POST", "/api/table/end-combat", { token: host.token })).status, 200);
+    const rested = await api("POST", `/api/table/characters/${hero.id}/supplies`, {
+      token, body: { kind: "short-rest", hitDice: 0, revision: turning.characters[0].supplies?.revision },
+    });
+    assert.equal(rested.status, 200);
+    assert.equal((rested.body as Character).supplies?.channelDivinitySpent, 0);
+  });
+
   it("offers an opportunity attack before a moving monster leaves reach", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "An open road", tone: "heroic" },
@@ -3517,6 +3732,70 @@ describe("structured combat", () => {
     assert.equal(moved?.zoneId, "middle");
     assert.ok(moved.hp < monster.hp);
     assert.equal(after.combat?.turn?.action, null);
+  });
+
+  it("restores a paladin's opportunity hit and finishes combat with radiant damage", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A haunted road", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { token } = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Bri" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token, body: { name: "Bri", className: "paladin", ancestry: "Human" },
+    });
+    const leveled = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+      token: host.token, body: { amount: 300 },
+    });
+    assert.equal(leveled.status, 200);
+    const hero = (leveled.body as { character: Character }).character;
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "zombie", count: 1 }],
+      layout: encounterLayout("open-approach"),
+    });
+    const monster = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const paladin = combat.combatants.find(({ id }) => id === hero.id)!;
+    const { saveCombat } = await import("../src/db");
+    const promptId = "zombie-opportunity";
+    saveCombat(host.state.campaign.id, {
+      ...combat, turnIndex: 0, combatants: [{ ...monster, hp: 5 }, { ...paladin, zoneId: "enemy" }],
+      turn: { ...combatTurn(combat), opportunityDestination: "middle" },
+      pendingReaction: { kind: "opportunity", id: promptId, attackerId: monster.id, targetId: hero.id },
+    });
+    const rolls = [0.75];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0.99);
+    const react = (token: string, body: object) => api("POST", "/api/table/combat/reactions", { token, body });
+    assert.equal((await react(token, { id: promptId, response: "opportunity-attack" })).status, 200);
+    assert.equal((await react(token, { id: promptId, response: "opportunity-attack" })).status, 409);
+
+    const archive = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: archive.body });
+    assert.equal(imported.status, 201);
+    const restored = imported.body as SessionResponse;
+    const hit = restored.state.combat?.pendingReaction;
+    assert.equal(hit?.kind, "opportunity");
+    assert.equal(hit.hit?.attack.natural, 16);
+    const listed = await api("GET", "/api/table/seats", { token: restored.token });
+    assert.equal(listed.status, 200);
+    const { seats } = listed.body as { seats: SeatInfo[] };
+    const owner = seats.find(({ playerId }) => playerId === restored.state.characters[0].playerId);
+    assert.ok(owner);
+    const reclaimed = await api("POST", "/api/join", {
+      body: { code: restored.state.campaign.joinCode, name: hero.name, seatCode: owner.seatCode },
+    });
+    assert.equal(reclaimed.status, 200);
+    const { token: ownerToken } = reclaimed.body as SessionResponse;
+    const damage = { id: hit.id, response: "roll-opportunity-damage", smiteSlot: 1 };
+    assert.equal((await react(restored.token, damage)).status, 403);
+    rolls.push(0, 0, 0, 0);
+    assert.equal((await react(ownerToken, damage)).status, 200);
+    assert.equal((await react(ownerToken, damage)).status, 409);
+    const after = await table(restored.token);
+    assert.deepEqual(after.characters[0].slotsUsed, [1]);
+    assert.equal(after.combat, null);
+    assert.ok(after.messages.some(({ content }) => content.includes("3 radiant from Divine Smite")));
+    assert.ok(after.messages.some(({ content }) => content.includes("**Victory.**")));
   });
 
   it("restores an improvised action and records one approved roll, action cost, and consequence", async (t) => {

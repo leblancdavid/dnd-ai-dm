@@ -3,6 +3,9 @@ import { ABILITY_LABELS, EnergyDamageTypeSchema, characterSupplies, combatantRea
 import {
   actionSurgeRemaining,
   areaUpcastDamageTypes,
+  canUseMartialArts,
+  channelDivinityRemaining,
+  channelDivinityUses,
   characterSpells,
   characterWeapon,
   shillelaghWeapon,
@@ -13,6 +16,7 @@ import {
   combatTurn,
   currentCombatant,
   dancingLightsBlocker,
+  destroyUndeadThreshold,
   encounterDestinations,
   encounterEffectDistance,
   formatModifier,
@@ -22,6 +26,7 @@ import {
   inspirationDie,
   inspirationTargets,
   inspirationUses,
+  kiRemaining,
   layOnHandsRemaining,
   layOnHandsTargets,
   maneuverTargets,
@@ -49,6 +54,7 @@ import {
   spellDamageExpression,
   spellHealingExpression,
   spellRangeFeet,
+  spellSaveDC,
   spellTemporaryHpExpression,
   spellTargetCount,
   spendCombatAction,
@@ -170,6 +176,10 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const shove = choice === "shove";
   const grapple = choice === "grapple";
   const help = choice === "help";
+  const martialArts = canUseMartialArts(character);
+  const flurryStrike = turn.flurryStrikes === 1 ? "flurry-follow-up" : "flurry-of-blows";
+  const monkStrike = choice === "flurry-of-blows" ? flurryStrike
+    : choice === "unarmed" || choice === "martial-arts" ? choice : undefined;
   const allies = actor ? stabilizationTargets(combat, actor) : [];
   const spell = spells.find(({ key }) => key === choice);
   const usesTargetForm = category === "Attacks" || (category === "Spells" && Boolean(spell)) || category === "Support & items";
@@ -187,12 +197,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const companions = actor && areaSpell ? spellTeleportCompanions(combat, actor, areaSpell) : [];
   const companion = companions.find(({ id }) => id === companionId);
   const areaTargets = origin && areaSpell ? spellAreaTargets(combat, origin.id, areaSpell) : [];
-  const budget = choice === "attack" || shove || grapple ? spendWeaponAttack(turn, character) : spendCombatAction(turn, spell);
+  const budget = choice === "attack" || monkStrike || shove || grapple
+    ? spendWeaponAttack(turn, character, monkStrike) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok;
   const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
     : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
     : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell);
-  const weapon = characterWeapon(character, actor ?? undefined);
+  const equippedWeapon = characterWeapon(character, actor ?? undefined);
+  const weapon = monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const heldTarget = actor && combat.combatants.find(({ grapple }) => grapple?.sourceId === actor.id);
   const monsterGrapple = actor?.grapple && "escapeDc" in actor.grapple ? actor.grapple : undefined;
   const handsBlocked = Boolean(choice === "attack" && weapon.twoHanded && heldTarget);
@@ -205,6 +217,10 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const bardUses = Math.max(0, inspirationUses(character) - (supplies.inspirationSpent ?? 0));
   const rageRemaining = Math.max(0, rageUses(character.level) - (supplies.rageSpent ?? 0));
   const surgeRemaining = actionSurgeRemaining(character);
+  const ki = kiRemaining(character);
+  const clericChanneling = character.className === "cleric" && channelDivinityUses(character.level) > 0;
+  const channelDivinity = channelDivinityRemaining(character);
+  const destroyUndead = clericChanneling ? destroyUndeadThreshold(character.level) : undefined;
   const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
   const targetOptions = targets.filter(({ id }) => spell?.key !== "produce_flame" || combat.layout || id !== actor?.id).map((candidate) => {
     const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
@@ -316,7 +332,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       ? { kind: "stabilize", turnId: turn.id, targetId: target.id }
       : spell
       ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel, restoreCondition, energyType }
-      : { kind: "attack", turnId: turn.id, targetId: target.id, reckless: reckless && canBeReckless && !turn.weaponAttacks });
+      : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, reckless: reckless && canBeReckless && !turn.weaponAttacks });
   };
 
   const incapacitatingCondition = actor && combatConditions(actor)
@@ -344,6 +360,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           {turn.actionSurged && ` · Surge action ${turn.surgeAction ? "used" : "available"}`}
           {turn.surgeWeaponAttacks ? ` (${turn.surgeWeaponAttacks}/${weaponAttacksPerAction(character)} attacks)` : ""}
           {" · "}Bonus action {bonusUsed ? "used" : "available"}
+          {character.className === "monk" && character.level >= 2 && ` · Ki ${ki}/${character.level}`}
         </span>
       </div>
       <div className="combat-action-buttons" role="group" aria-label="Action category">
@@ -487,13 +504,52 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           <p className="small">Use Cunning Action under Defense &amp; movement.</p>
           <RuleHelp name="Cunning Action" description={classAbilityHelp.cunningAction} />
         </div>
-      ) : !["fighter", "paladin", "barbarian", "bard"].includes(character.className) && (
-         <p className="small">No class actions available here.</p>
-       )}
+      ) : !clericChanneling && !["fighter", "paladin", "barbarian", "bard", "monk"].includes(character.className) && (
+        <p className="small">No class actions available here.</p>
+      )}
+      {clericChanneling && (
+        <DescribedAction helpName="Turn Undead"
+          description={`Spend one Channel Divinity use. Undead within 30 ft that can see or hear you make a DC ${spellSaveDC(character)} Wisdom save.${destroyUndead ? ` Undead of CR ${destroyUndead.cr} or lower are destroyed on a failed save.` : ""} Turned undead flee for up to 1 minute or until they take damage.`}
+          disabled={disabled || !actionAvailable || channelDivinity === 0}
+          onClick={() => onAction({ kind: "turn-undead", turnId: turn.id })}>
+          Turn Undead · Channel Divinity ({channelDivinity}/{channelDivinityUses(character.level)})
+        </DescribedAction>
+      )}
+      {character.className === "monk" && (
+        <>
+          {martialArts && (
+            <div className="rule-help-row">
+              <p className="small">Find Martial Arts{character.level >= 2 && " and Flurry of Blows"} under Attacks.</p>
+              <RuleHelp name="Martial Arts" description={classAbilityHelp.martialArts} />
+              {character.level >= 2 && <RuleHelp name="Flurry of Blows" description={classAbilityHelp.flurryOfBlows} />}
+            </div>
+          )}
+          {character.level >= 2 && (
+            <>
+              <DescribedAction helpName="Patient Defense" description={classAbilityHelp.patientDefense}
+                disabled={disabled || bonusUsed || ki === 0}
+                onClick={() => onAction({ kind: "patient-defense", turnId: turn.id })}>
+                Patient Defense (1 ki)
+              </DescribedAction>
+              {combat.layout && <div className="combat-action-buttons">
+                <button className="ghost-button" type="button" disabled={disabled || bonusUsed || ki === 0}
+                  onClick={() => onAction({ kind: "step-of-the-wind", turnId: turn.id, movement: "dash" })}>
+                  Step of the Wind · Dash (1 ki)
+                </button>
+                <button className="ghost-button" type="button" disabled={disabled || bonusUsed || ki === 0}
+                  onClick={() => onAction({ kind: "step-of-the-wind", turnId: turn.id, movement: "disengage" })}>
+                  Step of the Wind · Disengage (1 ki)
+                </button>
+                <RuleHelp name="Step of the Wind" description={classAbilityHelp.stepOfTheWind} />
+              </div>}
+            </>
+          )}
+        </>
+      )}
       {character.className === "fighter" && character.level >= 2 && (
         <DescribedAction helpName="Action Surge" description={classAbilityHelp.actionSurge}
           disabled={disabled || turn.actionSurged || surgeRemaining === 0}
-           onClick={() => onAction({ kind: "action-surge", turnId: turn.id })}>
+          onClick={() => onAction({ kind: "action-surge", turnId: turn.id })}>
           {turn.actionSurged ? "Action Surge used this turn" : `Action Surge (${surgeRemaining} left)`}
         </DescribedAction>
       )}
@@ -611,7 +667,18 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           <span>{category === "Spells" ? "Spell" : "Action"}</span>
            <select disabled={disabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
              {category === "Attacks" && <>
-             <option value="attack">Attack · {weapon.name}</option>
+              <option value="attack">Attack · {equippedWeapon.name}</option>
+              {martialArts && <>
+                <option value="unarmed">Unarmed Strike · Attack action</option>
+                <option value="martial-arts" disabled={!spendWeaponAttack(turn, character, "martial-arts").ok}>
+                  Martial Arts · bonus unarmed strike
+                </option>
+                {character.level >= 2 && (
+                  <option value="flurry-of-blows" disabled={!spendWeaponAttack(turn, character, flurryStrike).ok}>
+                    {flurryStrike === "flurry-follow-up" ? "Flurry of Blows · second strike" : "Flurry of Blows · two strikes (1 ki)"}
+                  </option>
+                )}
+              </>}
              <option value="shove">Shove · replaces one attack</option>
              <option value="grapple" disabled={Boolean(heldTarget || supplies.equipment?.shield)}>
                Grapple · {heldTarget || supplies.equipment?.shield ? "requires a free hand" : "replaces one attack"}

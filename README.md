@@ -79,6 +79,16 @@ invent a roll or quietly heal a character.
   or equipment from a small catalog. Heroes can change equipped gear in free
   play and spend Hit Dice on a short rest. Fighters can use Second Wind once per
   short or long rest.
+- **Divine Smite** — starting at level 2, paladins can spend a spell slot
+  after a melee weapon hit, including an opportunity attack. The slot adds
+  radiant damage, with extra dice against fiends and undead.
+- **Monk Martial Arts and ki** — monks can strike unarmed and follow an
+  eligible attack with a bonus unarmed strike. From level 2, spend ki for
+  Flurry of Blows, Patient Defense, or Step of the Wind. Short and long rests
+  restore ki.
+- **Cleric Channel Divinity** — from level 2, Turn Undead forces nearby undead
+  to make a Wisdom save or flee. From level 5, weaker undead that fail are
+  destroyed. Short and long rests restore Channel Divinity.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call. Read aloud is on by
   default; the speaker on the Story tab toggles it.

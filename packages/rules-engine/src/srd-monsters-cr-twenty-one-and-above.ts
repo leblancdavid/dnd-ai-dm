@@ -33,7 +33,7 @@ export const REVIEWED_CR_TWENTY_ONE_AND_ABOVE = {
   },
   lich: {
     key: "lich", name: "Lich", creatureType: "undead", hp: 135, ac: 17, speed: 30, strength: 11, dex: 16,
-    passivePerception: 19, xp: 33000, truesight: 120, legendaryResistance: 3, nonmagicalWeaponImmunity: true,
+    passivePerception: 19, xp: 33000, truesight: 120, legendaryResistance: 3, nonmagicalWeaponImmunity: true, turnResistance: true,
     damageResistances: ["cold", "lightning", "necrotic"], damageImmunities: ["poison"],
     conditionImmunities: ["charmed", "exhaustion", "frightened", "paralyzed", "poisoned"],
     saves: { str: 0, dex: 3, con: 10, int: 12, wis: 9, cha: 3 },

@@ -151,6 +151,7 @@ import {
   resolveRetreat,
   resolveSurprisedTurn,
   resolveManeuver,
+  resolveTurnUndead,
   resolveHeroGrappleEscape,
   moveDancingLights,
   attachedStirgesInReach,
@@ -170,6 +171,7 @@ import {
   samePartyScene,
   spendCombatAction,
   spendBonusAction,
+  spendKi,
   spendClassUse,
   spendActionSurge,
   spendSpellSlot,
@@ -3635,7 +3637,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
   }
   const character = getCharacterById(pending.targetId);
   if (!character || character.campaignId !== campaignId) return reply.code(409).send({ error: "The target is no longer at this table." });
-  const hostResponse = auth.player.role === "dm" && (input.response === "pass" || input.response === "roll-save");
+  const hostResponse = auth.player.role === "dm" && (input.response === "pass" || input.response === "roll-save" ||
+    (input.response === "roll-opportunity-damage" && input.smiteSlot === undefined));
   if (character.playerId !== auth.player.id && !hostResponse) {
     return reply.code(403).send({ error: "Only this hero's owner can choose a response. The host can pass on reactions or roll required saves." });
   }
@@ -3667,11 +3670,14 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId), rollMessage: { id: message.id, toolEvents: message.toolEvents } };
   }
   if (pending.kind === "opportunity") {
-    if (input.response !== "pass" && input.response !== "opportunity-attack") {
+    if (pending.hit ? input.response !== "roll-opportunity-damage"
+      : input.response !== "pass" && input.response !== "opportunity-attack") {
+      if (pending.hit) return reply.code(409).send({ error: "Roll damage for the opportunity attack." });
       return reply.code(409).send({ error: "Choose whether to make the opportunity attack." });
     }
     const applied = inTransaction(() => {
       let message: ChatMessage;
+      let state = combat;
       if (input.response === "pass") {
         const turn = combatTurn(combat);
         saveCombat(campaignId, {
@@ -3681,18 +3687,28 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
         message = dmMessage(campaignId, `${character.name} passes on the opportunity attack.`);
       } else {
         const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, character.id);
-        const tools = buildTools(context, undefined, false, { weaponAttack: { opportunity: true } });
+        const tools = buildTools(context, undefined, false, { weaponAttack: {
+          opportunity: true, interactive: true, smiteSlot: input.response === "roll-opportunity-damage" ? input.smiteSlot : undefined,
+        } });
         const attack = { attackerId: character.id, targetId: pending.attackerId, reason: "opportunity attack" };
         const result = tools.attack.resolve(attack);
         if (!result.ok) return result;
+        state = context.combat ?? combat;
         message = dmMessage(campaignId, result.summary);
-        message.toolEvents = [{ name: "opportunity_attack", input: attack, result }];
+        message.toolEvents = [{ name: pending.hit ? "attack_damage" : "opportunity_attack",
+          input: { ...attack, ...input }, result }];
       }
-      insertCombatMessage(message);
-      return { ok: true as const, message };
+      const outcome = combatOutcome(state);
+      const messages = [message];
+      if (outcome !== "ongoing") {
+        persistCombat(campaignId, { ...state, active: false });
+        messages.push(combatOutcomeMessage(campaignId, outcome, state));
+      }
+      for (const entry of messages) insertCombatMessage(entry);
+      return { ok: true as const, message, messages, state, outcome };
     });
     if (!applied.ok) return reply.code(409).send({ error: applied.error });
-    publishCombatMessages([applied.message], getCombat(campaignId) ?? combat);
+    publishCombatMessages(applied.messages, applied.state, applied.outcome);
     runAutomaticTurns(campaignId);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
@@ -3927,6 +3943,19 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       updateCharacter(updated);
       persistCombat(campaignId, { ...combat, turn: { ...turn, actionSurged: true } });
       message = dmMessage(campaignId, `${actor.name} uses Action Surge to gain another action.`);
+    } else if (input.kind === "turn-undead") {
+      const result = resolveTurnUndead(combat, character);
+      if (!result.ok) return { error: result.error };
+      updateCharacter(result.character);
+      outcomeState = result.state;
+      outcome = combatOutcome(outcomeState);
+      persistCombat(campaignId, { ...outcomeState, active: outcome === "ongoing" });
+      const effects = result.targets.map((target) => target.destroyed ? `${target.name} is destroyed.`
+        : target.success ? `${target.name} resists.` : `${target.name} is turned.`);
+      message = {
+        ...dmMessage(campaignId, `${actor.name} uses Turn Undead. ${effects.join(" ") || "No undead are affected."}`),
+        toolEvents: [{ name: "turn-undead", input, result: { dc: result.dc, targets: result.targets } }],
+      };
     } else if (input.kind === "lay-on-hands") {
       const target = layOnHandsTargets(combat, actor).find(({ id }) => id === input.targetId);
       const recipient = target && getCharacterById(target.id);
@@ -4024,7 +4053,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     } else if (input.kind === "release-grapple") {
       const released = releaseGrapple(combat, actor, input.targetId);
       if (!released) return { error: "You are not grappling that target." };
-      persistCombat(campaignId, released);
+      persistCombat(campaignId, { ...released, turn: { ...combatTurn(released), flurryReady: undefined } });
       const target = combat.combatants.find(({ id }) => id === input.targetId);
       message = dmMessage(campaignId, `${actor.name} releases ${target?.name ?? "the grapple"}.`);
     } else if (input.kind === "shove" || input.kind === "grapple") {
@@ -4064,16 +4093,24 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           toolEvents: [{ name: "search", input, result: { roll, foundIds: found.map(({ id }) => id), guidance: guidance.roll } }],
         };
       }
-    } else if (input.kind === "dodge") {
-      const spent = spendCombatAction(combatTurn(combat));
+    } else if (input.kind === "dodge" || input.kind === "patient-defense") {
+      const patientDefense = input.kind === "patient-defense";
+      const turn = combatTurn(combat);
+      const spent = patientDefense ? spendBonusAction(turn) : spendCombatAction(turn);
       if (!spent.ok) return { error: spent.error };
+      if (patientDefense) {
+        const monk = spendKi(character);
+        if (!monk) return { error: "Patient Defense requires 1 available ki point." };
+        updateCharacter(monk);
+      }
       persistCombat(campaignId, {
         ...combat,
         turn: spent.turn,
         combatants: combat.combatants.map((candidate) =>
-          candidate.id === actor.id ? { ...candidate, conditions: [...candidate.conditions, "dodging"] } : candidate),
+          candidate.id === actor.id && !candidate.conditions.includes("dodging")
+            ? { ...candidate, conditions: [...candidate.conditions, "dodging"] } : candidate),
       });
-      message = dmMessage(campaignId, `${actor.name} Dodges until the start of ${possessive} next turn.`);
+      message = dmMessage(campaignId, `${actor.name} ${patientDefense ? "uses Patient Defense and " : ""}Dodges until the start of ${possessive} next turn.`);
     } else if (input.kind === "hide") {
       if (input.bonus && (character.className !== "rogue" || character.level < 2)) {
         return { error: "Cunning Action requires a level 2 rogue." };
@@ -4095,23 +4132,31 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           ? `hides from ${count} ${count === 1 ? "enemy" : "enemies"}` : "fails to hide"}.`),
         toolEvents: [{ name: "hide", input, result: { roll: hidden.roll, hiddenFrom: hidden.actor.hiding?.from ?? [], guidance: guidance.roll } }],
       };
-    } else if (input.kind === "dash" || input.kind === "disengage") {
+    } else if (input.kind === "dash" || input.kind === "disengage" || input.kind === "step-of-the-wind") {
       if (!combat.layout) return { error: "Dash and Disengage require a positioned encounter." };
+      const stepOfTheWind = input.kind === "step-of-the-wind";
+      const dash = stepOfTheWind ? input.movement === "dash" : input.kind === "dash";
+      const bonus = stepOfTheWind || input.bonus;
       const cunningAction = character.className === "rogue" && character.level >= 2;
-      const expeditiousDash = input.kind === "dash" && isConcentratingOn(actor, "expeditious_retreat");
-      if (input.bonus && !cunningAction && !expeditiousDash) {
-        return { error: input.kind === "dash" ? "A bonus-action Dash requires Cunning Action or Expeditious Retreat."
-          : "A bonus-action Disengage requires Cunning Action." };
+      const expeditiousDash = dash && isConcentratingOn(actor, "expeditious_retreat");
+      if (bonus && !stepOfTheWind && !cunningAction && !expeditiousDash) {
+        return { error: dash ? "A bonus-action Dash requires Cunning Action, Expeditious Retreat, or Step of the Wind."
+          : "A bonus-action Disengage requires Cunning Action or Step of the Wind." };
       }
-      const spent = input.bonus ? spendBonusAction(combatTurn(combat)) : spendCombatAction(combatTurn(combat));
+      const spent = bonus ? spendBonusAction(combatTurn(combat)) : spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      const turn = input.kind === "dash"
+      if (stepOfTheWind) {
+        const monk = spendKi(character);
+        if (!monk) return { error: "Step of the Wind requires 1 available ki point." };
+        updateCharacter(monk);
+      }
+      const turn = dash
         ? dashTurn(spent.turn)
         : { ...spent.turn, disengaged: true };
       persistCombat(campaignId, { ...combat, turn });
-      message = dmMessage(campaignId, input.kind === "dash"
-        ? `${actor.name} uses Dash, gaining additional movement this turn.`
-        : `${actor.name} Disengages; ${possessive} movement will not provoke opportunity attacks this turn.`);
+      message = dmMessage(campaignId, dash
+        ? `${actor.name} uses ${stepOfTheWind ? "Step of the Wind to Dash" : "Dash"}, gaining additional movement this turn.`
+        : `${actor.name} ${stepOfTheWind ? "uses Step of the Wind to Disengage" : "Disengages"}; ${possessive} movement will not provoke opportunity attacks this turn.`);
     } else {
       if (input.kind === "finish-inspired-attack" && (!pending || pending.id !== input.id)) {
         return { error: "That attack is no longer waiting for Bardic Inspiration." };
@@ -4121,6 +4166,9 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         return { error: "That attack is no longer waiting for damage." };
       }
       const pendingSpell = rollingDamage ? pending?.spell : undefined;
+      if (pendingSpell && rollingDamage && input.smiteSlot !== undefined) {
+        return { error: "Divine Smite requires a melee weapon hit." };
+      }
       const spell = pendingSpell ? SPELLS[pendingSpell.key] : "spell" in input ? SPELLS[input.spell] : undefined;
       if (spell && !supportsCombatSpell(spell)) {
         return { error: `${spell.name} needs DM adjudication. Describe your intent to the host.` };
@@ -4146,8 +4194,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       );
       const tools = buildTools(context, undefined, false, {
         weaponAttack: input.kind === "finish-inspired-attack" ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
-          : input.kind === "attack" ? { interactive: true, reckless: input.reckless }
-            : rollingDamage ? { interactive: true, damageId: input.id } : undefined,
+          : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike }
+            : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot } : undefined,
         spellAttack: { interactive: true, ...(rollingDamage && { damageId: input.id }) },
       });
       const weaponAttack = input.kind === "attack" || input.kind === "finish-inspired-attack" || (rollingDamage && !pendingSpell);
@@ -4243,15 +4291,19 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const regainedPact = "regainedPactSlots" in result && result.regainedPactSlots;
   const regainedInspiration = "regainedInspiration" in result && result.regainedInspiration;
   const regainedSurge = "regainedActionSurge" in result && result.regainedActionSurge;
+  const regainedKi = "regainedKi" in result && result.regainedKi;
+  const regainedChannelDivinity = "regainedChannelDivinity" in result && result.regainedChannelDivinity;
   const recoveredSlotLevels = "recoveredSlotLevels" in result ? result.recoveredSlotLevels : 0;
-  const healing = input.kind !== "equip" && (hpRestored > 0 || (!regainedWind && !regainedPact && !regainedInspiration && !regainedSurge && !recoveredSlotLevels)) ? ` and regains ${hpRestored} HP` : "";
   const recovery = [
     regainedWind && " Second Wind is available again.",
     regainedPact && " Pact Magic slots are restored.",
     regainedInspiration && " Bardic Inspiration uses are restored.",
     regainedSurge && " Action Surge uses are restored.",
+    regainedKi && " Ki points are restored.",
+    regainedChannelDivinity && " Channel Divinity uses are restored.",
     recoveredSlotLevels ? ` Arcane Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
   ].filter(Boolean).join("");
+  const healing = input.kind !== "equip" && (hpRestored > 0 || !recovery) ? ` and regains ${hpRestored} HP` : "";
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
     toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored, recoveredSlotLevels } }],
