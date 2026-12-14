@@ -182,6 +182,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
         if (body.text) {
           assert.equal(body.text.format.name, "campaign_plan");
+          assert.equal(body.text.format.schema.properties.blueprint.properties.mainStory.type, "object");
           assert.match(body.instructions, "scenarioPrompt" in expectedBrief ? /Write for adults/ : /Write for younger readers/);
           assert.match(body.instructions, /swarms and rechargeable area or breath attacks/);
           const briefLine = body.input[0].content.split("\n")[0];
@@ -205,6 +206,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         if (body.instructions.includes("Combat just ended.")) {
           assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name),
             ["ask_player", "record_quest_update", "record_story_checkpoint"]);
+          const { parameters } = body.input[0].tools[0];
+          assert.equal(parameters.properties.question.type, "string");
+          assert.ok(parameters.required.includes("question"));
           assert.ok(body.input.some(({ content }: { content?: string }) => content?.includes("**Combat ends.**")));
           return events({ type: "response.output_text.delta", delta: combatAftermath },
             { type: "response.completed", response: { output: [] } });

@@ -202,14 +202,14 @@ function fail(error: string) {
 /** A synchronous resolver shared by the API and the model's async tool adapter. */
 function combatTool<Schema extends z.ZodTypeAny>(config: {
   description: string;
-  parameters: Schema;
+  inputSchema: Schema;
   resolve: (input: z.infer<Schema>) => ReturnType<typeof ok> | ReturnType<typeof fail>;
 }) {
   const { resolve, ...definition } = config;
   return {
     ...tool({
       ...definition,
-      execute: async (input) => resolve(input),
+      execute: async (input: z.infer<Schema>) => resolve(input),
     }),
     resolve,
   };
@@ -426,7 +426,7 @@ export function buildTools(
     ...(options?.stageSkillCheck && {
       request_skill_check: tool({
         description: "Pause a submitted exploration action and prompt its player to roll a skill check. Use before narrating the outcome of an uncertain, consequential action. Call this tool by itself and wait for the player's roll.",
-        parameters: SkillCheckSchema.extend({
+        inputSchema: SkillCheckSchema.extend({
           characterId: z.string().describe("The submitted action's acting character ID."),
           changedCircumstances: z.string().trim().min(1).max(300).optional()
             .describe("Only if this choice was planned as no-roll: the specific change in the fiction that now makes success uncertain and consequential."),
@@ -440,7 +440,7 @@ export function buildTools(
     }),
     ...(options && { set_party_scenes: tool({
       description: "Record the complete roster of separate locations after heroes actually split or regroup. Use player seat IDs. Pass an empty list when the party comes back together.",
-      parameters: z.object({ scenes: PartyScenesSchema }),
+      inputSchema: z.object({ scenes: PartyScenesSchema }),
       execute: async ({ scenes }) => {
         if (ctx.combat?.active) return fail("Finish combat before changing exploration scenes.");
         const error = options.stageScenes?.(scenes);
@@ -449,7 +449,7 @@ export function buildTools(
     }) }),
     ask_player: tool({
       description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions the heroes have a reason to try now. Keep unrevealed clues and future needs out of the question, options, and check reasons. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
-      parameters: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
+      inputSchema: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
           .describe("Only for a scheduled cut: brief narration from the incoming group's perspective, before its question."),
@@ -469,7 +469,7 @@ export function buildTools(
     roll_dice: tool({
       description:
         "Roll dice for an outcome not covered by another tool, such as whether a random event occurs, weather, or environmental damage. Returns the individual dice and total.",
-      parameters: z.object({
+      inputSchema: z.object({
         expression: z.string().describe('Dice expression such as "2d6+3" or "1d20".'),
         reason: z.string().describe("What the roll is for, in one short phrase."),
       }),
@@ -489,7 +489,7 @@ export function buildTools(
     ability_check: tool({
       description:
         "Resolve a skill check immediately when request_skill_check is unavailable. Adds the matching ability modifier and proficiency.",
-      parameters: SkillCheckSchema.extend({
+      inputSchema: SkillCheckSchema.extend({
         characterId: z.string().optional().describe("Only for a party decision: the character attempting the check."),
       }),
       execute: async ({ characterId, ...check }) => {
@@ -506,7 +506,7 @@ export function buildTools(
     saving_throw: tool({
       description:
         "Roll a d20 saving throw for the character taking this turn against a DC. Use when a trap, hazard, spell or monster effect calls for a save. Class save proficiency is applied automatically.",
-      parameters: z.object({
+      inputSchema: z.object({
         characterId: z.string().optional().describe("Only for a party decision: the character making the save."),
         ability: AbilityEnum.describe("The ability the save uses."),
         dc: z
@@ -550,7 +550,7 @@ export function buildTools(
 
     assess_encounter: tool({
       description: "Optionally preview the XP and balanced roster for an unestablished fight. This does not resolve an attack or start combat.",
-      parameters: z.object({ monsters: EncounterMonstersSchema }),
+      inputSchema: z.object({ monsters: EncounterMonstersSchema }),
       execute: async ({ monsters }) => {
         const party = sceneHeroes();
         const budget = encounterBudget(party, ctx.difficulty);
@@ -564,7 +564,7 @@ export function buildTools(
 
     roll_random_encounter: tool({
       description: "Roll a level-appropriate random combat encounter for the current scene. Returns a roster without starting combat; players may still have a chance to avoid it.",
-      parameters: z.object({
+      inputSchema: z.object({
         monsterPool: z.array(MonsterKeySchema).min(1).max(MONSTER_KEYS.length).optional()
           .describe("Only monsters plausible in this location. Omit only if any bestiary creature could fit."),
       }),
@@ -580,7 +580,7 @@ export function buildTools(
     start_combat: tool({
       description:
         "Start combat and roll initiative. Include a public leadIn so players know what turns the scene into a fight. Supply either monsters or a single reachable bystander. Set preparedRoster for a campaign blueprint fight whose numbers are still unrevealed, or fixedRoster for established opposition. Only call when no combat is active.",
-      parameters: z.object({
+      inputSchema: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
         leadIn: z.string().trim().min(1).max(500).optional()
           .describe("Write 1–3 new sentences of public story: an observable cue, the immediate stakes, and what tips this moment into combat. Stop before any blows land. Do not reveal hidden attackers or unconfirmed numbers."),
@@ -695,7 +695,7 @@ export function buildTools(
     spawn_monster: tool({
       description:
         "Add reinforcements and re-sort initiative only if the encounter remains below deadly. The budget includes enemies already defeated.",
-      parameters: z.object({
+      inputSchema: z.object({
         kind: MonsterKeySchema.describe("Monster key from the available list."),
         count: z.number().int().min(1).max(6).describe("How many to add."),
         name: CombatMonsterSchema.shape.name,
@@ -744,7 +744,7 @@ export function buildTools(
     attack: combatTool({
       description:
         "Resolve one attack against a combatant: rolls to hit versus AC, rolls damage on a hit, applies the damage and reports the result. Respect the current turn shown in the combat state.",
-      parameters: z.object({
+      inputSchema: z.object({
         attackerId: z.string().describe("Combatant id of the attacker."),
         targetId: z.string().describe("Combatant id of the target."),
         reason: z.string().optional().describe("Short description of the attack."),
@@ -981,7 +981,7 @@ export function buildTools(
     apply_damage: tool({
       description:
         "Apply direct damage to a character or combatant (traps, falling, spells that are already resolved). For weapon attacks use attack instead.",
-      parameters: z.object({
+      inputSchema: z.object({
         targetId: z
           .string()
           .describe("Combatant id, or the character id when outside combat."),
@@ -1005,7 +1005,7 @@ export function buildTools(
     heal: tool({
       description:
         "Restore hit points to a character or combatant. Never exceeds maximum HP.",
-      parameters: z.object({
+      inputSchema: z.object({
         targetId: z
           .string()
           .describe("Combatant id, or the character id when outside combat."),
@@ -1028,7 +1028,7 @@ export function buildTools(
     cast_spell: combatTool({
       description:
         "Resolve a known spell, spending its slot and applying its effects. Area spells use zoneId. Group spells use targetIds; Mass Cure Wounds uses both zoneId and targetIds. Magic Missile can also use targetId to focus all darts on one creature.",
-      parameters: z.object({
+      inputSchema: z.object({
         spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
         casterId: z.string().optional().describe("Character id of the hero who declared the spell. Required for shared free-play decisions; omit otherwise."),
         targetId: z
@@ -1738,7 +1738,7 @@ export function buildTools(
 
     stabilize: tool({
       description: "Outside combat, attempt a DC 10 Wisdom (Medicine) check to stabilize a dying hero. In combat use the structured Stabilize action.",
-      parameters: z.object({ targetId: z.string() }),
+      inputSchema: z.object({ targetId: z.string() }),
       execute: async ({ targetId }) => {
         if (ctx.combat?.active) return fail("Use the Stabilize action during combat.");
         const medic = ctx.actingCharacter;
@@ -1756,7 +1756,7 @@ export function buildTools(
     long_rest: tool({
       description:
         "Complete a long rest between combats: heroes who start it with at least 1 HP recover their HP, spell slots, and up to half their total Hit Dice (minimum one).",
-      parameters: z.object({
+      inputSchema: z.object({
         reason: z.string().optional().describe("Where or how the party rests."),
       }),
       execute: async ({ reason }) => {
@@ -1782,7 +1782,7 @@ export function buildTools(
     next_turn: tool({
       description:
         "When directed by the host, end the current hero's turn and advance initiative.",
-      parameters: z.object({}),
+      inputSchema: z.object({}),
       execute: async () => {
         if (ctx.actor.role !== "dm") return fail("Players end their own turn using End turn.");
         const combat = ctx.combat;
@@ -1852,7 +1852,7 @@ export function buildTools(
     end_combat: tool({
       description:
         "End the current combat early (enemies flee, surrender, or the scene changes). Keeps everyone's current hit points.",
-      parameters: z.object({
+      inputSchema: z.object({
         reason: z.string().describe("How the fight ends."),
       }),
       execute: async ({ reason }) => {
@@ -1873,7 +1873,7 @@ export function buildTools(
     award_xp: tool({
       description:
         "Award experience points to heroes after a fight, a discovery or a milestone. Levels, proficiency and maximum hit points are recomputed by the rules engine. Do not award experience during combat.",
-      parameters: z.object({
+      inputSchema: z.object({
         amount: z
           .number()
           .int()
@@ -1928,7 +1928,7 @@ export function buildTools(
     remember: tool({
       description:
         "After narrating a durable discovery, record what the characters learned and how. Use the description they know for an unidentified person or place. Never record unrevealed names or private blueprint details here; the result is visible at the table.",
-      parameters: z.object({
+      inputSchema: z.object({
         fact: z
           .string()
           .describe("One short sentence describing the public fact and its in-story source."),

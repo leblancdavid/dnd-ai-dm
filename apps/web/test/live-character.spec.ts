@@ -248,15 +248,19 @@ test.describe("phone layout", () => {
     const actions = page.getByRole("form", { name: "Combat actions" });
     await actions.getByRole("combobox", { name: "Action category" }).selectOption("Defense & movement");
     const destination = actions.getByLabel("Move along a path");
-    await destination.selectOption({ label: "Barricade · 10 ft (20 ft movement)" });
-    const selectedZone = await destination.inputValue();
     const footerMap = actions.getByRole("button", { name: "View encounter" });
     await expect(footerMap).toBeInViewport();
     await footerMap.tap();
     await expect(encounter.getByRole("list", { name: "Upcoming turns" })).toContainText("Your turn");
-    await encounter.getByRole("button", { name: "Back to story" }).tap();
-    await expect(footerMap).toBeFocused();
-    await expect(destination).toHaveValue(selectedZone);
+    await cover.tap();
+    const move = actions.getByRole("button", { name: "Move", exact: true });
+    await expect(move).toBeFocused();
+    await expect(move).toBeInViewport();
+    await expect(destination).not.toHaveValue("");
+    await expect(cover).not.toContainText("You are here");
+    await move.tap();
+    await expect(cover).toContainText("You are here");
+    await fitsPhone();
   });
 });
 
@@ -532,7 +536,10 @@ test("the combat spell picker places a Minor Illusion in an encounter zone", asy
   const actions = page.getByRole("form", { name: "Combat actions" });
   await actions.getByRole("button", { name: "Spells", exact: true }).click();
   await actions.getByRole("combobox", { name: "Spell", exact: true }).selectOption("minor_illusion");
-  await actions.getByRole("combobox", { name: "Illusion zone" }).selectOption("middle");
+  const aim = page.getByRole("group", { name: "Encounter map" }).getByRole("button", { name: /Midfield.*Aim spell here/ });
+  await aim.click();
+  await expect(actions.getByRole("combobox", { name: "Illusion zone" })).toHaveValue("middle");
+  await expect(actions.getByRole("button", { name: "Cast spell", exact: true })).toBeDisabled();
   await actions.getByLabel("Illusion description").fill("A small crate");
   await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
   await expect(page.getByText("Image: A small crate", { exact: true })).toBeVisible();
@@ -896,6 +903,15 @@ test("only the DM can restart the story and return connected players to the lobb
   await expect(page.getByRole("heading", { name: "Where we left off" })).toBeVisible();
   const clueCard = page.locator(".journal-overview-card").filter({ has: page.getByRole("heading", { name: "Recent clues" }) });
   await expect(clueCard.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("button", { name: "Pin Find the ferryman", exact: true }).click();
+  await dm.getByRole("tab", { name: "Journal" }).click();
+  await expect(dm.locator(".journal-pinned")).toContainText("Find the ferryman");
+  await page.reload();
+  await page.getByRole("tab", { name: "Journal" }).click();
+  await expect(page.locator(".journal-pinned")).toContainText("Find the ferryman");
+  await page.getByRole("button", { name: "Unpin lead" }).click();
+  await expect(dm.getByRole("heading", { name: "Pinned lead" })).toHaveCount(0);
+  await dm.getByRole("tab", { name: "Host" }).click();
   await page.getByRole("tab", { name: "Story", exact: true }).click();
   const restart = dm.getByRole("button", { name: "Restart story" });
   dm.once("dialog", (dialog) => dialog.dismiss());
@@ -971,6 +987,10 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(barricade).toContainText("You are here");
   await expect(barricade).not.toContainText("Reachable");
   await expect(barricade).toContainText("Target in range");
+  await map.getByRole("button", { name: "Target Soot Monster" }).click();
+  await expect(actions.locator(".combat-selection")).toContainText("Target: Soot Monster");
+  await expect(footer.getByRole("button", { name: "Roll attack" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Roll damage" })).toHaveCount(0);
   await expect(enemies.getByRole("button", { name: /Soot Monster.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
   const budget = actions.locator(".combat-turn-budget");
   const actionBudget = budget.locator("div").filter({ has: page.getByText("Action", { exact: true }) });
@@ -1199,10 +1219,12 @@ test("open character sheets follow live progression, spell slots, and temporary 
   const armor = guard.sheet.locator(".stat").filter({ hasText: "Armor" }).locator("strong");
   await expect(armor).toHaveText(String(guard.hero.ac + 2));
   await expect(priest.sheet.locator(".slot-row").first()).toContainText("3/4");
+  await expect(priest.sheet.getByRole("status", { name: "Recent character changes" })).toContainText("Level 1 · 1 slot spent");
   await json(await request.post("/api/table/combat/actions", {
     headers: priest.headers, data: { kind: "dodge", turnId: state.combat?.turn?.id },
   }));
   await expect(priest.sheet.getByText("Conditions: dodging")).toBeVisible();
+  await expect(priest.sheet.getByRole("status", { name: "Recent character changes" })).toContainText("Gained dodging");
 
   await guardPage.reload();
   await expect(guardPage.getByText("Live", { exact: true })).toBeVisible();

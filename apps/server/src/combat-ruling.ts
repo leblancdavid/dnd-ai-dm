@@ -59,8 +59,8 @@ export async function suggestCombatRuling(context: {
   return env.dmMode === "chatgpt"
     ? generateWithChatGpt(system, prompt, CombatRulingDraftSchema, { signal, schemaName: "combat_ruling" })
     : (await generateObject({
-      model: openai(env.model), system, prompt, schema: CombatRulingDraftSchema,
-      maxTokens: 350, maxRetries: 0, abortSignal: signal,
+      model: openai.chat(env.model), system, prompt, schema: CombatRulingDraftSchema,
+      maxOutputTokens: 350, maxRetries: 0, abortSignal: signal,
     })).object;
 }
 

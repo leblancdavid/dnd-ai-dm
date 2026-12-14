@@ -10,6 +10,7 @@ import {
   type Character,
 } from "@dnd/shared";
 import ExplorationPanel from "./ExplorationPanel";
+import FieldMark from "./FieldMark";
 
 interface Props {
   progress: CampaignPlayView["progress"];
@@ -18,6 +19,8 @@ interface Props {
   recaps: CampaignSession["recaps"];
   disabled: boolean;
   onUpdate?: (command: CampaignProgressCommand) => Promise<boolean>;
+  onPin?: (questId: string | null) => void;
+  pinDisabled?: boolean;
 }
 
 export function SessionRecap({ recap }: { recap: NonNullable<CampaignSession["recaps"]>[number] }) {
@@ -36,7 +39,7 @@ export function SessionRecap({ recap }: { recap: NonNullable<CampaignSession["re
   );
 }
 
-export default function CampaignJournal({ progress, plan, characters, recaps, disabled, onUpdate }: Props) {
+export default function CampaignJournal({ progress, plan, characters, recaps, disabled, onUpdate, onPin, pinDisabled }: Props) {
   const [destination, setDestination] = useState("");
   const [minutes, setMinutes] = useState("");
   const [title, setTitle] = useState("");
@@ -50,10 +53,12 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
   const options = plan?.areas.filter(({ id }) => reachable.has(id)) ?? [];
   const { revision } = progress;
   const activeQuests = progress.quests.filter(({ status }) => status === "active");
+  const pinnedQuest = activeQuests.find(({ id }) => id === progress.pinnedQuestId);
   const pastQuests = progress.quests.filter(({ status }) => status !== "active");
   const recap = recaps?.at(-1);
   const olderRecaps = recaps?.slice(0, -1).reverse() ?? [];
   const recentClues = progress.exploration.filter(({ kind }) => kind === "clue").slice(-3).reverse();
+  const recentPeople = progress.exploration.filter(({ kind }) => kind === "npc").slice(-3).reverse();
   const questClues = activeQuests.flatMap(({ id, title, updates }) => {
     const discovery = updates?.filter(({ kind }) => kind === "discovery").at(-1);
     return discovery ? [{ id, title, text: discovery.text }] : [];
@@ -82,6 +87,12 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
               </select>
             </label>
           ) : quest.status === "active" ? quest.title : <span>{quest.title} · <strong>{quest.status}</strong></span>}
+          {quest.status === "active" && onPin && (
+            <button type="button" className="ghost-button journal-pin" aria-label={`Pin ${quest.title}`} disabled={pinDisabled}
+              aria-pressed={pinnedQuest?.id === quest.id} onClick={() => onPin(pinnedQuest?.id === quest.id ? null : quest.id)}>
+              {pinnedQuest?.id === quest.id ? "Pinned" : "Pin lead"}
+            </button>
+          )}
           {!!quest.updates?.length && (
             <details className="journal-quest-updates">
               <summary>Quest updates ({quest.updates.length})</summary>
@@ -100,10 +111,18 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
   return (
     <section className="panel campaign-journal">
       <header className="panel-head"><h2>Campaign journal</h2></header>
+      {pinnedQuest && <section className="journal-pinned">
+        <FieldMark kind="clue" />
+        <div>
+          <h3>Pinned lead</h3>
+          <p>{pinnedQuest.title}</p>
+        </div>
+        {onPin && <button type="button" className="ghost-button" disabled={pinDisabled} onClick={() => onPin(null)}>Unpin lead</button>}
+      </section>}
       <div className="journal-overview">
         <section className="journal-overview-card">
           <h3>Where we left off</h3>
-          {current && <p><strong>Current location:</strong> {current}</p>}
+          {current && <p><FieldMark kind="place" /><strong>Current location:</strong> {current}</p>}
           {progress.elapsedMinutes > 0 && <p className="muted small">Recorded travel: {progress.elapsedMinutes} min</p>}
           {recap ? <SessionRecap recap={recap} /> : <p className="muted small">A recap appears here after the host pauses a session.</p>}
         </section>
@@ -115,12 +134,18 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
           <h3>Recent clues</h3>
           {recentClues.length > 0 ? (
             <ul>{recentClues.map(({ areaId, index, text }) => (
-              <li key={`${areaId}:${index}`}>{locations.has(areaId) && <strong>{locations.get(areaId)}: </strong>}{text}</li>
+              <li key={`${areaId}:${index}`}><FieldMark kind="clue" />{locations.has(areaId) && <strong>{locations.get(areaId)}: </strong>}{text}</li>
             ))}</ul>
           ) : questClues.length > 0 ? (
-            <ul>{questClues.map(({ id, title, text }) => <li key={id}><strong>{title}: </strong>{text}</li>)}</ul>
+            <ul>{questClues.map(({ id, title, text }) => <li key={id}><FieldMark kind="clue" /><strong>{title}: </strong>{text}</li>)}</ul>
           ) : <p className="muted small">No clues recorded yet.</p>}
         </section>
+        {recentPeople.length > 0 && <section className="journal-overview-card">
+          <h3>Recent NPC notes</h3>
+          <ul>{recentPeople.map(({ areaId, text }, index) => (
+            <li key={index}><FieldMark kind="person" />{locations.has(areaId) && <strong>{locations.get(areaId)}: </strong>}{text}</li>
+          ))}</ul>
+        </section>}
       </div>
       {onUpdate && (
         <form className="journal-controls" onSubmit={(event) => void addQuest(event)}>
@@ -135,7 +160,7 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
         <details>
           <summary>Discovered map ({progress.areas.length})</summary>
           <ul>
-            {progress.areas.map((area) => <li key={area.id}>{area.name}{area.id === progress.currentAreaId ? " (here)" : ""}</li>)}
+            {progress.areas.map((area) => <li key={area.id}><FieldMark kind="place" />{area.name}{area.id === progress.currentAreaId ? " (here)" : ""}</li>)}
           </ul>
           <ul>
             {progress.paths.map(({ from, to }, index) => (
@@ -171,8 +196,9 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
         <details>
           <summary>Exploration outcomes ({progress.exploration.length})</summary>
           <ul>
-            {progress.exploration.map(({ kind, index, areaId, text, mechanicalResult }) => (
-              <li key={`${kind}:${index}`}><strong>{EXPLORATION_LABELS[kind]}</strong> · {locations.get(areaId)}: {text}{mechanicalResult && ` ${mechanicalResult}`}</li>
+            {progress.exploration.map(({ kind, areaId, text, mechanicalResult }, index) => (
+              <li key={index}>{kind === "npc" && <FieldMark kind="person" />}{kind === "clue" && <FieldMark kind="clue" />}
+                <strong>{EXPLORATION_LABELS[kind]}</strong> · {locations.get(areaId)}: {text}{mechanicalResult && ` ${mechanicalResult}`}</li>
             ))}
           </ul>
         </details>

@@ -75,7 +75,16 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       progress.quests = current.quests.map((entry) =>
         entry.id === quest.id ? { ...entry, status: command.status } : entry,
       );
+      if (progress.pinnedQuestId === quest.id) delete progress.pinnedQuestId;
       return { ok: true, progress, log: `**Quest updated.** ${quest.title} — ${command.status}.` };
+    }
+    case "pin-quest": {
+      if (command.questId !== null && !current.quests.some(({ id, status }) => id === command.questId && status === "active")) {
+        return { ok: false, error: "Choose an active quest to pin." };
+      }
+      if (command.questId === null) delete progress.pinnedQuestId;
+      else progress.pinnedQuestId = command.questId;
+      return { ok: true, progress, log: "" };
     }
     case "exploration": {
       const { entry: kind, index, note, potionRecipientId, gearReward, hazard } = command;

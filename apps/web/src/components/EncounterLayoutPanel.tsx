@@ -3,6 +3,7 @@ import type { CombatState } from "@dnd/shared";
 import { encounterDestinations, encounterIllumination, isDifficultArea } from "@dnd/rules-engine";
 import type { CombatTargetPreview } from "./CombatActionsPanel";
 import CombatantToken from "./CombatantToken";
+import FieldMark from "./FieldMark";
 
 type Layout = NonNullable<CombatState["layout"]>;
 type Zone = Layout["zones"][number];
@@ -33,7 +34,7 @@ function coverLabel(zone: Zone) {
   return zone.threeQuartersCover ? "Three-quarters cover" : zone.halfCover ? "Half cover" : "";
 }
 
-function ZoneNotes({ combat, zone }: { combat: CombatState; zone: Zone }) {
+function ZoneNotes({ combat, zone, targets }: { combat: CombatState; zone: Zone; targets?: CombatTargetPreview }) {
   const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
   const illumination = zone.darkness && encounterIllumination(combat, zone.id);
   const terrain = [
@@ -49,9 +50,9 @@ function ZoneNotes({ combat, zone }: { combat: CombatState; zone: Zone }) {
   ].filter(Boolean);
   return (
     <>
-      <strong>{zone.name}</strong>
+      <strong><FieldMark kind={zoneMark(combat, zone)} />{zone.name}</strong>
       {terrain.length > 0 && <p className="muted small">{terrain.join(" · ")}</p>}
-      {occupants.length ? (
+      {targets?.kind === "creature" ? <ZoneTokens occupants={occupants} targets={targets} /> : occupants.length ? (
         <ul className="zone-occupant-list" role="list">{occupants.map((combatant) => (
           <li key={combatant.id}><CombatantToken combatant={combatant} />{combatant.name}{combatant.hp <= 0 && " (down)"}</li>
         ))}</ul>
@@ -60,11 +61,31 @@ function ZoneNotes({ combat, zone }: { combat: CombatState; zone: Zone }) {
   );
 }
 
-export default function EncounterLayoutPanel({ combat, viewerId, showMovement = false, targetPreview }: {
+function zoneMark(combat: CombatState, zone: Zone) {
+  return zone.exit ? "exit" : coverLabel(zone) ? "cover" : zone.underwater ? "water"
+    : zone.rocky || isDifficultArea(combat, zone.id) ? "rough" : "place";
+}
+
+function ZoneTokens({ occupants, targets }: { occupants: CombatState["combatants"]; targets?: CombatTargetPreview }) {
+  if (!occupants.length) return <span className="small muted">Empty</span>;
+  return <ul className="encounter-tokens" role="list">{occupants.map((occupant) => (
+    <li key={occupant.id}>
+      {targets?.targetIds?.includes(occupant.id) ? (
+        <button type="button" className="encounter-token" aria-pressed={targets.selectedId === occupant.id}
+          aria-label={`Target ${occupant.name}`} onClick={() => targets.choose(occupant.id)}>
+          <CombatantToken combatant={occupant} />{occupant.name}
+        </button>
+      ) : <span className="encounter-token"><CombatantToken combatant={occupant} />{occupant.name}</span>}
+    </li>
+  ))}</ul>;
+}
+
+export default function EncounterLayoutPanel({ combat, viewerId, showMovement = false, targetPreview, onChoose }: {
   combat: CombatState;
   viewerId?: string;
   showMovement?: boolean;
   targetPreview?: CombatTargetPreview;
+  onChoose?: () => void;
 }) {
   const [listView, setListView] = useState(false);
   const [selectedZoneId, setSelectedZoneId] = useState<string>();
@@ -85,8 +106,20 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
   const reachable = new Map(destinations
     .filter(({ moveCost, movement }) => moveCost <= movement)
     .map(({ zoneId, moveCost }) => [zoneId, moveCost]));
-  const targetable = new Set(targetPreview?.zoneIds);
-  const targetLabel = targetPreview?.kind === "area" ? "Spell can reach" : "Target in range";
+  const preview = targetPreview && {
+    ...targetPreview, choose: (id: string) => {
+      targetPreview.choose(id);
+      onChoose?.();
+    },
+  };
+  const targetable = new Set(preview?.kind === "move" ? [] : preview?.zoneIds);
+  const targetLabel = preview?.kind === "area" ? "Spell can reach" : "Target in range";
+  const zoneAction = preview?.kind === "move" ? "Choose destination" : preview?.kind === "area" ? "Aim spell here" : null;
+  const canChooseZone = (id: string) => Boolean(zoneAction && preview?.zoneIds.includes(id));
+  const selectZone = (id: string) => {
+    setSelectedZoneId(id);
+    if (canChooseZone(id)) preview?.choose(id);
+  };
 
   return (
     <section className="panel encounter-layout">
@@ -98,6 +131,10 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
           </button>
         )}
       </header>
+      {preview && <p className="encounter-instruction small">
+        {zoneAction ? `${zoneAction} on the map.` : `Tap a highlighted creature to choose your ${preview.firstTarget ? "first target" : "target"}.`}
+        {" "}{preview.firstTarget ? "Set any remaining targets in Action setup." : "Confirm with your turn controls."}
+      </p>}
       {showMap ? (
         <>
           <p className="encounter-sketch-key muted small">Zone map · not to scale</p>
@@ -126,22 +163,24 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
                       <span>{link.feet} ft</span>
                     </span>
                   )}
-                  <button type="button" className="encounter-zone" style={{ gridColumn: column, gridRow: row }}
+                  <div className="encounter-map-zone" style={{ gridColumn: column, gridRow: row }}
+                    data-chosen={Boolean(zoneAction && preview?.selectedId === zone.id) || undefined}>
+                   <button type="button" className="encounter-zone"
                     aria-pressed={zone.id === selected?.id} aria-controls="encounter-zone-notes"
                     data-here={isHere || undefined} data-reachable={moveCost !== undefined || undefined}
                     data-cover={Boolean(cover) || undefined}
                     data-targetable={targetable.has(zone.id) || undefined}
-                    onClick={() => setSelectedZoneId(zone.id)}>
-                    <strong>{zone.name}</strong>
+                     onClick={() => selectZone(zone.id)}>
+                     <strong><FieldMark kind={zoneMark(combat, zone)} />{zone.name}</strong>
                     {isHere && <span className="encounter-zone-you">You are here</span>}
                     {tags.length > 0 && <span className="encounter-zone-tags">{tags.join(" · ")}</span>}
-                     <span className="encounter-zone-occupants">
-                       {occupants.slice(0, 4).map((combatant) => <CombatantToken key={combatant.id} combatant={combatant} />)}
-                       {occupants.length === 1 ? occupants[0].name : occupants.length > 0 ? `${occupants.length} present` : "Empty"}
-                    </span>
-                    {moveCost !== undefined && <span className="encounter-zone-move">Reachable · {moveCost} ft movement</span>}
-                    {targetable.has(zone.id) && <span className="encounter-zone-target">{targetLabel}</span>}
-                  </button>
+                     {!occupants.length && <span className="encounter-zone-occupants">Empty</span>}
+                     {moveCost !== undefined && <span className="encounter-zone-move">Reachable · {moveCost} ft movement</span>}
+                     {targetable.has(zone.id) && <span className="encounter-zone-target">{targetLabel}</span>}
+                     {canChooseZone(zone.id) && <span className="encounter-zone-action">{zoneAction}</span>}
+                   </button>
+                   {occupants.length > 0 && <ZoneTokens occupants={occupants} targets={preview} />}
+                  </div>
                 </Fragment>
               );
             })}
@@ -155,10 +194,14 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
       ) : (
         <ul className="encounter-zone-list" aria-label="Zones">
           {layout.zones.map((zone) => <li key={zone.id}>
-            <ZoneNotes combat={combat} zone={zone} />
+            <ZoneNotes combat={combat} zone={zone} targets={preview} />
             {viewer?.zoneId === zone.id && <p className="encounter-zone-you">You are here</p>}
             {reachable.has(zone.id) && <p className="small encounter-zone-move">Reachable · {reachable.get(zone.id)} ft movement</p>}
             {targetable.has(zone.id) && <p className="encounter-zone-target">{targetLabel}</p>}
+            {canChooseZone(zone.id) && <button type="button" className="ghost-button"
+              aria-pressed={preview?.selectedId === zone.id} onClick={() => selectZone(zone.id)}>
+              {zoneAction}: {zone.name}
+            </button>}
           </li>)}
         </ul>
       )}

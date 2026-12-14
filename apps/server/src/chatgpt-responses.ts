@@ -1,7 +1,6 @@
 import type { ChatGptModelSettings } from "@dnd/shared";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
 import { chatGptAccess, chatGptResource } from "./chatgpt-auth";
 import { env } from "./env";
 
@@ -9,7 +8,7 @@ type Message = { role: "user" | "assistant"; content: string };
 type Item = Record<string, unknown>;
 type DmTool = {
   description?: string;
-  parameters: z.ZodTypeAny;
+  inputSchema: z.ZodTypeAny;
   execute: (input: unknown) => Promise<unknown>;
 };
 const toolCallSchema = z.object({
@@ -105,7 +104,7 @@ async function requestFailure(response: Response) {
 }
 
 function jsonSchema(schema: z.ZodTypeAny) {
-  const { $schema, ...parameters } = zodToJsonSchema(schema, { $refStrategy: "none" });
+  const { $schema, ...parameters } = z.toJSONSchema(schema, { target: "draft-07", io: "input" });
   return parameters;
 }
 
@@ -188,7 +187,7 @@ export async function* streamWithChatGpt(
     type: "additional_tools",
     role: "developer",
     tools: Array.from(allowed, ([name, tool]) => ({
-      type: "function", name, description: tool.description, parameters: jsonSchema(tool.parameters), strict: false,
+      type: "function", name, description: tool.description, parameters: jsonSchema(tool.inputSchema), strict: false,
     })),
   }, ...history];
   const completedCalls = new Set<string>();
@@ -217,7 +216,7 @@ export async function* streamWithChatGpt(
       } catch {
         args = null;
       }
-      const parsed = tool?.parameters.safeParse(args);
+      const parsed = tool?.inputSchema.safeParse(args);
       const event = { toolCallId: call.call_id, toolName: call.name };
       yield { ...event, type: "tool-call", args };
       const result = tool && parsed?.success

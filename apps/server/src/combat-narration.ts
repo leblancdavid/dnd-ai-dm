@@ -52,8 +52,8 @@ export async function narrateCombat(
   const { beats } = env.dmMode === "chatgpt"
     ? await generateWithChatGpt(system, prompt, narrationSchema, { signal, schemaName: "combat_narration" })
     : (await generateObject({
-      model: openai(env.model), system, prompt, schema: narrationSchema,
-      maxTokens: 160 * actions.length, maxRetries: 0, abortSignal: signal,
+      model: openai.chat(env.model), system, prompt, schema: narrationSchema,
+      maxOutputTokens: 160 * actions.length, maxRetries: 0, abortSignal: signal,
     })).object;
   return new Map(beats.map(({ action, prose }) => [action, prose.replace(/\s+/g, " ")]));
 }

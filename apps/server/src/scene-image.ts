@@ -55,8 +55,8 @@ async function describeVisibleScene(passage: string, earlierNarration: string[])
     const result = env.dmMode === "chatgpt"
       ? await generateWithChatGpt(system, prompt, visualBriefSchema, { signal, schemaName: "scene_visual_brief" })
       : (await generateObject({
-        model: openai(env.model), schema: visualBriefSchema, system, prompt,
-        maxTokens: 180, maxRetries: 0, abortSignal: signal,
+        model: openai.chat(env.model), schema: visualBriefSchema, system, prompt,
+        maxOutputTokens: 180, maxRetries: 0, abortSignal: signal,
       })).object;
     return result.scene;
   } catch {

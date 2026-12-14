@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ABILITIES,
   ABILITY_LABELS,
@@ -44,9 +44,10 @@ interface Props {
   ownerName?: string | null;
   onEdit?: () => void;
   supplies?: ReactNode;
+  visible?: boolean;
 }
 
-export default function CharacterSheet({ character, armorClass = character.ac, wildShape, conditions = [], ownerName, onEdit, supplies }: Props) {
+export default function CharacterSheet({ character, armorClass = character.ac, wildShape, conditions = [], ownerName, onEdit, supplies, visible = true }: Props) {
   const preset = CLASS_PRESETS[character.className];
   const activeHealth = wildShape ?? character;
   const form = wildShapeStats(wildShape);
@@ -62,6 +63,43 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
   const preparedCap = prepareCapFor(character);
   const spellDc = spellSaveDC(character);
   const spellAttack = spellAttackBonus(character);
+  const slotUsage = slots.map((max, index) => Math.min(max, Math.max(0, character.slotsUsed[index] ?? 0)));
+  const slotKey = slotUsage.join(",");
+  const conditionKey = [...new Set(conditions)].sort().join(",");
+  const formKey = form?.name ?? "";
+  const [last, setLast] = useState(() => ({ hp: activeHealth.hp, formKey, slotKey, conditionKey }));
+  const [recentChanges, setRecentChanges] = useState<{ hp?: string; slots?: string[]; conditions?: string[] }>({});
+  if (last.hp !== activeHealth.hp || last.formKey !== formKey || last.slotKey !== slotKey || last.conditionKey !== conditionKey) {
+    const next = { ...recentChanges };
+    if (last.formKey !== formKey) next.hp = undefined;
+    else if (last.hp !== activeHealth.hp) next.hp = `${signed(activeHealth.hp - last.hp)} HP`;
+    if (last.slotKey !== slotKey) {
+      const before = last.slotKey ? last.slotKey.split(",").map(Number) : [];
+      next.slots = slotUsage.flatMap((used, index) => {
+        const delta = used - (before[index] ?? 0);
+        if (!delta) return [];
+        const label = character.className === "warlock" ? "Pact" : `Level ${index + 1}`;
+        return [`${label} · ${Math.abs(delta)} ${Math.abs(delta) === 1 ? "slot" : "slots"} ${delta > 0 ? "spent" : "restored"}`];
+      });
+    }
+    if (last.conditionKey !== conditionKey) {
+      const before = last.conditionKey ? last.conditionKey.split(",") : [];
+      next.conditions = [
+        ...conditions.filter((condition) => !before.includes(condition)).map((condition) => `Gained ${condition}`),
+        ...before.filter((condition) => !conditions.includes(condition)).map((condition) => `Cleared ${condition}`),
+      ];
+    }
+    setLast({ hp: activeHealth.hp, formKey, slotKey, conditionKey });
+    setRecentChanges(next);
+  }
+  const changes = [recentChanges.hp, ...(recentChanges.slots ?? []), ...(recentChanges.conditions ?? [])].filter(Boolean);
+  const hasChanges = changes.length > 0;
+  useEffect(() => {
+    if (!visible || !hasChanges) return;
+    const timer = window.setTimeout(() => setRecentChanges({}), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [hasChanges, recentChanges, visible]);
+  const traits = lineageTraitNotes(character.lineage);
   const pendingAsis = pendingAbilityIncreases(character);
   const feats = character.feats ?? [];
   const classAbilities = characterClassAbilityHelp(character);
@@ -102,6 +140,9 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
           {character.gender && ` · ${CHARACTER_GENDERS[character.gender].label}`}
           {ownerName ? ` · played by ${ownerName}` : ""}
         </p>
+        <div className="sheet-changes" role="status" aria-label="Recent character changes">
+          {hasChanges && <ul role="list">{changes.map((change) => <li key={change}>{change}</li>)}</ul>}
+        </div>
       </header>
 
       <div className="sheet-stats">
@@ -162,10 +203,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
           <div className="slot-rows">
             {slots.map((max, index) => {
               if (max === 0) return null;
-              const used = Math.min(
-                max,
-                Math.max(0, character.slotsUsed[index] ?? 0),
-              );
+              const used = slotUsage[index];
               return (
                 <div className="slot-row" key={index + 1}>
                   <span className="slot-level">L{index + 1}</span>

@@ -64,8 +64,8 @@ export async function describeSessionRecap(
       const result = env.dmMode === "chatgpt"
         ? await generateWithChatGpt(system, prompt, recapSchema, { signal, schemaName: "session_recap" })
         : (await generateObject({
-          model: openai(env.model), schema: recapSchema, system, prompt,
-          maxTokens: 350, maxRetries: 0, abortSignal: signal,
+          model: openai.chat(env.model), schema: recapSchema, system, prompt,
+          maxOutputTokens: 350, maxRetries: 0, abortSignal: signal,
         })).object;
       story = result.recap;
     } catch {

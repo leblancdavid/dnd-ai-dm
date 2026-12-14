@@ -1,5 +1,5 @@
 import { openai } from "@ai-sdk/openai";
-import { generateObject, NoObjectGeneratedError } from "ai";
+import { generateObject, NoObjectGeneratedError, TypeValidationError } from "ai";
 import {
   CAMPAIGN_LENGTH_LABELS,
   CAMPAIGN_SCOPE,
@@ -163,10 +163,12 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       scenario = useChatGpt
         ? await generateWithChatGpt(system, prompt, ScenarioSchema)
         : (await generateObject({
-          model: openai(env.model),
+          model: openai.chat(env.model),
           schema: ScenarioSchema,
+          // The campaign schema has optional fields. Validate the returned draft locally.
+          providerOptions: { openai: { strictJsonSchema: false } },
           temperature: 0.7,
-          maxTokens: 12_000,
+          maxOutputTokens: 12_000,
           system,
           prompt,
         })).object;
@@ -176,8 +178,9 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         continue;
       }
       if (!NoObjectGeneratedError.isInstance(error)) throw error;
-      feedback = error.cause instanceof z.ZodError
-        ? describeIssues(error.cause)
+      const cause = TypeValidationError.isInstance(error.cause) ? error.cause.cause : error.cause;
+      feedback = cause instanceof z.core.$ZodError
+        ? describeIssues(cause)
         : "The response was incomplete or did not match the required structure.";
       continue;
     }
@@ -208,6 +211,6 @@ function oneOffEncounterBrief(min: number, max: number, level: number): string {
   return `Finale adjusted XP targets at level ${level}: ${targets.join("; ")}. Start around Medium and tune the actual roster for survivability and opening burst.`;
 }
 
-function describeIssues(error: z.ZodError): string {
+function describeIssues(error: z.core.$ZodError): string {
   return error.issues.slice(0, 8).map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ");
 }

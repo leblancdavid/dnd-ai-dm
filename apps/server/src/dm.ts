@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto";
 import { openai } from "@ai-sdk/openai";
-import { streamText, tool } from "ai";
+import { isStepCount, streamText, tool, type ToolSet } from "ai";
 import {
   DEFAULT_STORY_DETAIL,
   DEFAULT_STORY_LANGUAGE,
@@ -99,7 +99,7 @@ export async function runDmTurn(args: SkillActions & {
     ...(recordQuestUpdate && {
       record_quest_update: tool({
         description: "Record a significant new public discovery or milestone under an existing active quest. Use a short, self-contained excerpt quoted directly from the public story you just narrated this turn.",
-        parameters: RecordQuestUpdateSchema,
+        inputSchema: RecordQuestUpdateSchema,
         execute: async ({ questId, kind, text: excerpt }) => {
           const note = QuestUpdateSchema.safeParse({ kind, text: storyNarration(excerpt).join(" ") });
           const narration = storyNarration(text).join(" ");
@@ -113,7 +113,7 @@ export async function runDmTurn(args: SkillActions & {
     ...(recordStoryCheckpoint && {
       record_story_checkpoint: tool({
         description: "Advance a main-story act using its zero-based milestone index and a short excerpt from the public outcome just narrated. For the final act's resolution, also quote the narrated epilogue and record whether the starting quest was completed or failed.",
-        parameters: RecordStoryCheckpointSchema,
+        inputSchema: RecordStoryCheckpointSchema,
         execute: async ({ index, stage, text: excerpt, epilogue, questStatus }) => {
           const note = storyNarration(excerpt).join(" ");
           const narration = storyNarrationParts(text);
@@ -207,11 +207,12 @@ export async function runDmTurn(args: SkillActions & {
   const stream = env.dmMode === "chatgpt"
     ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2])
     : streamText({
-      model: openai(env.model, { parallelToolCalls: false }),
+      model: openai.chat(env.model),
       system,
       messages,
-      tools: tools as never,
-      maxSteps: 6,
+      tools: tools as ToolSet,
+      stopWhen: isStepCount(6),
+      providerOptions: { openai: { parallelToolCalls: false } },
       temperature: 0.85,
     }).fullStream;
 
