@@ -44,5 +44,8 @@ export function revertWildShape(actor: Combatant): Combatant {
   if (!shape) return actor;
   const concentration = actor.concentration && shape.concentrationSaveModifier !== undefined
     ? { ...actor.concentration, saveModifier: shape.concentrationSaveModifier } : actor.concentration;
-  return { ...actor, hp: shape.normalHp, maxHp: shape.normalMaxHp, ac: shape.normalAc, concentration, wildShape: undefined };
+  return { ...actor, hp: shape.normalHp, maxHp: shape.normalMaxHp, ac: shape.normalAc,
+    concentration: shape.normalHp > 0 ? concentration : undefined, wildShape: undefined,
+    ...(shape.normalHp === 0 && { life: { status: "dying" as const, successes: 0, failures: 0 },
+      conditions: [...new Set([...actor.conditions, "unconscious"])] }) };
 }

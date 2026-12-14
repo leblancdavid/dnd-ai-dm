@@ -1,7 +1,8 @@
-import type { Combatant, LifeState } from "@dnd/shared";
+import { characterSupplies, type Character, type Combatant, type LifeState, type Lineage } from "@dnd/shared";
 import { defaultRng, rollD20, rollDie, type Rng } from "./dice";
 import { monsterStats } from "./bestiary";
 import { reliableTalentMinimum, skillCheckModifier, type SkilledCharacter } from "./skills";
+import { hasHalflingLuck } from "./lineages";
 
 interface Vitality extends Partial<Pick<Combatant, "kind" | "monsterKind">> {
   hp: number;
@@ -9,6 +10,9 @@ interface Vitality extends Partial<Pick<Combatant, "kind" | "monsterKind">> {
   life?: LifeState;
   timedEffects?: Combatant["timedEffects"];
   repeatingPoison?: Combatant["repeatingPoison"];
+  lineage?: Lineage | null;
+  supplies?: Character["supplies"];
+  relentlessEnduranceSpent?: true;
 }
 
 export function lifeAtZero(target: Vitality): LifeState | undefined {
@@ -43,11 +47,29 @@ export function damageHero<T extends Vitality>(target: T, amount: number, critic
   const remaining = target.hp - damage;
   if (remaining > 0) return { ...target, hp: remaining };
   if (-remaining >= target.maxHp) return { ...target, hp: 0, life: { status: "dead" } };
+  if (!life && target.lineage?.key === "half_orc" && !target.relentlessEnduranceSpent && !target.supplies?.relentlessEnduranceSpent) {
+    if (target.kind === "pc") return { ...target, hp: 1, relentlessEnduranceSpent: true };
+    const supplies = characterSupplies(target);
+    return { ...target, hp: 1, supplies: { ...supplies, revision: supplies.revision + 1, relentlessEnduranceSpent: true } };
+  }
   return {
     ...target,
     hp: 0,
     life: life ? addFailures(life, critical ? 2 : 1) : { status: "dying", successes: 0, failures: 0 },
   };
+}
+
+export function syncHeroVitality(character: Character, actor: Combatant): Character {
+  if (actor.wildShape) {
+    const hp = Math.min(character.maxHp, actor.wildShape.normalHp);
+    return hp === character.hp ? character : { ...character, hp, life: lifeAtZero({ hp, maxHp: character.maxHp }) };
+  }
+  const enduranceSpent = actor.relentlessEnduranceSpent && !character.supplies?.relentlessEnduranceSpent;
+  const hp = actor.aid ? Math.min(character.maxHp, actor.hp) : actor.hp;
+  if (!enduranceSpent && character.hp === hp && equalLife(character, actor)) return character;
+  const supplies = characterSupplies(character);
+  return { ...character, hp, life: actor.life,
+    ...(enduranceSpent && { supplies: { ...supplies, revision: supplies.revision + 1, relentlessEnduranceSpent: true } }) };
 }
 
 export function healingBlocked(target: Pick<Vitality, "timedEffects" | "repeatingPoison" | "kind" | "monsterKind">): boolean {
@@ -62,26 +84,30 @@ export function healHero<T extends Vitality>(target: T, amount: number): T {
   return hp > 0 ? { ...target, hp, life: undefined } : target;
 }
 
-export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultRng, modifier = 0) {
+export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultRng, modifier = 0, advantage = false) {
   const life = lifeAtZero(target);
   if (life?.status !== "dying") return null;
-  const natural = rollDie(20, rng);
-  if (natural === 20) return { natural, target: healHero(target, 1) };
+  const rolled = rollD20(modifier, advantage ? "advantage" : "normal", rng, undefined, hasHalflingLuck(target.lineage));
+  const { natural } = rolled;
+  const faces = advantage ? { roll: rolled } : {};
+  if (natural === 20) return { natural, ...faces, target: healHero(target, 1) };
   if (natural === 1 || natural + modifier < 10) {
-    return { natural, target: { ...target, life: addFailures(life, natural === 1 ? 2 : 1) } };
+    return { natural, ...faces, target: { ...target, life: addFailures(life, natural === 1 ? 2 : 1) } };
   }
   const successes = life.successes + 1;
   const next: LifeState = successes >= 3 ? { status: "stable" } : { ...life, successes };
-  return { natural, target: { ...target, life: next } };
+  return { natural, ...faces, target: { ...target, life: next } };
 }
 
-export function describeDeathSave(name: string, natural: number, target: Vitality, auraBonus = 0): string {
+export function describeDeathSave(name: string, natural: number, target: Vitality, auraBonus = 0, spellBonus = 0): string {
   const life = lifeAtZero(target);
   const result = !life ? "regains 1 HP"
     : life.status === "dead" ? "dies"
     : life.status === "stable" ? "stabilizes at 0 HP"
     : `${life.successes} successes and ${life.failures} failures`;
-  const roll = auraBonus ? `${natural} + ${auraBonus} from Aura of Protection = ${natural + auraBonus}` : String(natural);
+  const modifiers = (auraBonus ? ` + ${auraBonus} from Aura of Protection` : "") +
+    (spellBonus > 0 ? ` + ${spellBonus} from spell effects` : spellBonus < 0 ? ` − ${-spellBonus} from spell effects` : "");
+  const roll = modifiers ? `${natural}${modifiers} = ${natural + auraBonus + spellBonus}` : String(natural);
   return `${name} rolls ${roll} on a death saving throw — ${result}.`;
 }
 
@@ -92,7 +118,7 @@ export function tryStabilize<T extends Vitality>(
 ) {
   if (!isDying(target)) return null;
   const modifier = skillCheckModifier(medic, "medicine");
-  const roll = rollD20(modifier, "normal", rng, reliableTalentMinimum(medic, "medicine"));
+  const roll = rollD20(modifier, "normal", rng, reliableTalentMinimum(medic, "medicine"), hasHalflingLuck(medic.lineage));
   const dc = 10;
   const success = roll.total >= dc;
   const next = success ? stabilizeHero(target) ?? target : target;

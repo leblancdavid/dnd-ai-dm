@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import type { CombatState } from "@dnd/shared";
-import { encounterDestinations, encounterIllumination, isDifficultArea } from "@dnd/rules-engine";
+import { SPELLS, encounterDestinations, encounterIllumination, isDifficultArea, zoneDarkness, zoneObscured } from "@dnd/rules-engine";
 import type { CombatTargetPreview } from "./CombatActionsPanel";
 import CombatantToken from "./CombatantToken";
 import FieldMark from "./FieldMark";
@@ -36,12 +36,15 @@ function coverLabel(zone: Zone) {
 
 function ZoneNotes({ combat, zone, targets }: { combat: CombatState; zone: Zone; targets?: CombatTargetPreview }) {
   const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
-  const illumination = zone.darkness && encounterIllumination(combat, zone.id);
+  const darkness = zoneDarkness(combat, zone.id);
+  const illumination = encounterIllumination(combat, zone.id);
+  const spells = [...new Set(combat.spellAreas?.filter(({ zoneIds }) => zoneIds.includes(zone.id)).map(({ spell }) => spell))];
   const terrain = [
     zone.exit && "Exit",
     coverLabel(zone),
-    zone.obscured && "Heavily obscured",
-    illumination ? `${illumination} light` : zone.darkness && `${zone.darkness} darkness`,
+    zoneObscured(combat, zone.id) && "Heavily obscured",
+    darkness === "magical" ? "Magical darkness" : illumination ? `${illumination} light` : darkness && "Natural darkness",
+    ...spells.map((key) => SPELLS[key].name),
     zone.snowy && "Snow",
     zone.sunlight && "Sunlight",
     zone.underwater && "Underwater",

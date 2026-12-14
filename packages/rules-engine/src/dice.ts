@@ -98,9 +98,12 @@ export function rollD20(
   mode: RollMode = "normal",
   rng: Rng = defaultRng,
   minimumFace?: number,
+  lucky = false,
 ): D20Result {
-  const a = rollDie(20, rng);
-  const b = mode === "normal" ? null : rollDie(20, rng);
+  let a = rollDie(20, rng);
+  let b = mode === "normal" ? null : rollDie(20, rng);
+  if (lucky && a === 1) a = rollDie(20, rng);
+  else if (lucky && b === 1) b = rollDie(20, rng);
   const natural = b === null ? a : mode === "advantage" ? Math.max(a, b) : Math.min(a, b);
   const discarded = b === null ? null : mode === "advantage" ? Math.min(a, b) : Math.max(a, b);
   const effectiveFace = Math.max(natural, minimumFace ?? 1);
@@ -121,9 +124,10 @@ export function abilityCheck(args: {
   mode?: RollMode;
   rng?: Rng;
   minimumFace?: number;
+  lucky?: boolean;
 }): CheckResult {
   const { modifier, dc, mode = "normal", rng = defaultRng, minimumFace } = args;
-  const roll = rollD20(modifier, mode, rng, minimumFace);
+  const roll = rollD20(modifier, mode, rng, minimumFace, args.lucky);
   const criticalSuccess = roll.natural === 20;
   const criticalFailure = (roll.effectiveFace ?? roll.natural) === 1;
   const success = criticalSuccess || (!criticalFailure && roll.total >= dc);
@@ -144,9 +148,10 @@ export function savingThrow(args: {
   dc: number;
   mode?: RollMode;
   rng?: Rng;
+  lucky?: boolean;
 }): SavingThrowResult {
   const { modifier, dc, mode = "normal", rng = defaultRng } = args;
-  const roll = rollD20(modifier, mode, rng);
+  const roll = rollD20(modifier, mode, rng, undefined, args.lucky);
   return { ...roll, dc, success: roll.total >= dc };
 }
 
@@ -167,13 +172,14 @@ export function rollAttack(args: {
   mode?: RollMode;
   rng?: Rng;
   criticalOnHit?: boolean;
+  lucky?: boolean;
 }): AttackRollResult {
   const { attackBonus, targetAc, damage, mode = "normal", rng = defaultRng } = args;
-  return resolveRolledAttack(rollD20(attackBonus, mode, rng), targetAc, damage, rng, args.criticalOnHit);
+  return resolveRolledAttack(rollD20(attackBonus, mode, rng, undefined, args.lucky), targetAc, damage, rng, args.criticalOnHit);
 }
 
-export function attackHits(attack: D20Result, targetAc: number): boolean {
-  return attack.natural === 20 || (attack.natural !== 1 && attack.total >= targetAc);
+export function attackHits(attack: D20Result, targetAc: number, criticalThreshold = 20): boolean {
+  return attack.natural >= criticalThreshold || (attack.natural !== 1 && attack.total >= targetAc);
 }
 
 export function resolveRolledAttack(
@@ -182,22 +188,27 @@ export function resolveRolledAttack(
   damage: string,
   rng: Rng = defaultRng,
   criticalOnHit = false,
+  options?: { criticalThreshold?: number; rerollWeaponDice?: boolean },
 ): AttackRollResult {
   const criticalMiss = attack.natural === 1;
-  const hit = attackHits(attack, targetAc);
-  const critical = hit && (attack.natural === 20 || criticalOnHit);
+  const threshold = options?.criticalThreshold ?? 20;
+  const hit = attackHits(attack, targetAc, threshold);
+  const critical = hit && (attack.natural >= threshold || criticalOnHit);
 
-  const damageRoll = hit ? rollAttackDamage(damage, critical, rng) : null;
+  const damageRoll = hit ? rollAttackDamage(damage, critical, rng, options?.rerollWeaponDice) : null;
 
   return { attack, targetAc, hit, critical, criticalMiss, damage: damageRoll };
 }
 
-export function rollAttackDamage(damage: string, critical: boolean, rng: Rng = defaultRng): Roll {
+export function rollAttackDamage(damage: string, critical: boolean, rng: Rng = defaultRng, rerollLow = false): Roll {
   if (/^\d{1,3}$/.test(damage)) return fixedRoll(Number(damage));
   const parsed = parseDice(damage);
   if (!parsed) throw new Error(`Invalid damage expression "${damage}". Use NdM+L, e.g. 1d8+3.`);
   const diceCount = critical ? parsed.count * 2 : parsed.count;
-  return rollDice(diceCount, parsed.sides, parsed.modifier, rng);
+  const roll = rollDice(diceCount, parsed.sides, parsed.modifier, rng);
+  if (!rerollLow) return roll;
+  const rolls = roll.rolls.map((face) => face <= 2 ? rollDie(parsed.sides, rng) : face);
+  return { ...roll, rolls, total: rolls.reduce((sum, face) => sum + face, parsed.modifier) };
 }
 
 export function abilityModifier(score: number): number {

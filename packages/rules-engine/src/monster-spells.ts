@@ -1,8 +1,8 @@
 import type { Combatant, CombatState } from "@dnd/shared";
 import { isUndeadOrConstruct, type Monster } from "./bestiary";
 import { spellAreaOrigins } from "./combat";
-import { canSeeCombatant, encounterEffectDistance, hasClearPath, isHiddenFrom } from "./encounter-layout";
-import { SPELLS, spellRangeFeet, spellUsesZones, type Spell } from "./spells";
+import { canSeeCombatant, encounterEffectDistance, hasClearPath, isHiddenFrom, isSilenced } from "./encounter-layout";
+import { SPELLS, hasVerbalComponent, spellRangeFeet, spellUsesZones, type Spell } from "./spells";
 
 export interface MonsterSpellChoice {
   spell: Spell;
@@ -34,6 +34,7 @@ export function monsterSpellOptions(
   if (!stats.spellcasting || state.turn?.monsterAttacks) return options;
   for (const key of stats.spellcasting.prepared) {
     const spell = SPELLS[key];
+    if (isSilenced(state, caster) && hasVerbalComponent(spell)) continue;
     if (spell.group && !spell.condition && spell.group.kind !== "darts") continue;
     const bonus = spell.castingTime === "bonus action";
     if (bonus ? state.turn?.bonusSpell || state.turn?.bonusActionUsed : state.turn?.action) continue;

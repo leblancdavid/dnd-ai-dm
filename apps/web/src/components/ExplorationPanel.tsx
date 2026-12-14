@@ -3,6 +3,9 @@ import {
   ExplorationKindSchema,
   EXPLORATION_LABELS,
   GearKeySchema,
+  ItemQuantitySchema,
+  MAX_ITEM_QUANTITY,
+  TRACKED_ITEMS,
   explorationSource,
   type CampaignPlan,
   type CampaignPlayView,
@@ -10,6 +13,7 @@ import {
   type Character,
 } from "@dnd/shared";
 import { gearName } from "@dnd/rules-engine";
+import TrackedItemOptions from "./TrackedItemOptions";
 
 interface Props {
   progress: CampaignPlayView["progress"];
@@ -24,6 +28,7 @@ export default function ExplorationPanel({ progress, plan, characters, disabled,
   const [note, setNote] = useState("");
   const [recipient, setRecipient] = useState("");
   const [rewardItem, setRewardItem] = useState("");
+  const [rewardQuantity, setRewardQuantity] = useState("1");
   const [hazardTarget, setHazardTarget] = useState("");
   const [difficulty, setDifficulty] = useState(12);
   const [damageDice, setDamageDice] = useState(1);
@@ -40,10 +45,13 @@ export default function ExplorationPanel({ progress, plan, characters, disabled,
     });
   });
   const selected = choices.find(({ id }) => id === choice);
+  const trackedReward = TRACKED_ITEMS.has(rewardItem);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (disabled || !selected || (!selected.source.text && !note.trim())) return;
+    const quantity = ItemQuantitySchema.safeParse(Number(rewardQuantity));
+    if (trackedReward && !quantity.success) return;
     if (await onUpdate({
       kind: "exploration",
       entry: selected.kind,
@@ -53,7 +61,9 @@ export default function ExplorationPanel({ progress, plan, characters, disabled,
       ...(selected.kind === "reward" && rewardItem && recipient
         ? rewardItem === "healing-potion"
           ? { potionRecipientId: recipient }
-          : { gearReward: { item: GearKeySchema.parse(rewardItem), recipientId: recipient } }
+          : trackedReward && quantity.success
+            ? { inventoryReward: { item: rewardItem, recipientId: recipient, quantity: quantity.data } }
+            : { gearReward: { item: GearKeySchema.parse(rewardItem), recipientId: recipient } }
         : {}),
       ...(selected.kind === "trap" && hazardTarget ? {
         hazard: { targetId: hazardTarget, dexteritySaveDc: difficulty, damageDice },
@@ -63,6 +73,7 @@ export default function ExplorationPanel({ progress, plan, characters, disabled,
       setNote("");
       setRecipient("");
       setRewardItem("");
+      setRewardQuantity("1");
       setHazardTarget("");
     }
   }
@@ -79,6 +90,7 @@ export default function ExplorationPanel({ progress, plan, characters, disabled,
             setNote("");
             setRecipient("");
             setRewardItem("");
+            setRewardQuantity("1");
             setHazardTarget("");
           }}>
             <option value="">Choose an entry</option>
@@ -98,13 +110,26 @@ export default function ExplorationPanel({ progress, plan, characters, disabled,
         {selected?.kind === "reward" && characters.length > 0 && (
           <>
             <label className="field">
-              <span>Usable item</span>
-              <select value={rewardItem} disabled={disabled} onChange={(event) => setRewardItem(event.target.value)}>
+              <span>Reward item</span>
+              <select value={rewardItem} disabled={disabled} onChange={(event) => {
+                setRewardItem(event.target.value);
+                setRewardQuantity("1");
+              }}>
                 <option value="">Record the reward only</option>
-                <option value="healing-potion">Potion of Healing</option>
-                {GearKeySchema.options.map((item) => <option key={item} value={item}>{gearName(item)}</option>)}
+                <optgroup label="Usable and equippable">
+                  <option value="healing-potion">Potion of Healing</option>
+                  {GearKeySchema.options.map((item) => <option key={item} value={item}>{gearName(item)}</option>)}
+                </optgroup>
+                <TrackedItemOptions />
               </select>
             </label>
+            {trackedReward && (
+              <label className="field">
+                <span>Quantity · use adjudicated at the table</span>
+                <input type="number" min={1} max={MAX_ITEM_QUANTITY} value={rewardQuantity} required disabled={disabled}
+                  onChange={(event) => setRewardQuantity(event.target.value)} />
+              </label>
+            )}
             {rewardItem && (
               <label className="field">
                 <span>Recipient</span>

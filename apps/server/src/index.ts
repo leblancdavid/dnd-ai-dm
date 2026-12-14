@@ -50,6 +50,8 @@ import {
   CombatReactionInputSchema,
   TakeFeatSchema,
   ChooseExpertiseSchema,
+  ChooseMartialTrainingSchema,
+  ChooseDivineDomainSchema,
   UpdateCharacterSchema,
   UpdatePlayerSchema,
   UseSuppliesSchema,
@@ -106,6 +108,13 @@ import {
   applyAbilityIncrease,
   applyFeat,
   chooseExpertise,
+  chooseMartialTraining,
+  canChooseLifeDomain,
+  normalizePreparedSpells,
+  resolveAllocatedHealing,
+  hasBeaconOfHope,
+  armorImposesStealthDisadvantage,
+  untrainedCheckBonus,
   automaticallyFailsCombatSave,
   awardXp,
   balanceEncounter,
@@ -113,6 +122,14 @@ import {
   canRageThroughSurprise,
   bonusHideFeature,
   auraOfProtectionBonus,
+  syncHeroVitality,
+  hasHalflingLuck,
+  combatSavingThrow,
+  breakInvisibility,
+  isSilenced,
+  resolveEntangleEscape,
+  wildShapeAbilityModifier,
+  abilityModifier,
   healingBlocked,
   characterWeapon,
   characterSpells,
@@ -121,6 +138,7 @@ import {
   combatOutcome,
   combatSaveMode,
   describeConditionSave,
+  describeAcidArrow,
   conditionSaveName,
   reconcileSpellConditions,
   combatTurn,
@@ -130,7 +148,8 @@ import {
   dashTurn,
   describeDeathSave,
   describeAmbush,
-  equalLife,
+  resolveBreathWeapon,
+  describeDamageEffects,
   encounterLayout,
   encounterDistance,
   encounterSceneParty,
@@ -173,7 +192,6 @@ import {
   rollDeathSave,
   rollEncounterLoot,
   rollCombatHide,
-  savingThrow,
   savingThrowModifier,
   searchForHidden,
   skillCheckModifier,
@@ -643,7 +661,8 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
           skill: pendingCheck.check.skill,
           modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill),
           advantage: pendingCheck.check.advantage,
-          disadvantage: pendingCheck.check.disadvantage,
+          disadvantage: pendingCheck.check.disadvantage || (pendingCheck.check.skill === "stealth" &&
+            Boolean(checkingHero.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(checkingHero)),
         } : undefined,
         timer: canSeeQuestion && decision.timer ? { ...decision.timer, serverTime: Date.now() } : undefined,
       } : null,
@@ -657,6 +676,8 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
       pinnedQuestId: !hideOpening && progress.quests.some(({ id, status }) => status === "active" && id === progress.pinnedQuestId)
         ? progress.pinnedQuestId : undefined,
       elapsedMinutes: progress.elapsedMinutes,
+      activityMinutes: progress.activityMinutes,
+      explorationSpells: hideOpening ? undefined : progress.explorationSpells,
       exploration: progress.exploration,
       ...(role === "dm" && play.plan && { storyStages: campaignStoryStages(play.plan, progress) }),
     },
@@ -680,11 +701,11 @@ function playBlocked(campaignId: string, allowEmptyAutomatic = false): string | 
 
 function syncPartyHp(campaignId: string, combat: CombatState): void {
   for (const combatant of combat.combatants) {
-    if (combatant.kind !== "pc" || combatant.wildShape) continue;
+    if (combatant.kind !== "pc") continue;
     const character = getCharacterById(combatant.id);
-    if (character && (character.hp !== combatant.hp || !equalLife(character, combatant))) {
-      updateCharacter({ ...character, hp: combatant.hp, life: combatant.life });
-    }
+    if (!character) continue;
+    const updated = syncHeroVitality(character, combatant);
+    if (updated !== character) updateCharacter(updated);
   }
 }
 
@@ -1026,13 +1047,13 @@ function combatOutcomeMessage(campaignId: string, outcome: "victory" | "defeat" 
 }
 
 function deathSaveMessage(campaignId: string, save: NonNullable<ReturnType<typeof resolveCombatDeathSave>>): ChatMessage {
-  const { target, natural, auraBonus } = save;
+  const { target, natural, auraBonus, spellBonus, roll } = save;
   return {
-    ...dmMessage(campaignId, describeDeathSave(target.name, natural, target, auraBonus)),
+    ...dmMessage(campaignId, describeDeathSave(target.name, natural, target, auraBonus, spellBonus)),
     toolEvents: [{
       name: "death_save",
       input: { characterId: target.id },
-      result: { natural, ...(auraBonus && { auraBonus }), hp: target.hp, life: target.life },
+      result: { natural, ...(auraBonus && { auraBonus }), ...(spellBonus && { spellBonus }), ...(roll && { roll }), hp: target.hp, life: target.life },
     }],
   };
 }
@@ -1112,6 +1133,8 @@ function persistMonsterTurn(
     messages.push(message);
   }
   if (saves) messages.push(saves);
+  const acid = acidArrowMessage(campaignId, result.acidArrow);
+  if (acid) messages.push(acid);
   const legendary = legendaryAttackMessage(campaignId, result.legendaryAttacks);
   if (legendary) messages.push(legendary);
   if (result.outcome !== "ongoing") {
@@ -1123,6 +1146,11 @@ function persistMonsterTurn(
     for (const message of messages) insertCombatMessage(message, combat, message !== reactionPrompt);
   });
   publishCombatMessages(campaignId, messages, result.state, result.outcome, true);
+}
+
+function acidArrowMessage(campaignId: string, effect: MonsterTurnResult["acidArrow"]): ChatMessage | null {
+  return effect ? { ...dmMessage(campaignId, describeAcidArrow(effect)),
+    toolEvents: [{ name: "acid_arrow_damage", input: { targetId: effect.targetId }, result: effect }] } : null;
 }
 
 function conditionSaveMessage(campaignId: string, saves: MonsterTurnResult["conditionSaves"]): ChatMessage | null {
@@ -1739,7 +1767,13 @@ async function runTurnChain(
       if (playback) broadcastTurn(campaignId);
       const updatedPlay = checkPlay ?? scenePlay ?? (updatedProgress && getCampaignPlay(campaignId));
       if (updatedPlay) {
-        if (updatedProgress) updatedPlay.progress = updatedProgress;
+        if (updatedProgress) {
+          const saved = campaignProgress(updatedPlay);
+          updatedPlay.progress = {
+            ...updatedProgress, activityMinutes: saved.activityMinutes, explorationSpells: saved.explorationSpells,
+            revision: saved.revision + updatedProgress.revision - progress.revision,
+          };
+        }
         commitPlayUpdate(campaignId, updatedPlay, message);
       } else {
         insertStoryMessage(message);
@@ -3094,7 +3128,15 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
     setPlayerCharacter(character.playerId, null);
     clearPlayerReady(auth.campaign.id, character.playerId);
   }
-  deleteCharacter(character.id);
+   inTransaction(() => {
+     const play = getCampaignPlay(auth.campaign.id);
+     const progress = campaignProgress(play);
+     const remaining = progress.explorationSpells?.filter(({ casterId }) => casterId !== character.id);
+     if (remaining?.length !== progress.explorationSpells?.length) {
+       saveCampaignPlay(auth.campaign.id, { ...play, progress: { ...progress, revision: progress.revision + 1, explorationSpells: remaining } });
+     }
+     deleteCharacter(character.id);
+   });
   touchCampaign(auth.campaign.id);
   broadcast(auth.campaign.id, {
     type: "players",
@@ -3294,6 +3336,49 @@ app.post("/api/table/characters/:id/expertise", async (request, reply) => {
   touchCampaign(campaignId);
   broadcastState(campaignId);
   return result.character;
+});
+
+app.post("/api/table/characters/:id/martial-training", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
+    return reply.code(409).send({ error: "Choose martial training outside combat once the turn has resolved." });
+  }
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== campaignId) return reply.code(404).send({ error: "Character not found." });
+  if (auth.player.role !== "dm" && character.playerId !== auth.player.id) {
+    return reply.code(403).send({ error: "You can only choose martial training for your own character." });
+  }
+  const result = chooseMartialTraining(character, ChooseMartialTrainingSchema.parse(request.body));
+  if (!result.ok) return reply.code(409).send({ error: result.error });
+  updateCharacter(result.character);
+  touchCampaign(campaignId);
+  broadcastState(campaignId);
+  return result.character;
+});
+
+app.post("/api/table/characters/:id/divine-domain", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
+    return reply.code(409).send({ error: "Choose a divine domain outside combat once the turn has resolved." });
+  }
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== campaignId) return reply.code(404).send({ error: "Character not found." });
+  if (auth.player.role !== "dm" && character.playerId !== auth.player.id) {
+    return reply.code(403).send({ error: "You can only choose a divine domain for your own character." });
+  }
+  const { domain } = ChooseDivineDomainSchema.parse(request.body);
+  if (!canChooseLifeDomain(character)) return reply.code(409).send({ error: "Only clerics without a domain can choose Life." });
+  const trained = normalizePreparedSpells({ ...character, divineDomain: domain });
+  updateCharacter(trained);
+  touchCampaign(campaignId);
+  broadcastState(campaignId);
+  return trained;
 });
 
 app.post(
@@ -3520,19 +3605,21 @@ app.post("/api/table/spells/message", async (request, reply) => {
     const actor = currentCombatant(combat);
     const recipient = combat.combatants.find(({ id }) => id === target.id);
     const turn = combatTurn(combat);
-    if (actor?.id !== caster.id || input.turnId !== turn.id || !canTakeCombatAction(actor) ||
+     if (actor?.id !== caster.id || input.turnId !== turn.id || !canTakeCombatAction(actor) ||
       actor.rage || actor.wildShape || pendingCombatReaction(combat) || turn.proposal) {
       return reply.code(409).send({ error: "Cast Message on your turn when no combat prompt is pending." });
     }
-    const marker = combat.combatants.find(({ kind }) => kind === "monster")?.id;
-    if (!marker || !recipient || recipient.withdrawn || recipient.hp <= 0 ||
+     const marker = combat.combatants.find(({ kind }) => kind === "monster")?.id;
+     if (isSilenced(combat, actor)) return reply.code(409).send({ error: "Message cannot be cast inside Silence." });
+     if (!marker || !recipient || recipient.withdrawn || recipient.hp <= 0 || isSilenced(combat, recipient) ||
       combatConditions(recipient).some((condition) => condition === "deafened" || condition === "unconscious") ||
       (encounterDistance(combat, actor, recipient) ?? 0) > 120) {
       return reply.code(409).send({ error: "Choose a player character in the encounter who can hear and is within 120 feet." });
     }
     const spent = spendCombatAction(turn, SPELLS.message);
     if (!spent.ok) return reply.code(409).send({ error: spent.error });
-    next = { ...combat, turn: spent.turn };
+    next = { ...combat, turn: spent.turn, combatants: combat.combatants.map((candidate) =>
+      candidate.id === actor.id ? breakInvisibility(candidate) : candidate) };
     window = { kind: "combat", round: combat.round, marker };
   } else {
     if (input.turnId || !samePartyScene(caster, target, play.session.partyScenes)) {
@@ -3833,8 +3920,10 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const auraBonus = auraOfProtectionBonus(combat, target);
     const modifier = savingThrowModifier(character, pending.ability, target) + auraBonus + (resistance.roll?.total ?? 0);
     const save = automaticFailure ? null :
-      savingThrow({ modifier, dc, mode: combatSaveMode(target, pending.ability, pending.againstPoison ? "poison" : undefined) });
-    const result = save ? `d20 ${save.natural}${formatModifier(modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}.`
+      combatSavingThrow(combat, target, { modifier, dc, mode: combatSaveMode(target, pending.ability,
+        pending.againstPoison ? "poison" : pending.magical ? "spell" : undefined,
+        false, pending.againstCharm ? "charmed" : undefined, pending.magical), lucky: hasHalflingLuck(character.lineage) });
+    const result = save ? `d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}.`
       : `automatically fails (DC ${dc}).`;
     const bonuses = (resistance.roll ? ` Resistance adds ${resistance.roll.total}.` : "") +
       (save && auraBonus ? ` Aura of Protection adds ${auraBonus}.` : "");
@@ -4027,7 +4116,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (!spent.ok) return { error: spent.error };
       persistCombat(campaignId, { ...combat, turn: spent.turn, combatants: combat.combatants.map((candidate) =>
         candidate.id === target.id ? wakeCreature(candidate) : candidate) });
-      message = dmMessage(campaignId, `${actor.name} shakes ${target.name} awake.`);
+       message = dmMessage(campaignId, `${actor.name} shakes ${target.name} ${target.spellConditions?.some(({ spell }) => spell === "hypnotic_pattern") ? "out of the pattern's trance" : "awake"}.`);
     } else if (input.kind === "detach-stirge") {
       const target = attachedStirgesInReach(combat, actor).find(({ id }) => id === input.targetId);
       if (!target) return { error: "Choose an attached stirge within 5 feet." };
@@ -4061,12 +4150,13 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       outcomeState = advanced.state;
       persistCombat(campaignId, advanced.state);
       const saves = conditionSaveMessage(campaignId, advanced.conditionSaves);
-      const legendary = legendaryAttackMessage(campaignId, advanced.legendaryAttacks);
-      message = saves ?? legendary ?? dmMessage(campaignId, "");
-      if (saves && legendary) {
-        message.content += ` ${legendary.content}`;
-        message.toolEvents.push(...legendary.toolEvents);
-      }
+       const turnMessages = [saves, acidArrowMessage(campaignId, advanced.acidArrow),
+         legendaryAttackMessage(campaignId, advanced.legendaryAttacks)].filter((entry): entry is ChatMessage => entry !== null);
+       message = turnMessages.shift() ?? dmMessage(campaignId, "");
+       for (const entry of turnMessages) {
+         message.content += ` ${entry.content}`;
+         message.toolEvents.push(...entry.toolEvents);
+       }
       if (actor.surprised) message.content = `${actor.name} is surprised and cannot act this turn. ${message.content}`.trimEnd();
     } else if (input.kind === "move" || input.kind === "retreat") {
       if (input.expectedMovementSpent !== (combat.turn?.movementSpent ?? 0)) {
@@ -4178,6 +4268,19 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           candidate.id === actor.id ? { ...candidate, emptyBodyExpiresRound: combat.round + 10 } : candidate),
       });
       message = dmMessage(campaignId, `${actor.name} uses Empty Body and becomes invisible for 1 minute.`);
+    } else if (input.kind === "breath-weapon") {
+      const result = resolveBreathWeapon(combat, actor, character, input.aim, heroCombatSave);
+      if (!result.ok) return { error: result.error };
+      updateCharacter(result.character);
+      outcomeState = result.state;
+      outcome = combatOutcome(outcomeState);
+      persistCombat(campaignId, { ...outcomeState, active: outcome === "ongoing" });
+      const effects = result.affected.map((target) => `${target.name} takes ${target.damage} ${result.damageType} damage.` +
+        describeDamageEffects(target.name, target, !getCharacterById(target.targetId)));
+      message = {
+        ...dmMessage(campaignId, `${actor.name} uses Breath Weapon. ${effects.join(" ")}`),
+        toolEvents: [{ name: "breath-weapon", input, result: { damageRoll: result.damageRoll, dc: result.dc, targets: result.affected } }],
+      };
     } else if (input.kind === "turn-undead") {
       const result = resolveTurnUndead(combat, character);
       if (!result.ok) return { error: result.error };
@@ -4198,10 +4301,12 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (healingBlocked(target)) return { error: "Chill Touch prevents that hero from regaining HP." };
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      const result = layOnHands(character, target.wildShape ? { ...recipient, hp: target.hp, maxHp: target.maxHp } : recipient, input.points);
-      if (!result.ok) return { error: result.error };
-      updateCharacter(result.caster);
-      if (result.target.id !== character.id && !target.wildShape) updateCharacter(result.target);
+       const temporaryHealth = target.wildShape || target.aid;
+       const result = layOnHands({ ...character, hp: actor.hp, maxHp: actor.maxHp },
+         temporaryHealth ? { ...recipient, hp: target.hp, maxHp: target.maxHp } : recipient, input.points);
+       if (!result.ok) return { error: result.error };
+       updateCharacter({ ...result.caster, hp: Math.min(character.maxHp, result.caster.hp), maxHp: character.maxHp });
+       if (result.target.id !== character.id && !temporaryHealth) updateCharacter(result.target);
       persistCombat(campaignId, {
         ...combat,
         turn: spent.turn,
@@ -4212,7 +4317,23 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ...dmMessage(campaignId, `${actor.name} uses Lay on Hands to restore ${input.points} HP to ${target.name}.`),
         toolEvents: [{ name: "lay-on-hands", input, result: { hpRestored: input.points } }],
       };
-    } else if (input.kind === "rage" || input.kind === "end-rage" || input.kind === "inspire") {
+     } else if (input.kind === "allocate-healing") {
+       if (input.source === "preserve_life") {
+         const result = resolveAllocatedHealing(combat, character, input.source, input.allocations);
+         if (!result.ok) return { error: result.error };
+         updateCharacter(result.character);
+         persistCombat(campaignId, result.state);
+         message = {
+           ...dmMessage(campaignId, `${actor.name} uses Preserve Life. ${result.targets.map(({ name, recovered }) => `${name} regains ${recovered} HP.`).join(" ")}`),
+           toolEvents: [{ name: "preserve_life", input, result: { targets: result.targets } }],
+         };
+       } else {
+         const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, actor.id);
+         const result = buildTools(context).cast_spell.resolve({ spell: "mass_heal", healingAllocations: input.allocations });
+         if (!result.ok) return { error: result.error };
+         message = { ...dmMessage(campaignId, result.summary), toolEvents: [{ name: "cast_spell", input, result }] };
+       }
+     } else if (input.kind === "rage" || input.kind === "end-rage" || input.kind === "inspire") {
       const spent = spendBonusAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
       if (input.kind === "inspire") {
@@ -4259,16 +4380,17 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const currentTurn = combatTurn(combat);
       const spent = input.kind === "second-wind" ? spendBonusAction(currentTurn) : spendCombatAction(currentTurn);
       if (!spent.ok) return { error: spent.error };
-      const result = useSupplies(character, { kind: input.kind, revision: characterSupplies(character).revision });
+       const result = useSupplies({ ...character, hp: actor.hp, maxHp: actor.maxHp },
+         { kind: input.kind, revision: characterSupplies(character).revision }, hasBeaconOfHope(actor) ? () => 1 - Number.EPSILON : undefined);
       if (!result.ok) return { error: result.error };
-      updateCharacter(result.target);
+       updateCharacter({ ...result.target, hp: Math.min(character.maxHp, result.target.hp), maxHp: character.maxHp });
       persistCombat(campaignId, {
         ...combat,
         turn: spent.turn,
         combatants: combat.combatants.map((candidate) =>
           candidate.id === actor.id ? withCombatantVitality(candidate, result.target) : candidate),
       });
-      const hpRestored = result.target.hp - character.hp;
+       const hpRestored = result.target.hp - actor.hp;
       message = {
         ...dmMessage(campaignId, `${character.name} ${result.action} and regains ${hpRestored} HP.`),
         toolEvents: [{ name: input.kind, input, result: { roll: result.roll, hpRestored } }],
@@ -4278,7 +4400,16 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (!upright) return { error: "Stand Up requires being prone and having at least half your speed left." };
       persistCombat(campaignId, upright);
       message = dmMessage(campaignId, `${actor.name} stands up.`);
-    } else if (input.kind === "escape-grapple") {
+     } else if (input.kind === "escape-entangle") {
+       const strength = (wildShapeAbilityModifier(actor, "str") ?? abilityModifier(character.abilities.str)) + untrainedCheckBonus(character, "str");
+       const escape = resolveEntangleEscape(combat, actor, strength);
+       if (!escape.ok) return { error: escape.error };
+       persistCombat(campaignId, escape.state);
+       message = {
+         ...dmMessage(campaignId, `${actor.name} rolls Strength ${escape.check.total} vs DC ${escape.dc} — ${escape.success ? "breaks free" : "remains restrained"}.`),
+         toolEvents: [{ name: "escape_entangle", input, result: { check: escape.check, dc: escape.dc, success: escape.success } }],
+       };
+     } else if (input.kind === "escape-grapple") {
       const escape = resolveHeroGrappleEscape(combat, actor, character, input.skill, undefined, input.useGuidance);
       if (!escape.ok) return { error: escape.error };
       persistCombat(campaignId, escape.state);
@@ -4436,7 +4567,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       );
       const tools = buildTools(context, undefined, false, {
         weaponAttack: input.kind === "finish-inspired-attack" ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
-          : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike }
+           : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand }
             : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike } : undefined,
         spellAttack: { interactive: true, ...(rollingDamage && { damageId: input.id }) },
       });
@@ -4541,6 +4672,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const regainedChannelDivinity = "regainedChannelDivinity" in result && result.regainedChannelDivinity;
   const regainedWildShape = "regainedWildShape" in result && result.regainedWildShape;
   const regainedSorceryPoints = "regainedSorceryPoints" in result && result.regainedSorceryPoints;
+  const regainedBreathWeapon = "regainedBreathWeapon" in result && result.regainedBreathWeapon;
   const pointsChanged = "pointsChanged" in result ? result.pointsChanged : undefined;
   const recoveredSlotLevels = "recoveredSlotLevels" in result ? result.recoveredSlotLevels : 0;
   const recovery = [
@@ -4551,6 +4683,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     regainedKi && " Ki points are restored.",
     regainedChannelDivinity && " Channel Divinity uses are restored.",
     regainedWildShape && " Wild Shape uses are restored.",
+    regainedBreathWeapon && " Breath Weapon is available again.",
     regainedSorceryPoints && ` Sorcerous Restoration restores ${regainedSorceryPoints} sorcery ${regainedSorceryPoints === 1 ? "point" : "points"}.`,
     recoveredSlotLevels ? ` Arcane Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
   ].filter(Boolean).join("");
@@ -4661,11 +4794,11 @@ app.post("/api/table/advance", async (request, reply) => {
     }
   } else {
     const campaignId = auth.campaign.id;
-    const { state, outcome, conditionSaves, legendaryAttacks } = advanceTurn(
+     const { state, outcome, conditionSaves, legendaryAttacks, acidArrow } = advanceTurn(
       combat, undefined, getCampaignPlay(campaignId).session.difficulty, heroCombatSave,
     );
     const messages = [
-      conditionSaveMessage(campaignId, conditionSaves), legendaryAttackMessage(campaignId, legendaryAttacks),
+       conditionSaveMessage(campaignId, conditionSaves), acidArrowMessage(campaignId, acidArrow), legendaryAttackMessage(campaignId, legendaryAttacks),
       outcome === "ongoing" ? null : combatOutcomeMessage(campaignId, outcome, state),
     ].filter((message): message is ChatMessage => Boolean(message));
     inTransaction(() => {

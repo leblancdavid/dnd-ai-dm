@@ -27,7 +27,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
+import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, isSilenced, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { rollOutcome, toolDice, type DiceResult } from "../roll-results";
@@ -63,6 +63,9 @@ import StunningStrikeControl from "./StunningStrikeControl";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import ExpertisePanel from "./ExpertisePanel";
+import MartialTrainingPanel from "./MartialTrainingPanel";
+import { availableFightingStyles, canChooseChampion, canChooseLifeDomain, lifeDivineStrikeDice } from "@dnd/rules-engine";
+import LifeDomainChoice from "./LifeDomainChoice";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
@@ -916,8 +919,10 @@ export default function TableView({ session, onLeave }: Props) {
   const pendingDamage = pendingAttack?.damage;
   const damageDice = pendingDamage && parseDice(pendingDamage.expression);
   const multiplier = pendingDamage?.critical ? 2 : 1;
-  const meleeWeaponHit = myCharacter && !pendingAttack?.spell && !characterWeapon(myCharacter, myCombatant).range;
-  const brutalDice = pendingDamage?.critical && meleeWeaponHit ? brutalCriticalDice(myCharacter) : 0;
+  const pendingWeapon = myCharacter && pendingAttack && !pendingAttack.spell
+    ? characterWeapon(myCharacter, myCombatant, Boolean(pendingAttack.monkStrike), pendingAttack.offhand) : undefined;
+  const meleeWeaponHit = myCharacter && pendingWeapon && !pendingWeapon.range ? myCharacter : undefined;
+  const brutalDice = pendingDamage?.critical && meleeWeaponHit ? brutalCriticalDice(meleeWeaponHit) : 0;
   const damageExpression = damageDice ? `${damageDice.count * multiplier}d${damageDice.sides}${formatModifier(damageDice.modifier)}`
     : pendingDamage?.expression;
   const damageControlsDisabled = combatInputDisabled || roll?.phase === "rolling";
@@ -928,15 +933,22 @@ export default function TableView({ session, onLeave }: Props) {
       <p>
         Damage: {damageExpression}{pendingDamage.sneakDice ? ` + ${pendingDamage.sneakDice * multiplier}d6 Sneak Attack` : ""}
         {brutalDice > 0 && damageDice && ` + ${brutalDice}d${damageDice.sides} Brutal Critical`}
-        {meleeWeaponHit && hasImprovedDivineSmite(myCharacter) && ` + ${multiplier}d8 radiant (Improved Divine Smite)`}
+         {pendingDamage.critical && meleeWeaponHit?.lineage?.key === "half_orc" && !pendingAttack.monkStrike && damageDice &&
+          ` + 1d${damageDice.sides} Savage Attacks`}
+         {meleeWeaponHit && hasImprovedDivineSmite(meleeWeaponHit) && ` + ${multiplier}d8 radiant (Improved Divine Smite)`}
+         {!pendingAttack.spell && myCombatant?.concentration?.spell === "divine_favor" && ` + ${multiplier}d4 radiant (Divine Favor)`}
+         {myCharacter && !pendingAttack.spell && !pendingAttack.monkStrike && !combat.turn?.lifeDivineStrikeSpent &&
+           lifeDivineStrikeDice(myCharacter, pendingDamage.critical) > 0 &&
+           ` + ${lifeDivineStrikeDice(myCharacter, pendingDamage.critical)}d8 radiant (Divine Strike)`}
       </p>
-      {myCharacter && !pendingAttack.spell && !characterWeapon(myCharacter, myCombatant).range && (
+       {pendingWeapon?.rerollWeaponDice && <p className="small">Great Weapon Fighting rerolls each 1 or 2 on the weapon dice once.</p>}
+       {meleeWeaponHit && (
         <>
-          <DivineSmiteControls character={myCharacter} critical={pendingDamage.critical} disabled={damageControlsDisabled}
+          <DivineSmiteControls character={meleeWeaponHit} critical={pendingDamage.critical} disabled={damageControlsDisabled}
            onSmite={(smiteSlot) => void takeCombatAction({
              kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, smiteSlot,
            })} />
-          <StunningStrikeControl character={myCharacter} flurry={pendingAttack.monkStrike === "flurry-of-blows"}
+           <StunningStrikeControl character={meleeWeaponHit} flurry={pendingAttack.monkStrike === "flurry-of-blows"}
             disabled={damageControlsDisabled} onStun={() => void takeCombatAction({
               kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, stunningStrike: true,
             })} />
@@ -1977,7 +1989,9 @@ export default function TableView({ session, onLeave }: Props) {
                  character={myCharacter}
                 wildShape={myCombatant?.wildShape ? myCombatant : undefined}
                 armorClass={combat && myCombatant ? combatArmorClass(combat, myCombatant) : myCharacter.ac}
-                 conditions={myCombatant ? [...combatConditions(myCombatant)] : undefined}
+                 conditions={combat && myCombatant ? [
+                   ...combatConditions(myCombatant), ...(isSilenced(combat, myCombatant) ? ["silenced"] : []),
+                 ] : undefined}
                 ownerName={state.me.name}
                 onEdit={
                   editingCharacterId === myCharacter.id
@@ -2040,6 +2054,18 @@ export default function TableView({ session, onLeave }: Props) {
             <section className="panel level-up-panel">
               <header className="panel-head"><h2>Expertise</h2></header>
               <ExpertisePanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />
+            </section>
+          )}
+          {!isDm && myCharacter && !combat && (canChooseChampion(myCharacter) || availableFightingStyles(myCharacter).length > 0) && (
+            <section className="panel level-up-panel">
+              <header className="panel-head"><h2>Martial training</h2></header>
+              <MartialTrainingPanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />
+            </section>
+          )}
+          {!isDm && myCharacter && !combat && canChooseLifeDomain(myCharacter) && (
+            <section className="panel level-up-panel">
+              <header className="panel-head"><h2>Divine domain</h2></header>
+              <LifeDomainChoice key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />
             </section>
           )}
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Character, Combatant, CombatState } from "@dnd/shared";
+import { CLASS_NAMES, CharacterSuppliesSchema, type Character, type Combatant, type CombatState } from "@dnd/shared";
 import {
   ABILITY_SCORE_MAX,
   abilityCheck,
@@ -10,7 +10,21 @@ import {
   applyFeat,
   applyLevel,
   auraOfProtectionBonus,
+  applySpellCondition,
+  applyTimedEffect,
+  chooseMartialTraining,
+  canEquipArmor,
+  domainSpellsFor,
+  healingRollAmount,
+  lifeDivineStrikeDice,
+  resolveAllocatedHealing,
+  walkingSpeedFor,
+  weaponCriticalThreshold,
+  resolveRolledAttack,
+  sneakAttackDice,
+  breakInvisibility,
   armorClassFor,
+  armorImposesStealthDisadvantage,
   asiSlotsFor,
   assumeWildShape,
   awardXp,
@@ -34,6 +48,7 @@ import {
   combatArmorClass,
   combatCheckMode,
   combatSaveMode,
+  combatSavingThrow,
   combatTurn,
   currentCombatant,
   damageForSavingThrow,
@@ -72,6 +87,13 @@ import {
   resolveManeuver,
   resolveShieldReaction,
   resolveSpellBurst,
+  resolveBattlefieldSpell,
+  resolveConditionSpell,
+  resolveEntangleEscape,
+  isSilenced,
+  isDifficultArea,
+  zoneDarkness,
+  zoneObscured,
   resolveSpellTeleport,
   resolveSpellGroup,
   resolveSurprisedTurn,
@@ -79,6 +101,8 @@ import {
   resolveTurnUndead,
   resolveCombatDamage,
   resolveCombatDeathSave,
+  resolveHpPoolSpell,
+  resolveBreathWeapon,
   resolveHeroGrappleEscape,
   resolvePlayerMove,
   resolveRetreat,
@@ -88,11 +112,13 @@ import {
   rollCombatHide,
   rollMonsterStealth,
   rollDice,
+  rollD20,
   rollDeathSave,
   rollExpression,
   searchForHidden,
   standUp,
   startCombat,
+  syncHeroVitality,
   recoverStableHero,
   recoverLongRestSupplies,
   recoverOnInitiative,
@@ -123,6 +149,7 @@ import {
   restoreSpellSlots,
   savingThrow,
   savingThrowModifier,
+  spellRollModifier,
   skillCheckModifier,
   spellAttackBonus,
   spellAreaOrigins,
@@ -241,6 +268,468 @@ describe("SRD character builds", () => {
     expect(characterWeapon({ ...monk, level: 17 }).damage).toBe("1d10");
     const spent = { ...monk, level: 6, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, kiSpent: 2 } };
     expect(recoverLongRestSupplies(spent).supplies?.kiSpent).toBe(0);
+  });
+});
+
+describe("Spell pools, wards, and roll effects", () => {
+  const wizard: Character = { ...character, className: "wizard", abilities: { ...character.abilities, int: 16 } };
+  const layout = {
+    partyStart: "arch", enemyStart: "hall",
+    zones: [{ id: "arch", name: "Arch" }, { id: "hall", name: "Hall" }],
+    paths: [{ from: "arch", to: "hall", feet: 15 }],
+  };
+
+  it("spends Sleep and Color Spray pools in HP order and respects Fey Ancestry", () => {
+    const elf = { ...character, id: "elf", hp: 1, lineage: { key: "high_elf" as const } };
+    const combat = startCombat({ characters: [wizard, elf], monsters: [{ kind: "ogre", count: 2 }],
+      layout, rng: seq(0.99, 0.6, 0, 0) });
+    const [caster, fey, lesser, greater] = combat.combatants;
+    const state = { ...combat, combatants: [caster, fey, { ...lesser, hp: 3 }, { ...greater, hp: 5 }] };
+    const sleep = resolveHpPoolSpell(state, caster, SPELLS.sleep, "hall", 1, seq(0, 0, 0, 0, 0))!;
+    expect(sleep.roll.total).toBe(5);
+    expect(sleep.targets.map(({ targetId }) => targetId)).toEqual([lesser.id]);
+    const sleeper = sleep.state.combatants[2];
+    expect(combatConditions(sleeper)).toContain("unconscious");
+    expect(combatConditions(resolveCombatDamage(sleeper, 1).target)).not.toContain("unconscious");
+
+    const colors = resolveHpPoolSpell(state, caster, SPELLS.color_spray, "hall", 1, seq(0, 0, 0, 0, 0, 0))!;
+    expect(colors.targets.map(({ targetId }) => targetId)).toEqual([fey.id, lesser.id]);
+    expect(combatConditions(colors.state.combatants[1])).toContain("blinded");
+    expect(colors.state.combatants[1].spellConditions?.[0].expiresRound).toBe(combat.round + 1);
+  });
+
+  it("adds Bless to saves, replaces it with Bane, and stops Bane when concentration ends", () => {
+    const cleric: Character = { ...character, className: "cleric" };
+    const combat = startCombat({ characters: [cleric], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const [caster, enemy] = combat.combatants;
+    const blessed = resolveSpellGroup(combat, cleric, SPELLS.bless, 1, [caster.id], () => 0, false, seq(0));
+    if (!blessed.ok) throw new Error(blessed.error);
+    const supported = blessed.state.combatants[0];
+    expect(combatSavingThrow(blessed.state, supported, { dc: 10, modifier: 0, rng: seq(0.5, 0.4) }))
+      .toMatchObject({ modifier: 3, natural: 9, success: true });
+    const baned = resolveSpellGroup(blessed.state, cleric, SPELLS.bane, 1, [enemy.id], () => 0, false, seq(0));
+    if (!baned.ok) throw new Error(baned.error);
+    const [source, cursed] = baned.state.combatants;
+    expect(combatConditions(source)).not.toContain("blessed");
+    expect(spellRollModifier(baned.state, cursed, seq(0.99))).toBe(-4);
+    const broken = { ...baned.state, combatants: [{ ...source, concentration: undefined }, cursed] };
+    expect(spellRollModifier(broken, cursed, seq(0.99))).toBe(0);
+  });
+
+  it("uses Mage Armor, Barkskin, protection, and Longstrider as distinct ward effects", () => {
+    const combat = startCombat({ characters: [wizard], monsters: [{ kind: "ghoul", count: 1 }], rng: seq(0.99, 0) });
+    const [hero, ghoul] = combat.combatants;
+    const armored = applyTimedEffect({ ...hero, ac: 10 }, "mage_armor", hero.id, 100, undefined, 13);
+    const ward = { id: "skin", spell: "barkskin" as const, targetId: hero.id, expiresRound: 100, saveModifier: 0 };
+    expect(combatArmorClass(combat, armored)).toBe(13);
+    const bark = { ...combat, combatants: [{ ...armored, concentration: ward }, ghoul] };
+    expect(combatArmorClass(bark, armored)).toBe(16);
+    const protectedState: CombatState = {
+      ...bark, combatants: [{ ...armored, concentration: { ...ward, spell: "protection_from_evil_and_good" } }, ghoul],
+    };
+    expect(combatAttackMode(ghoul, armored, false, false, 5, protectedState)).toBe("disadvantage");
+    const long = resolveSpellGroup(protectedState, wizard, SPELLS.longstrider, 1, [hero.id], () => 0);
+    if (!long.ok) throw new Error(long.error);
+    expect(remainingMovement(long.state, long.state.combatants[0])).toBe(40);
+  });
+
+  it("halves a Strength-based monster's damage until its end-of-turn save succeeds", () => {
+    const combat = startCombat({ characters: [wizard], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0, 0.99) });
+    const [enemy, caster] = combat.combatants;
+    const concentration = { id: "ray", spell: "ray_of_enfeeblement" as const, targetId: enemy.id, expiresRound: 11, saveModifier: 2 };
+    const affected = applySpellCondition(enemy, {
+      sourceId: caster.id, concentrationId: concentration.id, spell: concentration.spell, condition: "enfeebled", dc: 11, saveModifier: 3,
+    });
+    const hit = resolveMonsterTurn({ ...combat, combatants: [affected, { ...caster, concentration }] }, seq(0.8, 0, 0, 0.99))!;
+    expect(hit.action?.damage).toBe(3);
+    expect(hit.state.combatants[1].concentration).toBeUndefined();
+    expect(combatConditions(hit.state.combatants[0])).not.toContain("enfeebled");
+  });
+});
+
+describe("Life Domain and restorative spells", () => {
+  const cleric: Character = { ...character, className: "cleric", divineDomain: "life", level: 17,
+    abilities: { ...character.abilities, wis: 16, dex: 8, str: 10 }, maxHp: 100, hp: 10 };
+  const ally: Character = { ...character, id: "patient", maxHp: 100, hp: 10 };
+  const setup = (patient = ally) => startCombat({
+    characters: [cleric, patient], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0.6, 0),
+  });
+
+  it("grants heavy armor and supported domain spells without charging the preparation limit", () => {
+    expect(canEquipArmor(cleric, "chain_mail")).toBe(true);
+    expect(canEquipArmor({ ...cleric, divineDomain: undefined }, "chain_mail")).toBe(false);
+    expect(armorClassFor(CLASS_PRESETS.cleric, cleric.abilities, "chain_mail")).toBe(16);
+    const armored: Character = { ...cleric, supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0,
+      equipment: { items: ["chain_mail"], armor: "chain_mail", weapon: null } } };
+    expect(walkingSpeedFor(armored)).toBe(20);
+    expect(walkingSpeedFor({ ...armored, lineage: { key: "hill_dwarf" } })).toBe(25);
+    expect(domainSpellsFor(cleric).map(({ key }) => key)).toEqual(["bless", "cure_wounds", "lesser_restoration", "beacon_of_hope", "death_ward", "mass_cure_wounds"]);
+    const prepared = prepareSpells(cleric, ["bless", "guiding_bolt"]);
+    if (!prepared.ok) throw new Error(prepared.error);
+    expect(prepared.character.preparedSpells).toEqual(["guiding_bolt"]);
+    expect(characterSpells(prepared.character).some(({ key }) => key === "bless")).toBe(true);
+  });
+
+  it("maximizes a Life cleric's healing dice, adds Disciple of Life, and heals the caster once with Blessed Healer", () => {
+    const layout = encounterLayout("close-quarters");
+    const state = startCombat({ characters: [cleric, ally], monsters: [{ kind: "ogre", count: 1 }],
+      layout, rng: seq(0.99, 0.6, 0) });
+    const result = resolveSpellGroup(state, cleric, SPELLS.mass_cure_wounds, 5, [ally.id], () => 0, false, seq(0), layout.partyStart);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.healing?.rolls).toEqual([8, 8, 8]);
+    expect(result.state.combatants[1].hp).toBe(44);
+    expect(result.state.combatants[0].hp).toBe(17);
+    expect(lifeDivineStrikeDice({ ...cleric, level: 8 }, true)).toBe(2);
+    expect(lifeDivineStrikeDice(cleric, true)).toBe(4);
+  });
+
+  it("gives Beacon of Hope targets Wisdom and death-save advantage and maximizes their healing", () => {
+    const state = setup({ ...ally, hp: 0 });
+    const cast = resolveSpellGroup(state, cleric, SPELLS.beacon_of_hope, 3, [ally.id], () => 0);
+    if (!cast.ok) throw new Error(cast.error);
+    const target = cast.state.combatants[1];
+    expect(combatSaveMode(target, "wis")).toBe("advantage");
+    expect(healingRollAmount(rollDice(2, 4, 2, seq(0, 0)), target)).toBe(10);
+    const save = resolveCombatDeathSave({ ...cast.state, turnIndex: 1 }, seq(0, 0.99));
+    expect(save?.natural).toBe(20);
+    expect(save?.roll?.mode).toBe("advantage");
+    expect(save?.target.hp).toBe(1);
+  });
+
+  it("enforces the Preserve Life half-HP cap and cures blindness and deafness with Mass Heal", () => {
+    const initial = setup();
+    const state = { ...initial, combatants: initial.combatants.map((target) => target.id === ally.id
+      ? { ...target, conditions: ["blinded", "deafened"] } : target) };
+    expect(resolveAllocatedHealing(state, cleric, "preserve_life", [{ targetId: ally.id, amount: 41 }]).ok).toBe(false);
+    const preserved = resolveAllocatedHealing(state, cleric, "preserve_life", [{ targetId: ally.id, amount: 40 }]);
+    if (!preserved.ok) throw new Error(preserved.error);
+    expect(preserved.state.combatants[1].hp).toBe(50);
+    expect(preserved.character.supplies?.channelDivinitySpent).toBe(1);
+    const mass = resolveAllocatedHealing(state, cleric, "mass_heal", [{ targetId: ally.id, amount: 15 }]);
+    if (!mass.ok) throw new Error(mass.error);
+    expect(mass.targets[0]).toMatchObject({ recovered: 26, cleared: ["blinded", "deafened"] });
+    expect(mass.blessedHealer).toBe(11);
+  });
+});
+
+describe("Martial training", () => {
+  const fighter: Character = { ...character, className: "fighter", level: 10, proficiencyBonus: 4, feats: [],
+    abilities: { ...character.abilities, dex: 16, str: 16, con: 16 } };
+
+  it("unlocks Champion's second style and expands the weapon critical range at the right levels", () => {
+    expect(chooseMartialTraining({ ...fighter, level: 2 }, { kind: "archetype", archetype: "champion" }).ok).toBe(false);
+    const trained = chooseMartialTraining(fighter, { kind: "style", style: "defense" });
+    if (!trained.ok) throw new Error(trained.error);
+    expect(trained.character.ac).toBe(17);
+    expect(chooseMartialTraining(trained.character, { kind: "style", style: "dueling" }).ok).toBe(false);
+    const champion = chooseMartialTraining(trained.character, { kind: "archetype", archetype: "champion" });
+    if (!champion.ok) throw new Error(champion.error);
+    expect(chooseMartialTraining(champion.character, { kind: "style", style: "defense" }).ok).toBe(false);
+    expect(chooseMartialTraining(champion.character, { kind: "style", style: "dueling" }).ok).toBe(true);
+    const early = { ...champion.character, level: 3 };
+    const late = { ...champion.character, level: 15 };
+    const nineteen = rollD20(0, "normal", seq(0.92));
+    const eighteen = rollD20(0, "normal", seq(0.87));
+    expect(resolveRolledAttack(nineteen, 30, "1d8", seq(0, 0), false,
+      { criticalThreshold: weaponCriticalThreshold(early) })).toMatchObject({ hit: true, critical: true });
+    expect(resolveRolledAttack(eighteen, 30, "1d8", seq(0), false,
+      { criticalThreshold: weaponCriticalThreshold(early) }).hit).toBe(false);
+    expect(resolveRolledAttack(eighteen, 30, "1d8", seq(0, 0), false,
+      { criticalThreshold: weaponCriticalThreshold(late) }).critical).toBe(true);
+  });
+
+  it("applies Archery, Dueling, Great Weapon Fighting, and Two-Weapon Fighting to the proper rolls", () => {
+    const equipped = (weapon: "shortbow" | "longsword" | "greatsword" | "shortsword", offhand?: "dagger"): Character => ({
+      ...fighter, supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0,
+        equipment: { items: offhand ? [weapon, offhand] : [weapon], weapon, offhand, armor: null } },
+    });
+    expect(characterWeapon({ ...equipped("shortbow"), martialTraining: { styles: ["archery"] } })).toMatchObject({ attackBonus: 9, modifier: 3 });
+    expect(characterWeapon({ ...equipped("longsword"), martialTraining: { styles: ["dueling"] } })).toMatchObject({ attackBonus: 7, modifier: 5 });
+    const great = characterWeapon({ ...equipped("greatsword"), martialTraining: { styles: ["great_weapon_fighting"] } });
+    expect(great.rerollWeaponDice).toBe(true);
+    expect(resolveRolledAttack(rollD20(7, "normal", seq(0.7)), 12, "2d6+3", seq(0, 0.2, 0.99, 0), false,
+      { rerollWeaponDice: great.rerollWeaponDice }).damage).toMatchObject({ rolls: [6, 1], total: 10 });
+    const pair = equipped("shortsword", "dagger");
+    expect(characterWeapon(pair, undefined, false, true)).toMatchObject({ attackBonus: 7, modifier: 0 });
+    expect(characterWeapon({ ...pair, martialTraining: { styles: ["two_weapon_fighting"] } }, undefined, false, true))
+      .toMatchObject({ attackBonus: 7, modifier: 3 });
+    expect(characterWeapon({ ...pair, abilities: { ...pair.abilities, str: 8, dex: 8 } }, undefined, false, true).modifier).toBe(-1);
+    expect(characterWeapon({ ...pair, martialTraining: { styles: ["dueling"] } }).modifier).toBe(3);
+    const turn = { id: "turn", action: null, bonusSpell: false } as const;
+    expect(spendWeaponAttack(turn, pair, undefined, true).ok).toBe(false);
+    expect(spendWeaponAttack({ ...turn, offhandReady: true }, pair, undefined, true)).toMatchObject({ ok: true, turn: { bonusActionUsed: true } });
+  });
+
+  it("equips half plate and applies longbow range, proficiency and hand requirements", () => {
+    const stocked: Character = { ...fighter, supplies: {
+      revision: 0, healingPotions: 0, hitDiceSpent: 0,
+      equipment: { items: ["half_plate_armor", "longbow", "shield"], armor: null, weapon: null },
+    } };
+    const armored = useSupplies(stocked, { kind: "equip", slot: "armor", item: "half_plate_armor", revision: 0 });
+    if (!armored.ok) throw new Error(armored.error);
+    expect(armored.target.ac).toBe(17);
+    expect(armorImposesStealthDisadvantage(armored.target)).toBe(true);
+    expect(canEquipArmor("druid", "half_plate_armor")).toBe(false);
+
+    const armed = useSupplies(armored.target, { kind: "equip", slot: "weapon", item: "longbow", revision: 1 });
+    if (!armed.ok) throw new Error(armed.error);
+    expect(characterWeapon(armed.target)).toMatchObject({ damage: "1d8", range: 150, longRange: 600, attackBonus: 7 });
+    expect(characterWeapon({ ...armed.target, className: "rogue" }).attackBonus).toBe(3);
+    expect(useSupplies(armed.target, { kind: "equip", slot: "shield", item: "shield", revision: 2 }).ok).toBe(false);
+  });
+
+  it("creates valid class kits at each starting tier and applies the equipped gear", () => {
+    for (const [level, potions] of [[1, 0], [5, 1], [11, 2], [17, 3]]) {
+      for (const className of CLASS_NAMES) {
+        const draft = createCharacterDraft({ name: "Hero", ancestry: "Halfling", lineage: { key: "lightfoot_halfling" }, className, level });
+        expect(CharacterSuppliesSchema.parse(draft.supplies).healingPotions).toBe(potions);
+        expect(characterWeapon(draft).heavyDisadvantage).toBe(false);
+      }
+    }
+    const draft = createCharacterDraft({ name: "Hero", ancestry: "Human", className: "fighter", level: 11 });
+    const stocked: Character = { ...fighter, ...draft };
+    expect(stocked.supplies?.equipment).toMatchObject({ weapon: "longsword", armor: "plate" });
+    expect(stocked.ac).toBe(18);
+    const unarmored = useSupplies(stocked, { kind: "equip", slot: "armor", item: null, revision: 0 });
+    if (!unarmored.ok) throw new Error(unarmored.error);
+    expect(unarmored.target.ac).toBe(11);
+    expect(armorImposesStealthDisadvantage(unarmored.target)).toBe(false);
+    expect(useSupplies(stocked, { kind: "equip", slot: "weapon", item: null, revision: 0 }).ok).toBe(false);
+  });
+
+  it("adds Remarkable Athlete to untrained checks and initiative, then heals with Survivor only at low nonzero HP", () => {
+    const champion: Character = { ...fighter, level: 18, proficiencyBonus: 6, martialTraining: { archetype: "champion", styles: [] },
+      skills: ["athletics"], maxHp: 40, hp: 20 };
+    expect(skillCheckModifier(champion, "athletics")).toBe(9);
+    expect(skillCheckModifier(champion, "acrobatics")).toBe(6);
+    expect(skillCheckModifier(champion, "perception")).toBe(abilityModifier(champion.abilities.wis));
+    const encounter = (hp: number) => startCombat({ characters: [{ ...champion, hp }], monsters: [{ kind: "ogre", count: 1 }],
+      rng: seq(0.7, 0) });
+    expect(encounter(20).combatants[0]).toMatchObject({ initiative: 21, hp: 28 });
+    expect(encounter(20).turn?.survivorRestored).toBe(8);
+    expect(encounter(21).combatants[0].hp).toBe(21);
+    expect(encounter(0).combatants.find(({ id }) => id === champion.id)?.hp).toBe(0);
+  });
+
+  it("allows a rogue to land Sneak Attack with an offhand hit only if it was not already used this turn", () => {
+    const rogue: Character = { ...fighter, className: "rogue" };
+    const combat = startCombat({ characters: [rogue], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const [actor, target] = combat.combatants;
+    expect(sneakAttackDice(rogue, combat, actor, target, true, "advantage")).toBe(5);
+    const spent = { ...combat, turn: { ...combatTurn(combat), heroSneakAttackSpent: true as const } };
+    expect(sneakAttackDice(rogue, spent, actor, target, true, "advantage")).toBe(0);
+  });
+});
+
+describe("Battlefield control spells", () => {
+  const caster: Character = { ...character, className: "wizard", level: 11, abilities: { ...character.abilities, int: 18 } };
+  const layout = {
+    partyStart: "near", enemyStart: "middle", zones: ["near", "middle", "far"].map((id) => ({ id, name: id })),
+    paths: [{ from: "near", to: "middle", feet: 20 }, { from: "middle", to: "far", feet: 35 }],
+  };
+  const setup = () => startCombat({ characters: [caster], monsters: [{ kind: "ogre", count: 1 }],
+    layout, rng: seq(0.99, 0) });
+
+  it("creates obscured fog at its upcast radius, replaces concentration, and dispels Darkness with Daylight", () => {
+    const combat = setup();
+    const fog = resolveBattlefieldSpell(combat, caster, SPELLS.fog_cloud, 2, "middle", () => 0)!;
+    expect(zoneObscured(fog.state, "far")).toBe(true);
+    const darkness = resolveBattlefieldSpell(fog.state, caster, SPELLS.darkness, 2, "middle", () => 0)!;
+    expect(zoneObscured(darkness.state, "far")).toBe(false);
+    expect(zoneDarkness(darkness.state, "middle")).toBe("magical");
+    expect(canSeeCombatant(darkness.state, ...darkness.state.combatants as [Combatant, Combatant])).toBe(false);
+    const daylight = resolveBattlefieldSpell(darkness.state, caster, SPELLS.daylight, 3, "near", () => 0)!;
+    expect(daylight.state.combatants[0].concentration).toBeUndefined();
+    expect(zoneDarkness(daylight.state, "middle")).toBeUndefined();
+    expect(encounterIllumination(daylight.state, "far")).toBe("bright");
+    const highDarkness = resolveBattlefieldSpell(daylight.state, caster, SPELLS.darkness, 4, "middle", () => 0)!;
+    expect(zoneDarkness(highDarkness.state, "middle")).toBe("magical");
+  });
+
+  it("makes creatures inside Silence immune to thunder and lets Entangle persist when a target escapes", () => {
+    const combat = setup();
+    const silence = resolveBattlefieldSpell(combat, caster, SPELLS.silence, 2, "middle", () => 0)!;
+    const enemy = silence.state.combatants[1];
+    expect(isSilenced(silence.state, enemy)).toBe(true);
+    expect(resolveCombatDamage(enemy, 10, false, seq(0), "thunder", silence.state).damage).toBe(0);
+    const vines = resolveBattlefieldSpell(silence.state, caster, SPELLS.entangle, 1, "middle", () => 0, seq(0))!;
+    expect(isSilenced(vines.state, enemy)).toBe(false);
+    expect(combatConditions(vines.state.combatants[1])).toContain("restrained");
+    const enemyTurn = advanceTurn(vines.state).state;
+    const escaped = resolveEntangleEscape(enemyTurn, enemyTurn.combatants[1], 4, seq(0.99));
+    if (!escaped.ok) throw new Error(escaped.error);
+    expect(escaped.success).toBe(true);
+    expect(combatConditions(escaped.state.combatants[1])).not.toContain("restrained");
+    expect(isDifficultArea(escaped.state, "middle")).toBe(true);
+  });
+
+  it("outlines invisible foes and wakes a Hypnotic Pattern target on damage", () => {
+    const combat = setup();
+    const [hero, enemy] = combat.combatants;
+    const unseen = { ...combat, combatants: [hero, { ...enemy, conditions: ["invisible"] }] };
+    const fire = resolveBattlefieldSpell(unseen, caster, SPELLS.faerie_fire, 1, "middle", () => 0, seq(0))!;
+    const outlined = fire.state.combatants[1];
+    expect(canSeeCombatant(fire.state, hero, outlined)).toBe(true);
+    expect(combatAttackMode(hero, outlined, false, false, 20, fire.state)).toBe("advantage");
+    const pattern = resolveBattlefieldSpell(combat, caster, SPELLS.hypnotic_pattern, 3, "middle", () => 0, seq(0))!;
+    const hypnotized = pattern.state.combatants[1];
+    expect(canTakeCombatAction(hypnotized)).toBe(false);
+    expect(remainingMovement(pattern.state, hypnotized)).toBe(0);
+    expect(venomSleepTargets({ ...pattern.state, layout: undefined }, hero)).toContain(hypnotized);
+    expect(canTakeCombatAction(resolveCombatDamage(hypnotized, 1, false, seq(0), "force", pattern.state).target)).toBe(true);
+    const laughter = resolveConditionSpell(combat, hero, SPELLS.hideous_laughter, [enemy], 15, () => 0, 0, seq(0))!;
+    const laughing = laughter.state.combatants[1];
+    expect(combatConditions(laughing)).toEqual(expect.arrayContaining(["prone", "laughing"]));
+    expect(standUp(laughter.state, laughing)).toBeNull();
+    expect(combatConditions(resolveCombatDamage(laughing, 1, false, seq(0, 0.99), "force", laughter.state).target))
+      .not.toContain("laughing");
+  });
+
+  it("makes Grease slippery on entry and end of turn, and rolls the upcast Freezing Sphere burst", () => {
+    const initial = setup();
+    const combat = { ...initial, combatants: [{ ...initial.combatants[0], speed: 40 }, initial.combatants[1]] };
+    const grease = resolveBattlefieldSpell(combat, caster, SPELLS.grease, 1, "middle", () => 0, seq(0))!;
+    expect(combatConditions(grease.state.combatants[1])).toContain("prone");
+    const moved = resolvePlayerMove(grease.state, grease.state.combatants[0], "middle", seq(0), undefined, () => 0);
+    if (!moved.ok) throw new Error(moved.error);
+    expect(combatConditions(moved.state.combatants[0])).toContain("prone");
+    const standing = { ...moved.state, combatants: [{ ...moved.state.combatants[0], conditions: [] }, moved.state.combatants[1]] };
+    const ended = advanceTurn(standing, seq(0), undefined, () => 0);
+    expect(ended.conditionSaves?.[0]).toMatchObject({ spell: "grease", save: { success: false } });
+    const freeze = resolveSpellBurst(combat, caster, SPELLS.freezing_sphere, "middle", 7, () => 0, () => 0)!;
+    expect(freeze.damage).toMatchObject({ expression: "11d6", total: 11 });
+  });
+});
+
+describe("Combat utility spells", () => {
+  const wizard: Character = { ...character, className: "wizard", level: 7 };
+  const layout = {
+    partyStart: "floor", enemyStart: "ledge",
+    zones: [{ id: "floor", name: "Floor" }, { id: "ledge", name: "Ledge" }],
+    paths: [{ from: "floor", to: "ledge", feet: 20, fly: true as const }],
+  };
+  const makeCombat = () => startCombat({
+    characters: [wizard], monsters: [{ kind: "ogre", count: 1 }], layout, rng: seq(0.99, 0),
+  });
+
+  it("lets See Invisibility counter an invisible target while Darkvision supplies light-independent sight", () => {
+    const combat = makeCombat();
+    const [hero, enemy] = combat.combatants;
+    const cast = resolveSpellGroup(combat, wizard, SPELLS.invisibility, 2, [hero.id], () => 0);
+    if (!cast.ok) throw new Error(cast.error);
+    const hidden = cast.state.combatants[0];
+    expect(canSeeCombatant(cast.state, enemy, hidden)).toBe(false);
+    expect(canSeeCombatant(cast.state, applyTimedEffect(enemy, "see_invisibility", enemy.id, 601), hidden)).toBe(true);
+    expect(combatConditions(breakInvisibility(hidden))).not.toContain("invisible");
+    expect(combatConditions(applySpellCondition(breakInvisibility(hidden), {
+      sourceId: hero.id, spell: "greater_invisibility", condition: "invisible", concentrationId: "greater",
+    }))).toContain("invisible");
+    const darkLayout = { ...layout, zones: [layout.zones[0], { ...layout.zones[1], darkness: "natural" as const }] };
+    const dark = { ...combat, layout: darkLayout };
+    expect(canSeeCombatant(dark, hero, enemy)).toBe(false);
+    expect(canSeeCombatant(dark, applyTimedEffect(hero, "darkvision", hero.id, 4801), enemy)).toBe(true);
+  });
+
+  it("uses Fly for flight-only routes and Spider Climb for normal-cost climbing", () => {
+    const combat = makeCombat();
+    const [hero] = combat.combatants;
+    expect(encounterDestinations(combat, hero)).toEqual([]);
+    const cast = resolveSpellGroup(combat, wizard, SPELLS.fly, 3, [hero.id], () => 0);
+    if (!cast.ok) throw new Error(cast.error);
+    expect(encounterDestinations(cast.state, cast.state.combatants[0])).toMatchObject([{ flying: true, movement: 60 }]);
+    const wall = { ...combat, layout: { ...layout, paths: [{ from: "floor", to: "ledge", feet: 20, climb: true as const }] } };
+    const climber = applySpellCondition(hero, { sourceId: hero.id, spell: "spider_climb",
+      condition: "spider climbing", concentrationId: "climb" });
+    expect(encounterDestinations(wall, hero)[0].moveCost).toBe(40);
+    expect(encounterDestinations(wall, climber)[0].moveCost).toBe(20);
+  });
+
+  it("raises current and maximum HP with Aid, replaces a weaker cast, and removes the bonus on expiry", () => {
+    const combat = makeCombat();
+    const [hero] = combat.combatants;
+    const first = resolveSpellGroup(combat, wizard, SPELLS.aid, 2, [hero.id], () => 0);
+    if (!first.ok) throw new Error(first.error);
+    const stronger = resolveSpellGroup(first.state, wizard, SPELLS.aid, 3, [hero.id], () => 0);
+    if (!stronger.ok) throw new Error(stronger.error);
+    expect(stronger.state.combatants[0]).toMatchObject({ hp: hero.hp + 10, maxHp: hero.maxHp + 10 });
+    const expired = reconcileSpellConditions({ ...stronger.state, round: 4801 });
+    expect(expired.combatants[0]).toMatchObject({ hp: hero.hp, maxHp: hero.maxHp });
+  });
+
+  it("resists ordinary physical weapons with Stoneskin and resolves lingering acid once", () => {
+    const combat = makeCombat();
+    const [hero, enemy] = combat.combatants;
+    const guarded = { ...hero, concentration: { id: "stone", spell: "stoneskin" as const, targetId: hero.id, expiresRound: 601, saveModifier: 0 } };
+    const state = { ...combat, combatants: [guarded, { ...enemy, acidArrows: [3] }] };
+    expect(resolveCombatDamage(guarded, 7, false, seq(0.99), "slashing", state, true).damage).toBe(3);
+    expect(resolveCombatDamage(guarded, 7, false, seq(0.99), "slashing", state, false).damage).toBe(7);
+    const before = advanceTurn(state).state;
+    expect(before.combatants[1].hp).toBe(enemy.hp);
+    const after = advanceTurn(before, seq(0, 0, 0));
+    expect(after.acidArrow?.damage).toBe(3);
+    expect(after.state.combatants[1]).toMatchObject({ hp: enemy.hp - 3, acidArrows: undefined });
+  });
+});
+
+describe("Ancestry traits", () => {
+  it("applies ancestry resistances and advantage only to qualifying damage and saves", () => {
+    const combatant = (lineage: Character["lineage"]) =>
+      startCombat({ characters: [{ ...character, lineage }], monsters: [], rng: seq(0.5) }).combatants[0];
+    const dwarf = combatant({ key: "hill_dwarf" });
+    const tiefling = combatant({ key: "tiefling" });
+    const dragonborn = combatant({ key: "dragonborn", dragon: "blue" });
+    expect(resolveCombatDamage(dwarf, 9, false, seq(), "poison").damage).toBe(4);
+    expect(resolveCombatDamage(tiefling, 9, false, seq(), "fire").damage).toBe(4);
+    expect(resolveCombatDamage(dragonborn, 9, false, seq(), "lightning").damage).toBe(4);
+    expect(resolveCombatDamage(dragonborn, 9, false, seq(), "fire").damage).toBe(9);
+    expect(combatSaveMode(dwarf, "con", "poison")).toBe("advantage");
+    expect(combatSaveMode(dwarf, "con")).toBe("normal");
+    expect(combatSaveMode(combatant({ key: "high_elf" }), "wis", "spell", false, "charmed")).toBe("advantage");
+    const gnome = combatant({ key: "rock_gnome" });
+    expect(combatSaveMode(gnome, "wis", "spell")).toBe("advantage");
+    expect(combatSaveMode(gnome, "dex", "spell")).toBe("normal");
+    expect(combatSaveMode(gnome, "wis")).toBe("normal");
+  });
+
+  it("grants an Intelligence cantrip to a noncaster and rerolls at most one natural one", () => {
+    const elf: Character = { ...character, lineage: { key: "high_elf", cantrip: "fire_bolt" } };
+    expect(characterSpells(elf)).toEqual([SPELLS.fire_bolt]);
+    expect(spellAttackBonus(elf, SPELLS.fire_bolt)).toBe(1);
+    expect(spellAttackBonus(elf)).toBeNull();
+    expect(rollD20(0, "disadvantage", seq(0, 0, 0.8), undefined, true)).toMatchObject({ natural: 1, discarded: 17 });
+    const halfling: Character = { ...character, lineage: { key: "lightfoot_halfling" }, hp: 0 };
+    expect(rollDeathSave(halfling, seq(0, 0.5))).toMatchObject({ natural: 11, target: { life: { successes: 1, failures: 0 } } });
+  });
+
+  it("uses Relentless Endurance once, persists it to the sheet, and respects instant death", () => {
+    const hero: Character = { ...character, lineage: { key: "half_orc" } };
+    const [actor] = startCombat({ characters: [hero], monsters: [], rng: seq(0.5) }).combatants;
+    const first = resolveCombatDamage(actor, hero.hp);
+    expect(first).toMatchObject({ target: { hp: 1 }, relentlessEndurance: true });
+    const sheet = syncHeroVitality(hero, first.target);
+    expect(sheet.supplies?.relentlessEnduranceSpent).toBe(true);
+    expect(resolveCombatDamage(first.target, 1).target.hp).toBe(0);
+    expect(resolveCombatDamage(actor, hero.hp + hero.maxHp).target.life?.status).toBe("dead");
+    expect(recoverLongRestSupplies(sheet).supplies?.relentlessEnduranceSpent).toBeUndefined();
+  });
+
+  it("uses a Dragonborn's area, element, scaling and short-rest recharge", () => {
+    const hero: Character = { ...character, level: 11, lineage: { key: "dragonborn", dragon: "green" } };
+    const combat = startCombat({
+      characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0),
+      layout: { partyStart: "entrance", enemyStart: "inside",
+        zones: [{ id: "entrance", name: "Entrance" }, { id: "inside", name: "Inside" }],
+        paths: [{ from: "entrance", to: "inside", feet: 15 }] },
+    });
+    const [actor] = combat.combatants;
+    const breath = resolveBreathWeapon(combat, actor, hero, { zoneId: "inside" }, () => 0, seq(0, 0, 0, 0, 0.99));
+    if (!breath.ok) throw new Error(breath.error);
+    expect(breath).toMatchObject({ damageType: "poison", damageRoll: { rolls: [1, 1, 1, 1] },
+      affected: [{ damage: 2 }], character: { supplies: { breathWeaponSpent: true } } });
+    expect(resolveBreathWeapon(combat, actor, breath.character, { zoneId: "inside" }, () => 0).ok).toBe(false);
+    const rested = useSupplies(breath.character, { kind: "short-rest", revision: 1, hitDice: 0 });
+    expect(rested).toMatchObject({ ok: true, regainedBreathWeapon: true });
+    if (rested.ok) expect(rested.target.supplies?.breathWeaponSpent).toBeUndefined();
   });
 });
 

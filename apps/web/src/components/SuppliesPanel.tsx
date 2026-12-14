@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { characterSupplies, GearKeySchema, type Character, type UseSuppliesInput } from "@dnd/shared";
-import { arcaneRecoveryOptions, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, sorcerousRestorationPoints, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
+import { characterSupplies, GearKeySchema, TRACKED_ITEMS, type Character, type UseSuppliesInput } from "@dnd/shared";
+import { arcaneRecoveryOptions, canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, sorcerousRestorationPoints, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
 import FlexibleCastingControls from "./FlexibleCastingControls";
 import LayOnHandsControls from "./LayOnHandsControls";
 import RuleHelp from "./RuleHelp";
@@ -15,7 +15,11 @@ interface Props {
 
 export default function SuppliesPanel({ character, party, disabled, onUse }: Props) {
   const [dice, setDice] = useState(1);
-  const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, actionSurgeSpent, kiSpent, channelDivinitySpent, wildShapeSpent, equipment } = characterSupplies(character);
+  const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, actionSurgeSpent, kiSpent, channelDivinitySpent, wildShapeSpent, equipment, inventory } = characterSupplies(character);
+  const trackedItems = (inventory ?? []).map(({ item, quantity }) => ({
+    item, quantity, name: TRACKED_ITEMS.get(item)?.name ?? item,
+  })).sort((first, second) => first.name.localeCompare(second.name));
+  const offhandChoices = equipment?.items.filter(isLightMeleeWeapon) ?? [];
   const [recovery, setRecovery] = useState<{ revision: number; slots: number[] }>();
   const arcane = arcaneRecoveryOptions(character);
   const recoverSlots = arcane.slots.map((maximum, index) => Math.min(maximum,
@@ -23,7 +27,7 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
   const recoveryCost = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   const remaining = Math.max(0, character.level - hitDiceSpent);
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
-  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent || wildShapeSpent) || recoveryCost > 0 ||
+  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent || wildShapeSpent || character.supplies?.breathWeaponSpent) || recoveryCost > 0 ||
     (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
     (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent)) ||
     sorcerousRestorationPoints(character) > 0;
@@ -32,8 +36,17 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
   const diceToSpend = canHeal ? Math.min(remaining, Math.max(minimumDice, dice)) : 0;
   return (
     <details className="sheet-supplies">
-      <summary>Supplies and short rest</summary>
+      <summary>Inventory, supplies and short rest</summary>
       <p className="small">Potions of Healing: {healingPotions} · Hit Dice: {remaining}/{character.level}d{CLASS_PRESETS[character.className].hitDie}</p>
+      {!!equipment?.items.length && <p className="small"><strong>Owned gear:</strong> {equipment.items.map(gearName).join(", ")}</p>}
+      {trackedItems.length > 0 && (
+        <>
+          <p className="small"><strong>Tracked items</strong> · use adjudicated at the table</p>
+          <ul>
+            {trackedItems.map(({ item, name, quantity }) => <li key={item}>{quantity} × {name}</li>)}
+          </ul>
+        </>
+      )}
       {character.className === "monk" && character.level >= 2 && <p className="small">Ki: {kiRemaining(character)}/{character.level}</p>}
       {character.className === "cleric" && character.level >= 2 && (
         <p className="small">Channel Divinity: {channelDivinityRemaining(character)}/{channelDivinityUses(character.level)}</p>
@@ -50,18 +63,37 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
             <select value={equipment[slot] ?? ""} disabled={disabled || character.hp === 0} onChange={(event) =>
               onUse({ kind: "equip", revision, slot, item: event.target.value ? GearKeySchema.parse(event.target.value) : null })
             }>
-              <option value="" disabled={slot === "weapon" && Boolean(equipment.shield && weaponForEquipment(character).twoHanded)}>Starting {slot}</option>
+              {equipment.startingKit ? (
+                slot === "armor" && <option value="">Unarmored</option>
+              ) : (
+                <option value="" disabled={slot === "weapon" && Boolean(equipment.shield && weaponForEquipment(character).twoHanded)}>Starting {slot}</option>
+              )}
               {options.map((item) => {
-                const unavailable = item !== "shield" && !isGearWeapon(item) && !canEquipArmor(character.className, item);
+                 const unavailable = item !== "shield" && !isGearWeapon(item) && !canEquipArmor(character, item);
                 return <option key={item} value={item} disabled={unavailable}>{gearName(item)}{unavailable ? " (not proficient)" : ""}</option>;
               })}
             </select>
           </label>
         );
       })}
-      {equipment?.items.includes("shield") && canEquipShield(character.className) && (
+       {equipment && (offhandChoices.length > 0 || equipment.offhand) && (
+         <label className="field">
+           <span>Offhand weapon</span>
+           <select value={equipment.offhand ?? ""} disabled={disabled || character.hp === 0} onChange={(event) =>
+             onUse({ kind: "equip", revision, slot: "offhand", item: event.target.value ? GearKeySchema.parse(event.target.value) : null })
+           }>
+             <option value="">Free hand</option>
+             {offhandChoices.map((item) => <option key={item} value={item}
+               disabled={!canDualWield({ ...character, supplies: { ...characterSupplies(character), equipment: { ...equipment, offhand: item } } })}>
+               {gearName(item)}
+             </option>)}
+           </select>
+           <span className="muted small">Requires a different light melee weapon in your main hand and no shield.</span>
+         </label>
+       )}
+       {equipment?.items.includes("shield") && canEquipShield(character.className) && (
         <button className="ghost-button" type="button"
-          disabled={disabled || character.hp === 0 || weaponForEquipment(character, equipment.weapon).twoHanded}
+           disabled={disabled || character.hp === 0 || Boolean(equipment.offhand) || weaponForEquipment(character, equipment.weapon).twoHanded}
           onClick={() => onUse({ kind: "equip", revision, slot: "shield", item: equipment.shield ? null : "shield" })}>
           {equipment.shield ? "Remove shield" : "Equip shield (+2 AC)"}
         </button>

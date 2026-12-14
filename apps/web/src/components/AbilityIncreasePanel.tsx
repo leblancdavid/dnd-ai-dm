@@ -8,7 +8,7 @@ import {
 import {
   ABILITY_SCORE_MAX,
   CLASS_PRESETS,
-  armorClassFor,
+  characterArmorClass,
   maxHpFor,
   pendingAbilityIncreases,
 } from "@dnd/rules-engine";
@@ -98,8 +98,7 @@ export default function AbilityIncreasePanel({
     character.level,
     character.feats,
   );
-  const equipment = character.supplies?.equipment;
-  const previewAc = armorClassFor(preset, previewAbilities, equipment?.armor, character.lineage, equipment?.shield);
+  const previewAc = characterArmorClass({ ...character, abilities: previewAbilities });
   const hpDelta = previewMaxHp - character.maxHp;
   const acDelta = previewAc - character.ac;
 

@@ -664,6 +664,16 @@ export function isMonsterKey(value: string): value is MonsterKey {
   return Object.hasOwn(BESTIARY, value);
 }
 
+// The imported save modifier cannot distinguish Intelligence 4 from 5.
+// These SRD profiles have Intelligence 4, a proficient save, or an older profile without the modifier.
+const lowIntelligenceExceptions = new Set([
+  "baboon", "dire_wolf", "giant_octopus", "giant_rat", "giant_weasel", "remorhaz", "tarrasque", "wolf",
+]);
+
+export function hasLowIntelligence(monster: Monster): boolean {
+  return lowIntelligenceExceptions.has(monster.key) || (monster.saves?.int ?? 0) < -3;
+}
+
 export function monsterStats(target: Pick<Combatant, "kind" | "monsterKind">): Monster | undefined {
   return target.kind === "monster" && target.monsterKind && isMonsterKey(target.monsterKind)
     ? BESTIARY[target.monsterKind] : undefined;

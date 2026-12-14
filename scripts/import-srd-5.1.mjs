@@ -1,5 +1,6 @@
 // Refresh the offline reference. Run from any directory with Node 22+.
 import { mkdir, writeFile } from "node:fs/promises";
+import { writeSrdItemIndex } from "./write-srd-item-index.mjs";
 import { writeCombatCatalog } from "./srd-combat-catalog.mjs";
 
 const revision = "a6212beb4b278917c2cff41c2b04c4ef4f3e0d6f";
@@ -250,4 +251,5 @@ for (const [name, entries] of Object.entries(reference)) {
   counts[name] = entries.length;
 }
 await writeFile(new URL("counts.json", output), `${JSON.stringify(counts, null, 2)}\n`);
+await writeSrdItemIndex(reference.equipment, reference.magicItems);
 console.log(counts);

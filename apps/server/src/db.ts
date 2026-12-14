@@ -133,6 +133,8 @@ ensureColumn("characters", "profile_json", "profile_json TEXT");
 ensureColumn("characters", "gender", "gender TEXT");
 ensureColumn("characters", "cantrips_json", "cantrips_json TEXT");
 ensureColumn("characters", "expertise_json", "expertise_json TEXT");
+ensureColumn("characters", "martial_training_json", "martial_training_json TEXT");
+ensureColumn("characters", "divine_domain", "divine_domain TEXT");
 ensureColumn(
   "characters",
   "slots_used_json",
@@ -226,6 +228,7 @@ function rowToCharacter(row: Row): Character {
   const lineage = parseJson<Character["lineage"]>(row.lineage_json, undefined);
   const profile = parseJson<Character["profile"]>(row.profile_json, undefined);
   const expertise = parseJson<Character["expertise"]>(row.expertise_json, undefined);
+  const martialTraining = parseJson<Character["martialTraining"]>(row.martial_training_json, undefined);
   const { data: gender } = CharacterGenderSchema.safeParse(row.gender);
   return {
     id: str(row, "id"),
@@ -259,6 +262,8 @@ function rowToCharacter(row: Row): Character {
     proficiencyBonus: num(row, "proficiency_bonus"),
     skills: parseJson<Skill[]>(row.skills_json, []),
     ...(expertise && { expertise }),
+    ...(martialTraining && { martialTraining }),
+    ...(row.divine_domain === "life" && { divineDomain: "life" }),
     notes: str(row, "notes"),
     backstory: str(row, "backstory"),
     ...(profile && { profile }),
@@ -546,14 +551,15 @@ export function getCombat(campaignId: string): CombatState | null {
   if (!combat?.active || !combat.combatants.some((actor) => actor.kind === "pc" &&
     (actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
       actor.purityOfBody === undefined || actor.landsStride === undefined ||
-      actor.feralSenses === undefined || actor.protectionAura === undefined))) return combat;
+      actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return combat;
   const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
   return { ...combat, combatants: combat.combatants.map((actor) => {
     const character = actor.kind === "pc" ? heroes.get(actor.id) : undefined;
     if (!character) return actor;
     const features = combatClassFeatures(character);
     const immune = features.purityOfBody ? clearCombatConditions(actor, ["poisoned"]).actor : actor;
-    return { ...immune, ...features };
+    return { ...immune, ...features, lineage: character.lineage ?? null,
+      relentlessEnduranceSpent: actor.relentlessEnduranceSpent ?? character.supplies?.relentlessEnduranceSpent };
   }) };
 }
 
@@ -589,8 +595,8 @@ export function insertCharacter(character: Character): void {
   db.prepare(
     `INSERT INTO characters
       (id, campaign_id, player_id, name, gender, ancestry, class_name, level, xp, slots_used_json, prepared_spells_json, asi_taken, feats_json, abilities_json,
-       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, profile_json, created_at, lineage_json, cantrips_json, expertise_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       max_hp, hp, life_json, supplies_json, ac, proficiency_bonus, skills_json, notes, backstory, profile_json, created_at, lineage_json, cantrips_json, expertise_json, martial_training_json, divine_domain)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     character.id,
     character.campaignId,
@@ -620,6 +626,8 @@ export function insertCharacter(character: Character): void {
     character.lineage ? JSON.stringify(character.lineage) : null,
     character.cantrips ? JSON.stringify(character.cantrips) : null,
     character.expertise ? JSON.stringify(character.expertise) : null,
+    character.martialTraining ? JSON.stringify(character.martialTraining) : null,
+    character.divineDomain ?? null,
   );
 }
 
@@ -632,7 +640,7 @@ export function updateCharacter(character: Character): void {
     `UPDATE characters SET
       player_id = ?, name = ?, gender = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, prepared_spells_json = ?, asi_taken = ?, feats_json = ?, abilities_json = ?,
        max_hp = ?, hp = ?, life_json = ?, supplies_json = ?, ac = ?, proficiency_bonus = ?, skills_json = ?,
-         notes = ?, backstory = ?, profile_json = ?, cantrips_json = ?, expertise_json = ?
+         notes = ?, backstory = ?, profile_json = ?, cantrips_json = ?, expertise_json = ?, martial_training_json = ?, divine_domain = ?
      WHERE id = ?`,
   ).run(
     character.playerId,
@@ -659,6 +667,8 @@ export function updateCharacter(character: Character): void {
     character.profile ? JSON.stringify(character.profile) : null,
     character.cantrips ? JSON.stringify(character.cantrips) : null,
     character.expertise ? JSON.stringify(character.expertise) : null,
+    character.martialTraining ? JSON.stringify(character.martialTraining) : null,
+    character.divineDomain ?? null,
     character.id,
   );
 }

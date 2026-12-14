@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { coverage, WIKI_CATEGORIES, WIKI_COUNTS, WIKI_SECTIONS, wikiUrl, type WikiCategory, type WikiEntry } from "../rules-wiki";
+import { coverage, TRACKED_ITEM_COVERAGE, WIKI_CATEGORIES, WIKI_COUNTS, WIKI_SECTIONS, wikiUrl, type WikiCategory, type WikiEntry } from "../rules-wiki";
 import Brand from "./Brand";
 import ThemeSelect from "./ThemeSelect";
 import RichText from "./RichText";
@@ -93,7 +93,7 @@ function WikiBrowse({ category, initial }: { category?: WikiCategory; initial: U
         ...Object.values(entry.facets).flat(),
         ...(entry.features ?? []).flatMap(({ name, text }) => [name, ...text]),
       ].join(" ")),
-      support: label === "Reference only" ? "reference" : "playable",
+      support: label === TRACKED_ITEM_COVERAGE ? "tracked" : label === "Reference only" ? "reference" : "playable",
     };
   }), [catalog]);
   const terms = phrase ? phrase.split(" ") : [];
@@ -156,7 +156,8 @@ function WikiBrowse({ category, initial }: { category?: WikiCategory; initial: U
               <span>Game support</span>
               <select value={filters.support ?? ""} onChange={(event) => update(query, { ...filters, support: event.target.value })}>
                 <option value="">Any</option>
-                <option value="playable">Has game support</option>
+                 <option value="playable">Has rules automation</option>
+                 {(category === "equipment" || category === "magicItems") && <option value="tracked">Tracked inventory</option>}
                 <option value="reference">Reference only</option>
               </select>
             </label>

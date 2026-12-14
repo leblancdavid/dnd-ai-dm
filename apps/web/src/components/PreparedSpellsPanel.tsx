@@ -6,7 +6,8 @@ import {
   cantripOptions,
   characterSpells,
   prepareCapFor,
-  preparableSpellsFor,
+  selectableSpellsFor,
+  domainSpellsFor,
 } from "@dnd/rules-engine";
 import { api } from "../api";
 import { SpellHelp } from "./RuleHelp";
@@ -26,11 +27,13 @@ export default function PreparedSpellsPanel({
   character,
   onError,
 }: Props) {
-  const options = preparableSpellsFor(character.className, character.level);
+  const options = selectableSpellsFor(character);
+  const domain = domainSpellsFor(character);
   const cap = prepareCapFor(character);
   const cantripCap = cantripLimit(character.className, character.level);
   const availableCantrips = cantripOptions(character.className, character.lineage);
-  const cantrips = characterSpells(character).filter(({ level }) => level === 0);
+  const cantrips = characterSpells(character).filter(({ key, level }) =>
+    level === 0 && availableCantrips.some((spell) => spell.key === key));
   const cantripKeys = cantrips.map(({ key }) => key).join(",");
 
   const initial = () => {
@@ -51,7 +54,7 @@ export default function PreparedSpellsPanel({
   useEffect(() => {
     setSelected(initial());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [character.id, character.level, cap, preparedKeys]);
+  }, [character.id, character.level, cap, preparedKeys, character.divineDomain]);
   useEffect(() => {
     setSelectedCantrips(cantrips.map(({ key }) => key));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,7 +91,7 @@ export default function PreparedSpellsPanel({
     }
   };
 
-  if (cap <= 0 && availableCantrips.length === 0) {
+  if (cap <= 0 && availableCantrips.length === 0 && domain.length === 0) {
     return (
       <p className="muted small">
         No leveled spells are available to prepare yet.
@@ -101,6 +104,7 @@ export default function PreparedSpellsPanel({
       <p className="muted small">
         Prepare {selected.length}/{cap} leveled spells. Selections can be changed outside combat.
       </p>
+      {domain.length > 0 && <p className="muted small">Always prepared (Life Domain): {domain.map(({ name }) => name).join(", ")}.</p>}
 
       {availableCantrips.length > 0 && (
         <fieldset>

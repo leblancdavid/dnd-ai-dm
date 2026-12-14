@@ -1,9 +1,13 @@
 import type { Ability, Character, Combatant, CombatState } from "@dnd/shared";
 import {
+  applyTimedEffect,
+  withCombatantVitality,
+  combatSavingThrow,
+  spellRollModifier,
   auraOfProtectionBonus,
   automaticallyFailsCombatSave, clearMockery, combatActionTargets, combatArmorClass, combatAttackMode, combatSaveMode,
   combatTargetBlocker, conditionCriticalOnHit, consumeAttackAdvantages, consumeTrueStrike, currentCombatant, describeDamageEffects, heal, rangedAttackThreatened,
-  damageForSavingThrow, randomId, resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, useLegendaryResistance, type DamageEffects,
+  damageForSavingThrow, damageSaveMode, randomId, resolveCombatDamage, resolveConditionSpell, spellAreaOrigins, spellAreaTargets, useLegendaryResistance, type DamageEffects,
 } from "./combat";
 import { defaultRng, rollAttack, savingThrow, type Rng } from "./dice";
 import { encounterCoverBonus, encounterEffectDistance } from "./encounter-layout";
@@ -15,6 +19,8 @@ import { revealCombatant } from "./stealth";
 import { lifeAtZero } from "./vitality";
 import { reconcileSpellConditions } from "./spell-conditions";
 import { monsterStats } from "./bestiary";
+import { hasHalflingLuck } from "./lineages";
+import { blessedHealerBonus, discipleOfLifeBonus, hasLifeDomain, healingRollAmount } from "./life-domain";
 
 export function spellChainSecondaryTargets(state: CombatState, spell: Spell, primary: Combatant): Combatant[] {
   if (spell.group?.kind !== "chain" || !state.layout) return [];
@@ -92,6 +98,33 @@ export function resolveSpellGroup(
   const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId);
   if (error) return { ok: false as const, error };
   if (condition && spell.key !== "blindness_deafness") return { ok: false as const, error: `${spell.name} does not choose a condition.` };
+  if (spell.key === "aid") {
+    const selected = new Set(targetIds);
+    if (state.combatants.some((actor) => selected.has(actor.id) && actor.wildShape)) {
+      return { ok: false as const, error: "Aid targets heroes in their normal form." };
+    }
+    const amount = 5 * (slotLevel - spell.level + 1);
+    const combatants = state.combatants.map((actor) => {
+      const previous = actor.aid?.amount ?? 0;
+      if (!selected.has(actor.id) || previous > amount) return actor;
+      const increase = amount - previous;
+      const health = { hp: actor.hp + increase, maxHp: actor.maxHp + increase, life: increase ? undefined : actor.life };
+      return { ...withCombatantVitality(actor, health), maxHp: health.maxHp, aid: { amount, expiresRound: state.round + 4800 } };
+    });
+    return { ok: true as const, state: { ...state, combatants }, damageRoll: null, healing: null,
+      targets: combatants.filter(({ id }) => selected.has(id)).map(({ id, name, hp, aid }) => ({
+        targetId: id, name, hp, summary: `${name} has +${aid?.amount} maximum HP from Aid.`,
+      })) };
+  }
+  if (spell.key === "longstrider") {
+    const selected = new Set(targetIds);
+    const combatants = state.combatants.map((actor) => selected.has(actor.id)
+      ? applyTimedEffect(actor, "longstrider", actor.id, state.round + 600) : actor);
+    return { ok: true as const, state: { ...state, combatants }, damageRoll: null, healing: null,
+      targets: combatants.filter(({ id }) => selected.has(id)).map(({ id, name, hp }) => ({
+        targetId: id, name, hp, summary: `${name}'s speed increases by 10 feet.`,
+      })) };
+  }
   if (spell.key === "heroism" && spell.concentration) {
     const source = currentCombatant(state)!;
     const id = randomId();
@@ -151,12 +184,13 @@ export function resolveSpellGroup(
     };
   }
   const damageRoll = spell.resolution === "save" ? spellDamageRoll(spell, caster.level, slotLevel, rng) : null;
-  const healing = spell.resolution === "heal" ? spellHealingRoll(spell, slotLevel, spellcastingModifier(caster) ?? 0, rng) : null;
+  const healing = spell.resolution === "heal" ? spellHealingRoll(spell, slotLevel, spellcastingModifier(caster) ?? 0, rng, hasLifeDomain(caster, 17)) : null;
   const attackDamage = spell.resolution === "attack" ? spellDamageExpression(spell, caster.level, slotLevel) : null;
-  const bonus = spellAttackBonus(caster);
-  const dc = spellSaveDC(caster);
+  const bonus = spellAttackBonus(caster, spell);
+  const dc = spellSaveDC(caster, spell);
   let next = state;
   const targets: TargetResult[] = [];
+  let healedAnother = false;
   for (const id of targetIds) {
     const target = next.combatants.find((actor) => actor.id === id)!;
     const source = currentCombatant(next)!;
@@ -170,10 +204,10 @@ export function resolveSpellGroup(
       const distance = encounterEffectDistance(next, source, target) ?? spellRangeFeet(spell);
       const downed = target.kind === "pc" && target.hp === 0;
       const attack = rollAttack({
-        attackBonus: bonus, targetAc: combatArmorClass(next, target, source), damage: attackDamage,
+        attackBonus: bonus + spellRollModifier(next, source, rng), targetAc: combatArmorClass(next, target, source), damage: attackDamage,
         mode: combatAttackMode(source, target, advantage || downed,
           spell.attackType === "ranged" && rangedAttackThreatened(next, source), distance, next),
-        criticalOnHit: conditionCriticalOnHit(target, distance ?? Infinity), rng,
+        criticalOnHit: conditionCriticalOnHit(target, distance ?? Infinity), rng, lucky: hasHalflingLuck(caster.lineage),
       });
       const hit = resolveCombatDamage(consumeAttackAdvantages(next, source, target), attack.damage?.total ?? 0, attack.critical, rng, spell.damageType, next);
       affected = hit.target;
@@ -188,9 +222,9 @@ export function resolveSpellGroup(
       const primary = spell.group?.kind === "chain" && id !== targetIds[0]
         ? next.combatants.find(({ id }) => id === targetIds[0]) : undefined;
       const cover = ability === "dex" ? encounterCoverBonus(next, primary ?? source, target) : 0;
-      const rolled = automaticallyFailsCombatSave(target, ability) ? null : savingThrow({
+      const rolled = automaticallyFailsCombatSave(target, ability) ? null : combatSavingThrow(next, target, {
         modifier: saveModifier(target, ability) + cover + auraOfProtectionBonus(next, target),
-        dc, mode: combatSaveMode(target, ability, "spell"), rng,
+        dc, mode: damageSaveMode(target, ability, spell.damageType, true), rng, lucky: hasHalflingLuck(target.lineage),
       });
        const resisted = useLegendaryResistance(target, rolled,
          !spell.damageType || !monsterStats(target)?.damageImmunities?.includes(spell.damageType));
@@ -205,12 +239,20 @@ export function resolveSpellGroup(
       targets.push({ ...result, hp: affected.hp, save, damage: hit.damage, concentration: hit.concentration,
         fortitude: hit.fortitude, absorbed: hit.absorbed, summary });
     } else if (healing) {
-      affected = heal(target, healing.total);
+      affected = heal(target, healingRollAmount(healing, target) + discipleOfLifeBonus(caster, slotLevel));
+      healedAnother ||= target.id !== caster.id && affected.hp > target.hp;
       targets.push({ ...result, hp: affected.hp, summary: `${target.name} regains ${affected.hp - target.hp} HP.` });
     } else {
       return { ok: false as const, error: `${spell.name}'s group effect is not implemented.` };
     }
     next = reconcileSpellConditions({ ...next, combatants: next.combatants.map((actor) => actor.id === id ? affected : actor) });
+  }
+  const blessing = healedAnother ? blessedHealerBonus(caster, slotLevel) : 0;
+  if (blessing) {
+    const source = currentCombatant(next)!;
+    const blessed = heal(source, blessing);
+    next = { ...next, combatants: next.combatants.map((actor) => actor.id === caster.id ? blessed : actor) };
+    return { ok: true as const, state: next, targets, damageRoll, healing, blessedHealer: blessed.hp - source.hp };
   }
   return { ok: true as const, state: next, targets, damageRoll, healing };
 }

@@ -1,9 +1,12 @@
-import { SKILLS, type Ability, type Character, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
+import { SKILLS, type Ability, type Character, type ChooseMartialTrainingInput, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
 import { abilityModifier, parseDice, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
+import { availableFightingStyles, canChooseChampion, hasFightingStyle } from "./martial";
+import { hasLifeDomain } from "./life-domain";
+import { startingSupplies } from "./starting-gear";
 
 export interface WeaponPreset {
   name: string;
@@ -12,6 +15,7 @@ export interface WeaponPreset {
   damage: string;
   ability: Ability;
   finesse?: boolean;
+  light?: boolean;
   heavy?: boolean;
   twoHanded?: boolean;
   range?: number;
@@ -29,33 +33,78 @@ export interface ArmorPreset {
 const WEAPONS = {
   quarterstaff: { name: "Quarterstaff (one-handed)", damage: "1d6", damageType: "bludgeoning", ability: "str" },
   rapier: { name: "Rapier", damage: "1d8", damageType: "piercing", ability: "dex", finesse: true },
-  club: { name: "Club", damage: "1d4", damageType: "bludgeoning", ability: "str" },
-  dagger: { name: "Dagger", damage: "1d4", damageType: "piercing", ability: "dex", finesse: true },
+  club: { name: "Club", damage: "1d4", damageType: "bludgeoning", ability: "str", light: true },
+  dagger: { name: "Dagger", damage: "1d4", damageType: "piercing", ability: "dex", finesse: true, light: true },
   mace: { name: "Mace", damage: "1d6", damageType: "bludgeoning", ability: "str" },
-  scimitar: { name: "Scimitar", damage: "1d6", damageType: "slashing", ability: "dex", finesse: true },
-  shortsword: { name: "Shortsword", damage: "1d6", damageType: "piercing", ability: "dex", finesse: true },
+  scimitar: { name: "Scimitar", damage: "1d6", damageType: "slashing", ability: "dex", finesse: true, light: true },
+  shortsword: { name: "Shortsword", damage: "1d6", damageType: "piercing", ability: "dex", finesse: true, light: true },
   longsword: { name: "Longsword (one-handed)", damage: "1d8", damageType: "slashing", ability: "str" },
   warhammer: { name: "Warhammer (one-handed)", damage: "1d8", damageType: "bludgeoning", ability: "str" },
+  greatsword: { name: "Greatsword", damage: "2d6", damageType: "slashing", ability: "str", twoHanded: true, heavy: true },
+  shortbow: { name: "Shortbow", damage: "1d6", damageType: "piercing", ability: "dex", twoHanded: true, range: 80, longRange: 320 },
+  greatclub: { name: "Greatclub", damage: "1d8", damageType: "bludgeoning", ability: "str", twoHanded: true },
+  handaxe: { name: "Handaxe", damage: "1d6", damageType: "slashing", ability: "str", light: true },
+  javelin: { name: "Javelin", damage: "1d6", damageType: "piercing", ability: "str" },
+  light_hammer: { name: "Light Hammer", damage: "1d4", damageType: "bludgeoning", ability: "str", light: true },
+  sickle: { name: "Sickle", damage: "1d4", damageType: "slashing", ability: "str", light: true },
+  spear: { name: "Spear (one-handed)", damage: "1d6", damageType: "piercing", ability: "str" },
+  dart: { name: "Dart", damage: "1d4", damageType: "piercing", ability: "dex", finesse: true, range: 20, longRange: 60 },
+  sling: { name: "Sling", damage: "1d4", damageType: "bludgeoning", ability: "dex", range: 30, longRange: 120 },
+  battleaxe: { name: "Battleaxe (one-handed)", damage: "1d8", damageType: "slashing", ability: "str" },
+  flail: { name: "Flail", damage: "1d8", damageType: "bludgeoning", ability: "str" },
+  greataxe: { name: "Greataxe", damage: "1d12", damageType: "slashing", ability: "str", twoHanded: true, heavy: true },
+  maul: { name: "Maul", damage: "2d6", damageType: "bludgeoning", ability: "str", twoHanded: true, heavy: true },
+  morningstar: { name: "Morningstar", damage: "1d8", damageType: "piercing", ability: "str" },
+  trident: { name: "Trident (one-handed)", damage: "1d6", damageType: "piercing", ability: "str" },
+  war_pick: { name: "War Pick", damage: "1d8", damageType: "piercing", ability: "str" },
+  longbow: { name: "Longbow", damage: "1d8", damageType: "piercing", ability: "dex", twoHanded: true, heavy: true, range: 150, longRange: 600 },
 } satisfies Record<NonNullable<Equipment["weapon"]>, WeaponPreset>;
 
 const MEDIUM_ARMOR_CLASSES: ClassName[] = ["fighter", "barbarian", "ranger", "cleric", "paladin", "druid"];
 const LIGHT_ARMOR_CLASSES: ClassName[] = [...MEDIUM_ARMOR_CLASSES, "rogue", "bard", "warlock"];
+const METAL_MEDIUM_ARMOR_CLASSES = MEDIUM_ARMOR_CLASSES.filter((name) => name !== "druid");
 const ARMOR = {
+  padded_armor: { name: "Padded Armor", base: 11, maxDex: Infinity, classes: LIGHT_ARMOR_CLASSES },
   leather_armor: { name: "Leather", base: 11, maxDex: Infinity, classes: LIGHT_ARMOR_CLASSES },
   studded_leather: { name: "Studded Leather", base: 12, maxDex: Infinity, classes: LIGHT_ARMOR_CLASSES },
   hide_armor: { name: "Hide", base: 12, maxDex: 2, classes: MEDIUM_ARMOR_CLASSES },
-  chain_shirt: { name: "Chain Shirt", base: 13, maxDex: 2, classes: MEDIUM_ARMOR_CLASSES.filter((name) => name !== "druid") },
-  breastplate: { name: "Breastplate", base: 14, maxDex: 2, classes: MEDIUM_ARMOR_CLASSES.filter((name) => name !== "druid") },
-} satisfies Record<NonNullable<Equipment["armor"]>, { name: string; base: number; maxDex: number; classes: ClassName[] }>;
+  chain_shirt: { name: "Chain Shirt", base: 13, maxDex: 2, classes: METAL_MEDIUM_ARMOR_CLASSES },
+  breastplate: { name: "Breastplate", base: 14, maxDex: 2, classes: METAL_MEDIUM_ARMOR_CLASSES },
+  scale_mail: { name: "Scale Mail", base: 14, maxDex: 2, classes: METAL_MEDIUM_ARMOR_CLASSES },
+  half_plate_armor: { name: "Half Plate", base: 15, maxDex: 2, classes: METAL_MEDIUM_ARMOR_CLASSES },
+  ring_mail: { name: "Ring Mail", base: 14, maxDex: 0, heavy: true, classes: ["fighter", "paladin"] },
+  chain_mail: { name: "Chain Mail", base: 16, maxDex: 0, heavy: true, classes: ["fighter", "paladin"] },
+  splint: { name: "Splint", base: 17, maxDex: 0, heavy: true, classes: ["fighter", "paladin"] },
+  plate: { name: "Plate", base: 18, maxDex: 0, heavy: true, classes: ["fighter", "paladin"] },
+} satisfies Record<NonNullable<Equipment["armor"]>, { name: string; base: number; maxDex: number; classes: ClassName[]; heavy?: true }>;
 
 const MARTIAL_CLASSES: ClassName[] = ["barbarian", "fighter", "paladin", "ranger"];
 const SWORD_CLASSES: ClassName[] = ["bard", "rogue"];
+const SIMPLE_WEAPON_CLASSES: ClassName[] = [...MARTIAL_CLASSES, ...SWORD_CLASSES, "cleric", "monk", "warlock"];
 const WEAPON_PROFICIENCIES: Partial<Record<NonNullable<Equipment["weapon"]>, ClassName[]>> = {
   rapier: [...MARTIAL_CLASSES, ...SWORD_CLASSES],
   scimitar: [...MARTIAL_CLASSES, "druid"],
   shortsword: [...MARTIAL_CLASSES, ...SWORD_CLASSES, "monk"],
   longsword: [...MARTIAL_CLASSES, ...SWORD_CLASSES],
   warhammer: MARTIAL_CLASSES,
+  greatsword: MARTIAL_CLASSES,
+  battleaxe: MARTIAL_CLASSES,
+  flail: MARTIAL_CLASSES,
+  greataxe: MARTIAL_CLASSES,
+  maul: MARTIAL_CLASSES,
+  morningstar: MARTIAL_CLASSES,
+  trident: MARTIAL_CLASSES,
+  war_pick: MARTIAL_CLASSES,
+  longbow: MARTIAL_CLASSES,
+  greatclub: SIMPLE_WEAPON_CLASSES,
+  handaxe: SIMPLE_WEAPON_CLASSES,
+  javelin: [...SIMPLE_WEAPON_CLASSES, "druid"],
+  light_hammer: SIMPLE_WEAPON_CLASSES,
+  sickle: [...SIMPLE_WEAPON_CLASSES, "druid"],
+  spear: [...SIMPLE_WEAPON_CLASSES, "druid"],
+  dart: [...SIMPLE_WEAPON_CLASSES, "druid", "wizard"],
+  sling: [...SIMPLE_WEAPON_CLASSES, "druid", "wizard"],
+  shortbow: [...MARTIAL_CLASSES, "bard", "cleric", "monk", "rogue", "warlock"],
   club: ["barbarian", "bard", "cleric", "druid", "fighter", "monk", "paladin", "ranger", "rogue", "warlock"],
   mace: ["barbarian", "bard", "cleric", "druid", "fighter", "monk", "paladin", "ranger", "rogue", "warlock"],
 };
@@ -64,14 +113,28 @@ export function isGearWeapon(item: GearKey): item is NonNullable<Equipment["weap
   return item in WEAPONS;
 }
 
+export function isLightMeleeWeapon(item: GearKey): item is NonNullable<Equipment["weapon"]> {
+  if (!isGearWeapon(item)) return false;
+  const weapon: WeaponPreset = WEAPONS[item];
+  return Boolean(weapon.light && !weapon.range && !weapon.twoHanded);
+}
+
+export function canDualWield(character: Pick<Character, "className" | "lineage" | "supplies">): boolean {
+  const equipment = character.supplies?.equipment;
+  if (!equipment?.offhand || equipment.shield || !isLightMeleeWeapon(equipment.offhand)) return false;
+  const main = weaponForEquipment(character, equipment.weapon);
+  return Boolean(main.light && !main.range && main !== WEAPONS[equipment.offhand]);
+}
+
 export function gearName(item: GearKey): string {
   if (item === "shield") return "Shield";
   return isGearWeapon(item) ? WEAPONS[item].name : ARMOR[item].name;
 }
 
-export function canEquipArmor(className: ClassName, armor: NonNullable<Equipment["armor"]>): boolean {
+export function canEquipArmor(wearer: ClassName | Pick<Character, "className" | "level" | "divineDomain">, armor: NonNullable<Equipment["armor"]>): boolean {
+  const className = typeof wearer === "string" ? wearer : wearer.className;
   const classes: ClassName[] = ARMOR[armor].classes;
-  return classes.includes(className);
+  return classes.includes(className) || (typeof wearer !== "string" && "heavy" in ARMOR[armor] && hasLifeDomain(wearer));
 }
 
 export function canEquipShield(className: ClassName): boolean {
@@ -89,14 +152,16 @@ export function shillelaghWeapon(character: Pick<Character, "className" | "suppl
 
 export function canUseMartialArts(character: Pick<Character, "className" | "supplies">): boolean {
   const equipment = character.supplies?.equipment;
+  const monkWeapons = ["quarterstaff", "club", "dagger", "mace", "shortsword", "handaxe", "javelin", "light_hammer", "sickle", "spear"];
   return character.className === "monk" && !equipment?.armor && !equipment?.shield &&
-    (!equipment?.weapon || ["quarterstaff", "club", "dagger", "mace", "shortsword"].includes(equipment.weapon));
+    (!equipment?.weapon || monkWeapons.includes(equipment.weapon)) && (!equipment?.offhand || monkWeapons.includes(equipment.offhand));
 }
 
 export function characterWeapon(
-  character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage">,
-  actor?: Pick<Combatant, "shillelagh" | "wildShape">,
+  character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage" | "martialTraining">,
+  actor?: Pick<Combatant, "shillelagh" | "wildShape" | "spellConditions">,
   unarmed = false,
+  offhand = false,
 ) {
   const form = wildShapeStats(actor);
   const naturalDamage = form && parseDice(form.damage);
@@ -105,9 +170,10 @@ export function characterWeapon(
       name: form.meleeName ?? "Natural Attack", damage: `${naturalDamage.count}d${naturalDamage.sides}`,
       damageType: form.damageType, ability: "str",
     };
-    return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus, magical: false, heavyDisadvantage: false };
+    return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus, magical: false, heavyDisadvantage: false, rerollWeaponDice: false };
   }
-  const equipped = character.supplies?.equipment?.weapon;
+  const equipment = character.supplies?.equipment;
+  const equipped = offhand ? equipment?.offhand : equipment?.weapon;
   const martialArts = canUseMartialArts(character);
   const martialArtsSides = character.level >= 17 ? 10 : character.level >= 11 ? 8 : character.level >= 5 ? 6 : 4;
   const weapon: WeaponPreset = unarmed
@@ -115,20 +181,28 @@ export function characterWeapon(
     : weaponForEquipment(character, equipped);
   const { className, abilities, lineage } = character;
   const proficiency = equipped ? WEAPON_PROFICIENCIES[equipped] : undefined;
-  const ancestryProficient = (lineage?.key === "high_elf" && (equipped === "longsword" || equipped === "shortsword")) ||
-    (lineage?.key === "hill_dwarf" && equipped === "warhammer");
+  const ancestryProficient = equipped && (
+    (lineage?.key === "high_elf" && ["longsword", "shortsword", "shortbow", "longbow"].includes(equipped)) ||
+    (lineage?.key === "hill_dwarf" && ["battleaxe", "handaxe", "light_hammer", "warhammer"].includes(equipped))
+  );
   const isProficient = unarmed || !proficiency || proficiency.includes(className) || ancestryProficient;
   const baseAbility = weapon.finesse || martialArts ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
-  const shillelagh = !unarmed && Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
-  const magical = shillelagh || (unarmed && character.className === "monk" && character.level >= 6);
+  const shillelagh = !unarmed && !offhand && Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
+  const weaponBonus = unarmed || offhand ? 0 : Math.max(0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
+  const magical = shillelagh || weaponBonus > 0 || (unarmed && character.className === "monk" && character.level >= 6);
   const castingAbility = shillelagh ? castingAbilityFor(className) : null;
   const ability = castingAbility && abilities[castingAbility] >= abilities[baseAbility] ? castingAbility : baseAbility;
-  const modifier = abilityModifier(character.abilities[ability]);
+  const abilityBonus = abilityModifier(character.abilities[ability]);
+  const offhandPenalty = offhand && !hasFightingStyle(character, "two_weapon_fighting") ? Math.max(0, abilityBonus) : 0;
+  const dueling = !unarmed && !offhand && !equipment?.offhand && !weapon.range && !weapon.twoHanded && hasFightingStyle(character, "dueling");
+  const archery = Boolean(weapon.range) && hasFightingStyle(character, "archery");
+  const rerollWeaponDice = Boolean(weapon.twoHanded && !weapon.range) && hasFightingStyle(character, "great_weapon_fighting");
+  const modifier = abilityBonus + weaponBonus - offhandPenalty + (dueling ? 2 : 0);
   const heavyDisadvantage = Boolean(weapon.heavy && lineage && LINEAGES[lineage.key].size === "Small");
   const baseDamage = shillelagh ? "1d8" : weapon.damage;
   const damage = martialArts && (parseDice(baseDamage)?.sides ?? 0) < martialArtsSides ? `1d${martialArtsSides}` : baseDamage;
-  return { ...weapon, damage, magical, ability, modifier, heavyDisadvantage,
-    attackBonus: modifier + (isProficient ? character.proficiencyBonus : 0) };
+  return { ...weapon, damage, magical, ability, modifier, heavyDisadvantage, rerollWeaponDice,
+    attackBonus: abilityBonus + weaponBonus + (archery ? 2 : 0) + (isProficient ? character.proficiencyBonus : 0) };
 }
 
 function startingWeapon(character: Pick<Character, "className" | "lineage">): WeaponPreset {
@@ -507,19 +581,46 @@ export function armorClassFor(
   equipped?: Equipment["armor"],
   lineage?: Lineage,
   shield?: Equipment["shield"],
+  defense = false,
 ): number {
   const dexMod = abilityModifier(abilities.dex);
   const shieldBonus = shield ? 2 : 0;
-  if (equipped) return ARMOR[equipped].base + Math.min(dexMod, ARMOR[equipped].maxDex) + shieldBonus;
+  if (equipped) {
+    const armor = ARMOR[equipped];
+    return armor.base + ("heavy" in armor ? 0 : Math.min(dexMod, armor.maxDex)) + shieldBonus + Number(defense);
+  }
   const armor = lineage && preset.key === "cleric"
     ? { base: 14, addDex: true, maxDex: 2 }
     : preset.armor;
   return (
-    armor.base + shieldBonus +
+    armor.base + shieldBonus + Number(defense && armor.base > 10) +
     (armor.addDex ? Math.min(dexMod, armor.maxDex ?? Infinity) : 0) +
     (armor.addCon ? abilityModifier(abilities.con) : 0) +
     (armor.addWis ? abilityModifier(abilities.wis) : 0)
   );
+}
+
+export function characterArmorClass(character: Pick<Character, "className" | "abilities" | "lineage" | "supplies" | "martialTraining">): number {
+  const preset = CLASS_PRESETS[character.className];
+  const { abilities, lineage } = character;
+  const equipment = character.supplies?.equipment;
+  if (equipment?.startingKit && !equipment.armor && !preset.armor.addCon && !preset.armor.addWis) {
+    return 10 + abilityModifier(abilities.dex) + (equipment.shield ? 2 : 0);
+  }
+  return armorClassFor(preset, abilities, equipment?.armor, lineage, equipment?.shield, hasFightingStyle(character, "defense"));
+}
+
+export function chooseMartialTraining(character: Character, input: ChooseMartialTrainingInput) {
+  const training = character.martialTraining ?? { styles: [] };
+  if (input.kind === "archetype") {
+    if (!canChooseChampion(character)) return { ok: false as const, error: "Champion is available to fighters from level 3." };
+    return { ok: true as const, character: { ...character, martialTraining: { ...training, archetype: input.archetype } } };
+  }
+  if (!availableFightingStyles(character).includes(input.style)) {
+    return { ok: false as const, error: "Choose an available fighting style you do not already know." };
+  }
+  const trained = { ...character, martialTraining: { ...training, styles: [...training.styles, input.style] } };
+  return { ok: true as const, character: { ...trained, ac: input.style === "defense" ? characterArmorClass(trained) : character.ac } };
 }
 
 export function createCharacterDraft(input: {
@@ -560,9 +661,6 @@ export function createCharacterDraft(input: {
     xp,
     slotsUsed: [],
     preparedSpells: [],
-    ...(input.className === "druid" && {
-      supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, equipment: { items: ["quarterstaff"], armor: null, weapon: null } },
-    }),
     asiTaken: 0,
     feats: [],
     abilities,
@@ -591,8 +689,11 @@ export function createCharacterDraft(input: {
     draft = result.character;
   }
 
+  const supplies = startingSupplies(draft, Boolean(lineage && LINEAGES[lineage.key].size === "Small"),
+    (armor) => armorClassFor(preset, draft.abilities, armor, lineage));
+  const equipped = { ...draft, supplies };
   // Pick starting spells after improvements have set the final casting ability.
-  return normalizePreparedSpells({ ...draft, preparedSpells: [] });
+  return normalizePreparedSpells({ ...equipped, ac: characterArmorClass(equipped), preparedSpells: [] });
 }
 
 /** The fields a saving throw needs from a character sheet. */
@@ -660,6 +761,7 @@ export interface AbilityIncreaseChoice {
 
 /** The stats that an Ability Score Improvement can change. */
 export interface AbilityIncreasable extends AsiState {
+  martialTraining?: Character["martialTraining"];
   lineage?: Lineage;
   abilities: Record<Ability, number>;
   maxHp: number;
@@ -732,7 +834,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
       abilities,
       maxHp,
       hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
-      ac: armorClassFor(preset, abilities, character.supplies?.equipment?.armor, character.lineage, character.supplies?.equipment?.shield),
+      ac: characterArmorClass({ ...character, abilities }),
       asiTaken: character.asiTaken + 1,
     }),
   };
@@ -744,6 +846,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
 
 /** The fields a feat needs to read and rewrite on a character. */
 export interface FeatTaker extends AsiState {
+  martialTraining?: Character["martialTraining"];
   lineage?: Lineage;
   feats: FeatKey[];
   supplies?: CharacterSupplies;
@@ -820,7 +923,7 @@ export function applyFeat<T extends FeatTaker>(
       skills,
       maxHp,
       hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
-      ac: armorClassFor(preset, character.abilities, character.supplies?.equipment?.armor, character.lineage, character.supplies?.equipment?.shield),
+      ac: characterArmorClass(character),
       asiTaken: character.asiTaken + 1,
     },
   };

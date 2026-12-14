@@ -1,9 +1,9 @@
 import { characterSupplies, type Character, type CombatState } from "@dnd/shared";
 import { monsterStats } from "./bestiary";
 import { channelDivinityRemaining, destroyUndeadThreshold } from "./class-features";
-import { canTakeCombatAction, killCombatant, pendingCombatReaction, spendCombatAction, combatSaveMode, combatTurn, currentCombatant, useLegendaryResistance } from "./combat";
-import { defaultRng, savingThrow, type Rng } from "./dice";
-import { canSeeCombatant, encounterEffectDistance } from "./encounter-layout";
+import { canTakeCombatAction, killCombatant, pendingCombatReaction, spendCombatAction, combatSaveMode, combatSavingThrow, combatTurn, currentCombatant, useLegendaryResistance } from "./combat";
+import { defaultRng, type Rng } from "./dice";
+import { canSeeCombatant, encounterEffectDistance, isSilenced } from "./encounter-layout";
 import { combatConditions } from "./spell-conditions";
 import { spellSaveDC } from "./spells";
 
@@ -22,11 +22,12 @@ export function resolveTurnUndead(state: CombatState, character: Character, rng:
     const stats = monsterStats(target);
     if (target.hp <= 0 || target.withdrawn || stats?.creatureType !== "undead" ||
       (encounterEffectDistance(state, source, target) ?? 0) > 30 ||
-      (combatConditions(target).includes("deafened") && !canSeeCombatant(state, target, source))) return [];
+       ((combatConditions(target).includes("deafened") || isSilenced(state, target) || isSilenced(state, source)) &&
+         !canSeeCombatant(state, target, source))) return [];
     const turnDefiance = stats.turnDefiance || (stats.key === "ghoul" && defiant.some((ghast) =>
       (encounterEffectDistance(state, ghast, target) ?? 0) <= 30));
     const mode = turnDefiance || stats.turnResistance ? "advantage" : combatSaveMode(target, "wis", "spell");
-    const checked = useLegendaryResistance(target, savingThrow({ modifier: stats.saves?.wis ?? 0, dc, mode, rng }));
+    const checked = useLegendaryResistance(target, combatSavingThrow(state, target, { modifier: stats.saves?.wis ?? 0, dc, mode, rng }));
     const destroy = !checked.success && threshold !== undefined && stats.xp <= threshold.xp;
     const warded = destroy && target.deathWardExpiresRound !== undefined;
     const destroyed = destroy && !warded;

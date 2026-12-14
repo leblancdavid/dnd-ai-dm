@@ -4,6 +4,7 @@ import {
   DEFAULT_DISRUPTIVE_ACTIONS,
   DEFAULT_STORY_DETAIL,
   SKILL_LABELS,
+  TRACKED_ITEMS,
   characterSupplies,
   type Campaign,
   type Character,
@@ -26,6 +27,7 @@ import {
   currentCombatant,
   formatModifier,
   formatMonsterSaves,
+  gearName,
   isMonsterKey,
   characterSpells,
   characterWeapon,
@@ -39,6 +41,7 @@ import {
   sorceryPointLimit,
   sorceryPointsRemaining,
   mysticArcanumStatus,
+  lineageTraitNotes,
 } from "@dnd/rules-engine";
 
 function ownerName(character: Character, players: Player[]): string | null {
@@ -119,6 +122,7 @@ function characterSheet(character: Character, players: Player[]): string {
         : "none"
     }`,
     passives,
+    ...lineageTraitNotes(character.lineage),
     combatClassFeatures(character).purityOfBody ? "Purity of Body: immune to disease and poison." : "",
     character.className === "ranger" && character.level >= 8
       ? "Land’s Stride: moves through nonmagical difficult terrain without extra movement, takes no damage from nonmagical plants with thorns or similar hazards, and has advantage on saves against magically created or manipulated plants that impede movement."
@@ -130,6 +134,10 @@ function characterSheet(character: Character, players: Player[]): string {
     `Weapon: ${weapon.name} (${weapon.damage} + ${weapon.ability.toUpperCase()})`,
     spellcasting,
     `Potions of Healing: ${supplies.healingPotions} · Hit Dice available: ${Math.max(0, character.level - supplies.hitDiceSpent)}. Players use these from their sheets.`,
+    supplies.equipment?.items.length ? `Owned gear: ${supplies.equipment.items.map(gearName).join(", ")}.` : "",
+    supplies.inventory?.length
+      ? `Tracked items: ${supplies.inventory.map(({ item, quantity }) => `${quantity} × ${TRACKED_ITEMS.get(item)?.name ?? item}`).join(", ")}. These items use table adjudication; the host records quantity changes in the journal.`
+      : "",
     levelUp,
     character.backstory ? `Backstory: ${character.backstory}` : "",
     character.notes ? `Notes: ${character.notes}` : "",
@@ -311,9 +319,13 @@ ${monsterKeys}
 - Only mark a creature surprised in start_combat when the scene establishes it did not notice a threat (use Stealth against passive Perception if needed). Surprise is tracked per creature. The engine skips its first turn and suppresses its reactions until then.
  - Telegraph avoidable conflict with a visible warning and a chance to respond while the party still has a meaningful choice. When a foe commits to attacking, an ambush is sprung, or a hero commits to a reachable attack, call start_combat in that same response. Put the first perceivable cue and its stakes in leadIn before any blows land. Whenever a foe has a public name different from its creature sheet, pass that name in monsters[].name (or spawn_monster.name) and use it throughout the story. Do not repeat the lead-in, resolve an opening attack in prose, or ask for a free-play action once combat starts.
 - cast_spell is for a known spell only. In a shared free-play round, pass the character id of the hero who declared the spell as casterId. Honor a declared slot level. It spends the slot and rolls the spell attack, save, damage or healing. Target ids come from the party or combat roster; healing spells default to the caster. For Shatter and Fireball, use a center zone id from a positioned encounter. Allies and the caster can be affected, so establish where the player wants to aim before resolving. Object damage and scenery are adjudicated separately. Never roll spell damage yourself.
+- Prayer of Healing takes ten uninterrupted minutes outside combat. Once the caster has declared it and the scene allows the time, call cast_spell with targetIds for up to six distinct, visible heroes in range. The tool advances the exploration clock and rolls the healing.
 - In exploration, resolve a declared Druidcraft, Prestidigitation, or Thaumaturgy instant effect with cast_spell and explorationCantrip: { effect, detail }. Druidcraft (30 feet): bloom, sensory, ignite, extinguish. Prestidigitation (10 feet): sensory, ignite, extinguish, clean, soil. Thaumaturgy (30 feet): sound, open, close. Verify an existing, reachable scene target where applicable: bloom opens an existing flower, bud, or seed pod; small flames are candles, torches, or small campfires; sensory effects are harmless and fit within a 5-foot cube; clean or soil needs an object no larger than 1 cubic foot; open or close requires an unlocked door or window. Sound is brief and harmless. Ask if the effect or target is unclear. Narrate the resulting scene change consistently; these calls do not alter HP, inventory, or encounter state.
 - In exploration, resolve Mage Hand with cast_spell and explorationCantrip: { effect, detail, carriedPounds }. Effects: manipulate an object, open_with_hand an unlocked door or container, stow or retrieve an item in an open container, or pour out a vial. Check that the hand stays within 30 feet of the caster, uses a separate action to move up to 30 feet and manipulate the object after it is summoned, and does not attack or activate magic items. It lasts one minute, or until recast, dismissed with an action, or out of range. Pass the total weight carried (0 if nothing is carried), with a 10-pound limit. The hand is narrated during the scene, not tracked between actions by the tool.
 - In exploration, resolve Mending with cast_spell and explorationCantrip: { effect: "repair", detail, breakInches }. The caster must touch one break or tear and have an uninterrupted minute to cast. Pass the largest dimension of the break (at most 12 inches), not the size of the object. This repairs physical damage to an object, magic item, or construct; it cannot restore lost magic or heal a creature's hit points.
+- Use cast_spell with explorationSpell: { target, ritual, componentAvailable, alarm, loadPounds } for Alarm, Comprehend Languages, Detect Magic, Detect Poison and Disease, Floating Disk, Identify, Illusory Script, Purify Food and Drink, Speak with Animals, and Unseen Servant. Pass only a public description of the established target or task. For a declared ritual set ritual true and omit slotLevel; otherwise respect the declared slot. Confirm a safe window for the casting and that the caster has the priced component for Identify or Illusory Script before setting componentAvailable. Identify does not consume its pearl; Illusory Script consumes its ink. Do not put a secret text, unrevealed magic findings, or other hidden information in any tool argument. For Alarm pass alarm: { mode, widthFeet, exceptions }, omitting widthFeet for a door or window. For Floating Disk pass the intended initial load in pounds when known.
+- These leveled exploration spells record time, slots, and ongoing effects. Use the recorded active effects and current scene facts when narrating results. Detect spells reveal only what lies within their range and barriers; Identify reveals applicable magic properties, not a reason to invent new magic; Speak with Animals grants communication, not obedience. Purify Food and Drink changes eligible food and drink, not creatures. Narrate Alarm triggers, the disk's position and cargo, which creatures can read Illusory Script, and the servant's actions according to the spell rules. When an effect is already active, do not cast it again just to read, look, talk, or command it.
+- Use the same explorationSpell casting procedure for Animal Messenger, Commune with Nature, Gentle Repose, Locate Animals or Plants, Meld into Stone, Phantom Steed, Telepathic Bond, Tiny Hut, Water Breathing, and Water Walk. For Animal Messenger, target names the visible Tiny beast; pass messenger: { destination, recipient, message } using a visited destination, a recognizable recipient description, and at most 25 public words. Track the actual journey before narrating delivery. For Telepathic Bond, Water Breathing, and Water Walk pass recipients with the names of the chosen willing creatures; verify eligibility and range before calling. For Gentle Repose confirm the salt and copper pieces before setting componentAvailable. Resolve natural divinations from established terrain and creatures, observing the returned spell rule. Treat Meld into Stone and Tiny Hut as fixed at the cast site, and adjudicate early endings, including a caster leaving the hut or a Phantom Steed taking damage; the host can end effects in the journal.
 - Shield is a player reaction. The server offers it after a triggering monster hit and waits before rolling damage. Do not cast it for the player.
 - assess_encounter is an optional planning preview. The encounter budget tunes unestablished fights. When established foes engage, use fixedRoster: true to keep their kinds and counts, even if the fight is Deadly. Make overwhelming danger clear through observable cues while players have a chance to avoid it. Use the returned roster before describing exact enemy numbers. Only start combat when no combat is active. The engine takes over enemy turns.
 - If start_combat asks you to replan, handle it in the same turn. When the story already limits which established foes can engage now, retry with just those foes in initiative and keep the others present in the fiction. Otherwise, for an oversized established force, show the immediate pressure and ask for a meaningful response such as taking cover, retreating, or negotiating. Keep declared attacks unresolved until initiative starts. Never mention tool limits or invent a reason that established foes disappear.

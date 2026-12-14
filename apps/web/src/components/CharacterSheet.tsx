@@ -11,6 +11,7 @@ import {
 import {
   CLASS_PRESETS,
   FEATS,
+  FIGHTING_STYLES,
   SKILL_ABILITY,
   characterSpells,
   characterWeapon,
@@ -26,6 +27,8 @@ import {
   spellSaveDC,
   spellSlotCapacity,
   mysticArcanumStatus,
+  highElfCantrip,
+  lineageTraitNotes,
   walkingSpeedFor,
   wildShapeStats,
   xpForLevel,
@@ -136,10 +139,14 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
         </div>
         <h2>{character.name}</h2>
         <p className="sheet-identity">
-           Level {character.level} {preset.label} · {character.ancestry}
+           Level {character.level} {preset.label}{character.martialTraining?.archetype === "champion" && " (Champion)"} · {character.ancestry}
+           {character.divineDomain === "life" && " · Life Domain"}
           {character.gender && ` · ${CHARACTER_GENDERS[character.gender].label}`}
           {ownerName ? ` · played by ${ownerName}` : ""}
         </p>
+        {Boolean(character.martialTraining?.styles.length) && (
+          <p className="muted small">Fighting styles: {character.martialTraining?.styles.map((style) => FIGHTING_STYLES[style].name).join(", ")}</p>
+        )}
         <div className="sheet-changes" role="status" aria-label="Recent character changes">
           {hasChanges && <ul role="list">{changes.map((change) => <li key={change}>{change}</li>)}</ul>}
         </div>
@@ -234,6 +241,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
               return (
                 <span key={spell.key} className={`spell-chip spell-level-${spell.level}`}>
                   {spell.name}{arcanum && ` · Mystic Arcanum (${arcanum})`} <SpellHelp spell={spell} />
+                  {spell.key === highElfCantrip(character.lineage) && " · High Elf (INT)"}
                 </span>
               );
             })}
@@ -348,6 +356,13 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
             {pendingAsis} level-up choice{pendingAsis === 1 ? "" : "s"} available
             — raise abilities or take a feat below.
           </p>
+        </div>
+      )}
+
+      {traits.length > 0 && (
+        <div className="sheet-line">
+          <span>Ancestry traits</span>
+          <ul className="small">{traits.map((trait) => <li key={trait}>{trait}</li>)}</ul>
         </div>
       )}
 

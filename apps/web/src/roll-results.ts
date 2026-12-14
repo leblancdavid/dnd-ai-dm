@@ -92,7 +92,12 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   const attackOutcome = (attack: Record<string, unknown> | undefined) =>
     attack?.critical ? "Critical hit" : attack?.hit === true ? "Hit" : attack?.hit === false ? "Miss" : undefined;
   if (name === "death_save" && typeof data.natural === "number") {
-    const modifier = typeof data.auraBonus === "number" ? data.auraBonus : 0;
+    if (data.roll) {
+      add("Death save", data.roll);
+      return dice;
+    }
+    const modifier = (typeof data.auraBonus === "number" ? data.auraBonus : 0) +
+      (typeof data.spellBonus === "number" ? data.spellBonus : 0);
     dice.push({ label: "Death save", expression: `d20${formatModifier(modifier)}`, sides: 20,
       faces: [data.natural], modifier, total: data.natural + modifier });
     return dice;
@@ -107,6 +112,7 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   add(checkLabel, data.check);
   add("Opposed check", data.opposition);
   add("Save", data.save);
+  add("Exploration concentration save", record(data.explorationConcentration)?.save);
   add("Undead Fortitude", data.fortitude ?? record(data.damage)?.fortitude);
   add("Strength save", record(data.knockdown)?.save);
   const poison = record(data.poison);
@@ -135,8 +141,16 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   }
   add("Sneak Attack", data.sneakAttack);
   add("Brutal Critical", data.brutalCritical);
+  add("Savage Attacks", data.savageAttacks);
   add("Divine Smite (radiant)", data.divineSmite);
   add("Improved Divine Smite (radiant)", data.improvedDivineSmite);
+  add("Divine Favor (radiant)", data.divineFavor);
+  add("Divine Strike (radiant)", data.lifeDivineStrike);
+  add("Hit point pool", data.hpPool);
+  add("Acid Arrow splash", data.splash);
+  if (name === "acid_arrow_damage" && Array.isArray(data.rolls)) {
+    for (const roll of data.rolls) add("Acid Arrow lingering damage", roll);
+  }
   const stunning = record(data.stunningStrike);
   add("Stunning Strike save", stunning?.save, stunning?.stunned ? "Stunned" : "Resisted");
   add("Healing", data.healing);

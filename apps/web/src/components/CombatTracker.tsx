@@ -1,5 +1,5 @@
 import { combatantReadiness, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
-import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, hasInitiative, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, wildShapeStats } from "@dnd/rules-engine";
+import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, hasConcentrationWard, hasInitiative, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 import CombatantToken from "./CombatantToken";
 
@@ -126,7 +126,10 @@ export default function CombatTracker({
                   {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}
                   {combatant.mockeryExpiresRound !== undefined && <span className="conditions">Vicious Mockery: next attack disadvantaged</span>}
                   {combatant.inspiration && <span className="conditions">Inspiration d{combatant.inspiration.sides}</span>}
-                  {conditions.length > 0 && (
+                   {isCurrent && Boolean(combat.turn?.survivorRestored) && (
+                     <span className="conditions">Survivor: +{combat.turn?.survivorRestored} HP</span>
+                   )}
+                   {conditions.length > 0 && (
                     <span className="conditions">
                       {conditions.join(", ")}
                     </span>
@@ -142,9 +145,20 @@ export default function CombatTracker({
                    {combatant.shillelagh && <span className="conditions">Shillelagh</span>}
                    {concentration && <span className="conditions">Concentrating: {SPELLS[concentration.spell].name}
                      {concentration.energyType ? ` (${concentration.energyType})` : ""}</span>}
-                  {combatant.timedEffects?.some(({ spell }) => spell === "ray_of_frost") && (
-                    <span className="conditions">Ray of Frost: −10 ft speed</span>
-                  )}
+                   {combatant.timedEffects?.some(({ spell }) => spell === "ray_of_frost") && (
+                     <span className="conditions">Ray of Frost: −10 ft speed</span>
+                   )}
+                   {combatant.timedEffects?.some(({ spell }) => spell === "mage_armor") && <span className="conditions">Mage Armor</span>}
+                   {combatant.timedEffects?.some(({ spell }) => spell === "longstrider") && <span className="conditions">Longstrider: +10 ft speed</span>}
+                   {combatant.timedEffects?.some(({ spell }) => spell === "darkvision") && <span className="conditions">Darkvision spell</span>}
+                   {combatant.timedEffects?.some(({ spell }) => spell === "see_invisibility") && <span className="conditions">See Invisibility</span>}
+                   {combatant.aid && <span className="conditions">Aid: +{combatant.aid.amount} max HP</span>}
+                   {combatant.acidArrows?.length ? <span className="conditions">Acid Arrow: lingering damage</span> : null}
+                   {hasConcentrationWard(combat, combatant, "stoneskin") && <span className="conditions">Stoneskin</span>}
+                   {hasConcentrationWard(combat, combatant, "barkskin") && <span className="conditions">Barkskin</span>}
+                   {hasConcentrationWard(combat, combatant, "protection_from_evil_and_good") && (
+                     <span className="conditions">Protection from Evil and Good</span>
+                   )}
                   {healingBlocked(combatant) && <span className="conditions">Chill Touch: cannot heal</span>}
                 </div>
                 {concentration && (isDm || combatant.playerId === viewerId) && (

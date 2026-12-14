@@ -25,6 +25,6 @@ export function SpellHelp({ spell }: { spell: Spell }) {
   const concentration = spell.concentration && !spell.duration.toLowerCase().includes("concentration") ? " · Concentration" : "";
   return (
     <RuleHelp name={spell.name} description={spell.description}
-      detail={`${level} · ${spell.school} · ${spell.castingTime} · Range: ${spell.range} · Duration: ${spell.duration}${concentration}`} />
+      detail={`${level} · ${spell.school} · ${spell.castingTime}${spell.ritual ? " (ritual)" : ""} · Range: ${spell.range} · Duration: ${spell.duration}${concentration}`} />
   );
 }

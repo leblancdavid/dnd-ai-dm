@@ -1,4 +1,5 @@
-import type { Ability, Character, Lineage, Skill } from "@dnd/shared";
+import type { Ability, Character, DamageType, DragonAncestry, Lineage, Skill, SpellKey } from "@dnd/shared";
+import { HEAVY_ARMOR_STRENGTH } from "@dnd/shared";
 
 interface LineagePreset {
   name: string;
@@ -22,13 +23,76 @@ export const LINEAGES: Record<Lineage["key"], LineagePreset> = {
   tiefling: { name: "Tiefling", bonuses: { int: 1, cha: 2 }, speed: 30, size: "Medium", darkvision: 60 },
 };
 
+export const DRACONIC_ANCESTRIES: Record<DragonAncestry, { damageType: DamageType; shape: "line" | "cone"; save: "dex" | "con" }> = {
+  black: { damageType: "acid", shape: "line", save: "dex" },
+  blue: { damageType: "lightning", shape: "line", save: "dex" },
+  brass: { damageType: "fire", shape: "line", save: "dex" },
+  bronze: { damageType: "lightning", shape: "line", save: "dex" },
+  copper: { damageType: "acid", shape: "line", save: "dex" },
+  gold: { damageType: "fire", shape: "cone", save: "dex" },
+  green: { damageType: "poison", shape: "cone", save: "con" },
+  red: { damageType: "fire", shape: "cone", save: "dex" },
+  silver: { damageType: "cold", shape: "cone", save: "con" },
+  white: { damageType: "cold", shape: "cone", save: "con" },
+};
+
+export function draconicAncestry(lineage?: Lineage | null) {
+  return lineage?.key === "dragonborn" ? DRACONIC_ANCESTRIES[lineage.dragon ?? "red"] : undefined;
+}
+
+export function lineageResists(lineage: Lineage | null | undefined, damage: DamageType): boolean {
+  return (lineage?.key === "tiefling" && damage === "fire") ||
+    (lineage?.key === "hill_dwarf" && damage === "poison") || draconicAncestry(lineage)?.damageType === damage;
+}
+
+export function hasFeyAncestry(lineage?: Lineage | null): boolean {
+  return lineage?.key === "high_elf" || lineage?.key === "half_elf";
+}
+
+export function hasHalflingLuck(lineage?: Lineage | null): boolean {
+  return lineage?.key === "lightfoot_halfling";
+}
+
+export function highElfCantrip(lineage?: Lineage | null): SpellKey | undefined {
+  return lineage?.key === "high_elf" ? lineage.cantrip ?? "light" : undefined;
+}
+
+export function lineageSaveAdvantage(lineage: Lineage | null | undefined, ability: Ability, options: {
+  magical?: boolean; poison?: boolean; charm?: boolean;
+}): boolean {
+  return Boolean((options.poison && lineage?.key === "hill_dwarf") ||
+    (options.charm && hasFeyAncestry(lineage)) ||
+    (options.magical && lineage?.key === "rock_gnome" && (ability === "int" || ability === "wis" || ability === "cha")));
+}
+
+export function lineageTraitNotes(lineage?: Lineage): string[] {
+  switch (lineage?.key) {
+    case "hill_dwarf": return ["Dwarven Resilience: resist poison damage and roll poison saves with advantage."];
+    case "high_elf": return ["Fey Ancestry: advantage against charm and immunity to magical sleep.",
+      "High Elf Cantrip: your ancestry cantrip uses Intelligence."];
+    case "half_elf": return ["Fey Ancestry: advantage against charm and immunity to magical sleep."];
+    case "lightfoot_halfling": return ["Lucky: reroll one natural 1 on an attack, check, or save."];
+    case "rock_gnome": return ["Gnome Cunning: advantage on Intelligence, Wisdom, and Charisma saves against magic."];
+    case "half_orc": return ["Savage Attacks: roll one extra weapon damage die on a melee weapon critical hit.",
+      "Relentless Endurance: stay at 1 HP instead of dropping to 0 HP without dying outright, once per long rest."];
+    case "tiefling": return ["Hellish Resistance: resist fire damage."];
+    case "dragonborn": {
+      const ancestry = DRACONIC_ANCESTRIES[lineage.dragon ?? "red"];
+      return [`Draconic Ancestry: resist ${ancestry.damageType} damage.`,
+        `Breath Weapon: exhale ${ancestry.damageType} in a ${ancestry.shape} once per short or long rest.`];
+    }
+    default: return [];
+  }
+}
+
 export function lineageSkillChoices(lineage?: Lineage): Skill[] {
   if (lineage?.key === "half_elf") return [...lineage.skillChoices];
   const skill = lineage && LINEAGES[lineage.key].skill;
   return skill ? [skill] : [];
 }
 
-export function walkingSpeedFor(character: Pick<Character, "className" | "level" | "lineage" | "supplies">): number {
+export function walkingSpeedFor(character: Pick<Character, "className" | "level" | "lineage" | "supplies"> &
+  Partial<Pick<Character, "abilities">>): number {
   const speed = character.lineage ? LINEAGES[character.lineage.key].speed : 30;
   if (character.className === "barbarian" && character.level >= 5) {
     // The current Barbarian gear list contains only light and medium armor.
@@ -37,5 +101,7 @@ export function walkingSpeedFor(character: Pick<Character, "className" | "level"
   if (character.className === "monk" && character.level >= 2 && !character.supplies?.equipment?.armor) {
     return speed + 10 + 5 * [6, 10, 14, 18].filter((level) => character.level >= level).length;
   }
-  return speed;
+  const armor = character.supplies?.equipment?.armor;
+  const minimum = armor && armor in HEAVY_ARMOR_STRENGTH ? HEAVY_ARMOR_STRENGTH[armor as keyof typeof HEAVY_ARMOR_STRENGTH] : 0;
+  return character.lineage?.key !== "hill_dwarf" && (character.abilities?.str ?? 10) < minimum ? speed - 10 : speed;
 }

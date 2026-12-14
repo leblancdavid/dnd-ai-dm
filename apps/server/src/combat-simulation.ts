@@ -3,7 +3,7 @@ import {
   advanceTurn, characterWeapon, combatOutcome, currentCombatant, encounterBudget, lifeAtZero, pendingCombatReaction,
   reconcileSpellConditions, recoverOnInitiative, remainingSlots, resolveAttackReaction, resolveCombatDeathSave, resolveMonsterTurn,
   resolveSurprisedTurn, savingThrowModifier, scoreEncounter, shieldSpellSlots, spellSlotCapacity, spendSpellSlot,
-  SHIELD_AC_BONUS, startCombat, updateGrapples, type CombatOutcome, type MonsterGroup, type Rng,
+  SHIELD_AC_BONUS, startCombat, syncHeroVitality, updateGrapples, type CombatOutcome, type MonsterGroup, type Rng,
 } from "@dnd/rules-engine";
 import { playHeroTurn } from "./combat-simulation-policy";
 import { buildTools, type ToolContext } from "./tools";
@@ -119,7 +119,7 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
         if (hero.hp > 0 && fighter.hp === 0) knockdowns++;
         if (fighter.hp > 0 && !fighter.withdrawn) standing++;
         hp += fighter.hp;
-        return { ...hero, hp: fighter.hp, life: fighter.life };
+        return syncHeroVitality(hero, fighter);
       });
       lowestHpFraction = Math.min(lowestHpFraction, hp / maxHp);
       fewestStanding = Math.min(fewestStanding, standing);

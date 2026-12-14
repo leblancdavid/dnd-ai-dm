@@ -1,6 +1,8 @@
 import {
   MAX_CAMPAIGN_QUESTS,
+  MAX_ITEM_QUANTITY,
   MAX_QUEST_UPDATES,
+  TRACKED_ITEMS,
   EXPLORATION_LABELS,
   campaignProgress,
   characterSupplies,
@@ -12,8 +14,29 @@ import {
   type QuestUpdate,
   type ToolEvent,
 } from "@dnd/shared";
-import { damageHero, gearName, heroDifficultyClass, lifeAtZero, protectionAuraFor, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
+import { SPELLS, damageHero, gearName, hasHalflingLuck, heroDifficultyClass, lifeAtZero, protectionAuraFor, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
 import { newId } from "./db";
+import { resolveExplorationConcentration } from "./exploration-spells";
+
+function changeInventory(party: Character[], input: { recipientId: string; item: string; quantity: number }, operation: "add" | "remove") {
+  const recipient = party.find(({ id }) => id === input.recipientId);
+  if (!recipient) return { ok: false as const, error: "Choose a hero at this table." };
+  const item = TRACKED_ITEMS.get(input.item);
+  if (!item) return { ok: false as const, error: "Choose a tracked SRD item." };
+
+  const supplies = characterSupplies(recipient);
+  const inventory = supplies.inventory ?? [];
+  const current = inventory.find((stack) => stack.item === input.item)?.quantity ?? 0;
+  const quantity = operation === "add" ? current + input.quantity : current - input.quantity;
+  if (quantity < 0) return { ok: false as const, error: "That hero does not have that many of this item." };
+  if (quantity > MAX_ITEM_QUANTITY) return { ok: false as const, error: "That hero has reached the quantity limit for this item." };
+  const remaining = inventory.filter((stack) => stack.item !== input.item);
+  if (quantity > 0) remaining.push({ item: input.item, quantity });
+  const character = { ...recipient, supplies: { ...supplies, revision: supplies.revision + 1, inventory: remaining } };
+  const detail = operation === "add" ? `${recipient.name} receives ${input.quantity} × ${item.name}.`
+    : `Removed ${input.quantity} × ${item.name} from ${recipient.name}'s inventory.`;
+  return { ok: true as const, character, detail };
+}
 
 export function addQuestUpdate(current: CampaignProgress, questId: string, update: QuestUpdate):
   { ok: true; progress: CampaignProgress } | { ok: false; error: string } {
@@ -39,6 +62,12 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
     return { ok: false, error: "Campaign progress changed. Try again with the latest journal." };
   }
   const progress = { ...current, revision: current.revision + 1 };
+  const expireSpells = () => {
+    const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+    if (!Number.isSafeInteger(now)) return false;
+    progress.explorationSpells = progress.explorationSpells?.filter(({ expiresMinute }) => expiresMinute > now);
+    return true;
+  };
   switch (command.kind) {
     case "travel": {
       const from = current.currentAreaId;
@@ -51,13 +80,24 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       }
       progress.currentAreaId = to;
       progress.elapsedMinutes += command.minutes ?? 0;
-      if (!Number.isSafeInteger(progress.elapsedMinutes)) return { ok: false, error: "Travel time limit reached." };
+      if (!expireSpells()) return { ok: false, error: "Travel time limit reached." };
       progress.visitedAreaIds = [...new Set([...current.visitedAreaIds, to])];
       if (!current.travelledPaths.some(samePath)) {
         progress.travelledPaths = [...current.travelledPaths, { from, to }];
       }
       const duration = command.minutes ? ` after ${command.minutes} min of travel` : "";
       return { ok: true, progress, log: `**Travel.** The party arrives at ${area.name}${duration}.` };
+    }
+    case "advance-time": {
+      progress.activityMinutes = (current.activityMinutes ?? 0) + command.minutes;
+      if (!expireSpells()) return { ok: false, error: "Campaign time limit reached." };
+      return { ok: true, progress, log: `**Time passes.** ${command.minutes} ${command.minutes === 1 ? "minute" : "minutes"}.` };
+    }
+    case "end-exploration-spell": {
+      const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+      if (!effect) return { ok: false, error: "Choose an active exploration spell." };
+      progress.explorationSpells = current.explorationSpells?.filter(({ id }) => id !== effect.id);
+      return { ok: true, progress, log: `**Spell ends.** ${SPELLS[effect.spell].name} (${effect.target}).` };
     }
     case "add-quest": {
       if (current.quests.length >= MAX_CAMPAIGN_QUESTS) {
@@ -86,8 +126,13 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       else progress.pinnedQuestId = command.questId;
       return { ok: true, progress, log: "" };
     }
+    case "inventory": {
+      const change = changeInventory(party, command, command.operation);
+      if (!change.ok) return change;
+      return { ok: true, progress, character: change.character, log: `**Inventory.** ${change.detail}` };
+    }
     case "exploration": {
-      const { entry: kind, index, note, potionRecipientId, gearReward, hazard } = command;
+      const { entry: kind, index, note, potionRecipientId, gearReward, inventoryReward, hazard } = command;
       const source = explorationSource(play.plan, kind, index);
       if (!source || source.areaId !== current.currentAreaId) {
         return { ok: false, error: "Choose a prepared entry in the party's current area." };
@@ -98,7 +143,10 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       }
       const text = source.text ?? note;
       if (!text) return { ok: false, error: "Enter a public outcome." };
-      if (potionRecipientId && gearReward) return { ok: false, error: "Choose one usable item for this reward." };
+      if ([potionRecipientId, gearReward, inventoryReward].filter(Boolean).length > 1) {
+        return { ok: false, error: "Choose one item for this reward." };
+      }
+      if (inventoryReward && kind !== "reward") return { ok: false, error: "Items can only be granted for a reward." };
       let character: Character | undefined;
       let toolEvent: ToolEvent | undefined;
       let detail = "";
@@ -127,6 +175,12 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         } };
         detail = ` ${character.name} receives ${gearName(gearReward.item)}.`;
       }
+      if (inventoryReward) {
+        const change = changeInventory(party, inventoryReward, "add");
+        if (!change.ok) return change;
+        character = change.character;
+        detail = ` ${change.detail}`;
+      }
       if (hazard) {
         const target = party.find(({ id }) => id === hazard.targetId);
         if (kind !== "trap" || !target || lifeAtZero(target)?.status === "dead") {
@@ -134,11 +188,15 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         }
         const dc = heroDifficultyClass(hazard.dexteritySaveDc, play.session.difficulty);
         const aura = target.hp > 0 ? protectionAuraFor(target)?.bonus ?? 0 : 0;
-        const save = savingThrow({ modifier: savingThrowModifier(target, "dex") + aura, dc });
+        const save = savingThrow({ modifier: savingThrowModifier(target, "dex") + aura, dc, lucky: hasHalflingLuck(target.lineage) });
         const damage = save.success ? null : rollDice(hazard.damageDice, 6);
-        if (damage) character = damageHero(target, damage.total);
-        detail = ` ${target.name} ${save.success ? "succeeds on" : "fails"} a DC ${save.dc} Dexterity save (${save.total})${damage ? ` and takes ${damage.total} damage` : ""}.`;
-        toolEvent = { name: "trap_save", input: hazard, result: { save, damage, hp: character?.hp ?? target.hp } };
+         if (damage) character = damageHero(target, damage.total);
+         const concentration = damage && character ? resolveExplorationConcentration(progress, character, damage.total) : undefined;
+         if (concentration) progress.explorationSpells = concentration.progress.explorationSpells;
+         detail = ` ${target.name} ${save.success ? "succeeds on" : "fails"} a DC ${save.dc} Dexterity save (${save.total})${damage ? ` and takes ${damage.total} damage` : ""}.`;
+         if (concentration) detail += ` ${concentration.result.summary}`;
+         toolEvent = { name: "trap_save", input: hazard, result: { save, damage, hp: character?.hp ?? target.hp,
+           ...(concentration && { explorationConcentration: concentration.result }) } };
       }
       progress.exploration = [
         ...current.exploration.filter((entry) => !matches(entry)),

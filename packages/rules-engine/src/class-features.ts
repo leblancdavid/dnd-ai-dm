@@ -4,6 +4,7 @@ import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
+import { isChampion } from "./martial";
 
 export function rageUses(level: number): number {
   if (level >= 20) return Infinity;
@@ -65,7 +66,7 @@ export function hasEvasion({ className, level }: Pick<Character, "className" | "
   return level >= 7 && (className === "rogue" || className === "monk");
 }
 
-export function combatClassFeatures(character: Pick<Character, "className" | "level" | "abilities">) {
+export function combatClassFeatures(character: Pick<Character, "className" | "level" | "abilities" | "martialTraining">) {
   const { className, level } = character;
   return {
     evasion: hasEvasion(character),
@@ -75,6 +76,7 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     landsStride: className === "ranger" && level >= 8,
     feralSenses: className === "ranger" && level >= 18,
     protectionAura: protectionAuraFor(character),
+    survivorHealing: isChampion(character, 18) ? 5 + abilityModifier(character.abilities.con) : undefined,
   };
 }
 
@@ -217,6 +219,7 @@ export function sneakAttackDice(
   mode: RollMode,
 ): number {
   if (character.className !== "rogue" || !eligibleWeapon || mode === "disadvantage") return 0;
+  if (state.turn?.heroSneakAttackSpent && state.combatants[state.turnIndex]?.id === attacker.id) return 0;
   const threatened = mode === "advantage" || (target.kind !== attacker.kind && state.combatants.some((ally) =>
     ally.id !== attacker.id && ally.kind === attacker.kind && ally.hp > 0 && !ally.withdrawn &&
     !combatConditions(ally).some((condition) => incapacitatingConditions.has(condition)) &&
@@ -225,4 +228,4 @@ export function sneakAttackDice(
   return threatened ? Math.ceil(character.level / 2) : 0;
 }
 
-export const incapacitatingConditions = new Set(["incapacitated", "paralyzed", "petrified", "stunned", "unconscious"]);
+export const incapacitatingConditions = new Set(["incapacitated", "paralyzed", "petrified", "stunned", "unconscious", "hypnotized", "laughing"]);

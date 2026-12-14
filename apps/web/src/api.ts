@@ -2,6 +2,7 @@ import { CAMPAIGN_CREATION_STREAM } from "@dnd/shared";
 import type {
   AbilityIncreaseInput,
   ChooseExpertiseInput,
+  ChooseMartialTrainingInput,
   AnswerDecisionInput,
   AwardXpResponse,
   CampaignCreationEvent,
@@ -432,6 +433,17 @@ export const api = {
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),
+
+  chooseMartialTraining: (token: string, characterId: string, input: ChooseMartialTrainingInput) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(characterId)}/martial-training`,
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  chooseLifeDomain: (token: string, characterId: string) =>
+    request<Character>(`/api/table/characters/${encodeURIComponent(characterId)}/divine-domain`,
+      { method: "POST", body: JSON.stringify({ domain: "life" }) }, token),
 
   prepareSpells: (
     token: string,

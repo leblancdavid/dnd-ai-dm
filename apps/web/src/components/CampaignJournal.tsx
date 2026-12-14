@@ -9,8 +9,10 @@ import {
   type CampaignSession,
   type Character,
 } from "@dnd/shared";
+import { SPELLS } from "@dnd/rules-engine";
 import ExplorationPanel from "./ExplorationPanel";
 import FieldMark from "./FieldMark";
+import InventoryJournalControls from "./InventoryJournalControls";
 
 interface Props {
   progress: CampaignPlayView["progress"];
@@ -42,6 +44,7 @@ export function SessionRecap({ recap }: { recap: NonNullable<CampaignSession["re
 export default function CampaignJournal({ progress, plan, characters, recaps, disabled, onUpdate, onPin, pinDisabled }: Props) {
   const [destination, setDestination] = useState("");
   const [minutes, setMinutes] = useState("");
+  const [activity, setActivity] = useState("");
   const [title, setTitle] = useState("");
   const locations = new Map(progress.areas.map((area) => [area.id, area.name]));
   const current = progress.currentAreaId ? locations.get(progress.currentAreaId) : null;
@@ -52,6 +55,7 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
   }));
   const options = plan?.areas.filter(({ id }) => reachable.has(id)) ?? [];
   const { revision } = progress;
+  const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
   const activeQuests = progress.quests.filter(({ status }) => status === "active");
   const pinnedQuest = activeQuests.find(({ id }) => id === progress.pinnedQuestId);
   const pastQuests = progress.quests.filter(({ status }) => status !== "active");
@@ -123,7 +127,7 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
         <section className="journal-overview-card">
           <h3>Where we left off</h3>
           {current && <p><FieldMark kind="place" /><strong>Current location:</strong> {current}</p>}
-          {progress.elapsedMinutes > 0 && <p className="muted small">Recorded travel: {progress.elapsedMinutes} min</p>}
+          {now > 0 && <p className="muted small">Recorded time: {now} min ({progress.elapsedMinutes} min travel)</p>}
           {recap ? <SessionRecap recap={recap} /> : <p className="muted small">A recap appears here after the host pauses a session.</p>}
         </section>
         <section className="journal-overview-card">
@@ -147,6 +151,9 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
           ))}</ul>
         </section>}
       </div>
+      {onUpdate && characters.length > 0 && (
+        <InventoryJournalControls characters={characters} revision={revision} disabled={disabled} onUpdate={onUpdate} />
+      )}
       {onUpdate && (
         <form className="journal-controls" onSubmit={(event) => void addQuest(event)}>
           <label className="field">
@@ -154,6 +161,42 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
             <input value={title} maxLength={300} disabled={disabled} onChange={(event) => setTitle(event.target.value)} required />
           </label>
           <button type="submit" className="ghost-button" disabled={disabled || !title.trim()}>Add quest</button>
+        </form>
+      )}
+      {Boolean(progress.explorationSpells?.length) && (
+        <details open>
+          <summary>Active exploration spells ({progress.explorationSpells?.length})</summary>
+          <ul>
+            {progress.explorationSpells?.map((effect) => (
+              <li key={effect.id}>
+                <strong>{SPELLS[effect.spell].name}</strong> · {effect.target}
+                {" · "}{characters.find(({ id }) => id === effect.casterId)?.name ?? "Former caster"}
+                {effect.areaId && locations.has(effect.areaId) && ` · ${locations.get(effect.areaId)}`}
+                {" · "}{effect.expiresMinute - now} min left
+                {effect.concentration && " · Concentration"}
+                {effect.alarm && ` · ${effect.alarm.mode} alarm`}
+                {effect.loadPounds !== undefined && ` · ${effect.loadPounds} lb initial load`}
+                {effect.recipients && ` · Recipients: ${effect.recipients.join(", ")}`}
+                {effect.messenger && ` · To ${effect.messenger.recipient} at ${effect.messenger.destination}: “${effect.messenger.message}”`}
+                {onUpdate && <button type="button" className="ghost-button" disabled={disabled}
+                  onClick={() => void onUpdate({ kind: "end-exploration-spell", revision, effectId: effect.id })}>
+                  End {SPELLS[effect.spell].name}
+                </button>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {onUpdate && (
+        <form className="journal-controls" onSubmit={async (event) => {
+          event.preventDefault();
+          if (!disabled && activity && await onUpdate({ kind: "advance-time", revision, minutes: Number(activity) })) setActivity("");
+        }}>
+          <label className="field"><span>Minutes spent waiting or working</span>
+            <input type="number" min={1} max={43200} value={activity} disabled={disabled}
+              onChange={(event) => setActivity(event.target.value)} required />
+          </label>
+          <button type="submit" className="ghost-button" disabled={disabled || !activity}>Advance time</button>
         </form>
       )}
       {progress.areas.length > 0 && (

@@ -474,7 +474,7 @@ test("players can draft a spell from their sheet as an answer to a story decisio
     headers, data: { name: "Healer", className: "cleric", ancestry: "Human" },
   }));
   await json(await request.post(`/api/table/characters/${character.id}/prepared-spells`, {
-    headers, data: { spells: ["cure_wounds"], cantrips: ["thaumaturgy", "mending"] },
+     headers, data: { spells: ["cure_wounds", "detect_magic"], cantrips: ["thaumaturgy", "mending"] },
   }));
   await openTable(page, player);
   await json(await request.patch("/api/table/session", {
@@ -498,7 +498,12 @@ test("players can draft a spell from their sheet as an answer to a story decisio
   await expect(prompt.getByText(/1 uninterrupted minute touching the object/)).toBeVisible();
   await prompt.getByRole("textbox", { name: "Target or effect details" }).fill("the torn strap on my satchel");
   await prompt.getByRole("button", { name: "Draft action" }).click();
-  await expect(editor).toHaveValue("I cast Mending to mend a single break or tear: the torn strap on my satchel");
+   await expect(editor).toHaveValue("I cast Mending to mend a single break or tear: the torn strap on my satchel");
+   await actions.selectOption({ label: "Detect Magic (level 1 slot)" });
+   await prompt.getByRole("checkbox", { name: /Cast as a ritual/ }).check();
+   await prompt.getByRole("textbox", { name: "What do you examine for magic?" }).fill("the inn's cellar");
+   await prompt.getByRole("button", { name: "Draft action" }).click();
+   await expect(editor).toHaveValue("I cast Detect Magic as a ritual: the inn's cellar.");
   await actions.selectOption({ label: "Cure Wounds (level 1 slot)" });
   await prompt.getByRole("button", { name: "Draft action" }).click();
   await expect(editor).toHaveValue("I cast Cure Wounds using a level 1 slot.");

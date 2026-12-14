@@ -2,17 +2,36 @@ import { z } from "zod";
 
 export const WeaponKeySchema = z.enum([
   "quarterstaff", "rapier", "club", "dagger", "mace", "scimitar", "shortsword", "longsword", "warhammer",
+  "greatsword", "shortbow", "greatclub", "handaxe", "javelin", "light_hammer", "sickle", "spear", "dart",
+  "sling", "battleaxe", "flail", "greataxe", "maul", "morningstar", "trident", "war_pick", "longbow",
 ]);
-export const ArmorKeySchema = z.enum(["studded_leather", "breastplate", "leather_armor", "hide_armor", "chain_shirt"]);
+export const ArmorKeySchema = z.enum(["studded_leather", "breastplate", "leather_armor", "hide_armor", "chain_shirt",
+  "ring_mail", "chain_mail", "splint", "plate", "padded_armor", "scale_mail", "half_plate_armor"]);
+export const HEAVY_ARMOR_STRENGTH = { ring_mail: 0, chain_mail: 13, splint: 15, plate: 15 } as const;
 export const GearKeySchema = z.enum([...WeaponKeySchema.options, ...ArmorKeySchema.options, "shield"]);
 export type GearKey = z.infer<typeof GearKeySchema>;
+
+const EQUIPMENT_REFERENCE_ALIASES: Record<string, GearKey> = {
+  "plate-armor": "plate",
+  "splint-armor": "splint",
+  "studded-leather-armor": "studded_leather",
+};
+
+export function gearKeyForReference(id: string): GearKey | undefined {
+  const result = GearKeySchema.safeParse(EQUIPMENT_REFERENCE_ALIASES[id] ?? id.replaceAll("-", "_"));
+  return result.success ? result.data : undefined;
+}
 
 export const EquipmentSchema = z.object({
   items: z.array(GearKeySchema).max(GearKeySchema.options.length),
   weapon: WeaponKeySchema.nullable(),
+  offhand: WeaponKeySchema.nullable().optional(),
   armor: ArmorKeySchema.nullable(),
   shield: z.literal("shield").nullable().optional(),
-}).refine(({ items, weapon, armor, shield }) =>
+  startingKit: z.literal(true).optional(),
+}).refine(({ items, weapon, offhand, armor, shield, startingKit }) =>
   new Set(items).size === items.length && (weapon === null || items.includes(weapon)) &&
-  (armor === null || items.includes(armor)) && (!shield || items.includes(shield)), "Equipped gear must belong to the hero.");
+  (!startingKit || weapon !== null) &&
+  (!offhand || (offhand !== weapon && items.includes(offhand) && !shield)) &&
+  (armor === null || items.includes(armor)) && (!shield || items.includes(shield)), "Equipped gear must belong to the hero and use available hands.");
 export type Equipment = z.infer<typeof EquipmentSchema>;

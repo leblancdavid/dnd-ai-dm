@@ -294,6 +294,7 @@ export function isHiddenFrom(target: Combatant, observer: Combatant): boolean {
 
 export function canUseBlindsense(state: CombatState, observer: Combatant, target: Combatant): boolean {
   return Boolean(observer.blindsense && observer.hp > 0 && !observer.withdrawn &&
+    !isSilenced(state, observer) &&
     !combatConditions(observer).some((condition) => condition === "deafened" || condition === "unconscious") &&
     (isHiddenFrom(target, observer) || combatConditions(target).includes("invisible")) &&
     (encounterEffectDistance(state, observer, target) ?? Infinity) <= 10);
@@ -301,6 +302,7 @@ export function canUseBlindsense(state: CombatState, observer: Combatant, target
 
 export function canSenseInvisibleCreature(state: CombatState, observer: Combatant, target: Combatant): boolean {
   return Boolean(observer.feralSenses && observer.hp > 0 && !observer.withdrawn &&
+    !isSilenced(state, observer) &&
     !combatConditions(observer).some((condition) => condition === "blinded" || condition === "deafened" || condition === "unconscious") &&
     combatConditions(target).includes("invisible") && !isHiddenFrom(target, observer) &&
     (encounterEffectDistance(state, observer, target) ?? Infinity) <= 30);
@@ -315,17 +317,38 @@ export function canUseBlindsight(state: CombatState, observer: Combatant, target
   if (stats?.blindsight === undefined) return false;
   const conditions = combatConditions(observer);
   if (conditions.includes("unconscious")) return false;
-  const range = conditions.includes("deafened")
+  const range = conditions.includes("deafened") || isSilenced(state, observer)
     ? stats.deafenedBlindsight ?? (stats.echolocation ? -1 : stats.blindsight) : stats.blindsight;
   const distance = encounterEffectDistance(state, observer, target);
   return (distance ?? (stats.blindBeyondBlindsight ? 5 : Infinity)) <= range;
 }
 
 /** Light spreads from each bearer along paths that admit line of effect. */
+export function spellAreaAt(state: CombatState, zoneId: string, spell: NonNullable<CombatState["spellAreas"]>[number]["spell"]) {
+  return state.spellAreas?.find((area) => area.spell === spell && area.expiresRound > state.round &&
+    area.zoneIds.includes(zoneId) && (!area.concentrationId || state.combatants.some((source) =>
+      source.id === area.sourceId && source.hp > 0 && !source.withdrawn && source.concentration?.id === area.concentrationId)));
+}
+
+export function isSilenced(state: CombatState | undefined | null, actor: Combatant): boolean {
+  return Boolean(state && actor.zoneId && spellAreaAt(state, actor.zoneId, "silence"));
+}
+
+export function zoneDarkness(state: CombatState, zoneId: string) {
+  return spellAreaAt(state, zoneId, "darkness") ? "magical" : state.layout?.zones.find(({ id }) => id === zoneId)?.darkness;
+}
+
+export function zoneObscured(state: CombatState, zoneId: string) {
+  return Boolean(spellAreaAt(state, zoneId, "fog_cloud") || state.layout?.zones.find(({ id }) => id === zoneId)?.obscured);
+}
+
 export function encounterIllumination(state: CombatState, zoneId: string): "bright" | "dim" | undefined {
   const { layout } = state;
-  if (!layout || layout.zones.some(({ id, darkness }) => id === zoneId && darkness === "magical")) return;
+  if (!layout || zoneDarkness(state, zoneId) === "magical") return;
+  if (spellAreaAt(state, zoneId, "daylight")) return "bright";
   let dim = false;
+  dim ||= Boolean(state.spellAreas?.some((area) => area.spell === "daylight" && area.expiresRound > state.round &&
+    zoneDistance(layout, area.originId, zoneId, true) <= 120));
   for (const actor of state.combatants) {
     const concentration = actor.concentration;
     if (concentration?.dancingLights && actor.hp > 0 && !actor.withdrawn && concentration.expiresRound > state.round) {
@@ -335,6 +358,9 @@ export function encounterIllumination(state: CombatState, zoneId: string): "brig
       monsterStats(actor)?.illumination || (actor.hp > 0 && (monsterStats(actor)?.livingIllumination || actor.ignited));
     const light = actor.lightSpell;
     const bearer = light && light.expiresRound > state.round ? state.combatants.find(({ id }) => id === light.targetId) : undefined;
+    if (actor.zoneId && !actor.withdrawn && actor.hp > 0 && combatConditions(actor).includes("outlined")) {
+      dim ||= zoneDistance(layout, actor.zoneId, zoneId, true) <= 10;
+    }
     for (const [source, bright] of [[shortLight ? actor : undefined, 10], [bearer, 20]] as const) {
       if (!source?.zoneId || source.withdrawn) continue;
       const distance = zoneDistance(layout, source.zoneId, zoneId, true);
@@ -349,16 +375,22 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
   if (observer.id === target.id) return true;
   if (useBlindsight && canUseBlindsight(state, observer, target)) return true;
   const zone = state.layout?.zones.find(({ id }) => id === target.zoneId);
+  const darkness = zone && zoneDarkness(state, zone.id);
   const form = wildShapeStats(observer);
   const stats = form ?? monsterStats(observer);
   if (stats?.shrieker || stats?.blindBeyondBlindsight) return false;
-  const range = (form ? form.darkvision : observer.darkvision ?? stats?.darkvision) ?? 0;
+  const granted = observer.timedEffects?.some(({ spell }) => spell === "darkvision") ? 60 : 0;
+  const range = Math.max(granted, (form ? form.darkvision : observer.darkvision ?? stats?.darkvision) ?? 0);
+  const seesInvisible = observer.timedEffects?.some(({ spell }) => spell === "see_invisibility");
   const truesight = stats?.truesight !== undefined && (encounterEffectDistance(state, observer, target) ?? 0) <= stats.truesight;
-  const hasDarkvision = Boolean(zone?.darkness && range > 0 && (encounterEffectDistance(state, observer, target) ?? Infinity) <= range);
-  const hasLight = !zone?.darkness || (zone.darkness === "natural" && Boolean(encounterIllumination(state, zone.id))) ||
-    (hasDarkvision && (zone.darkness === "natural" || Boolean(stats?.devilsSight)));
+  const hasDarkvision = Boolean(darkness && range > 0 && (encounterEffectDistance(state, observer, target) ?? Infinity) <= range);
+  const hasLight = !darkness || (darkness === "natural" && Boolean(zone && encounterIllumination(state, zone.id))) ||
+    (hasDarkvision && (darkness === "natural" || Boolean(stats?.devilsSight)));
+  const conditions = combatConditions(target);
   return !combatConditions(observer).some((condition) => condition === "blinded" || condition === "unconscious") &&
-    (truesight || !combatConditions(target).includes("invisible")) && !zone?.obscured && (truesight || hasLight) &&
+    (truesight || seesInvisible || conditions.includes("outlined") || !conditions.includes("invisible")) &&
+    !(observer.zoneId && spellAreaAt(state, observer.zoneId, "fog_cloud")) &&
+    !(zone && zoneObscured(state, zone.id)) && (truesight || hasLight) &&
     hasClearPath(state, observer, target) && !isHiddenFrom(target, observer);
 }
 
@@ -371,8 +403,9 @@ type PathMode = "climb" | "swim" | "fly" | "burrow";
 function specializedSpeed(actor: Combatant, mode?: PathMode): number | undefined {
   if (!mode) return undefined;
   const stats = wildShapeStats(actor) ?? monsterStats(actor);
-  if (mode === "fly") return stats?.flySpeed;
+  if (mode === "fly") return combatConditions(actor).includes("flying") ? Math.max(60, stats?.flySpeed ?? 0) : stats?.flySpeed;
   if (mode === "burrow") return stats?.burrowSpeed;
+  if (mode === "climb" && combatConditions(actor).includes("spider climbing")) return Math.max(encounterSpeed(actor), stats?.climbSpeed ?? 0);
   return mode === "climb" ? stats?.climbSpeed : stats?.swimSpeed;
 }
 
@@ -388,13 +421,14 @@ function pathMode(actor: Combatant, path: AdjacentPath): PathMode | undefined {
 
 export function effectiveSpeed(state: CombatState, actor: Combatant, mode?: PathMode): number {
   const reduction = actor.timedEffects?.some(({ spell }) => spell === "ray_of_frost") ? 10 : 0;
-  const speed = Math.max(0, (specializedSpeed(actor, mode) ?? encounterSpeed(actor)) - reduction);
+  const longstrider = actor.timedEffects?.some(({ spell }) => spell === "longstrider") ? 10 : 0;
+  const speed = Math.max(0, (specializedSpeed(actor, mode) ?? encounterSpeed(actor)) + longstrider - reduction);
   return state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id && grapple.slowsMovement)
     ? Math.floor(speed / 2) : speed;
 }
 
 export function remainingMovement(state: CombatState, actor: Combatant, mode?: PathMode): number {
-  if (combatConditions(actor).some((condition) => ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious"].includes(condition))) {
+  if (combatConditions(actor).some((condition) => ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious", "hypnotized"].includes(condition))) {
     return 0;
   }
   const speed = effectiveSpeed(state, actor, mode);
@@ -414,6 +448,7 @@ export function isEncounterExit(state: CombatState, actor: Combatant): boolean {
 }
 
 export function isDifficultArea(state: CombatState, zoneId: string): boolean {
+  if (spellAreaAt(state, zoneId, "entangle") || spellAreaAt(state, zoneId, "grease")) return true;
   return state.difficultAreas?.some(({ zoneIds }) => zoneIds.includes(zoneId)) ?? false;
 }
 

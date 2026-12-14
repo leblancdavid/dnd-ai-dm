@@ -7,6 +7,7 @@
 
 import type { Ability, Character, CharacterSupplies, ClassName, CombatConcentration, DamageType, Lineage, RestorableCondition, SpellCondition } from "@dnd/shared";
 import { characterSupplies, SPELL_KEYS, type SpellKey } from "@dnd/shared";
+import { highElfCantrip } from "./lineages";
 import {
   abilityModifier,
   defaultRng,
@@ -51,15 +52,17 @@ export interface Spell {
   level: number;
   school: string;
   classes: ClassName[];
-  castingTime: "action" | "bonus action" | "reaction" | "1 minute";
+  castingTime: "action" | "bonus action" | "reaction" | "1 minute" | "10 minutes";
   range: string;
   duration: string;
   requiresSight?: boolean;
   concentration?: { spell: CombatConcentration["spell"]; rounds: number };
   /** Radius about a chosen position in a positioned encounter. */
   areaRadiusFeet?: number;
+  areaEffect?: { spell: import("@dnd/shared").SpellArea["spell"]; rounds: number; upcastRadiusFeet?: number };
   directionalArea?: DirectionalArea;
   areaPushFeet?: number;
+  hpPool?: { count: number; sides: number; upcast: number; condition: "unconscious" | "blinded"; rounds: number };
   temporaryHp?: { dice: string; upcastBonus: number; rounds: number };
   teleport?: { feet: number; requiresSight?: boolean; companion?: boolean };
   areaDifficultTerrain?: boolean;
@@ -71,13 +74,26 @@ export interface Spell {
     rounds?: number;
     humanoidOnly?: boolean;
     startingHpLimit?: number;
+    noRepeatSave?: true;
   };
   /** Selected creatures, adjacent creatures, or individually aimed rays or darts. */
   group?: { kind: "selected" | "adjacent" | "rays" | "darts"; count: number }
     | { kind: "chain"; count: number; jumpFeet: number }
     | { kind: "cluster"; count: number; spreadFeet?: number };
+  extraTargetsOnUpcast?: true;
   resolution: SpellResolution;
   explorationEffects?: readonly ExplorationCantripEffect[];
+  ritual?: {
+    spell: import("@dnd/shared").ExplorationSpellKey;
+    castingMinutes: 0 | 1;
+    durationMinutes: number;
+    extraMinutesPerSlot?: number;
+    anchored?: true;
+    recipientLimit?: number;
+    concentration?: true;
+    component?: string;
+    targetLabel: string;
+  };
   attackType?: "melee" | "ranged";
   saveAbility?: Ability;
   /** Damage dice at the spell's base level, e.g. "1d10". */
@@ -98,13 +114,25 @@ export interface Spell {
 /** The combat picker needs an explicit target and an implemented resolution. */
 export function supportsCombatSpell(spell: Spell): boolean {
   return (spell.castingTime === "action" || spell.castingTime === "bonus action") && spell.resolution !== "utility" &&
-    (!spell.concentration || spell.resolution === "ward" || spell.resolution === "condition") &&
+    (!spell.concentration || spell.resolution === "ward" || spell.resolution === "condition" || spell.key === "ray_of_enfeeblement") &&
     (Boolean(spell.directionalArea) || spell.range === "self" || !spell.range.startsWith("self"));
 }
 
 export function spellUsesZones(spell?: Spell): boolean {
   return Boolean(spell?.areaRadiusFeet || spell?.directionalArea || spell?.teleport ||
     spell?.key === "dancing_lights" || spell?.key === "minor_illusion");
+}
+
+const silentSpells = new Set<SpellKey>(["hypnotic_pattern", "minor_illusion", "true_strike"]);
+
+export function hasVerbalComponent(spell: Spell): boolean {
+  return !silentSpells.has(spell.key) && spell.key !== "illusory_script";
+}
+
+const ritualCastingClasses = new Set<ClassName>(["bard", "cleric", "druid", "wizard"]);
+
+export function canCastAsRitual(character: Pick<Character, "className">, spell: Spell): boolean {
+  return Boolean(spell.ritual && ritualCastingClasses.has(character.className));
 }
 
 export function spellRangeFeet(spell: Spell): number | null {
@@ -115,6 +143,335 @@ export function spellRangeFeet(spell: Spell): number | null {
 }
 
 export const SPELLS: Record<SpellKey, Spell> = {
+  animal_messenger: {
+    key: "animal_messenger", name: "Animal Messenger", level: 2, school: "enchantment", classes: ["bard", "druid", "ranger"],
+    range: "30 feet", duration: "24 hours", castingTime: "action", resolution: "utility",
+    ritual: { spell: "animal_messenger", castingMinutes: 0, durationMinutes: 1440, extraMinutesPerSlot: 2880, targetLabel: "Visible Tiny beast" },
+    description: "Send a visible Tiny beast to a place you have visited, to deliver up to 25 words in your voice to a recipient matching your description. It travels about 50 miles per day if flying or 25 otherwise. If the spell expires before it arrives, the message is lost and the beast returns. Each higher slot adds 48 hours.",
+  },
+  commune_with_nature: {
+    key: "commune_with_nature", name: "Commune with Nature", level: 5, school: "divination", classes: ["druid", "ranger"],
+    range: "self", duration: "Instantaneous", castingTime: "1 minute", resolution: "utility",
+    ritual: { spell: "commune_with_nature", castingMinutes: 1, durationMinutes: 0, targetLabel: "Up to three facts to learn about the surroundings" },
+    description: "Learn up to three facts about terrain or waters, prevalent life or minerals, powerful celestials, fey, fiends, elementals or undead, planar influence, or buildings. Reach extends 3 miles outdoors or 300 feet in natural underground settings. Fails where construction has replaced nature.",
+  },
+  gentle_repose: {
+    key: "gentle_repose", name: "Gentle Repose", level: 2, school: "necromancy", classes: ["cleric", "wizard"],
+    range: "touch", duration: "10 days", castingTime: "action", resolution: "utility",
+    ritual: { spell: "gentle_repose", castingMinutes: 0, durationMinutes: 14400, component: "a pinch of salt and a copper piece for each eye", targetLabel: "Corpse or remains to preserve" },
+    description: "Protect touched remains against decay and becoming undead for ten days. Keep the copper pieces in place for the duration. Time under this spell does not count toward resurrection deadlines.",
+  },
+  locate_animals_or_plants: {
+    key: "locate_animals_or_plants", name: "Locate Animals or Plants", level: 2, school: "divination", classes: ["bard", "druid", "ranger"],
+    range: "self", duration: "Instantaneous", castingTime: "action", resolution: "utility",
+    ritual: { spell: "locate_animals_or_plants", castingMinutes: 0, durationMinutes: 0, targetLabel: "Kind of beast or plant to locate" },
+    description: "Learn the direction and distance to the nearest beast or plant of the chosen kind within 5 miles, if one is present.",
+  },
+  meld_into_stone: {
+    key: "meld_into_stone", name: "Meld into Stone", level: 3, school: "transmutation", classes: ["cleric"],
+    range: "touch", duration: "8 hours", castingTime: "action", resolution: "utility",
+    ritual: { spell: "meld_into_stone", castingMinutes: 0, durationMinutes: 480, anchored: true, targetLabel: "Stone surface large enough to contain you" },
+    description: "Step into touched stone with your gear. Nonmagical senses cannot detect you; you cannot see out and have disadvantage to hear outside. You can cast spells on yourself and exit where you entered. Destruction that leaves too little room expels you prone for 6d6 bludgeoning damage, or 50 if the stone is completely destroyed or transmuted.",
+  },
+  phantom_steed: {
+    key: "phantom_steed", name: "Phantom Steed", level: 3, school: "illusion", classes: ["wizard"],
+    range: "30 feet", duration: "1 hour", castingTime: "1 minute", resolution: "utility",
+    ritual: { spell: "phantom_steed", castingMinutes: 1, durationMinutes: 60, targetLabel: "Unoccupied ground and chosen rider" },
+    description: "Conjure a Large riding-horse-like mount with tack, a speed of 100 feet, and a travel pace of 10 miles per hour (13 at a fast pace). It ends if dismissed as an action or damaged. When the spell ends, the rider has one minute to dismount.",
+  },
+  telepathic_bond: {
+    key: "telepathic_bond", name: "Telepathic Bond", level: 5, school: "divination", classes: ["wizard"],
+    range: "30 feet", duration: "1 hour", castingTime: "action", resolution: "utility",
+    ritual: { spell: "telepathic_bond", castingMinutes: 0, durationMinutes: 60, recipientLimit: 8, targetLabel: "Purpose of the bond" },
+    description: "Link up to eight willing creatures with Intelligence above 2. They can communicate telepathically across any distance on the same plane without a shared language.",
+  },
+  tiny_hut: {
+    key: "tiny_hut", name: "Tiny Hut", level: 3, school: "evocation", classes: ["bard", "wizard"],
+    range: "self (10-foot radius)", duration: "8 hours", castingTime: "1 minute", resolution: "utility",
+    ritual: { spell: "tiny_hut", castingMinutes: 1, durationMinutes: 480, anchored: true, targetLabel: "Where you make camp and who is inside" },
+    description: "Create a stationary, comfortable 10-foot-radius dome. The spell fails if more than nine creatures or any Large or larger creature is inside. Creatures and objects present at casting can pass through; others and magical effects cannot. The dome is opaque from outside and ends if you leave.",
+  },
+  water_breathing: {
+    key: "water_breathing", name: "Water Breathing", level: 3, school: "transmutation", classes: ["druid", "ranger", "sorcerer", "wizard"],
+    range: "30 feet", duration: "24 hours", castingTime: "action", resolution: "utility",
+    ritual: { spell: "water_breathing", castingMinutes: 0, durationMinutes: 1440, recipientLimit: 10, targetLabel: "Purpose of the cast" },
+    description: "Up to ten willing creatures you can see can breathe underwater without losing their usual ability to breathe.",
+  },
+  water_walk: {
+    key: "water_walk", name: "Water Walk", level: 3, school: "transmutation", classes: ["cleric", "druid", "ranger", "sorcerer"],
+    range: "30 feet", duration: "1 hour", castingTime: "action", resolution: "utility",
+    ritual: { spell: "water_walk", castingMinutes: 0, durationMinutes: 60, recipientLimit: 10, targetLabel: "Liquid or crossing ahead" },
+    description: "Up to ten willing creatures you can see can walk on liquids as if on solid ground; heat can still harm them. Submerged recipients rise toward the surface at 60 feet per round.",
+  },
+  beacon_of_hope: {
+    key: "beacon_of_hope", name: "Beacon of Hope", level: 3, school: "abjuration", classes: ["cleric"],
+    range: "30 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "condition",
+    group: { kind: "selected", count: 100 }, concentration: { spell: "beacon_of_hope", rounds: 10 },
+    condition: { spell: "beacon_of_hope", default: "hopeful", noRepeatSave: true },
+    description: "Chosen creatures have advantage on Wisdom saves and death saves, and receive the maximum hit points from healing.",
+  },
+  prayer_of_healing: {
+    key: "prayer_of_healing", name: "Prayer of Healing", level: 2, school: "evocation", classes: ["cleric"],
+    range: "30 feet", duration: "Instantaneous", castingTime: "10 minutes", resolution: "heal", requiresSight: true,
+    group: { kind: "selected", count: 6 }, heal: "2d8", upcastDice: 1,
+    description: "Spend ten minutes healing up to six visible creatures within range. Undead and constructs are unaffected. Each higher slot adds 1d8.",
+  },
+  mass_heal: {
+    key: "mass_heal", name: "Mass Heal", level: 9, school: "conjuration", classes: ["cleric"],
+    range: "60 feet", duration: "Instantaneous", castingTime: "action", resolution: "heal", requiresSight: true,
+    restores: ["blinded", "deafened"],
+    description: "Distribute up to 700 HP among visible creatures within range. Healed creatures lose blindness and deafness. Undead and constructs are unaffected; disease cures are host-adjudicated.",
+  },
+  alarm: {
+    key: "alarm", name: "Alarm", level: 1, school: "abjuration", classes: ["ranger", "wizard"],
+    range: "30 feet", duration: "8 hours", castingTime: "1 minute", resolution: "utility",
+    ritual: { spell: "alarm", castingMinutes: 1, durationMinutes: 480, anchored: true, targetLabel: "Door, window, or area to ward" },
+    description: "Ward a door, window, or area no larger than a 20-foot cube. A non-exempt creature of Tiny size or larger that enters or touches the ward triggers a mental alert within 1 mile or a bell audible within 60 feet.",
+  },
+  comprehend_languages: {
+    key: "comprehend_languages", name: "Comprehend Languages", level: 1, school: "divination", classes: ["bard", "sorcerer", "warlock", "wizard"],
+    range: "self", duration: "1 hour", castingTime: "action", resolution: "utility",
+    ritual: { spell: "comprehend_languages", castingMinutes: 0, durationMinutes: 60, targetLabel: "Speech or writing to understand" },
+    description: "Understand the literal meaning of speech you hear and writing you touch. Read about a page per minute. This grants neither speech in the language nor a way to decipher codes or unrelated glyphs.",
+  },
+  detect_magic: {
+    key: "detect_magic", name: "Detect Magic", level: 1, school: "divination", classes: ["bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "wizard"],
+    range: "self (30-foot radius)", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "utility",
+    ritual: { spell: "detect_magic", castingMinutes: 0, durationMinutes: 10, concentration: true, targetLabel: "What do you examine for magic?" },
+    description: "Sense magic within 30 feet. Use an action to see auras on visible creatures and objects and learn their schools. A foot of stone, an inch of common metal, a thin sheet of lead, or three feet of wood or dirt blocks the spell.",
+  },
+  detect_poison_and_disease: {
+    key: "detect_poison_and_disease", name: "Detect Poison and Disease", level: 1, school: "divination", classes: ["cleric", "druid", "paladin", "ranger"],
+    range: "self (30-foot radius)", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "utility",
+    ritual: { spell: "detect_poison_and_disease", castingMinutes: 0, durationMinutes: 10, concentration: true, targetLabel: "What do you examine for poison or disease?" },
+    description: "Locate and identify poison, poisonous creatures, and disease within 30 feet. A foot of stone, an inch of common metal, a thin sheet of lead, or three feet of wood or dirt blocks the spell.",
+  },
+  floating_disk: {
+    key: "floating_disk", name: "Floating Disk", level: 1, school: "conjuration", classes: ["wizard"],
+    range: "30 feet", duration: "1 hour", castingTime: "action", resolution: "utility",
+    ritual: { spell: "floating_disk", castingMinutes: 0, durationMinutes: 60, targetLabel: "Visible place to summon the disk and intended cargo" },
+    description: "Create a 3-foot disk of force 3 feet above the ground. It carries up to 500 pounds, follows 20 feet behind, cannot cross elevation changes of 10 feet or more, and ends if separated from you by more than 100 feet.",
+  },
+  identify: {
+    key: "identify", name: "Identify", level: 1, school: "divination", classes: ["bard", "wizard"],
+    range: "touch", duration: "Instantaneous", castingTime: "1 minute", resolution: "utility",
+    ritual: { spell: "identify", castingMinutes: 1, durationMinutes: 0, component: "a pearl worth at least 100 gp (not consumed)",
+      targetLabel: "Object or creature you touch throughout the casting" },
+    description: "Learn a touched object's magic properties, use, attunement, charges, and spells affecting or creating it. For a creature, learn which spells currently affect it.",
+  },
+  illusory_script: {
+    key: "illusory_script", name: "Illusory Script", level: 1, school: "illusion", classes: ["bard", "warlock", "wizard"],
+    range: "touch", duration: "10 days", castingTime: "1 minute", resolution: "utility",
+    ritual: { spell: "illusory_script", castingMinutes: 1, durationMinutes: 14_400, component: "lead-based ink worth at least 10 gp (consumed)",
+      targetLabel: "Public description of the document; omit the secret text" },
+    description: "Designate who can read your true writing. Others see unreadable marks or a false text in a language you know. Truesight reveals the true text; dispelling the spell erases both versions.",
+  },
+  purify_food_and_drink: {
+    key: "purify_food_and_drink", name: "Purify Food and Drink", level: 1, school: "transmutation", classes: ["cleric", "druid", "paladin"],
+    range: "10 feet", duration: "Instantaneous", castingTime: "action", resolution: "utility",
+    ritual: { spell: "purify_food_and_drink", castingMinutes: 0, durationMinutes: 0, targetLabel: "Nonmagical food and drink to purify" },
+    description: "Remove poison and disease from all nonmagical food and drink in a 5-foot-radius sphere. This does not cure anyone who has already consumed it.",
+  },
+  speak_with_animals: {
+    key: "speak_with_animals", name: "Speak with Animals", level: 1, school: "divination", classes: ["bard", "druid", "ranger"],
+    range: "self", duration: "10 minutes", castingTime: "action", resolution: "utility",
+    ritual: { spell: "speak_with_animals", castingMinutes: 0, durationMinutes: 10, targetLabel: "Beast you intend to speak with" },
+    description: "Understand and speak with beasts. They can tell you what they have perceived and may agree to a small favor at the DM's discretion. This spell does not control them.",
+  },
+  unseen_servant: {
+    key: "unseen_servant", name: "Unseen Servant", level: 1, school: "conjuration", classes: ["bard", "warlock", "wizard"],
+    range: "60 feet", duration: "1 hour", castingTime: "action", resolution: "utility",
+    ritual: { spell: "unseen_servant", castingMinutes: 0, durationMinutes: 60, targetLabel: "Place to summon the servant and the simple task" },
+    description: "Create an invisible servant that follows simple commands. As a bonus action, direct it to move up to 15 feet and interact with an object. It cannot attack and ends at 0 HP or if a task takes it more than 60 feet away.",
+  },
+  faerie_fire: {
+    key: "faerie_fire", name: "Faerie Fire", level: 1, school: "evocation", classes: ["bard", "druid"],
+    range: "60 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "condition",
+    areaRadiusFeet: 10, saveAbility: "dex", concentration: { spell: "faerie_fire", rounds: 10 },
+    condition: { spell: "faerie_fire", default: "outlined", noRepeatSave: true },
+    description: "Creatures in the area that fail a Dexterity save shed dim light, lose the benefit of invisibility, and grant advantage to attackers who see them.",
+  },
+  entangle: {
+    key: "entangle", name: "Entangle", level: 1, school: "conjuration", classes: ["druid"],
+    range: "90 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "condition",
+    areaRadiusFeet: 10, areaEffect: { spell: "entangle", rounds: 10 }, saveAbility: "str", concentration: { spell: "entangle", rounds: 10 },
+    condition: { spell: "entangle", default: "restrained", noRepeatSave: true },
+    description: "Plants create difficult terrain and restrain creatures that fail the initial Strength save. Restrained creatures can use an action to make a Strength check to break free.",
+  },
+  hypnotic_pattern: {
+    key: "hypnotic_pattern", name: "Hypnotic Pattern", level: 3, school: "illusion", classes: ["bard", "sorcerer", "warlock", "wizard"],
+    range: "120 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "condition",
+    areaRadiusFeet: 15, saveAbility: "wis", concentration: { spell: "hypnotic_pattern", rounds: 10 },
+    condition: { spell: "hypnotic_pattern", default: "hypnotized", noRepeatSave: true },
+    description: "Creatures that see the pattern make Wisdom saves. A failure charms and incapacitates the creature and reduces its speed to 0 until it takes damage, is shaken awake, or the spell ends.",
+  },
+  hideous_laughter: {
+    key: "hideous_laughter", name: "Hideous Laughter", level: 1, school: "enchantment", classes: ["bard", "wizard"],
+    range: "30 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "condition", requiresSight: true,
+    saveAbility: "wis", concentration: { spell: "hideous_laughter", rounds: 10 },
+    condition: { spell: "hideous_laughter", default: "laughing" },
+    description: "A creature with Intelligence above 4 that fails its Wisdom save falls prone and is incapacitated. It repeats the save at the end of its turn and with advantage when damaged.",
+  },
+  grease: {
+    key: "grease", name: "Grease", level: 1, school: "conjuration", classes: ["wizard"],
+    range: "60 feet", duration: "1 minute", castingTime: "action", resolution: "ward", saveAbility: "dex",
+    areaRadiusFeet: 5, areaEffect: { spell: "grease", rounds: 10 },
+    description: "Coat the ground in difficult terrain. Creatures standing in, entering, or ending their turns in the grease make Dexterity saves or fall prone.",
+  },
+  darkness: {
+    key: "darkness", name: "Darkness", level: 2, school: "evocation", classes: ["sorcerer", "warlock", "wizard"],
+    range: "60 feet", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "ward",
+    areaRadiusFeet: 15, areaEffect: { spell: "darkness", rounds: 100 }, concentration: { spell: "darkness", rounds: 100 },
+    description: "Create magical darkness that ordinary light and darkvision cannot penetrate. Overlapping light spells of level 2 or lower are dispelled.",
+  },
+  daylight: {
+    key: "daylight", name: "Daylight", level: 3, school: "evocation", classes: ["cleric", "druid", "paladin", "ranger", "sorcerer"],
+    range: "60 feet", duration: "1 hour", castingTime: "action", resolution: "ward",
+    areaRadiusFeet: 60, areaEffect: { spell: "daylight", rounds: 600 },
+    description: "Create bright light out to 60 feet and dim light for another 60 feet. Overlapping Darkness spells cast at level 3 or lower are dispelled.",
+  },
+  silence: {
+    key: "silence", name: "Silence", level: 2, school: "illusion", classes: ["bard", "cleric", "ranger"],
+    range: "120 feet", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "ward",
+    areaRadiusFeet: 20, areaEffect: { spell: "silence", rounds: 100 }, concentration: { spell: "silence", rounds: 100 },
+    description: "Creatures inside cannot hear, are immune to thunder damage, and cannot cast spells with verbal components.",
+  },
+  fog_cloud: {
+    key: "fog_cloud", name: "Fog Cloud", level: 1, school: "conjuration", classes: ["druid", "ranger", "sorcerer", "wizard"],
+    range: "120 feet", duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "ward",
+    areaRadiusFeet: 20, areaEffect: { spell: "fog_cloud", rounds: 600, upcastRadiusFeet: 20 },
+    concentration: { spell: "fog_cloud", rounds: 600 },
+    description: "Create a heavily obscured area. Each slot above 1st adds 20 feet to its radius. Wind dispersal is host-adjudicated.",
+  },
+  freezing_sphere: {
+    key: "freezing_sphere", name: "Freezing Sphere", level: 6, school: "evocation", classes: ["wizard"],
+    range: "300 feet", duration: "Instantaneous", castingTime: "action", resolution: "save",
+    areaRadiusFeet: 60, saveAbility: "con", halfOnSave: true, damage: "10d6", damageType: "cold", upcastDice: 1,
+    description: "Burst in a 60-foot radius. Creatures make Constitution saves for half cold damage. Freezing water and delayed detonation are host-adjudicated.",
+  },
+  acid_arrow: {
+    key: "acid_arrow", name: "Acid Arrow", level: 2, school: "evocation", classes: ["wizard"],
+    range: "90 feet", duration: "Instantaneous", castingTime: "action", resolution: "attack", attackType: "ranged",
+    damage: "4d4", damageType: "acid", upcastDice: 1,
+    description: "A hit deals acid damage now and another 2d4 at the end of the target's next turn. A miss deals half the initial damage only. Both rolls gain 1d4 per higher slot.",
+  },
+  aid: {
+    key: "aid", name: "Aid", level: 2, school: "abjuration", classes: ["cleric", "paladin"],
+    range: "30 feet", duration: "8 hours", castingTime: "action", resolution: "ward", group: { kind: "selected", count: 3 },
+    description: "Increase up to three allies' current and maximum HP by 5, plus 5 per higher slot, during the encounter.",
+  },
+  darkvision: {
+    key: "darkvision", name: "Darkvision", level: 2, school: "transmutation", classes: ["druid", "ranger", "sorcerer", "wizard"],
+    range: "touch", duration: "8 hours", castingTime: "action", resolution: "ward",
+    description: "Grant a willing creature darkvision out to 60 feet.",
+  },
+  see_invisibility: {
+    key: "see_invisibility", name: "See Invisibility", level: 2, school: "divination", classes: ["bard", "sorcerer", "wizard"],
+    range: "self", duration: "1 hour", castingTime: "action", resolution: "ward",
+    description: "See invisible creatures in combat. Ethereal sight is adjudicated by the host.",
+  },
+  invisibility: {
+    key: "invisibility", name: "Invisibility", level: 2, school: "illusion", classes: ["bard", "sorcerer", "warlock", "wizard"],
+    range: "touch", duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "condition",
+    concentration: { spell: "invisibility", rounds: 600 },
+    condition: { spell: "invisibility", default: "invisible", noRepeatSave: true },
+    group: { kind: "selected", count: 1 }, extraTargetsOnUpcast: true,
+    description: "A creature becomes invisible until it attacks, casts a spell, or the spell ends. Each higher slot adds one target.",
+  },
+  greater_invisibility: {
+    key: "greater_invisibility", name: "Greater Invisibility", level: 4, school: "illusion", classes: ["bard", "sorcerer", "wizard"],
+    range: "touch", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward",
+    concentration: { spell: "greater_invisibility", rounds: 10 },
+    condition: { spell: "greater_invisibility", default: "invisible", noRepeatSave: true },
+    description: "A creature becomes invisible and can attack and cast spells without breaking the effect.",
+  },
+  fly: {
+    key: "fly", name: "Fly", level: 3, school: "transmutation", classes: ["sorcerer", "warlock", "wizard"],
+    range: "touch", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "condition",
+    concentration: { spell: "fly", rounds: 100 }, condition: { spell: "fly", default: "flying", noRepeatSave: true },
+    group: { kind: "selected", count: 1 }, extraTargetsOnUpcast: true,
+    description: "Give a willing creature a flying speed of 60 feet. Each higher slot adds one target.",
+  },
+  spider_climb: {
+    key: "spider_climb", name: "Spider Climb", level: 2, school: "transmutation", classes: ["sorcerer", "warlock", "wizard"],
+    range: "touch", duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "ward",
+    concentration: { spell: "spider_climb", rounds: 600 },
+    condition: { spell: "spider_climb", default: "spider climbing", noRepeatSave: true },
+    description: "Give a willing creature a climbing speed equal to its walking speed, leaving its hands free.",
+  },
+  stoneskin: {
+    key: "stoneskin", name: "Stoneskin", level: 4, school: "abjuration", classes: ["druid", "ranger", "sorcerer", "wizard"],
+    range: "touch", duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "ward",
+    concentration: { spell: "stoneskin", rounds: 600 },
+    description: "A willing creature gains resistance to nonmagical bludgeoning, piercing, and slashing damage.",
+  },
+  magic_weapon: {
+    key: "magic_weapon", name: "Magic Weapon", level: 2, school: "transmutation", classes: ["paladin", "wizard"],
+    range: "touch", duration: "Concentration, up to 1 hour", castingTime: "bonus action", resolution: "ward",
+    concentration: { spell: "magic_weapon", rounds: 600 },
+    condition: { spell: "magic_weapon", default: "weapon enchanted", noRepeatSave: true },
+    description: "Enchant a hero's nonmagical weapon, giving it +1 to attack and damage rolls. A slot of level 4 or higher gives +2; level 6 or higher gives +3.",
+  },
+  sleep: {
+    key: "sleep", name: "Sleep", level: 1, school: "enchantment", classes: ["bard", "sorcerer", "wizard"],
+    range: "90 feet", duration: "1 minute", castingTime: "action", resolution: "condition", areaRadiusFeet: 20,
+    hpPool: { count: 5, sides: 8, upcast: 2, condition: "unconscious", rounds: 10 },
+    description: "Spend a 5d8 hit point pool on creatures in order of lowest current HP. Magical sleepers wake on damage or when shaken awake. Undead, creatures immune to charm, and creatures immune to magical sleep are unaffected.",
+  },
+  color_spray: {
+    key: "color_spray", name: "Color Spray", level: 1, school: "illusion", classes: ["sorcerer", "wizard"],
+    range: "self (15-foot cone)", duration: "1 round", castingTime: "action", resolution: "condition",
+    directionalArea: { shape: "cone", length: 15 }, hpPool: { count: 6, sides: 10, upcast: 2, condition: "blinded", rounds: 1 },
+    description: "Spend a 6d10 hit point pool on creatures in the cone in order of lowest current HP, blinding eligible creatures until the start of your next turn.",
+  },
+  bless: {
+    key: "bless", name: "Bless", level: 1, school: "enchantment", classes: ["cleric", "paladin"],
+    range: "30 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "condition",
+    group: { kind: "selected", count: 3 }, extraTargetsOnUpcast: true, concentration: { spell: "bless", rounds: 10 },
+    condition: { spell: "bless", default: "blessed", noRepeatSave: true },
+    description: "Up to three creatures add 1d4 to attack rolls and saving throws. Each higher slot level adds one target.",
+  },
+  bane: {
+    key: "bane", name: "Bane", level: 1, school: "enchantment", classes: ["bard", "cleric"],
+    range: "30 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "condition", requiresSight: true,
+    group: { kind: "selected", count: 3 }, extraTargetsOnUpcast: true, concentration: { spell: "bane", rounds: 10 }, saveAbility: "cha",
+    condition: { spell: "bane", default: "baned", noRepeatSave: true },
+    description: "Up to three visible creatures make Charisma saves. On a failure, they subtract 1d4 from attack rolls and saving throws. Each higher slot level adds one target.",
+  },
+  barkskin: {
+    key: "barkskin", name: "Barkskin", level: 2, school: "transmutation", classes: ["druid", "ranger"],
+    range: "touch", duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "ward",
+    concentration: { spell: "barkskin", rounds: 600 },
+    description: "The willing creature's AC cannot be lower than 16 until the spell ends.",
+  },
+  protection_from_evil_and_good: {
+    key: "protection_from_evil_and_good", name: "Protection from Evil and Good", level: 1, school: "abjuration",
+    classes: ["cleric", "paladin", "warlock", "wizard"], range: "touch", duration: "Concentration, up to 10 minutes",
+    castingTime: "action", resolution: "ward", concentration: { spell: "protection_from_evil_and_good", rounds: 100 },
+    description: "Aberrations, celestials, elementals, fey, fiends, and undead have disadvantage on attacks against the protected creature. The host adjudicates its protection from those creatures' charm, fear, and possession.",
+  },
+  divine_favor: {
+    key: "divine_favor", name: "Divine Favor", level: 1, school: "evocation", classes: ["paladin"],
+    range: "self", duration: "Concentration, up to 1 minute", castingTime: "bonus action", resolution: "ward",
+    concentration: { spell: "divine_favor", rounds: 10 },
+    description: "Your weapon hits deal an extra 1d4 radiant damage until the spell ends.",
+  },
+  ray_of_enfeeblement: {
+    key: "ray_of_enfeeblement", name: "Ray of Enfeeblement", level: 2, school: "necromancy", classes: ["warlock", "wizard"],
+    range: "60 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "attack", attackType: "ranged",
+    concentration: { spell: "ray_of_enfeeblement", rounds: 10 }, saveAbility: "con",
+    description: "On a ranged spell hit, the target's Strength-based weapon attacks deal half damage. The target can end the spell with a Constitution save at the end of its turn.",
+  },
+  mage_armor: {
+    key: "mage_armor", name: "Mage Armor", level: 1, school: "abjuration", classes: ["sorcerer", "wizard"],
+    range: "touch", duration: "8 hours", castingTime: "action", resolution: "ward",
+    description: "An unarmored creature can use 13 + its Dexterity modifier as its base AC.",
+  },
+  longstrider: {
+    key: "longstrider", name: "Longstrider", level: 1, school: "transmutation", classes: ["bard", "druid", "ranger", "wizard"],
+    range: "touch", duration: "1 hour", castingTime: "action", resolution: "ward", group: { kind: "selected", count: 1 }, extraTargetsOnUpcast: true,
+    description: "A creature's speed increases by 10 feet. Each higher slot level adds one target.",
+  },
   mage_hand: {
     key: "mage_hand", name: "Mage Hand", level: 0, school: "conjuration",
     classes: ["bard", "sorcerer", "warlock", "wizard"], castingTime: "action", range: "30 feet", duration: "1 minute",
@@ -775,9 +1132,10 @@ export function cantripLimit(className: ClassName, level: number): number {
 }
 
 export function cantripOptions(className: ClassName, lineage?: Lineage): Spell[] {
+  const racial = highElfCantrip(lineage);
   return SPELL_KEYS.map((key) => SPELLS[key])
     .filter((spell) => spell.classes.includes(className) && spell.level === 0 &&
-      (!lineage || spell.key !== "toll_the_dead"));
+      (!lineage || spell.key !== "toll_the_dead") && spell.key !== racial);
 }
 
 /** Default cantrips for a character with no explicit selection. */
@@ -808,6 +1166,20 @@ export interface SpellPreparer {
   lineage?: Lineage;
   preparedSpells?: SpellKey[];
   cantrips?: SpellKey[];
+  divineDomain?: Character["divineDomain"];
+}
+
+const lifeDomainSpellKeys = ["bless", "cure_wounds", "lesser_restoration", "beacon_of_hope", "death_ward", "mass_cure_wounds"] as const;
+
+export function domainSpellsFor(character: Pick<SpellPreparer, "className" | "level" | "divineDomain">): Spell[] {
+  if (character.className !== "cleric" || character.divineDomain !== "life") return [];
+  const maximum = maxSpellLevelFor(character.className, character.level);
+  return lifeDomainSpellKeys.map((key) => SPELLS[key]).filter(({ level }) => level <= maximum);
+}
+
+export function selectableSpellsFor(character: SpellPreparer): Spell[] {
+  const domain = new Set(domainSpellsFor(character).map(({ key }) => key));
+  return preparableSpellsFor(character.className, character.level).filter(({ key }) => !domain.has(key));
 }
 
 /**
@@ -831,7 +1203,7 @@ export function maxPreparedSpells(character: SpellPreparer): number {
 export function prepareCapFor(character: SpellPreparer): number {
   return Math.min(
     maxPreparedSpells(character),
-    preparableSpellsFor(character.className, character.level).length,
+    selectableSpellsFor(character).length,
   );
 }
 
@@ -843,10 +1215,7 @@ export function prepareCapFor(character: SpellPreparer): number {
 export function normalizePreparedSpells<T extends SpellPreparer>(
   character: T,
 ): T {
-  const options = preparableSpellsFor(
-    character.className,
-    character.level,
-  ).map((spell) => spell.key);
+  const options = selectableSpellsFor(character).map((spell) => spell.key);
   const cap = prepareCapFor(character);
   const chosen = [
     ...new Set(
@@ -861,17 +1230,24 @@ export function normalizePreparedSpells<T extends SpellPreparer>(
 
 /** Cantrips plus the prepared leveled spells, ready to display or cast. */
 export function characterSpells(character: SpellPreparer): Spell[] {
-  if (castingAbilityFor(character.className) === null) return [];
+  const highElf = highElfCantrip(character.lineage);
+  const racial = highElf ? [SPELLS[highElf]] : [];
+  if (castingAbilityFor(character.className) === null) return racial;
   const prepared = new Set(normalizePreparedSpells(character).preparedSpells);
   const leveled = preparableSpellsFor(
     character.className,
     character.level,
   ).filter((spell) => prepared.has(spell.key));
-  const cantrips = character.cantrips
-    ? cantripOptions(character.className, character.lineage).filter(({ key }) => character.cantrips!.includes(key))
-      .slice(0, cantripLimit(character.className, character.level))
-    : cantripsFor(character.className, character.level).filter(({ key }) => !character.lineage || key !== "toll_the_dead");
-  return [...cantrips, ...leveled, ...mysticArcanumSpells(character)];
+  const options = cantripOptions(character.className, character.lineage);
+  const limit = cantripLimit(character.className, character.level);
+  const cantrips = character.cantrips ? options.filter(({ key }) => character.cantrips!.includes(key)).slice(0, limit)
+    : options.slice(0, limit);
+  // Older high elves may have selected Light as a class cantrip before it was granted separately.
+  if (highElf && character.cantrips?.includes(highElf) && cantrips.length < limit) {
+    const replacement = options.find(({ key }) => !cantrips.some((cantrip) => cantrip.key === key));
+    if (replacement) cantrips.push(replacement);
+  }
+  return [...racial, ...cantrips, ...leveled, ...domainSpellsFor(character), ...mysticArcanumSpells(character)];
 }
 
 const MYSTIC_ARCANUM_SPELLS = ["circle_of_death", "finger_of_death", "power_word_stun", "power_word_kill"] as const;
@@ -914,6 +1290,8 @@ export function prepareSpells<T extends SpellPreparer>(
   if (new Set(spells).size !== spells.length) {
     return { ok: false, error: "Choose each spell only once." };
   }
+  const domain = new Set(domainSpellsFor(character).map(({ key }) => key));
+  spells = spells.filter((key) => !domain.has(key));
   for (const key of spells) {
     if (!options.includes(key)) {
       const spell = SPELLS[key];
@@ -942,8 +1320,9 @@ export function prepareSpells<T extends SpellPreparer>(
 
 export function validCantripSelection(character: SpellPreparer, cantrips: SpellKey[]): boolean {
   const options = cantripOptions(character.className, character.lineage);
+  const legacyRacial = character.lineage?.key === "high_elf" && !character.lineage.cantrip ? highElfCantrip(character.lineage) : undefined;
   return cantrips.length > 0 && cantrips.length <= cantripLimit(character.className, character.level) &&
-    new Set(cantrips).size === cantrips.length && cantrips.every((key) => options.some((spell) => spell.key === key));
+    new Set(cantrips).size === cantrips.length && cantrips.every((key) => key === legacyRacial || options.some((spell) => spell.key === key));
 }
 /** Everything spellcasting needs from a character sheet. */
 export interface SpellCaster {
@@ -953,6 +1332,7 @@ export interface SpellCaster {
   proficiencyBonus: number;
   slotsUsed: number[];
   supplies?: CharacterSupplies;
+  lineage?: Lineage;
 }
 
 /** Base slots plus slots created until the next long rest. */
@@ -965,20 +1345,21 @@ export function spellSlotCapacity(character: Pick<SpellCaster, "className" | "le
 }
 
 /** The ability modifier used for this character's spells. */
-export function spellcastingModifier(character: SpellCaster): number | null {
+export function spellcastingModifier(character: SpellCaster, spell?: Pick<Spell, "key">): number | null {
+  if (spell && spell.key === highElfCantrip(character.lineage)) return abilityModifier(character.abilities.int);
   const ability = castingAbilityFor(character.className);
   if (!ability || maxSpellLevelFor(character.className, character.level) === 0) return null;
   return abilityModifier(character.abilities[ability]);
 }
 
-export function spellSaveDC(character: SpellCaster): number | null {
-  const modifier = spellcastingModifier(character);
+export function spellSaveDC(character: SpellCaster, spell?: Pick<Spell, "key">): number | null {
+  const modifier = spellcastingModifier(character, spell);
   if (modifier === null) return null;
   return 8 + character.proficiencyBonus + modifier;
 }
 
-export function spellAttackBonus(character: SpellCaster): number | null {
-  const modifier = spellcastingModifier(character);
+export function spellAttackBonus(character: SpellCaster, spell?: Pick<Spell, "key">): number | null {
+  const modifier = spellcastingModifier(character, spell);
   if (modifier === null) return null;
   return character.proficiencyBonus + modifier;
 }
@@ -992,7 +1373,9 @@ export function cantripDiceMultiplier(characterLevel: number): number {
 export function spellTargetCount(spell: Spell, casterLevel: number, slotLevel: number): number {
   const group = spell.group;
   if (!group) return 1;
-  if (group.kind === "darts" || group.kind === "chain" || group.kind === "cluster") return group.count + Math.max(0, slotLevel - spell.level);
+  if (group.kind === "darts" || group.kind === "chain" || group.kind === "cluster" || spell.extraTargetsOnUpcast) {
+    return group.count + Math.max(0, slotLevel - spell.level);
+  }
   if (group.kind !== "rays") return group.count;
   return spell.level === 0 ? group.count * cantripDiceMultiplier(casterLevel)
     : group.count + Math.max(0, slotLevel - spell.level);
@@ -1101,10 +1484,11 @@ export function spellHealingRoll(
   slotLevel: number,
   castingModifier: number,
   rng: Rng = defaultRng,
+  maximize = false,
 ): Roll | null {
   const expression = spellHealingExpression(spell, slotLevel, castingModifier);
   if (!expression) return null;
-  return spell.fixedHealing ? fixedRoll(Number(expression)) : rollExpression(expression, rng);
+  return spell.fixedHealing ? fixedRoll(Number(expression)) : rollExpression(expression, maximize ? () => 1 - Number.EPSILON : rng);
 }
 
 /** Slots still available at a spell level. */

@@ -4,9 +4,14 @@ import {
   ABILITY_LABELS,
   CHARACTER_GENDERS,
   CLASS_NAMES,
+  DRAGON_ANCESTRIES,
+  DragonAncestrySchema,
+  HIGH_ELF_CANTRIPS,
+  HighElfCantripSchema,
   LINEAGE_KEYS,
   SKILLS,
   SKILL_LABELS,
+  TRACKED_ITEMS,
   randomCharacterName,
   type Ability,
   type AbilityScores,
@@ -19,6 +24,7 @@ import {
 import {
   CLASS_PRESETS,
   LINEAGES,
+  DRACONIC_ANCESTRIES,
   MAX_LEVEL,
   POINT_BUY_BUDGET,
   POINT_BUY_SCORES,
@@ -27,6 +33,7 @@ import {
   classSkillOptions,
   createCharacterDraft,
   defaultClassSkills,
+  gearName,
   pointBuyCost,
   rollAbilitiesFor,
   standardArrayFor,
@@ -61,6 +68,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [generatedName, setGeneratedName] = useState("");
   const [selectedLevel, setSelectedLevel] = useState(1);
   const [lineageKey, setLineageKey] = useState<Lineage["key"] | "custom">();
+  const [dragon, setDragon] = useState<ReturnType<typeof DragonAncestrySchema.parse>>("red");
+  const [elfCantrip, setElfCantrip] = useState<ReturnType<typeof HighElfCantripSchema.parse>>("light");
   const [customAncestry, setCustomAncestry] = useState("");
   const [halfElfAbilities, setHalfElfAbilities] = useState<Extract<Lineage, { key: "half_elf" }>["abilityChoices"]>(["dex", "con"]);
   const [halfElfSkills, setHalfElfSkills] = useState<[Skill, Skill]>(["perception", "persuasion"]);
@@ -103,6 +112,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
         abilityChoices: quick ? [firstBonus, secondBonus] : halfElfAbilities,
         skillChoices: quick ? ["perception", "persuasion"] : halfElfSkills,
       }
+    : ancestryChoice === "dragonborn" ? { key: ancestryChoice, dragon }
+    : ancestryChoice === "high_elf" ? { key: ancestryChoice, cantrip: elfCantrip }
     : { key: ancestryChoice };
   const ancestry = lineage ? LINEAGES[lineage.key].name : ancestryChoice === "custom" ? customAncestry.trim() : "";
   const classSkills = (quick ? undefined : skillPicks) ?? defaultClassSkills(className, lineage);
@@ -122,6 +133,11 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   };
   const preview = createCharacterDraft(input);
   const weapon = characterWeapon(preview);
+  const startingGear = preview.supplies?.equipment?.items.map(gearName) ?? [];
+  const startingItems = preview.supplies?.inventory?.map(({ item, quantity }) =>
+    `${quantity > 1 ? `${quantity} × ` : ""}${TRACKED_ITEMS.get(item)?.name ?? item}`) ?? [];
+  const startingPotions = preview.supplies?.healingPotions ?? 0;
+  if (startingPotions > 0) startingItems.push(`${startingPotions} × Potion of Healing`);
   const validBasics = Boolean(input.name && ancestry && gender);
   const atReview = step === STEPS.length - 1;
 
@@ -238,6 +254,24 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
               {!quick && <option value="custom">Custom (no rules bonuses)</option>}
             </select>
           </label>
+          {ancestryChoice === "dragonborn" && (
+            <label className="field">
+              <span>Draconic ancestry</span>
+              <select value={dragon} onChange={(event) => setDragon(DragonAncestrySchema.parse(event.target.value))}>
+                {DRAGON_ANCESTRIES.map((entry) => (
+                  <option key={entry} value={entry}>{entry[0].toUpperCase() + entry.slice(1)} · {DRACONIC_ANCESTRIES[entry].damageType}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {ancestryChoice === "high_elf" && (
+            <label className="field">
+              <span>High Elf cantrip</span>
+              <select value={elfCantrip} onChange={(event) => setElfCantrip(HighElfCantripSchema.parse(event.target.value))}>
+                {HIGH_ELF_CANTRIPS.map((key) => <option key={key} value={key}>{SPELLS[key].name}</option>)}
+              </select>
+            </label>
+          )}
           {ancestryChoice === "custom" && (
             <label className="field">
               <span>Custom ancestry name</span>
@@ -437,6 +471,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           <CharacterProfileDetails profile={profile} />
           {backstory.trim() && <p className="muted small creator-backstory">{backstory.trim()}</p>}
         </>}
+        <p className="muted small"><strong>Starting gear:</strong> {[...startingGear, ...startingItems].join(", ")}.</p>
         {preview.asiTaken > 0 && <p className="muted small">Starting ability improvements are assigned automatically for your class.</p>}
       </>}
 

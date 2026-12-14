@@ -1,0 +1,52 @@
+import type { Ability, Character, ClassName, FightingStyle } from "@dnd/shared";
+
+export const FIGHTING_STYLES: Record<FightingStyle, { name: string; description: string }> = {
+  archery: { name: "Archery", description: "+2 to attack rolls with ranged weapons." },
+  defense: { name: "Defense", description: "+1 AC while wearing armor." },
+  dueling: { name: "Dueling", description: "+2 damage with a one-handed melee weapon when you wield no other weapon." },
+  great_weapon_fighting: { name: "Great Weapon Fighting", description: "Reroll each 1 or 2 on the base damage dice of a two-handed melee weapon once." },
+  two_weapon_fighting: { name: "Two-Weapon Fighting", description: "Add your ability modifier to the damage of your bonus-action offhand attack." },
+};
+
+const stylesByClass: Partial<Record<ClassName, readonly FightingStyle[]>> = {
+  fighter: ["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"],
+  paladin: ["defense", "dueling", "great_weapon_fighting"],
+  ranger: ["archery", "defense", "dueling", "two_weapon_fighting"],
+};
+type MartialCharacter = Pick<Character, "className" | "level" | "martialTraining">;
+
+export function isChampion(character: MartialCharacter, featureLevel = 3): boolean {
+  return character.className === "fighter" && character.level >= featureLevel && character.martialTraining?.archetype === "champion";
+}
+
+export function weaponCriticalThreshold(character: MartialCharacter): number {
+  return isChampion(character, 15) ? 18 : isChampion(character) ? 19 : 20;
+}
+
+export function remarkableAthleteBonus(character: MartialCharacter & Pick<Character, "proficiencyBonus">, ability: Ability): number {
+  return isChampion(character, 7) && (ability === "str" || ability === "dex" || ability === "con")
+    ? Math.ceil(character.proficiencyBonus / 2) : 0;
+}
+
+export function canChooseChampion(character: MartialCharacter): boolean {
+  return character.className === "fighter" && character.level >= 3 && !character.martialTraining?.archetype;
+}
+
+export function fightingStyleLimit(character: MartialCharacter): number {
+  if (character.className === "fighter") return isChampion(character, 10) ? 2 : 1;
+  return character.level >= 2 && stylesByClass[character.className] ? 1 : 0;
+}
+
+export function allowedFightingStyles(className: ClassName): readonly FightingStyle[] {
+  return stylesByClass[className] ?? [];
+}
+
+export function availableFightingStyles(character: MartialCharacter): FightingStyle[] {
+  const selected = character.martialTraining?.styles ?? [];
+  return selected.length < fightingStyleLimit(character)
+    ? allowedFightingStyles(character.className).filter((style) => !selected.includes(style)) : [];
+}
+
+export function hasFightingStyle(character: Pick<Character, "martialTraining">, style: FightingStyle): boolean {
+  return character.martialTraining?.styles.includes(style) ?? false;
+}

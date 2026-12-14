@@ -15,6 +15,8 @@ export default function RequestCombatSave({ targets, disabled, onRequest }:
           dc: Number(fields.get("dc")),
           reason: fields.get("reason"),
           againstPoison: fields.has("againstPoison"),
+          magical: fields.has("magical"),
+          againstCharm: fields.has("againstCharm"),
         });
         if (input.success) onRequest(input.data);
       }}>
@@ -43,6 +45,8 @@ export default function RequestCombatSave({ targets, disabled, onRequest }:
           <label>
             <input name="againstPoison" type="checkbox" /> Failure can inflict the poisoned condition
           </label>
+          <label><input name="magical" type="checkbox" /> Magical effect</label>
+          <label><input name="againstCharm" type="checkbox" /> Resist being charmed</label>
           <button className="primary-button" type="submit">Send saving throw</button>
         </fieldset>
       </form>

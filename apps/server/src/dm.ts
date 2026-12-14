@@ -171,7 +171,7 @@ export async function runDmTurn(args: SkillActions & {
       ? `## Names for new NPCs\nKeep established names, including those in the blueprint. If an improvised NPC needs a name, prefer an unused candidate that fits the setting. Use a distinct given name and remember it in later scenes. Treat these candidates as private suggestions, never as people already present.\n${nameCandidates}`
       : "",
     args.progress
-      ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. The host records travel, prepared exploration outcomes and supplies through the journal.`
+       ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. Active exploration spells expire at their expiresMinute, compared with elapsedMinutes plus activityMinutes. A null areaId means no recorded fixed area. The host records travel, other time spent, prepared exploration outcomes and supplies through the journal.`
       : "",
     args.conclusion
       ? "This campaign has concluded. Treat the recorded result as final and any further requested scenes as epilogue. Do not reopen the main crisis."

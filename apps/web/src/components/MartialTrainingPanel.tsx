@@ -1,0 +1,57 @@
+import { useState } from "react";
+import type { Character, ChooseMartialTrainingInput, FightingStyle } from "@dnd/shared";
+import { availableFightingStyles, canChooseChampion, FIGHTING_STYLES } from "@dnd/rules-engine";
+import { api } from "../api";
+
+interface Props {
+  token: string;
+  character: Character;
+  onError: (message: string) => void;
+}
+
+export default function MartialTrainingPanel({ token, character, onError }: Props) {
+  const [style, setStyle] = useState<FightingStyle>();
+  const [saving, setSaving] = useState(false);
+  const options = availableFightingStyles(character);
+  const selected = style && options.includes(style) ? style : undefined;
+
+  async function choose(input: ChooseMartialTrainingInput) {
+    setSaving(true);
+    try {
+      await api.chooseMartialTraining(token, character.id, input);
+      setStyle(undefined);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="level-up-choice">
+      {canChooseChampion(character) && (
+        <div>
+          <p className="small">Champion improves weapon critical hits and grants athletic and defensive benefits as you level up.</p>
+          <button type="button" className="primary-button" disabled={saving}
+            onClick={() => void choose({ kind: "archetype", archetype: "champion" })}>Choose Champion</button>
+        </div>
+      )}
+      {options.length > 0 && (
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (selected) void choose({ kind: "style", style: selected });
+        }}>
+          <label className="field">
+            <span>Fighting style</span>
+            <select value={selected ?? ""} disabled={saving} onChange={(event) => setStyle(options.find((option) => option === event.target.value))}>
+              <option value="">Choose a style</option>
+              {options.map((option) => <option key={option} value={option}>{FIGHTING_STYLES[option].name}</option>)}
+            </select>
+          </label>
+          {selected && <p className="small">{FIGHTING_STYLES[selected].description}</p>}
+          <button type="submit" className="primary-button" disabled={saving || !selected}>Save fighting style</button>
+        </form>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GearKeySchema } from "./equipment";
+import { TrackedItemStackSchema } from "./item-inventory";
 import { SkillCheckSchema, SkillSchema, type Skill } from "./skills";
 
 export const RULESET = "srd-5.1";
@@ -535,6 +536,51 @@ export const RecordStoryCheckpointSchema = StoryCheckpointSchema.extend({
 export type FinalQuestStatus = z.infer<typeof RecordStoryCheckpointSchema>["questStatus"];
 
 export const MAX_CAMPAIGN_QUESTS = 100;
+export const EXPLORATION_SPELL_KEYS = [
+  "alarm", "comprehend_languages", "detect_magic", "detect_poison_and_disease", "floating_disk",
+  "identify", "illusory_script", "purify_food_and_drink", "speak_with_animals", "unseen_servant",
+  "animal_messenger", "commune_with_nature", "gentle_repose", "locate_animals_or_plants", "meld_into_stone",
+  "phantom_steed", "telepathic_bond", "tiny_hut", "water_breathing", "water_walk",
+] as const;
+export type ExplorationSpellKey = (typeof EXPLORATION_SPELL_KEYS)[number];
+
+export const ExplorationSpellCastSchema = z.object({
+  target: z.string().trim().min(1).max(160).describe("Public name of the scene target, object, creature, or intended task."),
+  ritual: z.boolean().optional().describe("True only if the player declared ritual casting."),
+  componentAvailable: z.boolean().optional().describe("Confirm an explicitly required priced component is available."),
+  alarm: z.object({
+    mode: z.enum(["mental", "audible"]),
+    widthFeet: z.number().positive().max(20).optional().describe("For a warded area, its widest dimension. Omit for a door or window."),
+    exceptions: z.string().trim().min(1).max(160).optional(),
+  }).optional(),
+  loadPounds: z.number().min(0).max(500).optional().describe("Initial load on Floating Disk, if any."),
+  recipients: z.array(z.string().trim().min(1).max(80)).min(1).max(10).optional()
+    .describe("Public names of willing recipients for Telepathic Bond, Water Breathing, or Water Walk."),
+  messenger: z.object({
+    destination: z.string().trim().min(1).max(160).describe("A place the caster has visited."),
+    recipient: z.string().trim().min(1).max(160).describe("A description the beast can recognize."),
+    message: z.string().trim().max(500).regex(/^\S+(?:\s+\S+){0,24}$/, "Use 1 to 25 words.")
+      .describe("Public message of no more than 25 words."),
+  }).optional().describe("Delivery instructions for Animal Messenger only; target names the beast."),
+});
+export type ExplorationSpellCast = z.infer<typeof ExplorationSpellCastSchema>;
+
+const ExplorationSpellEffectSchema = z.object({
+  id: key,
+  casterId: key,
+  spell: z.enum(EXPLORATION_SPELL_KEYS),
+  target: ExplorationSpellCastSchema.shape.target,
+  areaId: key.nullable(),
+  concentration: z.literal(true).optional(),
+  expiresMinute: z.number().int().positive().safe(),
+  alarm: ExplorationSpellCastSchema.shape.alarm,
+  loadPounds: ExplorationSpellCastSchema.shape.loadPounds,
+  recipients: ExplorationSpellCastSchema.shape.recipients,
+  messenger: ExplorationSpellCastSchema.shape.messenger,
+  slotLevel: z.number().int().min(3).max(9).optional(),
+});
+export type ExplorationSpellEffect = z.infer<typeof ExplorationSpellEffectSchema>;
+
 export const CampaignProgressSchema = z.object({
   revision: progressRevision,
   currentAreaId: key.nullable(),
@@ -543,6 +589,8 @@ export const CampaignProgressSchema = z.object({
   quests: z.array(QuestSchema).max(MAX_CAMPAIGN_QUESTS),
   pinnedQuestId: key.optional(),
   elapsedMinutes: z.number().int().nonnegative().safe().default(0),
+  activityMinutes: z.number().int().nonnegative().safe().optional(),
+  explorationSpells: z.array(ExplorationSpellEffectSchema).max(100).optional(),
   exploration: z.array(ExplorationEntrySchema).max(68).default([]),
   storyCheckpoints: z.array(StoryCheckpointSchema).max(12).optional(),
 });
@@ -550,9 +598,17 @@ export type CampaignProgress = z.infer<typeof CampaignProgressSchema>;
 
 export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("travel"), revision: progressRevision, areaId: key, minutes: z.number().int().min(1).max(43_200).optional() }),
+  z.object({ kind: z.literal("advance-time"), revision: progressRevision, minutes: z.number().int().min(1).max(43_200) }),
+  z.object({ kind: z.literal("end-exploration-spell"), revision: progressRevision, effectId: key }),
   z.object({ kind: z.literal("add-quest"), revision: progressRevision, title: questTitle }),
   z.object({ kind: z.literal("quest-status"), revision: progressRevision, questId: key, status: QuestStatusSchema }),
   z.object({ kind: z.literal("pin-quest"), revision: progressRevision, questId: key.nullable() }),
+  TrackedItemStackSchema.extend({
+    kind: z.literal("inventory"),
+    revision: progressRevision,
+    recipientId: key,
+    operation: z.enum(["add", "remove"]),
+  }),
   z.object({
     kind: z.literal("exploration"),
     revision: progressRevision,
@@ -561,6 +617,7 @@ export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
     note: publicNote.optional(),
     potionRecipientId: key.optional(),
     gearReward: z.object({ item: GearKeySchema, recipientId: key }).optional(),
+    inventoryReward: TrackedItemStackSchema.extend({ recipientId: key }).optional(),
     hazard: z.object({
       targetId: key,
       dexteritySaveDc: z.number().int().min(5).max(30),
@@ -658,6 +715,9 @@ function routeKey(from: string, to: string): string {
 
 export function campaignProgress(play: CampaignPlay): CampaignProgress {
   const openingAreaId = play.plan?.openingAreaId ?? null;
+  const elapsedMinutes = play.progress?.elapsedMinutes ?? 0;
+  const activityMinutes = play.progress?.activityMinutes;
+  const now = elapsedMinutes + (activityMinutes ?? 0);
   return {
     revision: 0,
     currentAreaId: openingAreaId,
@@ -665,7 +725,9 @@ export function campaignProgress(play: CampaignPlay): CampaignProgress {
     travelledPaths: [],
     quests: [],
     ...play.progress,
-    elapsedMinutes: play.progress?.elapsedMinutes ?? 0,
+    elapsedMinutes,
+    activityMinutes,
+    explorationSpells: play.progress?.explorationSpells?.filter(({ expiresMinute }) => expiresMinute > now),
     exploration: play.progress?.exploration ?? [],
   };
 }
@@ -720,6 +782,8 @@ export type CampaignPlayView = {
     quests: CampaignQuest[];
     pinnedQuestId?: string;
     elapsedMinutes: number;
+    activityMinutes?: number;
+    explorationSpells?: ExplorationSpellEffect[];
     exploration: ExplorationEntry[];
     storyStages?: (StoryStage | null)[];
   };

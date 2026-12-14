@@ -1,6 +1,7 @@
 import type { Ability, Character, Combatant, Skill } from "@dnd/shared";
 import { wildShapeAbilityModifier } from "./bestiary";
 import { abilityModifier } from "./dice";
+import { remarkableAthleteBonus } from "./martial";
 
 export const SKILL_ABILITY: Record<Skill, Ability> = {
   acrobatics: "dex",
@@ -23,11 +24,17 @@ export const SKILL_ABILITY: Record<Skill, Ability> = {
   survival: "wis",
 };
 
-type CheckProficiency = Pick<Character, "proficiencyBonus"> & Partial<Pick<Character, "className" | "level">>;
-export type SkilledCharacter = CheckProficiency & Pick<Character, "abilities" | "skills" | "expertise">;
+type CheckProficiency = Pick<Character, "proficiencyBonus"> & Partial<Pick<Character, "className" | "level" | "martialTraining">>;
+export type SkilledCharacter = CheckProficiency & Pick<Character, "abilities" | "skills" | "expertise" | "lineage">;
 
 export function jackOfAllTradesBonus(character: CheckProficiency): number {
   return character.className === "bard" && (character.level ?? 1) >= 2 ? Math.floor(character.proficiencyBonus / 2) : 0;
+}
+
+export function untrainedCheckBonus(character: CheckProficiency, ability: Ability): number {
+  const athlete = character.className && character.level
+    ? remarkableAthleteBonus({ ...character, className: character.className, level: character.level }, ability) : 0;
+  return Math.max(athlete, jackOfAllTradesBonus(character));
 }
 
 export function skillCheckModifier(
@@ -38,7 +45,7 @@ export function skillCheckModifier(
   const ability = SKILL_ABILITY[skill];
   const proficiency = character.skills.includes(skill)
     ? character.proficiencyBonus * (character.expertise?.includes(skill) ? 2 : 1)
-    : jackOfAllTradesBonus(character);
+    : untrainedCheckBonus(character, ability);
   return (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + proficiency;
 }
 

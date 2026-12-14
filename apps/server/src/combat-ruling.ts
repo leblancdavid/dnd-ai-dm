@@ -15,6 +15,8 @@ import {
   abilityCheck,
   abilityModifier,
   auraOfProtectionBonus,
+  hasHalflingLuck,
+  combatSavingThrow,
   automaticallyFailsCombatSave,
   canTakeCombatAction,
   combatCheckMode,
@@ -27,7 +29,6 @@ import {
   jackOfAllTradesBonus,
   reliableTalentMinimum,
   resolveCombatDamage,
-  savingThrow,
   savingThrowModifier,
   skillCheckModifier,
   spendCombatAction,
@@ -96,10 +97,10 @@ export function resolveCombatRuling(
       const modifier = skill ? skillCheckModifier(character, skill, actor)
         : (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + jackOfAllTradesBonus(character);
       const minimumFace = skill ? reliableTalentMinimum(character, skill) : undefined;
-      roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability), minimumFace });
+      roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability), minimumFace, lucky: hasHalflingLuck(character.lineage) });
     } else if (!automaticallyFailsCombatSave(actor, ability)) {
-      roll = savingThrow({ modifier: savingThrowModifier(character, ability, actor) + auraOfProtectionBonus(combat, actor),
-        dc, mode: combatSaveMode(actor, ability) });
+      roll = combatSavingThrow(combat, actor, { modifier: savingThrowModifier(character, ability, actor) + auraOfProtectionBonus(combat, actor),
+        dc, mode: combatSaveMode(actor, ability), lucky: hasHalflingLuck(character.lineage) });
     }
     success = roll?.success ?? false;
     const label = skill ? SKILL_LABELS[skill] : ABILITY_LABELS[ability];

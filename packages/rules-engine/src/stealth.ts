@@ -1,10 +1,11 @@
-import type { Character, Combatant, CombatState } from "@dnd/shared";
+import { HEAVY_ARMOR_STRENGTH, type Character, type Combatant, type CombatState } from "@dnd/shared";
 import { monsterStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type Rng } from "./dice";
 import { canSeeCombatant, encounterIllumination, isHiddenFrom, suffersSunlightSensitivity } from "./encounter-layout";
 import { reliableTalentMinimum, skillCheckModifier } from "./skills";
 import { combatConditions } from "./spell-conditions";
+import { hasHalflingLuck } from "./lineages";
 
 export function revealCombatant(combatant: Combatant, observerId?: string): Combatant {
   if (!combatant.hiding) return combatant;
@@ -39,13 +40,18 @@ function impairedStealth(actor: Combatant): boolean {
   return combatConditions(actor).some((condition) => condition === "poisoned" || condition === "exhausted");
 }
 
+export function armorImposesStealthDisadvantage(character: Character, actor?: Pick<Combatant, "wildShape"> | null): boolean {
+  if (actor?.wildShape) return false;
+  const armor = character.supplies?.equipment?.armor;
+  return armor
+    ? armor in HEAVY_ARMOR_STRENGTH || ["padded_armor", "scale_mail", "half_plate_armor"].includes(armor)
+    : !character.supplies?.equipment?.startingKit && ["cleric", "fighter", "paladin"].includes(character.className);
+}
+
 export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rng, bonus = 0) {
-  // The three starting kits use scale mail or chain mail. Currently all
-  // equippable reward armors leave Stealth rolls unaffected.
-  const noisyArmor = !character.supplies?.equipment?.armor && ["cleric", "fighter", "paladin"].includes(character.className);
-  const disadvantaged = noisyArmor || impairedStealth(actor);
+  const disadvantaged = armorImposesStealthDisadvantage(character, actor) || impairedStealth(actor);
   return rollD20(skillCheckModifier(character, "stealth", actor) + bonus, disadvantaged ? "disadvantage" : "normal",
-    rng, reliableTalentMinimum(character, "stealth"));
+    rng, reliableTalentMinimum(character, "stealth"), hasHalflingLuck(character.lineage));
 }
 
 export function inShadowForStealth(state: CombatState, actor: Combatant): boolean {
@@ -112,7 +118,7 @@ export function searchForHidden(state: CombatState, observer: Combatant, rng?: R
     !combatConditions(observer).includes("blinded");
   const keen = keenNonvisual || Boolean(keenSight);
   const disadvantaged = impairedStealth(observer) || (sightBased && suffersSunlightSensitivity(state, observer));
-  const roll = rollD20(modifier, keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage", rng, minimumFace);
+  const roll = rollD20(modifier, keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage", rng, minimumFace, hasHalflingLuck(observer.lineage));
   const found = (keenNonvisual || canHear ? candidates : visible).filter((target) => roll.total > target.hiding!.stealth);
   return {
     roll, found,
