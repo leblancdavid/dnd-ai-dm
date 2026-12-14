@@ -231,6 +231,7 @@ import {
   getCharacters,
   getCombat,
   getMessage,
+  getLootMessages,
   getMessages,
   getStoryPage,
   getPlayerById,
@@ -2065,9 +2066,60 @@ app.get("/api/table", async (request, reply) => {
 app.get("/api/table/story/history", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
-  const { before } = z.object({ before: z.string().min(1).max(128).optional() }).parse(request.query);
-  const page = getStoryPage(auth.campaign.id, auth.player, STORY_PAGE_SIZE, before);
+  const { before, search, around } = z.object({
+    before: z.string().min(1).max(128).optional(),
+    search: z.string().trim().min(1).max(160).optional(),
+    around: z.string().min(1).max(128).optional(),
+  }).parse(request.query);
+  const page = getStoryPage(auth.campaign.id, auth.player, search ? 20 : STORY_PAGE_SIZE, before, search, around);
   return auth.player.role === "dm" ? page : { ...page, messages: page.messages.map(playerMessage) };
+});
+
+const partyLootResult = z.object({
+  silverValue: z.number().int().positive().safe(),
+  assignment: z.object({ recipient: z.string().nullable(), revision: z.number().int().positive().safe() }).optional(),
+});
+
+function partyLootEntry(message: ChatMessage) {
+  if (message.privateTo || message.role !== "assistant") return null;
+  const parsed = partyLootResult.safeParse(message.toolEvents.find(({ name }) => name === "encounter_loot")?.result);
+  if (!parsed.success) return null;
+  const { silverValue, assignment } = parsed.data;
+  return {
+    messageId: message.id, createdAt: message.createdAt, silverValue,
+    recipient: assignment?.recipient ?? null, revision: assignment?.revision ?? 0,
+  };
+}
+
+app.get("/api/table/loot", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  return getLootMessages(auth.campaign.id).map(partyLootEntry).filter((entry) => entry !== null);
+});
+
+app.patch("/api/table/loot/:messageId", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the host can assign party treasure." });
+  const { messageId } = z.object({ messageId: z.string().min(1).max(128) }).parse(request.params);
+  const { characterId, revision } = z.object({
+    characterId: z.string().min(1).max(128).nullable(), revision: z.number().int().nonnegative().safe(),
+  }).parse(request.body);
+  const campaignId = auth.campaign.id;
+  const message = getMessage(campaignId, messageId);
+  const entry = message && partyLootEntry(message);
+  if (!message || !entry) return reply.code(404).send({ error: "That treasure is no longer in the campaign." });
+  if (entry.revision !== revision) return reply.code(409).send({ error: "This treasure changed. Review the current assignment and try again." });
+  const recipient = characterId ? getCharacterById(characterId) : null;
+  if (characterId && recipient?.campaignId !== campaignId) {
+    return reply.code(400).send({ error: "Choose a character from this campaign." });
+  }
+  const loot = message.toolEvents.find(({ name }) => name === "encounter_loot")!;
+  const assignment = { recipient: recipient?.name ?? null, revision: revision + 1 };
+  loot.result = { ...partyLootResult.passthrough().parse(loot.result), assignment };
+  updateMessageToolEvents(message);
+  broadcast(campaignId, () => ({ type: "party-loot" }));
+  return { ...entry, ...assignment };
 });
 
 const sceneImageParams = z.object({ messageId: z.string().min(1).max(128) });

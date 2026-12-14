@@ -19,10 +19,11 @@ export function latestEncounterAftermath(messages: ChatMessage[]) {
   }
 }
 
-export default function EncounterAftermath({ result, question, onSupplies, onContinue }: {
+export default function EncounterAftermath({ result, question, onSupplies, onTreasure, onContinue }: {
   result: NonNullable<ReturnType<typeof latestEncounterAftermath>>;
   question?: string | null;
   onSupplies?: () => void;
+  onTreasure: () => void;
   onContinue: () => void;
 }) {
   const title = result.outcome === "victory" ? "Victory"
@@ -41,6 +42,7 @@ export default function EncounterAftermath({ result, question, onSupplies, onCon
       {treasure && <details>
         <summary>Review loot</summary>
         <p>The story log recorded party treasure worth <strong>{treasure}</strong>.</p>
+        <button type="button" className="ghost-button" onClick={onTreasure}>Open party treasure</button>
       </details>}
       <div className="aftermath-actions">
         {onSupplies && <button type="button" className="ghost-button" onClick={onSupplies}>Open supplies</button>}

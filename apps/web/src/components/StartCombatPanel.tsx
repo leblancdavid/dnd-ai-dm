@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   EncounterPresetSchema,
   encounterOpeningLine,
@@ -26,6 +26,9 @@ import {
 } from "@dnd/rules-engine";
 import { api } from "../api";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
+
+const CREATURE_PAGE_SIZE = 12;
+const creatureCatalog = [...MONSTER_KEYS].sort((a, b) => BESTIARY[a].name.localeCompare(BESTIARY[b].name));
 
 interface Props {
   token: string;
@@ -65,8 +68,14 @@ export default function StartCombatPanel({
   const [surprised, setSurprised] = useState<string[]>([]);
   const [ambushBy, setAmbushBy] = useState<AmbushSide | "">("");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [creatureSearch, setCreatureSearch] = useState("");
+  const [creatureLimit, setCreatureLimit] = useState(CREATURE_PAGE_SIZE);
+  const previewId = useId();
 
   const monsters = MONSTER_KEYS.flatMap((kind) => counts[kind] ? [{ kind, count: counts[kind]!, name: names[kind]?.trim() || undefined }] : []);
+  const creatureQuery = creatureSearch.trim().toLowerCase();
+  const matches = creatureCatalog.filter((kind) => !creatureQuery ||
+    BESTIARY[kind].name.toLowerCase().includes(creatureQuery));
   const budget = encounterBudget(party, difficulty);
   const proposed = scoreEncounter(budget, monsters);
   const allowedRoster = monsters.length <= MAX_ENCOUNTER_GROUPS && proposed.count <= MAX_ENCOUNTER_MONSTERS;
@@ -209,43 +218,46 @@ export default function StartCombatPanel({
         </p>
       )}
 
-      <ul className="monster-picker">
-        {MONSTER_KEYS.map((kind) => {
-          const monster = BESTIARY[kind];
-          const count = counts[kind] ?? 0;
-          return (
-            <li key={kind} className={`monster-row${count > 0 ? " chosen" : ""}`}>
-              <div className="monster-info">
-                <strong>{monster.name}</strong>
-                <span className="monster-stats">
-                  {monster.hp} HP · AC {monster.ac} · ATK +{monster.attackBonus} ·{" "}
-                  {monster.damage} · {monster.xp} XP
-                </span>
-                <span className="monster-stats">
-                  saves {formatMonsterSaves(monster)}
-                </span>
-                  <span className="monster-blurb">{monster.blurb}</span>
-                  {count > 0 && (
-                    <label className="field">
-                      <span>Public name (optional)</span>
-                      <input value={names[kind] ?? ""} maxLength={80} placeholder={monster.name}
-                        onChange={(event) => setNames({ ...names, [kind]: event.target.value })} />
-                    </label>
-                  )}
-              </div>
-              <input
-                className="monster-count"
-                type="number"
-                min={0}
-                max={MAX_MONSTERS_PER_GROUP}
-                value={count}
-                onChange={(event) => setCount(kind, Number(event.target.value))}
-                aria-label={`${monster.name} count`}
-              />
-            </li>
-          );
-        })}
-      </ul>
+      <section aria-label="Selected roster" className="encounter-roster">
+        <h3>Selected roster · {proposed.count}</h3>
+        {!monsters.length && <p className="muted small">Add creatures below or load a roster above.</p>}
+        {monsters.length > 0 && <ul className="monster-picker">
+          {monsters.map(({ kind, count }) => {
+            const monster = BESTIARY[kind];
+            return (
+              <li key={kind} className="monster-row chosen">
+                <div className="monster-info">
+                  <strong>{monster.name}</strong>
+                  <span className="monster-stats">
+                    {monster.hp} HP · AC {monster.ac} · ATK +{monster.attackBonus} ·{" "}
+                    {monster.damage} · {monster.xp} XP
+                  </span>
+                  <span className="monster-stats">saves {formatMonsterSaves(monster)}</span>
+                  <label className="field">
+                    <span>Public name (optional)</span>
+                    <input value={names[kind] ?? ""} maxLength={80} placeholder={monster.name}
+                      onChange={(event) => setNames({ ...names, [kind]: event.target.value })} />
+                  </label>
+                </div>
+                <input
+                  className="monster-count"
+                  type="number"
+                  min={1}
+                  max={MAX_MONSTERS_PER_GROUP}
+                  value={count}
+                  onChange={(event) => setCount(kind, Math.max(1, Number(event.target.value)))}
+                  aria-label={`${monster.name} count`}
+                />
+                <button className="ghost-button" type="button" aria-label={`Remove ${monster.name}`}
+                  onClick={() => {
+                    setCount(kind, 0);
+                    setNames((previous) => ({ ...previous, [kind]: "" }));
+                  }}>Remove</button>
+              </li>
+            );
+          })}
+        </ul>}
+      </section>
 
       <label className="field">
         <span>Encounter layout</span>
@@ -304,8 +316,39 @@ export default function StartCombatPanel({
         />
       </label>
 
-      <details className="encounter-setup-preview" onToggle={(event) => setPreviewOpen(event.currentTarget.open)}>
-        <summary>Preview the player view</summary>
+      <details className="encounter-creature-browser">
+        <summary>Add creatures</summary>
+        <label className="field">
+          <span>Search creatures</span>
+          <input type="search" value={creatureSearch} onChange={(event) => {
+            setCreatureSearch(event.target.value);
+            setCreatureLimit(CREATURE_PAGE_SIZE);
+          }} />
+        </label>
+        <p className="muted small" role="status">{matches.length ? `Showing ${Math.min(creatureLimit, matches.length)} of ${matches.length} creatures` : "No creatures match."}</p>
+        <ul className="monster-picker">
+          {matches.slice(0, creatureLimit).map((kind) => {
+            const monster = BESTIARY[kind];
+            const atLimit = counts[kind] >= MAX_MONSTERS_PER_GROUP || proposed.count >= MAX_ENCOUNTER_MONSTERS ||
+              (!counts[kind] && monsters.length >= MAX_ENCOUNTER_GROUPS);
+            return <li key={kind} className="monster-row">
+              <div className="monster-info">
+                <strong>{monster.name}</strong>
+                <span className="monster-stats">{monster.xp} XP · {monster.hp} HP · AC {monster.ac}</span>
+                <span className="monster-blurb">{monster.blurb}</span>
+              </div>
+              <button className="ghost-button" type="button" aria-label={`Add ${monster.name}`}
+                disabled={atLimit} onClick={() => setCount(kind, (counts[kind] ?? 0) + 1)}>
+                Add{counts[kind] > 0 ? ` (${counts[kind]})` : ""}
+              </button>
+            </li>;
+          })}
+        </ul>
+        {matches.length > creatureLimit && <button className="ghost-button" type="button"
+          onClick={() => setCreatureLimit(creatureLimit + CREATURE_PAGE_SIZE)}>Show more creatures</button>}
+      </details>
+
+      <div id={previewId} className="encounter-setup-preview" hidden={!previewOpen} tabIndex={-1}>
         {previewOpen && <div className="encounter-setup-preview-pages">
           <section className="encounter-preview-opening" aria-label="Public opening narration">
             <p className="eyebrow">Public opening</p>
@@ -316,20 +359,21 @@ export default function StartCombatPanel({
           {previewCombat ? <EncounterLayoutPanel key={layout} combat={previewCombat} setupPreview />
             : <p className="small muted">Theater of the mind · no map or measured starting positions.</p>}
         </div>}
-      </details>
+      </div>
 
-      <button
-        type="button"
-        className="primary-button"
-        onClick={() => void start()}
-        disabled={!canStart}
-      >
-        {starting
-          ? "Rolling initiative…"
-          : proposed.count === 0
-            ? "Select enemies"
-            : `Start combat (${balanced?.score.count ?? proposed.count})`}
-      </button>
+      <footer className="encounter-setup-controls">
+        <button type="button" className="ghost-button" aria-expanded={previewOpen} aria-controls={previewId}
+          onClick={() => {
+            setPreviewOpen(!previewOpen);
+            if (!previewOpen) window.requestAnimationFrame(() => document.getElementById(previewId)?.focus());
+          }}>
+          {previewOpen ? "Hide preview" : "Preview the player view"}
+        </button>
+        <button type="button" className="primary-button" onClick={() => void start()} disabled={!canStart}>
+          {starting ? "Rolling initiative…" : proposed.count > 0
+            ? `Start combat (${balanced?.score.count ?? proposed.count})` : "Start combat"}
+        </button>
+      </footer>
     </div>
   );
 }

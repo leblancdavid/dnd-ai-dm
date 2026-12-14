@@ -223,6 +223,19 @@ it("loads a bounded live log and pages older entries with seat privacy intact", 
   assert.equal(older.olderCursor, null);
   const hostOlder = (await api("GET", `${url}?before=${recent.olderCursor}`, { token: host.token })).body as StoryPage;
   assert.ok(hostOlder.messages.some(({ content }) => content === "Host-only note"));
+  const privateId = hostOlder.messages.find(({ content }) => content === "Host-only note")!.id;
+  const history = async (query: string, token = player.token) =>
+    (await api("GET", `${url}?${query}`, { token })).body as StoryPage;
+  assert.deepEqual((await history("search=eNtRy%200")).messages.map(({ id }) => id), [publicIds[0]]);
+  const names = await history("search=Dungeon%20Master");
+  assert.equal(names.messages.length, 20);
+  assert.ok(names.olderCursor);
+  const olderNames = await history(`search=Dungeon%20Master&before=${names.olderCursor}`);
+  assert.ok(olderNames.messages.every(({ id }) => !names.messages.some((message) => message.id === id)));
+  assert.deepEqual((await history("search=Host-only")).messages, []);
+  assert.deepEqual((await history("search=Host-only", host.token)).messages.map(({ id }) => id), [privateId]);
+  assert.deepEqual((await history(`around=${privateId}`)).messages, []);
+  assert.deepEqual((await history(`around=${publicIds[3]}`)).messages.map(({ id }) => id), publicIds.slice(0, 8));
 
   const backup = (await api("GET", "/api/table/export", { token: host.token })).body as { messages: ChatMessage[] };
   assert.equal(backup.messages.length, publicIds.length + 1);
@@ -1829,6 +1842,21 @@ describe("structured combat", () => {
     assert.equal(ended.turn.mode, "exploration");
     const loot = ended.messages.flatMap(({ toolEvents }) => toolEvents.filter(({ name }) => name === "encounter_loot"));
     assert.deepEqual(loot.map(({ result }) => result), [{ defeatedXp: 25, roll: 6, silverValue: 10 }]);
+    const lootMessage = ended.messages.find(({ toolEvents }) => toolEvents.includes(loot[0]!))!;
+    const lootEntry = { messageId: lootMessage.id, createdAt: lootMessage.createdAt, silverValue: 10, recipient: null, revision: 0 };
+    const ledger = async (token: string) => (await api("GET", "/api/table/loot", { token })).body;
+    assert.deepEqual(await ledger(lookout.token), [lootEntry]);
+    const assign = (token: string, characterId: string | null, revision: number) => api(
+      "PATCH", `/api/table/loot/${lootEntry.messageId}`, { token, body: { characterId, revision } },
+    );
+    const recipient = ended.characters.find(({ name }) => name === "Ada")!;
+    assert.equal((await assign(scout.token, recipient.id, 0)).status, 403);
+    assert.equal((await assign(host.token, "missing-character", 0)).status, 400);
+    assert.equal((await assign(host.token, recipient.id, 0)).status, 200);
+    assert.equal((await assign(host.token, null, 0)).status, 409);
+    assert.deepEqual(await ledger(lookout.token), [{ ...lootEntry, recipient: "Ada", revision: 1 }]);
+    assert.equal((await assign(host.token, null, 1)).status, 200);
+    assert.deepEqual(await ledger(scout.token), [{ ...lootEntry, revision: 2 }]);
     assert.match(ended.messages.at(-2)?.content ?? "", /^\*\*Victory\.\*\*/);
     assert.match(ended.messages.at(-1)?.narration?.join(" ") ?? "", /last enemy is out of the fight/);
     const decision = ended.play.session.decision;

@@ -107,7 +107,7 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
   const destinations = viewer && viewer.hp > 0 && showMovement && active?.id === viewer.id
     ? encounterDestinations(combat, viewer)
     : [];
-  const reachable = new Map(destinations
+  const reachable = targetPreview?.moveCosts ?? new Map(destinations
     .filter(({ moveCost, movement }) => moveCost <= movement)
     .map(({ zoneId, moveCost }) => [zoneId, moveCost]));
   const preview = targetPreview && {
@@ -140,7 +140,8 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
       </p>}
       {preview && <p className="encounter-instruction small">
         {zoneAction ? `${zoneAction} on the map.` : `Tap a highlighted creature to choose your ${preview.firstTarget ? "first target" : "target"}.`}
-        {" "}{preview.firstTarget ? "Set any remaining targets in Action setup." : "Confirm with your turn controls."}
+        {" "}{preview.planning ? "This updates your plan. Confirm on your turn."
+          : preview.firstTarget ? "Set any remaining targets in Action setup." : "Confirm with your turn controls."}
       </p>}
       {showMap ? (
         <>

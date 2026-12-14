@@ -34,6 +34,8 @@ const dbFile = env.dbPath
 mkdirSync(path.dirname(dbFile), { recursive: true });
 
 const db = new DatabaseSync(dbFile);
+const foldStoryText = (text: string) => text.normalize("NFC").toLowerCase();
+db.function("fold_story_text", { deterministic: true }, (value) => typeof value === "string" ? foldStoryText(value) : "");
 
 try {
   db.exec("PRAGMA journal_mode = WAL;");
@@ -697,20 +699,36 @@ export function getMessages(campaignId: string): ChatMessage[] {
   return rows.map(rowToMessage);
 }
 
-export function getStoryPage(campaignId: string, viewer: Pick<Player, "id" | "role"> | null, limit: number, before?: string) {
+export function getStoryPage(
+  campaignId: string, viewer: Pick<Player, "id" | "role"> | null, limit: number,
+  before?: string, search?: string, around?: string,
+) {
   const visible = viewer?.role === "dm" ? "" : viewer
     ? `AND (private_to_json IS NULL OR EXISTS (
          SELECT 1 FROM json_each(private_to_json) WHERE value = ?
        ))`
     : "AND private_to_json IS NULL";
-  const cursor = before ? `AND (created_at, rowid) < (
-    SELECT created_at, rowid FROM messages WHERE campaign_id = ? AND id = ? ${visible}
-  )` : "";
   const visibilityArgs = viewer && viewer.role !== "dm" ? [viewer.id] : [];
+  const base = `SELECT ${messageColumns} FROM messages WHERE campaign_id = ? ${visible}`;
+  const anchor = `(SELECT created_at, rowid FROM messages WHERE campaign_id = ? AND id = ? ${visible})`;
+  if (around) {
+    const args = [campaignId, ...visibilityArgs, campaignId, around, ...visibilityArgs, 5];
+    const earlier = db.prepare(`${base} AND (created_at, rowid) < ${anchor} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(...args) as unknown as Row[];
+    const following = db.prepare(`${base} AND (created_at, rowid) >= ${anchor} ORDER BY created_at ASC, rowid ASC LIMIT ?`)
+      .all(...args) as unknown as Row[];
+    return { messages: [...earlier.reverse(), ...following].map(rowToMessage), olderCursor: null };
+  }
+  const cursor = before ? `AND (created_at, rowid) < ${anchor}` : "";
+  const matching = search ? `AND (
+    instr(fold_story_text(content), ?) > 0 OR instr(fold_story_text(author_name), ?) > 0 OR EXISTS (
+      SELECT 1 FROM json_each(narration_json) WHERE instr(fold_story_text(value), ?) > 0
+    )
+  )` : "";
+  const terms = search ? Array<string>(3).fill(foldStoryText(search)) : [];
   const rows = db.prepare(
-    `SELECT ${messageColumns} FROM messages WHERE campaign_id = ? ${visible} ${cursor}
-     ORDER BY created_at DESC, rowid DESC LIMIT ?`,
-  ).all(campaignId, ...visibilityArgs, ...(before ? [campaignId, before, ...visibilityArgs] : []), limit + 1) as unknown as Row[];
+    `${base} ${cursor} ${matching} ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+  ).all(campaignId, ...visibilityArgs, ...(before ? [campaignId, before, ...visibilityArgs] : []), ...terms, limit + 1) as unknown as Row[];
   const page = rows.slice(0, limit).reverse().map(rowToMessage);
   return { messages: page, olderCursor: rows.length > limit ? page[0]!.id : null };
 }
@@ -718,6 +736,15 @@ export function getStoryPage(campaignId: string, viewer: Pick<Player, "id" | "ro
 export function getMessage(campaignId: string, id: string): ChatMessage | null {
   const row = db.prepare(`SELECT ${messageColumns} FROM messages WHERE id = ? AND campaign_id = ?`).get(id, campaignId) as Row | undefined;
   return row ? rowToMessage(row) : null;
+}
+
+export function getLootMessages(campaignId: string): ChatMessage[] {
+  const rows = db.prepare(
+    `SELECT ${messageColumns} FROM messages WHERE campaign_id = ? AND private_to_json IS NULL AND role = 'assistant'
+      AND EXISTS (SELECT 1 FROM json_each(tool_events_json) WHERE json_extract(value, '$.name') = 'encounter_loot')
+      ORDER BY created_at DESC, rowid DESC`,
+  ).all(campaignId) as unknown as Row[];
+  return rows.map(rowToMessage);
 }
 
 export function updateMessageToolEvents(message: ChatMessage): void {

@@ -78,6 +78,7 @@ import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
 import StoryHistory from "./StoryHistory";
+import PartyLoot from "./PartyLoot";
 import StoryStream, { type DraftTurn, type StoryPlayback, type TimedClip } from "./StoryStream";
 import StreamStory from "./StreamStory";
 
@@ -143,6 +144,7 @@ export default function TableView({ session, onLeave }: Props) {
   const [state, setState] = useState<TableState | null>(null);
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
+  const [lootVersion, setLootVersion] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftTurn | null>(null);
   const [sending, setSending] = useState(false);
@@ -163,6 +165,7 @@ export default function TableView({ session, onLeave }: Props) {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
   const [targetPreview, setTargetPreview] = useState<CombatTargetPreview | null>(null);
+  const [turnPlan, setTurnPlan] = useState<{ key: string; open: boolean } | null>(null);
   const [transcriptDrawer, setTranscriptDrawer] = useState<{
     view: "live" | "archive";
     context: string;
@@ -218,10 +221,15 @@ export default function TableView({ session, onLeave }: Props) {
   const previousSession = useRef<{ status: TableState["play"]["session"]["status"]; number: number } | null>(null);
   const sessionStatus = state?.play.session.status;
   const sessionNumber = state?.play.session.number;
+  const encounterActive = Boolean(state?.combat?.active);
   const sharedAudio = state?.me.role === "player" &&
     Boolean(state.play.session.dmOnlyNarration || state.play.session.streamMode);
   const secondsLeft = useDecisionCountdown(state?.play.session.decision?.timer);
   const lobbySecondsLeft = useDecisionCountdown(state?.lobby.countdown ?? undefined);
+
+  useEffect(() => {
+    if (!encounterActive) setTurnPlan(null);
+  }, [encounterActive]);
 
   useEffect(() => {
     if (readAloud && !sharedAudio && sessionStatus === "lobby") {
@@ -426,7 +434,13 @@ export default function TableView({ session, onLeave }: Props) {
           }));
           break;
         }
+        case "party-loot":
+          setLootVersion((version) => version + 1);
+          break;
         case "message": {
+          if (event.message.toolEvents.some(({ name }) => name === "encounter_loot")) {
+            setLootVersion((version) => version + 1);
+          }
           setState((previous) =>
             previous && (!event.updated || previous.messages.some(({ id }) => id === event.message.id))
               ? {
@@ -881,14 +895,14 @@ export default function TableView({ session, onLeave }: Props) {
     }
   };
 
-  const runControl = async (action: () => Promise<unknown>) => {
+  const runControl = async (action: () => Promise<unknown>, onError: (message: string) => void = setError) => {
     setBusy(true);
     setError(null);
     try {
       await action();
       return true;
     } catch (caught) {
-      setError(errorMessage(caught));
+      onError(errorMessage(caught));
       return false;
     } finally {
       setBusy(false);
@@ -903,10 +917,10 @@ export default function TableView({ session, onLeave }: Props) {
     setRoll({ id: message.id, dice, outcome, phase: dice.length ? "rolling" : "complete" });
   };
 
-  const takeCombatAction = (input: CombatActionInput) => runControl(async () => {
+  const takeCombatAction = (input: CombatActionInput, onError?: (message: string) => void) => runControl(async () => {
     const { rollMessage } = await api.combatAction(session.token, input);
     presentRoll(rollMessage);
-  });
+  }, onError);
 
   const respondToReaction = (input: CombatReactionInput) => runControl(async () => {
     const { rollMessage } = await api.combatReaction(session.token, input);
@@ -1000,7 +1014,16 @@ export default function TableView({ session, onLeave }: Props) {
   const hasCombatTurn = Boolean(combat && current?.id === myCharacter?.id && isMyTurn && !needsDeathSave);
   const showCombatControls = hasCombatTurn && !combatPrompt && !showPlayerPrompt &&
     !pendingReaction && !pendingAttack && !paused && !resolving && !narrating && !proposal;
-  const storyInFocus = !isDm && !showCombatControls && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
+  const heroIndex = combat && myCombatant ? combat.combatants.indexOf(myCombatant) : -1;
+  // The draft and the live picker share a key across the handoff into this hero’s next turn.
+  const heroTurnKey = combat && heroIndex >= 0
+    ? `${campaignSession.storyRun}:${myCombatant?.id}:${combat.round + Number(heroIndex < combat.turnIndex)}` : "";
+  const canPlanTurn = Boolean(combat && heroIndex >= 0 && heroIndex !== combat.turnIndex &&
+    myCombatant && myCombatant.hp > 0 && !myCombatant.withdrawn);
+  const hasTurnPlan = Boolean(heroTurnKey && turnPlan?.key === heroTurnKey);
+  const showPlanToggle = canPlanTurn && !paused && !combatPrompt && !showPlayerPrompt;
+  const showTurnPlan = showPlanToggle && hasTurnPlan && Boolean(turnPlan?.open);
+  const storyInFocus = !isDm && !showCombatControls && !showTurnPlan && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
   const aftermath = !isDm && !combat && !paused && !decision?.skillCheck ? latestEncounterAftermath(state.messages) : undefined;
   const { areas, currentAreaId, pinnedQuestId, quests } = state.play.progress;
   const sceneLocation = myScene?.location || areas.find(({ id }) => id === currentAreaId)?.name;
@@ -1597,6 +1620,10 @@ export default function TableView({ session, onLeave }: Props) {
               <div className="player-action-controls">
                 {aftermath && aftermath.id !== dismissedAftermath && (
                   <EncounterAftermath result={aftermath} question={isMyDecision ? decision?.question : undefined}
+                    onTreasure={() => {
+                      setTab("Journal");
+                      window.requestAnimationFrame(() => document.getElementById("party-treasure")?.focus());
+                    }}
                     onContinue={() => {
                       setDismissedAftermath(aftermath.id);
                       window.requestAnimationFrame(() => {
@@ -1638,17 +1665,27 @@ export default function TableView({ session, onLeave }: Props) {
                   </div>
                 )}
 
-                {combat && myCharacter && hasCombatTurn && (
-                  <div hidden={!showCombatControls}>
-                    <CombatActionsPanel
-                      key={combatTurn(combat).id}
-                      character={myCharacter}
-                      combat={combat}
-                      disabled={combatInputDisabled || sending || Boolean(pendingReaction || pendingAttack)}
+                 {showPlanToggle && (
+                   <div className="turn-plan-toggle">
+                     <button type="button" className="ghost-button" aria-expanded={showTurnPlan} aria-controls="player-turn-picker"
+                       onClick={() => setTurnPlan({ key: heroTurnKey, open: !showTurnPlan })}>
+                       {showTurnPlan ? "Hide turn plan" : hasTurnPlan ? "Review turn plan" : "Plan your turn"}
+                     </button>
+                   </div>
+                 )}
+                 {combat && myCharacter && (hasCombatTurn || canPlanTurn || hasTurnPlan) && (
+                   <div id="player-turn-picker" hidden={!showCombatControls && !showTurnPlan}>
+                     <CombatActionsPanel
+                       key={heroTurnKey}
+                       character={myCharacter}
+                       combat={combat}
+                       planning={!hasCombatTurn}
+                       hasPlan={hasTurnPlan}
+                       disabled={combatInputDisabled || sending || Boolean(pendingReaction || pendingAttack)}
                       onTargetPreview={setTargetPreview}
                       onViewEncounter={viewEncounter}
                       rollResult={showCombatControls ? localRollResult : undefined}
-                      onAction={(input) => void takeCombatAction(input)}
+                       onAction={takeCombatAction}
                     />
                   </div>
                 )}
@@ -1703,7 +1740,7 @@ export default function TableView({ session, onLeave }: Props) {
               {combat.layout && (
                 <EncounterLayoutPanel combat={combat} viewerId={myCombatant?.id}
                   showMovement={showCombatControls}
-                  targetPreview={showCombatControls && targetPreview?.combat === combat ? targetPreview : undefined}
+                   targetPreview={(showCombatControls || showTurnPlan) && targetPreview?.combat === combat ? targetPreview : undefined}
                   onChoose={() => { if (encounterReturn.current) returnFromEncounter(true); }} />
               )}
               <section className="panel initiative-panel">
@@ -1894,6 +1931,8 @@ export default function TableView({ session, onLeave }: Props) {
               void runControl(() => api.updateProgress(session.token, { kind: "pin-quest", questId, revision: state.play.progress.revision }));
             }}
           />
+          {tab === "Journal" && <PartyLoot token={session.token} characters={state.characters}
+            isDm={isDm} live={connection === "live"} version={lootVersion} />}
           {openingArea && !isDm && (
             <section className="panel">
               <header className="panel-head"><h2>Opening area</h2></header>

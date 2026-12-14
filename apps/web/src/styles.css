@@ -1758,6 +1758,14 @@ button:disabled {
   container-type: size;
 }
 
+.turn-plan-toggle {
+  margin-block: 4px 8px;
+}
+
+.turn-plan-toggle button {
+  min-height: 44px;
+}
+
 .host-attention {
   border-color: var(--gold-line);
   background: var(--bound-page);
@@ -2982,10 +2990,56 @@ button.encounter-token[aria-pressed="true"] {
   margin-block: 12px;
 }
 
-.story-history-actions ~ .story-feed {
+.story-history-context .story-feed {
   max-height: none;
   min-height: 0;
   overflow: visible;
+}
+
+.story-history-actions,
+.party-loot-actions {
+  align-items: end;
+}
+
+.story-search-results,
+.party-loot-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.story-search-results button {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+[data-history-match] {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+
+.party-loot-entry {
+  padding: 8px 10px;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-sm);
+}
+
+.party-loot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.combat-action-error {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 
 .scene-illustration {
@@ -4912,6 +4966,10 @@ button.encounter-token[aria-pressed="true"] {
     padding: 12px;
   }
 
+  #view-Host {
+    overflow: visible;
+  }
+
   .table-layout-combat {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5119,13 +5177,13 @@ button.encounter-token[aria-pressed="true"] {
     padding: 6px 8px;
   }
 
-  .table-page-player-story:has(.combat-turn-panel) .table-tabs {
+  .table-page-player-story:has(.player-action-controls > div:not([hidden]) > .combat-turn-panel) .table-tabs {
     flex: none;
     flex-wrap: nowrap;
     overflow-x: auto;
   }
 
-  .table-page-player-story:has(.combat-turn-panel) .table-tabs button {
+  .table-page-player-story:has(.player-action-controls > div:not([hidden]) > .combat-turn-panel) .table-tabs button {
     flex: 1 0 auto;
     padding-inline: 6px;
     font-size: 0.875rem;
@@ -5313,9 +5371,30 @@ button.encounter-token[aria-pressed="true"] {
   gap: 10px;
 }
 
-.encounter-setup-preview > summary {
-  color: var(--gold-bright);
+.encounter-creature-browser > summary {
   cursor: pointer;
+  color: var(--gold-bright);
+}
+
+.encounter-creature-browser[open] > * + *,
+.encounter-roster > * + * {
+  margin-top: 8px;
+}
+
+.encounter-setup-controls {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 6px;
+  background: var(--bound-page);
+}
+
+.encounter-setup-controls button {
+  flex: 1 1 auto;
+  min-height: 44px;
 }
 
 .encounter-setup-preview-pages {
@@ -5399,10 +5478,6 @@ button.encounter-token[aria-pressed="true"] {
   font-family: var(--mono);
   font-size: 0.75rem;
   text-align: center;
-}
-
-.start-combat .primary-button {
-  width: 100%;
 }
 
 /* Character editor & XP awards */

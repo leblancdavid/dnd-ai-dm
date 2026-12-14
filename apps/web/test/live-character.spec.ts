@@ -74,6 +74,14 @@ test("older story entries load on demand from the History tab", async ({ page, r
   await page.getByRole("button", { name: "Newer entries" }).click();
   await expect(page.getByRole("button", { name: "Newer entries" })).toBeDisabled();
   await expect(page.locator("#view-History").getByText(`Log entry ${STORY_PAGE_SIZE}`, { exact: true })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search story history" }).fill("log entry 0");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: /Log entry 0.*Open in story/ }).click();
+  const history = page.locator("#view-History");
+  await expect(history.locator("[data-history-match]")).toContainText("Log entry 0");
+  await expect(history.getByText("Log entry 1", { exact: true })).toBeVisible();
+  await history.getByRole("button", { name: "Back to results" }).click();
+  await expect(history.getByRole("button", { name: /Log entry 0.*Open in story/ })).toBeVisible();
 });
 
 test("story accordions explain saved checks and notes in table language", async ({ page, request }) => {
@@ -258,8 +266,17 @@ test.describe("phone layout", () => {
     await expect(move).toBeInViewport();
     await expect(destination).not.toHaveValue("");
     await expect(cover).not.toContainText("You are here");
+    await page.route("**/api/table/combat/actions", (route) => route.fulfill({
+      status: 409, json: { error: "The path is temporarily blocked." },
+    }), { times: 1 });
+    await move.tap();
+    const actionError = actions.getByRole("alert");
+    await expect(actionError).toHaveText("The path is temporarily blocked.");
+    await expect(actionError).toBeInViewport();
+    await expect(destination).not.toHaveValue("");
     await move.tap();
     await expect(cover).toContainText("You are here");
+    await expect(actionError).toHaveCount(0);
     await fitsPhone();
   });
 });
@@ -315,6 +332,7 @@ test("an unanswered party decision keeps a private receipt visible only to its a
 });
 
 test("the host previews the opening and party positions, then players can open supplies from the aftermath", async ({ page, browser, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A blocked road", tone: "heroic" },
@@ -329,6 +347,17 @@ test("the host previews the opening and party positions, then players can open s
   await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
   await openTable(page, host);
   await page.getByRole("tab", { name: "Host" }).click();
+  await page.getByText("Add creatures", { exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Search creatures" });
+  await search.fill("zombie");
+  await page.getByRole("button", { name: "Add Zombie", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Preview the player view", exact: true })).toBeInViewport();
+  await search.fill("dragon");
+  const roster = page.getByRole("region", { name: "Selected roster" });
+  await expect(roster.getByRole("spinbutton", { name: "Zombie count" })).toHaveValue("1");
+  await roster.getByPlaceholder("Zombie").fill("Roadside dead");
+  await page.getByText("Add creatures", { exact: true }).click();
+  await page.getByLabel("Balance enemy counts for this scene").uncheck();
   await page.getByLabel("Encounter layout").selectOption("barricaded-approach");
   await page.getByLabel("Opening narration (optional)").fill("A warning whistle cuts through the trees");
   await page.getByText("Preview the player view", { exact: true }).click();
@@ -337,14 +366,14 @@ test("the host previews the opening and party positions, then players can open s
   await expect(preview.getByRole("group", { name: "Encounter map" })).toContainText("Barricade");
   await expect(preview).toContainText("The party starts at Party approach");
   await expect(preview).not.toContainText(/\b(?:HP|AC)\b/);
+  await expect((await json<TableState>(await request.get("/api/table", { headers }))).combat).toBeNull();
   const playerPage = await browser.newPage();
   try {
     await playerPage.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
     await openTable(playerPage, player);
-    await json(await request.post("/api/table/combat/start", {
-      headers, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1 }],
-        surprise: { heroIds: [], monsterIndices: [0] }, reason: "A warning whistle cuts through the trees" },
-    }));
+    await page.getByText("Ambush and surprise (optional)", { exact: true }).click();
+    await page.getByLabel("Roadside dead", { exact: true }).check();
+    await page.getByRole("button", { name: "Start combat (1)", exact: true }).click();
     await expect(playerPage.getByRole("complementary", { name: "Encounter" })).toBeVisible();
     await expect.poll(async () => (await json<TableState>(await request.get("/api/table", { headers }))).turn.mode).not.toBe("resolving");
     await json(await request.post("/api/table/end-combat", { headers }));
@@ -355,6 +384,52 @@ test("the host previews the opening and party positions, then players can open s
     await playerPage.getByRole("tab", { name: "Story", exact: true }).click();
     await aftermath.getByRole("button", { name: "Continue the story" }).click();
     await expect(aftermath).toHaveCount(0);
+  } finally {
+    await playerPage.close();
+  }
+});
+
+test("party treasure assignments update the player's journal and survive reconnecting", async ({ page, browser, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "An overgrown road", tone: "heroic" },
+  }));
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  }));
+  const backup = await json<Record<string, unknown>>(await request.get("/api/table/export", {
+    headers: { authorization: `Bearer ${host.token}` },
+  }));
+  const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", {
+    data: { ...backup, messages: [{
+      id: "roadside-treasure", campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", content: "Treasure found by the road.",
+      toolEvents: [{ name: "encounter_loot", input: {}, result: { silverValue: 17 } }],
+      createdAt: new Date().toISOString(),
+    }] },
+  }));
+  const scout = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: restored.state.campaign.joinCode, name: "Scout" },
+  }));
+  await json(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${scout.token}` },
+    data: { name: "Scout", className: "fighter", ancestry: "Human" },
+  }));
+  const playerPage = await browser.newPage();
+  try {
+    await Promise.all([openTable(page, restored), openTable(playerPage, scout)]);
+    await Promise.all([page, playerPage].map((view) => view.getByRole("tab", { name: "Journal" }).click()));
+    const hostLoot = page.getByRole("region", { name: "Party treasure" });
+    const playerLoot = playerPage.getByRole("region", { name: "Party treasure" });
+    await expect(playerLoot).toContainText("1 gp and 7 sp · Unclaimed");
+    await expect(playerLoot.getByRole("button", { name: "Assign treasure" })).toHaveCount(0);
+    await hostLoot.getByLabel("Give to").selectOption({ label: "Scout" });
+    await hostLoot.getByRole("button", { name: "Assign treasure" }).click();
+    await expect(playerLoot).toContainText("Assigned to Scout");
+    await playerPage.reload();
+    await playerPage.getByRole("tab", { name: "Journal" }).click();
+    await expect(playerLoot).toContainText("Assigned to Scout");
+    await hostLoot.getByRole("button", { name: "Mark unclaimed" }).click();
+    await expect(playerLoot).toContainText("Unclaimed");
   } finally {
     await playerPage.close();
   }
@@ -630,6 +705,95 @@ test("the combat spell picker places a Minor Illusion in an encounter zone", asy
   await expect(page.getByRole("group", { name: "Encounter map" }).getByRole("button", { name: /^Midfield/ }))
     .toContainText("Illusion");
   await expect(actions.getByRole("button", { name: "Dismiss Minor Illusion (action)" })).toBeDisabled();
+});
+
+test("a waiting player can plan on the map and must replace an invalid target on their turn", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A flooded barricade", tone: "heroic" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const wizards = await Promise.all(["Ada", "Bri"].map(async (name) => {
+    const seat = await json<SessionResponse>(await request.post("/api/join", {
+      data: { code: host.state.campaign.joinCode, name },
+    }));
+    const headers = { authorization: `Bearer ${seat.token}` };
+    const hero = await json<Character>(await request.post("/api/table/characters", {
+      headers, data: { name, className: "wizard", ancestry: "Human" },
+    }));
+    await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, {
+      headers, data: { spells: ["magic_missile"], cantrips: ["fire_bolt"] },
+    }));
+    return { seat, headers, hero };
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      layout: "barricaded-approach", monsters: [{ kind: "quipper", count: 1 }, { kind: "zombie", count: 1 }],
+      surprise: { heroIds: [], monsterIndices: [0, 1] },
+    },
+  }));
+  let state = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  await expect.poll(async () => {
+    state = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+    return wizards.some(({ hero }) => hero.id === state.turn.activeCombatantId) && state.turn.mode === "combat";
+  }).toBe(true);
+  const first = wizards.find(({ hero }) => hero.id === state.turn.activeCombatantId)!;
+  const planner = wizards.find((wizard) => wizard !== first)!;
+  const quipper = state.combat!.combatants.find(({ monsterKind }) => monsterKind === "quipper")!;
+  const zombie = state.combat!.combatants.find(({ monsterKind }) => monsterKind === "zombie")!;
+  const callAction = (data: object) => request.post("/api/table/combat/actions", {
+    headers: first.headers, data: { turnId: state.combat!.turn!.id, ...data },
+  });
+  const submissions: string[] = [];
+  page.on("request", (incoming) => {
+    if (incoming.url().endsWith("/api/table/combat/actions")) submissions.push(incoming.postDataJSON().kind);
+  });
+  await openTable(page, planner.seat);
+  await page.getByRole("button", { name: "Plan your turn", exact: true }).click();
+  const plan = page.getByRole("form", { name: "Turn plan" });
+  const category = plan.getByRole("combobox", { name: "Action category" });
+  await category.selectOption("Defense & movement");
+  await plan.getByRole("button", { name: "View encounter" }).click();
+  const map = page.getByRole("group", { name: "Encounter map" });
+  const barricade = map.getByRole("button", { name: /^Barricade/ });
+  await expect(barricade).toContainText("Reachable · 20 ft movement");
+  await barricade.click();
+  await expect(plan.getByLabel("Move along a path")).not.toHaveValue("");
+  await expect(barricade).not.toContainText("You are here");
+  await expect(plan.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
+  await category.selectOption("Spells");
+  await plan.getByRole("combobox", { name: "Spell", exact: true }).selectOption("fire_bolt");
+  await plan.getByRole("button", { name: "View encounter" }).click();
+  await map.getByRole("button", { name: `Target ${quipper.name}`, exact: true }).click();
+  const spellTarget = plan.getByRole("combobox", { name: "Target", exact: true });
+  await expect(spellTarget).toHaveValue(quipper.id);
+  await spellTarget.press("Enter");
+  expect(submissions).toEqual([]);
+  await page.getByRole("button", { name: "Hide turn plan" }).click();
+  await page.getByRole("button", { name: "Review turn plan" }).click();
+  await expect(spellTarget).toHaveValue(quipper.id);
+  await json(await callAction({
+    kind: "multi-spell", spell: "magic_missile", targetIds: [quipper.id, quipper.id, quipper.id], slotLevel: 1,
+  }));
+  await json(await callAction({ kind: "end-turn" }));
+
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await expect(actions).toBeVisible();
+  await expect(actions.getByRole("combobox", { name: "Spell", exact: true })).toHaveValue("fire_bolt");
+  const target = actions.getByRole("combobox", { name: "Target", exact: true });
+  await expect(target).toHaveValue("");
+  await expect(actions.getByRole("status")).toContainText("Your planned target is no longer eligible");
+  const roll = actions.getByRole("button", { name: "Roll spell attack" });
+  await expect(roll).toBeDisabled();
+  expect(submissions).toEqual([]);
+  await target.selectOption(zombie.id);
+  await expect(roll).toBeEnabled();
+  const response = page.waitForResponse((result) => result.url().endsWith("/api/table/combat/actions"));
+  await roll.click();
+  expect((await response).ok()).toBe(true);
+  expect(submissions).toEqual(["spell"]);
 });
 
 test("offensive spells default to the closest eligible enemy and allow an override", async ({ page, request }) => {

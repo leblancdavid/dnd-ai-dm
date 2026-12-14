@@ -229,7 +229,7 @@ export default function StoryStream({
 
         const mine = message.authorId === myPlayerId;
         return (
-          <article key={message.id} className={`message message-user${mine ? " message-mine" : ""}`}>
+          <article key={message.id} className={`message message-user${mine ? " message-mine" : ""}`} data-message-id={message.id}>
             <header className="message-meta">
               <span className="message-author">
                 {mine ? "You" : message.authorName ?? "Player"}

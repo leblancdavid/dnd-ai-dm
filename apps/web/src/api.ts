@@ -25,6 +25,7 @@ import type {
   NarratorVoice,
   NewCampaignInput,
   NewCharacterInput,
+  PartyLootEntry,
   PartyScenes,
   PrepareSpellsInput,
   RequestDecisionInput,
@@ -192,8 +193,18 @@ export const api = {
     const response = await fetch(sceneImageUrl(messageId), { method: "POST", headers: authHeaders(token) });
     await checkResponse(response);
   },
-  storyPage: (token: string, before: string | null, signal: AbortSignal) =>
-    request<StoryPage>(`/api/table/story/history${before ? `?before=${encodeURIComponent(before)}` : ""}`, { signal }, token),
+  storyPage: (token: string, before: string | null, signal: AbortSignal, search?: string, around?: string) => {
+    const query = new URLSearchParams();
+    if (before) query.set("before", before);
+    if (search) query.set("search", search);
+    if (around) query.set("around", around);
+    return request<StoryPage>(`/api/table/story/history?${query}`, { signal }, token);
+  },
+  partyLoot: (token: string, signal: AbortSignal) => request<PartyLootEntry[]>("/api/table/loot", { signal }, token),
+  assignLoot: (token: string, messageId: string, characterId: string | null, revision: number) =>
+    request<PartyLootEntry>(`/api/table/loot/${encodeURIComponent(messageId)}`, {
+      method: "PATCH", body: JSON.stringify({ characterId, revision }),
+    }, token),
 
   prefetchNarration: async (token: string, voice: NarratorVoice, source: NarrationSource | { opening: true }) => {
     await requestNarration(token, voice, source, { prefetch: true });
