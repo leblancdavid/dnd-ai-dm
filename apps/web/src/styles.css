@@ -1877,6 +1877,12 @@ button:disabled {
   background: rgba(0, 0, 0, 0.68);
 }
 
+.decision-dialog-dismiss {
+  display: block;
+  min-height: 44px;
+  margin-top: 12px;
+}
+
 .decision-dialog:has(.skill-roll-prompt) {
   width: min(29rem, calc(100% - 24px));
 }
@@ -2726,6 +2732,10 @@ button.encounter-token[aria-pressed="true"] {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 12px;
+}
+
+.turn-shortcut {
+  min-height: 44px;
 }
 
 .turn-kicker {
@@ -3904,6 +3914,67 @@ button.encounter-token[aria-pressed="true"] {
   gap: 8px;
 }
 
+.sheet-at-table {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--gold-line);
+  border-radius: var(--radius-sm);
+  background: var(--recess);
+}
+
+.sheet-table-resources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.sheet-table-resources div {
+  padding: 4px 8px;
+  border-inline-start: 2px solid var(--gold-line);
+}
+
+.sheet-table-resources dt {
+  font-size: .75rem;
+  color: var(--muted);
+}
+
+.sheet-table-resources dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.sheet-at-table .sheet-line {
+  margin-block: 0;
+}
+
+.sheet-pinned-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sheet-pinned-actions button {
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.sheet-pin-editor > summary {
+  cursor: pointer;
+  color: var(--gold-bright);
+}
+
+.sheet-pin-editor .sheet-pinned-actions {
+  margin-top: 6px;
+}
+
+.sheet-pin-editor button[aria-pressed="true"] {
+  border-color: var(--gold);
+  background: var(--gold-dim);
+}
+
 .sheet-quick-card {
   display: grid;
   align-content: start;
@@ -4960,6 +5031,12 @@ button.encounter-token[aria-pressed="true"] {
     height: auto;
     min-height: 100dvh;
     overflow: visible;
+  }
+
+  .table-page:not(.table-page-player-story) .turn-banner:has(.turn-shortcut) {
+    position: sticky;
+    top: 0;
+    z-index: 5;
   }
 
   .table-workspace {

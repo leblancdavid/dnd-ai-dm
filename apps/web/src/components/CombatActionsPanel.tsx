@@ -184,6 +184,7 @@ interface Props {
   disabled: boolean;
   planning: boolean;
   hasPlan: boolean;
+  shortcut?: { action: string };
   onAction: (input: CombatActionInput, onError: (message: string) => void) => Promise<boolean>;
   onTargetPreview: (preview: CombatTargetPreview | null) => void;
   onViewEncounter: (button: HTMLButtonElement) => void;
@@ -191,7 +192,7 @@ interface Props {
 }
 
 export default function CombatActionsPanel({
-  character, combat: liveCombat, disabled: locked, planning, hasPlan,
+  character, combat: liveCombat, disabled: locked, planning, hasPlan, shortcut,
   onAction: performAction, onTargetPreview, onViewEncounter, rollResult,
 }: Props) {
   const combat = useMemo(() => planning ? {
@@ -202,6 +203,7 @@ export default function CombatActionsPanel({
   const disabled = locked || planning;
   const setupDisabled = locked && !planning;
   const [actionError, setActionError] = useState<string | null>(null);
+  const [appliedShortcut, setAppliedShortcut] = useState<typeof shortcut>();
   const onAction = (input: CombatActionInput) => {
     if (disabled) return Promise.resolve(false);
     setActionError(null);
@@ -263,6 +265,10 @@ export default function CombatActionsPanel({
     : choice === "unarmed" || choice === "martial-arts" ? choice : undefined;
   const allies = useMemo(() => actor ? stabilizationTargets(combat, actor) : [], [actor, combat]);
   const spell = spells.find(({ key }) => key === choice);
+  const spellSetupProblem = (candidate: Spell) =>
+    !combat.layout && (spellUsesZones(candidate) || candidate.key === "light") ? "requires positioned combat"
+      : candidate.key === "shillelagh" && !shillelaghWeapon(character) ? "equip a club or quarterstaff" : null;
+  const spellBlocker = spell && spellSetupProblem(spell);
   const slots = spell ? combatSpellSlotLevels(character, spell) : [];
    const lostSlot = Boolean(hasPlan && spell && chosenSlot && !slots.includes(chosenSlot));
    const slotLevel = slots.includes(chosenSlot) ? chosenSlot : lostSlot ? undefined : slots[0];
@@ -454,6 +460,7 @@ export default function CombatActionsPanel({
     : actionDice(character, weapon, spell, slotLevel ?? 0, Boolean(actor?.rage), stabilize, upcastDamageType);
 
   const chooseAction = (action: string, targetId = "") => {
+    setActionError(null);
     setChoice(action);
     setSelectionId(targetId);
     setGroupSelections([]);
@@ -474,6 +481,13 @@ export default function CombatActionsPanel({
     chooseAction(item === "Bonus actions" ? "" : item === "Spells" ? spells[0]?.key ?? "" : item === "Support & items" ? "help" : "attack");
   };
 
+  if (shortcut && shortcut !== appliedShortcut) {
+    setAppliedShortcut(shortcut);
+    const { action } = shortcut;
+    setCategory(action === "attack" || action === "unarmed" ? "Attacks" : "Spells");
+    chooseAction(action);
+  }
+
   const moveTo = async (zoneId: string) => {
     if (await onAction({ kind: "move", turnId: turn.id, zoneId, expectedMovementSpent: turn.movementSpent ?? 0 })) {
       setDestination((previous) => previous === zoneId ? "" : previous);
@@ -482,7 +496,7 @@ export default function CombatActionsPanel({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-     if (!usesTargetForm || disabled || planIssue || !budget.ok || noSlot || handsBlocked || (spell && actor?.rage)) return;
+     if (!usesTargetForm || disabled || planIssue || spellBlocker || !budget.ok || noSlot || handsBlocked || (spell && actor?.rage)) return;
     if (groupSpell) {
       if (groupReady) onAction({
         kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id,
@@ -554,7 +568,7 @@ export default function CombatActionsPanel({
       <header className="combat-action-status">
         <div>
            <p className="eyebrow">{planning ? "Draft · Only you can see this" : `Round ${combat.round}`}</p>
-           <h2>{planning ? "Plan your turn" : "Combat actions"}</h2>
+           <h2 tabIndex={-1}>{planning ? "Plan your turn" : "Combat actions"}</h2>
            {planning && <p className="muted small">Pick an action using the current map. You can confirm it on your turn.</p>}
            {!planning && hasPlan && <p className="muted small">Your draft carried over. Review it before confirming an action.</p>}
           {character.className === "monk" && character.level >= 2 && <p className="muted small">Ki {ki}/{character.level}</p>}
@@ -983,12 +997,11 @@ export default function CombatActionsPanel({
              <option value="help">Help · give an ally advantage</option>
              {(allies.length > 0 || stabilize) && <option value="stabilize">Stabilize · Wisdom (Medicine) DC 10</option>}
              </>}
-              {(category === "Spells" || bonusCategory) && (bonusCategory ? bonusSpells : spells).map((candidate) => {
-               const needsPosition = !combat.layout && (spellUsesZones(candidate) || candidate.key === "light");
-               const needsWeapon = candidate.key === "shillelagh" && !shillelaghWeapon(character);
-               return (
-                 <option key={candidate.key} value={candidate.key} disabled={Boolean(actor?.rage || needsPosition || needsWeapon)}>
-                   {candidate.name} · {needsWeapon ? "equip a club or quarterstaff" : needsPosition ? "requires positioned combat" : candidate.castingTime}
+               {(category === "Spells" || bonusCategory) && (bonusCategory ? bonusSpells : spells).map((candidate) => {
+                const blocker = spellSetupProblem(candidate);
+                return (
+                  <option key={candidate.key} value={candidate.key} disabled={Boolean(actor?.rage || blocker)}>
+                    {candidate.name} · {blocker ?? candidate.castingTime}
                  </option>
                );
               })}
@@ -1215,6 +1228,7 @@ export default function CombatActionsPanel({
        {!budget.ok && <p className="muted small">{budget.error}</p>}
         {groupError && <p className="muted small" aria-live="polite">{groupError}</p>}
         {lightsError && <p className="muted small" aria-live="polite">{lightsError}</p>}
+        {spellBlocker && <p className="muted small">{spell?.name} · {spellBlocker}.</p>}
       {handsBlocked && <p className="muted small">Release your grapple to attack with {weapon.name}.</p>}
         {!areaSpell && !hasTargetInRange && targetOptions.length > 0 && zone && category !== "Support & items" && (
           <div className="combat-range-notice">
@@ -1250,7 +1264,7 @@ export default function CombatActionsPanel({
           aria-controls="table-encounter" onClick={(event) => onViewEncounter(event.currentTarget)}>Map</button>
          {!planning && usesTargetForm && (
           <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
-             disabled={disabled || Boolean(planIssue) || !budget.ok || (groupSpell ? !groupReady : !target && !origin) || Boolean(lightsError) ||
+             disabled={disabled || Boolean(planIssue || spellBlocker) || !budget.ok || (groupSpell ? !groupReady : !target && !origin) || Boolean(lightsError) ||
               (placingIllusion && !illusionDescription.trim()) || noSlot || handsBlocked || Boolean(spell && actor?.rage)}>
             {(dice?.includes("d20") || shove || grapple) && <DieIcon sides={20} className="roll-die-icon" />}
             {stabilize ? "Roll Medicine check" : shove ? "Roll shove" : grapple ? "Roll grapple" : help ? "Help"

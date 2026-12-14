@@ -36,6 +36,7 @@ import {
 } from "@dnd/rules-engine";
 import { lifeLabel, mod, signed } from "../format";
 import { characterClassAbilityHelp } from "../class-ability-help";
+import CharacterAtTable from "./CharacterAtTable";
 import { CharacterProfileDetails } from "./CharacterProfile";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
 
@@ -44,13 +45,18 @@ interface Props {
   armorClass?: number;
   wildShape?: Combatant;
   conditions?: string[];
+  concentration?: string;
+  onChoosePinnedAction?: (action: string) => void;
   ownerName?: string | null;
   onEdit?: () => void;
   supplies?: ReactNode;
   visible?: boolean;
 }
 
-export default function CharacterSheet({ character, armorClass = character.ac, wildShape, conditions = [], ownerName, onEdit, supplies, visible = true }: Props) {
+export default function CharacterSheet({
+  character, armorClass = character.ac, wildShape, conditions = [], concentration, onChoosePinnedAction,
+  ownerName, onEdit, supplies, visible = true,
+}: Props) {
   const preset = CLASS_PRESETS[character.className];
   const activeHealth = wildShape ?? character;
   const form = wildShapeStats(wildShape);
@@ -182,6 +188,9 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
         </div>
       )}
 
+      <CharacterAtTable character={character} weaponName={weaponName} spells={spells}
+        slots={slots} slotUsage={slotUsage} concentration={concentration} onChoose={onChoosePinnedAction} />
+
       <div className="sheet-quick-reference">
         <div className="sheet-quick-card">
           <h3>Basic attack</h3>
@@ -203,34 +212,6 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
       </div>
 
       {supplies}
-
-      {slots.length > 0 && (
-        <div className="sheet-line">
-          <span>{character.className === "warlock" ? "Pact slots" : "Slots"}</span>
-          <div className="slot-rows">
-            {slots.map((max, index) => {
-              if (max === 0) return null;
-              const used = slotUsage[index];
-              return (
-                <div className="slot-row" key={index + 1}>
-                  <span className="slot-level">L{index + 1}</span>
-                  <span className="slot-pips" aria-hidden="true">
-                    {max <= 10 && Array.from({ length: max }, (_, pip) => (
-                      <span
-                        key={pip}
-                        className={`slot-pip${pip < used ? " used" : ""}`}
-                      />
-                    ))}
-                  </span>
-                  <span className="slot-count">
-                    {max - used}/{max}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {spells.length > 0 && (
         <div className="sheet-line">

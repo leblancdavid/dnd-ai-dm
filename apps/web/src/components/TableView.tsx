@@ -27,7 +27,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, isSilenced, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
+import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, isSilenced, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene, SPELLS } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { rollOutcome, toolDice, type DiceResult } from "../roll-results";
@@ -164,8 +164,10 @@ export default function TableView({ session, onLeave }: Props) {
   }), []);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
+  const [promptPreference, setPromptPreference] = useState<{ key: string; open: boolean } | null>(null);
   const [targetPreview, setTargetPreview] = useState<CombatTargetPreview | null>(null);
   const [turnPlan, setTurnPlan] = useState<{ key: string; open: boolean } | null>(null);
+  const [actionShortcut, setActionShortcut] = useState<{ key: string; action: string } | null>(null);
   const [transcriptDrawer, setTranscriptDrawer] = useState<{
     view: "live" | "archive";
     context: string;
@@ -228,7 +230,10 @@ export default function TableView({ session, onLeave }: Props) {
   const lobbySecondsLeft = useDecisionCountdown(state?.lobby.countdown ?? undefined);
 
   useEffect(() => {
-    if (!encounterActive) setTurnPlan(null);
+    if (!encounterActive) {
+      setTurnPlan(null);
+      setActionShortcut(null);
+    }
   }, [encounterActive]);
 
   useEffect(() => {
@@ -945,7 +950,7 @@ export default function TableView({ session, onLeave }: Props) {
   const damageControlsDisabled = combatInputDisabled || roll?.phase === "rolling";
   const damagePrompt = !paused && !resolving && combat && !ownsReaction && isMyTurn && pendingAttack && pendingDamage && (
     <PromptDialog key={pendingAttack.id} title={pendingDamage.critical ? "Critical hit!" : "Attack hits"} error={error}
-      inline={tab === "Story"}>
+      inline={tab === "Story"} onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
       <p>Attack total <strong>{pendingAttack.attack.total}</strong> · {combat.combatants.find(({ id }) => id === pendingAttack.targetId)?.name}</p>
       <p>
         Damage: {damageExpression}{pendingDamage.sneakDice ? ` + ${pendingDamage.sneakDice * multiplier}d6 Sneak Attack` : ""}
@@ -979,7 +984,8 @@ export default function TableView({ session, onLeave }: Props) {
     </PromptDialog>
   );
   const combatDialog = !paused && !resolving && combat && !damagePrompt && (pendingReaction && reactionTarget && ownsReaction ? (
-    <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
+    <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}
+      onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
       <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} difficulty={difficulty}
         auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
         resistanceAvailable={resistanceAvailable}
@@ -987,7 +993,8 @@ export default function TableView({ session, onLeave }: Props) {
         onRespond={(input) => void respondToReaction(input)} />
     </PromptDialog>
   ) : isMyTurn && pendingAttack && current?.inspiration ? (
-    <PromptDialog key={pendingAttack.id} title="Spend Bardic Inspiration?" error={error}>
+    <PromptDialog key={pendingAttack.id} title="Spend Bardic Inspiration?" error={error}
+      onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
       <p><strong>Attack roll: {pendingAttack.attack.total}.</strong> Add your d{current.inspiration.sides} before finding out whether it hits?</p>
       <div className="decision-actions">
         {[true, false].map((spend) => (
@@ -1000,7 +1007,8 @@ export default function TableView({ session, onLeave }: Props) {
       </div>
     </PromptDialog>
   ) : isMyTurn && needsDeathSave && current && !pendingReaction ? (
-    <PromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}>
+    <PromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}
+      onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
       <p>{current.name} · {lifeLabel(lifeAtZero(current))} · d20{formatModifier(auraOfProtectionBonus(combat, current))}</p>
       <button className="primary-button" type="button" disabled={combatInputDisabled}
         onClick={() => void takeCombatAction({
@@ -1011,6 +1019,31 @@ export default function TableView({ session, onLeave }: Props) {
   const combatPrompt = Boolean(combatDialog || damagePrompt);
   const showPlayerPrompt = Boolean(isMyDecision && !combatPrompt && !paused && !resolving);
   const showDecisionPrompt = showPlayerPrompt && !decision?.skillCheck;
+  const actionPrompt = combatDialog ? {
+    key: `combat:${combatDialog.key}`,
+    label: ownsReaction ? pendingReaction?.kind === "save" ? "Review saving throw" : "Choose a reaction"
+      : pendingAttack ? "Review inspiration choice" : "Review death save",
+  } : damagePrompt && tab !== "Story" ? { key: `damage:${damagePrompt.key}`, label: "Review damage roll" }
+    : showPlayerPrompt && decision?.skillCheck ? { key: `check:${decision.id}`, label: "Review skill check" }
+    : null;
+  const showActionPrompt = Boolean(actionPrompt && connection === "live" &&
+    (promptPreference?.key === actionPrompt.key ? promptPreference.open : tab === "Story"));
+  const hasDecisionReceipt = Boolean(answeredDecision && decision?.ownAnswer && !combat);
+
+  function dismissActionPrompt() {
+    if (!actionPrompt) return;
+    setPromptPreference({ key: actionPrompt.key, open: false });
+    window.requestAnimationFrame(() => document.getElementById("table-action-shortcut")?.focus());
+  }
+
+  const jumpToStoryControl = (id: string) => {
+    setTab("Story");
+    window.requestAnimationFrame(() => {
+      const control = document.getElementById(id);
+      const heading = control?.querySelector<HTMLElement>("h2[tabindex]");
+      (heading ?? control ?? document.getElementById("tab-Story"))?.focus();
+    });
+  };
   const hasCombatTurn = Boolean(combat && current?.id === myCharacter?.id && isMyTurn && !needsDeathSave);
   const showCombatControls = hasCombatTurn && !combatPrompt && !showPlayerPrompt &&
     !pendingReaction && !pendingAttack && !paused && !resolving && !narrating && !proposal;
@@ -1023,6 +1056,13 @@ export default function TableView({ session, onLeave }: Props) {
   const hasTurnPlan = Boolean(heroTurnKey && turnPlan?.key === heroTurnKey);
   const showPlanToggle = canPlanTurn && !paused && !combatPrompt && !showPlayerPrompt;
   const showTurnPlan = showPlanToggle && hasTurnPlan && Boolean(turnPlan?.open);
+  const concentration = myCombatant ? myCombatant.concentration?.spell
+    : state.play.progress.explorationSpells?.find((effect) => effect.casterId === myCharacter?.id && effect.concentration)?.spell;
+  const openPinnedAction = showCombatControls || showPlanToggle ? (action: string) => {
+    setActionShortcut({ key: heroTurnKey, action });
+    if (showPlanToggle) setTurnPlan({ key: heroTurnKey, open: true });
+    jumpToStoryControl("player-turn-picker");
+  } : undefined;
   const storyInFocus = !isDm && !showCombatControls && !showTurnPlan && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
   const aftermath = !isDm && !combat && !paused && !decision?.skillCheck ? latestEncounterAftermath(state.messages) : undefined;
   const { areas, currentAreaId, pinnedQuestId, quests } = state.play.progress;
@@ -1477,15 +1517,28 @@ export default function TableView({ session, onLeave }: Props) {
               {busy || resolving ? "Please wait…" : "Resume session"}
             </button>
           )}
-          {showDecisionPrompt && tab !== "Story" && (
-            <button type="button" className="ghost-button" onClick={() => setTab("Story")}>Go to prompt</button>
-          )}
-          {combat && tab !== "Story" && (
+          {actionPrompt ? (
+            <button id="table-action-shortcut" type="button" className="primary-button turn-shortcut" aria-haspopup="dialog"
+              disabled={connection !== "live"} onClick={() => setPromptPreference({ key: actionPrompt.key, open: true })}>
+              {actionPrompt.label}
+            </button>
+          ) : tab !== "Story" && showDecisionPrompt ? (
+            <button type="button" className="primary-button turn-shortcut" onClick={() => jumpToStoryControl("decision-question")}>
+              Answer the decision
+            </button>
+          ) : tab !== "Story" && hasDecisionReceipt ? (
+            <button type="button" className="ghost-button turn-shortcut" onClick={() => jumpToStoryControl("decision-receipt")}>
+              View your submitted answer
+            </button>
+          ) : tab !== "Story" && showCombatControls ? (
+            <button type="button" className="primary-button turn-shortcut" disabled={connection !== "live"}
+              onClick={() => jumpToStoryControl("player-turn-picker")}>Review your turn</button>
+          ) : combat && tab !== "Story" && (
             <button type="button" className="ghost-button" onClick={() => {
               setTab("Story");
               document.getElementById("tab-Story")?.focus();
             }}>
-              {isMyTurn && tab === "Character" ? "Return to your turn" : "View encounter"}
+              View encounter
             </button>
           )}
           {combat && tab === "Story" && (
@@ -1511,10 +1564,10 @@ export default function TableView({ session, onLeave }: Props) {
             </div>
           </PromptDialog>
         )}
-        {combatDialog}
-        {tab !== "Story" && damagePrompt}
-        {showPlayerPrompt && decision && skillCheck && (
-          <PromptDialog key={decision.id} title={`${skillLabel} check`} error={error}>
+        {showActionPrompt && (combatDialog || (tab !== "Story" && damagePrompt))}
+        {showActionPrompt && showPlayerPrompt && decision && skillCheck && (
+          <PromptDialog key={decision.id} title={`${skillLabel} check`} error={error}
+            onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
             <div className="skill-roll-prompt">
               <p>{decision.question}</p>
               <div className="skill-roll-actions">
@@ -1643,8 +1696,8 @@ export default function TableView({ session, onLeave }: Props) {
                     } : undefined}
                   />
                 )}
-                {answeredDecision && decision?.ownAnswer && !combat && (
-                  <section className="decision-receipt" aria-label="Your submitted decision" role="status">
+                 {hasDecisionReceipt && decision?.ownAnswer && (
+                   <section id="decision-receipt" className="decision-receipt" aria-label="Your submitted decision" role="status" tabIndex={-1}>
                     <p><strong>{decision.ownAnswer.passedByHost ? "Passed by the host" : "You chose:"}</strong>
                       {!decision.ownAnswer.passedByHost && <> {decision.ownAnswer.text}</>}
                     </p>
@@ -1653,7 +1706,7 @@ export default function TableView({ session, onLeave }: Props) {
                   </section>
                 )}
                 {localRollOverlay}
-                {tab === "Story" && damagePrompt}
+                 {tab === "Story" && connection === "live" && damagePrompt}
                 {proposal && isMyTurn && (
                   <div className="combat-actions">
                     <p>Waiting for a ruling: {proposal.content}</p>
@@ -1674,13 +1727,14 @@ export default function TableView({ session, onLeave }: Props) {
                    </div>
                  )}
                  {combat && myCharacter && (hasCombatTurn || canPlanTurn || hasTurnPlan) && (
-                   <div id="player-turn-picker" hidden={!showCombatControls && !showTurnPlan}>
+                    <div id="player-turn-picker" hidden={!showCombatControls && !showTurnPlan} tabIndex={-1}>
                      <CombatActionsPanel
                        key={heroTurnKey}
                        character={myCharacter}
                        combat={combat}
                        planning={!hasCombatTurn}
                        hasPlan={hasTurnPlan}
+                       shortcut={actionShortcut?.key === heroTurnKey ? actionShortcut : undefined}
                        disabled={combatInputDisabled || sending || Boolean(pendingReaction || pendingAttack)}
                       onTargetPreview={setTargetPreview}
                       onViewEncounter={viewEncounter}
@@ -2080,6 +2134,8 @@ export default function TableView({ session, onLeave }: Props) {
                  key={myCharacter.id}
                  visible={tab === "Character"}
                  character={myCharacter}
+                 concentration={concentration ? SPELLS[concentration]?.name : undefined}
+                 onChoosePinnedAction={openPinnedAction}
                 wildShape={myCombatant?.wildShape ? myCombatant : undefined}
                 armorClass={combat && myCombatant ? combatArmorClass(combat, myCombatant) : myCharacter.ac}
                  conditions={combat && myCombatant ? [

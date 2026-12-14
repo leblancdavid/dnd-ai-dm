@@ -233,7 +233,13 @@ test.describe("phone layout", () => {
       headers, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1 }],
         surprise: { heroIds: [], monsterIndices: [0] } },
     }));
-    await page.getByRole("tab", { name: "Story", exact: true }).tap();
+    const reviewTurn = page.getByRole("button", { name: "Review your turn" });
+    await expect(reviewTurn).toHaveCSS("min-height", "44px");
+    await page.getByRole("heading", { name: "Ability scores" }).scrollIntoViewIfNeeded();
+    await expect(reviewTurn).toBeInViewport();
+    await fitsPhone();
+    await reviewTurn.tap();
+    await expect(page.getByRole("heading", { name: "Combat actions" })).toBeFocused();
     const jump = page.getByRole("button", { name: "Jump to encounter" });
     await expect(jump).toHaveCSS("min-height", "44px");
     await jump.tap();
@@ -326,6 +332,10 @@ test("an unanswered party decision keeps a private receipt visible only to its a
   await page.reload();
   await expect(receipt).toContainText(answer);
   await expect(receipt).toContainText("Private to you and the DM.");
+  await page.getByRole("tab", { name: "Journal", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Answer the decision" })).toHaveCount(0);
+  await page.getByRole("button", { name: "View your submitted answer" }).click();
+  await expect(receipt).toBeFocused();
   const other = await json<TableState>(await request.get("/api/table", { headers: { authorization: `Bearer ${guard.token}` } }));
   expect(other.play.session.decision?.ownAnswer).toBeUndefined();
   expect(JSON.stringify(other)).not.toContain(answer);
@@ -751,6 +761,17 @@ test("a waiting player can plan on the map and must replace an invalid target on
     if (incoming.url().endsWith("/api/table/combat/actions")) submissions.push(incoming.postDataJSON().kind);
   });
   await openTable(page, planner.seat);
+  await page.getByRole("tab", { name: "Character", exact: true }).click();
+  const atTable = page.getByRole("region", { name: "At the table", exact: true });
+  await expect(atTable).toContainText("Arcane Recovery");
+  await atTable.getByText("Pin actions (1/3)", { exact: true }).click();
+  await atTable.getByRole("button", { name: "Fire Bolt", exact: true, pressed: false }).click();
+  const pinned = atTable.getByRole("group", { name: "Pinned actions" });
+  await expect(pinned.getByRole("button", { name: "Fire Bolt" })).toBeEnabled();
+  await page.reload();
+  await page.getByRole("tab", { name: "Character", exact: true }).click();
+  await expect(pinned.getByRole("button", { name: "Fire Bolt" })).toBeEnabled();
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
   await page.getByRole("button", { name: "Plan your turn", exact: true }).click();
   const plan = page.getByRole("form", { name: "Turn plan" });
   const category = plan.getByRole("combobox", { name: "Action category" });
@@ -763,8 +784,9 @@ test("a waiting player can plan on the map and must replace an invalid target on
   await expect(plan.getByLabel("Move along a path")).not.toHaveValue("");
   await expect(barricade).not.toContainText("You are here");
   await expect(plan.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
-  await category.selectOption("Spells");
-  await plan.getByRole("combobox", { name: "Spell", exact: true }).selectOption("fire_bolt");
+  await page.getByRole("tab", { name: "Character", exact: true }).click();
+  await pinned.getByRole("button", { name: "Fire Bolt" }).click();
+  await expect(plan.getByRole("combobox", { name: "Spell", exact: true })).toHaveValue("fire_bolt");
   await plan.getByRole("button", { name: "View encounter" }).click();
   await map.getByRole("button", { name: `Target ${quipper.name}`, exact: true }).click();
   const spellTarget = plan.getByRole("combobox", { name: "Target", exact: true });
@@ -879,6 +901,8 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
     headers, data: { kind: "custom", content: "I swim across the raging river." },
   }));
   const roll = page.getByRole("dialog", { name: "Athletics check" });
+  await expect(roll).toBeHidden();
+  await page.getByRole("button", { name: "Review skill check" }).click();
   await expect(roll).toBeVisible();
   await expect(roll.getByText(`d20 ${modifier}`)).toBeVisible();
   await page.reload();
@@ -1075,7 +1099,7 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   }));
   await expect(scout.viewer.locator(".turn-banner")).toContainText("Your decision");
   await expect(lookout.viewer.locator(".turn-banner")).toContainText("Waiting for Scout to respond. No action needed from you.");
-  await scout.viewer.getByRole("button", { name: "Go to prompt" }).click();
+  await scout.viewer.getByRole("button", { name: "Answer the decision" }).click();
   const directed = scout.viewer.getByRole("region", { name: question });
   await expect(directed.getByRole("timer")).toBeVisible();
   await expect(directed.getByRole("button", { name: "Check the cellar" })).toBeVisible();
@@ -1309,12 +1333,26 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(loggedAttack.locator(".combat-rules-log")).toHaveAttribute("open", "");
 
   await page.getByRole("tab", { name: "Character" }).click();
+  await page.getByRole("button", { name: "Review your turn" }).click();
+  await expect(actions.getByRole("heading", { name: "Combat actions" })).toBeFocused();
+  await page.getByRole("tab", { name: "Character" }).click();
   const prompt = page.getByRole("dialog", { name: "Saving throw" });
   await json(await request.post("/api/table/combat/saves", {
     headers: hostHeaders, data: { targetId: state.turn.activeCombatantId, ability: "dex", dc: 13, reason: "Falling rubble" },
   }));
+  const reviewSave = page.getByRole("button", { name: "Review saving throw" });
+  await expect(reviewSave).toBeVisible();
+  await expect(prompt).toBeHidden();
+  await reviewSave.click();
   await expect(prompt.getByText("Falling rubble · DC 13")).toBeVisible();
   await expect(prompt.getByText(/Your character sheet: d20/)).toBeVisible();
+  await prompt.getByRole("button", { name: "Close prompt" }).click();
+  await expect(reviewSave).toBeFocused();
+  await page.reload();
+  await expect(prompt.getByText("Falling rubble · DC 13")).toBeVisible();
+  await prompt.getByRole("button", { name: "Close prompt" }).click();
+  await page.getByRole("tab", { name: "Character" }).click();
+  await reviewSave.click();
   await prompt.getByRole("button", { name: "Roll saving throw" }).click();
   await expect(prompt).toBeHidden();
   await expect(page.getByRole("tab", { name: "Character" })).toHaveAttribute("aria-selected", "true");
@@ -1448,6 +1486,10 @@ test("open character sheets follow live progression, spell slots, and temporary 
   }
   await expect(priest.sheet.getByText(/Level 4 Cleric/)).toBeVisible();
   await expect(guard.sheet.getByText(/Level 4 Fighter/)).toBeVisible();
+  const priestAtTable = priest.sheet.getByRole("region", { name: "At the table", exact: true });
+  const guardAtTable = guard.sheet.getByRole("region", { name: "At the table", exact: true });
+  await expect(priestAtTable.locator(".sheet-table-resources")).toContainText("Channel Divinity1/1");
+  await expect(guardAtTable.locator(".sheet-table-resources")).toContainText("Second WindReady");
 
   await json(await request.post("/api/table/combat/start", {
     headers: hostHeaders, data: { monsters: [{ kind: "giant_rat", count: 1 }] },
@@ -1481,6 +1523,7 @@ test("open character sheets follow live progression, spell slots, and temporary 
   const armor = guard.sheet.locator(".stat").filter({ hasText: "Armor" }).locator("strong");
   await expect(armor).toHaveText(String(guard.hero.ac + 2));
   await expect(priest.sheet.locator(".slot-row").first()).toContainText("3/4");
+  await expect(priestAtTable.locator(".sheet-table-resources")).toContainText("ConcentrationShield of Faith");
   await expect(priest.sheet.getByRole("status", { name: "Recent character changes" })).toContainText("Level 1 · 1 slot spent");
   await json(await request.post("/api/table/combat/actions", {
     headers: priest.headers, data: { kind: "dodge", turnId: state.combat?.turn?.id },
@@ -1499,6 +1542,7 @@ test("open character sheets follow live progression, spell slots, and temporary 
     headers: priest.headers, data: { characterId: priest.hero.id, id: concentration?.id },
   }));
   await expect(armor).toHaveText(String(guard.hero.ac));
+  await expect(priestAtTable.locator(".sheet-table-resources")).toContainText("ConcentrationNone");
   await json(await request.post("/api/table/end-combat", { headers: hostHeaders }));
   await expect(priest.sheet.getByText("Conditions: dodging")).toHaveCount(0);
   await expect(priest.sheet.locator(".slot-row").first()).toContainText("3/4");
