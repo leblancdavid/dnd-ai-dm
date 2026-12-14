@@ -3,7 +3,7 @@ import { monsterStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type Rng } from "./dice";
 import { canSeeCombatant, encounterIllumination, isHiddenFrom, suffersSunlightSensitivity } from "./encounter-layout";
-import { skillCheckModifier } from "./skills";
+import { reliableTalentMinimum, skillCheckModifier } from "./skills";
 import { combatConditions } from "./spell-conditions";
 
 export function revealCombatant(combatant: Combatant, observerId?: string): Combatant {
@@ -44,7 +44,8 @@ export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rn
   // equippable reward armors leave Stealth rolls unaffected.
   const noisyArmor = !character.supplies?.equipment?.armor && ["cleric", "fighter", "paladin"].includes(character.className);
   const disadvantaged = noisyArmor || impairedStealth(actor);
-  return rollD20(skillCheckModifier(character, "stealth") + bonus, disadvantaged ? "disadvantage" : "normal", rng);
+  return rollD20(skillCheckModifier(character, "stealth", actor) + bonus, disadvantaged ? "disadvantage" : "normal",
+    rng, reliableTalentMinimum(character, "stealth"));
 }
 
 export function inShadowForStealth(state: CombatState, actor: Combatant): boolean {
@@ -100,7 +101,8 @@ export function updateHiding(state: CombatState): CombatState {
   };
 }
 
-export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10) {
+export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10,
+  minimumFace?: number) {
   const keenNonvisual = hasKeenPerception(observer);
   const canHear = !combatConditions(observer).includes("deafened");
   const candidates = state.combatants.filter((target) => target.hp > 0 && !target.withdrawn && isHiddenFrom(target, observer));
@@ -110,7 +112,7 @@ export function searchForHidden(state: CombatState, observer: Combatant, rng?: R
     !combatConditions(observer).includes("blinded");
   const keen = keenNonvisual || Boolean(keenSight);
   const disadvantaged = impairedStealth(observer) || (sightBased && suffersSunlightSensitivity(state, observer));
-  const roll = rollD20(modifier, keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage", rng);
+  const roll = rollD20(modifier, keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage", rng, minimumFace);
   const found = (keenNonvisual || canHear ? candidates : visible).filter((target) => roll.total > target.hiding!.stealth);
   return {
     roll, found,

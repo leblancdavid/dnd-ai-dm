@@ -5,9 +5,9 @@
  * new skill proficiencies.
  */
 
-import type { AbilityScores, FeatKey, Skill } from "@dnd/shared";
+import type { FeatKey, Skill } from "@dnd/shared";
 import { abilityModifier } from "./dice";
-import { skillCheckModifier } from "./skills";
+import { skillCheckModifier, type SkilledCharacter } from "./skills";
 
 export interface Feat {
   key: FeatKey;
@@ -74,12 +74,7 @@ export function initiativeBonusFor(feats: FeatKey[] | undefined): number {
 
 /** The 10 + modifier passive score for a skill, including Observant. */
 export function passiveSkillScore(
-  character: {
-    abilities: AbilityScores;
-    skills: Skill[];
-    proficiencyBonus: number;
-    feats?: FeatKey[];
-  },
+  character: SkilledCharacter & { feats?: FeatKey[] },
   skill: Skill,
 ): number {
   const observant = character.feats?.includes("observant") ?? false;

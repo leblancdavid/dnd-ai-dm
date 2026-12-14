@@ -18,6 +18,7 @@ import {
 } from "./dice";
 import {
   BESTIARY, isMonsterKey, isUndeadOrConstruct, monsterStats,
+  wildShapeAbilityModifier, wildShapeStats,
   type Monster, type MonsterAttack, type MonsterBreath, type MonsterKey, type MonsterRangedAttack,
   type MonsterMeleeAttack,
 } from "./bestiary";
@@ -27,7 +28,8 @@ import { incapacitatingConditions, kiRemaining, weaponAttacksPerAction } from ".
 import { canUseMartialArts } from "./character";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
 import { LINEAGES, walkingSpeedFor } from "./lineages";
-import { skillCheckModifier } from "./skills";
+import { jackOfAllTradesBonus, reliableTalentMinimum, skillCheckModifier } from "./skills";
+import { revertWildShape } from "./wild-shape";
 import {
   encounterDestinations,
   directionalAreaChoices,
@@ -123,7 +125,7 @@ export function startCombat(args: {
     maxHp: character.maxHp,
     ac: character.ac,
     initiative:
-      rollInitiative(abilityModifier(character.abilities.dex), rng) +
+      rollInitiative(abilityModifier(character.abilities.dex) + jackOfAllTradesBonus(character), rng) +
       initiativeBonusFor(character.feats),
     conditions: [],
     ...(character.feats?.includes("alert") ? { alert: true }
@@ -371,7 +373,8 @@ export function combatTargetBlocker(state: CombatState, source: Combatant, targe
   if (spell?.resolution === "restore" && !spell.restores?.some((condition) => combatConditions(target).includes(condition))) {
     return `${target.name} has no condition ${spell.name} can remove.`;
   }
-  if (spell?.condition?.humanoidOnly && target.kind !== "pc" && target.monsterKind && monsterStats(target)?.creatureType !== "humanoid") {
+  if (spell?.condition?.humanoidOnly && (target.wildShape ||
+    (target.kind !== "pc" && target.monsterKind && monsterStats(target)?.creatureType !== "humanoid"))) {
     return `${spell.name} targets humanoids.`;
   }
   if (spell?.key === "hold_monster" && monsterStats(target)?.creatureType === "undead") return `${spell.name} cannot affect undead.`;
@@ -404,8 +407,9 @@ export function nearbyEnemies(state: CombatState, actor: Combatant): Combatant[]
 
 const creatureSizes = ["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"];
 
-function heroSize(character: Character): number {
-  return creatureSizes.indexOf(character.lineage ? LINEAGES[character.lineage.key].size : "Medium");
+function heroSize(character: Character, actor: Combatant): number {
+  return creatureSizes.indexOf(actor.wildShape ? wildShapeStats(actor)?.size ?? "Medium"
+    : character.lineage ? LINEAGES[character.lineage.key].size : "Medium");
 }
 
 function monsterSize(target: Combatant): number {
@@ -413,14 +417,15 @@ function monsterSize(target: Combatant): number {
 }
 
 function combatantSize(target: Combatant): number {
+  if (target.wildShape) return creatureSizes.indexOf(wildShapeStats(target)?.size ?? "Medium");
   return target.kind === "pc" ? creatureSizes.indexOf(target.size ?? "Medium") : monsterSize(target);
 }
 
 export function maneuverTargets(state: CombatState, actor: Combatant, character: Character, kind: "shove" | "grapple"): Combatant[] {
-  if (kind === "grapple" && (character.supplies?.equipment?.shield ||
+  if (kind === "grapple" && (actor.wildShape || character.supplies?.equipment?.shield ||
     state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id))) return [];
   return nearbyEnemies(state, actor).filter((target) =>
-    monsterSize(target) <= heroSize(character) + 1 &&
+    monsterSize(target) <= heroSize(character, actor) + 1 &&
     (kind === "shove" || (!target.grapple && !monsterStats(target)?.conditionImmunities?.includes("grappled"))));
 }
 
@@ -456,9 +461,10 @@ export function resolveManeuver(
   const spent = spendWeaponAttack(combatTurn(state), character);
   if (!spent.ok) return spent;
   const incapacitated = combatConditions(target).some((condition) => incapacitatingConditions.has(condition));
-  const athletics = skillCheckModifier(character, "athletics");
+  const athletics = skillCheckModifier(character, "athletics", actor);
   const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && !incapacitated, rng);
-  const check = incapacitated ? null : rollD20(athletics + (guidance.roll?.total ?? 0), combatCheckMode(actor, "str"), rng);
+  const minimumFace = reliableTalentMinimum(character, "athletics");
+  const check = incapacitated ? null : rollD20(athletics + (guidance.roll?.total ?? 0), combatCheckMode(actor, "str"), rng, minimumFace);
   const defense = incapacitated ? null : monsterManeuverCheck(target, rng);
   const success = incapacitated || Boolean(check && defense && check.total > defense.roll.total);
   let affected = target;
@@ -466,7 +472,7 @@ export function resolveManeuver(
     if (kind === "grapple") affected = {
       ...target,
       conditions: [...new Set([...target.conditions, "grappled"])],
-      grapple: { sourceId: actor.id, athletics, slowsMovement: heroSize(character) - monsterSize(target) < 2 },
+      grapple: { sourceId: actor.id, athletics, ...(minimumFace && { reliableTalent: true }), slowsMovement: heroSize(character, actor) - monsterSize(target) < 2 },
     };
     else if (destination) affected = { ...target, zoneId: destination.zoneId, ...(target.bloodDrain && { bloodDrain: undefined }) };
     else affected = { ...target, conditions: [...new Set([...target.conditions, "prone"])] };
@@ -540,8 +546,9 @@ export function resolveHeroGrappleEscape(
   const ability = skill === "athletics" ? "str" : "dex";
   const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance, rng);
   const mode = grapple.escapeDisadvantage ? "disadvantage" : combatCheckMode(actor, ability);
-  const modifier = grapple.engulfed ? abilityModifier(character.abilities.str) : skillCheckModifier(character, skill);
-  const check = rollD20(modifier + (guidance.roll?.total ?? 0), mode, rng);
+  const modifier = grapple.engulfed ? wildShapeAbilityModifier(actor, "str") ?? abilityModifier(character.abilities.str)
+    : skillCheckModifier(character, skill, actor);
+  const check = rollD20(modifier + (guidance.roll?.total ?? 0), mode, rng, grapple.engulfed ? undefined : reliableTalentMinimum(character, skill));
   const success = check.total >= grapple.escapeDc;
   const next = success ? releaseGrapple(guidance.state, source, actor.id) ?? guidance.state : guidance.state;
   const escapeZone = success && grapple.engulfed ? engulfEscapeZone(next, actor) : undefined;
@@ -617,7 +624,7 @@ export function minorIllusionOptions(state: CombatState, observer: Combatant) {
 
 export function inspectMinorIllusion(
   state: CombatState, actor: Combatant, illusionId: string, method: "investigate" | "touch", modifier: number,
-  rng: Rng = defaultRng, useGuidance = false,
+  rng: Rng = defaultRng, useGuidance = false, minimumFace?: number,
 ) {
   if (currentCombatant(state)?.id !== actor.id || !canTakeCombatAction(actor) || pendingCombatReaction(state)) {
     return { ok: false as const, error: "Investigate or touch an illusion on your turn." };
@@ -628,7 +635,7 @@ export function inspectMinorIllusion(
   if (!spent.ok) return spent;
   const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && method === "investigate", rng);
   const check = method === "investigate"
-    ? rollD20(modifier + (guidance.roll?.total ?? 0), combatCheckMode(actor, "int"), rng) : null;
+    ? rollD20(modifier + (guidance.roll?.total ?? 0), combatCheckMode(actor, "int"), rng, minimumFace) : null;
   const success = !check || check.total >= option.illusion.dc;
   const combatants = guidance.state.combatants.map((caster) => {
     const effect = caster.minorIllusion;
@@ -802,7 +809,8 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
         }
         : candidate)
     : state.combatants;
-  const combatants = refreshed.map((candidate) => {
+  const combatants = refreshed.map((entry) => {
+    const candidate = entry.id === actor?.id && entry.wildShape && entry.wildShape.expiresRound <= round ? revertWildShape(entry) : entry;
     const inspiration = candidate.inspiration && candidate.inspiration.expiresRound > round ? candidate.inspiration : undefined;
     const helpedBy = candidate.helpedBy?.filter((id) => id !== actor?.id);
     const poisonProtectionExpired = candidate.poisonProtectionExpiresRound !== undefined && candidate.poisonProtectionExpiresRound <= round;
@@ -1126,6 +1134,7 @@ export interface MonsterTurnResult {
     targets?: NonNullable<ReturnType<typeof resolveSpellArea>>["results"];
     damageParts?: NonNullable<ReturnType<typeof resolveSpellArea>>["damageParts"];
     darts?: number;
+    dartRolls?: { targetId: string; name: string; roll: Roll; blocked: boolean }[];
     killed?: boolean;
     disintegrated?: boolean;
   };
@@ -1133,7 +1142,6 @@ export interface MonsterTurnResult {
   recharge?: { monsterId: string; ability: string; roll: ReturnType<typeof rollExpression>; recharged: boolean };
   breath?: {
     monsterId: string;
-    dartRolls?: { targetId: string; name: string; roll: Roll; blocked: boolean }[];
     ability: string;
     dc: number;
     damageRoll?: ReturnType<typeof rollExpression>;
@@ -1314,6 +1322,7 @@ function applyCombatImpact(target: Combatant, damage: number, critical: boolean,
   const impact = {
     damage, ...(absorbed > 0 && { absorbed }), ...(restored > 0 && { restored }),
     ...(target.deathWardExpiresRound !== undefined && damaged.deathWardExpiresRound === undefined && { deathWard: true }),
+    ...(target.wildShape && !damaged.wildShape && { wildShapeEnded: true }),
   };
   if (monster?.undeadFortitude && target.hp > 0 && damaged.hp === 0 && !critical && !radiant) {
     const fortitude = savingThrow({ modifier: monster.saves?.con ?? 0, dc: 5 + damage, rng });
@@ -1331,7 +1340,8 @@ function applyCombatImpact(target: Combatant, damage: number, critical: boolean,
   if (!target.concentration || damage <= 0 || wounded === target) return { target: wounded, ...impact };
 
   const save = canConcentrate(wounded)
-    ? savingThrow({ modifier: target.concentration.saveModifier, dc: Math.max(10, Math.floor(damage / 2)), rng })
+    ? savingThrow({ modifier: wounded.concentration?.saveModifier ?? target.concentration.saveModifier,
+      dc: Math.max(10, Math.floor(damage / 2)), rng })
     : null;
   const ended = !save?.success;
   const concentration: ConcentrationCheck = { spell: target.concentration.spell, save, ended };
@@ -1349,6 +1359,7 @@ export interface DamageEffects {
   absorbed?: number;
   restored?: number;
   deathWard?: boolean;
+  wildShapeEnded?: boolean;
   concentration?: ConcentrationCheck;
   fortitude?: ReturnType<typeof savingThrow>;
   relentless?: true;
@@ -1372,8 +1383,9 @@ export function describeDamageEffects(name: string, effects: DamageEffects, enem
     return `${concentration}${resilience}${absorption}`;
   }
   const shielded = effects.absorbed ? ` ${effects.absorbed} damage was absorbed by temporary hit points.` : "";
+  const reverted = effects.wildShapeEnded ? ` ${name} reverts from Wild Shape.` : "";
   const warded = effects.deathWard ? ` Death Ward leaves ${name} at 1 HP and ends.` : "";
-  const concentration = `${shielded}${warded}${describeConcentration(name, effects.concentration)}${absorption}`;
+  const concentration = `${shielded}${warded}${reverted}${describeConcentration(name, effects.concentration)}${absorption}`;
   if (!fortitude) return concentration + (effects.relentless ? ` ${name} stays at 1 HP after Relentless.` : "");
   const outcome = fortitude.success ? "stays at 1 HP" : "falls";
   return `${concentration} ${name} ${outcome} after Undead Fortitude (Constitution ${fortitude.total} vs DC ${fortitude.dc}).`;
@@ -1611,6 +1623,7 @@ export function combatAttackMode(
   const seesTarget = attacker && target && (state ? canSeeCombatant(state, attacker, target)
     : !target.conditions.includes("invisible") && !combatConditions(attacker).includes("blinded"));
   advantage ||= Boolean(target?.guidingLight || target?.reckless) ||
+    Boolean(state && attacker && target && wildShapeStats(attacker)?.packTactics && allyThreatensTarget(state, attacker, target)) ||
     Boolean(state && attacker && target && trueStrikeApplies(state, attacker, target)) ||
     Boolean(state && attacker && target && hasAttackHelp(state, attacker, target)) ||
     Boolean(target && combatConditions(target).some((condition) => ["restrained", "paralyzed", "petrified", "stunned", "unconscious"].includes(condition))) ||
@@ -2069,7 +2082,8 @@ export function resolveRetreat(
   const after = escaped ? {
     ...reacted.state,
     combatants: reacted.state.combatants.map((combatant) =>
-      combatant.id === actor.id ? { ...revealCombatant(combatant), withdrawn: true, concentration: undefined, rage: undefined, inspiration: undefined, reckless: undefined } : combatant),
+      combatant.id === actor.id ? { ...revealCombatant(revertWildShape(combatant)), withdrawn: true,
+        concentration: undefined, rage: undefined, inspiration: undefined, reckless: undefined } : combatant),
   } : reacted.state;
   return {
     ok: true,
@@ -2939,7 +2953,7 @@ export function resolveMonsterTurn(
   const holder = current.grapple && state.combatants.find(({ id }) => id === current.grapple?.sourceId);
   if (current.grapple && "athletics" in current.grapple && holder && canConcentrate(holder)) {
     const { roll: check } = monsterManeuverCheck(current, rng);
-    const opposition = rollD20(current.grapple.athletics, combatCheckMode(holder, "str"), rng);
+    const opposition = rollD20(current.grapple.athletics, combatCheckMode(holder, "str"), rng, current.grapple.reliableTalent ? 10 : undefined);
     const success = check.total > opposition.total;
     const escaped = success ? releaseGrapple(state, holder, current.id) ?? state : state;
     return {
@@ -3346,6 +3360,10 @@ export function applyDamage(combatant: Combatant, amount: number, critical = fal
   if (combatant.deathWardExpiresRound !== undefined && combatant.hp > 0 && Math.floor(amount) >= combatant.hp) {
     return { ...combatant, hp: 1, deathWardExpiresRound: undefined };
   }
+  if (combatant.wildShape && Math.floor(amount) >= combatant.hp) {
+    amount = Math.floor(amount) - combatant.hp;
+    combatant = revertWildShape(combatant);
+  }
   if (combatant.kind === "pc") {
     const wounded = damageHero(combatant, amount, critical);
     return wounded === combatant ? combatant : withCombatantVitality(combatant, wounded);
@@ -3360,6 +3378,7 @@ export function applyDamage(combatant: Combatant, amount: number, critical = fal
 }
 
 export function killCombatant(target: Combatant): Combatant {
+  target = revertWildShape(target);
   const dead = withCombatantVitality(target, { ...target, hp: 0, life: { status: "dead" } });
   return {
     ...dead,

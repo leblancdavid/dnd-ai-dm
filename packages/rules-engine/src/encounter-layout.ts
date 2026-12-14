@@ -4,7 +4,7 @@ import type {
   EncounterLayout,
   EncounterPreset,
 } from "@dnd/shared";
-import { monsterStats } from "./bestiary";
+import { monsterStats, wildShapeStats } from "./bestiary";
 import { combatConditions } from "./spell-conditions";
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
@@ -293,7 +293,7 @@ export function isHiddenFrom(target: Combatant, observer: Combatant): boolean {
 }
 
 export function canUseBlindsight(state: CombatState, observer: Combatant, target: Combatant): boolean {
-  const stats = monsterStats(observer);
+  const stats = wildShapeStats(observer) ?? monsterStats(observer);
   if (stats?.blindsight === undefined) return false;
   const conditions = combatConditions(observer);
   if (conditions.includes("unconscious")) return false;
@@ -331,9 +331,10 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
   if (observer.id === target.id) return true;
   if (useBlindsight && canUseBlindsight(state, observer, target)) return true;
   const zone = state.layout?.zones.find(({ id }) => id === target.zoneId);
-  const stats = monsterStats(observer);
+  const form = wildShapeStats(observer);
+  const stats = form ?? monsterStats(observer);
   if (stats?.shrieker || stats?.blindBeyondBlindsight) return false;
-  const range = observer.darkvision ?? stats?.darkvision ?? 0;
+  const range = (form ? form.darkvision : observer.darkvision ?? stats?.darkvision) ?? 0;
   const truesight = stats?.truesight !== undefined && (encounterEffectDistance(state, observer, target) ?? 0) <= stats.truesight;
   const hasDarkvision = Boolean(zone?.darkness && range > 0 && (encounterEffectDistance(state, observer, target) ?? Infinity) <= range);
   const hasLight = !zone?.darkness || (zone.darkness === "natural" && Boolean(encounterIllumination(state, zone.id))) ||
@@ -344,14 +345,14 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
 }
 
 export function encounterSpeed(actor: Combatant): number {
-  return actor.speed ?? monsterStats(actor)?.speed ?? 30;
+  return wildShapeStats(actor)?.speed ?? actor.speed ?? monsterStats(actor)?.speed ?? 30;
 }
 
 type PathMode = "climb" | "swim" | "fly" | "burrow";
 
 function specializedSpeed(actor: Combatant, mode?: PathMode): number | undefined {
   if (!mode) return undefined;
-  const stats = monsterStats(actor);
+  const stats = wildShapeStats(actor) ?? monsterStats(actor);
   if (mode === "fly") return stats?.flySpeed;
   if (mode === "burrow") return stats?.burrowSpeed;
   return mode === "climb" ? stats?.climbSpeed : stats?.swimSpeed;

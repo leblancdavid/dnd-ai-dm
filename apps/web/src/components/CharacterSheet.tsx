@@ -5,6 +5,7 @@ import {
   SKILLS,
   SKILL_LABELS,
   type Character,
+  type Combatant,
 } from "@dnd/shared";
 import {
   CLASS_PRESETS,
@@ -12,6 +13,7 @@ import {
   SKILL_ABILITY,
   characterSpells,
   characterWeapon,
+  encounterSpeed,
   lifeAtZero,
   passiveSkillScore,
   pendingAbilityIncreases,
@@ -22,6 +24,7 @@ import {
   spellSaveDC,
   spellSlotsFor,
   walkingSpeedFor,
+  wildShapeStats,
   xpForLevel,
   xpToNextLevel,
 } from "@dnd/rules-engine";
@@ -33,19 +36,22 @@ import RuleHelp, { SpellHelp } from "./RuleHelp";
 interface Props {
   character: Character;
   armorClass?: number;
+  wildShape?: Combatant;
   conditions?: string[];
   ownerName?: string | null;
   onEdit?: () => void;
 }
 
-export default function CharacterSheet({ character, armorClass = character.ac, conditions = [], ownerName, onEdit }: Props) {
+export default function CharacterSheet({ character, armorClass = character.ac, wildShape, conditions = [], ownerName, onEdit }: Props) {
   const preset = CLASS_PRESETS[character.className];
-  const health = lifeLabel(lifeAtZero(character));
+  const activeHealth = wildShape ?? character;
+  const form = wildShapeStats(wildShape);
+  const health = lifeLabel(lifeAtZero(activeHealth));
   const hpPercent = Math.max(
     0,
-    Math.min(100, Math.round((character.hp / Math.max(1, character.maxHp)) * 100)),
+    Math.min(100, Math.round((activeHealth.hp / Math.max(1, activeHealth.maxHp)) * 100)),
   );
-  const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod } = characterWeapon(character);
+  const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod } = characterWeapon(character, wildShape);
 
   const spells = characterSpells(character);
   const slots = spellSlotsFor(character.className, character.level);
@@ -83,13 +89,13 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
           <p>
             Level {character.level} {preset.label} · {character.ancestry}
             {character.gender && ` · ${CHARACTER_GENDERS[character.gender].label}`}
-            {" · "}{walkingSpeedFor(character)} ft.
+            {" · "}{wildShape ? encounterSpeed(wildShape) : walkingSpeedFor(character)} ft.
             {ownerName ? ` · played by ${ownerName}` : ""}
           </p>
         </div>
         <div className="sheet-head-side">
           <span className={`sheet-hp${hpPercent <= 25 ? " sheet-hp-low" : ""}`}>
-            {character.hp}/{character.maxHp}
+            {activeHealth.hp}/{activeHealth.maxHp}
           </span>
           {onEdit && (
             <button
@@ -106,6 +112,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
       <div className="hp-track" aria-hidden="true">
         <span style={{ width: `${hpPercent}%` }} />
       </div>
+      {form && <p className="muted small">Wild Shape · {form.name}. Normal form: {character.hp}/{character.maxHp} HP.</p>}
       {health && <p className="muted small">{health}</p>}
       {conditions.length > 0 && <p className="muted small">Conditions: {conditions.join(" · ")}</p>}
 
@@ -169,7 +176,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
             <tr key={ability}>
               <th scope="row">{ABILITY_LABELS[ability]}</th>
               <td>{preset.saveProficiencies.includes(ability) ? "Yes" : "—"}</td>
-              <td>{signed(savingThrowModifier(character, ability))}</td>
+              <td>{signed(savingThrowModifier(character, ability, wildShape))}</td>
             </tr>
           ))}
         </tbody>
@@ -185,8 +192,8 @@ export default function CharacterSheet({ character, armorClass = character.ac, c
             <tr key={skill}>
               <th scope="row">{SKILL_LABELS[skill]}</th>
               <td><abbr title={ABILITY_LABELS[SKILL_ABILITY[skill]]}>{SKILL_ABILITY[skill].toUpperCase()}</abbr></td>
-              <td>{character.skills.includes(skill) ? "Yes" : "—"}</td>
-              <td>{signed(skillCheckModifier(character, skill))}</td>
+              <td>{character.expertise?.includes(skill) ? "Expertise" : character.skills.includes(skill) ? "Yes" : "—"}</td>
+              <td>{signed(skillCheckModifier(character, skill, wildShape))}</td>
             </tr>
           ))}
         </tbody>

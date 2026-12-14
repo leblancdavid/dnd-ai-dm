@@ -27,7 +27,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { characterWeapon, combatArmorClass, combatTurn, encounterSceneParty, formatModifier, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
+import { characterWeapon, combatArmorClass, combatTurn, encounterSceneParty, formatModifier, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { toolDice, type DiceResult } from "../roll-results";
@@ -61,6 +61,7 @@ import DieIcon from "./DieIcon";
 import DivineSmiteControls from "./DivineSmiteControls";
 import EncounterLayoutPanel from "./EncounterLayoutPanel";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
+import ExpertisePanel from "./ExpertisePanel";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
@@ -1867,6 +1868,7 @@ export default function TableView({ session, onLeave }: Props) {
               </header>
               <CharacterSheet
                 character={myCharacter}
+                wildShape={myCombatant?.wildShape ? myCombatant : undefined}
                 armorClass={combat && myCombatant ? combatArmorClass(combat, myCombatant) : myCharacter.ac}
                 conditions={myCombatant?.conditions}
                 ownerName={state.me.name}
@@ -1924,6 +1926,13 @@ export default function TableView({ session, onLeave }: Props) {
                 />
               </section>
             )}
+
+          {!isDm && myCharacter && !combat && pendingExpertise(myCharacter) > 0 && (
+            <section className="panel level-up-panel">
+              <header className="panel-head"><h2>Expertise</h2></header>
+              <ExpertisePanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />
+            </section>
+          )}
 
           {!isDm && !myCharacter && combat && (
             <section className="panel">

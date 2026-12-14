@@ -71,6 +71,7 @@ import LayOnHandsControls from "./LayOnHandsControls";
 import DieIcon from "./DieIcon";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { classAbilityHelp } from "../class-ability-help";
+import WildShapeControls from "./WildShapeControls";
 
 const categories = ["Attacks", "Bonus actions", "Spells", "Class abilities", "Defense & movement", "Support & items"] as const;
 
@@ -180,7 +181,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const supplies = characterSupplies(character);
   const bonusUsed = turn.bonusSpell || turn.bonusActionUsed;
   const injured = actor && actor.hp < actor.maxHp;
-  const spells = characterSpells(character).filter(supportsCombatSpell);
+  const spells = actor?.wildShape ? [] : characterSpells(character).filter(supportsCombatSpell);
   const bonusCategory = category === "Bonus actions";
   const classCategory = category === "Class abilities";
   const bonusSpells = spells.filter(({ castingTime }) => castingTime === "bonus action");
@@ -235,6 +236,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const surgeRemaining = actionSurgeRemaining(character);
   const ki = kiRemaining(character);
   const clericChanneling = character.className === "cleric" && channelDivinityUses(character.level) > 0;
+  const druidWildShape = character.className === "druid" && character.level >= 2;
   const channelDivinity = channelDivinityRemaining(character);
   const destroyUndead = clericChanneling ? destroyUndeadThreshold(character.level) : undefined;
   const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
@@ -529,7 +531,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           ? "Make a Dexterity (Stealth) check to hide from enemies that can’t see you."
           : "To hide, first move somewhere an enemy can’t see you."}</p>
       </div>}
-      {category === "Support & items" && supplies.healingPotions > 0 && (
+      {category === "Support & items" && !actor?.wildShape && supplies.healingPotions > 0 && (
         <DescribedAction description="Drink one healing potion to regain 2d4 + 2 HP."
           disabled={disabled || !actionAvailable || !injured} onClick={() => onAction({ kind: "drink-potion", turnId: turn.id })}>
           Drink potion (action)
@@ -541,9 +543,15 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
            <p className="small">Find Cunning Action under Bonus actions or Defense &amp; movement.</p>
           <RuleHelp name="Cunning Action" description={classAbilityHelp.cunningAction} />
         </div>
-       ) : !clericChanneling && !["fighter", "paladin", "barbarian", "bard", "monk"].includes(character.className) && (
+       ) : !clericChanneling && !druidWildShape && !["fighter", "paladin", "barbarian", "bard", "monk"].includes(character.className) && (
         <p className="small">No class actions available here.</p>
        ))}
+      {druidWildShape && (classCategory || actor?.wildShape) && (
+        <WildShapeControls character={character} actor={actor ?? undefined} showTransform={classCategory}
+          actionAvailable={!disabled && actionAvailable} bonusAvailable={!disabled && !bonusUsed}
+          onTransform={(form) => onAction({ kind: "wild-shape", turnId: turn.id, form })}
+          onRevert={() => onAction({ kind: "revert-wild-shape", turnId: turn.id })} />
+      )}
       {classCategory && clericChanneling && (
         <DescribedAction helpName="Turn Undead"
           description={`Spend one Channel Divinity use. Undead within 30 ft that can see or hear you make a DC ${spellSaveDC(character)} Wisdom save.${destroyUndead ? ` Undead of CR ${destroyUndead.cr} or lower are destroyed on a failed save.` : ""} Turned undead flee for up to 1 minute or until they take damage.`}
@@ -700,7 +708,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           )}
         </div>
       )}
-      {category === "Spells" && !spells.length && <p className="muted small">No prepared combat spells.</p>}
+      {category === "Spells" && !spells.length && <p className="muted small">
+        {actor?.wildShape ? "Revert from Wild Shape before casting a spell." : "No prepared combat spells."}
+      </p>}
         {showTargetPicker && <div className="combat-action-fields combat-action-picker">
         <label className="field">
           <span>{bonusCategory ? "Bonus spell or strike" : category === "Spells" ? "Spell" : "Action"}</span>

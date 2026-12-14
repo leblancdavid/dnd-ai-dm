@@ -11,6 +11,7 @@ import {
   applyLevel,
   armorClassFor,
   asiSlotsFor,
+  assumeWildShape,
   awardXp,
   BESTIARY,
   CLASS_PRESETS,
@@ -90,12 +91,16 @@ import {
   tryStabilize,
   xpForLevel,
   xpToNextLevel,
+  wildShapeForms,
   zoneDistance,
   SPELLS,
   cantripDiceMultiplier,
   cantripsFor,
   characterSpells,
   characterWeapon,
+  chooseExpertise,
+  expertiseLimit,
+  reliableTalentMinimum,
   encounterSpeed,
   knownSpellsFor,
   maxPreparedSpells,
@@ -107,6 +112,7 @@ import {
   restoreSpellSlots,
   savingThrow,
   savingThrowModifier,
+  skillCheckModifier,
   spellAttackBonus,
   spellAreaOrigins,
   spellAreaTargets,
@@ -221,6 +227,72 @@ describe("SRD character builds", () => {
     expect(characterWeapon({ ...monk, level: 17 }).damage).toBe("1d10");
     const spent = { ...monk, level: 6, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0, kiSpent: 2 } };
     expect(recoverLongRestSupplies(spent).supplies?.kiSpent).toBe(0);
+  });
+});
+
+describe("Expertise and Reliable Talent", () => {
+  it("unlocks class-specific Expertise choices and doubles only the selected skill bonuses", () => {
+    const rogue: Character = { ...character, ...createCharacterDraft({ name: "Robin", ancestry: "Human", className: "rogue" }),
+      skills: ["perception", "stealth", "acrobatics", "athletics"] };
+    const trained = chooseExpertise(rogue, ["perception", "stealth"]);
+    if (!trained.ok) throw new Error(trained.error);
+    expect(expertiseLimit(rogue)).toBe(2);
+    expect(expertiseLimit({ ...rogue, level: 6 })).toBe(4);
+    expect(expertiseLimit({ className: "bard", level: 2 })).toBe(0);
+    expect(expertiseLimit({ className: "bard", level: 3 })).toBe(2);
+    expect(expertiseLimit({ className: "bard", level: 10 })).toBe(4);
+    expect(expertiseLimit({ className: "fighter", level: 20 })).toBe(0);
+    expect(skillCheckModifier(trained.character, "perception")).toBe(abilityModifier(rogue.abilities.wis) + 4);
+    expect(passiveSkillScore(trained.character, "perception")).toBe(14 + abilityModifier(rogue.abilities.wis));
+    expect(skillCheckModifier(trained.character, "acrobatics")).toBe(abilityModifier(rogue.abilities.dex) + 2);
+  });
+
+  it("preserves the rolled dice while taking a 10 on low proficient checks from rogue level 11", () => {
+    const rogue = { className: "rogue" as const, level: 11, skills: ["stealth" as const] };
+    expect(reliableTalentMinimum({ ...rogue, level: 10 }, "stealth")).toBeUndefined();
+    expect(reliableTalentMinimum(rogue, "perception")).toBeUndefined();
+    const minimumFace = reliableTalentMinimum(rogue, "stealth");
+    const check = abilityCheck({ modifier: 5, dc: 15, mode: "disadvantage", rng: seq(0.8, 0), minimumFace });
+    expect(check).toMatchObject({ natural: 1, discarded: 17, effectiveFace: 10, total: 15, success: true, criticalFailure: false });
+    const failure = abilityCheck({ modifier: 5, dc: 16, rng: seq(0.2), minimumFace });
+    expect(failure).toMatchObject({ total: 15, success: false });
+    expect(abilityCheck({ modifier: 5, dc: 15, rng: seq(0.6), minimumFace }).effectiveFace).toBeUndefined();
+  });
+});
+
+describe("Jack of All Trades", () => {
+  it("adds half proficiency to untrained skill checks and initiative, but not trained checks or saves", () => {
+    const bard: Character = { ...character, ...createCharacterDraft({ name: "Lyra", ancestry: "Human", className: "bard", level: 9 }),
+      skills: ["acrobatics"] };
+    expect(skillCheckModifier(bard, "perception")).toBe(abilityModifier(bard.abilities.wis) + 2);
+    expect(passiveSkillScore(bard, "perception")).toBe(12 + abilityModifier(bard.abilities.wis));
+    expect(skillCheckModifier(bard, "acrobatics")).toBe(abilityModifier(bard.abilities.dex) + 4);
+    expect(savingThrowModifier(bard, "wis")).toBe(abilityModifier(bard.abilities.wis));
+    expect(skillCheckModifier({ ...bard, level: 1, proficiencyBonus: 2 }, "perception")).toBe(abilityModifier(bard.abilities.wis));
+    const [actor] = startCombat({ characters: [bard], monsters: [], rng: seq(0) }).combatants;
+    expect(actor.initiative).toBe(3 + abilityModifier(bard.abilities.dex));
+  });
+});
+
+describe("Wild Shape", () => {
+  it("gates swimming and flying forms and carries only excess damage back to the druid", () => {
+    const druid: Character = { ...character, ...createCharacterDraft({ name: "Rowan", ancestry: "Human", className: "druid", level: 2 }) };
+    const state = startCombat({ characters: [druid], monsters: [], rng: seq(0) });
+    const form = assumeWildShape(druid, {
+      ...state.combatants[0], hp: 8, concentration: {
+        id: "guidance", spell: "guidance", targetId: druid.id, saveModifier: 3, expiresRound: 11,
+      },
+    }, "wolf", 1);
+    expect(wildShapeForms(2)).toEqual(["boar", "wolf"]);
+    expect(wildShapeForms(4)).toContain("crocodile");
+    expect(wildShapeForms(4)).not.toContain("giant_eagle");
+    expect(wildShapeForms(8)).toContain("giant_eagle");
+    expect(form?.actor).toMatchObject({ hp: 11, maxHp: 11, ac: 13, concentration: { saveModifier: 1 } });
+    expect(encounterSpeed(form!.actor)).toBe(40);
+    expect(applyDamage(form!.actor, 10)).toMatchObject({ hp: 1, wildShape: { normalHp: 8 } });
+    expect(applyDamage(form!.actor, 11)).toMatchObject({ hp: 8, wildShape: undefined, concentration: { saveModifier: 3 } });
+    expect(applyDamage(form!.actor, 14)).toMatchObject({ hp: 5, maxHp: druid.maxHp, ac: druid.ac, wildShape: undefined });
+    expect(recoverLongRestSupplies(form!.character).supplies?.wildShapeSpent).toBe(0);
   });
 });
 

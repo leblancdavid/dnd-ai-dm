@@ -14,6 +14,7 @@ import {
   TemporaryHitPointsSchema,
   TimedCombatEffectSchema,
   TurnedUndeadSchema,
+  WildShapeSchema,
   VenomEffectSchema,
   RepeatingPoisonSchema,
   MonsterAilmentSchema,
@@ -41,7 +42,7 @@ import {
   type Player,
   type ToolEvent,
 } from "@dnd/shared";
-import { SPELLS, attackHits, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, divineSmiteSlots, monsterStats, pendingCombatReaction, shillelaghWeapon, spendWeaponAttack, validCantripSelection, weaponForEquipment, zoneDistance } from "@dnd/rules-engine";
+import { SPELLS, attackHits, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, divineSmiteSlots, expertiseLimit, monsterStats, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, spendWeaponAttack, validCantripSelection, weaponForEquipment, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
 import { z } from "zod";
 import {
   getCharacters,
@@ -117,6 +118,7 @@ const ArchiveSchema = z.object({
     supplies: CharacterSuppliesSchema.optional(),
     proficiencyBonus: nonnegative,
     skills: z.array(SkillSchema),
+    expertise: z.array(SkillSchema).max(4).optional(),
     notes: z.string(),
     backstory: z.string(),
     profile: CharacterProfileSchema.optional(),
@@ -149,6 +151,7 @@ const ArchiveSchema = z.object({
       persistentPoison: z.literal(true).optional(),
        monsterAilments: z.array(MonsterAilmentSchema).max(9).optional(),
        turnedUndead: TurnedUndeadSchema.optional(),
+       wildShape: WildShapeSchema.optional(),
       elf: z.literal(true).optional(),
       ignited: z.literal(true).optional(),
       surprisedAtStart: z.literal(true).optional(),
@@ -260,6 +263,11 @@ function hasValidLinks(archive: Archive): boolean {
   if (characters.some(({ hp, life }) => hp > 0 && life)) return false;
   if (characters.some((character) => character.cantrips && !validCantripSelection(character, character.cantrips))) return false;
   if (characters.some((character) => {
+    const { expertise, skills } = character;
+    return expertise && (expertise.length > expertiseLimit(character) ||
+      new Set(expertise).size !== expertise.length || expertise.some((skill) => !skills.includes(skill)));
+  })) return false;
+  if (characters.some((character) => {
     const equipment = character.supplies?.equipment;
     return equipment?.shield && (!canEquipShield(character.className) || weaponForEquipment(character, equipment.weapon).twoHanded);
   })) return false;
@@ -270,6 +278,7 @@ function hasValidLinks(archive: Archive): boolean {
       (supplies.arcaneRecoverySpent && className !== "wizard") ||
        (supplies.kiSpent && (className !== "monk" || level < 2 || supplies.kiSpent > level)) ||
        (supplies.channelDivinitySpent && (className !== "cleric" || supplies.channelDivinitySpent > channelDivinityUses(level))) ||
+       (supplies.wildShapeSpent && (className !== "druid" || level < 2)) ||
       (supplies.actionSurgeSpent && (className !== "fighter" || level < 2 || supplies.actionSurgeSpent > (level >= 17 ? 2 : 1))) ||
       (supplies.layOnHandsSpent && (className !== "paladin" || supplies.layOnHandsSpent > level * 5))))) return false;
 
@@ -291,8 +300,10 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat?.combatants.some(({ kind, zoneId, grapple, conditions }) => {
     if (!grapple) return false;
     const source = combat.combatants.find(({ id }) => id === grapple.sourceId);
+    const holder = charactersById.get(grapple.sourceId);
     return !source || source.kind === kind || !conditions.includes("grappled") ||
       ("engulfed" in grapple && grapple.engulfed && (!monsterStats(source)?.engulf || source.zoneId !== zoneId)) ||
+      ("reliableTalent" in grapple && grapple.reliableTalent && (!holder || !reliableTalentMinimum(holder, "athletics"))) ||
       source.kind !== ("escapeDc" in grapple ? "monster" : "pc");
   })) return false;
   if (combat?.combatants.some(({ monsterAilments }) => monsterAilments?.some(({ effect, sourceId }) =>
@@ -358,6 +369,17 @@ function hasValidLinks(archive: Archive): boolean {
     const mover = combat.combatants[combat.turnIndex];
     if (!mover || monsterStats(mover)?.creatureType !== "undead" || !combat.turn.dashed || combat.turn.action !== "other") return false;
   }
+  if (combat?.combatants.some((actor) => {
+    const shape = actor.wildShape;
+    if (!shape) return false;
+    const druid = charactersById.get(actor.id);
+    const stats = wildShapeStats(actor)!;
+    return actor.kind !== "pc" || actor.hp <= 0 || actor.withdrawn || actor.maxHp !== stats.hp || actor.ac !== stats.ac ||
+      druid?.className !== "druid" || !wildShapeForms(druid.level).includes(shape.form) ||
+      (druid.level < 20 && !druid.supplies?.wildShapeSpent) ||
+      druid.hp !== shape.normalHp || druid.maxHp !== shape.normalMaxHp || druid.ac !== shape.normalAc ||
+      shape.expiresRound < combat.round;
+  })) return false;
 
   const reaction = pendingCombatReaction(combat);
   if (combat?.pendingShield && combat.pendingReaction) return false;

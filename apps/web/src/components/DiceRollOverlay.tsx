@@ -7,15 +7,16 @@ const resultMs = 3600;
 const tumbleFaces = [0.55, 0.08, 0.7, 0.24, 0.9, 0.42, 0.15, 0.78, 0.32];
 
 function RollEquation({ roll }: { roll: DiceResult }) {
-  const { faces, modifier, total, discarded, mode } = roll;
+  const { faces, modifier, total, discarded, effectiveFace, mode } = roll;
   return (
     <>
       <span className="dice-equation">
-        {faces.join(" + ")}
+        {effectiveFace === undefined ? faces.join(" + ") : `${faces[0]} → ${effectiveFace}`}
         <span className="dice-modifier">{modifier < 0 ? " − " : " + "}{Math.abs(modifier)}</span>
         {" = "}<strong>{total}</strong>
       </span>
       {discarded !== undefined && <span className="dice-discarded">{mode} · {discarded} discarded</span>}
+      {effectiveFace !== undefined && <span className="dice-discarded">Reliable Talent</span>}
     </>
   );
 }

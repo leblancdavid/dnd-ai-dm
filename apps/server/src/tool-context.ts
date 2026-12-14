@@ -19,7 +19,7 @@ export function createToolContext(
   const syncPartyFromCombat = (combat: CombatState | null, persist = true) => {
     if (!combat) return;
     for (const combatant of combat.combatants) {
-      if (combatant.kind !== "pc") continue;
+      if (combatant.kind !== "pc" || combatant.wildShape) continue;
       const index = currentParty.findIndex((character) => character.id === combatant.id);
       const existing = currentParty[index];
       if (existing && (existing.hp !== combatant.hp || !equalLife(existing, combatant))) {

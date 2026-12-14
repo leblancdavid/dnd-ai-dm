@@ -89,6 +89,14 @@ invent a roll or quietly heal a character.
 - **Cleric Channel Divinity** — from level 2, Turn Undead forces nearby undead
   to make a Wisdom save or flee. From level 5, weaker undead that fail are
   destroyed. Short and long rests restore Channel Divinity.
+- **Druid Wild Shape** — from level 2, druids can take a beast form in combat.
+  Each form has its own HP, AC, movement and natural attack. Excess damage
+  carries over when a form breaks, and short and long rests restore uses.
+- **Bard Jack of All Trades** — from level 2, bards add half their proficiency
+  bonus to untrained skill checks and initiative.
+- **Expertise and Reliable Talent** — rogues and bards can double proficiency
+  for selected skills. From level 11, a rogue treats d20 results below 10 as
+  10 on proficient ability checks.
 - **Streaming narration** — token-by-token prose over SSE, with collapsible
   dice/rule tool cards so the table can audit every call. Read aloud is on by
   default; the speaker on the Story tab toggles it.

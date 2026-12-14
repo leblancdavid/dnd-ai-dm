@@ -1,5 +1,5 @@
 import { combatantReadiness, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
-import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction } from "@dnd/rules-engine";
+import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 interface Props {
@@ -93,6 +93,7 @@ export default function CombatTracker({
                   {combatant.shielded && <span className="conditions">Shield</span>}
                   {combatant.surprised && <span className="conditions">Surprised</span>}
                   {combatant.rage && <span className="conditions">Raging</span>}
+                  {combatant.wildShape && <span className="conditions">Wild Shape · {wildShapeStats(combatant)?.name}</span>}
                   {combatant.reckless && <span className="conditions">Reckless</span>}
                   {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}
                   {combatant.mockeryExpiresRound !== undefined && <span className="conditions">Vicious Mockery: next attack disadvantaged</span>}

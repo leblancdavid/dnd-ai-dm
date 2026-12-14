@@ -75,6 +75,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const regainedActionSurge = character.className === "fighter" && (next.actionSurgeSpent ?? 0) > 0;
   const regainedKi = character.className === "monk" && (next.kiSpent ?? 0) > 0;
   const regainedChannelDivinity = character.className === "cleric" && (next.channelDivinitySpent ?? 0) > 0;
+  const regainedWildShape = character.className === "druid" && (next.wildShapeSpent ?? 0) > 0;
   const recoverSlots = input.recoverSlots ?? [];
   const recoveredSlotLevels = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   if (recoveredSlotLevels > 0) {
@@ -85,7 +86,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     next.arcaneRecoverySpent = true;
   }
   if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge &&
-    !regainedKi && !regainedChannelDivinity && !recoveredSlotLevels) {
+    !regainedKi && !regainedChannelDivinity && !regainedWildShape && !recoveredSlotLevels) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
@@ -95,6 +96,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (regainedActionSurge) next.actionSurgeSpent = 0;
   if (regainedKi) next.kiSpent = 0;
   if (regainedChannelDivinity) next.channelDivinitySpent = 0;
+  if (regainedWildShape) next.wildShapeSpent = 0;
   const modifier = abilityModifier(character.abilities.con);
   const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
   const healing = roll?.rolls.reduce((total, die) => total + Math.max(0, die + modifier), 0) ?? 0;
@@ -105,7 +107,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
   return {
     ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action,
-    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, regainedKi, regainedChannelDivinity, recoveredSlotLevels,
+    regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, regainedKi, regainedChannelDivinity, regainedWildShape, recoveredSlotLevels,
   };
 }
 
@@ -113,7 +115,7 @@ export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
-    !supplies.kiSpent && !supplies.channelDivinitySpent) return character;
+    !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent) return character;
   return {
     ...character,
     supplies: {
@@ -127,6 +129,7 @@ export function recoverLongRestSupplies(character: Character): Character {
       ...(supplies.layOnHandsSpent && { layOnHandsSpent: 0 }),
       ...(supplies.kiSpent && { kiSpent: 0 }),
       ...(supplies.channelDivinitySpent && { channelDivinitySpent: 0 }),
+      ...(supplies.wildShapeSpent && { wildShapeSpent: 0 }),
       ...(supplies.arcaneRecoverySpent && { arcaneRecoverySpent: false }),
     },
   };

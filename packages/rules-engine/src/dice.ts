@@ -87,6 +87,7 @@ export function rollExpression(expression: string, rng: Rng = defaultRng): Roll 
 export interface D20Result {
   natural: number;
   discarded: number | null;
+  effectiveFace?: number;
   modifier: number;
   total: number;
   mode: RollMode;
@@ -96,16 +97,15 @@ export function rollD20(
   modifier = 0,
   mode: RollMode = "normal",
   rng: Rng = defaultRng,
+  minimumFace?: number,
 ): D20Result {
-  if (mode === "normal") {
-    const natural = rollDie(20, rng);
-    return { natural, discarded: null, modifier, total: natural + modifier, mode };
-  }
   const a = rollDie(20, rng);
-  const b = rollDie(20, rng);
-  const natural = mode === "advantage" ? Math.max(a, b) : Math.min(a, b);
-  const discarded = mode === "advantage" ? Math.min(a, b) : Math.max(a, b);
-  return { natural, discarded, modifier, total: natural + modifier, mode };
+  const b = mode === "normal" ? null : rollDie(20, rng);
+  const natural = b === null ? a : mode === "advantage" ? Math.max(a, b) : Math.min(a, b);
+  const discarded = b === null ? null : mode === "advantage" ? Math.min(a, b) : Math.max(a, b);
+  const effectiveFace = Math.max(natural, minimumFace ?? 1);
+  return { natural, discarded, modifier, total: effectiveFace + modifier, mode,
+    ...(effectiveFace !== natural && { effectiveFace }) };
 }
 
 export interface CheckResult extends D20Result {
@@ -120,11 +120,12 @@ export function abilityCheck(args: {
   dc: number;
   mode?: RollMode;
   rng?: Rng;
+  minimumFace?: number;
 }): CheckResult {
-  const { modifier, dc, mode = "normal", rng = defaultRng } = args;
-  const roll = rollD20(modifier, mode, rng);
+  const { modifier, dc, mode = "normal", rng = defaultRng, minimumFace } = args;
+  const roll = rollD20(modifier, mode, rng, minimumFace);
   const criticalSuccess = roll.natural === 20;
-  const criticalFailure = roll.natural === 1;
+  const criticalFailure = (roll.effectiveFace ?? roll.natural) === 1;
   const success = criticalSuccess || (!criticalFailure && roll.total >= dc);
   return { ...roll, dc, success, criticalSuccess, criticalFailure };
 }

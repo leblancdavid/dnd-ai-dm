@@ -221,6 +221,7 @@ export const CharacterSuppliesSchema = z.object({
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
   kiSpent: z.number().int().min(0).max(20).optional(),
   channelDivinitySpent: z.number().int().min(0).max(3).optional(),
+  wildShapeSpent: z.number().int().min(0).max(2).optional(),
   arcaneRecoverySpent: z.boolean().optional(),
   equipment: EquipmentSchema.optional(),
 });
@@ -313,6 +314,7 @@ export interface Character {
   ac: number;
   proficiencyBonus: number;
   skills: Skill[];
+  expertise?: Skill[];
   notes: string;
   backstory: string;
   profile?: CharacterProfile;
@@ -438,7 +440,7 @@ const grappleSource = z.object({
   slowsMovement: z.boolean(),
 });
 export const GrappleSchema = z.union([
-  grappleSource.extend({ athletics: z.number().int() }),
+  grappleSource.extend({ athletics: z.number().int(), reliableTalent: z.literal(true).optional() }),
   grappleSource.extend({
     escapeDc: z.number().int().positive(),
     reach: z.number().int().positive(),
@@ -550,6 +552,18 @@ export const TurnedUndeadSchema = z.object({
   expiresRound: roundNumber,
 });
 
+export const WildShapeFormSchema = z.enum(["boar", "wolf", "black_bear", "crocodile", "brown_bear", "giant_eagle"]);
+export type WildShapeForm = z.infer<typeof WildShapeFormSchema>;
+
+export const WildShapeSchema = z.object({
+  form: WildShapeFormSchema,
+  normalHp: z.number().int().positive(),
+  normalMaxHp: z.number().int().positive(),
+  normalAc: z.number().int().nonnegative(),
+  concentrationSaveModifier: z.number().int().optional(),
+  expiresRound: roundNumber,
+});
+
 export interface Combatant {
   id: string;
   name: string;
@@ -575,6 +589,7 @@ export interface Combatant {
   persistentPoison?: true;
   monsterAilments?: MonsterAilment[];
   turnedUndead?: z.infer<typeof TurnedUndeadSchema>;
+  wildShape?: z.infer<typeof WildShapeSchema>;
   elf?: true;
   ignited?: true;
   surprisedAtStart?: true;
@@ -791,6 +806,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("patient-defense"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("turn-undead"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("wild-shape"), turnId: z.string().min(1), form: WildShapeFormSchema }),
+  z.object({ kind: z.literal("revert-wild-shape"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("step-of-the-wind"), turnId: z.string().min(1), movement: z.enum(["dash", "disengage"]) }),
   z.object({ kind: z.literal("search"), turnId: z.string().min(1), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("stand"), turnId: z.string().min(1) }),
@@ -1097,6 +1114,11 @@ export const TakeFeatSchema = z.object({
   skills: z.array(SkillSchema).max(3).optional(),
 });
 export type TakeFeatInput = z.infer<typeof TakeFeatSchema>;
+
+export const ChooseExpertiseSchema = z.object({
+  skills: z.array(SkillSchema).min(1).max(4),
+});
+export type ChooseExpertiseInput = z.infer<typeof ChooseExpertiseSchema>;
 
 export const PrepareSpellsSchema = z.object({
   spells: z.array(SpellKeySchema).max(30),

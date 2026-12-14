@@ -49,6 +49,7 @@ import {
   SendMessageSchema,
   CombatReactionInputSchema,
   TakeFeatSchema,
+  ChooseExpertiseSchema,
   UpdateCharacterSchema,
   UpdatePlayerSchema,
   UseSuppliesSchema,
@@ -104,6 +105,7 @@ import {
   advanceTurn,
   applyAbilityIncrease,
   applyFeat,
+  chooseExpertise,
   automaticallyFailsCombatSave,
   awardXp,
   balanceEncounter,
@@ -152,6 +154,9 @@ import {
   resolveSurprisedTurn,
   resolveManeuver,
   resolveTurnUndead,
+  assumeWildShape,
+  revertWildShape,
+  wildShapeStats,
   resolveHeroGrappleEscape,
   moveDancingLights,
   attachedStirgesInReach,
@@ -168,6 +173,7 @@ import {
   savingThrowModifier,
   searchForHidden,
   skillCheckModifier,
+  reliableTalentMinimum,
   samePartyScene,
   spendCombatAction,
   spendBonusAction,
@@ -664,7 +670,7 @@ function playBlocked(campaignId: string, allowEmptyAutomatic = false): string | 
 
 function syncPartyHp(campaignId: string, combat: CombatState): void {
   for (const combatant of combat.combatants) {
-    if (combatant.kind !== "pc") continue;
+    if (combatant.kind !== "pc" || combatant.wildShape) continue;
     const character = getCharacterById(combatant.id);
     if (character && (character.hp !== combatant.hp || !equalLife(character, combatant))) {
       updateCharacter({ ...character, hp: combatant.hp, life: combatant.life });
@@ -1128,9 +1134,9 @@ function legendaryAttackMessage(campaignId: string, attacks: MonsterTurnResult["
   };
 }
 
-function heroCombatSave(target: { id: string }, ability: Ability): number {
+function heroCombatSave(target: CombatState["combatants"][number], ability: Ability): number {
   const character = getCharacterById(target.id);
-  return character ? savingThrowModifier(character, ability) : 0;
+  return character ? savingThrowModifier(character, ability, target) : 0;
 }
 
 function resolveAutomaticTurn(campaignId: string, combat: CombatState) {
@@ -3219,6 +3225,29 @@ app.post("/api/table/characters/:id/feat", async (request, reply) => {
   return result.character;
 });
 
+app.post("/api/table/characters/:id/expertise", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  if (resolving.has(campaignId)) return reply.code(409).send({ error: "The turn is still resolving." });
+  if (getCombat(campaignId)?.active) {
+    return reply.code(409).send({ error: "Choose Expertise after the current combat ends." });
+  }
+  const { id } = request.params as { id: string };
+  const character = getCharacterById(id);
+  if (!character || character.campaignId !== campaignId) return reply.code(404).send({ error: "Character not found." });
+  if (auth.player.role !== "dm" && character.playerId !== auth.player.id) {
+    return reply.code(403).send({ error: "You can only choose Expertise for your own character." });
+  }
+  const { skills } = ChooseExpertiseSchema.parse(request.body);
+  const result = chooseExpertise(character, skills);
+  if (!result.ok) return reply.code(409).send({ error: result.error });
+  updateCharacter(result.character);
+  touchCampaign(campaignId);
+  broadcastState(campaignId);
+  return result.character;
+});
+
 app.post(
   "/api/table/characters/:id/prepared-spells",
   async (request, reply) => {
@@ -3440,7 +3469,7 @@ app.post("/api/table/spells/message", async (request, reply) => {
     const recipient = combat.combatants.find(({ id }) => id === target.id);
     const turn = combatTurn(combat);
     if (actor?.id !== caster.id || input.turnId !== turn.id || !canTakeCombatAction(actor) ||
-      actor.rage || pendingCombatReaction(combat) || turn.proposal) {
+      actor.rage || actor.wildShape || pendingCombatReaction(combat) || turn.proposal) {
       return reply.code(409).send({ error: "Cast Message on your turn when no combat prompt is pending." });
     }
     const marker = combat.combatants.find(({ kind }) => kind === "monster")?.id;
@@ -3749,7 +3778,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const dc = heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty);
     const automaticFailure = automaticallyFailsCombatSave(target, pending.ability);
     const resistance = spendRollCantrip(combat, target.id, "resistance", input.useResistance && !automaticFailure);
-    const modifier = savingThrowModifier(character, pending.ability) + (resistance.roll?.total ?? 0);
+    const modifier = savingThrowModifier(character, pending.ability, target) + (resistance.roll?.total ?? 0);
     const save = automaticFailure ? null :
       savingThrow({ modifier, dc, mode: combatSaveMode(target, pending.ability, pending.againstPoison ? "poison" : undefined) });
     const result = save ? `d20 ${save.natural}${formatModifier(modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}.`
@@ -4006,7 +4035,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       message = dmMessage(campaignId, departure.log);
     } else if (input.kind === "inspect-minor-illusion") {
       const result = inspectMinorIllusion(combat, actor, input.illusionId, input.method,
-        skillCheckModifier(character, "investigation"), undefined, input.useGuidance);
+        skillCheckModifier(character, "investigation", actor), undefined, input.useGuidance, reliableTalentMinimum(character, "investigation"));
       if (!result.ok) return { error: result.error };
       persistCombat(campaignId, result.state);
       message = {
@@ -4045,6 +4074,27 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       updateCharacter(updated);
       persistCombat(campaignId, { ...combat, turn: { ...turn, actionSurged: true } });
       message = dmMessage(campaignId, `${actor.name} uses Action Surge to gain another action.`);
+    } else if (input.kind === "wild-shape" || input.kind === "revert-wild-shape") {
+      const turn = combatTurn(combat);
+      const transforming = input.kind === "wild-shape";
+      const spent = transforming ? spendCombatAction(turn) : spendBonusAction(turn);
+      if (!spent.ok) return { error: spent.error };
+      if (!transforming && !actor.wildShape) return { error: "This hero is not in Wild Shape." };
+      const shape = transforming ? assumeWildShape(character, actor, input.form, combat.round) : undefined;
+      if (transforming && !shape) return { error: "Choose a Wild Shape form this druid can use and check the remaining uses." };
+      const changed = shape?.actor ?? revertWildShape(actor);
+      if (shape && shape.character !== character) updateCharacter(shape.character);
+      let next: CombatState = { ...combat, turn: spent.turn,
+        combatants: combat.combatants.map((candidate) => candidate.id === actor.id ? changed : candidate) };
+      if (transforming) {
+        for (const target of combat.combatants) {
+          if (target.grapple?.sourceId === actor.id) next = releaseGrapple(next, actor, target.id) ?? next;
+        }
+      }
+      persistCombat(campaignId, next);
+      message = dmMessage(campaignId, `${actor.name} ${transforming
+        ? `takes ${wildShapeStats(changed)?.name} form with ${changed.hp} HP using Wild Shape.`
+        : "reverts from Wild Shape."}`);
     } else if (input.kind === "turn-undead") {
       const result = resolveTurnUndead(combat, character);
       if (!result.ok) return { error: result.error };
@@ -4065,10 +4115,10 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (healingBlocked(target)) return { error: "Chill Touch prevents that hero from regaining HP." };
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      const result = layOnHands(character, recipient, input.points);
+      const result = layOnHands(character, target.wildShape ? { ...recipient, hp: target.hp, maxHp: target.maxHp } : recipient, input.points);
       if (!result.ok) return { error: result.error };
       updateCharacter(result.caster);
-      if (result.target.id !== character.id) updateCharacter(result.target);
+      if (result.target.id !== character.id && !target.wildShape) updateCharacter(result.target);
       persistCombat(campaignId, {
         ...combat,
         turn: spent.turn,
@@ -4118,6 +4168,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         message = dmMessage(campaignId, `${actor.name} ${starting ? "enters a Rage" : `ends ${possessive} Rage`}.`);
       }
     } else if (input.kind === "second-wind" || input.kind === "drink-potion") {
+      if (actor.wildShape) return { error: "Revert from Wild Shape before using equipment." };
       if (healingBlocked(actor)) return { error: "Chill Touch prevents you from regaining HP." };
       const currentTurn = combatTurn(combat);
       const spent = input.kind === "second-wind" ? spendBonusAction(currentTurn) : spendCombatAction(currentTurn);
@@ -4186,8 +4237,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         message = dmMessage(campaignId, `${actor.name} distracts ${target.name}. The next ally to attack it has advantage before ${actor.name}’s next turn.`);
       } else {
         const guidance = spendRollCantrip(combat, actor.id, "guidance", input.useGuidance);
-        const modifier = skillCheckModifier(character, "perception") + (guidance.roll?.total ?? 0);
-        const { state, roll, found } = searchForHidden(guidance.state, actor, undefined, modifier);
+        const modifier = skillCheckModifier(character, "perception", actor) + (guidance.roll?.total ?? 0);
+        const { state, roll, found } = searchForHidden(guidance.state, actor, undefined, modifier, reliableTalentMinimum(character, "perception"));
         persistCombat(campaignId, { ...state, turn: spent.turn });
         message = {
           ...dmMessage(campaignId, `${actor.name} Searches (Perception ${roll.total}) and ${found.length
@@ -4399,6 +4450,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const regainedSurge = "regainedActionSurge" in result && result.regainedActionSurge;
   const regainedKi = "regainedKi" in result && result.regainedKi;
   const regainedChannelDivinity = "regainedChannelDivinity" in result && result.regainedChannelDivinity;
+  const regainedWildShape = "regainedWildShape" in result && result.regainedWildShape;
   const recoveredSlotLevels = "recoveredSlotLevels" in result ? result.recoveredSlotLevels : 0;
   const recovery = [
     regainedWind && " Second Wind is available again.",
@@ -4407,6 +4459,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     regainedSurge && " Action Surge uses are restored.",
     regainedKi && " Ki points are restored.",
     regainedChannelDivinity && " Channel Divinity uses are restored.",
+    regainedWildShape && " Wild Shape uses are restored.",
     recoveredSlotLevels ? ` Arcane Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
   ].filter(Boolean).join("");
   const healing = input.kind !== "equip" && (hpRestored > 0 || !recovery) ? ` and regains ${hpRestored} HP` : "";

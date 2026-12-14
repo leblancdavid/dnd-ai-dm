@@ -1,6 +1,7 @@
 import { CAMPAIGN_CREATION_STREAM } from "@dnd/shared";
 import type {
   AbilityIncreaseInput,
+  ChooseExpertiseInput,
   AnswerDecisionInput,
   AwardXpResponse,
   CampaignCreationEvent,
@@ -416,6 +417,13 @@ export const api = {
   takeFeat: (token: string, characterId: string, input: TakeFeatInput) =>
     request<Character>(
       `/api/table/characters/${encodeURIComponent(characterId)}/feat`,
+      { method: "POST", body: JSON.stringify(input) },
+      token,
+    ),
+
+  chooseExpertise: (token: string, characterId: string, input: ChooseExpertiseInput) =>
+    request<Character>(
+      `/api/table/characters/${encodeURIComponent(characterId)}/expertise`,
       { method: "POST", body: JSON.stringify(input) },
       token,
     ),

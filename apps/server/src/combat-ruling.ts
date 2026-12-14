@@ -23,10 +23,14 @@ import {
   describeDamageEffects,
   formatModifier,
   heroDifficultyClass,
+  jackOfAllTradesBonus,
+  reliableTalentMinimum,
   resolveCombatDamage,
   savingThrow,
   savingThrowModifier,
+  skillCheckModifier,
   spendCombatAction,
+  wildShapeAbilityModifier,
 } from "@dnd/rules-engine";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { env } from "./env";
@@ -88,15 +92,17 @@ export function resolveCombatRuling(
     const ability = skill ? SKILL_ABILITY[skill] : input.ability;
     dc = heroDifficultyClass(input.dc, difficulty);
     if (input.kind === "check") {
-      const modifier = abilityModifier(character.abilities[ability]) +
-        (skill && character.skills.includes(skill) ? character.proficiencyBonus : 0);
-      roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability) });
+      const modifier = skill ? skillCheckModifier(character, skill, actor)
+        : (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + jackOfAllTradesBonus(character);
+      const minimumFace = skill ? reliableTalentMinimum(character, skill) : undefined;
+      roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability), minimumFace });
     } else if (!automaticallyFailsCombatSave(actor, ability)) {
-      roll = savingThrow({ modifier: savingThrowModifier(character, ability), dc, mode: combatSaveMode(actor, ability) });
+      roll = savingThrow({ modifier: savingThrowModifier(character, ability, actor), dc, mode: combatSaveMode(actor, ability) });
     }
     success = roll?.success ?? false;
     const label = skill ? SKILL_LABELS[skill] : ABILITY_LABELS[ability];
-    const result = roll ? `d20 ${roll.natural}${formatModifier(roll.modifier)} = ${roll.total}` : "automatically fails";
+    const adjustment = roll?.effectiveFace !== undefined ? ` (Reliable Talent: ${roll.effectiveFace})` : "";
+    const result = roll ? `d20 ${roll.natural}${adjustment}${formatModifier(roll.modifier)} = ${roll.total}` : "automatically fails";
     summary = `${actor.name} — ${label} ${input.kind}: ${result} vs DC ${dc} — ${success ? "SUCCESS" : "FAILURE"}.`;
   }
 

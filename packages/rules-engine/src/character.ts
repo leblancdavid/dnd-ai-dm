@@ -3,6 +3,7 @@ import { abilityModifier, parseDice, proficiencyBonus, rollDice, type Rng, defau
 import { FEATS, featHpBonus } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
+import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 
 export interface WeaponPreset {
   name: string;
@@ -94,9 +95,18 @@ export function canUseMartialArts(character: Pick<Character, "className" | "supp
 
 export function characterWeapon(
   character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage">,
-  actor?: Pick<Combatant, "shillelagh">,
+  actor?: Pick<Combatant, "shillelagh" | "wildShape">,
   unarmed = false,
 ) {
+  const form = wildShapeStats(actor);
+  const naturalDamage = form && parseDice(form.damage);
+  if (form && naturalDamage) {
+    const weapon: WeaponPreset = {
+      name: form.meleeName ?? "Natural Attack", damage: `${naturalDamage.count}d${naturalDamage.sides}`,
+      damageType: form.damageType, ability: "str",
+    };
+    return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus, magical: false, heavyDisadvantage: false };
+  }
   const equipped = character.supplies?.equipment?.weapon;
   const martialArts = canUseMartialArts(character);
   const martialArtsSides = character.level >= 17 ? 10 : character.level >= 11 ? 8 : character.level >= 5 ? 6 : 4;
@@ -596,12 +606,13 @@ export interface SaveProficient {
 export function savingThrowModifier(
   character: SaveProficient,
   ability: Ability,
+  actor?: Pick<Combatant, "wildShape">,
 ): number {
   const proficient = CLASS_PRESETS[character.className].saveProficiencies.includes(
     ability,
   );
   return (
-    abilityModifier(character.abilities[ability]) +
+    (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
     (proficient ? character.proficiencyBonus : 0)
   );
 }

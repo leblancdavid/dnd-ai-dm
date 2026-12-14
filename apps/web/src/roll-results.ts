@@ -10,6 +10,7 @@ export interface DiceResult {
   total: number;
   outcome?: string;
   discarded?: number;
+  effectiveFace?: number;
   mode?: "advantage" | "disadvantage";
 }
 
@@ -39,6 +40,7 @@ function diceResult(label: string, value: unknown): DiceResult | undefined {
     modifier: roll.modifier,
     total: roll.total,
     discarded,
+    effectiveFace: typeof roll.effectiveFace === "number" ? roll.effectiveFace : undefined,
     mode,
   };
 }

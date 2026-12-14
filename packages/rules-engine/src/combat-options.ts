@@ -53,7 +53,7 @@ export function combatEnemyActions(state: CombatState, character: Character, act
       note: longRange ? "Long range imposes disadvantage."
         : weapon.range && threatened ? "A nearby enemy imposes disadvantage." : null,
     },
-    ...characterSpells(character)
+    ...(actor.wildShape ? [] : characterSpells(character))
       .filter((spell) => supportsCombatSpell(spell) && !spellUsesZones(spell) && (!spell.group || spell.group.kind === "darts") &&
         spell.resolution !== "heal" && spell.resolution !== "restore" && spell.resolution !== "stabilize" && spell.resolution !== "ward")
       .map((spell) => {

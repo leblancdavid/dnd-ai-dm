@@ -32,6 +32,11 @@ export function characterClassAbilityHelp(character: Character) {
       break;
     case "bard":
       add("Bardic Inspiration", classAbilityHelp.inspiration(level));
+      if (level >= 2) add("Jack of All Trades", "Add half your proficiency bonus, rounded down, to untrained ability checks, including initiative.");
+      if (level >= 3) add("Expertise", "Double your proficiency bonus for two chosen skill proficiencies. Choose two more at level 10.");
+      break;
+    case "druid":
+      if (level >= 2) add("Wild Shape", "Spend an action and one use to take a beast form in combat. The form has its own hit points. You can revert as a bonus action, and either rest restores uses.");
       break;
     case "fighter":
       add("Second Wind", classAbilityHelp.secondWind(level));
@@ -53,6 +58,8 @@ export function characterClassAbilityHelp(character: Character) {
       if (level >= 2) add("Divine Smite", classAbilityHelp.divineSmite);
       break;
     case "rogue":
+      add("Expertise", "Double your proficiency bonus for two chosen skill proficiencies. Choose two more at level 6.");
+      if (level >= 11) add("Reliable Talent", "Treat any d20 roll of 9 or lower as a 10 when you make a proficient ability check.");
       add("Sneak Attack", `Once per turn, deal an extra ${Math.ceil(level / 2)}d6 damage on a hit with a finesse or ranged weapon if you have advantage, or if an eligible ally is within 5 feet of the target. The attack can’t have disadvantage.`);
       if (level >= 2) add("Cunning Action", classAbilityHelp.cunningAction);
       if (level >= 5) add("Uncanny Dodge", classAbilityHelp.uncannyDodge);

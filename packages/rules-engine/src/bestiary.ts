@@ -1,4 +1,5 @@
 import type { Ability, Combatant, DamageType, SpellKey } from "@dnd/shared";
+import { abilityModifier } from "./dice";
 import type { DirectionalArea } from "./encounter-layout";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
 import { REVIEWED_SRD_MONSTERS } from "./srd-monsters-reviewed";
@@ -348,11 +349,12 @@ export const BESTIARY = {
     attackBonus: 4,
     damage: "2d4+2",
     damageType: "piercing",
+    meleeName: "Bite",
     knockdownDc: 11,
     xp: 50,
     blurb: "Pack Tactics. A creature hit by its bite must pass a DC 11 Strength save or fall prone.",
     packTactics: true,
-    saves: { dex: 2, wis: 1 },
+    saves: { dex: 2, con: 1, wis: 1 },
   },
   bandit: {
     creatureType: "humanoid",
@@ -665,6 +667,18 @@ export function isMonsterKey(value: string): value is MonsterKey {
 export function monsterStats(target: Pick<Combatant, "kind" | "monsterKind">): Monster | undefined {
   return target.kind === "monster" && target.monsterKind && isMonsterKey(target.monsterKind)
     ? BESTIARY[target.monsterKind] : undefined;
+}
+
+export function wildShapeStats(target?: Pick<Combatant, "wildShape">): Monster | undefined {
+  return target?.wildShape ? BESTIARY[target.wildShape.form] : undefined;
+}
+
+export function wildShapeAbilityModifier(target: Pick<Combatant, "wildShape"> | undefined, ability: Ability): number | undefined {
+  const form = wildShapeStats(target);
+  if (!form) return;
+  if (ability === "str") return abilityModifier(form.strength);
+  if (ability === "dex") return abilityModifier(form.dex);
+  if (ability === "con") return form.saves?.con;
 }
 
 export function isUndeadOrConstruct(target: Combatant): boolean {

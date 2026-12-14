@@ -1,6 +1,7 @@
-import type { Character, Combatant, LifeState } from "@dnd/shared";
-import { abilityModifier, defaultRng, rollD20, rollDie, type Rng } from "./dice";
+import type { Combatant, LifeState } from "@dnd/shared";
+import { defaultRng, rollD20, rollDie, type Rng } from "./dice";
 import { monsterStats } from "./bestiary";
+import { reliableTalentMinimum, skillCheckModifier, type SkilledCharacter } from "./skills";
 
 interface Vitality extends Partial<Pick<Combatant, "kind" | "monsterKind">> {
   hp: number;
@@ -84,14 +85,13 @@ export function describeDeathSave(name: string, natural: number, target: Vitalit
 }
 
 export function tryStabilize<T extends Vitality>(
-  medic: Pick<Character, "abilities" | "skills" | "proficiencyBonus">,
+  medic: SkilledCharacter,
   target: T,
   rng: Rng = defaultRng,
 ) {
   if (!isDying(target)) return null;
-  const modifier = abilityModifier(medic.abilities.wis) +
-    (medic.skills.includes("medicine") ? medic.proficiencyBonus : 0);
-  const roll = rollD20(modifier, "normal", rng);
+  const modifier = skillCheckModifier(medic, "medicine");
+  const roll = rollD20(modifier, "normal", rng, reliableTalentMinimum(medic, "medicine"));
   const dc = 10;
   const success = roll.total >= dc;
   const next = success ? stabilizeHero(target) ?? target : target;

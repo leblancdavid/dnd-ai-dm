@@ -123,6 +123,7 @@ import {
   savingThrow,
   savingThrowModifier,
   skillCheckModifier,
+  reliableTalentMinimum,
   rageDamage,
   sneakAttackDice,
   divineSmiteDice,
@@ -235,11 +236,12 @@ export function resolveSkillCheck(
   character: Character, input: SkillCheck, difficulty?: CampaignDifficulty, combatant?: Combatant | null,
 ) {
   const { skill, dc: baseDc, reason, advantage, disadvantage } = input;
-  const modifier = skillCheckModifier(character, skill);
+  const modifier = skillCheckModifier(character, skill, combatant ?? undefined);
   const dc = heroDifficultyClass(baseDc, difficulty);
   const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage, disadvantage);
-  const check = abilityCheck({ modifier, dc, mode });
-  const natural = check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
+  const check = abilityCheck({ modifier, dc, mode, minimumFace: reliableTalentMinimum(character, skill) });
+  const natural = check.effectiveFace !== undefined ? ` (Reliable Talent: ${check.effectiveFace})`
+    : check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
   return {
     ok: true,
     summary: `${character.name} — ${SKILL_LABELS[skill]} check for "${reason}": d20 ${check.natural}${natural}${formatModifier(modifier)} = ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
@@ -287,7 +289,7 @@ export function buildTools(
   const saveModifierFor = (combatant: Combatant, ability: Ability): number => {
     if (combatant.kind === "pc") {
       const character = findCharacter(combatant.id);
-      return character ? savingThrowModifier(character, ability) : 0;
+      return character ? savingThrowModifier(character, ability, combatant) : 0;
     }
     if (combatant.monsterKind && isMonsterKey(combatant.monsterKind)) {
       const saves: Partial<Record<Ability, number>> =
@@ -512,11 +514,11 @@ export function buildTools(
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the save." : "No eligible character for this save; use the acting character.");
         }
 
-        const modifier = savingThrowModifier(character, ability);
+        const target = findCombatant(character.id);
+        const modifier = savingThrowModifier(character, ability, target ?? undefined);
         const proficient =
           CLASS_PRESETS[character.className].saveProficiencies.includes(ability);
         const dc = heroDifficultyClass(baseDc, ctx.difficulty);
-        const target = findCombatant(character.id);
         if (automaticallyFailsCombatSave(target, ability)) {
           return ok(`${character.name} automatically fails the ${ABILITY_LABELS[ability]} save for "${reason}" (DC ${dc}).`,
             { save: null, dc, success: false, modifier, proficient });
@@ -1116,6 +1118,7 @@ export function buildTools(
           }
           if (!current || !canTakeCombatAction(current)) return fail("The caster cannot act on this turn.");
           if (current.rage) return fail("A raging character cannot cast spells.");
+          if (current.wildShape) return fail("Revert from Wild Shape before casting a spell.");
           const turn = combatTurn(combat);
           const pending = turn.pendingAttack;
           const damageId = options?.spellAttack?.damageId;
@@ -1749,10 +1752,10 @@ export function buildTools(
         const { state: next, outcome, conditionSaves, legendaryAttacks } = advanceTurn(combat, ctx.rng, ctx.difficulty,
           (target, ability) => {
             const character = findCharacter(target.id);
-            return character ? savingThrowModifier(character, ability) : 0;
+            return character ? savingThrowModifier(character, ability, target) : 0;
           });
         for (const combatant of next.combatants) {
-          if (combatant.kind !== "pc") continue;
+          if (combatant.kind !== "pc" || combatant.wildShape) continue;
           const character = findCharacter(combatant.id);
           if (character && (character.hp !== combatant.hp || !equalLife(character, combatant))) {
             ctx.saveCharacter({ ...character, hp: combatant.hp, life: combatant.life });
@@ -1799,7 +1802,7 @@ export function buildTools(
         const combat = ctx.combat;
         if (!combat?.active) return fail("There is no active combat.");
         for (const combatant of combat.combatants) {
-          if (combatant.kind !== "pc") continue;
+          if (combatant.kind !== "pc" || combatant.wildShape) continue;
           const character = findCharacter(combatant.id);
           if (character && (character.hp !== combatant.hp || !equalLife(character, combatant))) {
             ctx.saveCharacter({ ...character, hp: combatant.hp, life: combatant.life });

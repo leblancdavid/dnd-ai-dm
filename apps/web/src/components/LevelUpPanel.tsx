@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { Character } from "@dnd/shared";
-import { pendingAbilityIncreases } from "@dnd/rules-engine";
+import { pendingAbilityIncreases, pendingExpertise } from "@dnd/rules-engine";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
+import ExpertisePanel from "./ExpertisePanel";
 
 interface Props {
   token: string;
@@ -19,7 +20,7 @@ export default function LevelUpPanel({
   onError,
 }: Props) {
   const pending = characters.filter(
-    (character) => pendingAbilityIncreases(character) > 0,
+    (character) => pendingAbilityIncreases(character) > 0 || pendingExpertise(character) > 0,
   );
   const [selectedId, setSelectedId] = useState(pending[0]?.id ?? "");
 
@@ -59,12 +60,10 @@ export default function LevelUpPanel({
         </label>
       )}
 
-      <LevelUpChoicePanel
-        key={selected.id}
-        token={token}
-        character={selected}
-        onError={onError}
-      />
+      {pendingAbilityIncreases(selected) > 0 &&
+        <LevelUpChoicePanel key={selected.id} token={token} character={selected} onError={onError} />}
+      {pendingExpertise(selected) > 0 &&
+        <ExpertisePanel key={`expertise-${selected.id}`} token={token} character={selected} onError={onError} />}
     </section>
   );
 }
