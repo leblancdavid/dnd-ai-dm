@@ -114,7 +114,7 @@ test("story accordions explain saved checks and notes in table language", async 
   const history = page.locator("#view-History");
   const check = history.locator(".tool-chip").filter({ hasText: "Ability check" });
   const checkHeading = check.locator("summary");
-  await expect(checkHeading).toContainText("Check · d20+1");
+  await expect(checkHeading).toContainText("Survival check · d20+1");
   await checkHeading.focus();
   await checkHeading.press("Enter");
   await expect(check.getByText(reason, { exact: true })).toBeVisible();
@@ -581,6 +581,65 @@ test("an exploration check opens a roll dialog and uses the character sheet modi
   await page.getByRole("button", { name: "Expand transcript" }).click();
   await expect(page.getByText("Scout rolls Athletics.")).toBeVisible();
   await expect(overlay).toBeHidden();
+});
+
+test("the DM sees public player dice live in both views and private dice stay off the stream", async ({ page, request }) => {
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A riverside inn", tone: "eerie" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Scout" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  await json(await request.post("/api/table/characters", {
+    headers, data: { name: "Scout", className: "fighter", ancestry: "Human" },
+  }));
+  await openTable(page, host);
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+
+  const table = () => request.get("/api/table", { headers }).then(json<TableState>);
+  const pendingDecision = async (skill?: string) => {
+    await expect.poll(async () => {
+      const { turn, play } = await table();
+      const decision = play.session.decision;
+      return turn.mode !== "resolving" && Boolean(decision) && decision?.skillCheck?.skill === skill;
+    }).toBe(true);
+    return (await table()).play.session.decision!.id;
+  };
+  const answer = async (id: string, data: object) =>
+    json<{ rollMessage?: { toolEvents: { result: { check: { natural: number; total: number } } }[] } }>(
+      await request.post(`/api/table/decisions/${id}/answer`, { headers, data }),
+    );
+  const overlay = page.locator(".dice-overlay");
+  const checkOnDm = async (content: string, skill: "Athletics" | "Investigation") => {
+    await answer(await pendingDecision(), { kind: "custom", content });
+    const { rollMessage } = await answer(await pendingDecision(skill.toLowerCase()), { kind: "roll" });
+    const { natural, total } = rollMessage!.toolEvents[0].result.check;
+    await expect(overlay.getByText(`Scout · ${skill} check`, { exact: true })).toBeVisible();
+    await expect(overlay.locator(".dice-overlay-result .dice-equation strong")).toHaveText(String(total));
+    await expect(overlay.locator(".dice-piece text")).toHaveText(String(natural));
+    return total;
+  };
+
+  await checkOnDm("I swim across the raging river.", "Athletics");
+  await expect(overlay).toBeHidden();
+  await page.getByRole("button", { name: "Stream mode", exact: true }).click();
+  const total = await checkOnDm("I search the room for clues.", "Investigation");
+  const latest = page.getByRole("region", { name: "Latest player roll" });
+  await expect(latest.locator(".roll-result strong")).toHaveText(`= ${total}`);
+  await expect(overlay).toBeHidden();
+
+  await answer(await pendingDecision(), { kind: "custom", content: "I hide the amber key in my boot.", secret: true });
+  await pendingDecision();
+  const hostState = await json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  expect(hostState.messages.some(({ privateTo, toolEvents }) =>
+    privateTo && toolEvents.some(({ name }) => name === "roll_dice"))).toBe(true);
+  await expect(page.getByText(/amber key/)).toHaveCount(0);
+  await expect(overlay).toBeHidden();
+  await expect(latest.locator(".roll-result strong")).toHaveText(`= ${total}`);
 });
 
 test("a local table reveals prose with DM audio and waits for it before showing prompts", async ({

@@ -583,6 +583,17 @@ function broadcastMessage(message: ChatMessage): void {
     canReadMessage(playerId, role, message.privateTo) ? { type: "message", message } : null);
 }
 
+function broadcastPlayerRoll(message: ChatMessage, characterName: string): void {
+  if (message.privateTo || !message.toolEvents.length) return;
+  const event: TableEvent = {
+    type: "player-roll",
+    messageId: message.id,
+    characterName,
+    toolEvents: message.toolEvents.map(playerToolEvent),
+  };
+  broadcast(message.campaignId, ({ role }) => role === "dm" ? event : null);
+}
+
 function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): CampaignPlayView {
   const area = play.plan?.areas.find(({ id }) => id === play.plan?.openingAreaId);
   const progress = campaignProgress(play);
@@ -2624,6 +2635,7 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     message.toolEvents.push({ name: "ability_check", input: { characterId, ...check }, result });
     play.session.decision = null;
     commitPlayUpdate(campaignId, play, message);
+    broadcastPlayerRoll(message, hero.name);
     void runTurnChain(
       campaignId,
       "Continue the submitted actions using the recorded checks. Narrate their consequences and resolve any other intentions that have not been resolved. Do not repeat the opening description of the round's intentions.",
@@ -3751,6 +3763,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       insertCombatMessage(message, combat);
     });
     publishCombatMessages(campaignId, [message], next);
+    if (auth.player.role === "player") broadcastPlayerRoll(message, character.name);
     broadcastState(campaignId);
     return { ok: true, turn: computeTurn(campaignId), rollMessage: { id: message.id, toolEvents: message.toolEvents } };
   }
@@ -3795,6 +3808,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     });
     if (!applied.ok) return reply.code(409).send({ error: applied.error });
     publishCombatMessages(campaignId, applied.messages, applied.state, applied.outcome);
+    if (auth.player.role === "player") broadcastPlayerRoll(applied.message, character.name);
     void runAutomaticTurns(campaignId, combatTurn(combat).id);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
@@ -4321,6 +4335,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   });
   if ("error" in applied) return reply.code(409).send({ error: applied.error });
   publishCombatMessages(campaignId, applied.messages, applied.state, applied.outcome);
+  if (auth.player.role === "player" && input.kind !== "end-turn") broadcastPlayerRoll(applied.message, actor.name);
   void runAutomaticTurns(campaignId, combatTurn(combat).id);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
@@ -4404,7 +4419,8 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     insertMessage(message);
     touchCampaign(campaignId);
   });
-  broadcast(campaignId, { type: "message", message });
+  broadcastMessage(message);
+  if (auth.player.role === "player") broadcastPlayerRoll(message, character.name);
   broadcastState(campaignId);
   return result.target;
 });

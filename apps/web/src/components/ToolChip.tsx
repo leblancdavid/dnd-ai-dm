@@ -1,7 +1,7 @@
 import type { ToolEvent } from "@dnd/shared";
 import { toolDetails, toolLabel } from "../format";
 import { toolDice } from "../roll-results";
-import DieIcon from "./DieIcon";
+import RollResults from "./RollResults";
 
 export default function ToolChip({ event }: { event: ToolEvent }) {
   const pending = event.result == null;
@@ -19,20 +19,7 @@ export default function ToolChip({ event }: { event: ToolEvent }) {
       {pending ? <span className="tool-brief">Resolving…</span>
         : summary && <span className="tool-brief tool-preview">{summary}</span>}
       {expandable && <span className="tool-chevron" aria-hidden="true" />}
-      {dice.length > 0 && (
-        <span className="roll-results">
-          {dice.map(({ label, expression, sides, faces, discarded, mode, total }, index) => (
-            <span className="roll-result" key={index}>
-              <span><DieIcon sides={sides} className="roll-die-icon" />{label} · {expression}{mode && ` (${mode})`}:</span>
-              {faces.map((face, die) => <span className="roll-face" key={die}>{face}</span>)}
-              {discarded !== undefined && (
-                <span className="roll-face roll-discarded">{discarded} discarded</span>
-              )}
-              <strong>= {total}</strong>
-            </span>
-          ))}
-        </span>
-      )}
+      {dice.length > 0 && <RollResults dice={dice} />}
     </>
   );
 

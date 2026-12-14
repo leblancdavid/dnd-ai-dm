@@ -66,6 +66,7 @@ import PartyPanel from "./PartyPanel";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
 import RequestCombatSave from "./RequestCombatSave";
+import RollResults from "./RollResults";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
 import StartCombatPanel from "./StartCombatPanel";
@@ -79,6 +80,7 @@ interface Props {
 }
 
 type Connection = "connecting" | "live" | "reconnecting";
+type PlayerRoll = { id: string; characterName: string; dice: DiceResult[] };
 const tableTabs = ["Story", "History", "Character", "Journal", "Host", "Settings"] as const;
 const narratorVoiceKey = "lorekeeper.narratorVoice";
 const readAloudKey = "lorekeeper.readAloud";
@@ -140,6 +142,11 @@ export default function TableView({ session, onLeave }: Props) {
   const [busy, setBusy] = useState(false);
   const [roll, setRoll] = useState<{ id: string; dice: DiceResult[] } | null>(null);
   const dismissRoll = useCallback((id: string) => setRoll((current) => current?.id === id ? null : current), []);
+  const [playerRolls, setPlayerRolls] = useState<{ pending: PlayerRoll[]; latest?: PlayerRoll }>({ pending: [] });
+  const dismissPlayerRoll = useCallback((id: string) => setPlayerRolls((current) => {
+    const [latest, ...pending] = current.pending;
+    return latest?.id === id ? { latest, pending } : current;
+  }), []);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
   const [transcriptDrawer, setTranscriptDrawer] = useState<{
@@ -316,6 +323,7 @@ export default function TableView({ session, onLeave }: Props) {
             setSpeaking(null);
             setQueuedNarration(new Set());
             setDraft(null);
+            setPlayerRolls({ pending: [] });
           }
           storyRunRef.current = storyRun;
           setState(event.state);
@@ -426,6 +434,14 @@ export default function TableView({ session, onLeave }: Props) {
               playback?.supplySavedParts([]);
               if (!spokenRef.current.has(messageId)) acknowledge?.();
             }
+          }
+          break;
+        }
+        case "player-roll": {
+          const dice = event.toolEvents.flatMap(toolDice).filter(({ faces }) => faces.length > 0);
+          if (dice.length) {
+            const next = { id: event.messageId, characterName: event.characterName, dice };
+            setPlayerRolls((current) => ({ ...current, pending: [...current.pending, next] }));
           }
           break;
         }
@@ -847,11 +863,10 @@ export default function TableView({ session, onLeave }: Props) {
     }
   };
 
-  const presentRoll = (message: Pick<ChatMessage, "id" | "toolEvents"> | undefined, label?: string) => {
+  const presentRoll = (message: Pick<ChatMessage, "id" | "toolEvents"> | undefined) => {
     if (!message) return;
     const dice = message.toolEvents.flatMap(toolDice).filter(({ faces }) => faces.length > 0);
     if (!dice.length) return;
-    if (label) dice[0] = { ...dice[0], label };
     setRoll({ id: message.id, dice });
   };
 
@@ -1201,6 +1216,11 @@ export default function TableView({ session, onLeave }: Props) {
     </header>
   );
 
+  const playerRoll = playerRolls.pending[0];
+  const playerRollOverlay = playerRoll && <DiceRollOverlay key={playerRoll.id} id={playerRoll.id}
+    rolls={playerRoll.dice} characterName={playerRoll.characterName} onDismiss={dismissPlayerRoll} />;
+  const latestPlayerRoll = playerRolls.latest;
+
   if (streamMode) {
     return (
       <div className="page table-page table-page-stream">
@@ -1241,8 +1261,17 @@ export default function TableView({ session, onLeave }: Props) {
           )}
           {inLobby ? inviteCard : (
             <StreamStory key={campaignSession.storyRun} messages={state.messages.filter(({ privateTo }) => !privateTo)}
-              combat={combat} draft={draft} playback={storyPlayback} token={session.token} footer={campaignResult}>{narrationControls}</StreamStory>
+              combat={combat} draft={draft} playback={storyPlayback} token={session.token} footer={campaignResult}>
+              {narrationControls}
+              {latestPlayerRoll && (
+                <section className="panel" aria-label="Latest player roll">
+                  <header className="panel-head"><h2>{latestPlayerRoll.characterName} · Latest roll</h2></header>
+                  <RollResults dice={latestPlayerRoll.dice} />
+                </section>
+              )}
+            </StreamStory>
           )}
+          {playerRollOverlay}
         </main>
       </div>
     );
@@ -1351,7 +1380,7 @@ export default function TableView({ session, onLeave }: Props) {
                 <button type="button" className="primary-button" disabled={busy || connection !== "live"}
                   onClick={() => void runControl(async () => {
                     const { rollMessage } = await api.answerDecision(session.token, decision.id, { kind: "roll" });
-                    presentRoll(rollMessage, `${skillLabel} check`);
+                    presentRoll(rollMessage);
                   })}>
                   {busy ? "Rolling…" : `Roll ${skillLabel}`}
                 </button>
@@ -1359,7 +1388,7 @@ export default function TableView({ session, onLeave }: Props) {
             </div>
           </PromptDialog>
         )}
-        {roll && <DiceRollOverlay key={roll.id} id={roll.id} rolls={roll.dice} onDismiss={dismissRoll} />}
+        {playerRollOverlay ?? (roll && <DiceRollOverlay key={roll.id} id={roll.id} rolls={roll.dice} onDismiss={dismissRoll} />)}
 
         {inLobby ? (
           <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"} className="table-panels">

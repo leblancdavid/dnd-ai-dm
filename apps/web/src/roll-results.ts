@@ -1,5 +1,5 @@
 import { formatModifier, parseDice } from "@dnd/rules-engine";
-import type { ToolEvent } from "@dnd/shared";
+import { SKILL_LABELS, type Skill, type ToolEvent } from "@dnd/shared";
 
 export interface DiceResult {
   label: string;
@@ -42,7 +42,7 @@ function diceResult(label: string, value: unknown): DiceResult | undefined {
   };
 }
 
-export function toolDice({ name, result }: ToolEvent): DiceResult[] {
+export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   const data = record(result);
   if (!data || data.ok === false || typeof data.error === "string") return [];
 
@@ -59,7 +59,10 @@ export function toolDice({ name, result }: ToolEvent): DiceResult[] {
 
   const attack = record(data.attack);
   if (!data.attackAlreadyRolled) add("Attack", attack?.attack ?? attack);
-  add("Check", data.check);
+  const skill = record(input)?.skill;
+  const checkLabel = typeof skill === "string" && Object.hasOwn(SKILL_LABELS, skill)
+    ? `${SKILL_LABELS[skill as Skill]} check` : "Check";
+  add(checkLabel, data.check);
   add("Opposed check", data.opposition);
   add("Save", data.save);
   add("Undead Fortitude", data.fortitude ?? record(data.damage)?.fortitude);

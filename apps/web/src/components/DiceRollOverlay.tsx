@@ -20,9 +20,10 @@ function RollEquation({ roll }: { roll: DiceResult }) {
   );
 }
 
-export default function DiceRollOverlay({ id, rolls, onDismiss }: {
+export default function DiceRollOverlay({ id, rolls, characterName, onDismiss }: {
   id: string;
   rolls: DiceResult[];
+  characterName?: string;
   onDismiss: (id: string) => void;
 }) {
   const [reduceMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -48,14 +49,14 @@ export default function DiceRollOverlay({ id, rolls, onDismiss }: {
   const face = settled ? primary.faces[0] : 1 + Math.floor(tumbleFaces[frame % tumbleFaces.length] * primary.sides);
   return (
     <div className={`dice-overlay${settled ? " dice-overlay-settled" : ""}`}>
-      <div className="dice-overlay-title">{primary.label}</div>
+      <div className="dice-overlay-title">{characterName ? `${characterName} · ${primary.label}` : primary.label}</div>
       <div className="dice-stage" aria-hidden="true">
         <DieIcon className="dice-piece" sides={primary.sides} face={face} />
       </div>
       <div className="dice-overlay-result" role="status" aria-atomic="true">
         {settled ? (
           <>
-            <div className="dice-result-label">{primary.label} · {primary.expression}</div>
+            <div className="dice-result-label">{characterName && `${characterName} · `}{primary.label} · {primary.expression}</div>
             <RollEquation roll={primary} />
             {extra.length > 0 && (
               <div className="dice-extra">
@@ -66,7 +67,7 @@ export default function DiceRollOverlay({ id, rolls, onDismiss }: {
                     <RollEquation roll={roll} />
                   </div>
                 ))}
-                {extra.length > 2 && <small>More rolls in the story log</small>}
+                {extra.length > 2 && <small>More rolls {characterName ? "in the roll results" : "in the story log"}</small>}
               </div>
             )}
           </>

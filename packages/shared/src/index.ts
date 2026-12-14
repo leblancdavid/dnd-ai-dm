@@ -1162,6 +1162,7 @@ export type DmEvent =
 export type TableEvent =
   | { type: "snapshot"; state: TableState }
   | { type: "message"; message: ChatMessage; updated?: boolean }
+  | { type: "player-roll"; messageId: string; characterName: string; toolEvents: ToolEvent[] }
   | { type: "narration-draft"; messageId: string; part: number; text: string }
   | { type: "narration-clip"; clip: NarrationClip; elapsedMs?: number }
   | { type: "scene-image"; messageId: string; draft?: true }
