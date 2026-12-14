@@ -75,6 +75,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
   await expect(level).toHaveValue("5");
   await expect(level).not.toBeEditable();
   await expect(name).toHaveValue(halfElfName);
+  await expect(page.getByText(/^Starting gear: Quarterstaff.*Spellbook.*Potion of Healing/)).toBeVisible();
   const created = page.waitForResponse((response) =>
     response.url().endsWith("/api/table/characters") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Create character", exact: true }).click();
@@ -89,6 +90,7 @@ test("quick build saves a higher-level caster without manual choices", async ({ 
     proficiencyBonus: 3,
     asiTaken: 1,
     abilities: { int: 18 },
+    supplies: { healingPotions: 1, equipment: { weapon: "quarterstaff", armor: null } },
     backstory: expect.stringMatching(/\S/),
     profile: { appearance: expect.stringMatching(/\S/), background: expect.stringMatching(/\S/) },
   });

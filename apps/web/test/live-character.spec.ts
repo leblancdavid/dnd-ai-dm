@@ -582,6 +582,7 @@ test("offensive spells default to the closest eligible enemy and allow an overri
   const far = state.combat!.combatants.find(({ zoneId }) => zoneId === "enemy")!;
   const actions = page.getByRole("form", { name: "Combat actions" });
   const target = actions.getByRole("combobox", { name: "Target", exact: true });
+  await expect(target).toHaveValue("");
 
   await actions.getByRole("button", { name: "Spells", exact: true }).click();
   const spell = actions.getByRole("combobox", { name: "Spell", exact: true });
