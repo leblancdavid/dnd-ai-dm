@@ -1,4 +1,4 @@
-import { randomInt, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
@@ -2352,6 +2352,38 @@ app.patch("/api/table/ready", async (request, reply) => {
   return reply.code(204).send();
 });
 
+function sessionRecapSnapshot(campaignId: string, play: CampaignPlay) {
+  const progress = campaignProgress(play);
+  const combat = getCombat(campaignId);
+  const decision = play.session.decision;
+  return {
+    number: play.session.number,
+    pausedAt: new Date().toISOString(),
+    location: play.plan?.areas.find(({ id }) => id === progress.currentAreaId)?.name ?? null,
+    openQuests: progress.quests.filter(({ status }) => status === "active").map(({ title }) => title),
+    pendingDecision: decision?.question ?? null,
+    ...(decision?.playerId === null && !decision.scene && !decision.targeted ? { partyDecision: true as const } : {}),
+    combatRound: combat?.active ? combat.round : null,
+    latestOutcome: progress.exploration.at(-1)?.text ?? null,
+  };
+}
+
+function publicRecapPreview(recap: ReturnType<typeof sessionRecapSnapshot>) {
+  const { pausedAt, ...fields } = recap;
+  const publicFields = { ...fields, pendingDecision: recap.partyDecision ? recap.pendingDecision : null };
+  const reviewId = createHash("sha256").update(JSON.stringify(publicFields)).digest("hex");
+  return { ...publicFields, pausedAt, reviewId };
+}
+
+app.get("/api/table/session/recap-preview", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the host can preview the session recap." });
+  const play = getCampaignPlay(auth.campaign.id);
+  if (play.session.status !== "active") return reply.code(409).send({ error: "Only an active session can be paused." });
+  return publicRecapPreview(sessionRecapSnapshot(auth.campaign.id, play));
+});
+
 app.patch("/api/table/session", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -2362,7 +2394,10 @@ app.patch("/api/table/session", async (request, reply) => {
   if (resolving.has(campaignId)) {
     return reply.code(409).send({ error: "Wait for the current action to resolve." });
   }
-  const { status } = z.object({ status: z.enum(["active", "paused"]) }).parse(request.body);
+  const { status, recapReviewId } = z.object({
+    status: z.enum(["active", "paused"]),
+    recapReviewId: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  }).parse(request.body);
   const play = getCampaignPlay(campaignId);
   if (play.session.status === "lobby") {
     if (status === "active") {
@@ -2374,20 +2409,12 @@ app.patch("/api/table/session", async (request, reply) => {
   }
   if (status !== play.session.status) {
     const { number, recaps } = play.session;
-    const progress = campaignProgress(play);
     const activeCombat = getCombat(campaignId);
-    const recap = recaps?.find((recap) => recap.number === number) ?? {
-      number,
-      pausedAt: new Date().toISOString(),
-      location: play.plan?.areas.find(({ id }) => id === progress.currentAreaId)?.name ?? null,
-      openQuests: progress.quests.filter(({ status }) => status === "active").map(({ title }) => title),
-      pendingDecision: play.session.decision?.question ?? null,
-      ...(play.session.decision?.playerId === null && !play.session.decision.scene && !play.session.decision.targeted
-        ? { partyDecision: true as const } : {}),
-      combatRound: activeCombat?.active ? activeCombat.round : null,
-      latestOutcome: progress.exploration.at(-1)?.text ?? null,
-    };
+    const recap = recaps?.find((recap) => recap.number === number) ?? sessionRecapSnapshot(campaignId, play);
     if (status === "paused") {
+      if (recapReviewId && publicRecapPreview(recap).reviewId !== recapReviewId) {
+        return reply.code(409).send({ error: "The recap changed. Close this preview and review it again before pausing." });
+      }
       if (expireDecision(campaignId, play)) {
         return reply.code(409).send({ error: "Time ran out. Wait for the decision to resolve before pausing." });
       }

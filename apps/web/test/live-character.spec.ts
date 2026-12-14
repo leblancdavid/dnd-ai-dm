@@ -38,6 +38,7 @@ test("the host can set a one-off duration and review its pacing", async ({ page 
   await expect(duration).toHaveValue("4");
   await page.getByRole("button", { name: "Generate campaign" }).click();
   await page.getByRole("tab", { name: "Host", exact: true }).click();
+  await page.getByText("Campaign setup and bookkeeping", { exact: true }).click();
   await page.getByText("Campaign plan · Host only", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Session pacing · About 4 hours" })).toBeVisible();
   await expect(page.getByText("Combat at Marsh Causeway · ~40 min")).toBeVisible();
@@ -221,7 +222,8 @@ test.describe("phone layout", () => {
     const headers = { authorization: `Bearer ${host.token}` };
     await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
     await json(await request.post("/api/table/combat/start", {
-      headers, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1 }] },
+      headers, data: { layout: "barricaded-approach", monsters: [{ kind: "zombie", count: 1 }],
+        surprise: { heroIds: [], monsterIndices: [0] } },
     }));
     await page.getByRole("tab", { name: "Story", exact: true }).tap();
     const jump = page.getByRole("button", { name: "Jump to encounter" });
@@ -243,6 +245,18 @@ test.describe("phone layout", () => {
     await encounter.getByRole("button", { name: "Back to story" }).tap();
     await expect(jump).toBeFocused();
     await expect(jump).toBeInViewport();
+    const actions = page.getByRole("form", { name: "Combat actions" });
+    await actions.getByRole("combobox", { name: "Action category" }).selectOption("Defense & movement");
+    const destination = actions.getByLabel("Move along a path");
+    await destination.selectOption({ label: "Barricade · 10 ft (20 ft movement)" });
+    const selectedZone = await destination.inputValue();
+    const footerMap = actions.getByRole("button", { name: "View encounter" });
+    await expect(footerMap).toBeInViewport();
+    await footerMap.tap();
+    await expect(encounter.getByRole("list", { name: "Upcoming turns" })).toContainText("Your turn");
+    await encounter.getByRole("button", { name: "Back to story" }).tap();
+    await expect(footerMap).toBeFocused();
+    await expect(destination).toHaveValue(selectedZone);
   });
 });
 
@@ -262,6 +276,34 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   }, { token, campaign, me });
   await page.goto("/#/table");
 }
+
+test("the host reviews a recap before sharing it and players see it when the session resumes", async ({ page, browser, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A flooded abbey", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Scout" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  await openTable(page, host);
+  const playerPage = await browser.newPage();
+  try {
+    await openTable(playerPage, player);
+    await page.getByRole("tab", { name: "Host" }).click();
+    await page.getByRole("button", { name: "Pause session", exact: true }).click();
+    const review = page.getByRole("dialog", { name: "Review the session recap" });
+    await expect(review).toContainText(/Open quests|Party location/);
+    await expect(playerPage.getByText("Session paused", { exact: true })).toHaveCount(0);
+    await review.getByRole("button", { name: "Pause and share recap" }).click();
+    await expect(playerPage.getByText("Session paused", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Resume session", exact: true }).first().click();
+    await expect(playerPage.getByText("Previously on · Session 1", { exact: true })).toBeVisible();
+    await expect(playerPage.locator(".session-opening-recap").getByText(/Open quests|Party location/).first()).toBeVisible();
+  } finally {
+    await playerPage.close();
+  }
+});
 
 // Short silent clips exercise real Web Audio playback without downloading Kokoro.
 function silentClip(durationMs = 250) {
@@ -829,6 +871,7 @@ test("only the DM can restart the story and return connected players to the lobb
   await expect(page.getByRole("heading", { name: "Campaign progress" })).toHaveCount(0);
   expect((await request.post("/api/table/story/restart", { headers })).status()).toBe(403);
   await dm.getByRole("tab", { name: "Host" }).click();
+  await dm.getByText("Campaign setup and bookkeeping", { exact: true }).click();
   const storyProgress = dm.getByRole("progressbar", { name: "Main story estimate" });
   const mapProgress = dm.getByRole("progressbar", { name: "Map exploration" });
   await expect(storyProgress).toHaveAttribute("value", "0");
@@ -849,6 +892,11 @@ test("only the DM can restart the story and return connected players to the lobb
     data: { kind: "exploration", entry: "milestone", index: 0, revision, note: "The freed bell holds the seal." },
   }));
   await expect(storyProgress).toHaveAttribute("value", "100");
+  await page.getByRole("tab", { name: "Journal" }).click();
+  await expect(page.getByRole("heading", { name: "Where we left off" })).toBeVisible();
+  const clueCard = page.locator(".journal-overview-card").filter({ has: page.getByRole("heading", { name: "Recent clues" }) });
+  await expect(clueCard.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
   const restart = dm.getByRole("button", { name: "Restart story" });
   dm.once("dialog", (dialog) => dialog.dismiss());
   await restart.click();
@@ -922,11 +970,13 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await enemies.getByRole("button", { name: "Move to Barricade · 10 ft (20 ft movement)" }).click();
   await expect(barricade).toContainText("You are here");
   await expect(barricade).not.toContainText("Reachable");
+  await expect(barricade).toContainText("Target in range");
   await expect(enemies.getByRole("button", { name: /Soot Monster.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
   const budget = actions.locator(".combat-turn-budget");
   const actionBudget = budget.locator("div").filter({ has: page.getByText("Action", { exact: true }) });
   await expect(actionBudget).toContainText("Available");
   await expect(budget).toContainText(/Movement\s*10 ft left/);
+  await actions.getByRole("button", { name: "All actions", exact: true }).click();
   await actions.getByRole("button", { name: "Bonus actions", exact: true }).click();
   await actions.getByRole("button", { name: "About Second Wind", exact: true }).click();
   await expect(actions.getByText(/Regain 1d10 \+ 5 HP/)).toBeVisible();
@@ -959,6 +1009,11 @@ test("enemy options update after moving into melee and spending an attack", asyn
     await damage.click();
     await expect(damage).toBeHidden();
   }
+  const result = page.getByRole("region", { name: "Your latest roll" });
+  await expect(result).toContainText(/\b(?:Hit|Critical hit|Miss)\b/);
+  await expect(result).not.toContainText(/\b(?:AC|HP|DC)\b/);
+  await result.getByText("Dice breakdown", { exact: true }).click();
+  await expect(result.locator(".roll-results")).toBeVisible();
   await expect(actionBudget).toContainText("1 attack left");
 
   await page.getByRole("tab", { name: "History" }).click();
@@ -982,6 +1037,9 @@ test("enemy options update after moving into melee and spending an attack", asyn
   await expect(prompt).toBeHidden();
   await expect(page.getByRole("tab", { name: "Character" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Story", exact: true }).click();
+  const saveResult = page.getByRole("region", { name: "Your latest roll" });
+  await expect(saveResult).toContainText(/Saving throw (succeeded|failed)/);
+  await saveResult.getByText("Dice breakdown", { exact: true }).click();
   await expect(page.locator(".roll-result").filter({ hasText: /Save · d20/ })).toBeVisible();
   const afterSave = await json<TableState>(await request.get("/api/table", { headers }));
   expect(afterSave.messages.flatMap(({ toolEvents }) => toolEvents).findLast(({ name }) => name === "saving_throw")).toMatchObject({
@@ -1020,6 +1078,9 @@ test("a player proposes an improvised action and the host resolves it after relo
   await expect(composer).toBeHidden();
 
   const panel = dmPage.getByRole("region", { name: "Pending combat proposal" });
+  await dmPage.getByRole("tab", { name: "Host" }).click();
+  await expect(dmPage.getByRole("tabpanel", { name: "Host" }).getByText("Ada · ruling needed", { exact: true })).toBeVisible();
+  await dmPage.getByRole("button", { name: "Review in Story" }).click();
   await expect(panel.getByText("I drop the loose stone next to the giant rat.")).toBeVisible();
   await dmPage.reload();
   await panel.getByLabel("Resolution").selectOption("ruling");
@@ -1124,6 +1185,7 @@ test("open character sheets follow live progression, spell slots, and temporary 
   const actions = priestPage.getByRole("form", { name: "Combat actions" });
   const budget = actions.locator(".combat-turn-budget");
   await expect(budget).toContainText(/Bonus action\s*Available/);
+  await actions.getByRole("button", { name: "All actions", exact: true }).click();
   await actions.getByRole("button", { name: "Bonus actions", exact: true }).click();
   const bonusPick = actions.getByRole("combobox", { name: "Bonus spell or strike" });
   await expect(bonusPick.locator("option")).toHaveCount(2);

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ABILITY_LABELS, EnergyDamageTypeSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type RestorableCondition } from "@dnd/shared";
 import {
   actionSurgeRemaining,
@@ -25,6 +25,7 @@ import {
   formatModifier,
   hidingObservers,
   isEncounterExit,
+  isCombatTarget,
   isConcentratingOn,
   inspirationDie,
   inspirationTargets,
@@ -79,7 +80,14 @@ import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { classAbilityHelp } from "../class-ability-help";
 import WildShapeControls from "./WildShapeControls";
 
-const categories = ["Attacks", "Bonus actions", "Spells", "Class abilities", "Defense & movement", "Support & items"] as const;
+const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
+const quickCategories = categories.slice(0, 3);
+
+export interface CombatTargetPreview {
+  combat: CombatState;
+  zoneIds: string[];
+  kind: "creature" | "area";
+}
 
 function targetHealth(target: Combatant) {
   return target.kind === "monster" ? combatantReadiness(target) : `${target.hp}/${target.maxHp} HP`;
@@ -157,11 +165,15 @@ interface Props {
   combat: CombatState;
   disabled: boolean;
   onAction: (input: CombatActionInput) => void;
+  onTargetPreview: (preview: CombatTargetPreview) => void;
+  onViewEncounter: (button: HTMLButtonElement) => void;
+  rollResult?: ReactNode;
 }
 
-export default function CombatActionsPanel({ character, combat, disabled, onAction }: Props) {
+export default function CombatActionsPanel({ character, combat, disabled, onAction, onTargetPreview, onViewEncounter, rollResult }: Props) {
   const [choice, setChoice] = useState("attack");
   const [category, setCategory] = useState<typeof categories[number]>("Attacks");
+  const [allActions, setAllActions] = useState(false);
   const [selectionId, setSelectionId] = useState("");
   const [groupSelections, setGroupSelections] = useState<string[]>([]);
   const [splitTargets, setSplitTargets] = useState(false);
@@ -183,6 +195,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const categoryPickerId = useId();
   const turn = combatTurn(combat);
   const actor = currentCombatant(combat);
+  const incapacitatingCondition = actor && combatConditions(actor)
+    .find((status) => status === "paralyzed" || status === "petrified" || status === "stunned" || status === "unconscious");
+  const rageThroughSurprise = actor && canRageThroughSurprise(combat, actor, character);
   const guidanceId = actor && rollCantripSource(combat, actor.id, "guidance")?.concentration?.id;
   const useGuidance = Boolean(guidanceId && selectedGuidance === guidanceId);
   const enemyLabels = combatEnemyLabels(combat);
@@ -201,7 +216,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const flurryStrike = turn.flurryStrikes === 1 ? "flurry-follow-up" : "flurry-of-blows";
   const monkStrike = choice === "flurry-of-blows" ? flurryStrike
     : choice === "unarmed" || choice === "martial-arts" ? choice : undefined;
-  const allies = actor ? stabilizationTargets(combat, actor) : [];
+  const allies = useMemo(() => actor ? stabilizationTargets(combat, actor) : [], [actor, combat]);
   const spell = spells.find(({ key }) => key === choice);
   const usesTargetForm = category === "Attacks" || category === "Support & items" ||
     (category === "Spells" && Boolean(spell)) || (bonusCategory && Boolean(spell || monkStrike));
@@ -211,8 +226,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const groupSpell = spell?.group ? spell : undefined;
   const darts = groupSpell?.group?.kind === "darts";
   const areaSpell = spellUsesZones(spell) ? spell : undefined;
-  const origins = actor && areaSpell ? spellAreaOrigins(combat, actor, areaSpell) : [];
+  const origins = useMemo(() => actor && areaSpell ? spellAreaOrigins(combat, actor, areaSpell) : [], [actor, areaSpell, combat]);
   const origin = origins.find(({ id }) => id === selectionId);
+  const originId = origin?.id;
   const placingLights = areaSpell?.key === "dancing_lights";
   const placingIllusion = areaSpell?.key === "minor_illusion";
   const illusions = actor ? minorIllusionOptions(combat, actor) : [];
@@ -221,13 +237,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     ? dancingLightsBlocker(combat, actor, [origin.id, ...additionalLightZones]) : undefined;
   const companions = actor && areaSpell ? spellTeleportCompanions(combat, actor, areaSpell) : [];
   const companion = companions.find(({ id }) => id === companionId);
-  const areaTargets = origin && areaSpell ? spellAreaTargets(combat, origin.id, areaSpell) : [];
+  const areaTargets = useMemo(() => originId && areaSpell ? spellAreaTargets(combat, originId, areaSpell) : [],
+    [areaSpell, combat, originId]);
   const budget = choice === "attack" || monkStrike || shove || grapple
     ? spendWeaponAttack(turn, character, monkStrike) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok;
-  const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
-    : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
-    : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell);
   const equippedWeapon = characterWeapon(character, actor ?? undefined);
   const weapon = monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const heldTarget = actor && combat.combatants.find(({ grapple }) => grapple?.sourceId === actor.id);
@@ -249,10 +263,29 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const channelDivinity = channelDivinityRemaining(character);
   const destroyUndead = clericChanneling ? destroyUndeadThreshold(character.level) : undefined;
   const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
-  const targetOptions = targets.filter(({ id }) => spell?.key !== "produce_flame" || combat.layout || id !== actor?.id).map((candidate) => {
-    const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
-    return { candidate, distance, inRange: Boolean(areaSpell) || distance === null || (range !== null && distance <= range) };
-  });
+  const targetOptions = useMemo(() => {
+    const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
+      : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
+      : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell);
+    return targets.filter(({ id }) => spell?.key !== "produce_flame" || combat.layout || id !== actor?.id).map((candidate) => {
+      const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
+      return { candidate, distance, inRange: Boolean(areaSpell) || distance === null || (range !== null && distance <= range) };
+    });
+  }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, help, range, shove, spell, stabilize]);
+  const blockedTargets = usesTargetForm && actor && !areaSpell && !selfSpell && !stabilize && !help && !shove && !grapple
+    ? combat.combatants.flatMap((candidate) => {
+      if (candidate.id === actor.id || (!spell && candidate.kind === actor.kind) || !isCombatTarget(candidate)) return [];
+      const reason = combatTargetBlocker(combat, actor, candidate, spell);
+      return reason && reason !== "Hidden from you." ? [{ candidate, reason }] : [];
+    })
+    : [];
+  useEffect(() => {
+    const zoneIds = usesTargetForm && !disabled && !incapacitatingCondition && !rageThroughSurprise
+      ? areaSpell ? origins.map(({ id }) => id)
+        : targetOptions.flatMap(({ candidate, inRange }) => inRange && candidate.zoneId ? [candidate.zoneId] : [])
+      : [];
+    onTargetPreview({ combat, zoneIds: [...new Set(zoneIds)], kind: areaSpell ? "area" : "creature" });
+  }, [areaSpell, combat, disabled, incapacitatingCondition, onTargetPreview, origins, rageThroughSurprise, targetOptions, usesTargetForm]);
   const hasTargetInRange = targetOptions.some(({ inRange }) => inRange);
   const eligibleTarget = (id: string | undefined) =>
     targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === id)?.candidate;
@@ -381,12 +414,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, reckless: reckless && canBeReckless && !turn.weaponAttacks });
   };
 
-  const incapacitatingCondition = actor && combatConditions(actor)
-    .find((status) => status === "paralyzed" || status === "petrified" || status === "stunned" || status === "unconscious");
   if (incapacitatingCondition) {
     return (
       <div className="combat-actions">
         <p className="small">You are {incapacitatingCondition} and cannot act.</p>
+        {rollResult}
         <button className="ghost-button" type="button" disabled={disabled}
           onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
           End turn
@@ -395,10 +427,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     );
   }
 
-  if (actor && canRageThroughSurprise(combat, actor, character)) {
+  if (rageThroughSurprise) {
     return (
       <div className="combat-actions">
         <p className="small">You are surprised. Use your bonus action to Rage and take the rest of your turn, or skip it.</p>
+        {rollResult}
         <div className="combat-action-buttons">
           <button className="primary-button" type="button" disabled={disabled}
             onClick={() => onAction({ kind: "rage", turnId: turn.id })}>
@@ -444,11 +477,13 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         )}
       </dl>
       <div className="combat-categories" role="group" aria-label="Action category">
-        {categories.map((item) => (
+        {categories.filter((item) => allActions || item === category || (item === "Spells" ? spells.length > 0 : quickCategories.includes(item))).map((item) => (
           <button key={item} type="button" className="ghost-button"
             id={item === "Defense & movement" ? movementCategoryId : undefined}
             aria-pressed={category === item} onClick={() => selectCategory(item)}>{item}</button>
         ))}
+        <button type="button" className="ghost-button" aria-expanded={allActions}
+          onClick={() => setAllActions((shown) => !shown)}>{allActions ? "Fewer actions" : "All actions"}</button>
       </div>
       <label className="field combat-category-picker">
         <span>Action category</span>
@@ -456,7 +491,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           const selected = categories.find((item) => item === event.target.value);
           if (selected) selectCategory(selected);
         }}>
-          {categories.map((item) => <option key={item}>{item}</option>)}
+          {quickCategories.filter((item) => item !== "Spells" || spells.length > 0 || category === item).map((item) => <option key={item}>{item}</option>)}
+          <optgroup label="All actions">
+            {!spells.length && category !== "Spells" && <option>Spells</option>}
+            {categories.slice(3).map((item) => <option key={item}>{item}</option>)}
+          </optgroup>
         </select>
       </label>
       {bonusCategory && (
@@ -940,22 +979,28 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           ) : !areaSpell && (
           <label className="field">
             <span>Target</span>
-            <select disabled={disabled || !targets.length} value={target?.id ?? ""} onChange={(event) => {
+             <select disabled={disabled || (!targetOptions.length && !blockedTargets.length)} value={target?.id ?? ""} onChange={(event) => {
               setSelectionId(event.target.value);
               setPushZone("");
             }} required>
                 <option value="" disabled={Boolean(selfSpell || nearestEnemy)}>
                   {hasTargetInRange ? "Choose a target" : targetOptions.length ? "No targets in range" : "No eligible targets"}
                </option>
-              {targetOptions.map(({ candidate, distance, inRange }) => (
+               {targetOptions.map(({ candidate, distance, inRange }) => (
                 <option key={candidate.id} value={candidate.id} disabled={!inRange}>
                      {spell?.key === "produce_flame" && candidate.id === character.id ? "Hold flame (self)"
                         : `${enemyLabels.get(candidate.id) ?? candidate.name}${candidate.id === character.id ? " (self)" : candidate.kind === "pc" ? " (ally)" : ""} · ${targetHealth(candidate)}`}
                   {distance !== null && Number.isFinite(distance) ? ` · ${distance} ft` : ""}
                   {!inRange ? " (out of range)" : ""}
                 </option>
-              ))}
-            </select>
+               ))}
+               {blockedTargets.map(({ candidate, reason }) => (
+                 <option key={candidate.id} value={candidate.id} disabled>{candidate.name} · {reason}</option>
+               ))}
+             </select>
+             {blockedTargets.length > 0 && (
+               <small className="muted">{blockedTargets.map(({ candidate, reason }) => `${candidate.name}: ${reason}`).join(" ")}</small>
+             )}
           </label>
         )}
         {pushOptions.length > 0 && (
@@ -1055,7 +1100,10 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           onMove={moveTo} />
       </details>}
       </div>
+      {rollResult}
       <footer className="combat-submit" role="group" aria-label="Turn controls">
+        <button className="ghost-button encounter-jump combat-map-jump" type="button" aria-label="View encounter"
+          aria-controls="table-encounter" onClick={(event) => onViewEncounter(event.currentTarget)}>Map</button>
         {usesTargetForm && (
           <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
             disabled={disabled || !budget.ok || (groupSpell ? !groupReady : !target && !origin) || Boolean(lightsError) ||

@@ -43,6 +43,7 @@ export async function describeSessionRecap(
   const context = [
     location && `Where you left off: ${location}`,
     openQuests.length > 0 && `Open quests: ${openQuests.join("; ")}`,
+    recap.pendingDecision && `Unresolved choice: ${recap.pendingDecision}`,
     combatRound !== null && `Combat is still underway (round ${combatRound}).`,
   ].filter(Boolean).join("\n");
 

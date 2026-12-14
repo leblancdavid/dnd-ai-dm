@@ -350,7 +350,7 @@ function awaitingRegeneration(combatant: Combatant): boolean {
   return combatant.hp === 0 && !combatant.conditions.includes("dead") && Boolean(monsterStats(combatant)?.regeneration);
 }
 
-function hasInitiative(combatant: Combatant): boolean {
+export function hasInitiative(combatant: Combatant): boolean {
   return canTakeTurn(combatant) || (!combatant.withdrawn &&
     (awaitingRegeneration(combatant) || (combatant.kind === "pc" && isDying(combatant))));
 }

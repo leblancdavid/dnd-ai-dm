@@ -1,6 +1,7 @@
 import { combatantReadiness, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
-import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, wildShapeStats } from "@dnd/rules-engine";
+import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, hasInitiative, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
+import CombatantToken from "./CombatantToken";
 
 interface Props {
   combat: CombatState;
@@ -39,10 +40,30 @@ export default function CombatTracker({
 }: Props) {
   const current = combat.combatants[combat.turnIndex] ?? null;
   const waiting = Boolean(pendingCombatReaction(combat) || combat.turn?.pendingAttack);
+  const order = [...combat.combatants.slice(combat.turnIndex), ...combat.combatants.slice(0, combat.turnIndex)]
+    .filter((combatant) => combatant.id === current?.id || hasInitiative(combatant));
 
   return (
     <div className="combat">
       <InitiativeHeading combat={combat} />
+      <ol className="initiative-tokens" aria-label="Upcoming turns" role="list" tabIndex={0}>
+        {order.map((combatant, index) => {
+          const mine = combatant.playerId === viewerId;
+          const status = index === 0 ? mine ? "Your turn" : "Acting now" : index === 1 ? mine ? "You’re next" : "Up next" : "";
+          const conditions = combatConditions(combatant);
+          return (
+            <li key={combatant.id} aria-current={index === 0 || undefined}>
+              <CombatantToken combatant={combatant} />
+              <strong>{combatant.name}</strong>
+              {status && <span className="turn-tag">{status}</span>}
+              {!mine && combatant.kind === "monster" && <span className="initiative-conditions">{combatantReadiness(combatant)}</span>}
+              {conditions.length > 0 && <span className="initiative-conditions">{conditions.join(", ")}</span>}
+            </li>
+          );
+        })}
+      </ol>
+      <details className="initiative-details" open={isDm || undefined}>
+        <summary>Combatant details</summary>
       <ol className="combat-list" role="list" aria-label="Turn order">
         {combat.combatants.map((combatant) => {
           const isCurrent = current?.id === combatant.id;
@@ -154,6 +175,7 @@ export default function CombatTracker({
           );
         })}
       </ol>
+      </details>
 
       {isDm && (
         <div className="combat-controls">

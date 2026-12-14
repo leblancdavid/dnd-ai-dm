@@ -1479,6 +1479,111 @@ button:disabled {
 
 .latest-roll h3 { font-size: 0.95rem; margin-bottom: 6px; }
 .latest-roll .roll-results { display: grid; }
+
+.roll-outcome {
+  border-inline-start: 3px solid var(--gold);
+  background: var(--bound-page);
+}
+
+.roll-outcome > p {
+  font-weight: 700;
+}
+
+.combat-turn-panel .roll-outcome {
+  flex: 0 0 auto;
+  max-height: min(7rem, 30cqh);
+  overflow: auto;
+  margin: 0;
+  padding: 5px 10px;
+}
+
+.roll-outcome summary,
+.session-opening-recap > summary,
+.initiative-details > summary {
+  cursor: pointer;
+  color: var(--gold-bright);
+}
+
+.session-opening-recap {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--gold-line);
+  background: var(--bound-page);
+  max-height: 35dvh;
+  overflow: auto;
+  flex-shrink: 0;
+}
+
+.recap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.initiative-tokens {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  list-style: none;
+  padding: 3px 2px 8px;
+  margin: 4px 0;
+}
+
+.initiative-tokens li {
+  flex: 0 0 6.5rem;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 3px;
+  padding: 6px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bound-page);
+  font-size: 0.75rem;
+}
+
+.initiative-tokens li[aria-current] {
+  border-color: var(--gold);
+}
+
+.initiative-conditions {
+  color: var(--text-soft);
+  text-transform: capitalize;
+}
+
+.combatant-token {
+  display: inline-block;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  vertical-align: middle;
+  color: var(--blue);
+}
+
+.combatant-token[data-enemy] {
+  color: var(--gold-bright);
+}
+
+.initiative-tokens .combatant-token {
+  width: 2rem;
+  height: 2rem;
+}
+
+.zone-occupant-list {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 0;
+}
+
+.zone-occupant-list li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
 .player-waiting { text-align: center; }
 .inline-prompt > * + * { margin-top: 10px; }
 
@@ -1536,6 +1641,27 @@ button:disabled {
   margin-inline: auto;
 }
 
+.player-story-following .player-story-actions {
+  flex: 0 1 auto;
+  padding-block: 0;
+}
+
+.player-story-layout.player-story-following .player-transcript {
+  flex: 1 1 0;
+  max-height: none;
+}
+
+.player-story-layout.player-story-following:not(.player-story-reading) .player-transcript .message {
+  max-width: 66ch;
+  margin-inline: auto;
+  padding-block: 16px;
+}
+
+.player-story-layout.player-story-following:not(.player-story-reading) .player-transcript .rich-text {
+  font-size: 1.125rem;
+  line-height: 1.7;
+}
+
 .player-story-actions {
   display: flex;
   flex: 1 1 0;
@@ -1553,9 +1679,46 @@ button:disabled {
   width: min(100%, 54rem);
 }
 
-.player-story-actions:has(.combat-turn-panel) {
+.player-story-actions:has(.player-action-controls > div:not([hidden]) > .combat-turn-panel) {
   justify-content: flex-start;
   container-type: size;
+}
+
+.host-attention {
+  border-color: var(--gold-line);
+  background: var(--bound-page);
+}
+
+.host-attention-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.host-attention-item + p {
+  margin-top: 8px;
+}
+
+.host-story-attention {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--gold-line);
+  background: var(--gold-dim);
+}
+
+.host-story-attention h2 {
+  font-size: 1.0625rem;
+  margin-bottom: 4px;
+}
+
+.host-bookkeeping > summary {
+  color: var(--gold-bright);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.host-bookkeeping > div {
+  margin-top: 12px;
 }
 
 .improvised-action {
@@ -1826,7 +1989,7 @@ button:disabled {
 
 .combat-categories {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--line);
@@ -1844,7 +2007,7 @@ button:disabled {
   line-height: 1.2;
 }
 
-.combat-categories .ghost-button:is(:hover, [aria-pressed="true"]) {
+.combat-categories .ghost-button:is(:hover, [aria-pressed="true"], [aria-expanded="true"]) {
   border-color: var(--gold-line);
   background: var(--gold-dim);
   color: var(--gold-bright);
@@ -1883,12 +2046,6 @@ button:disabled {
   .combat-category-picker.field {
     display: flex;
     margin-bottom: 0;
-  }
-}
-
-@container story-column (min-width: 48rem) {
-  .combat-categories {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 
@@ -1964,6 +2121,10 @@ button:disabled {
 .combat-submit .combat-end-turn {
   flex: 0 0 auto;
   margin-inline-start: auto;
+}
+
+.combat-submit .combat-map-jump {
+  padding-inline: 8px;
 }
 
 .combat-range-notice {
@@ -2067,6 +2228,45 @@ button:disabled {
   margin-top: 12px;
 }
 
+.journal-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.journal-overview-card {
+  padding: 12px;
+  border: 1px solid var(--gold-line);
+  border-radius: 5px;
+  background: var(--bound-page);
+  overflow-wrap: anywhere;
+}
+
+.campaign-journal .journal-overview-card h3 {
+  margin: 0 0 6px;
+  color: var(--gold-bright);
+}
+
+.journal-overview-card > ul {
+  margin-block: 6px 0;
+}
+
+.journal-recap {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.journal-quest-updates {
+  color: var(--text-soft);
+  font-size: 0.875rem;
+}
+
+.campaign-journal summary {
+  cursor: pointer;
+}
+
 .campaign-journal ul,
 .encounter-layout details ul {
   padding-left: 1.25rem;
@@ -2132,6 +2332,33 @@ button:disabled {
 
 .encounter-zone[data-reachable] {
   border-bottom: 2px solid var(--green);
+}
+
+.encounter-zone[data-targetable] {
+  border-top: 2px solid var(--gold);
+}
+
+.encounter-zone-you,
+.encounter-zone-target {
+  font: 700 0.6875rem / 1.3 var(--ui-font);
+}
+
+.encounter-zone-you {
+  color: var(--blue);
+}
+
+.encounter-zone-you::before {
+  content: "";
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-inline-end: 0.4em;
+  rotate: 45deg;
+  background: currentColor;
+}
+
+.encounter-zone-target {
+  color: var(--gold-bright);
 }
 
 .encounter-zone-tags,
@@ -4614,7 +4841,7 @@ button:disabled {
     font-size: 0.875rem;
   }
 
-  .player-story-layout:not(.player-story-reading):has(.combat-turn-panel) :is(.transcript-label, .player-transcript) {
+  .player-story-layout:not(.player-story-reading, .player-story-following):has(.combat-turn-panel) :is(.transcript-label, .player-transcript) {
     display: none;
   }
 

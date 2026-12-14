@@ -20,6 +20,22 @@ interface Props {
   onUpdate?: (command: CampaignProgressCommand) => Promise<boolean>;
 }
 
+export function SessionRecap({ recap }: { recap: NonNullable<CampaignSession["recaps"]>[number] }) {
+  return (
+    <article className="journal-recap">
+      <p className="eyebrow">Session {recap.number} · {new Date(recap.pausedAt).toLocaleDateString()}</p>
+      {recap.location && <p>Party location: {recap.location}</p>}
+      {recap.latestOutcome && <p>Latest exploration outcome: {recap.latestOutcome}</p>}
+      {recap.openQuests.length > 0 && <p>Open quests: {recap.openQuests.join("; ")}</p>}
+      {recap.pendingDecision && <p>Pending decision: {recap.pendingDecision}</p>}
+      {recap.combatRound !== null && <p>Paused in combat, round {recap.combatRound}.</p>}
+      {!recap.location && !recap.latestOutcome && !recap.openQuests.length && !recap.pendingDecision && recap.combatRound === null && (
+        <p className="muted small">No journal progress was recorded for this session.</p>
+      )}
+    </article>
+  );
+}
+
 export default function CampaignJournal({ progress, plan, characters, recaps, disabled, onUpdate }: Props) {
   const [destination, setDestination] = useState("");
   const [minutes, setMinutes] = useState("");
@@ -35,6 +51,13 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
   const { revision } = progress;
   const activeQuests = progress.quests.filter(({ status }) => status === "active");
   const pastQuests = progress.quests.filter(({ status }) => status !== "active");
+  const recap = recaps?.at(-1);
+  const olderRecaps = recaps?.slice(0, -1).reverse() ?? [];
+  const recentClues = progress.exploration.filter(({ kind }) => kind === "clue").slice(-3).reverse();
+  const questClues = activeQuests.flatMap(({ id, title, updates }) => {
+    const discovery = updates?.filter(({ kind }) => kind === "discovery").at(-1);
+    return discovery ? [{ id, title, text: discovery.text }] : [];
+  }).slice(0, 3);
 
   const addQuest = async (event: FormEvent) => {
     event.preventDefault();
@@ -60,11 +83,14 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
             </label>
           ) : quest.status === "active" ? quest.title : <span>{quest.title} · <strong>{quest.status}</strong></span>}
           {!!quest.updates?.length && (
-            <ul>
-              {[...quest.updates].reverse().map(({ kind, text }) => (
-                <li key={text}><strong>{kind === "discovery" ? "Discovery" : "Milestone"}:</strong> {text}</li>
-              ))}
-            </ul>
+            <details className="journal-quest-updates">
+              <summary>Quest updates ({quest.updates.length})</summary>
+              <ul>
+                {[...quest.updates].reverse().map(({ kind, text }) => (
+                  <li key={text}><strong>{kind === "discovery" ? "Discovery" : "Milestone"}:</strong> {text}</li>
+                ))}
+              </ul>
+            </details>
           )}
         </li>
       ))}
@@ -74,8 +100,28 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
   return (
     <section className="panel campaign-journal">
       <header className="panel-head"><h2>Campaign journal</h2></header>
-      <h3>Active quests</h3>
-      {activeQuests.length ? questList(activeQuests) : <p className="muted small">No active quests.</p>}
+      <div className="journal-overview">
+        <section className="journal-overview-card">
+          <h3>Where we left off</h3>
+          {current && <p><strong>Current location:</strong> {current}</p>}
+          {progress.elapsedMinutes > 0 && <p className="muted small">Recorded travel: {progress.elapsedMinutes} min</p>}
+          {recap ? <SessionRecap recap={recap} /> : <p className="muted small">A recap appears here after the host pauses a session.</p>}
+        </section>
+        <section className="journal-overview-card">
+          <h3>Active quests</h3>
+          {activeQuests.length ? questList(activeQuests) : <p className="muted small">No active quests.</p>}
+        </section>
+        <section className="journal-overview-card">
+          <h3>Recent clues</h3>
+          {recentClues.length > 0 ? (
+            <ul>{recentClues.map(({ areaId, index, text }) => (
+              <li key={`${areaId}:${index}`}>{locations.has(areaId) && <strong>{locations.get(areaId)}: </strong>}{text}</li>
+            ))}</ul>
+          ) : questClues.length > 0 ? (
+            <ul>{questClues.map(({ id, title, text }) => <li key={id}><strong>{title}: </strong>{text}</li>)}</ul>
+          ) : <p className="muted small">No clues recorded yet.</p>}
+        </section>
+      </div>
       {onUpdate && (
         <form className="journal-controls" onSubmit={(event) => void addQuest(event)}>
           <label className="field">
@@ -85,8 +131,6 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
           <button type="submit" className="ghost-button" disabled={disabled || !title.trim()}>Add quest</button>
         </form>
       )}
-      {current && <p><strong>Party location:</strong> {current}</p>}
-      {progress.elapsedMinutes > 0 && <p className="muted small">Recorded travel: {progress.elapsedMinutes} min</p>}
       {progress.areas.length > 0 && (
         <details>
           <summary>Discovered map ({progress.areas.length})</summary>
@@ -124,7 +168,7 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
         </form>
       )}
       {progress.exploration.length > 0 && (
-        <details open>
+        <details>
           <summary>Exploration outcomes ({progress.exploration.length})</summary>
           <ul>
             {progress.exploration.map(({ kind, index, areaId, text, mechanicalResult }) => (
@@ -140,19 +184,10 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
           {questList(pastQuests)}
         </details>
       )}
-      {recaps && recaps.length > 0 && (
+      {olderRecaps.length > 0 && (
         <details>
-          <summary>Session recaps ({recaps.length})</summary>
-          {[...recaps].reverse().map((recap) => (
-            <article key={recap.number}>
-              <h3>Session {recap.number} · {new Date(recap.pausedAt).toLocaleDateString()}</h3>
-              {recap.location && <p>Party location: {recap.location}</p>}
-              {recap.latestOutcome && <p>Latest exploration outcome: {recap.latestOutcome}</p>}
-              {recap.openQuests.length > 0 && <p>Open quests: {recap.openQuests.join("; ")}</p>}
-              {recap.pendingDecision && <p>Pending decision: {recap.pendingDecision}</p>}
-              {recap.combatRound !== null && <p>Paused in combat, round {recap.combatRound}.</p>}
-            </article>
-          ))}
+          <summary>Earlier sessions ({olderRecaps.length})</summary>
+          {olderRecaps.map((entry) => <SessionRecap key={entry.number} recap={entry} />)}
         </details>
       )}
     </section>

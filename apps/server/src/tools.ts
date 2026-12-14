@@ -873,7 +873,7 @@ export function buildTools(
           (smiteSlots.length || canStun) && attackHits(attackRoll, ac)) {
           ctx.saveCombat({ ...combat, pendingReaction: { ...prompt, id: randomId(),
             hit: { attack: attackRoll, critical: attackRoll.natural === 20 || criticalOnHit } } });
-          return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`, { attack: attackRoll });
+          return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`, { attack: attackRoll, pendingDamage: true });
         }
         if (!opportunity && interactive && !finishingDamage && attackHits(attackRoll, ac)) {
           const dice = sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), attackRoll.mode);
@@ -887,7 +887,7 @@ export function buildTools(
               ? { ...clearMockery(attacking), ...(inspiration && { inspiration: undefined }) } : candidate),
           });
           return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`, {
-            ...(!inspirationChoice && { attack: attackRoll }), ...(inspiration && { inspiration }),
+             attack: attackRoll, pendingDamage: true, ...(inspirationChoice && { attackAlreadyRolled: true }), ...(inspiration && { inspiration }),
           });
         }
         if (smiteSlot !== undefined && !attackHits(attackRoll, ac)) return fail("Divine Smite requires a successful hit.");
@@ -965,6 +965,7 @@ export function buildTools(
             ...(stunning && { stunningStrike: { dc: stunningDc, save: stunning.save, immune: stunning.immune,
               stunned: stunning.stunned, legendaryResistance: stunning.legendaryResistance } }),
             damage: appliedDamage,
+            targetReadiness: target.kind === "monster" ? combatantReadiness(wounded) : undefined,
             ...(weapon.magical && { magical: true }),
             targetHp: wounded.hp,
             targetMaxHp: wounded.maxHp,
@@ -1323,7 +1324,7 @@ export function buildTools(
             : { lightSpell: save?.success ? undefined : { targetId: target, expiresRound } };
           const next = { ...combat, combatants: combat.combatants.map((actor) => actor.id === source.id ? { ...actor, ...effect } : actor) };
           const outcome = holdingFlame ? "holds a flickering flame."
-            : save?.success ? `casts Light, but ${bearer.name} avoids it (Dexterity ${save.total} vs DC ${dc}).`
+             : save?.success ? `casts Light, but ${bearer.name} avoids it${bearer.kind === "pc" ? ` (Dexterity ${save.total} vs DC ${dc})` : ""}.`
               : `lights an object carried by ${bearer.name}.`;
           return finish(`${caster.name} ${outcome}`, {
             spell: spell.key, targetId: target, save, ...(save?.success ? {} : { expiresRound }),
@@ -1550,7 +1551,7 @@ export function buildTools(
                id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel },
                damage: { expression: damageExpression, critical: rolled.natural === 20 || criticalOnHit },
              } } });
-             return ok(`${caster.name} hits ${defender.name} with ${spell.name}. Roll for damage.`, { attack: rolled });
+              return ok(`${caster.name} hits ${defender.name} with ${spell.name}. Roll for damage.`, { attack: rolled, pendingDamage: true });
            }
            const outcome = resolveRolledAttack(rolled, ac, damageExpression, ctx.rng, criticalOnHit);
            const defense = defender?.kind === "monster" ? "" : ` vs AC ${ac}`;
@@ -1606,9 +1607,12 @@ export function buildTools(
             {
               spell: spell.key,
               slotLevel: slotUsed,
-              attack: outcome,
-              ...(finishing && { attackAlreadyRolled: true }),
-              targetHp: hit.hp,
+               attack: outcome,
+               ...(finishing && { attackAlreadyRolled: true }),
+               damage: hit.damage,
+               damageType: spell.damageType,
+               targetReadiness: defender?.kind === "monster" ? combatantReadiness(hit) : undefined,
+               targetHp: hit.hp,
               targetMaxHp: hit.maxHp,
               downed: hit.downed,
               life: hit.life,
@@ -1685,7 +1689,9 @@ export function buildTools(
               save,
                ...(resisted?.legendaryResistance && { legendaryResistance: true }),
               damageRoll: damage,
-              damage: hit?.damage ?? 0,
+               damage: hit?.damage ?? 0,
+               damageType: spell.damageType,
+               downed: hit?.downed,
               targetHp: hit?.hp ?? null,
               targetMaxHp: hit?.maxHp ?? null,
               life: hit?.life,
@@ -1710,7 +1716,9 @@ export function buildTools(
             {
               spell: spell.key,
               slotLevel: slotUsed,
-              damage,
+               damage,
+               appliedDamage: hit.damage,
+               damageType: spell.damageType,
               targetHp: hit.hp,
               targetMaxHp: hit.maxHp,
               downed: hit.downed,

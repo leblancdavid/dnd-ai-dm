@@ -30,7 +30,7 @@ import type {
 import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
-import { toolDice, type DiceResult } from "../roll-results";
+import { rollOutcome, toolDice, type DiceResult } from "../roll-results";
 import { removeSession, saveSession, type StoredSession } from "../session";
 import { narrationSupported, playNarration, prepareNarration, stopNarration } from "../voice";
 import AppearanceSettings from "./AppearanceSettings";
@@ -41,7 +41,7 @@ import TypographySelect from "./TypographySelect";
 import CampaignPlanPanel from "./CampaignPlanPanel";
 import CampaignProgressPanel from "./CampaignProgressPanel";
 import CampaignSessionPanel from "./CampaignSessionPanel";
-import CampaignJournal from "./CampaignJournal";
+import CampaignJournal, { SessionRecap } from "./CampaignJournal";
 import ChatGptModelPicker from "./ChatGptModelPicker";
 import SuppliesPanel from "./SuppliesPanel";
 import AttackReactionPanel from "./AttackReactionPanel";
@@ -51,7 +51,7 @@ import CombatRulingPanel from "./CombatRulingPanel";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
-import CombatActionsPanel from "./CombatActionsPanel";
+import CombatActionsPanel, { type CombatTargetPreview } from "./CombatActionsPanel";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
 import DecisionPrompt from "./DecisionPrompt";
@@ -142,7 +142,9 @@ export default function TableView({ session, onLeave }: Props) {
   const [draft, setDraft] = useState<DraftTurn | null>(null);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [roll, setRoll] = useState<{ id: string; dice: DiceResult[]; phase: "rolling" | "settled" | "complete" } | null>(null);
+  const [roll, setRoll] = useState<{ id: string; dice: DiceResult[]; outcome: string[]; phase: "rolling" | "settled" | "complete" } | null>(null);
+  const [recapPreview, setRecapPreview] = useState<Awaited<ReturnType<typeof api.previewSessionRecap>> | null>(null);
+  const [dismissedRecap, setDismissedRecap] = useState("");
   const settleRoll = useCallback((id: string) => setRoll((current) =>
     current?.id === id && current.phase === "rolling" ? { ...current, phase: "settled" } : current), []);
   const dismissRoll = useCallback((id: string) => setRoll((current) =>
@@ -154,6 +156,7 @@ export default function TableView({ session, onLeave }: Props) {
   }), []);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof tableTabs)[number]>("Story");
+  const [targetPreview, setTargetPreview] = useState<CombatTargetPreview | null>(null);
   const [transcriptDrawer, setTranscriptDrawer] = useState<{
     view: "live" | "archive";
     context: string;
@@ -185,9 +188,14 @@ export default function TableView({ session, onLeave }: Props) {
   const spokenRef = useRef<Set<string>>(new Set());
   const storyRunRef = useRef<number>();
   const sessionRef = useRef(session);
-  const storyColumnRef = useRef<HTMLDivElement>(null);
+  const storyLayoutRef = useRef<HTMLElement>(null);
   const encounterRef = useRef<HTMLElement>(null);
-  const encounterJumpRef = useRef<HTMLButtonElement>(null);
+  const encounterReturn = useRef<{ button: HTMLButtonElement; scrollTop: number } | null>(null);
+  const viewEncounter = (button: HTMLButtonElement) => {
+    encounterReturn.current = { button, scrollTop: storyLayoutRef.current?.scrollTop ?? 0 };
+    encounterRef.current?.focus({ preventScroll: true });
+    encounterRef.current?.scrollIntoView({ block: "start" });
+  };
   const previousSession = useRef<{ status: TableState["play"]["session"]["status"]; number: number } | null>(null);
   const sessionStatus = state?.play.session.status;
   const sessionNumber = state?.play.session.number;
@@ -871,8 +879,9 @@ export default function TableView({ session, onLeave }: Props) {
   const presentRoll = (message: Pick<ChatMessage, "id" | "toolEvents"> | undefined) => {
     if (!message) return;
     const dice = message.toolEvents.flatMap(toolDice).filter(({ faces }) => faces.length > 0);
-    if (!dice.length) return;
-    setRoll({ id: message.id, dice, phase: "rolling" });
+    const outcome = rollOutcome(message.toolEvents);
+    if (!dice.length && !outcome.length) return;
+    setRoll({ id: message.id, dice, outcome, phase: dice.length ? "rolling" : "complete" });
   };
 
   const takeCombatAction = (input: CombatActionInput) => runControl(async () => {
@@ -960,6 +969,12 @@ export default function TableView({ session, onLeave }: Props) {
   const combatPrompt = Boolean(combatDialog || damagePrompt);
   const showPlayerPrompt = Boolean(isMyDecision && !combatPrompt && !paused && !resolving);
   const showDecisionPrompt = showPlayerPrompt && !decision?.skillCheck;
+  const hasCombatTurn = Boolean(combat && current?.id === myCharacter?.id && isMyTurn && !needsDeathSave);
+  const showCombatControls = hasCombatTurn && !combatPrompt && !showPlayerPrompt &&
+    !pendingReaction && !pendingAttack && !paused && !resolving && !narrating && !proposal;
+  const storyInFocus = !isDm && !showCombatControls && !combatPrompt && !showPlayerPrompt && !(isMyTurn && proposal);
+  const previousRecap = campaignSession.recaps?.find(({ number }) => number === campaignSession.number - 1);
+  const recapKey = `${campaignSession.storyRun}:${previousRecap?.number}`;
   const skillCheck = decision?.skillCheck;
   const skillLabel = skillCheck && SKILL_LABELS[skillCheck.skill];
   const transcriptContext = `${campaignSession.storyRun}:${decision?.id ?? combat?.turn?.id ?? "story"}`;
@@ -1244,6 +1259,16 @@ export default function TableView({ session, onLeave }: Props) {
   const localRollOverlay = localRollAnimating && (
     <DiceRollOverlay key={roll.id} id={roll.id} rolls={roll.dice} inline={playerStoryTab} onSettled={settleRoll} onDismiss={dismissRoll} />
   );
+  const localRollResult = roll && !localRollAnimating && (
+    <section className="latest-roll roll-outcome" aria-label="Your latest roll">
+      <p role="status">{roll.outcome.length ? roll.outcome.join(" · ")
+        : roll.dice.map(({ label, total, outcome }) => `${label} · ${total}${outcome ? ` · ${outcome}` : ""}`).join(" · ")}</p>
+      {roll.dice.length > 0 && <details key={roll.id}>
+        <summary>Dice breakdown</summary>
+        <RollResults dice={roll.dice} />
+      </details>}
+    </section>
+  );
   const storyLog = (
     <StoryStream
       key={campaignSession.storyRun}
@@ -1255,10 +1280,15 @@ export default function TableView({ session, onLeave }: Props) {
       playback={storyPlayback}
       canIllustrate={state.sceneImagesEnabled && (isDm || transcriptExpanded)}
       pinSceneImage={isDm}
-      showImages={isDm || transcriptExpanded}
+      showImages={isDm || transcriptExpanded || storyInFocus}
       latestOnly={!isDm && !transcriptExpanded}
     />
   );
+  const hostCombatAttention = pendingReaction
+    ? `${reactionTarget?.name ?? "A combatant"} · ${pendingReaction.kind === "save" ? "saving throw pending" : "reaction pending"}`
+    : pendingAttack ? `${current?.name ?? "The attacker"} · ${pendingAttack.damage ? "damage roll pending" : "Bardic Inspiration choice pending"}`
+    : proposal ? `${current?.name ?? "A player"} · ruling needed`
+    : current ? `${current.name} is acting in round ${combat?.round}.` : null;
 
   if (streamMode) {
     return (
@@ -1397,11 +1427,8 @@ export default function TableView({ session, onLeave }: Props) {
             </button>
           )}
           {combat && tab === "Story" && (
-            <button type="button" className="ghost-button encounter-jump" ref={encounterJumpRef}
-              aria-controls="table-encounter" onClick={() => {
-                encounterRef.current?.focus({ preventScroll: true });
-                encounterRef.current?.scrollIntoView({ block: "start" });
-              }}>
+            <button type="button" className="ghost-button encounter-jump"
+              aria-controls="table-encounter" onClick={(event) => viewEncounter(event.currentTarget)}>
               Jump to encounter
             </button>
           )}
@@ -1410,6 +1437,18 @@ export default function TableView({ session, onLeave }: Props) {
           )}
         </div>}
 
+        {isDm && recapPreview && !paused && (
+          <PromptDialog title="Review the session recap" error={error} onDismiss={() => !busy && setRecapPreview(null)}>
+            <p className="muted small">This recap will appear in the party’s journal when you pause.</p>
+            <SessionRecap recap={recapPreview} />
+            <div className="recap-actions">
+              <button type="button" className="ghost-button" disabled={busy} onClick={() => setRecapPreview(null)}>Keep playing</button>
+              <button type="button" className="primary-button" disabled={busy || resolving || connection !== "live"} onClick={async () => {
+                if (await runControl(() => api.setSessionStatus(session.token, "paused", recapPreview.reviewId))) setRecapPreview(null);
+              }}>Pause and share recap</button>
+            </div>
+          </PromptDialog>
+        )}
         {combatDialog}
         {tab !== "Story" && damagePrompt}
         {showPlayerPrompt && decision && skillCheck && (
@@ -1439,11 +1478,17 @@ export default function TableView({ session, onLeave }: Props) {
           <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"} className="table-panels">
             {isDm ? inviteCard : playerWaitingCard}
           </section>
-        ) : <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"}
-          className={`table-layout${combat ? " table-layout-combat" : ""}${isDm ? "" : " player-story-layout"}${transcriptExpanded ? " player-story-reading" : ""}`}>
-          <div className="story-column" ref={storyColumnRef}>
-            {isDm && <div className="dm-table-controls">
-            {narrationControls}
+        ) : <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"} ref={storyLayoutRef}
+          className={`table-layout${combat ? " table-layout-combat" : ""}${isDm ? "" : " player-story-layout"}${transcriptExpanded ? " player-story-reading" : ""}${storyInFocus ? " player-story-following" : ""}`}>
+          <div className="story-column" tabIndex={-1}>
+             {isDm && <div className="dm-table-controls">
+             {hostCombatAttention && (pendingReaction || pendingAttack || proposal) && (
+               <header className="host-story-attention">
+                 <h2 id="host-story-attention" tabIndex={-1}>Needs attention</h2>
+                 <p className="small">{hostCombatAttention}</p>
+               </header>
+             )}
+             {narrationControls}
             {campaignResult}
             {!resolving && pendingReaction && reactionTarget && isDm && !ownsReaction && (
               <AttackReactionPanel
@@ -1492,6 +1537,13 @@ export default function TableView({ session, onLeave }: Props) {
               <Composer disabled={!canAct || tab !== "Story"} sending={sending} placeholder={placeholder} hint={hint} onSend={send} />
             </div>}
             {isDm ? storyLog : <>
+            {storyInFocus && !paused && previousRecap && dismissedRecap !== recapKey && (
+              <details className="session-opening-recap" open>
+                <summary>Previously on · Session {previousRecap.number}</summary>
+                <SessionRecap recap={previousRecap} />
+                <button type="button" className="ghost-button" onClick={() => setDismissedRecap(recapKey)}>Dismiss recap</button>
+              </details>
+            )}
             <div className="player-story-actions">
               <div className="player-action-controls">
                 {localRollOverlay}
@@ -1507,13 +1559,16 @@ export default function TableView({ session, onLeave }: Props) {
                   </div>
                 )}
 
-                {combat && current?.id === myCharacter?.id && myCharacter && isMyTurn && !needsDeathSave && (
-                  <div hidden={Boolean(pendingReaction || pendingAttack || paused || resolving || narrating)}>
+                {combat && myCharacter && hasCombatTurn && (
+                  <div hidden={!showCombatControls}>
                     <CombatActionsPanel
                       key={combatTurn(combat).id}
                       character={myCharacter}
                       combat={combat}
                       disabled={combatInputDisabled || sending || Boolean(pendingReaction || pendingAttack)}
+                      onTargetPreview={setTargetPreview}
+                      onViewEncounter={viewEncounter}
+                      rollResult={showCombatControls ? localRollResult : undefined}
                       onAction={(input) => void takeCombatAction(input)}
                     />
                   </div>
@@ -1529,26 +1584,18 @@ export default function TableView({ session, onLeave }: Props) {
                     onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
                   />
                 )}
-                {combat && canAct && !narrating && (
+                {combat && canAct && showCombatControls && (
                   <details className="improvised-action">
                     <summary>Propose a different action</summary>
                     <Composer disabled={tab !== "Story"} sending={sending} placeholder={placeholder} hint={hint} onSend={send} />
                   </details>
                 )}
-                {!combatPrompt && !showPlayerPrompt && !(isMyTurn && (proposal || (canAct && !narrating))) && !campaignResult && (
-                  <p className="player-waiting muted">No action needed from you right now.</p>
-                )}
-                {roll && !localRollAnimating && (
-                  <section className="latest-roll" aria-label="Your latest roll">
-                    <h3>Your latest roll</h3>
-                    <RollResults dice={roll.dice} />
-                  </section>
-                )}
+                {!showCombatControls && localRollResult}
               </div>
               {messageCantrip}{campaignResult}
             </div>
             <div className="player-transcript-toolbar">
-              <span className="transcript-label">{transcriptExpanded ? "Transcript" : "Latest entry"}</span>
+              <span className="transcript-label">{transcriptExpanded ? "Transcript" : storyInFocus ? "Follow the story" : "Latest entry"}</span>
               <button type="button" className="ghost-button transcript-toggle" aria-expanded={transcriptExpanded}
                 aria-controls="player-transcript"
                 onClick={() => setTranscriptDrawer(transcriptExpanded ? null : { view: "live", context: transcriptContext })}>
@@ -1572,14 +1619,18 @@ export default function TableView({ session, onLeave }: Props) {
             <aside className="sidebar" id="table-encounter" aria-label="Encounter" ref={encounterRef} tabIndex={-1}>
               <button type="button" className="ghost-button encounter-jump encounter-return"
                 onClick={() => {
-                  if (playerStoryTab) storyColumnRef.current?.scrollIntoView({ block: "start" });
-                  encounterJumpRef.current?.focus();
+                  const origin = encounterReturn.current;
+                  storyLayoutRef.current?.scrollTo({ top: origin?.scrollTop ?? 0 });
+                  const button = origin?.button;
+                  if (button?.isConnected && button.getClientRects().length) button.focus({ preventScroll: true });
+                  else storyLayoutRef.current?.querySelector<HTMLElement>(".story-column")?.focus({ preventScroll: true });
                 }}>
                 Back to story
               </button>
               {combat.layout && (
                 <EncounterLayoutPanel combat={combat} viewerId={myCombatant?.id}
-                  showMovement={isMyTurn && !paused && !resolving && !narrating && !pendingReaction && !pendingAttack && !proposal} />
+                  showMovement={showCombatControls}
+                  targetPreview={showCombatControls && targetPreview?.combat === combat ? targetPreview : undefined} />
               )}
               <section className="panel initiative-panel">
                 <CombatTracker
@@ -1776,6 +1827,57 @@ export default function TableView({ session, onLeave }: Props) {
 
         {isDm && (
           <section id="view-Host" role="tabpanel" aria-labelledby="tab-Host" hidden={tab !== "Host"} className="table-panels">
+            <section className="panel host-attention">
+              <header className="panel-head"><h2>Needs attention</h2></header>
+              {hostCombatAttention && (
+                <div className="host-attention-item">
+                  <p>{hostCombatAttention}</p>
+                  <button type="button" className="ghost-button" onClick={() => {
+                    setTab("Story");
+                    document.getElementById("tab-Story")?.focus();
+                    window.requestAnimationFrame(() => document.getElementById("host-story-attention")?.focus());
+                  }}>{pendingReaction || pendingAttack || proposal ? "Review in Story" : "View encounter"}</button>
+                  {current && !state.turn.activePlayerId && !pendingReaction && !pendingAttack && !proposal && (
+                    <button type="button" className="primary-button" disabled={combatInputDisabled || narrating}
+                      onClick={() => void runControl(() => api.advanceTurn(session.token))}>Advance turn</button>
+                  )}
+                </div>
+              )}
+              {decision && decision.waitingPlayerIds.length > 0 && (
+                <p>{decision.waitingPlayerIds.length} {decision.waitingPlayerIds.length === 1 ? "player response" : "player responses"} pending. Review them under Session {campaignSession.number}.</p>
+              )}
+              {!hostCombatAttention && !decision?.waitingPlayerIds.length && <p className="muted">No rulings, saves, or turns to review.</p>}
+            </section>
+            <CampaignSessionPanel
+              session={campaignSession}
+              players={tablePlayers}
+              onlinePlayerIds={state.onlinePlayerIds}
+              busy={busy || resolving}
+              canPrompt={!paused && !combat && !decisionBlocksHost}
+              onPause={() => void runControl(async () => setRecapPreview(await api.previewSessionRecap(session.token)))}
+              onPrompt={(input) => runControl(() => api.requestDecision(session.token, input))}
+              onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
+              onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
+              onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
+              onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
+            />
+            {!combat && (
+              <section className="panel">
+                <header className="panel-head"><h2>Start combat</h2></header>
+                <StartCombatPanel
+                  token={session.token}
+                  disabled={resolving || paused || decisionBlocksHost}
+                  plan={state.plan}
+                  party={encounterSceneParty(campaignSession.partyScenes, state.characters)}
+                  difficulty={campaignSession.difficulty}
+                  onStarted={() => setError(null)}
+                  onError={setError}
+                />
+              </section>
+            )}
+            <details className="panel host-bookkeeping">
+              <summary>Campaign setup and bookkeeping</summary>
+              <div>
             {!inLobby && state.plan && state.play.progress.storyStages && (
               <CampaignProgressPanel
                 stages={state.play.progress.storyStages}
@@ -1783,19 +1885,6 @@ export default function TableView({ session, onLeave }: Props) {
                 totalAreas={state.plan.areas.length}
               />
             )}
-            <CampaignSessionPanel
-              session={campaignSession}
-              players={tablePlayers}
-              onlinePlayerIds={state.onlinePlayerIds}
-              busy={busy || resolving}
-              canPrompt={!paused && !combat && !decisionBlocksHost}
-              onPause={() => void runControl(() => api.setSessionStatus(session.token, "paused"))}
-              onPrompt={(input) => runControl(() => api.requestDecision(session.token, input))}
-              onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
-              onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
-              onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
-              onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
-            />
             {state.plan && !inLobby && (
               <section className="panel">
                 <header className="panel-head"><h2>Restart story</h2></header>
@@ -1827,21 +1916,6 @@ export default function TableView({ session, onLeave }: Props) {
                 onError={setError}
               />
             </section>
-
-            {!combat && (
-              <section className="panel">
-                <header className="panel-head"><h2>Start combat</h2></header>
-                <StartCombatPanel
-                  token={session.token}
-                  disabled={resolving || paused || decisionBlocksHost}
-                  plan={state.plan}
-                  party={encounterSceneParty(campaignSession.partyScenes, state.characters)}
-                  difficulty={campaignSession.difficulty}
-                  onStarted={() => setError(null)}
-                  onError={setError}
-                />
-              </section>
-            )}
 
             {!combat && state.characters.length > 0 && (
               <section className="panel">
@@ -1876,6 +1950,8 @@ export default function TableView({ session, onLeave }: Props) {
             <details className="panel summary-details">
               <summary><h2>Private campaign notes</h2></summary>
               <pre className="summary-text">{state.campaign.summary || "No notes yet."}</pre>
+            </details>
+              </div>
             </details>
           </section>
         )}

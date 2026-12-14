@@ -14,6 +14,40 @@ export interface DiceResult {
   mode?: "advantage" | "disadvantage";
 }
 
+export function rollOutcome(events: ToolEvent[]): string[] {
+  return events.flatMap(({ name, result }) => {
+    const data = record(result);
+    if (!data || data.ok === false) return [];
+    const attack = record(data.attack);
+    const check = record(data.check) ?? record(data.save);
+    const attackTotal = (record(attack?.attack) ?? attack)?.total;
+    const hit = attack?.hit === true;
+    const damage = typeof data.appliedDamage === "number" ? data.appliedDamage
+      : typeof data.damage === "number" ? data.damage : undefined;
+    const damageText = damage !== undefined && `${damage}${typeof data.damageType === "string" ? ` ${data.damageType}` : ""} damage dealt`;
+    if (data.pendingDamage === true) {
+      return [`Hit${typeof attackTotal === "number" ? ` · ${attackTotal} to hit` : ""} · Roll damage next`];
+    }
+    if (data.pendingInspiration === true && typeof attackTotal === "number") {
+      return [`Attack roll · ${attackTotal} · Choose whether to spend Bardic Inspiration`];
+    }
+    if (hit || attack?.hit === false) {
+      return [[
+        hit ? attack.critical ? "Critical hit" : "Hit" : "Miss",
+        typeof attackTotal === "number" && `${attackTotal} to hit`,
+        hit && damageText,
+        hit && (data.downed === true ? "Target went down" : typeof data.targetReadiness === "string" && `Target: ${data.targetReadiness}`),
+      ].filter(Boolean).join(" · ")];
+    }
+    if (damageText) return [[damageText, data.downed === true && "Target went down"].filter(Boolean).join(" · ")];
+    if (typeof check?.success === "boolean" && typeof check.total === "number") {
+      const label = name === "ability_check" ? "Check" : record(data.save) ? "Saving throw" : "Check";
+      return [`${label} ${check.success ? "succeeded" : "failed"} · Rolled ${check.total}`];
+    }
+    return [];
+  });
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === "object") return value as Record<string, unknown>;
 }

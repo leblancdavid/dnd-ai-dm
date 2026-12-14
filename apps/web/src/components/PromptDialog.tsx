@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-export default function PromptDialog({ title, error, children, inline = false }:
-  { title: string; error: string | null; children: ReactNode; inline?: boolean }) {
+export default function PromptDialog({ title, error, children, inline = false, onDismiss }:
+  { title: string; error: string | null; children: ReactNode; inline?: boolean; onDismiss?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
@@ -24,7 +24,10 @@ export default function PromptDialog({ title, error, children, inline = false }:
     <section className="panel inline-prompt" aria-labelledby={titleId}>{content}</section>
   ) : (
     <dialog className="decision-dialog" ref={dialog} aria-labelledby={titleId}
-      onCancel={(event) => event.preventDefault()}>
+      onCancel={(event) => {
+        event.preventDefault();
+        onDismiss?.();
+      }}>
       {content}
     </dialog>
   );

@@ -255,10 +255,15 @@ export const api = {
       token,
     ),
 
-  setSessionStatus: (token: string, status: Exclude<SessionStatus, "lobby">) =>
+  previewSessionRecap: (token: string) =>
+    request<NonNullable<CampaignPlayView["session"]["recaps"]>[number] & { reviewId: string }>(
+      "/api/table/session/recap-preview", {}, token,
+    ),
+
+  setSessionStatus: (token: string, status: Exclude<SessionStatus, "lobby">, recapReviewId?: string) =>
     request<CampaignPlayView>(
       "/api/table/session",
-      { method: "PATCH", body: JSON.stringify({ status }) },
+      { method: "PATCH", body: JSON.stringify({ status, recapReviewId }) },
       token,
     ),
 
