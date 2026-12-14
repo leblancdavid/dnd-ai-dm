@@ -182,12 +182,12 @@ export default function StoryStream({
               className={`message message-dm${combatTurn ? " message-combat" : ""}${continuesTurn ? " message-combat-continuation" : ""}`}
               data-message-id={message.id}>
               {combatTurn ? !continuesTurn && (
-                <header className="message-meta">
+                  <header className="message-meta">
                   <span className="message-author">Round {combatTurn.round} · {combatTurn.actor}</span>
                   <time>{formatClock(message.createdAt)}</time>
                 </header>
               ) : (
-                <header className="message-meta">
+                <header className="message-meta story-byline">
                   <span className="dm-sigil" aria-hidden="true">20</span>
                   <span className="message-author">Dungeon Master</span>
                   {message.privateTo && <span>Secret</span>}
@@ -245,7 +245,7 @@ export default function StoryStream({
 
       {draft && hasDraftContent && (
         <article className="message message-dm message-draft" data-message-id={draft.messageId}>
-          <header className="message-meta">
+          <header className="message-meta story-byline">
             <span className="dm-sigil" aria-hidden="true">
               20
             </span>

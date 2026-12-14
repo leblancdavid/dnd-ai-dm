@@ -13,6 +13,20 @@ interface Props {
   onEndConcentration: (input: EndConcentrationInput) => void;
 }
 
+export function InitiativeHeading({ combat }: { combat: CombatState }) {
+  const current = combat.combatants[combat.turnIndex];
+
+  return (
+    <header className="initiative-heading">
+      <div>
+        <h2>Initiative</h2>
+        <p className="combat-current">{current ? `${current.name}’s turn` : "No active turn"}</p>
+      </div>
+      <span className="combat-round">Round <strong>{combat.round}</strong></span>
+    </header>
+  );
+}
+
 export default function CombatTracker({
   combat,
   players,
@@ -28,17 +42,8 @@ export default function CombatTracker({
 
   return (
     <div className="combat">
-      <header className="combat-head">
-        <div>
-          <span className="combat-round">Round {combat.round}</span>
-          <p className="combat-current">
-            {current ? `${current.name}'s turn` : "No active turn"}
-          </p>
-        </div>
-        <span className="combat-badge">Combat</span>
-      </header>
-
-      <ol className="combat-list">
+      <InitiativeHeading combat={combat} />
+      <ol className="combat-list" role="list" aria-label="Turn order">
         {combat.combatants.map((combatant) => {
           const isCurrent = current?.id === combatant.id;
           const showStats = isDm || combatant.kind === "pc";
@@ -71,6 +76,7 @@ export default function CombatTracker({
               className={`combatant${isCurrent ? " current" : ""}${
                 combatant.hp === 0 ? " down" : ""
               }${combatant.kind === "monster" ? " monster" : ""}`}
+              aria-current={isCurrent || undefined}
             >
               <span className="initiative" title={showStats ? "Initiative" : "Turn order"}>
                 {showStats ? combatant.initiative : "◆"}
@@ -143,7 +149,7 @@ export default function CombatTracker({
                   <p className="combatant-blurb">{monster.blurb}</p>
                 )}
               </div>
-              {isCurrent && <span className="turn-tag">turn</span>}
+              {isCurrent && <span className="turn-tag" aria-hidden="true">Acting</span>}
             </li>
           );
         })}

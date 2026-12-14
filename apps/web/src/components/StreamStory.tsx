@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { combatantReadiness, type ChatMessage, type CombatState } from "@dnd/shared";
 import { combatConditions } from "@dnd/rules-engine";
+import { InitiativeHeading } from "./CombatTracker";
 import StoryStream, { type DraftTurn, type StoryPlayback } from "./StoryStream";
 
 interface Props {
@@ -34,12 +35,9 @@ export default function StreamStory({ messages, combat, token, playback, draft, 
       </div>
       {combat && (
         <aside className="sidebar" aria-label="Encounter">
-          <section className="panel">
-            <header className="panel-head">
-              <h2>Initiative</h2>
-              <span className="panel-count">Round {combat.round}</span>
-            </header>
-            <ol className="combat-list">
+          <section className="panel initiative-panel">
+            <InitiativeHeading combat={combat} />
+            <ol className="combat-list" role="list" aria-label="Turn order">
               {combat.combatants.map((fighter, index) => {
                 const current = index === combat.turnIndex;
                 const position = combat.layout?.zones.find(({ id }) => id === fighter.zoneId)?.name;
@@ -47,10 +45,10 @@ export default function StreamStory({ messages, combat, token, playback, draft, 
                 return (
                   <li key={fighter.id} className={`combatant${current ? " current" : ""}`} aria-current={current || undefined}>
                     <div className="combatant-main">
-                      <strong>{fighter.name}</strong>
-                      <div className="muted small">{status}</div>
+                      <div className="combatant-line"><strong>{fighter.name}</strong></div>
+                      <div className="combatant-meta">{status}</div>
                     </div>
-                    {current && <span className="turn-tag">Turn</span>}
+                    {current && <span className="turn-tag" aria-hidden="true">Acting</span>}
                   </li>
                 );
               })}

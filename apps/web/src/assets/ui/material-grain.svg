@@ -15,6 +15,6 @@
       1.8 0 0 0 -.4
       0 0 0 0 .06" />
   </filter>
-  <rect width="192" height="192" filter="url(#mottle)" />
-  <rect width="192" height="192" filter="url(#grain)" />
+  <rect width="192" height="192" filter="url(#mottle)" opacity=".48" />
+  <rect width="192" height="192" filter="url(#grain)" opacity=".52" />
 </svg>

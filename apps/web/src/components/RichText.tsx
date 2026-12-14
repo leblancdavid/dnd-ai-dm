@@ -2,6 +2,7 @@ import { Fragment, memo, type ReactNode } from "react";
 import { storyParagraphs } from "@dnd/shared";
 
 const INLINE = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+const BOLD_LINE = /^\*\*[^*\n]+\*\*$/;
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return text.split(INLINE).filter(Boolean).map((token, index) => {
@@ -32,7 +33,8 @@ function RichText({ text }: { text: string }) {
       {paragraphs.map((paragraph, paragraphIndex) => {
         const lines = paragraph.split("\n");
         return (
-          <p key={paragraphIndex} data-story-paragraph={paragraphIndex}>
+          <p key={paragraphIndex} data-story-paragraph={paragraphIndex}
+            className={BOLD_LINE.test(paragraph) ? "story-subheading" : undefined}>
             {lines.map((line, lineIndex) => (
               <Fragment key={lineIndex}>
                 {renderInline(line, `${paragraphIndex}-${lineIndex}`)}

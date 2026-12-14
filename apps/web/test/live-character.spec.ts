@@ -230,6 +230,15 @@ test.describe("phone layout", () => {
     const encounter = page.getByRole("complementary", { name: "Encounter" });
     await expect(encounter).toBeFocused();
     await expect(encounter.getByRole("heading", { name: "Encounter positions" })).toBeInViewport();
+    const map = encounter.getByRole("group", { name: "Encounter map" });
+    const cover = map.getByRole("button", { name: /Barricade.*Half cover/ });
+    await expect(map.getByRole("img", { name: "Party approach to Barricade: 10 feet" })).toBeVisible();
+    await cover.tap();
+    await expect(cover).toHaveAttribute("aria-pressed", "true");
+    await encounter.getByRole("button", { name: "List view" }).tap();
+    await expect(encounter.getByRole("list", { name: "Zones" })).toContainText("Half cover");
+    await encounter.getByRole("button", { name: "Map view" }).tap();
+    await expect(cover).toHaveAttribute("aria-pressed", "true");
     await fitsPhone();
     await encounter.getByRole("button", { name: "Back to story" }).tap();
     await expect(jump).toBeFocused();
@@ -485,6 +494,8 @@ test("the combat spell picker places a Minor Illusion in an encounter zone", asy
   await actions.getByLabel("Illusion description").fill("A small crate");
   await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
   await expect(page.getByText("Image: A small crate", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Encounter map" }).getByRole("button", { name: /^Midfield/ }))
+    .toContainText("Illusion");
   await expect(actions.getByRole("button", { name: "Dismiss Minor Illusion (action)" })).toBeDisabled();
 });
 
@@ -522,7 +533,10 @@ test("offensive spells default to the closest eligible enemy and allow an overri
   await actions.getByRole("button", { name: "Spells", exact: true }).click();
   const spell = actions.getByRole("combobox", { name: "Spell", exact: true });
   await spell.selectOption("fire_bolt");
-  await expect(actions.getByText(/Cantrip · action · Range: 120 feet · Duration: instantaneous/i)).toBeVisible();
+  await expect(actions.getByText("Cantrip · Range: 120 feet", { exact: true })).toBeVisible();
+  await actions.getByRole("button", { name: "About Fire Bolt" }).click();
+  await expect(actions.getByText(/Cantrip · \S+ · action · Range: 120 feet · Duration: instantaneous/i)).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(actions.getByRole("button", { name: "Roll spell attack" })).toHaveAccessibleDescription(/1d10 fire damage on hit/);
   await expect(target).toHaveValue(near.id);
   await target.selectOption(far.id);
@@ -891,9 +905,24 @@ test("enemy options update after moving into melee and spending an attack", asyn
   const zombie = enemies.getByRole("button", { name: /Soot Monster.*Barricade.*10 ft away/ });
   await zombie.click();
   await expect(enemies.getByText(/Out of range/)).toBeVisible();
-  await enemies.getByRole("button", { name: "Move to Barricade · 10 ft (20 ft movement)" }).click();
-  await expect(enemies.getByRole("button", { name: /Soot Monster.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
   const actions = page.getByRole("form", { name: "Combat actions" });
+  const footer = actions.getByRole("group", { name: "Turn controls" });
+  await expect(footer.getByRole("button", { name: "Roll attack" })).toBeDisabled();
+  await expect(footer.getByRole("button", { name: "End turn" })).toBeEnabled();
+  const movement = actions.getByRole("button", { name: "Defense & movement", exact: true });
+  await actions.getByRole("button", { name: "Open movement" }).click();
+  await expect(movement).toBeFocused();
+  await expect(movement).toHaveAttribute("aria-pressed", "true");
+  await expect(actions.getByLabel("Move along a path")).toBeVisible();
+  await expect(footer.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
+  await actions.getByRole("button", { name: "Attacks", exact: true }).click();
+  const map = page.getByRole("group", { name: "Encounter map" });
+  const barricade = map.getByRole("button", { name: /^Barricade/ });
+  await expect(barricade).toContainText("Reachable · 20 ft movement");
+  await enemies.getByRole("button", { name: "Move to Barricade · 10 ft (20 ft movement)" }).click();
+  await expect(barricade).toContainText("You are here");
+  await expect(barricade).not.toContainText("Reachable");
+  await expect(enemies.getByRole("button", { name: /Soot Monster.*Same zone/ })).toHaveAttribute("aria-expanded", "true");
   const budget = actions.locator(".combat-turn-budget");
   const actionBudget = budget.locator("div").filter({ has: page.getByText("Action", { exact: true }) });
   await expect(actionBudget).toContainText("Available");

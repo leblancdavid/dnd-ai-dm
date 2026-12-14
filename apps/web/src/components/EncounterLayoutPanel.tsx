@@ -1,39 +1,160 @@
+import { Fragment, useState } from "react";
 import type { CombatState } from "@dnd/shared";
-import { encounterIllumination, isDifficultArea } from "@dnd/rules-engine";
+import { encounterDestinations, encounterIllumination, isDifficultArea } from "@dnd/rules-engine";
 
-export default function EncounterLayoutPanel({ combat }: { combat: CombatState }) {
+type Layout = NonNullable<CombatState["layout"]>;
+type Zone = Layout["zones"][number];
+
+// A short, unbranched route can be drawn without crossing paths in the sidebar.
+function sketchRoute({ zones, paths }: Layout) {
+  if (zones.length > 6 || paths.length !== zones.length - 1) return [];
+  const neighbors = (id: string) => paths.filter(({ from, to }) => from === id || to === id);
+  const ends = zones.filter(({ id }) => neighbors(id).length === 1);
+  if (ends.length !== 2) return [];
+  const start = ends.find(({ exit }) => exit) ?? ends[0];
+  const route: { zone: Zone; link?: Layout["paths"][number] }[] = [{ zone: start }];
+  const seen = new Set([start.id]);
+  while (route.length < zones.length) {
+    const here = route[route.length - 1].zone.id;
+    const choices = neighbors(here).filter(({ from, to }) => !seen.has(from === here ? to : from));
+    if (choices.length !== 1) return [];
+    const link = choices[0];
+    const next = zones.find(({ id }) => id === (link.from === here ? link.to : link.from));
+    if (!next) return [];
+    seen.add(next.id);
+    route.push({ zone: next, link });
+  }
+  return route;
+}
+
+function coverLabel(zone: Zone) {
+  return zone.threeQuartersCover ? "Three-quarters cover" : zone.halfCover ? "Half cover" : "";
+}
+
+function ZoneNotes({ combat, zone }: { combat: CombatState; zone: Zone }) {
+  const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
+  const illumination = zone.darkness && encounterIllumination(combat, zone.id);
+  const terrain = [
+    zone.exit && "Exit",
+    coverLabel(zone),
+    zone.obscured && "Heavily obscured",
+    illumination ? `${illumination} light` : zone.darkness && `${zone.darkness} darkness`,
+    zone.snowy && "Snow",
+    zone.sunlight && "Sunlight",
+    zone.underwater && "Underwater",
+    zone.rocky && "Rocky",
+    isDifficultArea(combat, zone.id) && "Difficult terrain",
+  ].filter(Boolean);
+  return (
+    <>
+      <strong>{zone.name}</strong>
+      {terrain.length > 0 && <p className="muted small">{terrain.join(" · ")}</p>}
+      <p className="small">{occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}</p>
+    </>
+  );
+}
+
+export default function EncounterLayoutPanel({ combat, viewerId, showMovement = false }: {
+  combat: CombatState;
+  viewerId?: string;
+  showMovement?: boolean;
+}) {
+  const [listView, setListView] = useState(false);
+  const [selectedZoneId, setSelectedZoneId] = useState<string>();
   const { layout } = combat;
   if (!layout) return null;
+  const route = sketchRoute(layout);
+  const showMap = route.length > 0 && !listView;
   const zones = new Map(layout.zones.map(({ id, name }) => [id, name]));
+  const illusions = combat.combatants.flatMap(({ minorIllusion }) =>
+    minorIllusion && zones.has(minorIllusion.zoneId) && minorIllusion.expiresRound > combat.round ? [minorIllusion] : []);
+  const viewer = combat.combatants.find(({ id, withdrawn }) => id === viewerId && !withdrawn);
+  const active = combat.combatants[combat.turnIndex];
+  const selected = layout.zones.find(({ id }) => id === (selectedZoneId ?? viewer?.zoneId ?? active?.zoneId))
+    ?? layout.zones.find(({ id }) => id === layout.partyStart);
+  const destinations = viewer && viewer.hp > 0 && showMovement && active?.id === viewer.id
+    ? encounterDestinations(combat, viewer)
+    : [];
+  const reachable = new Map(destinations
+    .filter(({ moveCost, movement }) => moveCost <= movement)
+    .map(({ zoneId, moveCost }) => [zoneId, moveCost]));
+
   return (
     <section className="panel encounter-layout">
-      <header className="panel-head"><h2>Encounter positions</h2></header>
-      <ul>
-        {layout.zones.map((zone) => {
-          const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
-          const illumination = zone.darkness && encounterIllumination(combat, zone.id);
-          const illusions = combat.combatants.flatMap(({ minorIllusion }) =>
-            minorIllusion?.zoneId === zone.id && minorIllusion.expiresRound > combat.round ? [minorIllusion] : []);
-          return (
-            <li key={zone.id}>
-              <strong>
-                {zone.name}{zone.threeQuartersCover ? " (three-quarters cover)" : zone.halfCover ? " (half cover)" : ""}
-                {zone.obscured ? " · heavily obscured" : ""}
-                {illumination ? ` · ${illumination} light` : zone.darkness ? ` · ${zone.darkness} darkness` : ""}
-                {zone.snowy ? " · snow" : ""}
-                {zone.sunlight ? " · sunlight" : ""}
-                {zone.underwater ? " · underwater" : ""}
-                {zone.rocky ? " · rocky" : ""}
-                {isDifficultArea(combat, zone.id) ? " · difficult terrain" : ""}:
-              </strong>{" "}
-               {occupants.map(({ name, hp }) => `${name}${hp <= 0 ? " (down)" : ""}`).join(", ") || "Empty"}
-               {illusions.map(({ id, kind, description }) => (
-                 <p className="muted small" key={id}>{kind === "sound" ? "Sound" : "Image"}: {description}</p>
-               ))}
-            </li>
-          );
-        })}
-      </ul>
+      <header className="panel-head">
+        <h2>Encounter positions</h2>
+        {route.length > 0 && (
+          <button className="ghost-button encounter-view-toggle" type="button" onClick={() => setListView(!listView)}>
+            {showMap ? "List view" : "Map view"}
+          </button>
+        )}
+      </header>
+      {showMap ? (
+        <>
+          <p className="encounter-sketch-key muted small">Zone map · not to scale</p>
+          <div className="encounter-sketch" role="group" aria-label="Encounter map">
+            {route.map(({ zone, link }, index) => {
+              const row = 2 * Math.floor(index / 2) + 1;
+              const column = index % 4 === 0 || index % 4 === 3 ? 1 : 3;
+              const across = index % 2 === 1;
+              const isHere = viewer?.zoneId === zone.id;
+              const acting = active?.zoneId === zone.id;
+              const moveCost = reachable.get(zone.id);
+              const cover = coverLabel(zone);
+              const tags = [
+                zone.exit && "Retreat point",
+                cover,
+                isHere && "You are here",
+                acting && "Active turn",
+                illusions.some(({ zoneId }) => zoneId === zone.id) && "Illusion",
+              ].filter(Boolean);
+              const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
+              return (
+                <Fragment key={zone.id}>
+                  {link && (
+                    <span className={`encounter-link${across ? " encounter-link-across" : ""}`} role="img"
+                      style={{ gridColumn: across ? 2 : column, gridRow: across ? row : row - 1 }}
+                      aria-label={`${route[index - 1].zone.name} to ${zone.name}: ${link.feet} feet`}>
+                      <span>{link.feet} ft</span>
+                    </span>
+                  )}
+                  <button type="button" className="encounter-zone" style={{ gridColumn: column, gridRow: row }}
+                    aria-pressed={zone.id === selected?.id} aria-controls="encounter-zone-notes"
+                    data-here={isHere || undefined} data-reachable={moveCost !== undefined || undefined}
+                    data-cover={Boolean(cover) || undefined}
+                    onClick={() => setSelectedZoneId(zone.id)}>
+                    <strong>{zone.name}</strong>
+                    {tags.length > 0 && <span className="encounter-zone-tags">{tags.join(" · ")}</span>}
+                    <span className="encounter-zone-occupants">
+                      {occupants.length === 1 ? occupants[0].name : occupants.length > 0 ? `${occupants.length} present` : "Empty"}
+                    </span>
+                    {moveCost !== undefined && <span className="encounter-zone-move">Reachable · {moveCost} ft movement</span>}
+                  </button>
+                </Fragment>
+              );
+            })}
+          </div>
+          {selected && (
+            <div className="encounter-zone-notes" id="encounter-zone-notes" aria-live="polite">
+              <ZoneNotes combat={combat} zone={selected} />
+            </div>
+          )}
+        </>
+      ) : (
+        <ul className="encounter-zone-list" aria-label="Zones">
+          {layout.zones.map((zone) => <li key={zone.id}>
+            <ZoneNotes combat={combat} zone={zone} />
+            {viewer?.zoneId === zone.id && <p className="small encounter-zone-tags">You are here</p>}
+            {reachable.has(zone.id) && <p className="small encounter-zone-move">Reachable · {reachable.get(zone.id)} ft movement</p>}
+          </li>)}
+        </ul>
+      )}
+      {illusions.map(({ id, zoneId, kind, description }) => (
+        <div className="encounter-zone-notes small" key={id}>
+          <strong>{zones.get(zoneId)}</strong>
+          <p>{kind === "sound" ? "Sound" : "Image"}: {description}</p>
+        </div>
+      ))}
       <details>
         <summary>Paths and distances</summary>
         <ul>

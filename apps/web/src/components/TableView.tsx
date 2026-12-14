@@ -811,9 +811,7 @@ export default function TableView({ session, onLeave }: Props) {
     } else if (isMyTurn) {
       turnClass = "turn-your";
       turnKicker = "Your turn";
-      turnText = myCharacter
-        ? `Choose what ${myCharacter.name} does, then end your turn.`
-        : "Choose an action, then end your turn.";
+      turnText = tab === "Story" ? "" : "Open Story to take your turn.";
     } else {
       turnClass = "turn-wait";
       turnKicker = withdrew ? "You retreated" : "Combat";
@@ -1374,7 +1372,7 @@ export default function TableView({ session, onLeave }: Props) {
         {!inLobby && <div className={`turn-banner ${turnClass}`}>
           <div className="turn-status" role="status">
             <span className="turn-kicker">{turnKicker}</span>
-            <span className="turn-text">{turnText}</span>
+            {turnText && <span className="turn-text">{turnText}</span>}
           </div>
           {(!showDecisionPrompt || tab !== "Story") && countdown}
           {isDm && paused && (
@@ -1391,7 +1389,12 @@ export default function TableView({ session, onLeave }: Props) {
             <button type="button" className="ghost-button" onClick={() => setTab("Story")}>Go to prompt</button>
           )}
           {combat && tab !== "Story" && (
-            <button type="button" className="ghost-button" onClick={() => setTab("Story")}>View encounter</button>
+            <button type="button" className="ghost-button" onClick={() => {
+              setTab("Story");
+              document.getElementById("tab-Story")?.focus();
+            }}>
+              {isMyTurn && tab === "Character" ? "Return to your turn" : "View encounter"}
+            </button>
           )}
           {combat && tab === "Story" && (
             <button type="button" className="ghost-button encounter-jump" ref={encounterJumpRef}
@@ -1574,15 +1577,11 @@ export default function TableView({ session, onLeave }: Props) {
                 }}>
                 Back to story
               </button>
-              {combat.layout && <EncounterLayoutPanel combat={combat} />}
-              {isDm && (
-                <RequestCombatSave
-                  targets={combat.combatants.filter(({ kind, playerId, hp, withdrawn }) => kind === "pc" && playerId && hp > 0 && !withdrawn)}
-                  disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
-                  onRequest={(input) => void runControl(() => api.requestCombatSave(session.token, input))} />
+              {combat.layout && (
+                <EncounterLayoutPanel combat={combat} viewerId={myCombatant?.id}
+                  showMovement={isMyTurn && !paused && !resolving && !narrating && !pendingReaction && !pendingAttack && !proposal} />
               )}
-              <section className="panel">
-                <header className="panel-head"><h2>Initiative</h2></header>
+              <section className="panel initiative-panel">
                 <CombatTracker
                   combat={combat}
                   players={state.players}
@@ -1594,6 +1593,12 @@ export default function TableView({ session, onLeave }: Props) {
                   onEndCombat={() => void runControl(() => api.endCombat(session.token))}
                 />
               </section>
+              {isDm && (
+                <RequestCombatSave
+                  targets={combat.combatants.filter(({ kind, playerId, hp, withdrawn }) => kind === "pc" && playerId && hp > 0 && !withdrawn)}
+                  disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
+                  onRequest={(input) => void runControl(() => api.requestCombatSave(session.token, input))} />
+              )}
             </aside>
           )}
         </section>}
@@ -1877,10 +1882,7 @@ export default function TableView({ session, onLeave }: Props) {
 
         <section id="view-Character" role="tabpanel" aria-labelledby="tab-Character" hidden={tab !== "Character"} className="table-panels">
           {!isDm && myCharacter && (
-            <section className="panel">
-              <header className="panel-head">
-                <h2>Your character</h2>
-              </header>
+            <section className="panel character-dossier">
               <CharacterSheet
                 character={myCharacter}
                 wildShape={myCombatant?.wildShape ? myCombatant : undefined}
@@ -1892,13 +1894,15 @@ export default function TableView({ session, onLeave }: Props) {
                     ? undefined
                     : () => setEditingCharacterId(myCharacter.id)
                 }
-              />
-              <SuppliesPanel
-                key={myCharacter.id}
-                character={myCharacter}
-                party={state.characters.filter((hero) => samePartyScene(myCharacter, hero, campaignSession.partyScenes))}
-                disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
-                onUse={(input) => void runControl(() => api.useSupplies(session.token, myCharacter.id, input))}
+                supplies={
+                  <SuppliesPanel
+                    key={myCharacter.id}
+                    character={myCharacter}
+                    party={state.characters.filter((hero) => samePartyScene(myCharacter, hero, campaignSession.partyScenes))}
+                    disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
+                    onUse={(input) => void runControl(() => api.useSupplies(session.token, myCharacter.id, input))}
+                  />
+                }
               />
             </section>
           )}

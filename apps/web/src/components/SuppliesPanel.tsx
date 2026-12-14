@@ -31,7 +31,7 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
   const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || hasShortRestRecovery);
   const diceToSpend = canHeal ? Math.min(remaining, Math.max(minimumDice, dice)) : 0;
   return (
-    <details>
+    <details className="sheet-supplies">
       <summary>Supplies and short rest</summary>
       <p className="small">Potions of Healing: {healingPotions} · Hit Dice: {remaining}/{character.level}d{CLASS_PRESETS[character.className].hitDie}</p>
       {character.className === "monk" && character.level >= 2 && <p className="small">Ki: {kiRemaining(character)}/{character.level}</p>}

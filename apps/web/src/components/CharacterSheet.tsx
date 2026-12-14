@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   ABILITIES,
   ABILITY_LABELS,
@@ -42,9 +43,10 @@ interface Props {
   conditions?: string[];
   ownerName?: string | null;
   onEdit?: () => void;
+  supplies?: ReactNode;
 }
 
-export default function CharacterSheet({ character, armorClass = character.ac, wildShape, conditions = [], ownerName, onEdit }: Props) {
+export default function CharacterSheet({ character, armorClass = character.ac, wildShape, conditions = [], ownerName, onEdit, supplies }: Props) {
   const preset = CLASS_PRESETS[character.className];
   const activeHealth = wildShape ?? character;
   const form = wildShapeStats(wildShape);
@@ -86,52 +88,120 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
   return (
     <section className="sheet">
       <header className="sheet-head">
-        <div>
-          <h3>{character.name}</h3>
-          <p>
-            Level {character.level} {preset.label} · {character.ancestry}
-            {character.gender && ` · ${CHARACTER_GENDERS[character.gender].label}`}
-            {" · "}{wildShape ? encounterSpeed(wildShape) : walkingSpeedFor(character)} ft.
-            {ownerName ? ` · played by ${ownerName}` : ""}
-          </p>
-        </div>
-        <div className="sheet-head-side">
-          <span className={`sheet-hp${hpPercent <= 25 ? " sheet-hp-low" : ""}`}>
-            {activeHealth.hp}/{activeHealth.maxHp}
-          </span>
+        <div className="sheet-masthead">
+          <p className="eyebrow">Your character</p>
           {onEdit && (
-            <button
-              type="button"
-              className="ghost-button small-button"
-              onClick={onEdit}
-            >
+            <button type="button" className="ghost-button" onClick={onEdit}>
               Edit
             </button>
           )}
         </div>
+        <h2>{character.name}</h2>
+        <p className="sheet-identity">
+           Level {character.level} {preset.label} · {character.ancestry}
+          {character.gender && ` · ${CHARACTER_GENDERS[character.gender].label}`}
+          {ownerName ? ` · played by ${ownerName}` : ""}
+        </p>
       </header>
 
-      <div className="hp-track" aria-hidden="true">
-        <span style={{ width: `${hpPercent}%` }} />
-      </div>
-      {form && <p className="muted small">Wild Shape · {form.name}. Normal form: {character.hp}/{character.maxHp} HP.</p>}
-      {health && <p className="muted small">{health}</p>}
-      {conditions.length > 0 && <p className="muted small">Conditions: {conditions.join(" · ")}</p>}
-
       <div className="sheet-stats">
+        <div className={`stat sheet-vitality${hpPercent <= 25 ? " sheet-hp-low" : ""}`}>
+          <span>Hit points</span>
+          <strong>{activeHealth.hp}/{activeHealth.maxHp}</strong>
+          <div className="hp-track" aria-hidden="true">
+            <span style={{ width: `${hpPercent}%` }} />
+          </div>
+        </div>
         <div className="stat">
-          <span>Armor</span>
+          <span>Armor class</span>
           <strong>{armorClass}</strong>
         </div>
         <div className="stat">
-          <span>Prof.</span>
-          <strong>{signed(character.proficiencyBonus)}</strong>
+          <span>Speed</span>
+          <strong>{wildShape ? encounterSpeed(wildShape) : walkingSpeedFor(character)} ft.</strong>
         </div>
         <div className="stat">
-          <span>Level</span>
-          <strong>{character.level}</strong>
+          <span>Proficiency</span>
+          <strong>{signed(character.proficiencyBonus)}</strong>
         </div>
       </div>
+
+      {(form || health || conditions.length > 0) && (
+        <div className="sheet-status small">
+          {form && <p>Wild Shape · {form.name}. Normal form: {character.hp}/{character.maxHp} HP.</p>}
+          {health && <p>{health}</p>}
+          {conditions.length > 0 && <p>Conditions: {conditions.join(" · ")}</p>}
+        </div>
+      )}
+
+      <div className="sheet-quick-reference">
+        <div className="sheet-quick-card">
+          <h3>Basic attack</h3>
+          <p className="sheet-weapon-name">{weaponName}</p>
+          <p><strong>{signed(attackBonus)}</strong> to hit <span aria-hidden="true">·</span>{" "}
+            <strong>{weaponDamage}{signed(weaponMod)}</strong> damage</p>
+        </div>
+        {spellDc !== null && (
+          <div className="sheet-quick-card">
+            <h3>Spellcasting</h3>
+            <p>Spell save DC <strong>{spellDc}</strong>
+              {spellAttack !== null && <> · <strong>{signed(spellAttack)}</strong> to hit</>}
+            </p>
+            {preparedCap > 0 && (
+              <p>Prepared: {spells.filter((spell) => spell.level > 0 && !mysticArcanumStatus(character, spell)).length}/{preparedCap}</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {supplies}
+
+      {slots.length > 0 && (
+        <div className="sheet-line">
+          <span>{character.className === "warlock" ? "Pact slots" : "Slots"}</span>
+          <div className="slot-rows">
+            {slots.map((max, index) => {
+              if (max === 0) return null;
+              const used = Math.min(
+                max,
+                Math.max(0, character.slotsUsed[index] ?? 0),
+              );
+              return (
+                <div className="slot-row" key={index + 1}>
+                  <span className="slot-level">L{index + 1}</span>
+                  <span className="slot-pips" aria-hidden="true">
+                    {max <= 10 && Array.from({ length: max }, (_, pip) => (
+                      <span
+                        key={pip}
+                        className={`slot-pip${pip < used ? " used" : ""}`}
+                      />
+                    ))}
+                  </span>
+                  <span className="slot-count">
+                    {max - used}/{max}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {spells.length > 0 && (
+        <div className="sheet-line">
+          <span>Spells</span>
+          <p className="spell-list">
+            {spells.map((spell) => {
+              const arcanum = mysticArcanumStatus(character, spell);
+              return (
+                <span key={spell.key} className={`spell-chip spell-level-${spell.level}`}>
+                  {spell.name}{arcanum && ` · Mystic Arcanum (${arcanum})`} <SpellHelp spell={spell} />
+                </span>
+              );
+            })}
+          </p>
+        </div>
+      )}
 
       <div className="sheet-xp">
         <div className="sheet-xp-head">
@@ -148,6 +218,7 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
         </p>
       </div>
 
+      <h3 className="sheet-section-title">Ability scores</h3>
       <div className="ability-grid">
         {ABILITIES.map((ability) => (
           <div className="ability" key={ability} title={ABILITY_LABELS[ability]}>
@@ -160,46 +231,40 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
         ))}
       </div>
 
-      <div className="sheet-line">
-        <span>Weapon</span>
-        <p>
-          {weaponName} · {weaponDamage}
-          {signed(weaponMod)} · {signed(attackBonus)} to hit
-        </p>
+      <div className="sheet-check-tables">
+        <table className="sheet-checks">
+          <caption>Saving throws</caption>
+          <thead>
+            <tr><th scope="col">Ability</th><th scope="col">Proficient</th><th scope="col">Modifier</th></tr>
+          </thead>
+          <tbody>
+            {ABILITIES.map((ability) => (
+              <tr key={ability}>
+                <th scope="row">{ABILITY_LABELS[ability]}</th>
+                <td>{hasSavingThrowProficiency(character, ability) ? "Yes" : "—"}</td>
+                <td>{signed(savingThrowModifier(character, ability, wildShape))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <table className="sheet-checks">
+          <caption>Skills</caption>
+          <thead>
+            <tr><th scope="col">Skill</th><th scope="col">Ability</th><th scope="col">Proficient</th><th scope="col">Modifier</th></tr>
+          </thead>
+          <tbody>
+            {SKILLS.map((skill) => (
+              <tr key={skill}>
+                <th scope="row">{SKILL_LABELS[skill]}</th>
+                <td><abbr title={ABILITY_LABELS[SKILL_ABILITY[skill]]}>{SKILL_ABILITY[skill].toUpperCase()}</abbr></td>
+                <td>{character.expertise?.includes(skill) ? "Expertise" : character.skills.includes(skill) ? "Yes" : "—"}</td>
+                <td>{signed(skillCheckModifier(character, skill, wildShape))}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
-
-      <table className="sheet-checks">
-        <caption>Saving throws</caption>
-        <thead>
-          <tr><th scope="col">Ability</th><th scope="col">Proficient</th><th scope="col">Modifier</th></tr>
-        </thead>
-        <tbody>
-          {ABILITIES.map((ability) => (
-            <tr key={ability}>
-              <th scope="row">{ABILITY_LABELS[ability]}</th>
-              <td>{hasSavingThrowProficiency(character, ability) ? "Yes" : "—"}</td>
-              <td>{signed(savingThrowModifier(character, ability, wildShape))}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
-      <table className="sheet-checks">
-        <caption>Skills</caption>
-        <thead>
-          <tr><th scope="col">Skill</th><th scope="col">Ability</th><th scope="col">Proficient</th><th scope="col">Modifier</th></tr>
-        </thead>
-        <tbody>
-          {SKILLS.map((skill) => (
-            <tr key={skill}>
-              <th scope="row">{SKILL_LABELS[skill]}</th>
-              <td><abbr title={ABILITY_LABELS[SKILL_ABILITY[skill]]}>{SKILL_ABILITY[skill].toUpperCase()}</abbr></td>
-              <td>{character.expertise?.includes(skill) ? "Expertise" : character.skills.includes(skill) ? "Yes" : "—"}</td>
-              <td>{signed(skillCheckModifier(character, skill, wildShape))}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
 
       <div className="sheet-line">
         <span>Passive</span>
@@ -245,66 +310,6 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
             {pendingAsis} level-up choice{pendingAsis === 1 ? "" : "s"} available
             — raise abilities or take a feat below.
           </p>
-        </div>
-      )}
-
-      {spellDc !== null && (
-        <div className="sheet-line">
-          <span>Magic</span>
-          <p>
-            Spell save DC {spellDc}
-            {spellAttack !== null ? ` · ${signed(spellAttack)} to hit` : ""}
-            {preparedCap > 0
-              ? ` · prepared ${spells.filter((spell) => spell.level > 0 && !mysticArcanumStatus(character, spell)).length}/${preparedCap}`
-              : ""}
-          </p>
-        </div>
-      )}
-
-      {spells.length > 0 && (
-        <div className="sheet-line">
-          <span>Spells</span>
-          <p className="spell-list">
-            {spells.map((spell) => {
-              const arcanum = mysticArcanumStatus(character, spell);
-              return (
-                <span key={spell.key} className={`spell-chip spell-level-${spell.level}`}>
-                  {spell.name}{arcanum && ` · Mystic Arcanum (${arcanum})`} <SpellHelp spell={spell} />
-                </span>
-              );
-            })}
-          </p>
-        </div>
-      )}
-
-      {slots.length > 0 && (
-        <div className="sheet-line">
-          <span>{character.className === "warlock" ? "Pact slots" : "Slots"}</span>
-          <div className="slot-rows">
-            {slots.map((max, index) => {
-              if (max === 0) return null;
-              const used = Math.min(
-                max,
-                Math.max(0, character.slotsUsed[index] ?? 0),
-              );
-              return (
-                <div className="slot-row" key={index + 1}>
-                  <span className="slot-level">L{index + 1}</span>
-                  <span className="slot-pips">
-                    {max <= 10 && Array.from({ length: max }, (_, pip) => (
-                      <span
-                        key={pip}
-                        className={`slot-pip${pip < used ? " used" : ""}`}
-                      />
-                    ))}
-                  </span>
-                  <span className="slot-count">
-                    {max - used}/{max}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
         </div>
       )}
 
