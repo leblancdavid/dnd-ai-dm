@@ -27,7 +27,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
+import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { rollOutcome, toolDice, type DiceResult } from "../roll-results";
@@ -195,6 +195,19 @@ export default function TableView({ session, onLeave }: Props) {
     encounterReturn.current = { button, scrollTop: storyLayoutRef.current?.scrollTop ?? 0 };
     encounterRef.current?.focus({ preventScroll: true });
     encounterRef.current?.scrollIntoView({ block: "start" });
+  };
+  const returnFromEncounter = (confirm = false) => {
+    const origin = encounterReturn.current;
+    encounterReturn.current = null;
+    storyLayoutRef.current?.scrollTo({ top: origin?.scrollTop ?? 0 });
+    const button = origin?.button;
+    if (confirm) {
+      window.requestAnimationFrame(() => {
+        const action = storyLayoutRef.current?.querySelector<HTMLButtonElement>(".combat-submit .primary-button:not(:disabled)");
+        (action ?? button)?.focus({ preventScroll: true });
+      });
+    } else if (button?.isConnected && button.getClientRects().length) button.focus({ preventScroll: true });
+    else storyLayoutRef.current?.querySelector<HTMLElement>(".story-column")?.focus({ preventScroll: true });
   };
   const previousSession = useRef<{ status: TableState["play"]["session"]["status"]; number: number } | null>(null);
   const sessionStatus = state?.play.session.status;
@@ -1618,19 +1631,14 @@ export default function TableView({ session, onLeave }: Props) {
           {combat && (
             <aside className="sidebar" id="table-encounter" aria-label="Encounter" ref={encounterRef} tabIndex={-1}>
               <button type="button" className="ghost-button encounter-jump encounter-return"
-                onClick={() => {
-                  const origin = encounterReturn.current;
-                  storyLayoutRef.current?.scrollTo({ top: origin?.scrollTop ?? 0 });
-                  const button = origin?.button;
-                  if (button?.isConnected && button.getClientRects().length) button.focus({ preventScroll: true });
-                  else storyLayoutRef.current?.querySelector<HTMLElement>(".story-column")?.focus({ preventScroll: true });
-                }}>
+                 onClick={() => returnFromEncounter()}>
                 Back to story
               </button>
               {combat.layout && (
                 <EncounterLayoutPanel combat={combat} viewerId={myCombatant?.id}
                   showMovement={showCombatControls}
-                  targetPreview={showCombatControls && targetPreview?.combat === combat ? targetPreview : undefined} />
+                  targetPreview={showCombatControls && targetPreview?.combat === combat ? targetPreview : undefined}
+                  onChoose={() => { if (encounterReturn.current) returnFromEncounter(true); }} />
               )}
               <section className="panel initiative-panel">
                 <CombatTracker
@@ -1815,6 +1823,10 @@ export default function TableView({ session, onLeave }: Props) {
             recaps={campaignSession.recaps}
             disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
             onUpdate={isDm ? (command) => runControl(() => api.updateProgress(session.token, command)) : undefined}
+            pinDisabled={busy || paused || resolving || connection !== "live"}
+            onPin={(questId) => {
+              void runControl(() => api.updateProgress(session.token, { kind: "pin-quest", questId, revision: state.play.progress.revision }));
+            }}
           />
           {openingArea && !isDm && (
             <section className="panel">
@@ -1959,11 +1971,13 @@ export default function TableView({ session, onLeave }: Props) {
         <section id="view-Character" role="tabpanel" aria-labelledby="tab-Character" hidden={tab !== "Character"} className="table-panels">
           {!isDm && myCharacter && (
             <section className="panel character-dossier">
-              <CharacterSheet
-                character={myCharacter}
+               <CharacterSheet
+                 key={myCharacter.id}
+                 visible={tab === "Character"}
+                 character={myCharacter}
                 wildShape={myCombatant?.wildShape ? myCombatant : undefined}
                 armorClass={combat && myCombatant ? combatArmorClass(combat, myCombatant) : myCharacter.ac}
-                conditions={myCombatant?.conditions}
+                 conditions={myCombatant ? [...combatConditions(myCombatant)] : undefined}
                 ownerName={state.me.name}
                 onEdit={
                   editingCharacterId === myCharacter.id

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { ABILITY_LABELS, EnergyDamageTypeSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type RestorableCondition } from "@dnd/shared";
 import {
   actionSurgeRemaining,
@@ -66,6 +66,7 @@ import {
   spendCombatAction,
   spendWeaponAttack,
   stabilizationTargets,
+  standUp,
   standUpCost,
   supportsCombatSpell,
   validateSpellGroupTargets,
@@ -86,7 +87,11 @@ const quickCategories = categories.slice(0, 3);
 export interface CombatTargetPreview {
   combat: CombatState;
   zoneIds: string[];
-  kind: "creature" | "area";
+  kind: "creature" | "area" | "move";
+  targetIds?: string[];
+  selectedId?: string;
+  firstTarget?: boolean;
+  choose: (id: string) => void;
 }
 
 function targetHealth(target: Combatant) {
@@ -165,7 +170,7 @@ interface Props {
   combat: CombatState;
   disabled: boolean;
   onAction: (input: CombatActionInput) => void;
-  onTargetPreview: (preview: CombatTargetPreview) => void;
+  onTargetPreview: (preview: CombatTargetPreview | null) => void;
   onViewEncounter: (button: HTMLButtonElement) => void;
   rollResult?: ReactNode;
 }
@@ -195,7 +200,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const categoryPickerId = useId();
   const turn = combatTurn(combat);
   const actor = currentCombatant(combat);
-  const incapacitatingCondition = actor && combatConditions(actor)
+  const conditions = actor ? combatConditions(actor) : [];
+  const incapacitatingCondition = conditions
     .find((status) => status === "paralyzed" || status === "petrified" || status === "stunned" || status === "unconscious");
   const rageThroughSurprise = actor && canRageThroughSurprise(combat, actor, character);
   const guidanceId = actor && rollCantripSource(combat, actor.id, "guidance")?.concentration?.id;
@@ -279,13 +285,6 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       return reason && reason !== "Hidden from you." ? [{ candidate, reason }] : [];
     })
     : [];
-  useEffect(() => {
-    const zoneIds = usesTargetForm && !disabled && !incapacitatingCondition && !rageThroughSurprise
-      ? areaSpell ? origins.map(({ id }) => id)
-        : targetOptions.flatMap(({ candidate, inRange }) => inRange && candidate.zoneId ? [candidate.zoneId] : [])
-      : [];
-    onTargetPreview({ combat, zoneIds: [...new Set(zoneIds)], kind: areaSpell ? "area" : "creature" });
-  }, [areaSpell, combat, disabled, incapacitatingCondition, onTargetPreview, origins, rageThroughSurprise, targetOptions, usesTargetForm]);
   const hasTargetInRange = targetOptions.some(({ inRange }) => inRange);
   const eligibleTarget = (id: string | undefined) =>
     targetOptions.find(({ candidate, inRange }) => inRange && candidate.id === id)?.candidate;
@@ -323,8 +322,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const energyType = spell?.key === "protection_from_energy" ? chosenEnergyType : undefined;
   const pushOptions = shove && actor && target ? shoveDestinations(combat, actor, target) : [];
   const pushDestination = pushOptions.find(({ zoneId }) => zoneId === pushZone)?.zoneId;
-  const destinations = actor ? encounterDestinations(combat, actor) : [];
+  const destinations = useMemo(() => actor ? encounterDestinations(combat, actor) : [], [actor, combat]);
   const movement = actor ? remainingMovement(combat, actor) : 0;
+  const moveBlockedBy = conditions.find((status) => status === "grappled" || status === "restrained" || status === "hypnotized");
+  const prone = Boolean(actor?.conditions.includes("prone"));
+  const standCost = actor && prone ? standUpCost(combat, actor) : 0;
+  const canStand = actor && prone && Boolean(standUp(combat, actor));
+  const movementHintId = useId();
+  const standHintId = useId();
   const retreatCost = actor ? retreatMovementCost(actor, combat) : 0;
   const path = destinations.find(({ zoneId, moveCost, movement }) => zoneId === destination && moveCost <= movement);
   const zone = combat.layout?.zones.find(({ id }) => id === actor?.zoneId);
@@ -347,6 +352,40 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     : undefined;
   const groupReady = Boolean(groupSpell && !groupError);
   const holdingFlame = spell?.key === "produce_flame" && target?.id === actor?.id;
+  const chooseTarget = useCallback((id: string) => {
+    setSelectionId(id);
+    setPushZone("");
+  }, []);
+  const chooseGroupTarget = useCallback((index: number, id: string) => {
+    setGroupSelections((previous) => Array.from({ length: groupCount }, (_, position) =>
+      position === index ? id : chain && index === 0 ? "" : previous[position] ?? ""));
+  }, [chain, groupCount]);
+  const groupedTarget = Boolean(groupSpell && (!repeatedHits || splitTargets));
+  const selectedId = category === "Defense & movement" ? path?.zoneId
+    : areaSpell ? originId : groupedTarget ? groupSelectionIds[0] : target?.id;
+  const selectedName = category === "Defense & movement" ? path?.name : usesTargetForm && (selectionId || groupSelections[0])
+    ? areaSpell ? origin?.name : combat.combatants.find(({ id }) => id === selectedId)?.name : undefined;
+  useEffect(() => {
+    if (disabled || incapacitatingCondition || rageThroughSurprise) {
+      onTargetPreview(null);
+    } else if (category === "Defense & movement") {
+      const zoneIds = destinations.filter(({ moveCost, movement }) => moveCost <= movement).map(({ zoneId }) => zoneId);
+      onTargetPreview({ combat, kind: "move", zoneIds, selectedId, choose: setDestination });
+    } else if (usesTargetForm && areaSpell) {
+      onTargetPreview({ combat, kind: "area", zoneIds: origins.map(({ id }) => id), selectedId, choose: chooseTarget });
+    } else if (usesTargetForm) {
+      const eligible = targetOptions.filter(({ inRange }) => inRange).map(({ candidate }) => candidate);
+      onTargetPreview({
+        combat, kind: "creature", selectedId, firstTarget: groupedTarget,
+        zoneIds: [...new Set(eligible.flatMap(({ zoneId }) => zoneId ? [zoneId] : []))],
+        targetIds: eligible.map(({ id }) => id),
+        choose: groupedTarget ? (id) => chooseGroupTarget(0, id) : chooseTarget,
+      });
+    } else {
+      onTargetPreview(null);
+    }
+  }, [areaSpell, category, chooseGroupTarget, chooseTarget, combat, destinations, disabled, groupedTarget,
+    incapacitatingCondition, onTargetPreview, origins, rageThroughSurprise, selectedId, targetOptions, usesTargetForm]);
   const actionDescription = shove ? "Replace one attack to knock an enemy within 5 feet prone or push it 5 feet away if there’s room."
     : grapple ? "Replace one attack to grab an enemy within 5 feet with a free hand. Its speed becomes 0 until it breaks free or you let go."
     : help ? "Distract an enemy within 5 feet. The next ally to attack it before your next turn has advantage."
@@ -572,12 +611,6 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           onMove={(zoneIds) => onAction({ kind: "move-dancing-lights", turnId: turn.id, zoneIds })}
         />
       )}
-      {category === "Defense & movement" && actor?.conditions.includes("prone") && (
-        <button className="ghost-button" type="button" disabled={disabled || movement < standUpCost(combat, actor)}
-          onClick={() => onAction({ kind: "stand", turnId: turn.id })}>
-          Stand up ({standUpCost(combat, actor)} ft of movement)
-        </button>
-      )}
       {category === "Attacks" && heldTarget && (
         <button className="ghost-button" type="button" disabled={disabled}
           onClick={() => onAction({ kind: "release-grapple", turnId: turn.id, targetId: heldTarget.id })}>
@@ -716,13 +749,29 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         </div>
       )}
       </>}
-      {category === "Defense & movement" && zone && (
-        <div className="combat-movement">
-          <h3>Movement</h3>
-          <p className="muted small">{zone.name} · {movement} ft left</p>
-          <label className="field">
-            <span>Move along a path</span>
-            <select value={path?.zoneId ?? ""} disabled={disabled} onChange={(event) => setDestination(event.target.value)}>
+       {category === "Defense & movement" && (zone || prone) && (
+         <div className="combat-movement">
+           <h3>Movement</h3>
+           <p className="muted small">{zone && `${zone.name} · `}{movement} ft left</p>
+          {moveBlockedBy && <p className="combat-condition-note small" id={movementHintId}>
+            <strong className="condition-name">{moveBlockedBy}:</strong> You can’t move until this condition ends.
+          </p>}
+          {prone && (
+            <div className="combat-condition-note small">
+              <p id={standHintId}><strong>Prone:</strong> Crawling costs extra movement.
+                {!canStand && (moveBlockedBy || conditions.includes("laughing")
+                  ? " You can’t stand until the effect ends."
+                  : " You don’t have enough movement to stand.")}</p>
+              <button className="ghost-button" type="button" disabled={disabled || !canStand} aria-describedby={standHintId}
+                onClick={() => onAction({ kind: "stand", turnId: turn.id })}>
+                Stand up ({standCost} ft of movement)
+              </button>
+            </div>
+          )}
+           {zone && <label className="field">
+             <span>Move along a path</span>
+            <select value={path?.zoneId ?? ""} disabled={disabled || Boolean(moveBlockedBy)}
+              aria-describedby={moveBlockedBy ? movementHintId : undefined} onChange={(event) => setDestination(event.target.value)}>
               <option value="">Choose a destination</option>
               {destinations.map((option) => (
                  <option key={option.zoneId} value={option.zoneId} disabled={option.moveCost > option.movement}>
@@ -733,8 +782,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
                 </option>
               ))}
             </select>
-          </label>
-          <div className="combat-action-buttons">
+           </label>}
+           <div className="combat-action-buttons">
             <button className="ghost-button" type="button" disabled={disabled || !actionAvailable} onClick={() => onAction({ kind: "dash", turnId: turn.id })}>
               Dash (action)
             </button>
@@ -811,16 +860,20 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           )}
         </div>
       )}
-      {category === "Spells" && !spells.length && <p className="muted small">
+       {category === "Spells" && !spells.length && <p className="muted small">
         {actor?.wildShape ? "Revert from Wild Shape before casting a spell." : "No prepared combat spells."}
       </p>}
-      {showTargetPicker && <section className="combat-action-setup" aria-label="Action setup">
+       {showTargetPicker && <section className="combat-action-setup" aria-label="Action setup">
+         {category === "Attacks" && conditions.includes("poisoned") && <p className="combat-condition-note small">
+           <strong>Poisoned:</strong> You have disadvantage on attack rolls and ability checks.
+         </p>}
         <div className="combat-action-fields combat-action-picker">
         <label className="field">
           <span>{bonusCategory ? "Bonus spell or strike" : category === "Spells" ? "Spell" : "Action"}</span>
            <select disabled={disabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
+             {category === "Spells" && !spell && <option value={choice}>Choose a spell</option>}
              {bonusCategory && <option value="">Choose a bonus spell or strike</option>}
-             {category === "Attacks" && <option value="attack">Attack · {equippedWeapon.name}</option>}
+              {category === "Attacks" && <option value="attack">Attack · {equippedWeapon.name}</option>}
              {(category === "Attacks" || bonusCategory) && martialArts && <>
                  {!bonusCategory && <option value="unarmed">Unarmed Strike · Attack action</option>}
                 <option value="martial-arts" disabled={!spendWeaponAttack(turn, character, "martial-arts").ok}>
@@ -958,11 +1011,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
                 <span>{groupSpell.group?.kind === "darts" ? `Dart ${index + 1} target` : groupSpell.group?.kind === "rays"
                   ? `Attack ${index + 1} target` : chain ? (index === 0 ? "First target" : `Jump ${index} target (optional)`)
                   : `Target ${index + 1}${index > 0 ? " (optional)" : ""}`}</span>
-                 <select disabled={disabled || !(chain && index > 0 ? jumpOptions : targetOptions).length} value={groupSelectionIds[index]} onChange={(event) => {
-                  const value = event.target.value;
-                  setGroupSelections((previous) => Array.from({ length: groupCount }, (_, position) =>
-                    position === index ? value : chain && index === 0 ? "" : previous[position] ?? ""));
-                }}>
+                  <select disabled={disabled || !(chain && index > 0 ? jumpOptions : targetOptions).length} value={groupSelectionIds[index]}
+                    onChange={(event) => chooseGroupTarget(index, event.target.value)}>
                    <option value="" disabled={(index === 0 || repeatedHits) && Boolean(defaultTarget)}>
                      {chain && index > 0 && !chainPrimary ? "Choose the first target" : "Choose a target"}
                    </option>
@@ -979,10 +1029,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           ) : !areaSpell && (
           <label className="field">
             <span>Target</span>
-             <select disabled={disabled || (!targetOptions.length && !blockedTargets.length)} value={target?.id ?? ""} onChange={(event) => {
-              setSelectionId(event.target.value);
-              setPushZone("");
-            }} required>
+             <select disabled={disabled || (!targetOptions.length && !blockedTargets.length)} value={target?.id ?? ""}
+               onChange={(event) => chooseTarget(event.target.value)} required>
                 <option value="" disabled={Boolean(selfSpell || nearestEnemy)}>
                   {hasTargetInRange ? "Choose a target" : targetOptions.length ? "No targets in range" : "No eligible targets"}
                </option>
@@ -1102,6 +1150,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       </div>
       {rollResult}
       <footer className="combat-submit" role="group" aria-label="Turn controls">
+        {selectedName && <p className="combat-selection small">
+          {category === "Defense & movement" ? "Destination" : areaSpell ? "Spell aim" : groupedTarget ? "First target" : "Target"}: <strong>{selectedName}</strong>
+        </p>}
         <button className="ghost-button encounter-jump combat-map-jump" type="button" aria-label="View encounter"
           aria-controls="table-encounter" onClick={(event) => onViewEncounter(event.currentTarget)}>Map</button>
         {usesTargetForm && (

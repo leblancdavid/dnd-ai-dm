@@ -654,6 +654,8 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
       areas: hideOpening ? [] : (play.plan?.areas ?? []).filter(({ id }) => visited.has(id)).map(({ id, name }) => ({ id, name })),
       paths: progress.travelledPaths,
       quests: hideOpening ? [] : progress.quests,
+      pinnedQuestId: !hideOpening && progress.quests.some(({ id, status }) => status === "active" && id === progress.pinnedQuestId)
+        ? progress.pinnedQuestId : undefined,
       elapsedMinutes: progress.elapsedMinutes,
       exploration: progress.exploration,
       ...(role === "dm" && play.plan && { storyStages: campaignStoryStages(play.plan, progress) }),
@@ -2260,20 +2262,27 @@ app.patch("/api/table/stream-mode", async (request, reply) => {
 app.patch("/api/table/progress", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
-  if (auth.player.role !== "dm") {
+  const parsed = CampaignProgressCommandSchema.safeParse(request.body);
+  const pinOnly = parsed.success && parsed.data.kind === "pin-quest";
+  if (auth.player.role !== "dm" && !pinOnly) {
     return reply.code(403).send({ error: "Only the host can update campaign progress." });
   }
   const campaignId = auth.campaign.id;
-  const blocked = playBlocked(campaignId, true);
-  if (blocked) return reply.code(409).send({ error: blocked });
-  if (resolving.has(campaignId) || getCombat(campaignId)?.active) {
-    return reply.code(409).send({ error: "Update the journal during free play." });
-  }
   const play = getCampaignPlay(campaignId);
-  const command = CampaignProgressCommandSchema.parse(request.body);
+  const blocked = pinOnly ? play.session.status !== "active" && "Pin a lead during an active session."
+    : playBlocked(campaignId, true);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  if (resolving.has(campaignId) || (!pinOnly && getCombat(campaignId)?.active)) {
+    return reply.code(409).send({ error: pinOnly ? "Wait for the current action to resolve." : "Update the journal during free play." });
+  }
+  const command = parsed.success ? parsed.data : CampaignProgressCommandSchema.parse(request.body);
   const result = applyProgressCommand(play, command, getCharacters(campaignId));
   if (!result.ok) return reply.code(409).send({ error: result.error });
   play.progress = result.progress;
+  if (pinOnly) {
+    commitPlayUpdate(campaignId, play, []);
+    return playView(play, auth.player.id, auth.player.role);
+  }
   const arrival = command.kind === "travel" ? result.log.replace(/^\*\*Travel\.\*\* /, "") : "";
   const message = dmMessage(campaignId, result.log, arrival ? [arrival] : []);
   if (result.toolEvent) message.toolEvents = [result.toolEvent];

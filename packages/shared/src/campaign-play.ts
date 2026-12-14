@@ -541,6 +541,7 @@ export const CampaignProgressSchema = z.object({
   visitedAreaIds: z.array(key).max(16),
   travelledPaths: z.array(AreaLinkSchema).max(40),
   quests: z.array(QuestSchema).max(MAX_CAMPAIGN_QUESTS),
+  pinnedQuestId: key.optional(),
   elapsedMinutes: z.number().int().nonnegative().safe().default(0),
   exploration: z.array(ExplorationEntrySchema).max(68).default([]),
   storyCheckpoints: z.array(StoryCheckpointSchema).max(12).optional(),
@@ -551,6 +552,7 @@ export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("travel"), revision: progressRevision, areaId: key, minutes: z.number().int().min(1).max(43_200).optional() }),
   z.object({ kind: z.literal("add-quest"), revision: progressRevision, title: questTitle }),
   z.object({ kind: z.literal("quest-status"), revision: progressRevision, questId: key, status: QuestStatusSchema }),
+  z.object({ kind: z.literal("pin-quest"), revision: progressRevision, questId: key.nullable() }),
   z.object({
     kind: z.literal("exploration"),
     revision: progressRevision,
@@ -716,6 +718,7 @@ export type CampaignPlayView = {
     areas: { id: string; name: string }[];
     paths: { from: string; to: string }[];
     quests: CampaignQuest[];
+    pinnedQuestId?: string;
     elapsedMinutes: number;
     exploration: ExplorationEntry[];
     storyStages?: (StoryStage | null)[];
