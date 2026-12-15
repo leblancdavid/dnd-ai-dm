@@ -31,7 +31,9 @@ export default function AttackReactionPanel({
   const [readyTargetId, setReadyTargetId] = useState("");
   const [groupTargets, setGroupTargets] = useState<string[]>([]);
   const [route, setRoute] = useState<string[]>([]);
-  const automaticSource = "automatic" in reaction && reaction.automatic ? combat?.combatants[combat.turnIndex]?.name : undefined;
+  const automaticSource = "automatic" in reaction && reaction.automatic && combat
+    ? (reaction.triggerSourceId ? combat.combatants.find(({ id }) => id === reaction.triggerSourceId)
+      : combat.combatants[combat.turnIndex])?.name : undefined;
   const automaticSummary = automaticSource && (
     "automatic" in reaction && reaction.automatic === "enemy-entered-range"
       ? `${automaticSource} moved into range.` : `${automaticSource} is starting its turn.`

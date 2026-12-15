@@ -1138,8 +1138,9 @@ test("a readied attack can be confirmed by the host and answered after reload", 
   expect(after.combat?.combatants.find(({ id }) => id === ogre.id)).toBeDefined();
 });
 
-for (const trigger of ["custom", "turn start", "range crossing"]) test(`a player can answer a ${trigger} Ready trigger after reloading`, async ({ page, request }) => {
+for (const trigger of ["custom", "turn start", "range crossing", "teleport arrival"]) test(`a player can answer a ${trigger} Ready trigger after reloading`, async ({ page, request }) => {
   const automatic = trigger !== "custom";
+  const onEntry = trigger === "range crossing" || trigger === "teleport arrival";
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A ruined arena", tone: "heroic" },
   }));
@@ -1154,7 +1155,7 @@ for (const trigger of ["custom", "turn start", "range crossing"]) test(`a player
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
   await json(await request.post("/api/table/combat/start", {
     headers: hostHeaders, data: {
-      layout: "open-approach", monsters: [{ kind: trigger === "range crossing" ? "wolf" : "ogre", count: 1 }],
+      layout: "open-approach", monsters: [{ kind: trigger === "teleport arrival" ? "blink_dog" : trigger === "range crossing" ? "wolf" : "ogre", count: 1 }],
       surprise: { heroIds: [], monsterIndices: [0] },
     },
   }));
@@ -1178,7 +1179,7 @@ for (const trigger of ["custom", "turn start", "range crossing"]) test(`a player
   const actions = page.getByRole("form", { name: "Combat actions" });
   await actions.getByRole("button", { name: "Defense & movement", exact: true }).click();
   await actions.locator("summary").filter({ hasText: /^Ready movement$/ }).click();
-  if (automatic) await actions.getByLabel("Ready trigger timing").selectOption(trigger === "range crossing" ? "enter:30" : "60");
+  if (automatic) await actions.getByLabel("Ready trigger timing").selectOption(onEntry ? "enter:30" : "60");
   else await actions.getByLabel("Perceivable trigger").fill("The drawbridge falls");
   const saved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/actions"));
   await actions.getByRole("button", { name: "Ready movement", exact: true }).click();
@@ -1187,9 +1188,17 @@ for (const trigger of ["custom", "turn start", "range crossing"]) test(`a player
   else await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
   await page.reload();
   const prompt = page.getByRole("region", { name: "Readied movement" });
-  const expected = trigger === "range crossing" ? "A visible enemy moves within 30 feet"
+  const expected = onEntry ? "A visible enemy moves within 30 feet"
     : automatic ? "A visible enemy starts its turn within 60 feet" : "The drawbridge falls";
   await expect(prompt).toContainText(expected);
+  if (trigger === "teleport arrival") {
+    await expect(prompt).toContainText(/blink dog moved into range/i);
+    const passed = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
+    await prompt.getByRole("button", { name: "Pass", exact: true }).click();
+    expect((await passed).ok()).toBe(true);
+    await expect(prompt).toHaveCount(0);
+    return;
+  }
   const destination = prompt.getByLabel("Destination for readied movement");
   await destination.selectOption("exit");
   await destination.selectOption("party");

@@ -5663,17 +5663,26 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     } else if (input.kind === "shove" || input.kind === "grapple") {
       const maneuver = resolveManeuver(combat, actor, character, input.kind, input.targetId, input.kind === "shove" ? input.zoneId : undefined,
         undefined, input.useGuidance);
-      if (!maneuver.ok) return { error: maneuver.error };
-      const { target, check, opposition, defenseAbility, success, destination } = maneuver;
-      persistCombat(campaignId, maneuver.state);
+       if (!maneuver.ok) return { error: maneuver.error };
+       const { target, check, opposition, defenseAbility, success, destination } = maneuver;
+       const pending = pendingCombatReaction(maneuver.state);
+       outcome = pending ? "ongoing" : combatOutcome(maneuver.state);
+       outcomeState = outcome === "ongoing" ? maneuver.state : { ...maneuver.state, active: false };
+       narrateAction = !pending;
+       persistCombat(campaignId, outcomeState);
       const description = success
         ? input.kind === "grapple" ? "is grappled" : destination ? `is pushed to ${destination.name}` : "falls prone"
         : input.kind === "grapple" ? "avoids the grapple" : "stands firm";
       const contest = check && opposition ? `: Athletics ${check.total}${target.kind === "pc" ? ` vs ${defenseAbility === "str" ? "Athletics" : "Acrobatics"} ${opposition.total}` : ""}` : "";
-      message = {
-        ...dmMessage(campaignId, `${actor.name} tries to ${input.kind} ${target.name}${contest} — ${target.name} ${description}.`),
-        toolEvents: [{ name: input.kind, input, result: { check, opposition, success, guidance: maneuver.guidance } }],
-      };
+       message = {
+         ...dmMessage(campaignId, `${actor.name} tries to ${input.kind} ${target.name}${contest} — ${target.name} ${description}.`),
+         toolEvents: [{ name: input.kind, input, result: { check, opposition, success, guidance: maneuver.guidance } }],
+       };
+       const hazards = areaHazardMessage(campaignId, maneuver.areaEvents);
+       if (hazards) {
+         message.content += ` ${hazards.content}`;
+         message.toolEvents.push(...hazards.toolEvents);
+       }
     } else if (input.kind === "help" || input.kind === "search") {
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };

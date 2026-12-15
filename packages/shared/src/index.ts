@@ -706,20 +706,18 @@ export const PendingCounterspellSchema = CounterspellPromptSchema.extend({
 export type PendingCounterspell = z.infer<typeof PendingCounterspellSchema>;
 
 const AutomaticReadySchema = z.union([z.literal(true), z.literal("enemy-entered-range")]);
+const ReadyReactionPromptSchema = PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
+  automatic: AutomaticReadySchema.optional(),
+  triggerSourceId: PendingShieldReactionSchema.shape.attackerId.optional(),
+});
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
-   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
-     kind: z.literal("ready-attack"), automatic: AutomaticReadySchema.optional(),
-   }),
-   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
-     kind: z.literal("ready-move"), automatic: AutomaticReadySchema.optional(),
-   }),
-   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
-     kind: z.literal("ready-spell"), automatic: AutomaticReadySchema.optional(),
-   }),
+   ReadyReactionPromptSchema.extend({ kind: z.literal("ready-attack") }),
+   ReadyReactionPromptSchema.extend({ kind: z.literal("ready-move") }),
+   ReadyReactionPromptSchema.extend({ kind: z.literal("ready-spell") }),
    HellishRebukePromptSchema,
    FeatherFallPromptSchema,
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
@@ -1296,6 +1294,8 @@ export const CombatTurnSchema = z.object({
   opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
   readyQueue: z.array(combatTargetId).min(1).max(100).optional(),
   readyQueueFromMovement: z.literal(true).optional(),
+  readyQueueSourceId: combatTargetId.optional(),
+  finishAfterTeleport: z.literal(true).optional(),
   turnedUndeadFlight: z.literal(true).optional(),
   monsterAttacks: z.number().int().positive().optional(),
   monsterAttackLimit: z.number().int().min(1).max(4).optional(),

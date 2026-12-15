@@ -630,7 +630,8 @@ export function resolveManeuver(
       : candidate.id === actor.id ? breakInvisibility(revealCombatant(candidate)) : candidate),
   }));
   const hazards = success && destination ? applyMovementHazards(state, next, destination.feet, false, rng) : { state: next, events: [] };
-  return { ok: true as const, state: hazards.state, areaEvents: hazards.events, target, destination, check, opposition: defense?.roll, defenseAbility: defense?.ability,
+  const resolved = success && destination ? offerReadyAfterMovement(state, hazards.state, target) : hazards.state;
+  return { ok: true as const, state: resolved, areaEvents: hazards.events, target, destination, check, opposition: defense?.roll, defenseAbility: defense?.ability,
     success, guidance: guidance.roll };
 }
 
@@ -1387,10 +1388,10 @@ export function readiedAction(actor: Combatant) {
   };
 }
 
-export function canTriggerAutomaticReady(state: CombatState, actor: Combatant, fromMovement = false): boolean {
+export function canTriggerAutomaticReady(state: CombatState, actor: Combatant, fromMovement = false, sourceId?: string): boolean {
   const ready = readiedAction(actor);
   const distance = fromMovement ? ready?.enemyEntersWithinFeet : ready?.enemyTurnWithinFeet;
-  const enemy = currentCombatant(state);
+  const enemy = sourceId ? state.combatants.find(({ id }) => id === sourceId) : currentCombatant(state);
   if (!distance || !state.active || state.timeStop || !state.layout ||
     actor.kind !== "pc" || !actor.playerId || !canReact(actor) ||
     (ready?.kind === "ready-spell" && !canReleaseReadiedSpell(state, actor)) ||
@@ -1405,29 +1406,35 @@ export function offerQueuedReady(state: CombatState): CombatState {
   const turn = state.turn;
   if (!turn?.readyQueue || !state.active || pendingCombatReaction(state) || turn.pendingAttack) return state;
   const fromMovement = turn.readyQueueFromMovement;
+  const triggerSourceId = turn.readyQueueSourceId;
   for (const [index, id] of turn.readyQueue.entries()) {
     const actor = state.combatants.find((entry) => entry.id === id);
     const ready = actor && readiedAction(actor);
-    if (!actor || !ready || !canTriggerAutomaticReady(state, actor, fromMovement)) continue;
+    if (!actor || !ready || !canTriggerAutomaticReady(state, actor, fromMovement, triggerSourceId)) continue;
     const remaining = turn.readyQueue.slice(index + 1);
     return {
       ...state, turn: { ...turn, readyQueue: remaining.length ? remaining : undefined,
-        readyQueueFromMovement: remaining.length ? fromMovement : undefined },
-      pendingReaction: { id: randomId(), kind: ready.kind, targetId: id, automatic: fromMovement ? "enemy-entered-range" : true },
+        readyQueueFromMovement: remaining.length ? fromMovement : undefined,
+        readyQueueSourceId: remaining.length ? triggerSourceId : undefined },
+      pendingReaction: { id: randomId(), kind: ready.kind, targetId: id,
+        automatic: fromMovement ? "enemy-entered-range" : true, triggerSourceId },
     };
   }
-  return { ...state, turn: { ...turn, readyQueue: undefined, readyQueueFromMovement: undefined } };
+  return { ...state, turn: { ...turn, readyQueue: undefined, readyQueueFromMovement: undefined, readyQueueSourceId: undefined } };
 }
 
 function offerReadyAfterMovement(before: CombatState, state: CombatState, previousEnemy: Combatant): CombatState {
-  if (!state.turn || partySide(previousEnemy)) return state;
+  const movedEnemy = state.combatants.find(({ id }) => id === previousEnemy.id);
+  if (!state.turn || !movedEnemy?.zoneId || previousEnemy.zoneId === movedEnemy.zoneId || partySide(movedEnemy)) return state;
   const readyQueue = state.combatants.filter((actor) => {
     const distance = readiedAction(actor)?.enemyEntersWithinFeet;
     const previousObserver = distance && before.combatants.find(({ id }) => id === actor.id);
     return previousObserver && distance && (encounterDistance(before, previousObserver, previousEnemy) ?? 0) > distance &&
-      canTriggerAutomaticReady(state, actor, true);
+      canTriggerAutomaticReady(state, actor, true, movedEnemy.id);
   }).map(({ id }) => id);
-  return readyQueue.length ? offerQueuedReady({ ...state, turn: { ...state.turn, readyQueue, readyQueueFromMovement: true } }) : state;
+  return readyQueue.length ? offerQueuedReady({
+    ...state, turn: { ...state.turn, readyQueue, readyQueueFromMovement: true, readyQueueSourceId: movedEnemy.id },
+  }) : state;
 }
 
 function firstEligibleIndex(combatants: Combatant[], start: number): number {
@@ -1508,6 +1515,7 @@ export function removeCombatant(
     timeStop: state.timeStop?.casterId === combatantId ? undefined : state.timeStop });
   const pending = pendingCombatReaction(state);
   if (pending && (pending.targetId === combatantId || ("attackerId" in pending && pending.attackerId === combatantId) ||
+    ("triggerSourceId" in pending && pending.triggerSourceId === combatantId) ||
     (wasCurrent && "automatic" in pending && pending.automatic))) {
     next.pendingShield = undefined;
     next.pendingReaction = undefined;
@@ -1515,10 +1523,11 @@ export function removeCombatant(
   if (next.turn?.opportunityPassed?.includes(combatantId)) {
     next.turn = { ...next.turn, opportunityPassed: next.turn.opportunityPassed.filter((id) => id !== combatantId) };
   }
-  if (next.turn?.readyQueue?.includes(combatantId)) {
-    const readyQueue = next.turn.readyQueue.filter((id) => id !== combatantId);
+  if (next.turn?.readyQueue && (next.turn.readyQueueSourceId === combatantId || next.turn.readyQueue.includes(combatantId))) {
+    const readyQueue = next.turn.readyQueueSourceId === combatantId ? [] : next.turn.readyQueue.filter((id) => id !== combatantId);
     next.turn = { ...next.turn, readyQueue: readyQueue.length ? readyQueue : undefined,
-      readyQueueFromMovement: readyQueue.length ? next.turn.readyQueueFromMovement : undefined };
+      readyQueueFromMovement: readyQueue.length ? next.turn.readyQueueFromMovement : undefined,
+      readyQueueSourceId: readyQueue.length ? next.turn.readyQueueSourceId : undefined };
   }
   if (next.turn?.pounceTargetId === combatantId) {
     next.turn = { ...next.turn, pounceTargetId: undefined };
@@ -4234,9 +4243,10 @@ export function offerAttackReaction(
 function useMonsterTeleport(state: CombatState, monster: Combatant, destination: { id: string; name: string; distance: number },
   rng: Rng, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
 ) {
+  const turn = { ...combatTurn(state), rechargeChecked: true as const };
   if (!forcecageEscape(state, monster, destination.id, monsterStats(monster)?.saves?.cha ?? 0, rng)) {
     const spent = { ...monster, teleportSpent: true };
-    return { state: { ...state, combatants: state.combatants.map((actor) => actor.id === spent.id ? spent : actor) },
+    return { state: { ...state, turn, combatants: state.combatants.map((actor) => actor.id === spent.id ? spent : actor) },
       monster: spent, log: `${monster.name} fails the Charisma save to escape Forcecage.`, hazardLog: [] };
   }
   const moved = teleportCombatants(state, new Set([monster.id]), destination.id);
@@ -4244,7 +4254,9 @@ function useMonsterTeleport(state: CombatState, monster: Combatant, destination:
   const combatants = hazards.state.combatants.map((actor) => actor.id === monster.id
     ? { ...revealCombatant(actor), teleportSpent: true } : actor);
   return {
-    state: { ...hazards.state, combatants },
+    state: offerReadyAfterMovement(state, updateHiding({
+      ...hazards.state, turn: { ...combatTurn(hazards.state), rechargeChecked: true }, combatants,
+    }), monster),
     monster: combatants.find(({ id }) => id === monster.id)!,
     teleport: { monsterId: monster.id, zoneId: destination.id, destination: destination.name, distance: destination.distance },
     log: `${monster.name} teleports to ${destination.name}.`,
@@ -4267,6 +4279,10 @@ export function resolveMonsterTurn(
   const current = currentCombatant(state);
   if (!current || current.kind !== "monster") return null;
   const advance = (next: CombatState) => advanceTurn(next, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  if (state.turn?.finishAfterTeleport) {
+    const finished = { ...state, turn: { ...state.turn, finishAfterTeleport: undefined } };
+    return { ...advance(finished), action: null, log: null };
+  }
   const compelled = compulsionDirection(state, current);
   if (compelled && canTakeCombatAction(current) && encounterDestinations(state, current).some(({ movement, moveCost }) => moveCost <= movement)) {
     const moved = approachHero(state, current, [{ ...current, zoneId: compelled }], (_, actor) => actor.zoneId === compelled,
@@ -4576,7 +4592,7 @@ export function resolveMonsterTurn(
   const aggressed = pursuit?.spent ? `${current.name} uses Aggressive. ` : "";
    const moved = `${blink ? `${blink.log} ` : ""}${aggressed}${disengaged ? `${current.name} uses ${stats.cunningAction ? "Cunning Action" : "Nimble Escape"} to Disengage. ` : ""}${approach.moved ? `${current.name} moves ${approach.moved} ft. ` : ""}${approach.hazardLog.length ? `${approach.hazardLog.join(" ")} ` : ""}`;
    if (pendingCombatReaction(approach.state)) {
-     return { state: approach.state, outcome: "ongoing", action: null, log: moved.trim() || null };
+     return { state: approach.state, outcome: "ongoing", action: null, teleport: blink?.teleport, log: moved.trim() || null };
    }
   if (!choice) {
     return {
@@ -4830,6 +4846,10 @@ export function resumeDamageStep(
         (encounterEffectDistance(state, { ...monster, zoneId: zone.id }, hero) ?? Infinity) > MELEE_REACH))
     : undefined;
   const blink = retreat ? useMonsterTeleport(state, monster, retreat, rng, heroSaveModifier) : undefined;
+  if (blink && pendingCombatReaction(blink.state)) return {
+    state: { ...blink.state, turn: { ...combatTurn(blink.state), finishAfterTeleport: true } },
+    outcome: "ongoing", action: null, teleport: blink.teleport, log: [blink.log, ...blink.hazardLog].join(" "),
+  };
   const concealed = (stats.nimbleEscape || stats.cunningAction || inShadowForStealth(state, monster)) &&
     !state.turn?.bonusActionUsed && !state.turn?.bonusSpell && rollMonsterHide(state, monster, rng);
   const endState = blink?.state ?? (concealed ? {

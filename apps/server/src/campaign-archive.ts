@@ -99,7 +99,7 @@ import { validRecoveryEffect } from "./recovery-spells";
 import { constructionError } from "./construction-spells";
 import { travelError, travelHeroIds } from "./travel-spells";
 import { applyAttackReaction, canCounterMonsterCast, canReleaseReadiedSpell, canTriggerAutomaticReady,
-  counterspellResponseSlots, pendingMonsterSpellChoice, prepareMagicReaction, readiedAction } from "@dnd/rules-engine";
+  counterspellResponseSlots, partySide, pendingMonsterSpellChoice, prepareMagicReaction, readiedAction } from "@dnd/rules-engine";
 import { canEquipArmor, hasLifeDomain, maxSpellLevelFor } from "@dnd/rules-engine";
 import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells, combatSpellSlotLevels, combatTargetBlocker, combatTurn,
   encounterEffectDistance, isCombatTarget, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
@@ -858,10 +858,12 @@ function hasValidLinks(archive: Archive): boolean {
      } else if (combat && (reaction?.kind === "ready-attack" || reaction?.kind === "ready-move" || reaction?.kind === "ready-spell")) {
       const actor = combat.combatants.find(({ id }) => id === reaction.targetId);
       const ready = actor && readiedAction(actor);
+      const fromMovement = reaction.automatic === "enemy-entered-range";
       if (!combat.active || combat.timeStop || actor?.kind !== "pc" || !actor.playerId || !canReact(actor) ||
         ready?.kind !== reaction.kind || (reaction.kind === "ready-spell" && !canReleaseReadiedSpell(combat, actor)) ||
         (reaction.automatic !== (ready.enemyEntersWithinFeet ? "enemy-entered-range" : ready.enemyTurnWithinFeet ? true : undefined)) ||
-        (reaction.automatic && !canTriggerAutomaticReady(combat, actor, reaction.automatic === "enemy-entered-range"))) return false;
+        (reaction.triggerSourceId && !fromMovement) ||
+        (reaction.automatic && !canTriggerAutomaticReady(combat, actor, fromMovement, reaction.triggerSourceId))) return false;
     } else if (combat && reaction?.kind === "save") {
     if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
       id === reaction.targetId && kind === "pc" && !withdrawn)) return false;
@@ -1028,13 +1030,19 @@ function hasValidLinks(archive: Archive): boolean {
     (!monsterStats(combat.combatants[combat.turnIndex])?.distinctMeleeTargets || turn.monsterAttacks !== 1 ||
       !combat.combatants.some(({ id, kind }) => id === turn.monsterPreviousTargetId && kind === "pc"))) return false;
   if (turn?.opportunityPassed?.some((id) => !combat?.combatants.some((entry) => entry.kind === "pc" && entry.id === id))) return false;
-   if (turn?.readyQueue && (!combat?.active || !combat.layout || new Set(turn.readyQueue).size !== turn.readyQueue.length ||
-    turn.readyQueue.some((id) => id === combat.combatants[combat.turnIndex]?.id ||
+   const current = combat?.combatants[combat.turnIndex];
+   const readySource = turn?.readyQueueSourceId ? combat?.combatants.find(({ id }) => id === turn.readyQueueSourceId) : current;
+   if (turn?.readyQueue && (!combat?.active || !combat.layout || !readySource || partySide(readySource) ||
+    new Set(turn.readyQueue).size !== turn.readyQueue.length ||
+    turn.readyQueue.some((id) => id === readySource.id ||
       !combat.combatants.some((entry) => entry.id === id && entry.kind === "pc" && entry.playerId)) ||
     (outerReaction && "automatic" in outerReaction && outerReaction.automatic &&
-      (turn.readyQueue.includes(outerReaction.targetId) ||
-        Boolean(turn.readyQueueFromMovement) !== (outerReaction.automatic === "enemy-entered-range"))))) return false;
-   if (turn?.readyQueueFromMovement && (!turn.readyQueue || combat?.combatants[combat.turnIndex]?.kind !== "monster")) return false;
+       (turn.readyQueue.includes(outerReaction.targetId) || turn.readyQueueSourceId !== outerReaction.triggerSourceId ||
+         Boolean(turn.readyQueueFromMovement) !== (outerReaction.automatic === "enemy-entered-range"))))) return false;
+   if (turn?.readyQueueFromMovement && (!turn.readyQueue || readySource?.kind !== "monster")) return false;
+   if (turn?.readyQueueSourceId && !turn.readyQueueFromMovement) return false;
+   if (turn?.finishAfterTeleport && (!combat?.active || current?.kind !== "monster" || !current.teleportSpent ||
+     !turn.rechargeChecked || !monsterStats(current)?.teleport)) return false;
   if (turn && ((turn.surgeAction && !turn.actionSurged) ||
     (turn.surgeWeaponAttacks && turn.surgeAction !== "other") || (turn.weaponAttacks && turn.action !== "other"))) return false;
   if (turn?.actionSurged && combat?.active) {
@@ -1327,6 +1335,7 @@ export function importCampaign(input: unknown) {
            }),
            ...(archive.combat.turn.readyQueue && {
              readyQueue: archive.combat.turn.readyQueue.map((id) => combatantIds.get(id)!),
+             readyQueueSourceId: archive.combat.turn.readyQueueSourceId && combatantIds.get(archive.combat.turn.readyQueueSourceId)!,
            }),
            ...(archive.combat.turn.pounceTargetId && { pounceTargetId: combatantIds.get(archive.combat.turn.pounceTargetId)! }),
            ...(archive.combat.turn.monsterFollowUpTargetId && {
@@ -1354,9 +1363,12 @@ export function importCampaign(input: unknown) {
       ...(archive.combat.pendingReaction && {
           pendingReaction: archive.combat.pendingReaction.kind === "save" || archive.combat.pendingReaction.kind === "ready-attack" ||
             archive.combat.pendingReaction.kind === "ready-move" || archive.combat.pendingReaction.kind === "ready-spell" ? {
-          ...archive.combat.pendingReaction,
-          id: newId(),
-          targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
+           ...archive.combat.pendingReaction,
+           id: newId(),
+           targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
+           ...("triggerSourceId" in archive.combat.pendingReaction && archive.combat.pendingReaction.triggerSourceId && {
+             triggerSourceId: combatantIds.get(archive.combat.pendingReaction.triggerSourceId)!,
+           }),
            } : archive.combat.pendingReaction.kind === "feather-fall" || archive.combat.pendingReaction.kind === "hellish-rebuke"
              ? remapMagicPrompt(archive.combat.pendingReaction)
             : archive.combat.pendingReaction.kind === "counterspell" ? {
