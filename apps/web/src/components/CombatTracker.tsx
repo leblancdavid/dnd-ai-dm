@@ -150,7 +150,8 @@ export default function CombatTracker({
                    )}
                    {combatant.timedEffects?.some(({ spell }) => spell === "mage_armor") && <span className="conditions">Mage Armor</span>}
                    {combatant.timedEffects?.some(({ spell }) => spell === "longstrider") && <span className="conditions">Longstrider: +10 ft speed</span>}
-                   {combatant.timedEffects?.some(({ spell }) => spell === "darkvision") && <span className="conditions">Darkvision spell</span>}
+                    {combatant.timedEffects?.some(({ spell }) => spell === "darkvision") && <span className="conditions">Darkvision spell</span>}
+                    {combatant.timedEffects?.some(({ spell }) => spell === "true_seeing") && <span className="conditions">Truesight</span>}
                    {combatant.timedEffects?.some(({ spell }) => spell === "see_invisibility") && <span className="conditions">See Invisibility</span>}
                    {combatant.aid && <span className="conditions">Aid: +{combatant.aid.amount} max HP</span>}
                    {combatant.acidArrows?.length ? <span className="conditions">Acid Arrow: lingering damage</span> : null}

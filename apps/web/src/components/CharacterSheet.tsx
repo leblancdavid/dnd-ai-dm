@@ -202,7 +202,10 @@ export default function CharacterSheet({ character, armorClass = character.ac, w
         )}
       </div>
 
-      {supplies}
+       {character.supplies?.resurrectionPenalty && (
+         <p className="small">Recovering from resurrection: −{character.supplies.resurrectionPenalty} to attack rolls, saving throws, and ability checks. This penalty decreases by 1 after a long rest.</p>
+       )}
+       {supplies}
 
       {slots.length > 0 && (
         <div className="sheet-line">

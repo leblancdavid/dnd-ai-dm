@@ -159,6 +159,14 @@ export const SPELL_KEYS = [
   "fog_cloud",
   "freezing_sphere",
   ...EXPLORATION_SPELL_KEYS,
+  "spiritual_weapon", "freedom_of_movement", "revivify", "raise_dead", "resurrection", "true_resurrection",
+  "greater_restoration", "remove_curse", "dispel_magic", "speak_with_dead",
+  "counterspell",
+  "haste", "slow", "mirror_image", "hunters_mark", "enlarge_reduce", "fear", "harm", "banishment",
+  "moonbeam", "spike_growth", "insect_plague", "cloudkill", "incendiary_cloud", "web", "stinking_cloud", "spirit_guardians",
+  "black_tentacles", "sleet_storm", "wall_of_fire", "blade_barrier", "wall_of_thorns", "wind_wall",
+  "guardian_of_faith", "fire_storm", "meteor_swarm", "fire_shield",
+  "phantasmal_killer", "irresistible_dance",
   "beacon_of_hope",
   "prayer_of_healing",
   "mass_heal",
@@ -270,6 +278,10 @@ export const LifeStateSchema = z.discriminatedUnion("status", [
 export type LifeState = z.infer<typeof LifeStateSchema>;
 
 export const CharacterSuppliesSchema = z.object({
+  resurrectionPenalty: z.number().int().min(1).max(4).optional(),
+  auguryCasts: z.number().int().min(1).max(5).optional(),
+  communeCasts: z.number().int().min(1).max(5).optional(),
+  divinationCasts: z.number().int().min(1).max(5).optional(),
   revision: z.number().int().nonnegative().safe(),
   healingPotions: z.number().int().min(0).max(99),
   hitDiceSpent: z.number().int().min(0).max(20),
@@ -431,10 +443,14 @@ export const CombatConcentrationSchema = z.object({
     "heroism", "true_strike", "guidance", "resistance", "dancing_lights", "bless", "bane", "barkskin",
     "protection_from_evil_and_good", "divine_favor", "ray_of_enfeeblement", "invisibility", "greater_invisibility",
     "fly", "spider_climb", "stoneskin", "magic_weapon", "faerie_fire", "entangle", "hypnotic_pattern", "hideous_laughter",
-    "darkness", "silence", "fog_cloud", "beacon_of_hope"]),
+     "darkness", "silence", "fog_cloud", "beacon_of_hope", "haste", "slow", "enlarge_reduce", "fear", "banishment", "hunters_mark",
+     "moonbeam", "spike_growth", "insect_plague", "cloudkill", "incendiary_cloud", "web", "stinking_cloud", "spirit_guardians",
+     "black_tentacles", "sleet_storm", "wall_of_fire", "blade_barrier", "wall_of_thorns", "wind_wall",
+     "phantasmal_killer", "irresistible_dance"]),
   targetId: z.string().min(1).max(200),
   expiresRound: z.number().int().positive().safe(),
   saveModifier: z.number().int(),
+  slotLevel: z.number().int().min(1).max(9).optional(),
   energyType: EnergyDamageTypeSchema.optional(),
   dancingLights: DancingLightsZonesSchema.optional(),
 });
@@ -481,7 +497,18 @@ export const RequestCombatSaveSchema = z.object({
 });
 export type RequestCombatSaveInput = z.infer<typeof RequestCombatSaveSchema>;
 
+export const PendingCounterspellSchema = PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
+  kind: z.literal("counterspell"),
+  spellTargetId: PendingShieldReactionSchema.shape.targetId,
+  spell: SpellKeySchema,
+  slotLevel: z.number().int().min(0).max(9),
+  originId: z.string().min(1).max(80).optional(),
+  declined: z.array(PendingShieldReactionSchema.shape.targetId).max(100).optional(),
+});
+export type PendingCounterspell = z.infer<typeof PendingCounterspellSchema>;
+
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
+  PendingCounterspellSchema,
   PendingAttackReactionSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
@@ -500,6 +527,7 @@ export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
 export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   z.object({ response: z.literal("uncanny-dodge"), id: reactionId }),
 ).or(z.object({ response: z.literal("roll-save"), id: reactionId, useResistance: z.boolean().optional() }))
+  .or(z.object({ response: z.literal("counterspell"), id: reactionId, slotLevel: z.number().int().min(3).max(9) }))
   .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
   .or(z.object({ response: z.literal("roll-opportunity-damage"), id: reactionId,
     smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional() }));
@@ -533,12 +561,16 @@ export const GrappleSchema = z.union([
 ]);
 
 export const TimedCombatEffectSchema = z.object({
-  spell: z.enum(["ray_of_frost", "chill_touch", "mage_armor", "longstrider", "darkvision", "see_invisibility"]),
+  spell: z.enum(["ray_of_frost", "chill_touch", "mage_armor", "longstrider", "darkvision", "see_invisibility", "freedom_of_movement",
+     "foresight", "mind_blank", "haste", "true_seeing", "fire_shield"]),
   sourceId: z.string().min(1).max(200),
   expiresRound: roundNumber,
   endsAtTurnEnd: z.literal(true).optional(),
   armorClass: z.number().int().min(1).max(40).optional(),
-}).refine((effect) => (effect.armorClass !== undefined) === (effect.spell === "mage_armor"));
+  slotLevel: z.number().int().min(1).max(9).optional(),
+  shieldResistance: z.enum(["fire", "cold"]).optional(),
+}).refine((effect) => (effect.armorClass !== undefined) === (effect.spell === "mage_armor") &&
+  (effect.shieldResistance !== undefined) === (effect.spell === "fire_shield"));
 
 export const VenomEffectSchema = z.object({
   expiresRound: roundNumber,
@@ -576,19 +608,28 @@ export const MonsterAilmentSchema = z.object({
 export type MonsterAilment = z.infer<typeof MonsterAilmentSchema>;
 
 export const BlindnessDeafnessChoiceSchema = z.enum(["blinded", "deafened"]);
-export const RestorableConditionSchema = z.enum(["blinded", "deafened", "paralyzed", "poisoned"]);
+export const RestorableConditionSchema = z.enum(["blinded", "deafened", "paralyzed", "poisoned", "diseased"]);
 export type RestorableCondition = z.infer<typeof RestorableConditionSchema>;
+export const GreaterRestorationChoiceSchema = z.enum(["charmed", "petrified", "curse", "maximum-hp", "ability-score", "exhaustion"]);
+export const RevivalDetailsSchema = z.object({
+  minutesSinceDeath: z.number().nonnegative().max(110_000_000)
+    .describe("Host-confirmed minutes since death, excluding any time covered by Gentle Repose."),
+  confirmed: z.literal(true).describe("The DM confirmed the required diamonds, willing soul, and eligible remains and cause of death."),
+});
 export const SpellConditionSchema = z.object({
   sourceId: z.string().min(1).max(200),
   spell: z.enum(["hold_person", "hold_monster", "blindness_deafness", "power_word_stun", "sunburst",
     "sleep", "color_spray", "bless", "bane", "ray_of_enfeeblement", "invisibility", "greater_invisibility", "fly", "spider_climb", "magic_weapon",
-    "faerie_fire", "entangle", "hypnotic_pattern", "hideous_laughter", "beacon_of_hope"]),
+     "faerie_fire", "entangle", "hypnotic_pattern", "hideous_laughter", "beacon_of_hope", "haste", "slow", "fear", "banishment", "enlarge_reduce",
+      "web", "black_tentacles", "phantasmal_killer", "irresistible_dance"]),
   condition: z.enum(["paralyzed", "blinded", "deafened", "stunned", "unconscious", "blessed", "baned", "enfeebled",
-    "invisible", "flying", "spider climbing", "weapon enchanted", "outlined", "restrained", "hypnotized", "laughing", "hopeful"]),
+     "invisible", "flying", "spider climbing", "weapon enchanted", "outlined", "restrained", "hypnotized", "laughing", "hopeful",
+     "hasted", "slowed", "frightened", "banished", "enlarged", "reduced", "dancing"]),
   concentrationId: z.string().min(1).max(200).optional(),
   expiresRound: roundNumber.optional(),
   dc: z.number().int().positive().optional(),
   saveModifier: z.number().int().optional(),
+  slotLevel: z.number().int().min(1).max(9).optional(),
   weaponBonus: z.number().int().min(1).max(3).optional(),
 }).refine((effect) => (effect.weaponBonus !== undefined) === (effect.spell === "magic_weapon"));
 export type SpellCondition = z.infer<typeof SpellConditionSchema>;
@@ -597,6 +638,22 @@ export const LightSpellSchema = z.object({
   targetId: z.string().min(1).max(200),
   expiresRound: roundNumber,
 });
+
+export const SpiritualWeaponSchema = z.object({
+  zoneId: z.string().min(1).max(200).optional(),
+  expiresRound: roundNumber,
+  slotLevel: z.number().int().min(2).max(9),
+});
+export const MirrorImageSchema = z.object({
+  duplicates: z.number().int().min(1).max(3),
+  armorClass: z.number().int().min(0).max(20),
+  expiresRound: roundNumber,
+});
+export const HarmReductionSchema = z.object({
+  amount: z.number().int().positive(),
+  expiresRound: roundNumber,
+});
+export const SizeChangeSchema = z.enum(["enlarged", "reduced"]);
 
 export const ShillelaghEffectSchema = z.object({
   weapon: z.enum(["club", "quarterstaff"]),
@@ -634,7 +691,9 @@ export const DifficultAreaSchema = z.object({
 });
 
 export const SpellAreaSchema = z.object({
-  spell: z.enum(["entangle", "grease", "darkness", "daylight", "silence", "fog_cloud"]),
+  spell: z.enum(["entangle", "grease", "darkness", "daylight", "silence", "fog_cloud",
+    "moonbeam", "spike_growth", "insect_plague", "cloudkill", "incendiary_cloud", "web", "stinking_cloud", "spirit_guardians",
+    "black_tentacles", "sleet_storm", "wall_of_fire", "blade_barrier", "wall_of_thorns", "wind_wall", "guardian_of_faith"]),
   sourceId: z.string().min(1).max(200),
   originId: z.string().min(1).max(80),
   zoneIds: z.array(z.string().min(1).max(80)).min(1).max(20),
@@ -642,8 +701,18 @@ export const SpellAreaSchema = z.object({
   slotLevel: z.number().int().min(1).max(9),
   concentrationId: z.string().min(1).max(200).optional(),
   dc: z.number().int().positive().optional(),
+  exemptIds: z.array(z.string().min(1).max(200)).max(100).optional(),
+  guardianDamageType: z.enum(["radiant", "necrotic"]).optional(),
+  driftFeet: z.number().int().positive().max(600).multipleOf(5).optional(),
+  hotZoneIds: z.array(z.string().min(1).max(80)).max(20).optional(),
+  guardianDamageDealt: z.number().int().min(1).max(59).optional(),
 });
 export type SpellArea = z.infer<typeof SpellAreaSchema>;
+export const AreaPlacementSchema = z.object({
+  additionalZones: z.array(z.string().min(1).max(80)).max(9).optional(),
+  hotZones: SpellAreaSchema.shape.hotZoneIds,
+});
+export type AreaPlacement = z.infer<typeof AreaPlacementSchema>;
 
 export const TurnedUndeadSchema = z.object({
   sourceId: z.string().min(1).max(200),
@@ -658,7 +727,10 @@ export const KiStunSchema = z.object({
 export const WildShapeFormSchema = z.enum(["boar", "wolf", "black_bear", "crocodile", "brown_bear", "giant_eagle"]);
 export type WildShapeForm = z.infer<typeof WildShapeFormSchema>;
 
+export const BattlefieldSavesSchema = z.object({ dex: z.number().int(), con: z.number().int(), wis: z.number().int() });
+
 export const WildShapeSchema = z.object({
+  normalBattlefieldSaves: BattlefieldSavesSchema.optional(),
   form: WildShapeFormSchema,
   normalHp: z.number().int().nonnegative(),
   normalMaxHp: z.number().int().positive(),
@@ -668,6 +740,8 @@ export const WildShapeSchema = z.object({
 });
 
 export interface Combatant {
+  battlefieldSaves?: z.infer<typeof BattlefieldSavesSchema>;
+  moonbeamSuppressed?: true;
   id: string;
   name: string;
   kind: CombatantKind;
@@ -687,6 +761,11 @@ export interface Combatant {
   meleeReaches?: number[];
   shedsLight?: boolean;
   timedEffects?: z.infer<typeof TimedCombatEffectSchema>[];
+  resurrectionPenalty?: number;
+  spiritualWeapon?: z.infer<typeof SpiritualWeaponSchema>;
+  mirrorImage?: z.infer<typeof MirrorImageSchema>;
+  harmReduction?: z.infer<typeof HarmReductionSchema>;
+  huntersMarkTurnId?: string;
   aid?: { amount: number; expiresRound: number };
   acidArrows?: number[];
   venom?: z.infer<typeof VenomEffectSchema>;
@@ -821,6 +900,11 @@ const MonkStrikeSchema = z.enum(["unarmed", "martial-arts", "flurry-of-blows", "
 export type MonkStrike = z.infer<typeof MonkStrikeSchema>;
 
 export const CombatTurnSchema = z.object({
+  hasted: z.literal(true).optional(),
+  hasteActionUsed: z.literal(true).optional(),
+  slowed: z.literal(true).optional(),
+  retching: z.literal(true).optional(),
+  hazardEntries: z.array(z.object({ targetId: combatTargetId, concentrationId: z.string().min(1).max(200) })).max(300).optional(),
   id: z.string().min(1),
   action: combatActionKind.nullable(),
   actionSurged: z.boolean().optional(),
@@ -888,6 +972,9 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     spell: SpellKeySchema,
     condition: BlindnessDeafnessChoiceSchema.optional(),
     restoreCondition: RestorableConditionSchema.optional(),
+    greaterRestoration: GreaterRestorationChoiceSchema.optional(),
+    componentsConfirmed: z.literal(true).optional(),
+    sizeChange: SizeChangeSchema.optional(),
     energyType: EnergyDamageTypeSchema.optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
@@ -900,6 +987,9 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     additionalLightZones: z.array(lightZoneId).max(3).optional(),
     minorIllusion: MinorIllusionInputSchema.optional(),
     upcastDamageType: DamageTypeSchema.optional(),
+    exemptIds: SpellAreaSchema.shape.exemptIds,
+    guardianDamageType: SpellAreaSchema.shape.guardianDamageType,
+    areaPlacement: AreaPlacementSchema.optional(),
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({
@@ -912,6 +1002,21 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     slotLevel: z.number().int().min(1).max(9).optional(),
   }),
   z.object({ kind: z.literal("end-turn"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("spiritual-weapon"), turnId: z.string().min(1), moving: z.boolean(),
+    zoneId: lightZoneId.optional(), targetId: combatTargetId.optional(), slotLevel: z.number().int().min(2).max(9).optional() }),
+  z.object({ kind: z.literal("revivify"), turnId: z.string().min(1), targetId: combatTargetId, revival: RevivalDetailsSchema,
+    slotLevel: z.number().int().min(3).max(9).optional() }),
+  z.object({ kind: z.literal("freedom-escape"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("haste-action"), turnId: z.string().min(1), action: z.enum(["dash", "disengage", "hide", "drink-potion"]) }),
+  z.object({ kind: z.literal("move-moonbeam"), turnId: z.string().min(1), zoneId: z.string().min(1).max(80) }),
+  z.object({ kind: z.literal("escape-web"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("escape-black-tentacles"), turnId: z.string().min(1), ability: z.enum(["str", "dex"]) }),
+  z.object({ kind: z.literal("escape-dance"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("dismiss-mirror-image"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("dismiss-fire-shield"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("retarget-hunters-mark"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("dispel-area"), turnId: z.string().min(1), zoneId: lightZoneId,
+    areaSpell: SpellAreaSchema.shape.spell, sourceId: combatTargetId, slotLevel: z.number().int().min(3).max(9).optional() }),
   z.object({ kind: z.literal("allocate-healing"), turnId: z.string().min(1),
     source: z.enum(["preserve_life", "mass_heal"]), allocations: HealingAllocationsSchema }),
   z.object({ kind: z.literal("dismiss-light"), turnId: z.string().min(1), spell: z.enum(["light", "produce_flame"]) }),

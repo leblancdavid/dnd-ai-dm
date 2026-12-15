@@ -1,14 +1,27 @@
-import { campaignProgress, type CampaignPlay, type CampaignProgress, type Character, type ExplorationSpellCast, type ExplorationSpellEffect } from "@dnd/shared";
-import { canCastAsRitual, characterSpells, hasHalflingLuck, maxSpellLevelFor, protectionAuraFor, resolvePrayerOfHealing, samePartyScene, savingThrow, savingThrowModifier, spendSpellSlot, SPELLS, type Rng, type Spell } from "@dnd/rules-engine";
+import { campaignProgress, characterSupplies, isExplorationSpellActive, type CampaignPlay, type CampaignProgress, type Character,
+  type ConstructionSpell, type ExplorationSpellCast, type ExplorationSpellEffect } from "@dnd/shared";
+import { abilityModifier, canCastAsRitual, characterSpells, hasHalflingLuck, maxSpellLevelFor, mysticArcanumStatus, protectionAuraFor, resolvePrayerOfHealing, reviveCreature, rollDie, samePartyScene, savingThrow, savingThrowModifier, spellInterruptionCheck, spellSaveDC, spendMysticArcanum, spendSpellSlot, SCENE_MAGIC_SPELLS, SPELLS, withRevivalPenalty, type RevivalDetails, type Rng, type Spell } from "@dnd/rules-engine";
 import { newId } from "./db";
+import { constructionError, constructionSummary, creationDuration, lockSuppression, renewSanctum, sameSanctum } from "./construction-spells";
+import { resolveTravelSpell } from "./travel-spells";
+import { hasGlibness, influenceError, influenceTargets, renewMagicAura } from "./influence-spells";
 
-export function explorationTargetError(spell: Spell, input: Pick<ExplorationSpellCast, "recipients" | "messenger">) {
+export function explorationTargetError(spell: Spell, input: Pick<ExplorationSpellCast, "recipients" | "messenger" | "sense" | "wardTargetId" | "thoughtFocus">) {
+  if (Boolean(input.wardTargetId) !== (spell.key === "foresight" || spell.key === "mind_blank" || spell.key === "true_seeing" || spell.key === "jump")) {
+    return "Choose a willing hero for Foresight, Mind Blank, True Seeing, or Jump.";
+  }
+  if (Boolean(input.thoughtFocus) !== (spell.key === "detect_thoughts")) {
+    return spell.key === "detect_thoughts" ? "Choose surface thoughts or search for thinking creatures." : "Only Detect Thoughts accepts a thought focus.";
+  }
+  if (Boolean(input.sense) !== (spell.key === "clairvoyance")) {
+    return spell.key === "clairvoyance" ? "Choose whether the Clairvoyance sensor sees or hears." : "Only Clairvoyance chooses a sense.";
+  }
   if (Boolean(input.messenger) !== (spell.key === "animal_messenger")) {
     return spell.key === "animal_messenger"
       ? "Specify a destination, recipient description, and message of up to 25 words."
       : "Only Animal Messenger accepts delivery instructions.";
   }
-  const limit = spell.ritual?.recipientLimit;
+  const limit = (spell.ritual ?? spell.exploration)?.recipientLimit;
   const { recipients } = input;
   if (!limit) return recipients && "This spell does not accept a recipient list.";
   if (!recipients?.length || recipients.length > limit ||
@@ -17,20 +30,56 @@ export function explorationTargetError(spell: Spell, input: Pick<ExplorationSpel
   }
 }
 
-export function explorationDurationMinutes(spell: Spell, slotLevel = spell.level): number {
-  return (spell.ritual?.durationMinutes ?? 0) + (spell.ritual?.extraMinutesPerSlot ?? 0) * (slotLevel - spell.level);
+export function explorationDurationMinutes(spell: Spell, slotLevel = spell.level, details?: ConstructionSpell): number {
+  if (spell.key === "mass_suggestion") return ([1, 10, 30, 366][slotLevel - 6] ?? 1) * 1440;
+  const effect = spell.ritual ?? spell.exploration;
+  return creationDuration(details) ?? ((effect?.durationMinutes ?? 0) + (effect?.extraMinutesPerSlot ?? 0) * (slotLevel - spell.level));
 }
 
-export function resolveExplorationCast(play: CampaignPlay, caster: Character, spell: Spell, cast: ExplorationSpellCast, requestedSlot?: number) {
-  const ritual = spell.ritual;
-  if (!ritual || caster.hp <= 0 || !characterSpells(caster).some(({ key }) => key === spell.key)) {
+export function recordsExplorationDc(spell: Spell): boolean {
+  return ["detect_thoughts", "disguise_self", "magic_circle", "hallucinatory_terrain", "silent_image", "major_image",
+    "programmed_illusion", "project_image", "seeming", "suggestion", "mass_suggestion", "zone_of_truth"].includes(spell.key);
+}
+
+export function permanentMajorImage(spell: Spell, slotLevel = spell.level) {
+  return spell.key === "major_image" && slotLevel >= 6;
+}
+
+export function resolveExplorationCast(play: CampaignPlay, caster: Character, spell: Spell, cast: ExplorationSpellCast,
+  requestedSlot?: number, rng?: Rng, party = [caster],
+) {
+  const exploration = spell.ritual ?? spell.exploration;
+  const sceneRemedy = SCENE_MAGIC_SPELLS.has(spell.key);
+  if ((!exploration && !sceneRemedy) || caster.hp <= 0 || !characterSpells(caster).some(({ key }) => key === spell.key)) {
     return { ok: false as const, error: "Choose an exploration spell known by a conscious caster." };
   }
   if (cast.ritual && (!canCastAsRitual(caster, spell) || requestedSlot !== undefined)) {
     return { ok: false as const, error: "Ritual casting requires a class with Ritual Casting, and does not use a spell slot." };
   }
-  if (ritual.component && !cast.componentAvailable) {
-    return { ok: false as const, error: `${spell.name} requires ${ritual.component}. Confirm the component before casting.` };
+  if ((sceneRemedy || spell.exploration || spell.key === "commune" || spell.key === "divination" || spell.key === "magic_mouth") &&
+    !cast.sceneConfirmed) {
+    return { ok: false as const, error: "Confirm the eligible scene target and intended effect." };
+  }
+  const questionLimit = spell.key === "speak_with_dead" ? 5 : spell.key === "commune" ? 3 : spell.key === "divination" ? 1 : 0;
+  if (questionLimit ? !cast.questions?.length || cast.questions.length > questionLimit : cast.questions !== undefined) {
+    return { ok: false as const, error: questionLimit
+      ? `Provide ${questionLimit === 1 ? "one question" : `up to ${questionLimit} questions`} for ${spell.name}.`
+      : "Only Speak with Dead, Commune, and Divination accept questions." };
+  }
+  if (Boolean(cast.sending) !== (spell.key === "sending")) {
+    return { ok: false as const, error: "Provide a message and the recipient's plane only when casting Sending." };
+  }
+  if (Boolean(cast.water) !== (spell.key === "create_or_destroy_water")) {
+    return { ok: false as const, error: "Choose a water effect only when casting Create or Destroy Water." };
+  }
+  if ((spell.key === "dispel_magic" && !cast.effectId) || (cast.effectId && spell.key !== "dispel_magic" && spell.key !== "knock")) {
+    return { ok: false as const, error: "Select an active effect for Dispel Magic or a recorded Arcane Lock for Knock." };
+  }
+  if (spell.key === "greater_restoration" && !cast.componentAvailable) {
+    return { ok: false as const, error: "Confirm diamond dust worth 100 gp before casting Greater Restoration." };
+  }
+  if (exploration?.component && !cast.componentAvailable) {
+    return { ok: false as const, error: `${spell.name} requires ${exploration.component}. Confirm the component before casting.` };
   }
   if (Boolean(cast.alarm) !== (spell.key === "alarm")) {
     return { ok: false as const, error: "Specify an alarm mode only when casting Alarm." };
@@ -38,41 +87,134 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   if (cast.loadPounds !== undefined && spell.key !== "floating_disk") {
     return { ok: false as const, error: "Only Floating Disk accepts a cargo weight." };
   }
-  const targetError = explorationTargetError(spell, cast);
+  const targetError = explorationTargetError(spell, cast) ?? influenceError(spell.key, cast.influence);
   if (targetError) return { ok: false as const, error: targetError };
 
   let character = caster;
   let slotLevel: number | undefined;
   if (!cast.ritual) {
-    const level = requestedSlot ?? (caster.className === "warlock" ? maxSpellLevelFor("warlock", caster.level) : spell.level);
+    const arcanum = mysticArcanumStatus(caster, spell);
+    const level = requestedSlot ?? (caster.className === "warlock" && !arcanum ? maxSpellLevelFor("warlock", caster.level) : spell.level);
     if (level < spell.level) return { ok: false as const, error: `Choose a slot of level ${spell.level} or higher.` };
-    const spent = spendSpellSlot(caster, level);
+    const spent = arcanum ? spendMysticArcanum(caster, spell, level) : spendSpellSlot(caster, level);
     if (!spent.ok) return spent;
     character = spent.character;
     slotLevel = level;
   }
 
+  const upcast = (slotLevel ?? spell.level) - spell.level;
+  const construction = cast.construction;
+  const invalidConstruction = constructionError(spell, construction, slotLevel);
+  if (invalidConstruction) return { ok: false as const, error: invalidConstruction };
+  const journey = resolveTravelSpell(play, caster, spell, cast, party, rng);
+  if (!journey.ok) return journey;
+  let waterEffect: string | undefined;
+  if (cast.water) {
+    const { mode } = cast.water;
+    if ("gallons" in cast.water) {
+      const limit = 10 * (upcast + 1);
+      if (cast.water.gallons > limit) return { ok: false as const, error: `This slot can affect up to ${limit} gallons.` };
+      waterEffect = `${mode === "create" ? "Creates" : "Destroys"} ${cast.water.gallons} gallons of water in ${cast.target}.`;
+    } else {
+      const size = 30 + upcast * 5;
+      waterEffect = `${mode === "rain" ? "Makes rain fall" : "Clears fog"} in a ${size}-foot cube at ${cast.target}.`;
+    }
+  }
+
+  let unreliableReading = false;
+  const counter = spell.key === "augury" ? "auguryCasts" : spell.key === "commune" ? "communeCasts"
+    : spell.key === "divination" ? "divinationCasts" : undefined;
+  if (counter) {
+    const supplies = characterSupplies(character);
+    const previous = supplies[counter] ?? 0;
+    unreliableReading = previous > 0 && rollDie(100, rng) <= previous * 25;
+    character = { ...character, supplies: { ...supplies, revision: supplies.revision + 1, [counter]: Math.min(5, previous + 1) } };
+  }
+  const auguryReading = unreliableReading && spell.key === "augury"
+    ? ["weal", "woe", "weal and woe", "nothing"][rollDie(4, rng) - 1] : undefined;
+  const divinationReading = unreliableReading && spell.key === "divination"
+    ? ["A broken key.", "A candle burning in daylight.", "Three ripples on still water.", "A bell rings once."][rollDie(4, rng) - 1] : undefined;
+  const communeSilent = unreliableReading && spell.key === "commune";
+  const sendingDelivered = cast.sending && (!cast.sending.otherPlane || rollDie(100, rng) > 5);
   const current = campaignProgress(play);
-  const castingMinutes = ritual.castingMinutes + (cast.ritual ? 10 : 0);
+  const castingMinutes = (exploration?.castingMinutes ?? 0) + (cast.ritual ? 10 : 0);
   const activityMinutes = (current.activityMinutes ?? 0) + castingMinutes;
   const completedMinute = current.elapsedMinutes + activityMinutes;
-  const durationMinutes = explorationDurationMinutes(spell, slotLevel);
-  const expiresMinute = completedMinute + durationMinutes;
-  if (!Number.isSafeInteger(expiresMinute)) return { ok: false as const, error: "Campaign time limit reached." };
-  const replacesConcentration = Boolean(castingMinutes || ritual.concentration);
-  const active = (current.explorationSpells ?? []).filter((effect) => effect.expiresMinute > completedMinute &&
+  const durationMinutes = explorationDurationMinutes(spell, slotLevel, construction);
+  const durationEnd = completedMinute + durationMinutes;
+  if (!Number.isSafeInteger(durationEnd)) return { ok: false as const, error: "Campaign time limit reached." };
+  const permanentImage = permanentMajorImage(spell, slotLevel);
+  const concentration = permanentImage ? undefined : exploration?.concentration;
+  const replacesConcentration = Boolean(castingMinutes || concentration);
+  const active = (current.explorationSpells ?? []).filter((effect) => isExplorationSpellActive(effect, completedMinute) &&
     !(replacesConcentration && effect.casterId === caster.id && effect.concentration));
-  const effect: ExplorationSpellEffect | undefined = durationMinutes ? {
-    id: newId(), casterId: caster.id, spell: ritual.spell, target: cast.target,
-    areaId: ritual.anchored ? current.currentAreaId : null,
-    concentration: ritual.concentration, expiresMinute, alarm: cast.alarm, loadPounds: cast.loadPounds,
-    recipients: cast.recipients, messenger: cast.messenger,
-    slotLevel: ritual.extraMinutesPerSlot && slotLevel !== undefined && slotLevel > spell.level ? slotLevel : undefined,
+  const journalTarget = active.find(({ id }) => id === cast.effectId);
+  if (cast.effectId && !journalTarget) return { ok: false as const, error: "Choose an active journal spell." };
+  const lock = spell.key === "knock" ? journalTarget : undefined;
+  if (lock && (lock.spell !== "arcane_lock" || (lock.areaId !== null && lock.areaId !== current.currentAreaId))) {
+    return { ok: false as const, error: "Choose an Arcane Lock in this area for Knock." };
+  }
+  const suppressedLock = lock && lockSuppression(lock, completedMinute, 10);
+  if (lock && !suppressedLock) return { ok: false as const, error: "Campaign time limit reached." };
+  const dispelTarget = spell.key === "dispel_magic" ? journalTarget : undefined;
+  const targetLevel = dispelTarget && (dispelTarget.slotLevel ?? SPELLS[dispelTarget.spell].level);
+  const glibness = ["bard", "sorcerer", "warlock", "paladin"].includes(caster.className) && hasGlibness(play, caster.id);
+  const check = targetLevel ? spellInterruptionCheck(caster, slotLevel ?? spell.level, targetLevel, rng, glibness ? 15 : undefined) : undefined;
+  const dispelled = dispelTarget && (check?.success ?? true);
+  const checkDc = recordsExplorationDc(spell) ? spellSaveDC(caster, spell) ?? undefined : undefined;
+  const influenceResults = influenceTargets(cast.influence, checkDc, rng);
+  const affectedNames = influenceResults?.filter(({ affected }) => affected).map(({ name }) => name);
+  const jumper = spell.key === "jump" ? party.find(({ id }) => id === cast.wardTargetId) : undefined;
+  const jump = jumper && { runningLongFeet: 3 * jumper.abilities.str,
+    runningHighFeet: 3 * Math.max(0, 3 + abilityModifier(jumper.abilities.str)) };
+  const matchesSanctum = (entry: ExplorationSpellEffect) => construction?.spell === "private_sanctum" &&
+    entry.construction?.spell === "private_sanctum" && sameSanctum(
+      { ...entry.construction, areaId: entry.areaId, target: entry.target },
+      { ...construction, areaId: current.currentAreaId, target: cast.target },
+    );
+  const permanentSanctum = active.some((entry) => entry.expiresMinute === null && matchesSanctum(entry));
+  const renewal = construction?.spell === "private_sanctum" && !permanentSanctum
+    ? renewSanctum(current, caster.id, cast.target, completedMinute, construction) : undefined;
+  if (renewal && renewal.renewals.length > 100) return { ok: false as const, error: "The journal has reached its active sanctum renewal limit." };
+  const aura = cast.influence?.spell === "arcanists_magic_aura"
+    ? renewMagicAura(current, caster.id, cast.target, completedMinute, cast.influence) : undefined;
+  if (aura && aura.renewals.length > 100) return { ok: false as const, error: "The journal has reached its active aura renewal limit." };
+  const indefinite = Boolean(exploration?.untilDispelled || renewal?.days === 365 || permanentImage || aura?.days === 30);
+  const effect: ExplorationSpellEffect | undefined = exploration && (durationMinutes || indefinite) && !permanentSanctum &&
+    !aura?.priorPermanent && (affectedNames === undefined || affectedNames.length > 0) ? {
+    id: newId(), casterId: caster.id, spell: exploration.spell, target: cast.target,
+    areaId: exploration.anchored ? current.currentAreaId : null,
+    concentration, expiresMinute: indefinite ? null : durationEnd, alarm: cast.alarm,
+    loadPounds: cast.loadPounds, sense: cast.sense, recipients: cast.recipients, messenger: cast.messenger,
+    wardTargetId: cast.wardTargetId, thoughtFocus: cast.thoughtFocus, checkDc, construction, travel: cast.travel,
+    influence: cast.influence, affectedNames,
+    slotLevel: slotLevel !== undefined && slotLevel > spell.level ? slotLevel : undefined,
   } : undefined;
-  if (effect && active.length >= 100) return { ok: false as const, error: "The journal has reached its active spell limit." };
-  const progress = { ...current, revision: current.revision + 1, activityMinutes,
-    explorationSpells: effect ? [...active, effect] : active };
-  return { ok: true as const, character, progress, castingMinutes, completedMinute, slotLevel, effect };
+  const replacesPrevious = spell.key === "foresight" || spell.key === "disguise_self" || spell.key === "wind_walk" || spell.key === "glibness";
+  const sameWard = (entry: ExplorationSpellEffect) =>
+    !replacesPrevious && cast.wardTargetId && entry.spell === spell.key && entry.wardTargetId === cast.wardTargetId;
+  const remaining = active.filter((entry) => !(replacesPrevious && entry.spell === spell.key && entry.casterId === caster.id) &&
+    !(aura?.matches(entry) && entry.spell === spell.key && entry.expiresMinute !== null) &&
+    !(sameWard(entry) && entry.expiresMinute !== null && entry.expiresMinute <= durationEnd) &&
+    !(entry.casterId === caster.id && matchesSanctum(entry)));
+  const alreadyWarded = remaining.some((entry) => sameWard(entry) && (entry.expiresMinute === null || entry.expiresMinute > durationEnd));
+  if (effect && !alreadyWarded && remaining.length >= 100) return { ok: false as const, error: "The journal has reached its active spell limit." };
+  const progress: CampaignProgress = { ...current, revision: current.revision + 1, activityMinutes,
+    ...(renewal && { sanctumRenewals: renewal.renewals }),
+    ...(aura && { auraRenewals: aura.renewals }),
+    ...(journey.recallSanctuaries && { recallSanctuaries: journey.recallSanctuaries }),
+    ...(journey.arrivalId && {
+      currentAreaId: journey.arrivalId, visitedAreaIds: [...new Set([...current.visitedAreaIds, journey.arrivalId])],
+    }),
+    explorationSpells: effect && !alreadyWarded ? [...remaining, effect]
+      : dispelled ? active.filter(({ id }) => id !== cast.effectId)
+        : suppressedLock ? active.map((entry) => entry.id === suppressedLock.id ? suppressedLock : entry) : active };
+  return { ok: true as const, character, progress, castingMinutes, completedMinute, slotLevel, effect: alreadyWarded ? undefined : effect,
+    auguryReading, divinationReading, communeSilent, sendingDelivered, waterEffect, checkDc,
+    constructionEffect: constructionSummary(cast.target, construction), sanctumDays: renewal?.days,
+    journey, jump, influenceResults, auraDays: aura?.days,
+    suppressedLock: suppressedLock && { target: suppressedLock.target, until: suppressedLock.suppressedUntilMinute },
+    dispel: dispelTarget && { spell: dispelTarget.spell, ended: Boolean(dispelled), check } };
 }
 
 export function resolveExplorationConcentration(progress: CampaignProgress, caster: Character, damage: number, rng?: Rng) {
@@ -110,6 +252,51 @@ export function resolveExplorationPrayer(play: CampaignPlay, caster: Character, 
   const now = progress.elapsedMinutes + activityMinutes;
   if (!Number.isSafeInteger(now)) return { ok: false as const, error: "Campaign time limit reached." };
   return { ...healed, progress: { ...progress, revision: progress.revision + 1, activityMinutes,
-    explorationSpells: progress.explorationSpells?.filter((effect) => effect.expiresMinute > now &&
+     explorationSpells: progress.explorationSpells?.filter((effect) => isExplorationSpellActive(effect, now) &&
       !(effect.concentration && effect.casterId === caster.id)) } };
+}
+
+export function resolveThoughtProbe(play: CampaignPlay, caster: Character, effectId: string, wisdomSaveModifier: number, rng?: Rng) {
+  const progress = campaignProgress(play);
+  const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+  const effect = progress.explorationSpells?.find(({ id, spell, casterId, expiresMinute, thoughtFocus }) =>
+    id === effectId && spell === "detect_thoughts" && casterId === caster.id && expiresMinute !== null && expiresMinute > now && thoughtFocus === "surface");
+  if (!effect?.checkDc || caster.hp <= 0) return { ok: false as const, error: "Choose your active Detect Thoughts focused on a creature." };
+  const save = savingThrow({ dc: effect.checkDc, modifier: wisdomSaveModifier, rng });
+  const updated = save.success ? { ...progress, revision: progress.revision + 1,
+    explorationSpells: progress.explorationSpells?.filter(({ id }) => id !== effectId) } : progress;
+  return { ok: true as const, save, progress: updated, target: effect.target };
+}
+
+export function encounterHeroWards(play: CampaignPlay) {
+  const progress = campaignProgress(play);
+  const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+  return (progress.explorationSpells ?? []).flatMap(({ wardTargetId, spell, expiresMinute }) =>
+    wardTargetId && expiresMinute !== null && expiresMinute > now && (spell === "foresight" || spell === "mind_blank" || spell === "true_seeing")
+      ? [{ heroId: wardTargetId, spell, rounds: (expiresMinute - now) * 10 }] : []);
+}
+
+export function resolveExplorationRevival(
+  play: CampaignPlay, caster: Character, patient: Character, spell: Spell, slotLevel: number, details: RevivalDetails,
+) {
+  if (!spell.revival || caster.hp <= 0 || !characterSpells(caster).some(({ key }) => key === spell.key)) {
+    return { ok: false as const, error: "A conscious caster must have this revival spell prepared." };
+  }
+  if (slotLevel < spell.level || !samePartyScene(caster, patient, play.session.partyScenes)) {
+    return { ok: false as const, error: "Choose a sufficient slot and a dead hero in this scene." };
+  }
+  const revived = reviveCreature(patient, spell, details);
+  if (!revived.ok) return revived;
+  const spent = spendSpellSlot(caster, slotLevel);
+  if (!spent.ok) return spent;
+  const progress = campaignProgress(play);
+  const castingMinutes = spell.revival.castingMinutes;
+  const activityMinutes = (progress.activityMinutes ?? 0) + castingMinutes;
+  const now = progress.elapsedMinutes + activityMinutes;
+  if (!Number.isSafeInteger(now)) return { ok: false as const, error: "Campaign time limit reached." };
+  return { ok: true as const, character: spent.character,
+    patient: spell.revival.penalty ? withRevivalPenalty(revived.target) : revived.target, castingMinutes,
+    progress: { ...progress, revision: progress.revision + 1, activityMinutes,
+       explorationSpells: progress.explorationSpells?.filter((effect) => isExplorationSpellActive(effect, now) &&
+        !(castingMinutes && effect.concentration && effect.casterId === caster.id)) } };
 }

@@ -706,7 +706,8 @@ export default function TableView({ session, onLeave }: Props) {
   const resistanceAvailable = Boolean(combat && pendingReaction?.kind === "save" &&
     rollCantripSource(combat, pendingReaction.targetId, "resistance"));
   const ownsReaction = reactionTarget?.playerId === state.me.id;
-  const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
+   const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
+     : pendingReaction?.kind === "counterspell" ? "Counterspell"
     : pendingReaction?.kind === "opportunity" ? (pendingReaction.hit ? "Opportunity attack hits" : "Opportunity attack") : "Your reaction";
   const editingCharacter = editingCharacterId
     ? (state.characters.find(

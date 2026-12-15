@@ -1,7 +1,11 @@
 import { campaignProgress, type Campaign, type CampaignDifficulty, type Character, type CombatState, type Player } from "@dnd/shared";
-import { combatOutcome, reconcileSpellConditions, syncHeroVitality, updateGrapples } from "@dnd/rules-engine";
-import { getCampaignPlay, getCharacterById, getCombat, inTransaction, saveCampaignPlay, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
-import { resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer } from "./exploration-spells";
+import { combatOutcome, damageHero, reconcileSpellConditions, samePartyScene, syncHeroVitality, updateGrapples } from "@dnd/rules-engine";
+import { getCampaignPlay, getCharacterById, getCharacters, getCombat, inTransaction, saveCampaignPlay, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
+import { encounterHeroWards, resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer, resolveExplorationRevival, resolveThoughtProbe } from "./exploration-spells";
+import { applyProgressCommand } from "./campaign-progress";
+import { activateSceneWard } from "./construction-spells";
+import { activateTravelEffect, isWindWalkCloud, passWithoutTraceBonus } from "./travel-spells";
+import { hasGlibness, resolveInfluenceAction } from "./influence-spells";
 import type { ToolContext } from "./tools";
 
 export function createToolContext(
@@ -48,19 +52,109 @@ export function createToolContext(
     get combat() {
       return currentCombat;
     },
-    castExplorationSpell(caster, spell, cast, slotLevel) {
+    heroWards: () => encounterHeroWards(getCampaignPlay(campaign.id)),
+    stealthWardBonus: (hero) => passWithoutTraceBonus(getCampaignPlay(campaign.id), hero, currentParty),
+    glibness: (hero) => hasGlibness(getCampaignPlay(campaign.id), hero.id),
+    influenceAction(action, caster, rng) {
+      return inTransaction(() => {
+        const play = getCampaignPlay(campaign.id);
+        const current = campaignProgress(play);
+        const result = resolveInfluenceAction(current, action, caster?.id, rng);
+        if (result.ok && result.progress !== current) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
+        return result;
+      });
+    },
+    activateTravelEffect(caster, action) {
+      return inTransaction(() => {
+        const play = getCampaignPlay(campaign.id);
+        const progress = campaignProgress(play);
+        const live = getCharacterById(caster.id);
+        const effect = progress.explorationSpells?.find(({ id }) => id === action.effectId);
+        if (getCombat(campaign.id)?.active || live?.campaignId !== campaign.id || live.hp <= 0 || !effect ||
+          (action.kind === "tree-stride-step" && effect.casterId !== live.id) ||
+          (action.kind === "wind-walk-form" && action.heroIds.some((id) => {
+            const hero = getCharacterById(id);
+            return hero?.campaignId !== campaign.id || hero.hp <= 0 || !samePartyScene(live, hero, play.session.partyScenes);
+          }))) return { ok: false as const, error: "Choose an active travel effect and its eligible heroes during exploration." };
+        const result = activateTravelEffect(progress, { ...action, revision: progress.revision });
+        if (result.ok) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
+        return result;
+      });
+    },
+    activateSceneWard(action) {
+      return inTransaction(() => {
+        if (getCombat(campaign.id)?.active) return { ok: false as const, error: "Resolve a journal ward during exploration." };
+        const play = getCampaignPlay(campaign.id);
+        const progress = campaignProgress(play);
+        const result = activateSceneWard(progress, { ...action, revision: progress.revision });
+        if (result.ok) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
+        return result;
+      });
+    },
+    moveArcaneEye(caster, movement) {
+      return inTransaction(() => {
+        const live = getCharacterById(caster.id);
+        const play = getCampaignPlay(campaign.id);
+        const progress = campaignProgress(play);
+        if (live?.campaignId !== campaign.id || live.hp <= 0 || getCombat(campaign.id)?.active ||
+          !progress.explorationSpells?.some(({ id, casterId }) => id === movement.effectId && casterId === live.id)) {
+          return { ok: false as const, error: "Choose the caster's own active Arcane Eye during exploration." };
+        }
+        const result = applyProgressCommand(play, { ...movement, kind: "move-arcane-eye", revision: progress.revision }, [live]);
+        if (result.ok) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
+        return result;
+      });
+    },
+    probeThoughts(caster, effectId, wisdomSaveModifier, rng) {
+      return inTransaction(() => {
+        const live = getCharacterById(caster.id);
+        if (live?.campaignId !== campaign.id || live.hp <= 0 || getCombat(campaign.id)?.active) {
+          return { ok: false as const, error: "The caster must be in exploration in this campaign." };
+        }
+        const play = getCampaignPlay(campaign.id);
+        const result = resolveThoughtProbe(play, live, effectId, wisdomSaveModifier, rng);
+        if (result.ok && result.save.success) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
+        return result;
+      });
+    },
+    castExplorationSpell(caster, spell, cast, slotLevel, rng) {
       return inTransaction(() => {
         const live = getCharacterById(caster.id);
         if (!live || live.campaignId !== campaign.id || getCombat(campaign.id)?.active) {
           return { ok: false as const, error: "The caster must be in exploration in this campaign." };
         }
         const play = getCampaignPlay(campaign.id);
-        const result = resolveExplorationCast(play, live, spell, cast, slotLevel);
+        if (cast.wardTargetId) {
+          const recipient = getCharacterById(cast.wardTargetId);
+          if (!recipient || recipient.campaignId !== campaign.id || recipient.hp <= 0 ||
+            !samePartyScene(live, recipient, play.session.partyScenes)) {
+            return { ok: false as const, error: "Choose a living, willing hero in this scene." };
+          }
+          cast = { ...cast, target: recipient.name };
+        }
+        if (isWindWalkCloud(play, live.id)) {
+          return { ok: false as const, error: "Revert to normal form before casting a spell in Wind Walk." };
+        }
+        const party = getCharacters(campaign.id);
+        const result = resolveExplorationCast(play, live, spell, cast, slotLevel, rng, party);
         if (!result.ok) return result;
-        if (result.character !== live) updateCharacter(result.character);
-        saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
-        currentParty = currentParty.map((hero) => hero.id === caster.id ? result.character : hero);
-        return result;
+        const changed = new Map([[live.id, result.character]]);
+        let progress = result.progress;
+        const transfer = result.journey.travelResult;
+        if (transfer?.teleport?.damageRolls.length) {
+          for (const hero of party.filter(({ id }) => transfer.travels.includes(id))) {
+            let wounded = changed.get(hero.id) ?? hero;
+            for (const { total } of transfer.teleport.damageRolls) {
+              wounded = damageHero(wounded, total);
+              progress = resolveExplorationConcentration(progress, wounded, total, rng)?.progress ?? progress;
+            }
+            changed.set(hero.id, wounded);
+          }
+        }
+        for (const hero of changed.values()) if (hero !== live) updateCharacter(hero);
+        saveCampaignPlay(campaign.id, { ...play, progress });
+        currentParty = currentParty.map((hero) => changed.get(hero.id) ?? hero);
+        return { ...result, character: changed.get(live.id)!, progress };
       });
     },
     castExplorationPrayer(caster, targetIds, slotLevel, rng) {
@@ -78,6 +172,23 @@ export function createToolContext(
         for (const hero of changed) updateCharacter(hero);
         saveCampaignPlay(campaign.id, { ...play, progress: cast.progress });
         currentParty = currentParty.map((hero) => changed.find(({ id }) => id === hero.id) ?? hero);
+        return cast;
+      });
+    },
+    castExplorationRevival(caster, targetId, spell, slotLevel, details) {
+      return inTransaction(() => {
+        const live = getCharacterById(caster.id);
+        const patient = getCharacterById(targetId);
+        if (live?.campaignId !== campaign.id || patient?.campaignId !== campaign.id || getCombat(campaign.id)?.active) {
+          return { ok: false as const, error: "Choose heroes in this campaign during exploration." };
+        }
+        const play = getCampaignPlay(campaign.id);
+        const cast = resolveExplorationRevival(play, live, patient, spell, slotLevel, details);
+        if (!cast.ok) return cast;
+        updateCharacter(cast.character);
+        updateCharacter(cast.patient);
+        saveCampaignPlay(campaign.id, { ...play, progress: cast.progress });
+        currentParty = currentParty.map((hero) => hero.id === live.id ? cast.character : hero.id === patient.id ? cast.patient : hero);
         return cast;
       });
     },
@@ -107,11 +218,18 @@ export function createToolContext(
         return;
       }
       const writeCombat = () => {
-        if (!currentCombat?.active && combat?.active) {
+        if (combat?.active) {
           const play = getCampaignPlay(campaign.id);
           const progress = campaignProgress(play);
           const participants = new Set(combat.combatants.filter(({ kind }) => kind === "pc").map(({ id }) => id));
-          const active = progress.explorationSpells?.filter((effect) => !effect.concentration || !participants.has(effect.casterId));
+          const active = progress.explorationSpells?.filter((effect) => {
+            if (!currentCombat?.active) return !effect.concentration || !participants.has(effect.casterId);
+            if (!effect.wardTargetId) return true;
+            const hadWard = currentCombat.combatants.find(({ id }) => id === effect.wardTargetId)
+              ?.timedEffects?.some(({ spell }) => spell === effect.spell);
+            return !hadWard || Boolean(combat?.combatants.find(({ id }) => id === effect.wardTargetId)
+              ?.timedEffects?.some(({ spell }) => spell === effect.spell));
+          });
           if (active?.length !== progress.explorationSpells?.length) {
             saveCampaignPlay(campaign.id, { ...play, progress: { ...progress, revision: progress.revision + 1, explorationSpells: active } });
           }

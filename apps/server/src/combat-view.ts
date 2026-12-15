@@ -1,4 +1,4 @@
-import type { ChatMessage, CombatState, ToolEvent } from "@dnd/shared";
+import type { ChatMessage, CombatState, ExplorationSpellEffect, ToolEvent } from "@dnd/shared";
 import { monsterStats } from "@dnd/rules-engine";
 
 export function playerCombat(combat: CombatState | null): CombatState | null {
@@ -27,8 +27,19 @@ export function playerCombat(combat: CombatState | null): CombatState | null {
 }
 
 const isEnemyId = (value: unknown) => typeof value === "string" && value.startsWith("monster_");
-const privateFields = new Set(["combat", "encounter", "added", "monsterKind", "targetAc", "defeatedXp", "defenders"]);
+const privateFields = new Set(["combat", "encounter", "added", "monsterKind", "targetAc", "defeatedXp", "defenders",
+  "auguryReading", "divinationReading", "communeSilent", "sendingDelivered", "influenceOutcome", "influence", "affectedNames", "truthBoundNames"]);
 const targetStats = new Set(["hp", "maxHp", "targetHp", "targetMaxHp", "save", "opposition", "fortitude", "concentration", "absorbed"]);
+
+function privateConstruction(value: unknown): boolean {
+  if (!value || typeof value !== "object" || !("spell" in value)) return false;
+  return value.spell === "arcane_lock" || value.spell === "magic_mouth";
+}
+
+export function playerExplorationSpell(effect: ExplorationSpellEffect): ExplorationSpellEffect {
+  return { ...effect, influence: undefined, affectedNames: undefined, truthBoundNames: undefined,
+    construction: privateConstruction(effect.construction) ? undefined : effect.construction };
+}
 
 function publicResult(value: unknown, enemyTarget: boolean): unknown {
   if (Array.isArray(value)) return value.map((entry) => publicResult(entry, enemyTarget));
@@ -36,7 +47,8 @@ function publicResult(value: unknown, enemyTarget: boolean): unknown {
   const row = value as Record<string, unknown>;
   const enemy = enemyTarget || isEnemyId(row.targetId);
   return Object.fromEntries(Object.entries(row)
-    .filter(([key]) => !privateFields.has(key) && !(enemy && targetStats.has(key)))
+    .filter(([key, child]) => !privateFields.has(key) && !(enemy && targetStats.has(key)) &&
+      !(key === "construction" && privateConstruction(child)))
     .map(([key, child]) => [key, publicResult(child, enemy)]));
 }
 
@@ -44,9 +56,13 @@ export function playerToolEvent(event: ToolEvent): ToolEvent {
   const input = event.input as Record<string, unknown> | undefined;
   const rulingDamage = input?.damage as { targetId?: unknown } | undefined;
   const enemyTarget = isEnemyId(input?.targetId ?? rulingDamage?.targetId);
+  const exploration = input?.explorationSpell as Record<string, unknown> | undefined;
+  const safeInput = exploration ? { ...input, explorationSpell: { ...exploration, influence: undefined,
+    construction: privateConstruction(exploration.construction) ? undefined : exploration.construction } } : event.input;
   return {
     ...event,
-    input: event.name === "start_combat" || event.name === "spawn_monster" ? {} : event.input,
+    input: event.name === "start_combat" || event.name === "spawn_monster" || event.name === "activate_scene_ward" ||
+      event.name === "resolve_influence_spell" ? {} : safeInput,
     result: publicResult(event.result, enemyTarget),
   };
 }

@@ -149,7 +149,8 @@ export function recoverLongRestSupplies(character: Character): Character {
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
-    !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent) return character;
+      !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
+      !supplies.auguryCasts && !supplies.communeCasts && !supplies.divinationCasts) return character;
   return {
     ...character,
     supplies: {
@@ -171,6 +172,10 @@ export function recoverLongRestSupplies(character: Character): Character {
       ...(supplies.arcanumSpent?.length && { arcanumSpent: undefined }),
       ...(supplies.breathWeaponSpent && { breathWeaponSpent: undefined }),
       ...(supplies.relentlessEnduranceSpent && { relentlessEnduranceSpent: undefined }),
+      ...(supplies.resurrectionPenalty && { resurrectionPenalty: supplies.resurrectionPenalty > 1 ? supplies.resurrectionPenalty - 1 : undefined }),
+       ...(supplies.auguryCasts && { auguryCasts: undefined }),
+       ...(supplies.communeCasts && { communeCasts: undefined }),
+       ...(supplies.divinationCasts && { divinationCasts: undefined }),
     },
   };
 }

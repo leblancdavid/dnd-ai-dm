@@ -223,7 +223,7 @@ export function resolveSpellGroup(
         ? next.combatants.find(({ id }) => id === targetIds[0]) : undefined;
       const cover = ability === "dex" ? encounterCoverBonus(next, primary ?? source, target) : 0;
       const rolled = automaticallyFailsCombatSave(target, ability) ? null : combatSavingThrow(next, target, {
-        modifier: saveModifier(target, ability) + cover + auraOfProtectionBonus(next, target),
+         ability, modifier: saveModifier(target, ability) + cover + auraOfProtectionBonus(next, target),
         dc, mode: damageSaveMode(target, ability, spell.damageType, true), rng, lucky: hasHalflingLuck(target.lineage),
       });
        const resisted = useLegendaryResistance(target, rolled,

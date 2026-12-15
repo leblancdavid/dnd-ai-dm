@@ -2,7 +2,7 @@ import { useState } from "react";
 import { classAbilityHelp } from "../class-ability-help";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { ABILITY_LABELS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
-import { SHIELD_AC_BONUS, SPELLS, characterWeapon, formatModifier, hasImprovedDivineSmite, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+import { SHIELD_AC_BONUS, SPELLS, characterWeapon, counterspellSlots, formatModifier, hasImprovedDivineSmite, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
 
@@ -23,6 +23,31 @@ export default function AttackReactionPanel({
   reaction, target, combatant, auraBonus = 0, resistanceAvailable, attackerName, difficulty, isOwner, disabled, onRespond,
 }: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
+  if (reaction.kind === "counterspell") {
+    const slots = isOwner ? counterspellSlots(target) : [];
+    const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
+    return (
+      <section className="combat-actions" aria-label="Counterspell reaction">
+        <div className="rule-help-row"><strong>Counterspell</strong> <SpellHelp spell={SPELLS.counterspell} /></div>
+        <p>{attackerName} is casting {SPELLS[reaction.spell].name} {reaction.slotLevel > 0 ? `(level ${reaction.slotLevel})` : "(cantrip)"}.</p>
+        {isOwner && <label className="field">
+          <span>Counterspell slot</span>
+          <select value={slot ?? ""} disabled={disabled || !slots.length} onChange={(event) => setChosenSlot(Number(event.target.value))}>
+            {!slots.length && <option value="">No slots available</option>}
+            {slots.map((level) => <option key={level} value={level}>Level {level} ({remainingSlots(target, level)} left)</option>)}
+          </select>
+        </label>}
+        {slot !== undefined && reaction.slotLevel > slot && <p className="small">Spellcasting ability check · DC {10 + reaction.slotLevel}</p>}
+        <div className="decision-actions">
+          {slot !== undefined && <button className="primary-button" type="button" disabled={disabled}
+            onClick={() => onRespond({ id: reaction.id, response: "counterspell", slotLevel: slot })}>Cast Counterspell</button>}
+          <button className="ghost-button" type="button" disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "pass" })}>
+            {isOwner ? "Pass" : `Pass for ${target.name}`}
+          </button>
+        </div>
+      </section>
+    );
+  }
   if (reaction.kind === "save") {
     return (
       <section className="combat-actions" aria-label="Saving throw details">

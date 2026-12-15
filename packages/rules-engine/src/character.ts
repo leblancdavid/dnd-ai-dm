@@ -170,7 +170,8 @@ export function characterWeapon(
       name: form.meleeName ?? "Natural Attack", damage: `${naturalDamage.count}d${naturalDamage.sides}`,
       damageType: form.damageType, ability: "str",
     };
-    return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus, magical: false, heavyDisadvantage: false, rerollWeaponDice: false };
+    return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus - (character.supplies?.resurrectionPenalty ?? 0),
+      magical: false, heavyDisadvantage: false, rerollWeaponDice: false };
   }
   const equipment = character.supplies?.equipment;
   const equipped = offhand ? equipment?.offhand : equipment?.weapon;
@@ -202,7 +203,8 @@ export function characterWeapon(
   const baseDamage = shillelagh ? "1d8" : weapon.damage;
   const damage = martialArts && (parseDice(baseDamage)?.sides ?? 0) < martialArtsSides ? `1d${martialArtsSides}` : baseDamage;
   return { ...weapon, damage, magical, ability, modifier, heavyDisadvantage, rerollWeaponDice,
-    attackBonus: abilityBonus + weaponBonus + (archery ? 2 : 0) + (isProficient ? character.proficiencyBonus : 0) };
+     attackBonus: abilityBonus + weaponBonus + (archery ? 2 : 0) + (isProficient ? character.proficiencyBonus : 0) -
+       (character.supplies?.resurrectionPenalty ?? 0) };
 }
 
 function startingWeapon(character: Pick<Character, "className" | "lineage">): WeaponPreset {
@@ -702,6 +704,7 @@ export interface SaveProficient {
   level?: number;
   abilities: Record<Ability, number>;
   proficiencyBonus: number;
+  supplies?: Character["supplies"];
 }
 
 export function hasSavingThrowProficiency(character: Pick<SaveProficient, "className" | "level">, ability: Ability): boolean {
@@ -710,6 +713,14 @@ export function hasSavingThrowProficiency(character: Pick<SaveProficient, "class
 }
 
 /** d20 modifier for an ability save, including class proficiency. */
+export function battlefieldSaves(character: Character, actor?: Combatant) {
+  return {
+    dex: savingThrowModifier(character, "dex", actor),
+    con: savingThrowModifier(character, "con", actor),
+    wis: savingThrowModifier(character, "wis", actor),
+  };
+}
+
 export function savingThrowModifier(
   character: SaveProficient,
   ability: Ability,
@@ -717,7 +728,8 @@ export function savingThrowModifier(
 ): number {
   return (
     (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
-    (hasSavingThrowProficiency(character, ability) ? character.proficiencyBonus : 0)
+    (hasSavingThrowProficiency(character, ability) ? character.proficiencyBonus : 0) -
+    (character.supplies?.resurrectionPenalty ?? 0)
   );
 }
 

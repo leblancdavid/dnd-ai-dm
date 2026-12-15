@@ -4,6 +4,7 @@ import { canConcentrate } from "./combat";
 import type { Rng } from "./dice";
 import { passiveSkillScore } from "./feats";
 import { hidingPerception, rollHeroStealth, rollMonsterStealth } from "./stealth";
+import { hasTimedCombatEffect } from "./spell-conditions";
 
 /** The DM determines that the entire ambushing side is hidden before rolling. */
 export function resolveAmbush(state: CombatState, characters: Character[], side: AmbushSide, rng?: Rng) {
@@ -21,7 +22,7 @@ export function resolveAmbush(state: CombatState, characters: Character[], side:
   const defenders = state.combatants.filter((actor) => actor.kind !== ambushers && canConcentrate(actor)).map((actor) => {
     const hero = heroes.get(actor.id);
     const passive = hidingPerception(actor, hero ? passiveSkillScore(hero, "perception") : monsterStats(actor)?.passivePerception ?? 10);
-    return { id: actor.id, name: actor.name, passive, surprised: !actor.alert && passive < weakest };
+    return { id: actor.id, name: actor.name, passive, surprised: !actor.alert && !hasTimedCombatEffect(actor, "foresight") && passive < weakest };
   });
   const surprisedIds = new Set(defenders.filter(({ surprised }) => surprised).map(({ id }) => id));
   return {

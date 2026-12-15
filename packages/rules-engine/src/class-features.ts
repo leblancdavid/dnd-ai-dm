@@ -228,4 +228,4 @@ export function sneakAttackDice(
   return threatened ? Math.ceil(character.level / 2) : 0;
 }
 
-export const incapacitatingConditions = new Set(["incapacitated", "paralyzed", "petrified", "stunned", "unconscious", "hypnotized", "laughing"]);
+export const incapacitatingConditions = new Set(["incapacitated", "paralyzed", "petrified", "stunned", "unconscious", "hypnotized", "laughing", "banished"]);

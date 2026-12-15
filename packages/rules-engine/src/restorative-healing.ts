@@ -48,7 +48,7 @@ export function resolveAllocatedHealing(state: CombatState, caster: Character, s
   const updates = new Map(allocations.map(({ targetId, amount }) => {
     const { target } = options.get(targetId)!;
     const healed = heal(target, amount + (spell ? discipleOfLifeBonus(caster, 9) : 0));
-    const restored = spell ? clearCombatConditions(healed, ["blinded", "deafened"]) : { actor: healed, cleared: [] };
+    const restored = spell ? clearCombatConditions(healed, ["blinded", "deafened", "diseased"]) : { actor: healed, cleared: [] };
     return [targetId, { ...restored, name: target.name, targetId, recovered: healed.hp - target.hp }] as const;
   }));
   const blessed = spell && [...updates.values()].some(({ targetId, recovered }) => targetId !== caster.id && recovered > 0)

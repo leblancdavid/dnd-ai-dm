@@ -7,6 +7,7 @@ import {
   campaignProgress,
   characterSupplies,
   explorationSource,
+  isExplorationSpellActive,
   type CampaignPlay,
   type CampaignProgress,
   type CampaignProgressCommand,
@@ -17,6 +18,9 @@ import {
 import { SPELLS, damageHero, gearName, hasHalflingLuck, heroDifficultyClass, lifeAtZero, protectionAuraFor, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
 import { newId } from "./db";
 import { resolveExplorationConcentration } from "./exploration-spells";
+import { activateSceneWard } from "./construction-spells";
+import { activateTravelEffect } from "./travel-spells";
+import { resolveInfluenceAction } from "./influence-spells";
 
 function changeInventory(party: Character[], input: { recipientId: string; item: string; quantity: number }, operation: "add" | "remove") {
   const recipient = party.find(({ id }) => id === input.recipientId);
@@ -65,7 +69,7 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
   const expireSpells = () => {
     const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
     if (!Number.isSafeInteger(now)) return false;
-    progress.explorationSpells = progress.explorationSpells?.filter(({ expiresMinute }) => expiresMinute > now);
+    progress.explorationSpells = progress.explorationSpells?.filter((effect) => isExplorationSpellActive(effect, now));
     return true;
   };
   switch (command.kind) {
@@ -99,6 +103,36 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       progress.explorationSpells = current.explorationSpells?.filter(({ id }) => id !== effect.id);
       return { ok: true, progress, log: `**Spell ends.** ${SPELLS[effect.spell].name} (${effect.target}).` };
     }
+    case "switch-clairvoyance-sense": {
+      const now = current.elapsedMinutes + (current.activityMinutes ?? 0);
+      const effect = current.explorationSpells?.find((entry) =>
+        entry.id === command.effectId && entry.spell === "clairvoyance" && isExplorationSpellActive(entry, now));
+      if (!effect?.sense || effect.sense === command.sense) {
+        return { ok: false, error: "Choose the other sense on an active Clairvoyance sensor." };
+      }
+      progress.explorationSpells = current.explorationSpells?.map((entry) => entry.id === effect.id
+        ? { ...entry, sense: command.sense } : entry);
+      return { ok: true, progress, log: `**Clairvoyance.** The sensor at ${effect.target} switches to ${command.sense}.` };
+    }
+    case "move-arcane-eye": {
+      const now = current.elapsedMinutes + (current.activityMinutes ?? 0);
+      const effect = current.explorationSpells?.find((entry) =>
+        entry.id === command.effectId && entry.spell === "arcane_eye" && isExplorationSpellActive(entry, now));
+      if (!effect || !party.some(({ id, hp }) => id === effect.casterId && hp > 0)) {
+        return { ok: false, error: "Choose an active Arcane Eye with a conscious caster." };
+      }
+      progress.explorationSpells = current.explorationSpells?.map((entry) =>
+        entry.id === effect.id ? { ...entry, target: command.destination } : entry);
+      return { ok: true, progress, log: `**Arcane Eye.** The eye moves ${command.feet} ft to ${command.destination}.` };
+    }
+    case "trigger-magic-mouth":
+    case "speak-arcane-lock-password":
+      return activateSceneWard(current, command);
+    case "tree-stride-step":
+    case "wind-walk-form":
+      return activateTravelEffect(current, command);
+    case "trigger-programmed-illusion":
+      return resolveInfluenceAction(current, command);
     case "add-quest": {
       if (current.quests.length >= MAX_CAMPAIGN_QUESTS) {
         return { ok: false, error: "The journal has reached its quest limit." };

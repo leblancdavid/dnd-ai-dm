@@ -13,6 +13,7 @@ interface Vitality extends Partial<Pick<Combatant, "kind" | "monsterKind">> {
   lineage?: Lineage | null;
   supplies?: Character["supplies"];
   relentlessEnduranceSpent?: true;
+  resurrectionPenalty?: number;
 }
 
 export function lifeAtZero(target: Vitality): LifeState | undefined {
@@ -87,11 +88,12 @@ export function healHero<T extends Vitality>(target: T, amount: number): T {
 export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultRng, modifier = 0, advantage = false) {
   const life = lifeAtZero(target);
   if (life?.status !== "dying") return null;
-  const rolled = rollD20(modifier, advantage ? "advantage" : "normal", rng, undefined, hasHalflingLuck(target.lineage));
+  const penalty = target.resurrectionPenalty ?? target.supplies?.resurrectionPenalty ?? 0;
+  const rolled = rollD20(modifier - penalty, advantage ? "advantage" : "normal", rng, undefined, hasHalflingLuck(target.lineage));
   const { natural } = rolled;
-  const faces = advantage ? { roll: rolled } : {};
+  const faces = advantage || penalty ? { roll: rolled } : {};
   if (natural === 20) return { natural, ...faces, target: healHero(target, 1) };
-  if (natural === 1 || natural + modifier < 10) {
+  if (natural === 1 || rolled.total < 10) {
     return { natural, ...faces, target: { ...target, life: addFailures(life, natural === 1 ? 2 : 1) } };
   }
   const successes = life.successes + 1;
@@ -105,9 +107,11 @@ export function describeDeathSave(name: string, natural: number, target: Vitalit
     : life.status === "dead" ? "dies"
     : life.status === "stable" ? "stabilizes at 0 HP"
     : `${life.successes} successes and ${life.failures} failures`;
+  const penalty = target.resurrectionPenalty ?? target.supplies?.resurrectionPenalty ?? 0;
   const modifiers = (auraBonus ? ` + ${auraBonus} from Aura of Protection` : "") +
-    (spellBonus > 0 ? ` + ${spellBonus} from spell effects` : spellBonus < 0 ? ` − ${-spellBonus} from spell effects` : "");
-  const roll = modifiers ? `${natural}${modifiers} = ${natural + auraBonus + spellBonus}` : String(natural);
+    (spellBonus > 0 ? ` + ${spellBonus} from spell effects` : spellBonus < 0 ? ` − ${-spellBonus} from spell effects` : "") +
+    (penalty ? ` − ${penalty} from resurrection recovery` : "");
+  const roll = modifiers ? `${natural}${modifiers} = ${natural + auraBonus + spellBonus - penalty}` : String(natural);
   return `${name} rolls ${roll} on a death saving throw — ${result}.`;
 }
 
