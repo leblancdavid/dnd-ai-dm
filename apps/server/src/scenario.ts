@@ -158,11 +158,21 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
   ].join("\n");
 
   let feedback = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
+  let draftToRepair: Scenario | undefined;
+  let attemptedRepair = false;
+  // A structurally valid draft gets one combat repair even if it took a schema retry to produce it.
+  for (let attempt = 0; !attemptedRepair && (attempt < 2 || draftToRepair); attempt++) {
     reportProgress?.(attempt === 0 ? "drafting" : "retrying");
+    attemptedRepair = Boolean(draftToRepair);
     let scenario: Scenario;
     try {
-      const prompt = feedback ? `${brief}\nThe previous draft was invalid. Return a fresh complete draft and fix: ${feedback}` : brief;
+      const prompt = draftToRepair
+        ? `${brief}\nReturn a complete corrected version of the draft below. Keep the existing route, objectives, and required battle. ` +
+          `Fix the flagged rosters using tested alternatives where they fit. Update the opposition's setup, foreshadowing, ` +
+          `climax and other references as needed so they agree with the new rosters across party sizes. ` +
+          `Keep the ways the heroes can earn leverage. Preserve unrelated content.\n` +
+          `Validation feedback:\n${feedback}\nDraft to correct:\n${JSON.stringify(draftToRepair)}`
+        : feedback ? `${brief}\nThe previous draft was invalid. Return a fresh complete draft and fix: ${feedback}` : brief;
       scenario = useChatGpt
         ? await generateWithChatGpt(system, prompt, ScenarioSchema)
         : (await generateObject({
@@ -190,6 +200,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     reportProgress?.("checking");
     try {
       const prepared = preparePlan(input, scenario);
+      draftToRepair = prepared.scenario;
       const plan = await reviewCampaignEncounters(prepared.plan);
       const reviewedScenario = ScenarioSchema.parse({ ...prepared.scenario, blueprint: { ...prepared.scenario.blueprint, encounters: plan.encounters } });
       return { scenario: reviewedScenario, plan };

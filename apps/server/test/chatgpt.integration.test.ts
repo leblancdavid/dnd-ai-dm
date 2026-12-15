@@ -199,7 +199,23 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               draft.blueprint.encounters[0]!.monsterKeys = ["zombie", "zombie"];
            }
           if (draftRequests === 3) delete draft.blueprint.mainStory.climax.requiredBattle;
-          if (draftRequests === 4) assert.match(body.input[0].content, /Fill mainStory\.climax\.requiredBattle for a one-off/);
+          if (draftRequests === 4) {
+            assert.match(body.input[0].content, /Fill mainStory\.climax\.requiredBattle for a one-off/);
+            const finale = draft.blueprint.encounters[draft.blueprint.mainStory.climax.encounterIndex]!;
+            finale.monsterKeys = ["animated_armor"];
+            finale.setup = "The armor shudders as the heroes reach for the bell seal.";
+          }
+          if (draftRequests === 5) {
+            assert.match(body.input[0].content, /2 level-3 heroes: 78% wins/);
+            assert.match(body.input[0].content, /pass for this field: \["homunculus","homunculus"\]/);
+            assert.match(body.input[0].content, /Keep the existing route, objectives, and required battle/);
+            assert.match(body.input[0].content, /The armor shudders as the heroes reach for the bell seal/);
+            const { climax } = draft.blueprint.mainStory;
+            const finale = draft.blueprint.encounters[climax.encounterIndex]!;
+            finale.monsterKeys = ["homunculus", "homunculus"];
+            finale.setup = "The homunculi stir beside the bell seal.";
+            climax.requiredBattle!.opposition = "The homunculi attack anyone reaching for the seal.";
+          }
           return events({ type: "response.output_text.delta", delta: JSON.stringify(draft) },
             { type: "response.completed", response: { output: [] } });
         }
@@ -530,14 +546,19 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   expectedBrief = { scenarioPrompt };
   const custom = await app.inject({
     method: "POST", url: "/api/campaigns", headers: local,
-    payload: { scenarioPrompt, partyRange: brief.partyRange },
+    payload: { scenarioPrompt, partyRange: brief.partyRange, levelRange: { min: 3, max: 3 } },
   });
   assert.equal(custom.statusCode, 200, custom.body);
   const customCampaign = custom.json<SessionResponse>().state.campaign;
   assert.equal(customCampaign.setting, brief.setting);
   assert.equal(customCampaign.tone, brief.tone);
   assert.equal(customCampaign.premise, mockScenario(brief).premise);
-  assert.equal(draftRequests, 4);
+   const customPlan = getCampaignPlay(customCampaign.id).plan!;
+   const customClimax = customPlan.mainStory.climax!;
+   assert.deepEqual(customPlan.encounters[customClimax.encounterIndex]!.monsterKeys, ["homunculus", "homunculus"]);
+   assert.equal(customPlan.encounters[customClimax.encounterIndex]!.setup, "The homunculi stir beside the bell seal.");
+   assert.equal(customClimax.requiredBattle?.opposition, "The homunculi attack anyone reaching for the seal.");
+   assert.equal(draftRequests, 5);
 
   const joined = await app.inject({
     method: "POST", url: "/api/join", remoteAddress: "192.168.1.2",

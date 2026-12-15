@@ -2,7 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import {
   DEFAULT_CAMPAIGN_DIFFICULTY, campaignActLevel, type CampaignPlan,
 } from "@dnd/shared";
-import { BESTIARY, encounterLayout, isMonsterKey, type MonsterGroup } from "@dnd/rules-engine";
+import { BESTIARY, MONSTER_KEYS, encounterLayout, isMonsterKey, type Monster, type MonsterGroup, type MonsterKey } from "@dnd/rules-engine";
 import { BENCHMARK_PARTY, benchmarkParty } from "./combat-benchmark-party";
 import { simulateMatchup, type SimulationScenario } from "./combat-simulation";
 import { ENCOUNTER_TARGETS } from "./encounter-selection";
@@ -89,12 +89,44 @@ function groupKeys(keys: readonly string[]): MonsterGroup[] {
   return groups;
 }
 
+async function weakerRosterOptions(scenario: Scenario, original: MonsterGroup[], oneOffClimax: boolean) {
+  const bestiary: Readonly<Record<MonsterKey, Monster>> = BESTIARY;
+  const highestXp = Math.max(...original.map(({ kind }) => BESTIARY[kind].xp));
+  const totalXp = original.reduce((total, { kind, count }) => total + BESTIARY[kind].xp * count, 0);
+  const creatureTypes = new Set(original.map(({ kind }) => bestiary[kind].creatureType));
+  const candidates = MONSTER_KEYS.filter((kind) => {
+    const monster = bestiary[kind];
+    return monster.xp < highestXp && monster.creatureType && creatureTypes.has(monster.creatureType);
+  }).sort((a, b) => BESTIARY[b].xp - BESTIARY[a].xp);
+  const options: string[][] = [];
+  for (const kind of candidates.slice(0, 6)) {
+    for (let count = 1; count <= 6 && BESTIARY[kind].xp * count < totalXp; count++) {
+      await setImmediate();
+      let result: RosterReview;
+      try {
+        result = reviewEncounterRoster(scenario, [{ kind, count }], { oneOffClimax });
+      } catch {
+        // An optional candidate that cannot be simulated must not hide the original review failure.
+        break;
+      }
+      if (result.monsters) {
+        options.push(Array<string>(result.monsters[0]!.count).fill(kind));
+        break;
+      }
+      // With a single kind, review has already tried all smaller counts allowed by safety.
+      if (result.issue === "unsafe") break;
+    }
+    if (options.length === 2) break;
+  }
+  return options;
+}
+
 /** Review prepared opposition before campaign creation, when no actual character sheets exist yet. */
 export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<CampaignPlan> {
   const { partyRange, levelRange } = plan;
   if (!partyRange || !levelRange) return plan;
   const acts = plan.mainStory.milestones.length;
-  const cache = new Map<string, ReturnType<typeof reviewEncounterRoster>>();
+  const cache = new Map<string, { reviewed: RosterReview; alternatives: string[][] }>();
   const encounters = [...plan.encounters];
   const issues: string[] = [];
   for (const [index, encounter] of encounters.entries()) {
@@ -103,16 +135,23 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
     const oneOffClimax = plan.length === "one-off" && plan.mainStory.climax?.encounterIndex === index;
     async function check(keys: string[], players: number, field: string) {
       const cacheKey = `${oneOffClimax}|${level}|${players}|${keys.join(",")}`;
-      let reviewed = cache.get(cacheKey);
-      if (!reviewed) {
+      let cached = cache.get(cacheKey);
+      if (!cached) {
         // Let the server handle other requests between roster checks.
         await setImmediate();
-        reviewed = reviewEncounterRoster({
+        const scenario = {
           party: benchmarkParty(players, level, BENCHMARK_PARTY),
           layout: preparationLayout,
-        }, groupKeys(keys), { oneOffClimax });
-        cache.set(cacheKey, reviewed);
+        };
+        const groups = groupKeys(keys);
+        const reviewed = reviewEncounterRoster(scenario, groups, { oneOffClimax });
+        const alternatives = reviewed.monsters === null && reviewed.issue === "unsafe"
+          ? await weakerRosterOptions(scenario, groups, oneOffClimax)
+          : [];
+        cached = { reviewed, alternatives };
+        cache.set(cacheKey, cached);
       }
+      const { reviewed, alternatives } = cached;
       if (!reviewed.monsters) {
         const location = `encounters[${index}].${field}, ${players} level-${level} heroes`;
         if (reviewed.issue === "too-easy") {
@@ -123,7 +162,8 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
         } else {
           issues.push(`${location}: ${reviewed.reason}. ` +
             `Even the smallest reviewed version of ${[...new Set(keys)].join(", ")} missed the combat safety check. ` +
-            "Choose weaker opposition consistent with the scene, update its setup and other references to match, and keep the required battle.");
+            "Choose weaker opposition consistent with the scene, update its setup and other references to match, and keep the required battle." +
+            (alternatives.length ? ` Tested replacement rosters that pass for this field: ${alternatives.map((roster) => JSON.stringify(roster)).join(" or ")}.` : ""));
         }
         return keys;
       }

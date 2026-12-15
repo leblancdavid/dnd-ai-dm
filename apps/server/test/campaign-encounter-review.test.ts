@@ -69,13 +69,26 @@ it("requires a level-three one-off finale to hold up for each party size but all
   const finaleIndex = plan.mainStory.climax!.encounterIndex;
   const finale = plan.encounters[finaleIndex]!;
   const earlierFight = plan.encounters.find((encounter, index) => index !== finaleIndex && encounter.kind === "combat")!;
-  earlierFight.monsterKeys = ["rat"];
   earlierFight.prep!.partyVariants[0]!.monsterKeys = ["rat"];
+  const variant = finale.prep!.partyVariants[0]!;
+  variant.monsterKeys = ["skeleton", "skeleton"];
+  earlierFight.monsterKeys = ["animated_armor"];
+  finale.monsterKeys = ["animated_armor"];
+  await assert.rejects(reviewCampaignEncounters(plan), ({ message }: Error) => {
+    const [finaleIssue, earlierIssue] = message.split("\n");
+    assert.match(earlierIssue!, /78% wins, 16% with a hero death.*pass for this field: \["flying_sword"\]/);
+    assert.match(finaleIssue!, /78% wins, 16% with a hero death.*pass for this field: \["homunculus","homunculus"\]/);
+    return true;
+  });
+  earlierFight.monsterKeys = ["flying_sword"];
+  finale.monsterKeys = ["homunculus", "homunculus"];
+  assert.deepEqual((await reviewCampaignEncounters(plan)).encounters, plan.encounters);
+
+  earlierFight.monsterKeys = ["rat"];
   finale.monsterKeys = ["gray_ooze"];
   await assert.rejects(reviewCampaignEncounters(plan), /monsterKeys, 2 level-3 heroes: The one-off finale is too easy .*150 adjusted XP .*\d+% first-round wins/);
 
   finale.monsterKeys = ["gray_ooze", "gray_ooze"];
-  const variant = finale.prep!.partyVariants[0]!;
   variant.monsterKeys = ["zombie"];
   await assert.rejects(reviewCampaignEncounters(plan), /partyVariants\[0\]\.monsterKeys, 3 level-3 heroes: The one-off finale is too easy/);
 
