@@ -73,7 +73,7 @@ export async function narrateCombat(
   const prompt = JSON.stringify({ recentStory, actions });
   const signal = AbortSignal.timeout(8_000);
   const { beats } = env.dmMode === "chatgpt"
-    ? await generateWithChatGpt(system, prompt, narrationSchema, { signal, schemaName: "combat_narration" })
+    ? await generateWithChatGpt(system, prompt, narrationSchema, { signal, schemaName: "combat_narration", lowReasoning: true })
     : (await generateObject({
       model: openai.chat(env.model), system, prompt, schema: narrationSchema,
       maxOutputTokens: 220 * actions.length, maxRetries: 0, abortSignal: signal,

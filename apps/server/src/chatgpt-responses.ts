@@ -32,6 +32,10 @@ let catalog: { token: string; models: ModelList; expiresAt: number } | undefined
 const responsiveModels = ["gpt-6.1-terra", "gpt-6-luna"];
 const preferredModels = [...responsiveModels, "gpt-6.2-sol", "gpt-6.1-sol"];
 
+function lowReasoning(model: string) {
+  return responsiveModels.includes(model) ? { reasoning: { effort: "low" } } : {};
+}
+
 async function listModels(token: string, signal = AbortSignal.timeout(15_000)): Promise<ModelList> {
   if (catalog?.token === token && catalog.expiresAt > Date.now()) return catalog.models;
   const response = await fetch(`${chatGptResource}/models`, {
@@ -156,13 +160,14 @@ export async function generateWithChatGpt<T extends z.ZodTypeAny>(
   instructions: string,
   prompt: string,
   schema: T,
-  options?: { signal: AbortSignal; schemaName: string },
+  options?: { signal: AbortSignal; schemaName: string; lowReasoning?: boolean },
 ): Promise<z.infer<T>> {
   const connection = await resolveConnection(options?.signal);
   let text = "";
   for await (const event of responseEvents(connection, {
     instructions,
     input: [{ role: "user", content: prompt }],
+    ...(options?.lowReasoning && lowReasoning(connection.model)),
     text: { format: { type: "json_schema", name: options?.schemaName ?? "campaign_plan", schema: jsonSchema(schema), strict: false } },
   }, options?.signal)) {
     if (event.type === "text-delta") text += event.textDelta;
@@ -196,7 +201,7 @@ export async function* streamWithChatGpt(
     let output: Item[] = [];
     for await (const event of responseEvents(connection, {
       instructions, input, include: ["reasoning.encrypted_content"],
-      ...(responsiveModels.includes(connection.model) && { reasoning: { effort: "low" } }),
+      ...lowReasoning(connection.model),
     })) {
       if (event.type === "text-delta") yield event;
       else output = event.output;

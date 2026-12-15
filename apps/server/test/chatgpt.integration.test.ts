@@ -150,7 +150,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-access");
         const body = JSON.parse(init?.body as string);
         assert.equal(body.model, expectedModel);
-        assert.deepEqual(body.reasoning, !body.text && expectedModel === "gpt-6.1-terra" ? { effort: "low" } : undefined);
+        const quickNarration = !body.text || body.text.format.name === "combat_narration";
+        assert.deepEqual(body.reasoning, quickNarration && expectedModel === "gpt-6.1-terra" ? { effort: "low" } : undefined);
         assert.equal(body.store, false);
         assert.equal(body.stream, true);
         assert.equal(body.temperature, undefined);

@@ -189,6 +189,7 @@ export async function runDmTurn(args: SkillActions & {
   const system = [
     buildSystemPrompt({
       campaign: context.campaign,
+      blueprint: args.plan ? campaignBlueprint(args.plan, context.party.length) : undefined,
       players: context.players,
       party: context.party,
       combat: context.combat,
@@ -196,7 +197,6 @@ export async function runDmTurn(args: SkillActions & {
       storyLanguage: args.storyLanguage,
       disruptiveActions: args.disruptiveActions,
     }),
-    args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
     args.plan ? publicReferences(args.plan, history) : "",
     args.scene
       ? `## Current viewpoint\n${JSON.stringify(args.scene)}\nOrdinary discoveries in this scene are shared by these seats. A shared question must use only what its recipients know in common.`

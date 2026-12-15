@@ -46,8 +46,25 @@ function renderOnWorker(text: string, voice: NarratorVoice): Promise<Buffer> {
 }
 
 const cached = new Map<string, Buffer>();
-const pending = new Map<string, Promise<Buffer>>();
-let generation = Promise.resolve();
+const pending = new Map<string, { audio: Promise<Buffer>; prefetch: boolean; render: () => Promise<void> }>();
+let rendering = false;
+
+async function drainNarration(): Promise<void> {
+  rendering = true;
+  while (pending.size) {
+    let next = pending.entries().next().value!;
+    for (const entry of pending) {
+      if (!entry[1].prefetch) {
+        next = entry;
+        break;
+      }
+    }
+    const [key, job] = next;
+    await job.render();
+    pending.delete(key);
+  }
+  rendering = false;
+}
 
 export function renderNarration(text: string, voice: NarratorVoice, { prefetch = false } = {}): Promise<Buffer> | null {
   const key = `${voice}:${text}`;
@@ -58,18 +75,29 @@ export function renderNarration(text: string, voice: NarratorVoice, { prefetch =
     return Promise.resolve(ready);
   }
   const existing = pending.get(key);
-  if (existing) return existing;
+  if (existing) {
+    // A clip being prefetched may now be the one a listener is waiting for.
+    if (!prefetch) existing.prefetch = false;
+    return existing.audio;
+  }
   // Leave room for playback when several browsers or voices are warming clips.
   if (pending.size >= (prefetch ? 6 : 12)) return null;
 
-  const render = generation.then(async () => {
-    const wav = await renderOnWorker(text, voice);
-    cached.set(key, wav);
-    const oldest = cached.keys().next().value;
-    if (cached.size > 32 && oldest !== undefined) cached.delete(oldest);
-    return wav;
-  }).finally(() => pending.delete(key));
-  pending.set(key, render);
-  generation = render.then(() => {}, () => {});
-  return render;
+  let render!: () => Promise<void>;
+  const audio = new Promise<Buffer>((resolve, reject) => {
+    render = async () => {
+      try {
+        const wav = await renderOnWorker(text, voice);
+        cached.set(key, wav);
+        const oldest = cached.keys().next().value;
+        if (cached.size > 32 && oldest !== undefined) cached.delete(oldest);
+        resolve(wav);
+      } catch (error) {
+        reject(error);
+      }
+    };
+  });
+  pending.set(key, { audio, prefetch, render });
+  if (!rendering) void drainNarration();
+  return audio;
 }
