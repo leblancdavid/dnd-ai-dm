@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SUMMONING_SPELLS, SummonCastSchema, SummonJournalActionSchema, SummonMemberSchema } from "./summoning";
 import { GearKeySchema } from "./equipment";
 import { TrackedItemStackSchema } from "./item-inventory";
 import { SkillCheckSchema, SkillSchema, type Skill } from "./skills";
@@ -560,6 +561,7 @@ export const EXPLORATION_SPELL_KEYS = [
   "goodberry", "heroes_feast", "regenerate", "enhance_ability", "alter_self",
   "find_familiar", "find_steed", "awaken", "faithful_hound",
   "forbiddance", "hallow", "glyph_of_warding", "symbol", "imprisonment", "mislead", "gaseous_form", "levitate", "clone", "simulacrum",
+  ...SUMMONING_SPELLS,
 ] as const;
 export type ExplorationSpellKey = (typeof EXPLORATION_SPELL_KEYS)[number];
 export const ClairvoyanceSenseSchema = z.enum(["seeing", "hearing"]);
@@ -936,6 +938,7 @@ export const ExplorationSpellCastSchema = z.object({
   cureContactMadnessId: key.optional().describe("For Greater Restoration: a hero touched to end Contact Other Plane's madness."),
   recovery: RecoverySpellSchema.optional().describe("Options for recovery, enhancements, or companions."),
   sceneMagic: SceneMagicSchema.optional().describe("Scene wards, inscriptions, forms, imprisonment, and duplicates. Confirm geometry, components, and subject eligibility."),
+  summoning: SummonCastSchema.optional().describe("Choose eligible creatures, objects, or remains and confirm casting requirements and space."),
 });
 export type ExplorationSpellCast = z.infer<typeof ExplorationSpellCastSchema>;
 
@@ -986,6 +989,8 @@ const ExplorationSpellEffectSchema = z.object({
   endurancePools: z.array(z.object({ heroId: key, hp: z.number().int().min(0).max(12) })).max(8).optional(),
   houndAttackBonus: z.number().int().min(-5).max(30).optional(),
   sceneMagic: SceneMagicSchema.optional(),
+  summons: z.array(SummonMemberSchema).min(1).max(32).optional(),
+  summonsHostile: z.literal(true).optional(),
   sceneMagicState: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("symbol"), triggered: z.literal(true) }),
     z.object({ kind: z.literal("hallow"), resisted: z.array(spellTarget).max(100) }),
@@ -1117,6 +1122,7 @@ export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
   ProgrammedIllusionTriggerSchema.extend({ revision: progressRevision }),
   EnchantmentActionSchema.extend({ revision: progressRevision }),
   SceneMagicActionSchema.extend({ revision: progressRevision }),
+  SummonJournalActionSchema.extend({ revision: progressRevision }),
   toggleMansion.extend({ revision: progressRevision }),
   recordDemiplaneContents.extend({ revision: progressRevision }),
   operateSecretChest.extend({ revision: progressRevision }),

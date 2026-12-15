@@ -120,6 +120,12 @@ import {
   awardXp,
   balanceEncounter,
   canTakeCombatAction,
+  controlAllows,
+  escapeMaze,
+  requiredControlAction,
+  combatSummon,
+  deployJournalSummons,
+  orderCombatSummons,
   canRageThroughSurprise,
   bonusHideFeature,
   auraOfProtectionBonus,
@@ -278,6 +284,8 @@ import {
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatScene, defaultCombatLeadIn, narrateCombat } from "./combat-narration";
 import { playerCombat, playerExplorationSpell, playerMessage, playerToolEvent } from "./combat-view";
+import { syncSummonJournal } from "./summon-journal";
+import { settleStoppedTime } from "@dnd/rules-engine";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { env } from "./env";
@@ -930,7 +938,12 @@ function sameSceneGroup(a: PartyScenes[number] | undefined, b: PartyScenes[numbe
 }
 
 function persistCombat(campaignId: string, combat: CombatState): void {
-  combat = reconcileSpellConditions(combat);
+  combat = settleStoppedTime(getCombat(campaignId), reconcileSpellConditions(combat));
+  if (combat.combatants.some(({ summoned }) => summoned)) {
+    const play = getCampaignPlay(campaignId);
+    const synced = syncSummonJournal(play, combat);
+    if (synced !== play) saveCampaignPlay(campaignId, synced);
+  }
   syncPartyHp(campaignId, combat);
   saveCombat(campaignId, combat.active ? combat : null);
 }
@@ -3635,7 +3648,8 @@ app.post("/api/table/combat/start", async (request, reply) => {
     heroWards: encounterHeroWards(play),
   });
   const ambush = input.ambushBy ? resolveAmbush(initiative, party, input.ambushBy) : null;
-  const combat = ambush?.state ?? initiative;
+   const progress = campaignProgress(play);
+   const combat = deployJournalSummons(ambush?.state ?? initiative, progress.explorationSpells ?? [], progress.elapsedMinutes + (progress.activityMinutes ?? 0));
   const recovery = party.map(recoverOnInitiative).filter((entry) => entry !== null);
   const order = combat.combatants
     .map((combatant) => `${combatant.name}${combatant.surprised ? " (surprised)" : ""}`)
@@ -4131,17 +4145,25 @@ app.post("/api/table/combat/concentration/end", async (request, reply) => {
   if (!combat?.active || caster?.concentration?.id !== id) {
     return reply.code(409).send({ error: "That spell is no longer active." });
   }
-  const message = dmMessage(campaignId, `${caster.name} ends concentration on ${SPELLS[caster.concentration.spell].name}.`);
-  const next = {
+   let next = reconcileSpellConditions({
     ...combat,
     combatants: combat.combatants.map((candidate) =>
       candidate.id === characterId ? { ...candidate, concentration: undefined } : candidate),
-  };
-  inTransaction(() => {
-    persistCombat(campaignId, next);
-    insertCombatMessage(message, combat);
-  });
-  publishCombatMessages(campaignId, [message], next);
+   });
+   const spell = caster.concentration.spell;
+   const ending = spell === "delayed_blast_fireball" ? " The bead explodes." : spell === "reverse_gravity" ? " Suspended creatures fall." : "";
+   const message = dmMessage(campaignId, `${caster.name} ends concentration on ${SPELLS[spell].name}.${ending}`);
+   const outcome = combatOutcome(next);
+   const messages = [message];
+   inTransaction(() => {
+     if (outcome !== "ongoing") {
+       next = { ...next, active: false };
+       messages.push(combatOutcomeMessage(campaignId, outcome, next));
+     }
+     persistCombat(campaignId, next);
+     for (const entry of messages) insertCombatMessage(entry, combat);
+   });
+   publishCombatMessages(campaignId, messages, next, outcome);
   broadcastState(campaignId);
   return { ok: true };
 });
@@ -4183,9 +4205,21 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     return reply.code(409).send({ error: "This character cannot take a combat action." });
   }
   const rageThroughSurprise = input.kind === "rage" && canRageThroughSurprise(combat, actor, character);
-  if (input.kind !== "death-save" && input.kind !== "end-turn" && !rageThroughSurprise && !canTakeCombatAction(actor)) {
-    return reply.code(409).send({ error: "This character cannot take a combat action." });
-  }
+   if (input.kind !== "death-save" && input.kind !== "end-turn" && input.kind !== "escape-maze" && !rageThroughSurprise && !canTakeCombatAction(actor)) {
+     return reply.code(409).send({ error: "This character cannot take a combat action." });
+   }
+   const bonusSpell = "spell" in input && SPELLS[input.spell].castingTime === "bonus action";
+   const actionKind = input.kind === "attack" && input.offhand ? "offhand" : bonusSpell ? "bonus-action" : input.kind;
+   if (!controlAllows(combat, actionKind, "targetId" in input ? input.targetId : undefined)) {
+     return reply.code(409).send({ error: "The spell controlling this turn prevents that action." });
+   }
+   if (input.kind === "end-turn" && !hostPass) {
+     const required = requiredControlAction(combat, actor);
+     if (required) return reply.code(409).send({ error: required });
+   }
+   if (input.kind === "drink-potion" && combatConditions(actor).includes("feebleminded")) {
+     return reply.code(409).send({ error: "Feeblemind prevents using magic items." });
+   }
   if ("useGuidance" in input && input.useGuidance && !rollCantripSource(combat, actor.id, "guidance")) {
     return reply.code(409).send({ error: "This hero no longer has Guidance available." });
   }
@@ -4239,7 +4273,30 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           `${actor.name} tries to stabilize ${target.name}: Medicine ${aid.roll.total} vs DC ${aid.dc} — ${aid.success ? "stable at 0 HP" : "still dying"}.`),
         toolEvents: [{ name: "stabilize", input, result: { roll: aid.roll, dc: aid.dc, success: aid.success } }],
       };
-    } else if (input.kind === "end-turn") {
+     } else if (input.kind === "cast-summon") {
+       const summoned = combatSummon(combat, character, input.summoning, input.slotLevel, input.zoneId);
+       if (!summoned.ok) return { error: summoned.error };
+       updateCharacter(summoned.character);
+       persistCombat(campaignId, summoned.state);
+       outcomeState = summoned.state;
+       message = dmMessage(campaignId, `${actor.name} casts ${SPELLS[input.summoning.spell].name}; ${summoned.cohort.length} creatures enter the encounter.`);
+     } else if (input.kind === "order-summons") {
+       const ordered = orderCombatSummons(combat, actor, input.memberIds, input.order);
+       if (!ordered.ok) return { error: ordered.error };
+       persistCombat(campaignId, ordered.state);
+       outcomeState = ordered.state;
+       message = dmMessage(campaignId, `${actor.name} orders ${ordered.members.length} creatures to ${input.order.kind}.`);
+     } else if (input.kind === "dismiss-insect") {
+       const insect = combat.combatants.find(({ id, hp, withdrawn, summoned }) => id === input.memberId && hp > 0 && !withdrawn &&
+         summoned?.casterId === actor.id && summoned.spell === "giant_insect");
+       if (!insect) return { error: "Choose one of your active giant insects." };
+       const spent = spendCombatAction(combatTurn(combat));
+       if (!spent.ok) return { error: spent.error };
+       outcomeState = { ...combat, turn: spent.turn, combatants: combat.combatants.map((entry) => entry === insect ?
+         { ...entry, withdrawn: true } : entry) };
+       persistCombat(campaignId, outcomeState);
+       message = dmMessage(campaignId, `${insect.name} reverts to its natural size.`);
+     } else if (input.kind === "end-turn") {
       const advanced = advanceTurn(combat, undefined, getCampaignPlay(campaignId).session.difficulty, heroCombatSave);
       outcome = advanced.outcome;
       outcomeState = advanced.state;
@@ -4422,13 +4479,17 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ...dmMessage(campaignId, `${actor.name} uses Lay on Hands to restore ${input.points} HP to ${target.name}.`),
         toolEvents: [{ name: "lay-on-hands", input, result: { hpRestored: input.points } }],
       };
-     } else if (input.kind === "revivify" || input.kind === "spiritual-weapon" || input.kind === "dispel-area" || input.kind === "sustained-spell") {
+      } else if (input.kind === "revivify" || input.kind === "spiritual-weapon" || input.kind === "dispel-area" || input.kind === "sustained-spell" ||
+        input.kind === "defensive-magic" || input.kind === "battlefield-magic") {
        const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, actor.id);
         const tools = buildTools(context);
-        const result = input.kind === "sustained-spell" ? tools.sustain_spell.resolve(input) : tools.cast_spell.resolve(input.kind === "revivify"
+         const result = input.kind === "battlefield-magic" ? tools.use_battlefield_magic.resolve({ use: input.use })
+           : input.kind === "defensive-magic" ? tools.use_defensive_magic.resolve({ use: input.use })
+           : input.kind === "sustained-spell" ? tools.sustain_spell.resolve(input) : tools.cast_spell.resolve(input.kind === "revivify"
          ? { spell: "revivify", targetId: input.targetId, slotLevel: input.slotLevel, revival: input.revival }
          : input.kind === "dispel-area"
-           ? { spell: "dispel_magic", slotLevel: input.slotLevel, dispelArea: { spell: input.areaSpell, sourceId: input.sourceId, originId: input.zoneId } }
+            ? { spell: input.disintegrate ? "disintegrate" : "dispel_magic", slotLevel: input.slotLevel,
+              dispelArea: { spell: input.areaSpell, sourceId: input.sourceId, originId: input.zoneId } }
            : { spell: "spiritual_weapon", targetId: input.targetId, slotLevel: input.slotLevel, zoneId: input.zoneId,
            ...(input.moving && { moveSpiritualWeapon: true }) });
        if (!result.ok) return { error: result.error };
@@ -4436,7 +4497,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
        outcome = combatOutcome(outcomeState);
        if (outcome !== "ongoing") persistCombat(campaignId, { ...outcomeState, active: false });
         message = { ...dmMessage(campaignId, result.summary),
-          toolEvents: [{ name: input.kind === "sustained-spell" ? "sustain_spell" : "cast_spell", input, result }] };
+           toolEvents: [{ name: input.kind === "battlefield-magic" ? "use_battlefield_magic" : input.kind === "defensive-magic" ? "use_defensive_magic" :
+             input.kind === "sustained-spell" ? "sustain_spell" : "cast_spell", input, result }] };
      } else if (input.kind === "allocate-healing") {
        if (input.source === "preserve_life") {
          const result = resolveAllocatedHealing(combat, character, input.source, input.allocations);
@@ -4544,7 +4606,16 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (!upright) return { error: "Stand Up requires being prone and having at least half your speed left." };
       persistCombat(campaignId, upright);
       message = dmMessage(campaignId, `${actor.name} stands up.`);
-     } else if (input.kind === "escape-dance") {
+      } else if (input.kind === "escape-maze") {
+        const modifier = combatConditions(actor).includes("feebleminded") ? -5 : abilityModifier(character.abilities.int);
+        const escape = escapeMaze(combat, actor, modifier + untrainedCheckBonus(character, "int") - (character.supplies?.resurrectionPenalty ?? 0));
+        if (!escape.ok) return { error: escape.error };
+        persistCombat(campaignId, escape.state);
+        message = {
+          ...dmMessage(campaignId, `${actor.name} ${escape.success ? "escapes the maze" : "fails to escape the maze"}.`),
+          toolEvents: [{ name: "escape_maze", input, result: { check: escape.check, success: escape.success } }],
+        };
+      } else if (input.kind === "escape-dance") {
        const escape = escapeIrresistibleDance(combat, actor, heroCombatSave(actor, "wis"));
        if (!escape.ok) return { error: escape.error };
        persistCombat(campaignId, escape.state);
@@ -4743,11 +4814,13 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           slotLevel: input.slotLevel,
           ...(input.kind === "area-spell" ? { zoneId: input.zoneId, upcastDamageType: input.upcastDamageType,
             companionId: input.companionId, additionalLightZones: input.additionalLightZones, minorIllusion: input.minorIllusion,
-             exemptIds: input.exemptIds, guardianDamageType: input.guardianDamageType, areaPlacement: input.areaPlacement }
-            : input.kind === "multi-spell" ? { targetIds: input.targetIds, zoneId: input.zoneId, condition: input.condition }
+              exemptIds: input.exemptIds, guardianDamageType: input.guardianDamageType, areaPlacement: input.areaPlacement,
+              componentsConfirmed: input.componentsConfirmed }
+              : input.kind === "multi-spell" ? { targetIds: input.targetIds, zoneId: input.zoneId, condition: input.condition, control: input.control,
+                componentsConfirmed: input.componentsConfirmed }
               : { targetId: input.targetId, ...(input.kind === "spell" && {
                  condition: input.condition, restoreCondition: input.restoreCondition, energyType: input.energyType,
-                 greaterRestoration: input.greaterRestoration, componentsConfirmed: input.componentsConfirmed, sizeChange: input.sizeChange,
+                  greaterRestoration: input.greaterRestoration, componentsConfirmed: input.componentsConfirmed, sizeChange: input.sizeChange, control: input.control,
               }) }),
         });
       if (!result.ok) return { error: result.error };

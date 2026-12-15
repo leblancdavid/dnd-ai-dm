@@ -8,6 +8,8 @@ import TravelSpellFields, { travelDraft } from "./TravelSpellFields";
 import InfluenceSpellFields, { influenceDraft } from "./InfluenceSpellFields";
 import EnvironmentSpellFields, { environmentDraft } from "./EnvironmentSpellFields";
 import SceneMagicFields, { sceneMagicDraft } from "./SceneMagicFields";
+import SummonSpellFields, { summonDraft } from "./SummonSpellFields";
+import { isSummoningSpell } from "@dnd/rules-engine";
 import PlanarSpellFields, { planarDraft } from "./PlanarSpellFields";
 import RecoverySpellFields, { recoveryDraft } from "./RecoverySpellFields";
 
@@ -100,6 +102,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              influenceDraft(selected.spell.key, form),
               environmentDraft(selected.spell.key, form),
               sceneMagicDraft(selected.spell.key, form),
+              summonDraft(selected.spell.key, form),
              planarDraft(selected.spell.key, form),
              recoveryDraft(selected.spell.key, form),
              explorationDetails.component && `I have ${explorationDetails.component}.`,
@@ -162,7 +165,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              {(explorationDetails.extraMinutesPerSlot || selectedSpell?.key === "create_or_destroy_water" ||
                 selectedSpell?.key === "creation" || selectedSpell?.key === "private_sanctum" || selectedSpell?.key === "major_image" ||
                  selectedSpell?.key === "mass_suggestion" || selectedSpell?.key === "planar_binding" ||
-                 selectedSpell?.key === "glyph_of_warding" ||
+                 selectedSpell?.key === "glyph_of_warding" || isSummoningSpell(selected.spell.key) ||
                  selectedSpell?.key === "etherealness" || selectedSpell?.key === "enhance_ability" ||
                  ["animal_friendship", "charm_person", "geas", "modify_memory", "dominate_beast", "dominate_person", "dominate_monster"].includes(selected.spell.key))
                 && !castingAsRitual && selected.slots.length > 1 && (
@@ -220,6 +223,7 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
               <InfluenceSpellFields spell={selected.spell.key} disabled={disabled} />
                <EnvironmentSpellFields spell={selected.spell.key} disabled={disabled} />
                <SceneMagicFields key={selected.spell.key} spell={selected.spell.key} disabled={disabled} />
+               <SummonSpellFields spell={selected.spell.key} disabled={disabled} />
               <PlanarSpellFields spell={selected.spell.key} disabled={disabled} />
               <RecoverySpellFields spell={selected.spell.key} disabled={disabled} />
             {explorationDetails.spell === "alarm" && <>

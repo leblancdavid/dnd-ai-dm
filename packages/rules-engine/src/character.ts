@@ -178,7 +178,7 @@ export function characterWeapon(
   const martialArts = canUseMartialArts(character);
   const martialArtsSides = character.level >= 17 ? 10 : character.level >= 11 ? 8 : character.level >= 5 ? 6 : 4;
   const weapon: WeaponPreset = unarmed
-    ? { name: "Unarmed Strike", damage: `1d${martialArtsSides}`, damageType: "bludgeoning", ability: "str" }
+    ? { name: "Unarmed Strike", damage: `1d${martialArts ? martialArtsSides : 1}`, damageType: "bludgeoning", ability: "str" }
     : weaponForEquipment(character, equipped);
   const { className, abilities, lineage } = character;
   const proficiency = equipped ? WEAPON_PROFICIENCIES[equipped] : undefined;
@@ -725,10 +725,11 @@ export function battlefieldSaves(character: Character, actor?: Combatant) {
 export function savingThrowModifier(
   character: SaveProficient,
   ability: Ability,
-  actor?: Pick<Combatant, "wildShape">,
+  actor?: Pick<Combatant, "wildShape" | "spellConditions">,
 ): number {
+  const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
   return (
-    (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
+    (feebleminded ? -5 : wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
     (hasSavingThrowProficiency(character, ability) ? character.proficiencyBonus : 0) -
     (character.supplies?.resurrectionPenalty ?? 0)
   );

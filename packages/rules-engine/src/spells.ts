@@ -74,6 +74,7 @@ export interface Spell {
   concentration?: { spell: CombatConcentration["spell"]; rounds: number };
   /** Radius about a chosen position in a positioned encounter. */
   areaRadiusFeet?: number;
+  areaRadiusPerSlot?: number;
   areaEffect?: { spell: import("@dnd/shared").SpellArea["spell"]; rounds: number; upcastRadiusFeet?: number };
   areaShape?: { kind: "wall"; length: number } | { kind: "storm" } | { kind: "meteors" };
   directionalArea?: DirectionalArea;
@@ -147,6 +148,7 @@ export function canCastAsRitual(character: Pick<Character, "className">, spell: 
 }
 
 export function spellRangeFeet(spell: Spell): number | null {
+  if (spell.range === "sight") return Infinity;
   if (spell.range === "touch") return 5;
   if (spell.range === "self") return 0;
   if (spell.range === "1 mile") return 5280;
@@ -402,6 +404,67 @@ export const SPELLS: Record<SpellKey, Spell> = {
     castingTime: "action", range: "60 feet", duration: "1 hour", resolution: "utility",
     exploration: { spell: "demiplane", castingMinutes: 0, durationMinutes: 60, anchored: true, targetLabel: "Visible flat, solid surface for the shadow door" },
     description: "Open a door to a 30-foot room of wood or stone. Create a room, reopen your own, or connect to one whose nature and contents you know. When the door disappears, whatever remains inside stays there.",
+  },
+  animate_dead: {
+    key: "animate_dead", name: "Animate Dead", level: 3, school: "necromancy", classes: ["cleric", "wizard"],
+    castingTime: "1 minute", range: "10 feet", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "animate_dead", castingMinutes: 1, durationMinutes: 0, targetLabel: "Site of the remains or controlled undead" },
+    description: "Raise skeletons or zombies, or renew control over ones you previously animated. Control lasts 24 hours.",
+  },
+  create_undead: {
+    key: "create_undead", name: "Create Undead", level: 6, school: "necromancy", classes: ["cleric", "warlock", "wizard"],
+    castingTime: "1 minute", range: "10 feet", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "create_undead", castingMinutes: 1, durationMinutes: 0, targetLabel: "Site of the remains or controlled undead",
+      component: "grave dirt, brackish water, and a 150 gp black onyx per corpse" },
+    description: "At night, raise ghouls or higher-slot undead servants, or renew 24-hour control over existing servants.",
+  },
+  animate_objects: {
+    key: "animate_objects", name: "Animate Objects", level: 5, school: "transmutation", classes: ["bard", "sorcerer", "wizard"],
+    castingTime: "action", range: "120 feet", duration: "Concentration, up to 1 minute", resolution: "utility",
+    exploration: { spell: "animate_objects", castingMinutes: 0, durationMinutes: 1, concentration: true, targetLabel: "Where the unattended objects are" },
+    description: "Animate nonmagical objects within a size-based budget. Command the creatures with a bonus action.",
+  },
+  conjure_animals: {
+    key: "conjure_animals", name: "Conjure Animals", level: 3, school: "conjuration", classes: ["druid", "ranger"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "conjure_animals", castingMinutes: 0, durationMinutes: 60, concentration: true, targetLabel: "Where the beasts appear" },
+    description: "Summon a group of fey beast spirits using a selected count and challenge rating tier.",
+  },
+  conjure_celestial: {
+    key: "conjure_celestial", name: "Conjure Celestial", level: 7, school: "conjuration", classes: ["cleric"],
+    castingTime: "1 minute", range: "90 feet", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "conjure_celestial", castingMinutes: 1, durationMinutes: 60, concentration: true, targetLabel: "Where the celestial appears" },
+    description: "Summon a celestial of CR 4 or lower, or CR 5 at slot level 9. It obeys orders in keeping with its alignment.",
+  },
+  conjure_elemental: {
+    key: "conjure_elemental", name: "Conjure Elemental", level: 5, school: "conjuration", classes: ["druid", "wizard"],
+    castingTime: "1 minute", range: "90 feet", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "conjure_elemental", castingMinutes: 1, durationMinutes: 60, concentration: true, targetLabel: "Ten-foot cube of the chosen element" },
+    description: "Summon an elemental matching its source. If concentration breaks early, it becomes hostile until the original duration ends.",
+  },
+  conjure_fey: {
+    key: "conjure_fey", name: "Conjure Fey", level: 6, school: "conjuration", classes: ["druid", "warlock"],
+    castingTime: "1 minute", range: "90 feet", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "conjure_fey", castingMinutes: 1, durationMinutes: 60, concentration: true, targetLabel: "Where the fey appears" },
+    description: "Summon a fey or a beast-shaped fey spirit. It becomes hostile if concentration breaks before the duration ends.",
+  },
+  conjure_minor_elementals: {
+    key: "conjure_minor_elementals", name: "Conjure Minor Elementals", level: 4, school: "conjuration", classes: ["druid", "wizard"],
+    castingTime: "1 minute", range: "90 feet", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "conjure_minor_elementals", castingMinutes: 1, durationMinutes: 60, concentration: true, targetLabel: "Where the elementals appear" },
+    description: "Summon elementals using a count and challenge rating tier. Higher slots can multiply the group.",
+  },
+  conjure_woodland_beings: {
+    key: "conjure_woodland_beings", name: "Conjure Woodland Beings", level: 4, school: "conjuration", classes: ["druid", "ranger"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "conjure_woodland_beings", castingMinutes: 0, durationMinutes: 60, concentration: true, targetLabel: "Where the woodland beings appear" },
+    description: "Summon woodland fey using a count and challenge rating tier. Supply one holly berry per creature.",
+  },
+  giant_insect: {
+    key: "giant_insect", name: "Giant Insect", level: 4, school: "transmutation", classes: ["druid"],
+    castingTime: "action", range: "30 feet", duration: "Concentration, up to 10 minutes", resolution: "utility",
+    exploration: { spell: "giant_insect", castingMinutes: 0, durationMinutes: 10, concentration: true, targetLabel: "Location of the living insects" },
+    description: "Transform eligible insects into giant forms. They obey verbal orders and act on the caster's initiative.",
   },
   forbiddance: {
     key: "forbiddance", name: "Forbiddance", level: 6, school: "abjuration", classes: ["cleric"],
@@ -844,6 +907,70 @@ export const SPELLS: Record<SpellKey, Spell> = {
     areaRadiusFeet: 15, areaEffect: { spell: "spirit_guardians", rounds: 100 }, concentration: { spell: "spirit_guardians", rounds: 100 },
     saveAbility: "wis", damage: "3d8", damageType: "radiant", halfOnSave: true, upcastDice: 1,
     description: "Guardians follow you in a 15-foot aura. Creatures you did not exempt move at half speed while inside and take damage when they enter for the first time each turn or start their turn there. A Wisdom save halves the radiant or necrotic damage.",
+  },
+  command: {
+    key: "command", name: "Command", level: 1, school: "enchantment", classes: ["cleric", "paladin"],
+    castingTime: "action", range: "60 feet", duration: "1 round", requiresSight: true, resolution: "condition",
+    group: { kind: "cluster", count: 1, spreadFeet: 30 }, extraTargetsOnUpcast: true, saveAbility: "wis",
+    condition: { spell: "command", default: "commanded", noRepeatSave: true },
+    description: "A creature that understands the command follows it on its next turn if it fails a Wisdom save. Undead are immune.",
+  },
+  confusion: {
+    key: "confusion", name: "Confusion", level: 4, school: "enchantment", classes: ["bard", "druid", "sorcerer", "wizard"],
+    castingTime: "action", range: "90 feet", duration: "Concentration, up to 1 minute", resolution: "condition",
+    areaRadiusFeet: 10, areaRadiusPerSlot: 5, saveAbility: "wis",
+    concentration: { spell: "confusion", rounds: 10 }, condition: { spell: "confusion", default: "confused" },
+    description: "Affected creatures lose reactions, roll a d10 for behavior each turn, and can repeat their Wisdom save at turn end.",
+  },
+  flesh_to_stone: {
+    key: "flesh_to_stone", name: "Flesh to Stone", level: 6, school: "transmutation", classes: ["warlock", "wizard"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 minute", requiresSight: true, resolution: "condition",
+    saveAbility: "con", concentration: { spell: "flesh_to_stone", rounds: 10 }, condition: { spell: "flesh_to_stone", default: "restrained" },
+    description: "Restrain a creature made of flesh. Three failed follow-up saves petrify it; three successes free it.",
+  },
+  maze: {
+    key: "maze", name: "Maze", level: 8, school: "conjuration", classes: ["wizard"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 10 minutes", requiresSight: true, resolution: "condition",
+    concentration: { spell: "maze", rounds: 100 }, condition: { spell: "maze", default: "banished", noRepeatSave: true },
+    description: "Banish a creature to a maze without a save. It can spend an action on a DC 20 Intelligence check to escape.",
+  },
+  divine_word: {
+    key: "divine_word", name: "Divine Word", level: 7, school: "evocation", classes: ["cleric"],
+    castingTime: "bonus action", range: "30 feet", duration: "Instantaneous", requiresSight: true, resolution: "condition",
+    group: { kind: "selected", count: 100 }, saveAbility: "cha",
+    description: "Creatures that hear you save against effects based on current HP. A failed save also banishes eligible extraplanar creatures.",
+  },
+  feeblemind: {
+    key: "feeblemind", name: "Feeblemind", level: 8, school: "enchantment", classes: ["bard", "druid", "warlock", "wizard"],
+    castingTime: "action", range: "150 feet", duration: "Instantaneous", requiresSight: true, resolution: "condition",
+    saveAbility: "int", damage: "4d6", damageType: "psychic", condition: { spell: "feeblemind", default: "feebleminded", noRepeatSave: true },
+    description: "Deal 4d6 psychic damage and, on a failed Intelligence save, reduce Intelligence and Charisma to 1 and prevent spellcasting.",
+  },
+  weird: {
+    key: "weird", name: "Weird", level: 9, school: "illusion", classes: ["wizard"],
+    castingTime: "action", range: "120 feet", duration: "Concentration, up to 1 minute", resolution: "condition",
+    areaRadiusFeet: 30, saveAbility: "wis", damage: "4d10", damageType: "psychic",
+    concentration: { spell: "weird", rounds: 10 }, condition: { spell: "weird", default: "frightened" },
+    description: "Frightened creatures save at the start of each turn, taking 4d10 psychic damage on a failure or ending the spell on a success.",
+  },
+  bestow_curse: {
+    key: "bestow_curse", name: "Bestow Curse", level: 3, school: "necromancy", classes: ["bard", "cleric", "wizard"],
+    castingTime: "action", range: "touch", duration: "Concentration, up to 1 minute", resolution: "condition",
+    saveAbility: "wis", concentration: { spell: "bestow_curse", rounds: 10 },
+    condition: { spell: "bestow_curse", default: "cursed", noRepeatSave: true },
+    description: "Curse a creature with an ability penalty, hinder attacks against you, threaten its action each turn, or add necrotic damage.",
+  },
+  contagion: {
+    key: "contagion", name: "Contagion", level: 5, school: "necromancy", classes: ["cleric", "druid"],
+    castingTime: "action", range: "touch", duration: "7 days", resolution: "attack", attackType: "melee", saveAbility: "con",
+    condition: { spell: "contagion", default: "diseased" },
+    description: "On a melee spell hit, track three Constitution failures to establish disease or three successes to end it.",
+  },
+  branding_smite: {
+    key: "branding_smite", name: "Branding Smite", level: 2, school: "evocation", classes: ["paladin"],
+    castingTime: "bonus action", range: "self", duration: "Concentration, up to 1 minute", resolution: "ward",
+    damage: "2d6", damageType: "radiant", upcastDice: 1, concentration: { spell: "branding_smite", rounds: 10 },
+    description: "Your next weapon hit deals extra radiant damage and reveals the target for the remaining duration.",
   },
   phantasmal_killer: {
     key: "phantasmal_killer", name: "Phantasmal Killer", level: 4, school: "illusion", classes: ["wizard"],
@@ -1404,6 +1531,132 @@ export const SPELLS: Record<SpellKey, Spell> = {
     range: "touch", duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "ward",
     concentration: { spell: "barkskin", rounds: 600 },
     description: "The willing creature's AC cannot be lower than 16 until the spell ends.",
+  },
+  arcane_hand: {
+    key: "arcane_hand", name: "Arcane Hand", level: 5, school: "evocation", classes: ["wizard"],
+    range: "120 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "utility",
+    concentration: { spell: "arcane_hand", rounds: 10 },
+    description: "Create a hand of force. Move and command it on casting and as a bonus action: strike, push, grasp, crush, or interpose.",
+  },
+  compulsion: {
+    key: "compulsion", name: "Compulsion", level: 4, school: "enchantment", classes: ["bard"],
+    range: "30 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "condition", requiresSight: true,
+    group: { kind: "selected", count: 100 }, saveAbility: "wis", condition: { spell: "compulsion", default: "compelled" },
+    concentration: { spell: "compulsion", rounds: 10 },
+    description: "Choose creatures you can see that can hear you. Use a bonus action to direct affected creatures to move on their next turn.",
+  },
+  delayed_blast_fireball: {
+    key: "delayed_blast_fireball", name: "Delayed Blast Fireball", level: 7, school: "evocation", classes: ["sorcerer", "wizard"],
+    range: "150 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward",
+    areaRadiusFeet: 20, areaEffect: { spell: "delayed_blast_fireball", rounds: 10 },
+    concentration: { spell: "delayed_blast_fireball", rounds: 10 }, saveAbility: "dex", halfOnSave: true,
+    damage: "12d6", damageType: "fire", upcastDice: 1,
+    description: "Place a glowing bead that gains 1d6 fire damage at the end of each of your turns and explodes when concentration ends.",
+  },
+  earthquake: {
+    key: "earthquake", name: "Earthquake", level: 8, school: "evocation", classes: ["cleric", "druid", "sorcerer"],
+    range: "500 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward", requiresSight: true,
+    areaRadiusFeet: 100, areaEffect: { spell: "earthquake", rounds: 10 }, concentration: { spell: "earthquake", rounds: 10 }, saveAbility: "dex",
+    description: "Shake a 100-foot area of ground into difficult terrain, knocking creatures prone and disrupting concentration.",
+  },
+  prismatic_spray: {
+    key: "prismatic_spray", name: "Prismatic Spray", level: 7, school: "evocation", classes: ["sorcerer", "wizard"],
+    range: "self", duration: "Instantaneous", castingTime: "action", resolution: "save", saveAbility: "dex",
+    directionalArea: { shape: "cone", length: 60 }, halfOnSave: true,
+    description: "A 60-foot cone hits each creature with one or two randomly determined rays of damage, petrification, or planar exile.",
+  },
+  reverse_gravity: {
+    key: "reverse_gravity", name: "Reverse Gravity", level: 7, school: "transmutation", classes: ["druid", "sorcerer", "wizard"],
+    range: "100 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward",
+    areaRadiusFeet: 50, areaEffect: { spell: "reverse_gravity", rounds: 10 }, concentration: { spell: "reverse_gravity", rounds: 10 }, saveAbility: "dex",
+    description: "Unanchored creatures fall upward, then fall back when the spell ends. Confirm reachable anchors and any ceiling with the DM.",
+  },
+  storm_of_vengeance: {
+    key: "storm_of_vengeance", name: "Storm of Vengeance", level: 9, school: "conjuration", classes: ["druid"],
+    range: "sight", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward", requiresSight: true,
+    areaRadiusFeet: 360, areaEffect: { spell: "storm_of_vengeance", rounds: 10 },
+    concentration: { spell: "storm_of_vengeance", rounds: 10 }, saveAbility: "con",
+    description: "A vast storm escalates through thunder, acid rain, chosen lightning strikes, hail, and freezing wind.",
+  },
+  telekinesis: {
+    key: "telekinesis", name: "Telekinesis", level: 5, school: "transmutation", classes: ["sorcerer", "wizard"],
+    range: "60 feet", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "utility", requiresSight: true,
+    concentration: { spell: "telekinesis", rounds: 100 },
+    description: "Contest the Strength of a Huge or smaller creature to move it up to 30 feet and restrain it until the end of your next turn.",
+  },
+  time_stop: {
+    key: "time_stop", name: "Time Stop", level: 9, school: "transmutation", classes: ["sorcerer", "wizard"],
+    range: "self", duration: "Instantaneous", castingTime: "action", resolution: "ward",
+    description: "Take 1d4 + 1 extra turns without advancing initiative. The effect ends when you affect another creature.",
+  },
+  wall_of_ice: {
+    key: "wall_of_ice", name: "Wall of Ice", level: 6, school: "evocation", classes: ["wizard"],
+    range: "120 feet", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "ward",
+    areaShape: { kind: "wall", length: 100 }, areaEffect: { spell: "wall_of_ice", rounds: 100 },
+    concentration: { spell: "wall_of_ice", rounds: 100 }, saveAbility: "dex", halfOnSave: true,
+    damage: "10d6", damageType: "cold", upcastDice: 2,
+    description: "Build a breakable wall that damages creatures it displaces. Breached panels leave a sheet of damaging frigid air.",
+  },
+  sanctuary: {
+    key: "sanctuary", name: "Sanctuary", level: 1, school: "abjuration", classes: ["cleric"],
+    range: "30 feet", duration: "1 minute", castingTime: "bonus action", resolution: "ward",
+    description: "Ward a creature against direct attacks and harmful spells unless the attacker passes a Wisdom save.",
+  },
+  warding_bond: {
+    key: "warding_bond", name: "Warding Bond", level: 2, school: "abjuration", classes: ["cleric"],
+    range: "touch", duration: "1 hour", castingTime: "action", resolution: "ward",
+    description: "While within 60 feet, the other creature gains +1 AC and saves and resistance to damage. The caster shares its damage.",
+  },
+  dispel_evil_and_good: {
+    key: "dispel_evil_and_good", name: "Dispel Evil and Good", level: 5, school: "abjuration", classes: ["cleric", "paladin"],
+    range: "self", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward",
+    concentration: { spell: "dispel_evil_and_good", rounds: 10 },
+    description: "Celestials, elementals, fey, fiends, and undead have disadvantage attacking you. End the ward to break an enchantment or dismiss an outsider.",
+  },
+  holy_aura: {
+    key: "holy_aura", name: "Holy Aura", level: 8, school: "abjuration", classes: ["cleric"],
+    range: "30 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward",
+    group: { kind: "selected", count: 100 }, concentration: { spell: "holy_aura", rounds: 10 },
+    description: "Choose nearby creatures. They gain advantage on saves, attacks against them have disadvantage, and fiends and undead risk blindness on melee hits.",
+  },
+  resilient_sphere: {
+    key: "resilient_sphere", name: "Resilient Sphere", level: 4, school: "evocation", classes: ["wizard"],
+    range: "30 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward",
+    concentration: { spell: "resilient_sphere", rounds: 10 }, saveAbility: "dex",
+    description: "Enclose a Large or smaller creature in a force sphere. An unwilling target can make a Dexterity save.",
+  },
+  antilife_shell: {
+    key: "antilife_shell", name: "Antilife Shell", level: 5, school: "abjuration", classes: ["druid"],
+    range: "self", duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "ward",
+    concentration: { spell: "antilife_shell", rounds: 600 },
+    description: "A moving 10-foot barrier keeps living creatures from crossing it or reaching through it with ordinary melee attacks.",
+  },
+  globe_of_invulnerability: {
+    key: "globe_of_invulnerability", name: "Globe of Invulnerability", level: 6, school: "abjuration", classes: ["sorcerer", "wizard"],
+    range: "self", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "ward",
+    areaRadiusFeet: 10, areaEffect: { spell: "globe_of_invulnerability", rounds: 10 },
+    concentration: { spell: "globe_of_invulnerability", rounds: 10 },
+    description: "A stationary globe blocks spells cast outside it of 5th level or lower. A higher slot raises the threshold.",
+  },
+  wall_of_force: {
+    key: "wall_of_force", name: "Wall of Force", level: 5, school: "evocation", classes: ["wizard"],
+    range: "120 feet", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "ward",
+    areaShape: { kind: "wall", length: 100 }, areaEffect: { spell: "wall_of_force", rounds: 100 },
+    concentration: { spell: "wall_of_force", rounds: 100 },
+    description: "An invisible wall blocks creatures and effects. Dispel Magic cannot remove it; Disintegrate destroys it.",
+  },
+  forcecage: {
+    key: "forcecage", name: "Forcecage", level: 7, school: "evocation", classes: ["bard", "warlock", "wizard"],
+    range: "100 feet", duration: "1 hour", castingTime: "action", resolution: "ward",
+    areaRadiusFeet: 5, areaEffect: { spell: "forcecage", rounds: 600 },
+    description: "Enclose a zone in a solid force box. Magical travel through it requires a Charisma save.",
+  },
+  wall_of_stone: {
+    key: "wall_of_stone", name: "Wall of Stone", level: 5, school: "evocation", classes: ["druid", "sorcerer", "wizard"],
+    range: "120 feet", duration: "Concentration, up to 10 minutes", castingTime: "action", resolution: "ward",
+    areaShape: { kind: "wall", length: 100 }, areaEffect: { spell: "wall_of_stone", rounds: 100 },
+    concentration: { spell: "wall_of_stone", rounds: 100 },
+    description: "Create a stone wall joined to solid stone. It becomes permanent if concentration lasts for the full duration.",
   },
   protection_from_evil_and_good: {
     key: "protection_from_evil_and_good", name: "Protection from Evil and Good", level: 1, school: "abjuration",
@@ -1968,7 +2221,7 @@ export const SPELLS: Record<SpellKey, Spell> = {
   heal: {
     key: "heal", name: "Heal", level: 6, school: "evocation",
     classes: ["cleric", "druid"], castingTime: "action", range: "60 feet", requiresSight: true,
-    duration: "Instantaneous", resolution: "heal", fixedHealing: { amount: 70, perSlot: 10 }, restores: ["blinded", "deafened", "diseased"],
+    duration: "Instantaneous", resolution: "heal", fixedHealing: { amount: 70, perSlot: 10 }, restores: ["blinded", "deafened", "diseased", "feebleminded"],
     description: "Restore 70 hit points and end blindness and deafness. Add 10 hit points per higher slot. Undead and constructs are unaffected.",
   },
   protection_from_poison: {

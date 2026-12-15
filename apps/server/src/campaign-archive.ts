@@ -52,7 +52,7 @@ import {
 } from "@dnd/shared";
 import { EMPTY_BODY_KI_COST, FLEXIBLE_CASTING_COSTS, SPELLS, allowedFightingStyles, attackHits, canDualWield, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, combatClassFeatures, divineSmiteSlots, expertiseLimit, fightingStyleLimit, isChampion, kiRemaining, monsterStats, mysticArcanumSpells, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, sorceryPointLimit, spellAreaZoneIds, spellSlotCapacity, spendWeaponAttack, stunningStrikeDC, validCantripSelection, weaponForEquipment, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
 import { z } from "zod";
-import { directionalAreaZoneIds, isSustainedConcentration, spellAreaNeedsDc, validStoredWall } from "@dnd/rules-engine";
+import { directionalAreaZoneIds, encounterDistance, isSustainedConcentration, spellAreaNeedsDc, validStoredWall } from "@dnd/rules-engine";
 import {
   getCharacters,
   getCombat,
@@ -74,6 +74,12 @@ import { explorationDurationMinutes, explorationTargetError, permanentMajorImage
 import { influenceError, validInfluenceState } from "./influence-spells";
 import { enduringEnchantment } from "./scene-enchantments";
 import { validSceneMagic } from "./scene-magic";
+import { validControlCondition } from "@dnd/rules-engine";
+import { SummonedCombatantSchema } from "@dnd/shared";
+import { summonProfileOptions, turnsHostile, undeadSummon } from "@dnd/rules-engine";
+import { TimeStopSchema } from "@dnd/shared";
+import { wallPanelMax } from "@dnd/rules-engine";
+import { validJournalSummons } from "./summon-journal";
 import { keepsPhysicalResult, validEnvironmentEffect } from "./environment-spells";
 import { planarStateError } from "./planar-spells";
 import { validRecoveryEffect } from "./recovery-spells";
@@ -156,10 +162,12 @@ const ArchiveSchema = z.object({
     spellAreas: z.array(SpellAreaSchema).max(100).optional(),
     pendingShield: PendingShieldReactionSchema.optional(),
     pendingReaction: PendingCombatReactionSchema.optional(),
+    timeStop: TimeStopSchema.optional(),
     combatants: z.array(z.object({
       id,
       name: z.string(),
       kind: z.enum(["pc", "monster"]),
+      strengthScore: z.number().int().min(1).max(30).optional(),
       playerId: id.nullable().optional(),
       monsterKind: z.string().optional(),
       breathSpent: z.boolean().optional(),
@@ -202,7 +210,8 @@ const ArchiveSchema = z.object({
       healingTouchSpent: z.number().int().positive().max(4).optional(),
       shriek: z.object({ tail: z.number().int().min(0).max(3).optional() }).optional(),
       bloodDrain: z.object({ targetId: z.string().min(1), drained: z.number().int().min(0).max(9) }).optional(),
-      spellConditions: z.array(SpellConditionSchema).max(100).optional(),
+       spellConditions: z.array(SpellConditionSchema).max(100).optional(),
+       summoned: SummonedCombatantSchema.optional(),
       heroism: z.array(HeroismEffectSchema).max(100).optional(),
       temporaryHp: TemporaryHitPointsSchema.optional(),
       surprised: z.boolean().optional(),
@@ -319,7 +328,8 @@ function hasValidLinks(archive: Archive): boolean {
       const permanent = effect.expiresMinute === null;
       const permanentImage = permanentMajorImage(spell, effect.slotLevel);
          const triggeredSymbol = effect.sceneMagicState?.kind === "symbol";
-         const indefinite = Boolean((exploration?.untilDispelled && !triggeredSymbol) || permanentImage || spell.key === "clone" || effect.dreamStatus === "nightmare" ||
+         const indefinite = Boolean((exploration?.untilDispelled && !triggeredSymbol) || permanentImage || spell.key === "clone" ||
+          undeadSummon(spell.key) || effect.dreamStatus === "nightmare" ||
           enduringEnchantment(spell.key, effect.slotLevel, effect.memoryCommitted) ||
          (effect.environment?.spell === "plant_growth" && effect.environment.mode === "overgrow"));
         const duration = triggeredSymbol ? 10 : explorationDurationMinutes(spell, effect.slotLevel, effect.construction, effect.environment, effect.planar);
@@ -331,12 +341,13 @@ function hasValidLinks(archive: Archive): boolean {
            : indefinite || !duration || effect.expiresMinute - now > duration) ||
         (effect.slotLevel !== undefined && (effect.slotLevel <= spell.level ||
            (caster && effect.slotLevel > maxSpellLevelFor(caster.className, caster.level)))) ||
-          Boolean(effect.concentration) !== Boolean(exploration.concentration && !permanentImage && !effect.memoryCommitted) ||
+           Boolean(effect.concentration) !== Boolean(exploration.concentration && !permanentImage && !effect.memoryCommitted && !effect.summonsHostile) ||
         Boolean(effect.alarm) !== (spell.key === "alarm") || (effect.loadPounds !== undefined && spell.key !== "floating_disk") ||
         Boolean(explorationTargetError(spell, effect) || constructionError(spell, effect.construction, effect.slotLevel)) ||
          Boolean(travelError(spell, effect.travel)) || travelHeroIds(effect.travel).some((id) => !charactersById.has(id)) ||
            !validInfluenceState(effect, now) ||
            !validSceneMagic(effect, now) ||
+           !validJournalSummons(effect, now) ||
           !validEnvironmentEffect(effect, progress, now) ||
           planarStateError(effect, charactersById, now) ||
           !validRecoveryEffect(effect, charactersById, now) ||
@@ -348,7 +359,8 @@ function hasValidLinks(archive: Archive): boolean {
         (effect.suppressedUntilMinute !== undefined && (effect.spell !== "arcane_lock" || effect.suppressedUntilMinute - now > 10)) ||
         (effect.wardTargetId !== undefined && !charactersById.has(effect.wardTargetId)) ||
         (effect.areaId !== null && (!exploration.anchored || !archive.play?.plan?.areas.some(({ id }) => id === effect.areaId)));
-    }) || new Set(effects.filter(({ concentration }) => concentration).map(({ casterId }) => casterId)).size !==
+     }) || !uniqueIds(effects.flatMap(({ summons }) => summons ?? [])) ||
+       new Set(effects.filter(({ concentration }) => concentration).map(({ casterId }) => casterId)).size !==
       effects.filter(({ concentration }) => concentration).length) return false;
     const renewals = progress.sanctumRenewals ?? [];
     if (renewals.some((entry) => {
@@ -476,7 +488,26 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat?.combatants.some(({ id, timedEffects }) => timedEffects?.some(({ sourceId, spell, endsAtTurnEnd, slotLevel, expiresRound }) =>
      (endsAtTurnEnd && spell !== "chill_touch" && spell !== "haste") ||
      (spell === "blink" && (sourceId !== id || !slotLevel || slotLevel < 3 || expiresRound < combat.round || expiresRound > combat.round + 10)) ||
-     (spell === "haste" && !endsAtTurnEnd) || !combat.combatants.some(({ id }) => id === sourceId)))) return false;
+      (spell === "haste" && !endsAtTurnEnd) || !combat.combatants.some(({ id }) => id === sourceId)))) return false;
+  if (combat) {
+    const linked = new Set<string>();
+    for (const actor of combat.combatants) {
+      const effects = actor.timedEffects ?? [];
+      if (effects.filter(({ spell }) => spell === "sanctuary").length > 1) return false;
+      for (const effect of effects) {
+        const source = combat.combatants.find(({ id }) => id === effect.sourceId);
+        if (effect.spell === "warding_bond") {
+          if (linked.has(actor.id) || linked.has(effect.sourceId) || actor.id === effect.sourceId || !source?.hp ||
+            source.withdrawn || actor.withdrawn || (encounterDistance(combat, source, actor) ?? 0) > 60) return false;
+          linked.add(actor.id);
+          linked.add(effect.sourceId);
+        }
+        if ((effect.spell === "holy_aura" || effect.spell === "holy_aura_blindness") &&
+          (source?.concentration?.spell !== "holy_aura" || source.concentration.id !== effect.concentrationId ||
+            source.concentration.expiresRound !== effect.expiresRound)) return false;
+      }
+    }
+  }
   if (combat?.combatants.some(({ id, kind, resurrectionPenalty, spiritualWeapon }) => {
     const character = charactersById.get(id);
     if (resurrectionPenalty !== undefined && (kind !== "pc" || character?.supplies?.resurrectionPenalty !== resurrectionPenalty)) return true;
@@ -513,7 +544,17 @@ function hasValidLinks(archive: Archive): boolean {
     const gustZones = area.spell === "gust_of_wind" && aim && combat.layout
       ? directionalAreaZoneIds(combat.layout, area.originId, aim, SPELLS.gust_of_wind.directionalArea!) : undefined;
     const zones = gustZones ? gustZones.length ? gustZones : [area.originId] : spellAreaZoneIds(combat, area.originId, spell, area.slotLevel);
-    return !combat.layout?.zones.some(({ id }) => id === area.originId) || area.expiresRound <= combat.round ||
+     return !combat.layout?.zones.some(({ id }) => id === area.originId) ||
+       (!area.permanent && (area.spell === "wall_of_stone" ? area.expiresRound < combat.round : area.expiresRound <= combat.round)) ||
+       (area.permanent && area.spell !== "wall_of_stone") || Boolean(area.cageForm) !== (area.spell === "forcecage") ||
+       (area.panelDamage !== undefined && (!["wall_of_stone", "wall_of_ice"].includes(area.spell) || Object.keys(area.panelDamage).length === 0 ||
+         Object.entries(area.panelDamage).some(([id, damage]) => !area.zoneIds.includes(id) || damage > wallPanelMax(area.spell)))) ||
+       (area.charge !== undefined && area.spell !== "delayed_blast_fireball") ||
+       ((area.anchorIds !== undefined || area.ceilingFeet !== undefined) && area.spell !== "reverse_gravity") ||
+       (area.lightningIds !== undefined && area.spell !== "storm_of_vengeance") ||
+       (area.castZoneId !== undefined && !combat.layout?.zones.some(({ id }) => id === area.castZoneId)) ||
+       [area.anchorIds, area.lightningIds].some((ids) => ids && (new Set(ids).size !== ids.length ||
+         ids.some((id) => !combat.combatants.some((actor) => actor.id === id)))) ||
        area.slotLevel < spell.level || (spell.areaShape?.kind === "wall" ? !validStoredWall(combat, spell, area)
          : zones.length !== area.zoneIds.length || new Set(area.zoneIds).size !== zones.length || area.zoneIds.some((zone) => !zones.includes(zone))) ||
         (area.spell === "gust_of_wind" && area.zoneIds.some((id, index) => id !== zones[index])) ||
@@ -526,18 +567,36 @@ function hasValidLinks(archive: Archive): boolean {
        (area.spell === "flaming_sphere" && area.originId !== aim) ||
       (area.exemptIds && (new Set(area.exemptIds).size !== area.exemptIds.length ||
         area.exemptIds.some((id) => !combat.combatants.some((actor) => actor.id === id)))) ||
-      Boolean(area.concentrationId) !== Boolean(spell.concentration) ||
+       Boolean(area.concentrationId) !== Boolean(spell.concentration && !area.permanent) ||
       (area.concentrationId !== undefined && (source?.concentration?.id !== area.concentrationId ||
         source.concentration.spell !== area.spell || source.concentration.expiresRound !== area.expiresRound));
   })) return false;
-  if (combat?.combatants.some((actor) => actor.spellConditions?.some((effect) => {
+   if (combat?.timeStop && (!combat.active || combat.combatants[combat.turnIndex]?.id !== combat.timeStop.casterId ||
+     (combat.timeStop.originId && !combat.layout?.zones.some(({ id }) => id === combat.timeStop?.originId)))) return false;
+   if (combat?.combatants.some((actor) => actor.spellConditions?.some((effect) => {
+     const control = validControlCondition(combat, actor, effect);
+     if (control !== undefined) return !control;
     if (effect.spell === "sleep" || effect.spell === "color_spray") {
       return effect.condition !== (effect.spell === "sleep" ? "unconscious" : "blinded") ||
         effect.concentrationId !== undefined || effect.expiresRound === undefined ||
         effect.dc !== undefined || effect.saveModifier !== undefined;
     }
      const source = combat.combatants.find(({ id }) => id === effect.sourceId);
-     const definition = SPELLS[effect.spell].condition;
+      const definition = SPELLS[effect.spell].condition;
+      if (effect.spell === "prismatic_spray") return !source || Boolean(effect.concentrationId) || !effect.dc ||
+        (effect.condition === "blinded" ? effect.expiresRound === undefined || Boolean(effect.progress) :
+          !effect.progress || effect.expiresRound !== undefined || effect.saveModifier === undefined ||
+          effect.condition !== (effect.progress.failures === 3 ? "petrified" : "restrained"));
+      if (effect.spell === "storm_of_vengeance") return !source || effect.condition !== "deafened" ||
+        effect.expiresRound === undefined || Boolean(effect.concentrationId);
+      if (["compulsion", "reverse_gravity", "telekinesis", "arcane_hand"].includes(effect.spell)) {
+        if (!effect.concentrationId || source?.concentration?.id !== effect.concentrationId || source.concentration.spell !== effect.spell) return true;
+        if (effect.spell === "compulsion") return effect.condition !== "compelled" || !effect.dc || effect.saveModifier === undefined;
+        if (effect.spell === "reverse_gravity") return effect.condition !== "suspended" || !combat.spellAreas?.some(({ concentrationId, zoneIds }) =>
+          concentrationId === effect.concentrationId && actor.zoneId && zoneIds.includes(actor.zoneId));
+        return effect.spell === "arcane_hand" ? effect.condition !== "grappled" || source.concentration.hand?.targetId !== actor.id :
+          effect.condition !== "restrained" || effect.expiresRound === undefined || effect.expiresRound > combat.round + 1;
+      }
      if (effect.spell === "sunbeam") {
        return effect.condition !== "blinded" || effect.concentrationId !== undefined ||
          effect.expiresRound === undefined || effect.expiresRound > combat.round + 1;
@@ -600,6 +659,19 @@ function hasValidLinks(archive: Archive): boolean {
       !combat.combatants.some(({ id }) => id === turning.sourceId) ||
       turning.expiresRound < combat.round || turning.expiresRound > combat.round + 10;
   })) return false;
+  const control = combat?.turn?.control;
+  if (combat && control) {
+    const actor = combat.combatants[combat.turnIndex];
+    if (!actor) return false;
+    if (control.kind === "command" && !actor.spellConditions?.some((effect) => effect.spell === "command" &&
+      effect.startsRound === combat.round && effect.sourceId === control.sourceId && effect.command === control.word)) return false;
+    if (control.kind === "confusion") {
+      if ((control.direction !== undefined) !== (control.roll === 1) ||
+        (control.previousZone && !combat.layout?.zones.some(({ id }) => id === control.previousZone))) return false;
+      if (control.targetId && (![7, 8].includes(control.roll) || control.targetId === actor.id ||
+        !combat.combatants.some(({ id }) => id === control.targetId))) return false;
+    }
+  }
    if (combat?.turn?.turnedUndeadFlight) {
      const mover = combat.combatants[combat.turnIndex];
      if (mover?.kind !== "monster" || !combat.turn.dashed || combat.turn.action !== "other") return false;
@@ -746,6 +818,25 @@ function hasValidLinks(archive: Archive): boolean {
 
   return !combat || (
     uniqueIds(combat.combatants) &&
+    new Set(combat.combatants.flatMap(({ summoned }) => summoned ? [summoned.memberId] : [])).size ===
+      combat.combatants.filter(({ summoned }) => summoned).length &&
+    combat.combatants.every((actor) => {
+      const summon = actor.summoned;
+      if (!summon) return true;
+      const source = combat.combatants.find(({ id }) => id === summon.casterId);
+      const focus = source?.concentration;
+      const undead = undeadSummon(summon.spell);
+      const profile = monsterStats(actor);
+      const order = summon.order;
+      return actor.kind === "monster" && !actor.playerId && Boolean(profile) &&
+        (actor.withdrawn || summon.hostile || source?.kind === "pc") &&
+        (summon.object ? summon.spell === "animate_objects" && !actor.monsterKind :
+          summon.spell !== "animate_objects" && summonProfileOptions(summon.spell, focus?.slotLevel ?? 9).some(({ key }) => key === actor.monsterKind)) &&
+        (!summon.hostile || (turnsHostile(summon.spell) && !summon.concentrationId)) &&
+        (undead === (summon.expiresRound === undefined)) &&
+        (undead || Boolean(actor.withdrawn || summon.hostile || (focus && focus.id === summon.concentrationId && focus.spell === summon.spell))) &&
+        (order?.kind !== "move" || Boolean(combat.layout?.zones.some(({ id }) => id === order.zoneId)));
+    }) &&
     (!combat.active || combat.combatants.every((actor) => {
       if (actor.lineage === undefined && actor.relentlessEnduranceSpent === undefined) return true;
       const character = charactersById.get(actor.id);
@@ -753,10 +844,10 @@ function hasValidLinks(archive: Archive): boolean {
         (actor.lineage === undefined || JSON.stringify(actor.lineage) === JSON.stringify(character.lineage ?? null)) &&
         (!actor.relentlessEnduranceSpent || Boolean(character.supplies?.relentlessEnduranceSpent));
     })) &&
-     combat.combatants.every(({ hp, maxHp, kind, life, rage, inspiration, id, aid, wildShape }) =>
+      combat.combatants.every(({ hp, maxHp, kind, life, rage, inspiration, id, aid, wildShape, summoned }) =>
        hp <= maxHp && (!life || (hp === 0 && kind === "pc")) &&
-       (!aid || (kind === "pc" && aid.expiresRound > combat.round && (wildShape?.normalMaxHp ?? maxHp) > aid.amount &&
-         (!combat.active || (wildShape?.normalMaxHp ?? maxHp) === (charactersById.get(id)?.maxHp ?? 0) + aid.amount))) &&
+       (!aid || ((kind === "pc" || summoned) && aid.expiresRound > combat.round && (wildShape?.normalMaxHp ?? maxHp) > aid.amount &&
+         (!combat.active || summoned || (wildShape?.normalMaxHp ?? maxHp) === (charactersById.get(id)?.maxHp ?? 0) + aid.amount))) &&
       (!rage || (kind === "pc" && hp > 0 && (!combat.active || charactersById.get(id)?.className === "barbarian"))) &&
       (!inspiration || kind === "pc"),
     ) &&
@@ -799,7 +890,13 @@ function hasValidLinks(archive: Archive): boolean {
        const { concentration } = actor;
        if (actor.conditions.includes("blink ethereal") && !actor.timedEffects?.some(({ spell }) => spell === "blink")) return false;
        if (concentration && Boolean(concentration.sustained) !== isSustainedConcentration(concentration.spell)) return false;
-       const focus = concentration?.sustained;
+        const focus = concentration?.sustained;
+        if (concentration && (Boolean(concentration.hand) !== (concentration.spell === "arcane_hand") ||
+          (concentration.directionZoneId && (concentration.spell !== "compulsion" ||
+            !combat.layout?.zones.some(({ id }) => id === concentration.directionZoneId))))) return false;
+        const hand = concentration?.hand;
+        if (hand && (hand.hp > actor.maxHp || !combat.layout?.zones.some(({ id }) => id === hand.zoneId) ||
+          Boolean(hand.mode) !== Boolean(hand.targetId) || (hand.targetId && !combat.combatants.some(({ id }) => id === hand.targetId)))) return false;
        if (focus && concentration) {
          const { spell, slotLevel } = concentration;
          const zoned = ["arcane_sword", "call_lightning", "sunbeam", "flaming_sphere", "gust_of_wind"].includes(spell);
@@ -821,16 +918,19 @@ function hasValidLinks(archive: Archive): boolean {
           target.heroism?.some(({ concentrationId }) => concentrationId === concentration.id))
            : concentration.spell === "shield_of_faith" || concentration.spell === "protection_from_energy" || concentration.spell === "true_strike" ||
               concentration.spell === "guidance" || concentration.spell === "resistance" || concentration.spell === "hunters_mark" ||
-               concentration.spell === "barkskin" || concentration.spell === "protection_from_evil_and_good" || concentration.spell === "stoneskin"
+                concentration.spell === "barkskin" || concentration.spell === "protection_from_evil_and_good" || concentration.spell === "stoneskin" ||
+                concentration.spell === "resilient_sphere"
           ? combat.combatants.some(({ id }) => id === concentration.targetId)
            : concentration.spell === "heat_metal" ? combat.combatants.some(({ id }) => id === concentration.targetId)
                 : SPELLS[concentration.spell].areaEffect ? concentration.targetId === actor.id &&
                 combat.spellAreas?.some((area) => area.concentrationId === concentration.id)
               : isSustainedConcentration(concentration.spell) ? concentration.targetId === actor.id
              : concentration.spell === "hold_person" || concentration.spell === "hold_monster" || concentration.spell === "bless" ||
-              concentration.spell === "bane" || concentration.spell === "ray_of_enfeeblement" ||
+               concentration.spell === "bane" || concentration.spell === "ray_of_enfeeblement" || concentration.spell === "compulsion" ||
               concentration.spell === "hideous_laughter" || concentration.spell === "slow" || concentration.spell === "fear" ||
-              concentration.spell === "phantasmal_killer" ||
+               concentration.spell === "phantasmal_killer" || concentration.spell === "confusion" ||
+               concentration.spell === "weird" || concentration.spell === "flesh_to_stone" ||
+               (concentration.spell === "branding_smite" && concentration.targetId !== actor.id) ||
               SPELLS[concentration.spell].condition?.noRepeatSave
             ? combat.combatants.some((target) => target.id === concentration.targetId &&
               target.spellConditions?.some((effect) => effect.sourceId === actor.id && effect.concentrationId === concentration.id))
@@ -890,6 +990,7 @@ export function importCampaign(input: unknown) {
     const concentrationIds = new Map(archive.combat?.combatants.flatMap(({ concentration }) =>
       concentration ? [[concentration.id, newId()] as const] : []));
     const turnId = newId();
+    const control = archive.combat?.turn?.control;
     const combat = archive.combat && {
       ...archive.combat,
       ...(archive.combat.turn && {
@@ -903,7 +1004,9 @@ export function importCampaign(input: unknown) {
                   spell === "guardian_of_faith" && entry.concentrationId === `guardian:${originId}`) ? entry.concentrationId : undefined);
              return targetId && concentrationId ? [{ targetId, concentrationId }] : [];
            }),
-          ...(archive.combat.turn.proposal && { proposal: { ...archive.combat.turn.proposal, id: newId() } }),
+           ...(archive.combat.turn.proposal && { proposal: { ...archive.combat.turn.proposal, id: newId() } }),
+           control: control?.kind === "command" ? { ...control, sourceId: combatantIds.get(control.sourceId)! } :
+             control?.kind === "confusion" && control.targetId ? { ...control, targetId: combatantIds.get(control.targetId)! } : control,
           ...(archive.combat.turn.opportunityPassed && {
             opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
           }),
@@ -952,11 +1055,22 @@ export function importCampaign(input: unknown) {
       spellAreas: archive.combat.spellAreas?.map((area) => ({ ...area,
         sourceId: combatantIds.get(area.sourceId) ?? area.sourceId,
         concentrationId: area.concentrationId ? concentrationIds.get(area.concentrationId)! : undefined,
-        exemptIds: area.exemptIds?.map((id) => combatantIds.get(id)!),
-      })),
+         exemptIds: area.exemptIds?.map((id) => combatantIds.get(id)!),
+         anchorIds: area.anchorIds?.map((id) => combatantIds.get(id)!),
+         lightningIds: area.lightningIds?.map((id) => combatantIds.get(id)!),
+       })),
+       timeStop: archive.combat.timeStop ? { ...archive.combat.timeStop, casterId: combatantIds.get(archive.combat.timeStop.casterId)! } : undefined,
       combatants: archive.combat.combatants.map((combatant) => ({
          ...combatant,
-         id: combatantIds.get(combatant.id)!,
+          id: combatantIds.get(combatant.id)!,
+          summoned: combatant.summoned ? {
+            ...combatant.summoned, casterId: combatantIds.get(combatant.summoned.casterId) ?? combatant.summoned.casterId,
+            concentrationId: combatant.summoned.concentrationId ? concentrationIds.get(combatant.summoned.concentrationId) : undefined,
+            order: combatant.summoned.order?.kind === "attack"
+              ? combatantIds.has(combatant.summoned.order.targetId)
+                 ? { kind: "attack" as const, targetId: combatantIds.get(combatant.summoned.order.targetId)! } : undefined
+              : combatant.summoned.order,
+          } : undefined,
          huntersMarkTurnId: combatant.huntersMarkTurnId && combatant.huntersMarkTurnId === archive.combat?.turn?.id ? turnId : undefined,
          hydra: combatant.hydra ? { ...combatant.hydra,
            damageTurnId: combatant.hydra.damageTurnId && combatant.hydra.damageTurnId === archive.combat?.turn?.id ? turnId : undefined,
@@ -972,7 +1086,8 @@ export function importCampaign(input: unknown) {
            ? { ...combatant.turnedUndead, sourceId: combatantIds.get(combatant.turnedUndead.sourceId)! }
            : undefined,
          kiStuns: combatant.kiStuns?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
-         timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
+          timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)!,
+            concentrationId: effect.concentrationId ? concentrationIds.get(effect.concentrationId) : undefined })),
          monsterAilments: combatant.monsterAilments?.map((effect) => ({
            ...effect, ...(effect.sourceId && { sourceId: combatantIds.get(effect.sourceId)! }),
          })),
@@ -998,7 +1113,9 @@ export function importCampaign(input: unknown) {
           ? { ...combatant.hiding, from: combatant.hiding.from.map((id) => combatantIds.get(id)!) }
           : undefined,
          concentration: combatant.concentration
-           ? { ...combatant.concentration, id: concentrationIds.get(combatant.concentration.id)!, targetId: combatantIds.get(combatant.concentration.targetId)!,
+            ? { ...combatant.concentration, id: concentrationIds.get(combatant.concentration.id)!, targetId: combatantIds.get(combatant.concentration.targetId)!,
+              hand: combatant.concentration.hand ? { ...combatant.concentration.hand,
+                targetId: combatant.concentration.hand.targetId ? combatantIds.get(combatant.concentration.hand.targetId) : undefined } : undefined,
              sustained: combatant.concentration.sustained && { ...combatant.concentration.sustained,
                initialTurnId: combatant.concentration.sustained.initialTurnId === archive.combat?.turn?.id ? turnId : undefined,
                resistedIds: combatant.concentration.sustained.resistedIds?.map((id) => combatantIds.get(id)!),

@@ -19,6 +19,8 @@ import PlanarJournal from "./PlanarJournal";
 import { CompanionJournal, RecoveryJournal } from "./RecoveryJournal";
 import EnchantmentJournal from "./EnchantmentJournal";
 import SceneMagicJournal from "./SceneMagicJournal";
+import SummonJournal from "./SummonJournal";
+import { undeadSummon } from "@dnd/rules-engine";
 
 interface Props {
   progress: CampaignPlayView["progress"];
@@ -201,6 +203,7 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
                     <EnchantmentJournal effect={effect} revision={revision} disabled={disabled} onUpdate={onUpdate} />
                     <SceneMagicJournal effect={effect} revision={revision} now={now} disabled={disabled} onUpdate={onUpdate}
                       inScene={effect.areaId === null || effect.areaId === progress.currentAreaId} />
+                    <SummonJournal effect={effect} revision={revision} now={now} disabled={disabled} onUpdate={onUpdate} />
                   {effect.influence && "image" in effect.influence && <p className="small">{effect.influence.image}</p>}
                   {effect.influence?.spell === "seeming" && <p className="small">{effect.influence.appearance}</p>}
                   {effect.influence && "course" in effect.influence &&
@@ -313,7 +316,8 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
                       <button type="submit" className="ghost-button" disabled={disabled}>Cross with Tree Stride</button>
                     </form>
                   )}
-                   {onUpdate && effect.spell !== "secret_chest" && effect.spell !== "heroes_feast" && !effect.memoryCommitted && <button type="button" className="ghost-button" disabled={disabled}
+                   {onUpdate && effect.spell !== "secret_chest" && effect.spell !== "heroes_feast" && !effect.memoryCommitted &&
+                     !undeadSummon(effect.spell) && !effect.summonsHostile && <button type="button" className="ghost-button" disabled={disabled}
                    onClick={() => void onUpdate({ kind: "end-exploration-spell", revision, effectId: effect.id })}>
                    {effect.spell === "plant_growth" || effect.spell === "create_food_and_water" ? "Remove recorded result" : `End ${SPELLS[effect.spell].name}`}
                 </button>}

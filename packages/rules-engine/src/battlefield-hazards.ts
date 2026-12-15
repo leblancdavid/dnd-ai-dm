@@ -8,11 +8,15 @@ import {
 import { abilityModifier, defaultRng, rollDice, type Rng, type Roll } from "./dice";
 import { clearPathsFrom, directionalAreaZoneIds, spellAreaAt, windWallBetween, zoneDistance } from "./encounter-layout";
 import { hasHalflingLuck } from "./lineages";
-import { hasFreedomOfMovement, hasPoisonImmunity, reconcileSpellConditions } from "./spell-conditions";
+import { combatConditions, hasFreedomOfMovement, hasPoisonImmunity, reconcileSpellConditions } from "./spell-conditions";
 import { SPELLS, spellDamageRoll } from "./spells";
 import { revertWildShape } from "./wild-shape";
+import { globeBlocks, reconcileDefensiveMagic, sphereAround } from "./defensive-magic";
 
 type Trigger = "cast" | "entry" | "start" | "end";
+export function stormPhase(state: CombatState, area: SpellArea) {
+  return area.spell === "storm_of_vengeance" ? 11 + state.round - area.expiresRound : 0;
+}
 const triggers: Partial<Record<SpellArea["spell"], readonly Trigger[]>> = {
   moonbeam: ["entry", "start"],
   spirit_guardians: ["entry", "start"],
@@ -30,13 +34,17 @@ const triggers: Partial<Record<SpellArea["spell"], readonly Trigger[]>> = {
   guardian_of_faith: ["entry"],
   flaming_sphere: ["cast", "end"],
   gust_of_wind: ["start"],
+  earthquake: ["cast", "start"],
+  reverse_gravity: ["cast", "entry"],
+  wall_of_ice: ["cast", "entry"],
+  storm_of_vengeance: ["cast"],
 };
 
 const gasHazards = new Set<SpellArea["spell"]>(["cloudkill", "incendiary_cloud", "stinking_cloud"]);
 
 export type HeroAreaSave = (target: Combatant, ability: Ability) => number;
 export type AreaEvent = {
-  spell: SpellArea["spell"] | "phantasmal_killer" | "blink";
+  spell: SpellArea["spell"] | "phantasmal_killer" | "weird" | "blink" | "prismatic_spray";
   targetId: string;
   name: string;
   summary: string;
@@ -46,7 +54,7 @@ export type AreaEvent = {
 };
 
 export function spellAreaNeedsDc(spell: SpellArea["spell"]): boolean {
-  return spell === "grease" || Object.hasOwn(triggers, spell);
+  return spell === "grease" || spell === "forcecage" || spell === "delayed_blast_fireball" || Object.hasOwn(triggers, spell);
 }
 
 export function areaContains(area: SpellArea, target: Combatant): boolean {
@@ -54,7 +62,7 @@ export function areaContains(area: SpellArea, target: Combatant): boolean {
     (area.spell !== "spirit_guardians" || (target.id !== area.sourceId && !area.exemptIds?.includes(target.id))));
 }
 
-function saveAgainstArea(state: CombatState, target: Combatant, ability: Ability, dc: number, rng: Rng,
+export function saveAgainstArea(state: CombatState, target: Combatant, ability: Ability, dc: number, rng: Rng,
   heroSave?: HeroAreaSave, mode = combatSaveMode(target, ability, "spell")) {
   const stats = monsterStats(target);
   const base = ability === "dex" || ability === "con" || ability === "wis" ? target.battlefieldSaves?.[ability] : undefined;
@@ -93,6 +101,9 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
   const spell = SPELLS[area.spell];
   const ability = spell.saveAbility;
   if (area.dc === undefined || !ability) return null;
+  if (area.spell === "earthquake" || area.spell === "reverse_gravity" || area.spell === "wall_of_ice" || area.spell === "storm_of_vengeance") {
+    return specialHazard(state, target, area, trigger, rng, heroSave);
+  }
   if (area.spell === "sleet_storm") return resolveSleet(state, target, area, trigger, rng, heroSave);
   const stats = monsterStats(target);
   if (area.spell === "web" && (hasFreedomOfMovement(target) || stats?.conditionImmunities?.includes("restrained") ||
@@ -160,14 +171,242 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
   return { updated, retching, event, pushedFeet: 0 };
 }
 
+function airborne(target: Combatant) {
+  return combatConditions(target).some((condition) => condition === "flying" || condition === "suspended") ||
+    Boolean(monsterStats(target)?.flySpeed && !combatConditions(target).includes("prone"));
+}
+
+function specialHazard(state: CombatState, target: Combatant, area: SpellArea, trigger: Trigger, rng: Rng, heroSave?: HeroAreaSave) {
+  let updated = target;
+  let save: AreaEvent["save"];
+  let damage: number | undefined;
+  let outcome: string;
+  const dc = area.dc!;
+  if (area.spell === "earthquake") {
+    if (airborne(target)) return null;
+    if (target.concentration && target.concentration.id !== area.concentrationId) {
+      const focus = saveAgainstArea(state, target, "con", dc, rng, heroSave);
+      save = focus.save;
+      updated = focus.success ? focus.target : { ...focus.target, concentration: undefined };
+    }
+    if (trigger === "start") {
+      if (updated.concentration === target.concentration) return null;
+      outcome = "loses concentration";
+    } else {
+      const dex = saveAgainstArea(state, updated, "dex", dc, rng, heroSave, combatSaveMode(updated, "dex", "prone", false, "prone", true));
+      save = dex.save;
+      updated = dex.success || monsterStats(updated)?.conditionImmunities?.includes("prone") ? dex.target :
+        { ...dex.target, conditions: [...new Set([...dex.target.conditions, "prone"])] };
+      outcome = `${dex.success ? "keeps their footing" : "is shaken"}${target.concentration && !updated.concentration ? " and loses concentration" : ""}`;
+    }
+  } else if (area.spell === "reverse_gravity") {
+    if (airborne(target) || !area.concentrationId) return null;
+    if (area.anchorIds?.includes(target.id)) {
+      const grab = saveAgainstArea(state, target, "dex", dc, rng, heroSave);
+      updated = grab.target;
+      save = grab.save;
+      if (grab.success) return { updated, retching: false, event: { spell: area.spell, targetId: target.id, name: target.name,
+        save, summary: `Reverse Gravity: ${target.name} grabs an anchor.` } };
+    }
+    if (area.ceilingFeet && area.ceilingFeet >= 10) {
+      const hit = resolveCombatDamage(updated, rollDice(Math.floor(area.ceilingFeet / 10), 6, 0, rng).total, false, rng, "bludgeoning", state);
+      updated = hit.target;
+      damage = hit.damage;
+    }
+    updated = applySpellCondition(updated, { spell: "reverse_gravity", condition: "suspended", sourceId: area.sourceId,
+      concentrationId: area.concentrationId });
+    outcome = `falls upward${damage !== undefined ? ` and takes ${damage} bludgeoning damage` : ""}`;
+  } else if (area.spell === "wall_of_ice") {
+    if (trigger !== "cast" && (!target.zoneId || area.panelDamage?.[target.zoneId] !== 30)) return null;
+    const ability = trigger === "cast" ? "dex" : "con";
+    const check = saveAgainstArea(state, target, ability, dc, rng, heroSave);
+    const dice = trigger === "cast" ? 10 + 2 * (area.slotLevel - 6) : 5 + area.slotLevel - 6;
+    const hit = resolveCombatDamage(check.target, damageForSavingThrow(check.target, ability, rollDice(dice, 6, 0, rng).total,
+      check.success, true), false, rng, "cold", state);
+    updated = hit.target;
+    damage = hit.damage;
+    save = check.save;
+    outcome = `takes ${damage} cold damage`;
+  } else {
+    const phase = stormPhase(state, area);
+    if (phase === 3 && !area.lightningIds?.includes(target.id)) return null;
+    const ability = phase === 1 ? "con" : phase === 3 ? "dex" : undefined;
+    const check = ability ? saveAgainstArea(state, target, ability, dc, rng, heroSave) : undefined;
+    const type = phase === 1 ? "thunder" : phase === 2 ? "acid" : phase === 3 ? "lightning" : phase === 4 ? "bludgeoning" : "cold";
+    const total = rollDice(phase === 3 ? 10 : phase === 1 || phase === 4 ? 2 : 1, 6, 0, rng).total;
+    const amount = ability ? damageForSavingThrow(check!.target, ability, total, check!.success, phase === 3) : total;
+    const hit = resolveCombatDamage(check?.target ?? target, amount, false, rng, type, state);
+    updated = hit.target;
+    damage = hit.damage;
+    save = check?.save;
+    if (phase === 1 && !check?.success && !monsterStats(target)?.conditionImmunities?.includes("deafened")) {
+      updated = applySpellCondition(updated, { spell: "storm_of_vengeance", condition: "deafened", sourceId: area.sourceId, expiresRound: state.round + 50 });
+    }
+    if (phase >= 5 && updated.concentration && damage === 0) {
+      const focus = saveAgainstArea(state, updated, "con", dc, rng, heroSave);
+      if (!focus.success) updated = { ...focus.target, concentration: undefined };
+    }
+    outcome = `takes ${damage} ${type} damage`;
+  }
+  return { updated, retching: false, event: { spell: area.spell, targetId: target.id, name: target.name,
+    save, damage, summary: `${SPELLS[area.spell].name}: ${target.name} ${outcome}.` } };
+}
+
+export function initialBattlefieldPulse(state: CombatState, area: SpellArea, rng: Rng, heroSave?: HeroAreaSave) {
+  if (!["earthquake", "reverse_gravity", "wall_of_ice", "storm_of_vengeance"].includes(area.spell)) return;
+  return specialBattlefieldPulse(state, area, "cast", rng, heroSave);
+}
+
+function specialBattlefieldPulse(state: CombatState, area: SpellArea, trigger: Trigger, rng: Rng, heroSave?: HeroAreaSave) {
+  const events: AreaEvent[] = [];
+  const combatants = state.combatants.map((target) => {
+    if (!areaContains(area, target) || sphereAround(state, target) || !isCombatTarget(target) ||
+      globeBlocks(state, area.castZoneId, target.zoneId, SPELLS[area.spell].level)) return target;
+    const impact = specialHazard(state, target, area, trigger, rng, heroSave);
+    if (impact) events.push(impact.event);
+    return impact?.updated ?? target;
+  });
+  return { state: { ...state, combatants }, events };
+}
+
+const withoutArea = (state: CombatState, area: SpellArea): CombatState => ({
+  ...state, spellAreas: state.spellAreas?.filter((entry) => entry !== area),
+  combatants: state.combatants.map((actor) => actor.concentration && actor.concentration.id === area.concentrationId
+    ? { ...actor, concentration: undefined } : actor),
+});
+const replaceActor = (state: CombatState, target: Combatant): CombatState => ({
+  ...state, combatants: state.combatants.map((actor) => actor.id === target.id ? target : actor),
+});
+
+export function detonateBead(state: CombatState, area: SpellArea, zoneId = area.originId, rng: Rng = defaultRng, heroSave?: HeroAreaSave) {
+  const zones = new Set(spellAreaZoneIds(state, zoneId, SPELLS.delayed_blast_fireball));
+  const total = rollDice(12 + area.slotLevel - 7 + (area.charge ?? 0), 6, 0, rng).total;
+  let next = withoutArea(state, area);
+  const events: AreaEvent[] = [];
+  for (const target of next.combatants) {
+    if (!target.zoneId || !zones.has(target.zoneId) || !isCombatTarget(target) || sphereAround(next, target)) continue;
+    const check = saveAgainstArea(next, target, "dex", area.dc!, rng, heroSave);
+    const hit = resolveCombatDamage(check.target, damageForSavingThrow(check.target, "dex", total, check.success, true), false, rng, "fire", next);
+    next = replaceActor(next, hit.target);
+    events.push({ spell: area.spell, targetId: target.id, name: target.name, save: check.save, damage: hit.damage,
+      summary: `Delayed Blast Fireball explodes: ${target.name} takes ${hit.damage} fire damage.` });
+  }
+  return { state: next, events };
+}
+
+/** These areas leave a final effect behind when their source stops maintaining them. */
+export function resolveEndingBattlefields(state: CombatState, concentrating: (actor: Combatant) => boolean, rng: Rng) {
+  let next = state;
+  while (true) {
+    const ended = next.spellAreas?.find((area) => (area.spell === "delayed_blast_fireball" || area.spell === "reverse_gravity") &&
+      (area.expiresRound <= next.round || !next.combatants.some((actor) => actor.id === area.sourceId &&
+        actor.concentration?.id === area.concentrationId && concentrating(actor))));
+    if (!ended) return next;
+    if (ended.spell === "delayed_blast_fireball") {
+      next = reconcileDefensiveMagic(detonateBead(next, ended, ended.originId, rng).state, rng);
+      continue;
+    }
+    next = withoutArea(next, ended);
+    for (const target of next.combatants) {
+      const lifted = target.spellConditions?.find(({ spell, concentrationId }) => spell === "reverse_gravity" && concentrationId === ended.concentrationId);
+      if (!lifted) continue;
+      const landed = { ...target, spellConditions: target.spellConditions?.filter((effect) => effect !== lifted) };
+      const dice = Math.floor((ended.ceilingFeet ?? 100) / 10);
+      const hit = isCombatTarget(landed) && dice ?
+        resolveCombatDamage(landed, rollDice(dice, 6, 0, rng).total, false, rng, "bludgeoning", next).target : landed;
+      next = replaceActor(next, hit.hp > 0 && dice ? { ...hit, conditions: [...new Set([...hit.conditions, "prone"])] } : hit);
+    }
+    next = reconcileDefensiveMagic(next, rng);
+  }
+}
+
+export function battlefieldTurnPulse(state: CombatState, actor: Combatant | null, phase: "start" | "end", rng: Rng, heroSave?: HeroAreaSave) {
+  let next = state;
+  const events: AreaEvent[] = [];
+  if (phase === "end" && actor?.concentration?.spell === "telekinesis") {
+    next = { ...next, combatants: next.combatants.map((target) => {
+      const effects = target.spellConditions?.filter((effect) => effect.concentrationId !== actor.concentration?.id ||
+        (effect.expiresRound ?? Infinity) > state.round);
+      return effects?.length === target.spellConditions?.length ? target : { ...target, spellConditions: effects };
+    }) };
+  }
+  if (phase === "start" && actor) {
+    for (const target of next.combatants) {
+      const violet = target.spellConditions?.find(({ spell, condition, sourceId }) => spell === "prismatic_spray" &&
+        condition === "blinded" && (sourceId === actor.id || !next.combatants.some((entry) => entry.id === sourceId && entry.hp > 0 && !entry.withdrawn)));
+      if (violet?.dc === undefined || (violet.expiresRound ?? Infinity) > state.round) continue;
+      const resisted = saveAgainstArea(next, target, "wis", violet.dc, rng, heroSave);
+      next = replaceActor(next, { ...resisted.target, spellConditions: resisted.target.spellConditions?.filter((effect) => effect !== violet),
+        ...(resisted.success ? {} : { withdrawn: true, concentration: undefined }) });
+      events.push({ spell: "prismatic_spray", targetId: target.id, name: target.name, save: resisted.save,
+        summary: `Prismatic Spray: ${target.name} ${resisted.success ? "regains their sight" : "is transported to another plane"}.` });
+    }
+  }
+  const area = next.spellAreas?.find(({ concentrationId }) => concentrationId && concentrationId === actor?.concentration?.id);
+  if (!area) return { state: next, events };
+  if (area.spell === "delayed_blast_fireball" && phase === "end") {
+    next = { ...next, spellAreas: next.spellAreas?.map((entry) => entry === area ? { ...entry, charge: Math.min(10, (entry.charge ?? 0) + 1) } : entry) };
+  }
+  if ((area.spell === "earthquake" && phase === "end") ||
+    (area.spell === "storm_of_vengeance" && phase === "start" && stormPhase(next, area) > 1)) {
+    const result = specialBattlefieldPulse(next, area, phase, rng, heroSave);
+    next = reconcileSpellConditions(result.state);
+    events.push(...result.events);
+  }
+  return { state: next, events };
+}
+
+export function prismaticSpray(state: CombatState, caster: Combatant, originId: string, dc: number, rng: Rng, heroSave: HeroAreaSave) {
+  const zones = new Set(spellAreaZoneIds(state, originId, SPELLS.prismatic_spray));
+  const colors = ["red", "orange", "yellow", "green", "blue", "indigo", "violet"];
+  const types = ["fire", "acid", "lightning", "poison", "cold"] as const;
+  const targets: AreaEvent[] = [];
+  for (const target of state.combatants) {
+    if (target.id === caster.id || !target.zoneId || !zones.has(target.zoneId) || !isCombatTarget(target) ||
+      sphereAround(state, target) || globeBlocks(state, caster.zoneId, target.zoneId, 7)) continue;
+    const check = saveAgainstArea(state, target, "dex", dc, rng, heroSave);
+    let updated = check.target;
+    const first = rollDice(1, 8, 0, rng).total;
+    const rays = first === 8 ? [rollDice(1, 7, 0, rng).total, rollDice(1, 7, 0, rng).total] : [first];
+    for (const ray of rays) {
+      const type = types[ray - 1];
+      let description = "resists";
+      let damage: number | undefined;
+      if (type) {
+        const hit = resolveCombatDamage(updated, damageForSavingThrow(updated, "dex", rollDice(10, 6, 0, rng).total, check.success, true),
+          false, rng, type, state);
+        updated = hit.target;
+        damage = hit.damage;
+        description = `takes ${damage} ${type} damage`;
+      } else if (!check.success && updated.hp > 0) {
+        const condition = ray === 6 ? "restrained" : "blinded";
+        if (!monsterStats(updated)?.conditionImmunities?.includes(condition)) {
+          updated = applySpellCondition(updated, { spell: "prismatic_spray", condition, sourceId: caster.id, dc,
+            ...(ray === 6 ? { saveModifier: heroSave(target, "con"), progress: { successes: 0, failures: 0 } } :
+              { expiresRound: state.round + 1 }) });
+          description = `is ${condition}`;
+        }
+      }
+      targets.push({ spell: "prismatic_spray", targetId: target.id, name: target.name, save: check.save, damage,
+        summary: `${colors[ray - 1]} ray: ${target.name} ${description}.` });
+    }
+    state = replaceActor(state, updated);
+  }
+  return { state: reconcileSpellConditions(state), targets };
+}
+
 export function applyAreaHazards(state: CombatState, targetId: string, trigger: Trigger, rng: Rng,
   options: { heroSave?: HeroAreaSave; previousZone?: string; feet?: number; flying?: boolean; only?: SpellArea } = {},
 ) {
   const events: AreaEvent[] = [];
   const areas = options.only ? [options.only] : state.spellAreas ?? [];
   for (const area of areas) {
-    const target = state.combatants.find(({ id }) => id === targetId);
-    if (!target || !isCombatTarget(target) || area.expiresRound <= state.round || !state.spellAreas?.includes(area)) continue;
+     const target = state.combatants.find(({ id }) => id === targetId);
+     if (!target || !isCombatTarget(target) || area.expiresRound <= state.round || !state.spellAreas?.includes(area)) continue;
+    const source = state.combatants.find(({ id }) => id === area.sourceId);
+    if (sphereAround(state, target) || globeBlocks(state, area.castZoneId ?? source?.zoneId, target.zoneId, SPELLS[area.spell].level)) continue;
+    if (target.zoneId && gasHazards.has(area.spell) && state.spellAreas?.some((storm) =>
+      stormPhase(state, storm) >= 5 && storm.zoneIds.includes(target.zoneId!))) continue;
     if (target.zoneId && gasHazards.has(area.spell) &&
       (spellAreaAt(state, target.zoneId, "wind_wall") || spellAreaAt(state, target.zoneId, "gust_of_wind") ||
         windWallBetween(state, area.originId, target.zoneId))) continue;
@@ -191,7 +430,7 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
       if (!source || source.kind === target.kind || !options.feet) continue;
     }
     if (trigger === "entry") {
-      if ((wasInside && area.spell !== "guardian_of_faith") ||
+      if ((wasInside && area.spell !== "guardian_of_faith" && area.spell !== "wall_of_ice") ||
         (area.spell === "web" && state.combatants[state.turnIndex]?.id !== targetId)) continue;
       const turn = combatTurn(state);
       const id = area.concentrationId ?? `guardian:${area.originId}`;
@@ -299,23 +538,24 @@ export function moveMoonbeam(state: CombatState, source: Combatant, zoneId: stri
   return { ok: true as const, state: { ...state, spellAreas, turn: spent.turn }, destination };
 }
 
-export function resolvePhantasmalKiller(state: CombatState, target: Combatant, rng: Rng = defaultRng) {
-  const effect = target.spellConditions?.find(({ spell }) => spell === "phantasmal_killer");
-  if (!effect?.dc || effect.saveModifier === undefined || !isCombatTarget(target)) return { state, events: [] as AreaEvent[] };
+export function resolvePhantasmalKiller(state: CombatState, target: Combatant, rng: Rng = defaultRng, key: "phantasmal_killer" | "weird" = "phantasmal_killer") {
+  const effect = target.spellConditions?.find(({ spell }) => spell === key);
+  if (!effect?.dc || effect.saveModifier === undefined || !isCombatTarget(target) ||
+    (key === "weird" && !combatConditions(target).includes("frightened"))) return { state, events: [] as AreaEvent[] };
   const save = combatSavingThrow(state, target, { ability: "wis", dc: effect.dc, rng,
     modifier: effect.saveModifier + auraOfProtectionBonus(state, target),
     mode: combatSaveMode(target, "wis", "spell", false, "frightened"), lucky: hasHalflingLuck(target.lineage) });
   const result = useLegendaryResistance(target, save);
-  const spell = SPELLS.phantasmal_killer;
+  const spell = SPELLS[key];
   if (result.success) {
     const updated = { ...result.target, spellConditions: target.spellConditions?.filter((entry) => entry !== effect) };
-    const event: AreaEvent = { spell: "phantasmal_killer", targetId: target.id, name: target.name,
-      save: result.save, summary: `${target.name} shakes off Phantasmal Killer.` };
+    const event: AreaEvent = { spell: key, targetId: target.id, name: target.name,
+      save: result.save, summary: `${target.name} shakes off ${spell.name}.` };
     return { state: saveAreaTarget(state, updated), events: [event] };
   }
   const damageRoll = spellDamageRoll(spell, 1, effect.slotLevel ?? spell.level, rng)!;
   const hit = resolveCombatDamage(result.target, damageRoll.total, false, rng, "psychic", state);
-  const event: AreaEvent = { spell: "phantasmal_killer", targetId: target.id, name: target.name, save: result.save,
-    damageRoll, damage: hit.damage, summary: `Phantasmal Killer: ${target.name} takes ${hit.damage} psychic damage.` };
+  const event: AreaEvent = { spell: key, targetId: target.id, name: target.name, save: result.save,
+    damageRoll, damage: hit.damage, summary: `${spell.name}: ${target.name} takes ${hit.damage} psychic damage.` };
   return { state: saveAreaTarget(state, hit.target), events: [event] };
 }

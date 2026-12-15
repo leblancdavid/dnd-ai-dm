@@ -93,19 +93,20 @@ export function RevivifyControl({ character, combat, actor, disabled, onAction }
   );
 }
 
-export function DispelAreaControl({ character, combat, actor, disabled, onAction }: Props) {
+export function DispelAreaControl({ character, combat, actor, disabled, onAction, disintegrate }: Props & { disintegrate?: true }) {
   const [selection, setSelection] = useState("");
   const [selectedSlot, setSelectedSlot] = useState<number>();
-  const areas = dispelAreaTargets(combat, actor.id);
+  const spell = disintegrate ? SPELLS.disintegrate : SPELLS.dispel_magic;
+  const areas = dispelAreaTargets(combat, actor.id, disintegrate);
   const keyFor = (area: (typeof areas)[number]) => JSON.stringify([area.spell, area.sourceId, area.originId]);
   const selected = areas.find((area) => keyFor(area) === selection) ?? areas[0];
-  const slots = combatSpellSlotLevels(character, SPELLS.dispel_magic);
+  const slots = combatSpellSlotLevels(character, spell);
   const slotLevel = slots.find((level) => level === selectedSlot) ?? slots[0];
   const turn = combatTurn(combat);
   if (!selected) return null;
   return (
     <fieldset className="combat-action-fields" disabled={disabled}>
-      <legend>Dispel Magic · area effects</legend>
+      <legend>{spell.name} · area effects</legend>
       <label className="field">
         <span>Area spell</span>
         <select value={keyFor(selected)} onChange={(event) => setSelection(event.target.value)}>
@@ -115,16 +116,16 @@ export function DispelAreaControl({ character, combat, actor, disabled, onAction
         </select>
       </label>
       <label className="field">
-        <span>Dispel Magic slot</span>
+        <span>{spell.name} slot</span>
         <select value={slotLevel ?? ""} onChange={(event) => setSelectedSlot(Number(event.target.value))}>
           {!slots.length && <option value="">No slots left</option>}
           {slots.map((level) => <option key={level} value={level}>Level {level}</option>)}
         </select>
       </label>
-      <button type="button" className="ghost-button" disabled={!slotLevel || !spendCombatAction(turn, SPELLS.dispel_magic).ok}
+      <button type="button" className="ghost-button" disabled={!slotLevel || !spendCombatAction(turn, spell).ok}
         onClick={() => onAction({ kind: "dispel-area", turnId: turn.id, areaSpell: selected.spell, zoneId: selected.originId,
-          sourceId: selected.sourceId, slotLevel })}>
-        Dispel area
+          sourceId: selected.sourceId, slotLevel, disintegrate })}>
+        {disintegrate ? "Destroy wall" : "Dispel area"}
       </button>
     </fieldset>
   );

@@ -9,6 +9,7 @@ import {
   encounterDistance,
   isCombatTarget,
   opportunityAttackers,
+  partySide,
   placeCombatant,
   characterSpells,
 } from "@dnd/rules-engine";
@@ -25,8 +26,9 @@ interface Props {
 
 export function combatEnemyLabels(combat: CombatState): Map<string, string> {
   const byName = new Map<string, string[]>();
-  for (const { id, name, kind } of combat.combatants) {
-    if (kind !== "monster") continue;
+   for (const actor of combat.combatants) {
+     if (partySide(actor)) continue;
+     const { id, name } = actor;
     const group = byName.get(name) ?? [];
     group.push(id);
     byName.set(name, group);
@@ -41,7 +43,7 @@ export function combatEnemyLabels(combat: CombatState): Map<string, string> {
 export default function CombatEnemyOptions({ character, combat, actor, enemyLabels, disabled, onChoose, onMove }: Props) {
   const [expanded, setExpanded] = useState("");
   const enemies = combat.combatants.filter((enemy) =>
-    enemy.kind === "monster" && isCombatTarget(enemy) && canLocateCombatant(combat, actor, enemy),
+     !partySide(enemy) && isCombatTarget(enemy) && canLocateCombatant(combat, actor, enemy),
   );
   if (!enemies.length) return null;
 

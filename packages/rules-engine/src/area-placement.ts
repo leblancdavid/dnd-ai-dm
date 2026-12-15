@@ -28,12 +28,23 @@ export function validAreaPlacement(state: CombatState, spell: Spell, originId: s
 ) {
   const { layout } = state;
   const shape = spell.areaShape;
+  if (spell.key === "reverse_gravity" || spell.key === "storm_of_vengeance") {
+    if (placement?.additionalZones || placement?.hotZones || placement?.cageForm) return false;
+    if (spell.key === "reverse_gravity" ? placement?.lightningIds : placement?.anchorIds || placement?.ceilingFeet !== undefined) return false;
+    const ids = placement?.anchorIds ?? placement?.lightningIds ?? [];
+    return new Set(ids).size === ids.length && ids.every((id) => state.combatants.some((actor) => actor.id === id && !actor.withdrawn));
+  }
+  if (placement?.anchorIds || placement?.lightningIds || placement?.ceilingFeet !== undefined) return false;
+  if (spell.key === "forcecage") return Boolean(layout && !placement?.hotZones && !placement?.additionalZones);
+  if (placement?.cageForm) return false;
   if (!shape) return placement === undefined;
   if (!layout) return false;
   const zones = [originId, ...(placement?.additionalZones ?? [])];
   if (new Set(zones).size !== zones.length || zones.some((zone) => !reachable.includes(zone))) return false;
   if (placement?.hotZones !== undefined && spell.key !== "wall_of_fire") return false;
   if (shape.kind === "wall") return validWallZones(layout, zones, shape.length) &&
+    ((spell.key !== "wall_of_force" && spell.key !== "wall_of_stone") ||
+      !state.combatants.some((actor) => !actor.withdrawn && actor.hp > 0 && actor.zoneId && zones.includes(actor.zoneId))) &&
     validWallHeat(layout, zones, placement?.hotZones ?? []);
   if (shape.kind === "meteors") return zones.length === Math.min(4, reachable.length);
   return zones.length === 1 || zones.every((zone) => clearPathsFrom(state, zone).some(({ zoneId, feet }) =>

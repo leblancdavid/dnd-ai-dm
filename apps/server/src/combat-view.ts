@@ -1,12 +1,12 @@
 import type { ChatMessage, CombatState, ExplorationSpellEffect, ToolEvent } from "@dnd/shared";
-import { monsterStats } from "@dnd/rules-engine";
+import { monsterStats, partySide } from "@dnd/rules-engine";
 
 export function playerCombat(combat: CombatState | null): CombatState | null {
   if (!combat) return null;
   return {
     ...combat,
     combatants: combat.combatants.map((fighter) => {
-      if (fighter.kind !== "monster") {
+       if (partySide(fighter)) {
         const grapple = fighter.grapple;
         return grapple && "escapeDc" in grapple ? { ...fighter, grapple: { ...grapple, escapeDc: 0 } } : fighter;
       }

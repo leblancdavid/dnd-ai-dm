@@ -3,6 +3,7 @@ import { abilityModifier } from "./dice";
 import type { DirectionalArea } from "./encounter-layout";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
 import { REVIEWED_SRD_MONSTERS } from "./srd-monsters-reviewed";
+import { animatedObjectStats } from "./animated-objects";
 
 export interface MonsterAttack {
   attackBonus: number;
@@ -674,7 +675,8 @@ export function hasLowIntelligence(monster: Monster): boolean {
   return lowIntelligenceExceptions.has(monster.key) || (monster.saves?.int ?? 0) < -3;
 }
 
-export function monsterStats(target: Pick<Combatant, "kind" | "monsterKind">): Monster | undefined {
+export function monsterStats(target: Pick<Combatant, "kind" | "monsterKind" | "summoned">): Monster | undefined {
+  if (target.summoned?.object) return animatedObjectStats(target.summoned.object);
   return target.kind === "monster" && target.monsterKind && isMonsterKey(target.monsterKind)
     ? BESTIARY[target.monsterKind] : undefined;
 }

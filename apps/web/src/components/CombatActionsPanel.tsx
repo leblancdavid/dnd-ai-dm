@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import ControlSpellFields from "./ControlSpellFields";
+import SummonCombatPanel from "./SummonCombatPanel";
+import type { ControlCast } from "@dnd/shared";
 import { ABILITY_LABELS, EnergyDamageTypeSchema, characterSupplies, combatantReadiness, type Character, type CombatActionInput, type Combatant, type CombatState, type DamageType, type EnergyDamageType, type RestorableCondition } from "@dnd/shared";
 import {
   actionSurgeRemaining,
@@ -19,6 +22,8 @@ import {
   combatTargetBlocker,
   combatTurn,
   currentCombatant,
+  needsControlChoice,
+  requiredControlAction,
   dancingLightsBlocker,
   destroyUndeadThreshold,
   encounterDestinations,
@@ -98,6 +103,10 @@ import WildShapeControls from "./WildShapeControls";
 import HealingAllocationControl from "./HealingAllocationControl";
 import { DispelAreaControl, RevivifyControl, SpiritualWeaponControl } from "./SpecialCombatSpells";
 import SustainedSpellControl from "./SustainedSpellControl";
+import DefensiveMagicControl from "./DefensiveMagicControl";
+import BattlefieldMagicControl from "./BattlefieldMagicControl";
+import { activeArcaneHand } from "@dnd/rules-engine";
+import { defensiveCastConfirmation } from "@dnd/rules-engine";
 import { SustainedSpellKeySchema } from "@dnd/shared";
 
 const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
@@ -211,9 +220,14 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const [chosenRestoration, setChosenRestoration] = useState<RestorableCondition>();
   const [chosenGreater, setChosenGreater] = useState<string>();
   const [restorationComponents, setRestorationComponents] = useState(false);
+  const [cageForm, setCageForm] = useState<"box" | "bars">("box");
+  const [ceilingFeet, setCeilingFeet] = useState(0);
+  const [areaCreatures, setAreaCreatures] = useState<string[]>([]);
   const [chosenEnergyType, setChosenEnergyType] = useState<EnergyDamageType>("fire");
   const [hotZones, setHotZones] = useState<string[]>([]);
   const [sizeChange, setSizeChange] = useState<"enlarged" | "reduced">("enlarged");
+  const [controlCast, setControlCast] = useState<ControlCast>();
+  const [outsidersAway, setOutsidersAway] = useState(false);
   const [markTarget, setMarkTarget] = useState("");
   const [moonbeamZone, setMoonbeamZone] = useState("");
   const [guardianDamageType, setGuardianDamageType] = useState<"radiant" | "necrotic">("radiant");
@@ -246,12 +260,13 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const injured = actor && actor.hp < actor.maxHp;
   const silenced = Boolean(actor && isSilenced(combat, actor));
   const characterSpellList = characterSpells(character);
-  const canCastSpecial = !silenced && !actor?.wildShape && !actor?.rage;
+   const canCastSpecial = !silenced && !actor?.wildShape && !actor?.rage && !conditions.includes("feebleminded");
   const hasSustainedSpells = characterSpellList.some(({ key }) => SustainedSpellKeySchema.safeParse(key).success);
+  const hasBattlefieldSpells = characterSpellList.some(({ key }) => key === "arcane_hand" || key === "telekinesis");
   const canCastWeapon = canCastSpecial && characterSpellList.some(({ key }) => key === "spiritual_weapon");
   const canCastRevivify = canCastSpecial && characterSpellList.some(({ key }) => key === "revivify");
   const spiritualWeapon = activeSpiritualWeapon(combat, actor);
-  const knownSpells = actor?.wildShape ? [] : characterSpellList.filter(supportsCombatSpell);
+   const knownSpells = actor?.wildShape || conditions.includes("feebleminded") ? [] : characterSpellList.filter(supportsCombatSpell);
   const availableSpells = knownSpells.filter((candidate) => !silenced || !hasVerbalComponent(candidate));
   const blockedSpells = silenced ? knownSpells.filter(hasVerbalComponent) : [];
    const massHeal = availableSpells.find(({ key }) => key === "mass_heal");
@@ -293,7 +308,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const layout = combat.layout;
   const selectedZones = origin ? [origin.id, ...groupSelections] : [];
   const heatChoices = areaSpell?.key === "wall_of_fire" && layout ? wallHeatChoices(layout, selectedZones) : [];
-  const placement = shape && origin ? {
+   const placement = areaSpell?.key === "forcecage" ? { cageForm } : areaSpell?.key === "reverse_gravity"
+     ? { ceilingFeet: ceilingFeet || undefined, anchorIds: areaCreatures }
+     : areaSpell?.key === "storm_of_vengeance" ? { lightningIds: areaCreatures } : shape && origin ? {
     additionalZones: groupSelections,
     ...(areaSpell?.key === "wall_of_fire" && { hotZones: hotZones.filter((id) => heatChoices.some((zone) => zone.id === id)) }),
   } : undefined;
@@ -317,7 +334,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const showAreaZones = areaZones.length > 0 && areaSpell?.resolution === "ward" && areaSpell.key !== "grease";
    const budget = choice === "attack" || monkStrike || offhand || shove || grapple
      ? spendWeaponAttack(shove || grapple ? { ...turn, hasted: undefined } : turn, character, monkStrike, offhand) : spendCombatAction(turn, spell);
-  const actionAvailable = spendCombatAction(turn).ok;
+  const actionAvailable = spendCombatAction(turn).ok && turn.control?.kind !== "curse";
   const equippedWeapon = characterWeapon(character, actor ?? undefined);
    const offhandWeapon = characterWeapon(character, actor ?? undefined, false, true);
    const weapon = offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
@@ -372,7 +389,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const target = selfSpell ? eligibleTarget(actor?.id) : defaultTarget;
   const arcanum = spell && mysticArcanumStatus(character, spell);
    const groupLimit = groupSpell ? spellTargetCount(groupSpell, character.level, slotLevel ?? groupSpell.level) : 0;
-   const groupCount = groupSpell?.key === "beacon_of_hope" ? Math.min(groupLimit, targetOptions.filter(({ inRange }) => inRange).length) : groupLimit;
+    const groupCount = groupSpell?.key === "beacon_of_hope" || groupSpell?.key === "holy_aura" || groupSpell?.key === "compulsion"
+      ? Math.min(groupLimit, targetOptions.filter(({ inRange }) => inRange).length) : groupLimit;
   const repeatedHits = darts || groupSpell?.group?.kind === "rays";
   const hitLabel = darts ? "darts" : "attacks";
   const groupSelectionIds = Array.from({ length: groupCount }, (_, index) => {
@@ -389,12 +407,13 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     ? spell.restores?.filter((status) => combatConditions(target).includes(status)) ?? []
     : [];
   const restoreCondition = restoreChoices.find((status) => status === chosenRestoration) ?? restoreChoices[0];
-  const greaterChoices = (["charmed", "petrified", "curse", "contact madness"] as const).filter((choice) => target &&
+   const greaterChoices = (["charmed", "petrified", "curse", "contact madness", "feebleminded"] as const).filter((choice) => target &&
     combatConditions(target).includes(choice === "curse" ? "cursed" : choice));
   const greaterRestoration = spell?.key === "greater_restoration"
     ? greaterChoices.find((choice) => choice === chosenGreater) ?? greaterChoices[0] : undefined;
-  const missingRestoration = (spell?.key === "greater_restoration" && (!greaterRestoration || !restorationComponents)) ||
-    (spell?.key === "true_seeing" && !restorationComponents);
+   const defensiveConfirmation = spell && defensiveCastConfirmation[spell.key];
+   const missingConfirmation = (spell?.key === "greater_restoration" && (!greaterRestoration || !restorationComponents)) ||
+     ((spell?.key === "true_seeing" || defensiveConfirmation) && !restorationComponents);
   const energyType = spell?.key === "protection_from_energy" ? chosenEnergyType
     : spell?.key === "fire_shield" ? chosenEnergyType === "cold" ? "cold" : "fire" : undefined;
   const pushOptions = shove && actor && target ? shoveDestinations(combat, actor, target) : [];
@@ -414,7 +433,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const attacksLeft = !turn.slowed && !turn.flurryStrikes && turn.weaponAttacks ? attacksPerAction - turn.weaponAttacks : 0;
   const surgeAttacksLeft = turn.surgeWeaponAttacks ? attacksPerAction - turn.surgeWeaponAttacks : 0;
   const bonusMovement = zone && (cunningAction || expeditiousDash);
-   const hasBonusOptions = canCastWeapon || spiritualWeapon || hasBonusTargetOptions || bonusHide || bonusMovement || actor?.concentration?.dancingLights ||
+    const hasBonusOptions = canCastWeapon || spiritualWeapon || hasBonusTargetOptions || bonusHide || bonusMovement || actor?.concentration?.dancingLights ||
+      (actor && (activeArcaneHand(actor) || actor.concentration?.spell === "compulsion")) ||
     ["fighter", "barbarian", "bard"].includes(character.className) ||
     (character.className === "monk" && character.level >= 2) || sorceryPointLimit(character) > 0;
   const atExit = actor ? isEncounterExit(combat, actor) : false;
@@ -483,8 +503,13 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     setCondition("blinded");
     setChosenRestoration(undefined);
     setChosenGreater(undefined);
-    setRestorationComponents(false);
+     setRestorationComponents(false);
+     setCageForm("box");
+     setCeilingFeet(0);
+     setAreaCreatures([]);
     setChosenEnergyType("fire");
+    setControlCast(undefined);
+    setOutsidersAway(false);
     setCompanionId("");
     setPushZone("");
   };
@@ -502,18 +527,23 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-     if (!usesTargetForm || disabled || !budget.ok || noSlot || handsBlocked || missingRestoration || (spell && actor?.rage)) return;
+       if (!usesTargetForm || disabled || !budget.ok || noSlot || handsBlocked || missingConfirmation || (spell && actor?.rage) ||
+        (spell && needsControlChoice(spell.key) && controlCast?.kind !== spell.key)) return;
     if (groupSpell) {
       if (groupReady) onAction({
-        kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id,
-        ...(groupSpell.key === "blindness_deafness" && { condition }),
+         kind: "multi-spell", turnId: turn.id, spell: groupSpell.key, targetIds: groupTargets, slotLevel, zoneId: origin?.id,
+          ...(defensiveConfirmation && restorationComponents && { componentsConfirmed: true }),
+         ...(groupSpell.key === "blindness_deafness" && { condition }),
+         control: groupSpell.key === "divine_word" && outsidersAway ? { kind: "divine_word", awayFromHome: groupTargets } :
+           controlCast?.kind === groupSpell.key ? controlCast : undefined,
       });
       return;
     }
     if (areaSpell && origin) {
       if (lightsError || placementIncomplete || (placingIllusion && !illusionDescription.trim())) return;
       onAction({
-        kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, upcastDamageType, companionId: companion?.id,
+         kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, upcastDamageType, companionId: companion?.id,
+         ...(defensiveConfirmation && restorationComponents && { componentsConfirmed: true }),
         ...(placingLights && { additionalLightZones }),
         ...(placement && { areaPlacement: placement }),
          ...(placingIllusion && { minorIllusion: { kind: illusionKind, description: illusionDescription } }),
@@ -534,8 +564,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       ? { kind: "stabilize", turnId: turn.id, targetId: target.id }
       : spell
        ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel, restoreCondition, energyType,
-         greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing") && restorationComponents && { componentsConfirmed: true }),
-         ...(spell.key === "enlarge_reduce" && { sizeChange }) }
+          greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&
+            restorationComponents && { componentsConfirmed: true }),
+          ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
        : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike,
          offhand: offhand ? true : undefined, reckless: reckless && canBeReckless && !turn.weaponAttacks });
   };
@@ -543,14 +574,35 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   if (incapacitatingCondition) {
     return (
       <div className="combat-actions">
-        <p className="small">You are {incapacitatingCondition} and cannot act.</p>
-        {rollResult}
+         <p className="small">{actor?.spellConditions?.some(({ spell }) => spell === "maze") ?
+           "You are trapped in Maze. Spend your action to make a DC 20 Intelligence check." : `You are ${incapacitatingCondition} and cannot act.`}</p>
+         {rollResult}
+         {actor?.spellConditions?.some(({ spell }) => spell === "maze") && <button className="primary-button" type="button" disabled={disabled || !actionAvailable}
+           onClick={() => onAction({ kind: "escape-maze", turnId: turn.id })}>Try to escape the maze</button>}
         <button className="ghost-button" type="button" disabled={disabled}
           onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
           End turn
         </button>
       </div>
     );
+  }
+
+  const control = turn.control;
+  if (actor && (control?.kind === "command" || (control?.kind === "confusion" && control.roll < 9)) && !turn.pendingAttack) {
+    const directions = encounterDestinations(combat, actor).filter(({ moveCost, movement }) => moveCost <= movement);
+    const forcedTarget = control.kind === "confusion" && combat.combatants.find(({ id }) => id === control.targetId);
+    const required = requiredControlAction(combat, actor);
+    return <div className="combat-actions">
+      <h2>{control.kind === "command" ? `Command: ${control.word}` : `Confusion: rolled ${control.roll}`}</h2>
+      {control.kind === "command" && control.word === "drop" && <p>Drop what you are holding, then end your turn.</p>}
+      {directions.map(({ zoneId, name }) => <button key={zoneId} type="button" className="ghost-button" disabled={disabled}
+        onClick={() => moveTo(zoneId)}>Move to {name}</button>)}
+      {forcedTarget && !turn.action && isCombatTarget(forcedTarget) && <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onAction({ kind: "attack", turnId: turn.id, targetId: forcedTarget.id })}>Make one melee attack against {forcedTarget.name}</button>}
+      {rollResult}
+      <button type="button" className="ghost-button" disabled={disabled || Boolean(required)}
+        onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>End turn</button>
+    </div>;
   }
 
   if (rageThroughSurprise) {
@@ -582,6 +634,8 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           {character.className === "monk" && character.level >= 2 && <p className="muted small">Ki {ki}/{character.level}</p>}
         </div>
       </header>
+      {turn.control?.kind === "curse" && <p className="small">Bestow Curse: you lose your action this turn. You can still move.</p>}
+      <SummonCombatPanel character={character} combat={combat} disabled={disabled || Boolean(turn.control?.kind === "curse")} onAction={onAction} />
       <dl className="combat-turn-budget" aria-label="Turn budget" aria-live="polite" aria-atomic="true">
         <div data-spent={Boolean(turn.action && attacksLeft <= 0)}>
           <dt>Action</dt>
@@ -605,7 +659,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
       </dl>
       <div className="combat-categories" role="group" aria-label="Action category">
          {categories.filter((item) => allActions || item === category || (item === "Spells"
-           ? knownSpells.length > 0 || hasSustainedSpells || Boolean(actor?.concentration?.sustained)
+            ? knownSpells.length > 0 || hasSustainedSpells || hasBattlefieldSpells || Boolean(actor?.concentration?.sustained)
            : quickCategories.includes(item))).map((item) => (
           <button key={item} type="button" className="ghost-button"
             id={item === "Defense & movement" ? movementCategoryId : undefined}
@@ -1039,12 +1093,20 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         {actor && category === "Spells" && (hasSustainedSpells || actor.concentration?.sustained) &&
           <SustainedSpellControl key={turn.id} character={character} combat={combat} actor={actor} disabled={disabled}
             canCast={canCastSpecial} onAction={onAction} />}
-       {actor && category === "Spells" && canCastSpecial && spells.some(({ key }) => key === "dispel_magic") &&
-         <DispelAreaControl key={turn.id} character={character} combat={combat} actor={actor} disabled={disabled} onAction={onAction} />}
+        {actor && category === "Spells" && canCastSpecial && spells.some(({ key }) => key === "dispel_magic") &&
+          <DispelAreaControl key={turn.id} character={character} combat={combat} actor={actor} disabled={disabled} onAction={onAction} />}
+        {actor && category === "Spells" && canCastSpecial && spells.some(({ key }) => key === "disintegrate") &&
+          <DispelAreaControl character={character} combat={combat} actor={actor} disabled={disabled} onAction={onAction} disintegrate />}
+         {actor && (category === "Spells" || category === "Defense & movement" || category === "Attacks") &&
+          <DefensiveMagicControl character={character} actor={actor} combat={combat} disabled={disabled} onAction={onAction}
+             wallsOnly={category === "Attacks"} />}
+         {actor && <BattlefieldMagicControl key={`${category}:${actor.id}`} character={character} actor={actor} combat={combat} category={category}
+           canCast={canCastSpecial} disabled={disabled} onAction={onAction} />}
+         {combat.timeStop?.casterId === actor?.id && combat.timeStop && <p className="small">Time Stop: {combat.timeStop.turns} extra turns left, including this one.</p>}
        {actor?.grapple && category === "Defense & movement" && hasFreedomOfMovement(actor) &&
          <button type="button" className="ghost-button" disabled={disabled}
            onClick={() => onAction({ kind: "freedom-escape", turnId: turn.id })}>Escape grapple (5 ft)</button>}
-        {category === "Spells" && !knownSpells.length && !canCastRevivify && !hasSustainedSpells && !actor?.concentration?.sustained && <p className="muted small">
+         {category === "Spells" && !knownSpells.length && !canCastRevivify && !hasSustainedSpells && !hasBattlefieldSpells && !actor?.concentration?.sustained && <p className="muted small">
         {actor?.wildShape ? "Revert from Wild Shape before casting a spell." : "No prepared combat spells."}
       </p>}
        {(showTargetPicker || (category === "Spells" && blockedSpells.length > 0)) && <section className="combat-action-setup" aria-label="Action setup">
@@ -1112,6 +1174,11 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
           </div>
         )}
         {actionDescription && <p className="combat-action-detail small" aria-live="polite">{actionDescription}</p>}
+        {spell && <ControlSpellFields spell={spell.key} value={controlCast} onChange={setControlCast} disabled={disabled} />}
+        {spell?.key === "divine_word" && <label>
+          <input type="checkbox" checked={outsidersAway} disabled={disabled} onChange={(event) => setOutsidersAway(event.target.checked)} />
+          The selected celestials, elementals, fey, and fiends are away from their home plane.
+        </label>}
         {arcanum && <p className="small">Mystic Arcanum · {arcanum === "available" ? "1 use" : "spent until your next long rest"}</p>}
         {spell && spell.level > 0 && !arcanum && (
           <label className="field">
@@ -1362,10 +1429,31 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
               </select>
             </label>
           )}
-          {spell?.key === "true_seeing" && <label>
+           {spell?.key === "true_seeing" && <label>
             <input type="checkbox" checked={restorationComponents} disabled={disabled}
               onChange={(event) => setRestorationComponents(event.target.checked)} /> Confirm 25 gp of eye ointment (consumed).
-          </label>}
+           </label>}
+           {defensiveConfirmation && <label>
+             <input type="checkbox" checked={restorationComponents} disabled={disabled}
+               onChange={(event) => setRestorationComponents(event.target.checked)} /> Confirm with the DM: {defensiveConfirmation}
+           </label>}
+           {spell?.key === "forcecage" && <label className="field"><span>Forcecage form</span>
+             <select value={cageForm} disabled={disabled} onChange={(event) => setCageForm(event.target.value === "bars" ? "bars" : "box")}>
+               <option value="box">Solid box</option><option value="bars">Barred cage</option>
+             </select>
+           </label>}
+           {spell?.key === "reverse_gravity" && <label className="field"><span>Ceiling height in feet (0 for open sky)</span>
+             <input type="number" min={0} max={100} value={ceilingFeet} disabled={disabled}
+               onChange={(event) => setCeilingFeet(Number(event.target.value))} />
+           </label>}
+           {origin && (spell?.key === "reverse_gravity" || spell?.key === "storm_of_vengeance") && <fieldset>
+             <legend>{spell.key === "reverse_gravity" ? "Creatures with a reachable anchor (DM confirmed)" : "Round-three lightning targets (up to six)"}</legend>
+             {areaTargets.map(({ id, name }) => <label key={id}>
+               <input type="checkbox" checked={areaCreatures.includes(id)}
+                 disabled={disabled || (spell.key === "storm_of_vengeance" && areaCreatures.length >= 6 && !areaCreatures.includes(id))}
+                 onChange={(event) => setAreaCreatures(event.target.checked ? [...areaCreatures, id] : areaCreatures.filter((entry) => entry !== id))} /> {name}
+             </label>)}
+           </fieldset>}
          </>}
         </div>
         {usesTargetForm && <>
@@ -1420,7 +1508,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         {usesTargetForm && (
           <button className="primary-button" type="submit" aria-describedby={dice ? dicePreviewId : undefined}
              disabled={disabled || !budget.ok || (groupSpell ? !groupReady : !target && !origin) || placementIncomplete || Boolean(lightsError) ||
-               (placingIllusion && !illusionDescription.trim()) || noSlot || handsBlocked || missingRestoration || Boolean(spell && actor?.rage)}>
+                (placingIllusion && !illusionDescription.trim()) || noSlot || handsBlocked || missingConfirmation || Boolean(spell && actor?.rage)}>
             {(dice?.includes("d20") || shove || grapple) && <DieIcon sides={20} className="roll-die-icon" />}
             {stabilize ? "Roll Medicine check" : shove ? "Roll shove" : grapple ? "Roll grapple" : help ? "Help"
               : darts ? `Cast & roll ${groupCount} darts`

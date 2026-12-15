@@ -11,6 +11,8 @@ import { reincarnateHero, spellAttackBonus, type startCombat } from "@dnd/rules-
 import { prepareRecovery } from "./recovery-spells";
 import { enchantmentDuration, enchantmentError, enduringEnchantment, isSceneEnchantment } from "./scene-enchantments";
 import { prepareSceneMagic, sceneMagicNeedsConfirmation, sceneMagicRecordsDc } from "./scene-magic";
+import { breakJournalFocus, prepareJournalSummons } from "./summon-journal";
+import { undeadSummon } from "@dnd/rules-engine";
 
 export function explorationTargetError(spell: Spell, input: Pick<ExplorationSpellCast, "recipients" | "messenger" | "sense" | "wardTargetId" | "thoughtFocus">) {
   if (Boolean(input.wardTargetId) !== (spell.key === "foresight" || spell.key === "mind_blank" || spell.key === "true_seeing" ||
@@ -175,12 +177,15 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   if (!scene.ok) return scene;
   const sceneSetup = scene.setup;
   character = sceneSetup.character;
+  const summoning = prepareJournalSummons(current, spell.key, caster.id, cast.summoning, slotLevel ?? spell.level, completedMinute, newId);
+  if (!summoning.ok) return summoning;
+  const summon = summoning.setup;
   const permanentImage = permanentMajorImage(spell, slotLevel);
   const concentration = permanentImage ? undefined : exploration?.concentration;
   const replacesConcentration = Boolean(castingMinutes || concentration);
   const chests = settleSecretChests(current.explorationSpells, completedMinute, rng);
-  const active = (chests.effects ?? []).filter((effect) => isExplorationSpellActive(effect, completedMinute) &&
-    !(replacesConcentration && effect.casterId === caster.id && effect.concentration))
+  const active = (chests.effects ?? []).filter((effect) => isExplorationSpellActive(effect, completedMinute))
+    .flatMap((effect) => replacesConcentration && effect.casterId === caster.id && effect.concentration ? breakJournalFocus(effect) : [effect])
     .map((effect) => effect.casterId === caster.id && effect.sceneMagicState?.kind === "mislead" && effect.sceneMagicState.invisible
       ? { ...effect, sceneMagicState: { ...effect.sceneMagicState, invisible: false } } : effect);
   const planar = preparePlanar({ ...current, explorationSpells: active }, character, spell.key, cast, slotLevel ?? spell.level, completedMinute,
@@ -214,7 +219,8 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
     return { ok: false as const, error: "A ninth-level Geas requires Remove Curse, Greater Restoration, or Wish." };
   }
   if (dispelTarget && (keepsPhysicalResult(dispelTarget.spell) || dispelTarget.spell === "secret_chest" ||
-    dispelTarget.spell === "planar_ally" || dispelTarget.spell === "heroes_feast" || dispelTarget.spell === "clone" || dispelTarget.memoryCommitted)) {
+    dispelTarget.spell === "planar_ally" || dispelTarget.spell === "heroes_feast" || dispelTarget.spell === "clone" ||
+    undeadSummon(dispelTarget.spell) || dispelTarget.memoryCommitted)) {
     return { ok: false as const, error: "The casting has ended; this result cannot be dispelled." };
   }
   if (Boolean(cast.wardPart) !== (dispelTarget?.spell === "guards_and_wards") ||
@@ -246,9 +252,10 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
     ? renewMagicAura(current, caster.id, cast.target, completedMinute, cast.influence) : undefined;
   if (aura && aura.renewals.length > 100) return { ok: false as const, error: "The journal has reached its active aura renewal limit." };
   const indefinite = Boolean(exploration?.untilDispelled || renewal?.days === 365 || permanentImage || aura?.days === 30 ||
-    setup.indefinite || sceneSetup.indefinite || enduringEnchantment(spell.key, slotLevel));
+    setup.indefinite || sceneSetup.indefinite || enduringEnchantment(spell.key, slotLevel) || undeadSummon(spell.key));
   const effect: ExplorationSpellEffect | undefined = exploration && (durationMinutes || indefinite) && !permanentSanctum &&
-    !aura?.priorPermanent && !planarSetup.blocked && !sceneSetup.resisted && (affectedNames === undefined || affectedNames.length > 0) ? {
+    !aura?.priorPermanent && !planarSetup.blocked && !sceneSetup.resisted && !summon.renewedIds &&
+    (affectedNames === undefined || affectedNames.length > 0) ? {
     id: newId(), casterId: caster.id, spell: exploration.spell, target: cast.target,
     areaId: exploration.anchored && (cast.influence?.spell !== "antipathy_sympathy" || cast.influence.focus.kind === "area")
       ? current.currentAreaId : null,
@@ -260,6 +267,7 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
     ...planarSetup.effect,
     ...recoverySetup.effect,
     ...sceneSetup.effect,
+    summons: summon.members,
     slotLevel: slotLevel !== undefined && slotLevel > spell.level ? slotLevel : undefined,
   } : undefined;
   const replacesPrevious = spell.key === "foresight" || spell.key === "disguise_self" || spell.key === "wind_walk" || spell.key === "glibness";
@@ -286,7 +294,10 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
     ...(journey.arrivalId && {
       currentAreaId: journey.arrivalId, visitedAreaIds: [...new Set([...current.visitedAreaIds, journey.arrivalId])],
     }),
-    explorationSpells: effect && !alreadyWarded ? [...remaining, effect]
+     explorationSpells: summon.renewedIds ? active.map((entry) => !entry.summons?.some(({ id }) => summon.renewedIds?.has(id)) ? entry : {
+       ...entry, summons: entry.summons.map((member) => summon.renewedIds!.has(member.id)
+         ? { ...member, controlledUntilMinute: completedMinute + 1440 } : member),
+     }) : effect && !alreadyWarded ? [...remaining, effect]
        : dispelledPart ? active.map((entry) => entry.id === dispelledPart.id ? dispelledPart : entry)
         : dispelled || restored ? active.filter(({ id }) => id !== cast.effectId)
         : suppressedLock ? active.map((entry) => entry.id === suppressedLock.id ? suppressedLock : entry)
@@ -299,7 +310,7 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
      recoverySummary: recoverySetup.summary, recoveredHeroes: recoverySetup.updates,
     suppressedLock: suppressedLock && { target: suppressedLock.target, until: suppressedLock.suppressedUntilMinute },
      dispel: dispelTarget && { spell: dispelTarget.spell, ended: Boolean(dispelled), check, wardPart: cast.wardPart },
-     restoredEnchantment: restored ? restored.spell : undefined, sceneMagicOutcome: sceneSetup.outcome };
+     restoredEnchantment: restored ? restored.spell : undefined, sceneMagicOutcome: sceneSetup.outcome, summonSummary: summon.summary };
 }
 
 export function resolveExplorationConcentration(progress: CampaignProgress, caster: Character, damage: number, rng?: Rng) {
@@ -317,7 +328,7 @@ export function resolveExplorationConcentration(progress: CampaignProgress, cast
     : `${caster.name} loses concentration on ${name}.`;
   return {
     result: { spell: effect.spell, save, ended, summary },
-    progress: ended ? { ...progress, explorationSpells: active.filter(({ id }) => id !== effect.id) } : progress,
+    progress: ended ? { ...progress, explorationSpells: active.flatMap((entry) => entry.id === effect.id ? breakJournalFocus(entry) : [entry]) } : progress,
   };
 }
 
@@ -337,8 +348,8 @@ export function resolveExplorationPrayer(play: CampaignPlay, caster: Character, 
   const now = progress.elapsedMinutes + activityMinutes;
   if (!Number.isSafeInteger(now)) return { ok: false as const, error: "Campaign time limit reached." };
   return { ...healed, progress: { ...progress, revision: progress.revision + 1, activityMinutes,
-     explorationSpells: progress.explorationSpells?.filter((effect) => isExplorationSpellActive(effect, now) &&
-      !(effect.concentration && effect.casterId === caster.id)) } };
+     explorationSpells: progress.explorationSpells?.filter((effect) => isExplorationSpellActive(effect, now))
+       .flatMap((effect) => effect.concentration && effect.casterId === caster.id ? breakJournalFocus(effect) : [effect]) } };
 }
 
 export function resolveThoughtProbe(play: CampaignPlay, caster: Character, effectId: string, wisdomSaveModifier: number, rng?: Rng) {

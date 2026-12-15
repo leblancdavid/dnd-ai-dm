@@ -8,6 +8,8 @@ import { activateTravelEffect, isWindWalkCloud, passWithoutTraceBonus } from "./
 import { hasGlibness, resolveInfluenceAction } from "./influence-spells";
 import { resolveEnvironmentAction } from "./environment-spells";
 import { resolveSceneMagicAction } from "./scene-magic";
+import { resolveSummonJournal, syncSummonJournal } from "./summon-journal";
+import { deployJournalSummons, settleStoppedTime } from "@dnd/rules-engine";
 import { resolvePlanarAction } from "./planar-spells";
 import { activeEnhancement, consumeEndurance, resolveRecoveryAction } from "./recovery-spells";
 import type { ToolContext } from "./tools";
@@ -57,6 +59,10 @@ export function createToolContext(
       return currentCombat;
     },
     heroWards: () => encounterHeroWards(getCampaignPlay(campaign.id)),
+    deploySummons(combat) {
+      const progress = campaignProgress(getCampaignPlay(campaign.id));
+      return deployJournalSummons(combat, progress.explorationSpells ?? [], progress.elapsedMinutes + (progress.activityMinutes ?? 0));
+    },
     enhancement: (hero, ability) => activeEnhancement(campaignProgress(getCampaignPlay(campaign.id)), hero, ability),
     absorbEndurance(hero, damage) {
       return inTransaction(() => {
@@ -105,6 +111,15 @@ export function createToolContext(
         const live = caster && getCharacterById(caster.id);
         const result = resolveSceneMagicAction(current, action, live?.campaignId === campaign.id ? live : undefined, rng);
         if (result.ok && result.progress !== current) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
+        return result;
+      });
+    },
+    summonJournalAction(action, caster) {
+      return inTransaction(() => {
+        const play = getCampaignPlay(campaign.id);
+        const live = caster && getCharacterById(caster.id);
+        const result = resolveSummonJournal(campaignProgress(play), action, live?.campaignId === campaign.id ? live : undefined);
+        if (result.ok) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
         return result;
       });
     },
@@ -312,7 +327,7 @@ export function createToolContext(
       return result;
     },
     saveCombat(combat, initiativeRecoveries = []) {
-      if (combat) combat = updateGrapples(reconcileSpellConditions(combat));
+      if (combat) combat = settleStoppedTime(currentCombat, updateGrapples(reconcileSpellConditions(combat)));
       else if (currentCombat?.active && currentCombat.combatants.some(({ aid }) => aid)) {
         syncPartyFromCombat(reconcileSpellConditions({ ...currentCombat, active: false }));
       }
@@ -324,11 +339,12 @@ export function createToolContext(
       }
       const writeCombat = () => {
         if (combat?.active) {
-          const play = getCampaignPlay(campaign.id);
+          const original = getCampaignPlay(campaign.id);
+          const play = syncSummonJournal(original, combat);
           const progress = campaignProgress(play);
           const participants = new Set(combat.combatants.filter(({ kind }) => kind === "pc").map(({ id }) => id));
           const active = progress.explorationSpells?.filter((effect) => {
-            if (!currentCombat?.active) return !effect.concentration || !participants.has(effect.casterId);
+             if (!currentCombat?.active) return effect.summons || !effect.concentration || !participants.has(effect.casterId);
             if (!effect.wardTargetId) return true;
             const hadWard = currentCombat.combatants.find(({ id }) => id === effect.wardTargetId)
               ?.timedEffects?.some(({ spell }) => spell === effect.spell);
@@ -337,7 +353,12 @@ export function createToolContext(
           });
           if (active?.length !== progress.explorationSpells?.length) {
             saveCampaignPlay(campaign.id, { ...play, progress: { ...progress, revision: progress.revision + 1, explorationSpells: active } });
-          }
+          } else if (original !== play) saveCampaignPlay(campaign.id, play);
+        } else if (combat || currentCombat?.active) {
+          const original = getCampaignPlay(campaign.id);
+          const closing = combat ?? reconcileSpellConditions({ ...currentCombat!, active: false });
+          const play = syncSummonJournal(original, closing);
+          if (play !== original) saveCampaignPlay(campaign.id, play);
         }
         syncPartyFromCombat(combat);
         dbSaveCombat(currentCampaign.id, combat);

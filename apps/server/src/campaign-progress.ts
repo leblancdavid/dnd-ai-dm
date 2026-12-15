@@ -25,6 +25,8 @@ import { keepsPhysicalResult, resolveEnvironmentAction } from "./environment-spe
 import { resolvePlanarAction, secretChestLoss, settleSecretChests } from "./planar-spells";
 import { consumeEndurance, resolveRecoveryAction } from "./recovery-spells";
 import { resolveSceneMagicAction } from "./scene-magic";
+import { breakJournalFocus, resolveSummonJournal } from "./summon-journal";
+import { undeadSummon } from "@dnd/rules-engine";
 
 function changeInventory(party: Character[], input: { recipientId: string; item: string; quantity: number }, operation: "add" | "remove") {
   const recipient = party.find(({ id }) => id === input.recipientId);
@@ -111,7 +113,10 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       if (effect.spell === "secret_chest") return { ok: false as const, error: "End a Secret Chest using its linked replica controls." };
        if (effect.spell === "heroes_feast") return { ok: false as const, error: "Heroes’ Feast benefits end when their duration expires." };
        if (effect.memoryCommitted) return { ok: false as const, error: "Restore the true memory with Remove Curse or Greater Restoration." };
-      progress.explorationSpells = current.explorationSpells?.filter(({ id }) => id !== effect.id);
+       if (effect.summonsHostile || undeadSummon(effect.spell)) return { ok: false as const, error: "An uncontrolled creature or undead servant does not disappear on dismissal." };
+       const ended = breakJournalFocus(effect);
+      progress.explorationSpells = current.explorationSpells?.flatMap((entry) => entry.id === effect.id ? ended : [entry]);
+       if (ended.length) return { ok: true, progress, log: `**${SPELLS[effect.spell].name}.** Concentration ends and the creature becomes hostile.` };
        const label = keepsPhysicalResult(effect.spell) ? "Result removed from journal" : "Spell ends";
        return { ok: true, progress, log: `**${label}.** ${SPELLS[effect.spell].name} (${effect.target}).` };
     }
@@ -156,6 +161,10 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
        return result.ok ? { ...result, toolEvent: {
          name: "resolve_scene_magic", input: command, result: { sceneMagicOutcome: result.detail },
        } } : result;
+     }
+     case "summon-journal": {
+       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+       return resolveSummonJournal(current, command, party.find(({ id }) => id === effect?.casterId));
      }
     case "toggle-mansion":
     case "record-demiplane-contents": {

@@ -40,13 +40,14 @@ export function untrainedCheckBonus(character: CheckProficiency, ability: Abilit
 export function skillCheckModifier(
   character: SkilledCharacter,
   skill: Skill,
-  actor?: Pick<Combatant, "wildShape">,
+  actor?: Pick<Combatant, "wildShape" | "spellConditions">,
 ): number {
   const ability = SKILL_ABILITY[skill];
   const proficiency = character.skills.includes(skill)
     ? character.proficiencyBonus * (character.expertise?.includes(skill) ? 2 : 1)
     : untrainedCheckBonus(character, ability);
-  return (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + proficiency -
+  const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
+  return (feebleminded ? -5 : wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + proficiency -
     (character.supplies?.resurrectionPenalty ?? 0);
 }
 
