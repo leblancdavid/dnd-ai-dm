@@ -4,6 +4,7 @@ import {
   CampaignDifficultySchema,
   DEFAULT_CAMPAIGN_DIFFICULTY,
   DEFAULT_DISRUPTIVE_ACTIONS,
+  DEFAULT_SPLIT_SCENE_TURNS,
   DEFAULT_STORY_DETAIL,
   DEFAULT_STORY_LANGUAGE,
   DisruptiveActionsSchema,
@@ -2034,6 +2035,25 @@ export default function TableView({ session, onLeave }: Props) {
             <section className="panel">
               <header className="panel-head"><h2>Player actions</h2></header>
               <label className="field">
+                <span>Turns per split-party group</span>
+                <select
+                  value={campaignSession.splitSceneTurns ?? DEFAULT_SPLIT_SCENE_TURNS}
+                  disabled={busy || resolving || connection !== "live"}
+                  aria-describedby="split-scene-turns-help"
+                  onChange={(event) => {
+                    const turns = Number(event.target.value);
+                    void runControl(() => api.setSplitSceneTurns(session.token, turns));
+                  }}
+                >
+                  <option value={1}>1 turn</option>
+                  <option value={2}>2 turns</option>
+                  <option value={3}>3 turns</option>
+                </select>
+              </label>
+              <p id="split-scene-turns-help" className="muted">
+                During free play, the DM switches to the next group after this many decisions. Follow-ups count, and any required rolls finish before the switch.
+              </p>
+              <label className="field">
                 <span>Disruptive actions</span>
                 <select
                   value={campaignSession.disruptiveActions ?? DEFAULT_DISRUPTIVE_ACTIONS}
@@ -2225,7 +2245,7 @@ export default function TableView({ session, onLeave }: Props) {
                   token={session.token}
                   disabled={resolving || paused || decisionBlocksHost}
                   plan={state.plan}
-                  party={encounterSceneParty(campaignSession.partyScenes, state.characters)}
+                    party={encounterSceneParty(campaignSession.partyScenes, state.characters)}
                   characterLabel={characterLabel}
                    scenes={campaignSession.partyScenes}
                   difficulty={campaignSession.difficulty}

@@ -78,8 +78,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let narrationRequests = 0;
   let localIllustrations = 0;
   let narrationLanguage = /Write for younger readers/;
-  let ferryRounds = 4;
+  const ferryRounds = 2;
   let splitScenes: { location: string; playerIds: string[] }[] = [];
+  const scarfDiscovery = "Lookout finds a ferry token sewn into the scarf.";
   let revoked = false;
   let expectedModel = "gpt-6.1-terra";
   let heroId: string;
@@ -227,8 +228,29 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({ type: "response.output_text.delta", delta: JSON.stringify(draft) },
             { type: "response.completed", response: { output: [] } });
         }
-        assert.match(body.instructions, narrationLanguage);
-        assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
+         assert.match(body.instructions, narrationLanguage);
+         assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
+         if (body.instructions.includes("Bring the two groups back together.")) {
+           const knowledge = body.instructions.split("## Discoveries and who learned them\n")[1].split("\n")[1];
+           assert.deepEqual(JSON.parse(knowledge), [{
+             fact: scarfDiscovery,
+             knownBy: [{ name: "Lookout", playerId: splitScenes[1].playerIds[0] }],
+           }]);
+           return events({ type: "response.output_text.delta", delta: "Scout and Lookout meet by the mooring post." }, {
+             type: "response.completed", response: { output: [{
+               type: "function_call", name: "set_party_scenes", call_id: "regroup",
+               arguments: JSON.stringify({ scenes: [] }),
+             }, {
+               type: "function_call", name: "ask_player", call_id: "reunion-prompt",
+               arguments: JSON.stringify({
+                 playerId: null, question: "What do you do now that you're back together?",
+                 suggestions: ["Tell Scout about the token", "Ask what happened while you were apart", "Secure the ferry"],
+                 suggestionAudiences: [splitScenes[1].playerIds, splitScenes[0].playerIds, null],
+                 suggestionChecks: [null, null, null],
+               }),
+             }] },
+           });
+         }
         if (body.instructions.includes("Combat just ended.")) {
           assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name),
             ["ask_player", "record_quest_update", "record_story_checkpoint"]);
@@ -236,25 +258,24 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.equal(parameters.properties.question.type, "string");
           assert.ok(parameters.required.includes("question"));
           assert.ok(body.input.some(({ content }: { content?: string }) => content?.includes("**Combat ends.**")));
-          return events({ type: "response.output_text.delta", delta: combatAftermath },
-            { type: "response.completed", response: { output: [] } });
+          assert.match(body.instructions, /A cut to \{"location":"the ferry"/);
+          return events({ type: "response.output_text.delta", delta: combatAftermath }, {
+            type: "response.completed", response: { output: [{
+              type: "function_call", name: "ask_player", call_id: "aftermath-handoff",
+              arguments: JSON.stringify({
+                playerId: null, scene: "the ferry", question: "How do you steady the ferry?",
+                sceneHandoff: "The ferry tugs against the rope as the current picks up.",
+                suggestions: ["Brace against the rail", "Call to the ferryman"], suggestionChecks: [null, null],
+              }),
+            }] },
+          });
         }
         if (body.instructions.includes("The last story beat is complete.")) {
           assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name), ["ask_player"]);
-          if (body.input.some(({ content }: { content?: string }) => content === combatAftermath)) {
-            return events({ type: "response.completed", response: { output: [{
-              type: "function_call", name: "ask_player", call_id: "aftermath-prompt",
-              arguments: JSON.stringify({
-                playerId: null, question: "How do you respond to the woman by the rope?",
-                suggestions: ["Ask her about the rope", "Put away your sword and give her space"],
-                suggestionChecks: [null, null],
-              }),
-            }] } });
-          }
           const atWharf = body.instructions.includes('Current scene: {"location":"the wharf"');
           const choices = body.instructions.split("\n").find((line: string) => line.startsWith("Earlier unchosen choices"));
           if (atWharf) {
-            assert.ok(body.input.some(({ content }: { content?: string }) => content === "You finish examining the scarf."));
+             assert.ok(body.input.some(({ content }: { content?: string }) => content === scarfDiscovery));
             assert.match(choices, /"suggestions":\["Call to the ferryman","Step back from the rope"\]/);
             assert.doesNotMatch(choices, /Inspect the scarf|Call to the wharf/);
           } else {
@@ -271,15 +292,21 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             }),
           }] } });
         }
-        const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
-          item.call_id === "unnecessary-check" && "output" in item);
+         const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
+           item.call_id === "unnecessary-check" && "output" in item);
         if (unnecessaryCheck) {
           assert.equal(JSON.parse(unnecessaryCheck.output).ok, false);
           assert.match(unnecessaryCheck.output, /planned without a skill roll/);
           return events({ type: "response.output_text.delta", delta: "The ferryman braces the rope against the rail." },
             { type: "response.completed", response: { output: [] } });
-        }
-        ++narrationRequests;
+         }
+         const scarfNote = body.input.find((item: { call_id?: string; output?: string }) =>
+           item.call_id === "scarf-discovery" && "output" in item);
+         if (scarfNote) {
+           assert.equal(JSON.parse(scarfNote.output).ok, true);
+           return events({ type: "response.completed", response: { output: [] } });
+         }
+         ++narrationRequests;
          if (narrationRequests === 5) {
            assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name), ["record_quest_update", "record_story_checkpoint"]);
           assert.match(body.instructions, /Write the missing public narrative outcome/);
@@ -413,8 +440,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
          if (narrationRequests === 7 + ferryRounds) {
            assert.match(body.instructions, /Investigation check for .*Examine the scarf for clues/);
            assert.match(body.instructions, /"plannedCheck":\{"skill":"investigation","dc":15,"reason":"Examine the scarf for clues"\}/);
-          return events({ type: "response.output_text.delta", delta: "You finish examining the scarf." },
-            { type: "response.completed", response: { output: [] } });
+           return events({ type: "response.output_text.delta", delta: scarfDiscovery },
+             { type: "response.completed", response: { output: [{
+               type: "function_call", name: "record_character_knowledge", call_id: "scarf-discovery",
+               arguments: JSON.stringify({ fact: scarfDiscovery, characterIds: [lookoutId] }),
+             }] } });
          }
         if (narrationRequests === 8 + ferryRounds) {
           assert.match(body.instructions, /use the bystander argument/);
@@ -770,11 +800,6 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     })).statusCode, 202);
      outcome = await settled();
      assert.equal(outcome.play.session.decision?.skillCheck, undefined);
-    if (round === 0) {
-      const target = getCampaignPlay(host.state.campaign.id).session.spotlightTarget;
-      assert.ok(target && target >= 2 && target <= 4);
-      ferryRounds = target;
-    }
   }
   assert.equal(narrationRequests, 5 + ferryRounds);
   assert.equal(outcome.play.session.partyScenes?.[0].location, "the wharf");
@@ -806,13 +831,15 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(narrationRequests, 6 + ferryRounds);
   assert.equal(pending.play.session.decision?.skillCheck?.skill, "investigation");
   assert.equal(pending.play.session.decision?.timer, undefined);
+  assert.equal(pending.play.session.spotlightRounds, undefined);
   assert.equal((await app.inject({
     method: "POST", url: `/api/table/decisions/${pending.play.session.decision.id}/answer`, headers: lookoutHeaders,
     payload: { kind: "roll" },
   })).statusCode, 202);
   const inspected = await settled();
   assert.equal(narrationRequests, 7 + ferryRounds);
-   assert.equal(inspected.messages.at(-1)?.content, "You finish examining the scarf.");
+  assert.equal(inspected.play.session.spotlightRounds, 1);
+    assert.equal(inspected.messages.at(-1)?.content, scarfDiscovery);
    assert.equal(inspected.messages.at(-2)?.toolEvents[0]?.name, "ability_check");
    assert.deepEqual(inspected.play.session.decision?.suggestions, ["Call to the ferryman", "Step back from the rope"]);
 
@@ -862,11 +889,50 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(ended.statusCode, 200, ended.body);
   const aftermath = await settled();
   assert.equal(aftermath.combat, null);
-  assert.deepEqual(aftermath.messages.at(-1)?.narration, [combatAftermath]);
-  assert.equal(aftermath.play.session.decision?.question, "How do you respond to the woman by the rope?");
-  assert.deepEqual(aftermath.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
-  assert.deepEqual(aftermath.play.session.decision?.suggestions, ["Ask her about the rope", "Put away your sword and give her space"]);
-  assert.equal((await app.inject({
+   const aftermathPassage = aftermath.messages.at(-1)?.narration ?? [];
+   assert.equal(aftermathPassage.length, 3);
+   assert.equal(aftermathPassage[0], combatAftermath);
+   assert.match(aftermathPassage[1], /the ferry.*Scout/);
+   assert.equal(aftermathPassage[2], "The ferry tugs against the rope as the current picks up.");
+    assert.equal(aftermath.play.session.decision?.question, "How do you steady the ferry?");
+    assert.deepEqual(aftermath.play.session.decision?.playerIds, [player.state.me.id]);
+   assert.equal((await app.inject({
+     method: "POST", url: "/api/table/actions", headers: hostHeaders,
+     payload: { content: "Bring the two groups back together." },
+   })).statusCode, 202);
+   const reunited = await settled();
+   assert.equal(reunited.play.session.partyScenes, undefined);
+   const reunion = reunited.play.session.decision!;
+   assert.equal(reunion.suggestions.length, 3);
+   const scoutPrompt = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>().play.session.decision!;
+   const lookoutPrompt = (await app.inject({ url: "/api/table", headers: lookoutHeaders })).json<TableState>().play.session.decision!;
+   assert.deepEqual(scoutPrompt.suggestions, ["Ask what happened while you were apart", "Secure the ferry"]);
+   assert.deepEqual(scoutPrompt.suggestionIndices, [1, 2]);
+   assert.deepEqual(lookoutPrompt.suggestions, ["Tell Scout about the token", "Secure the ferry"]);
+   assert.deepEqual(lookoutPrompt.suggestionIndices, [0, 2]);
+   const chooseRecap = (headers: { authorization: string }) => app.inject({
+     method: "POST", url: `/api/table/decisions/${reunion.id}/answer`, headers,
+     payload: { kind: "suggestion", index: 0 },
+   });
+   assert.equal((await chooseRecap(playerHeaders)).statusCode, 400);
+   const recap = await chooseRecap(lookoutHeaders);
+   assert.equal(recap.statusCode, 202, recap.body);
+   assert.equal(recap.json().session.decision.ownAnswer.text, "Tell Scout about the token");
+   const backup = await app.inject({ url: "/api/table/export", headers: hostHeaders });
+   assert.equal(backup.statusCode, 200, backup.body);
+   const imported = await app.inject({ method: "POST", url: "/api/campaigns/import", headers: local, payload: backup.json() });
+   assert.equal(imported.statusCode, 201, imported.body);
+   const copied = imported.json<SessionResponse>().state;
+   const copiedLookout = copied.players.find(({ name }) => name === "Lookout")!;
+   const copiedScout = copied.players.find(({ characterId }) => characterId &&
+     copied.characters.some(({ id, name }) => id === characterId && name === "Scout"))!;
+   const copiedPlay = getCampaignPlay(copied.campaign.id);
+   assert.deepEqual(copiedPlay.characterKnowledge, [{ fact: scarfDiscovery, characterIds: [copiedLookout.characterId] }]);
+   assert.deepEqual(copiedPlay.session.decision?.suggestionAudiences, [[copiedLookout.id], [copiedScout.id], null]);
+   assert.equal((await app.inject({
+     method: "DELETE", url: `/api/table/decisions/${reunion.id}`, headers: hostHeaders,
+   })).statusCode, 200);
+   assert.equal((await app.inject({
     method: "POST", url: "/api/table/actions", headers: hostHeaders,
     payload: { content: "Show the consequences of freeing the bell." },
   })).statusCode, 202);

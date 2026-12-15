@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { openai } from "@ai-sdk/openai";
 import { isStepCount, streamText, tool, type ToolSet } from "ai";
+import { z } from "zod";
 import {
   DEFAULT_STORY_DETAIL,
   DEFAULT_STORY_LANGUAGE,
@@ -15,6 +16,7 @@ import {
   storyNarrationParts,
   type AnswerDecisionInput,
   type CampaignPlan,
+  type CampaignPlay,
   type CampaignPlayView,
   type ChatMessage,
   type DisruptiveActions,
@@ -85,6 +87,8 @@ export async function runDmTurn(args: SkillActions & {
   storyLanguage?: StoryLanguage;
   disruptiveActions?: DisruptiveActions;
   scene?: PartyScenes[number];
+  characterKnowledge?: CampaignPlay["characterKnowledge"];
+  recordCharacterKnowledge?: (fact: string, characterIds: string[]) => void;
   recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
   recordStoryCheckpoint?: (index: number, stage: StoryStage, questStatus: FinalQuestStatus) => { ok: true } | { ok: false; error: string };
   onEvent: (event: DmEvent) => void;
@@ -92,11 +96,32 @@ export async function runDmTurn(args: SkillActions & {
 }): Promise<DmTurnResult> {
   if (env.mock) return mockTurn(args);
 
-  const { history, context, instruction, onEvent, recordQuestUpdate, recordStoryCheckpoint } = args;
+  const { history, context, instruction, onEvent, recordQuestUpdate, recordStoryCheckpoint, recordCharacterKnowledge } = args;
   let text = "";
   const offeredTools = args.tools as Record<string, unknown>;
   const tools = {
     ...(args.aftermath ? { ask_player: offeredTools.ask_player } : offeredTools),
+    ...(!args.aftermath && recordCharacterKnowledge && {
+      record_character_knowledge: tool({
+        description: "After narrating a lasting discovery only some heroes know, or that it was shared with more heroes in play, record who actually learned it. Regrouping by itself does not share information. Use this before ask_player.",
+        inputSchema: z.object({
+          fact: z.string().trim().min(1).max(400).describe("A short, self-contained excerpt from this turn's narration stating what was learned or shared."),
+          characterIds: z.array(z.string()).min(1).describe("Character IDs of the heroes who learned this fact in the fiction."),
+        }),
+        execute: async ({ fact, characterIds }) => {
+          const excerpt = storyNarration(fact).join(" ");
+          if (!excerpt || excerpt.length > 400 || !storyNarration(text).join(" ").includes(excerpt)) {
+            return { ok: false, error: "Quote the discovery or sharing from the story already narrated this turn." };
+          }
+          if (new Set(characterIds).size !== characterIds.length ||
+            characterIds.some((id) => !context.party.some((hero) => hero.id === id && hero.playerId))) {
+            return { ok: false, error: "Use distinct player character IDs for the heroes who actually learned the fact." };
+          }
+          recordCharacterKnowledge(excerpt, characterIds);
+          return { ok: true };
+        },
+      }),
+    }),
     ...(recordQuestUpdate && {
       record_quest_update: tool({
         description: "Record a significant new public discovery or milestone under an existing active quest. Use a short, self-contained excerpt quoted directly from the public story you just narrated this turn.",
@@ -142,12 +167,18 @@ export async function runDmTurn(args: SkillActions & {
     .slice(-40)
     .map((message) => ({
       role: message.role,
-      // Give the model speaker attribution in a multi-player table.
-      content:
-        message.role === "user" && message.authorName
-          ? `[${message.authorName}] ${message.content}`
-          : message.content,
+      content: [
+        message.privateTo ? `[Private in play; recipient seat IDs: ${message.privateTo.join(", ")}]` : "",
+        message.role === "user" && message.authorName ? `[${message.authorName}]` : "",
+        message.content,
+      ].filter(Boolean).join(" "),
     }));
+
+  const knowledge = args.characterKnowledge?.flatMap(({ fact, characterIds }) => {
+    const knownBy = context.party.filter(({ id }) => characterIds.includes(id))
+      .map(({ name, playerId }) => ({ name, playerId }));
+    return knownBy.length ? [{ fact, knownBy }] : [];
+  });
 
   const nameCandidates = npcNameCandidates(2, [
     context.campaign.premise,
@@ -168,6 +199,11 @@ export async function runDmTurn(args: SkillActions & {
     }),
     args.plan ? campaignBlueprint(args.plan, context.party.length) : "",
     args.plan ? publicReferences(args.plan, history) : "",
+    knowledge?.length ? [
+      "## Discoveries and who learned them",
+      "Use this record and later explicit in-story sharing to decide who can act on each fact. A public transcript or journal does not mean everyone witnessed it.",
+      JSON.stringify(knowledge),
+    ].join("\n") : "",
     nameCandidates
       ? `## Names for new NPCs\nKeep established names, including those in the blueprint. If an improvised NPC needs a name, prefer an unused candidate that fits the setting. Use a distinct given name and remember it in later scenes. Treat these candidates as private suggestions, never as people already present.\n${nameCandidates}`
       : "",
@@ -257,7 +293,8 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-call": {
-        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update" || part.toolName === "record_story_checkpoint") break;
+        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
+          part.toolName === "record_story_checkpoint" || part.toolName === "record_character_knowledge") break;
         // Player prompts are delivered through the viewer's decision state.
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
           if (part.toolCallId) promptCalls.add(part.toolCallId);
@@ -283,7 +320,8 @@ export async function runDmTurn(args: SkillActions & {
           }
           break;
         }
-        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update") break;
+        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
+          part.toolName === "record_character_knowledge") break;
         if (part.toolName === "start_combat" && value && typeof value === "object" &&
           "code" in value && value.code === "encounter_replan") {
           // The model receives the result and can recover within this turn.

@@ -256,6 +256,11 @@ export const api = {
       "/api/table/disruptive-actions", { method: "PATCH", body: JSON.stringify({ disruptiveActions }) }, token,
     ),
 
+  setSplitSceneTurns: (token: string, splitSceneTurns: number) =>
+    request<CampaignPlayView>(
+      "/api/table/split-scene-turns", { method: "PATCH", body: JSON.stringify({ splitSceneTurns }) }, token,
+    ),
+
   setManualInitiative: (token: string, manualInitiative: boolean) =>
     request<CampaignPlayView>(
       "/api/table/initiative-settings", { method: "PATCH", body: JSON.stringify({ manualInitiative }) }, token,

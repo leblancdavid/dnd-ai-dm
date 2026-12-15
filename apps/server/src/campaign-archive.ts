@@ -886,6 +886,13 @@ export function importCampaign(input: unknown) {
           prompt.playerIds.every((id) => playerIds.has(id))
             ? [{ ...prompt, playerIds: prompt.playerIds.map((id) => playerIds.get(id)!) }]
             : []),
+        characterKnowledge: archive.play.characterKnowledge?.flatMap(({ fact, characterIds: witnesses }) => {
+          const characterIdsInCopy = witnesses.flatMap((id) => {
+            const copy = characterIds.get(id);
+            return copy ? [copy] : [];
+          });
+          return characterIdsInCopy.length ? [{ fact, characterIds: characterIdsInCopy }] : [];
+        }),
         session: {
           ...archive.play.session,
           decisionLeaderQueue: archive.play.session.decisionLeaderQueue?.map((id) => playerIds.get(id)!),
@@ -904,6 +911,8 @@ export function importCampaign(input: unknown) {
                 id: newId(),
                 playerId: decision.playerId === null ? null : playerIds.get(decision.playerId)!,
                 partyPlayerIds: decision.partyPlayerIds.map((id) => playerIds.get(id)!),
+                suggestionAudiences: decision.suggestionAudiences?.map((audience) =>
+                  audience && audience.map((id) => playerIds.get(id)!)),
                 answers: decision.answers.map((answer) => ({ ...answer, playerId: playerIds.get(answer.playerId)! })),
                 rotation: decision.rotation && {
                   followerIds: decision.rotation.followerIds.map((id) => playerIds.get(id)!),

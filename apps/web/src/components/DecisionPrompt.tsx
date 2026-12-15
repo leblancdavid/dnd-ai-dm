@@ -63,7 +63,7 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
       {decision.suggestions.length > 0 && <div className="decision-options">
         {decision.suggestions.map((suggestion, index) => (
           <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}
-            onClick={() => void submit({ kind: "suggestion", index })}>
+            onClick={() => void submit({ kind: "suggestion", index: decision.suggestionIndices?.[index] ?? index })}>
             <span>{suggestion}</span><span className="decision-option-arrow" aria-hidden="true">→</span>
           </button>
         ))}

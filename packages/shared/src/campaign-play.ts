@@ -313,8 +313,8 @@ export const DisruptiveActionsSchema = z.enum(["consequences", "redirect"]);
 export type DisruptiveActions = z.infer<typeof DisruptiveActionsSchema>;
 export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
 
-export const MIN_SPLIT_SCENE_ROUNDS = 2;
-export const MAX_SPLIT_SCENE_ROUNDS = 4;
+export const DEFAULT_SPLIT_SCENE_TURNS = 2;
+export const SplitSceneTurnsSchema = z.number().int().min(1).max(3);
 export const DEFAULT_DECISION_LEADER_LIMIT = 3;
 export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().safe(), z.literal("all")]);
 export type DecisionLeaderLimit = z.infer<typeof DecisionLeaderLimitSchema>;
@@ -329,6 +329,8 @@ export const RequestDecisionSchema = z.object({
     .describe("With playerId null, limit the question to these seats in the same scene. Omit for everyone in the scene."),
   question: z.string().trim().min(1).max(500),
   suggestions: z.array(z.string().trim().min(1).max(160)).max(4),
+  suggestionAudiences: z.array(z.array(key).min(1).nullable()).max(4).optional()
+    .describe("One entry per suggestion: null if any prompted hero can choose it, otherwise the player seat IDs of the heroes who can. Use a restricted audience for recapping experiences or acting on knowledge only some heroes have."),
   suggestionChecks: z.array(PlannedSkillCheckSchema.nullable()).max(4)
     .describe("Private skill check plan in suggestions order: one check with base DC or null for no skill roll, per suggestion.")
     .optional(),
@@ -369,7 +371,6 @@ const SkillCheckRoundSchema = z.object({
   })).min(1),
   results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string() })),
   party: z.boolean(),
-  rotateScene: z.boolean(),
   followers: z.array(DecisionFollowSchema).optional(),
 });
 export type SkillCheckRound = z.infer<typeof SkillCheckRoundSchema>;
@@ -400,6 +401,7 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
   const rotation = decision.rotation;
   const followers = new Set(rotation?.followerIds);
   return (!decision.suggestionChecks?.length || decision.suggestionChecks.length === decision.suggestions.length)
+    && validSuggestionAudiences(decision, [...playerIds, ...followers])
     && eligible.size === playerIds.length && eligible.size > 0
     && (eligible.size > decision.answers.length || followers.size > (rotation?.choices.length ?? 0))
     && (!rotation || (decision.playerId === null && !decision.targeted &&
@@ -414,13 +416,29 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
     && decision.answers.every(({ playerId, input, passedByHost }) =>
        eligible.has(playerId)
       && (input.kind === "roll") === Boolean(decision.skillCheck)
-      && (input.kind !== "suggestion" || input.index < decision.suggestions.length)
+       && (input.kind !== "suggestion" || canChooseSuggestion(decision, input.index, playerId))
       && (!passedByHost || input.kind === "pass"));
 }, "Pending decisions must have distinct eligible responders and valid answers.");
 export type PlayerDecision = z.infer<typeof DecisionSchema>;
 
 export function decisionPlayerIds(decision: PlayerDecision): string[] {
   return decision.playerId === null ? decision.partyPlayerIds : [decision.playerId];
+}
+
+export function validSuggestionAudiences(input: RequestDecisionInput, playerIds: string[]): boolean {
+  const { suggestionAudiences, suggestions } = input;
+  return !suggestionAudiences || (suggestionAudiences.length === suggestions.length &&
+    suggestionAudiences.every((audience) => audience === null ||
+      (new Set(audience).size === audience.length && audience.every((id) => playerIds.includes(id)))));
+}
+
+export function canChooseSuggestion(
+  decision: Pick<RequestDecisionInput, "suggestions" | "suggestionAudiences">,
+  index: number,
+  playerId: string,
+): boolean {
+  const audience = decision.suggestionAudiences?.[index];
+  return decision.suggestions[index] !== undefined && (!audience || audience.includes(playerId));
 }
 
 export type PlayerDecisionView = {
@@ -436,6 +454,7 @@ export type PlayerDecisionView = {
   };
   question: string | null;
   suggestions: string[];
+  suggestionIndices?: number[];
   ownAnswer?: { text: string; private: boolean; passedByHost: boolean };
   automatic?: true;
   scene?: string;
@@ -519,8 +538,8 @@ export const CampaignSessionSchema = z.object({
   decisionLeadersServed: z.array(key).optional(),
   /** Split scenes in spotlight order, with the current scene first. */
   partyScenes: PartyScenesSchema.optional(),
-  spotlightRounds: z.number().int().min(0).max(MAX_SPLIT_SCENE_ROUNDS).optional(),
-  spotlightTarget: z.number().int().min(MIN_SPLIT_SCENE_ROUNDS).max(MAX_SPLIT_SCENE_ROUNDS).optional(),
+  splitSceneTurns: SplitSceneTurnsSchema.optional(),
+  spotlightRounds: z.number().int().min(0).max(4).optional(),
 });
 export type CampaignSession = z.infer<typeof CampaignSessionSchema>;
 
@@ -711,6 +730,10 @@ export const CampaignPlaySchema = z.object({
   pendingOpening: z.string().trim().min(1).optional(),
   pendingOpeningDecision: OpeningDecisionSchema.optional(),
   openingDecision: OpeningDecisionSchema.optional(),
+  characterKnowledge: z.array(z.object({
+    fact: z.string().trim().min(1).max(400),
+    characterIds: z.array(key).min(1),
+  })).max(48).optional(),
   recentSceneChoices: z.array(z.object({
     areaId: key.nullable(),
     scene: RequestDecisionSchema.shape.scene,
@@ -820,7 +843,7 @@ export type CampaignPlayView = {
   levelRange?: CampaignLevelRange;
   entryLevel?: number;
   openingArea: { name: string; description: string } | null;
-  session: Omit<CampaignSession, "decision" | "spotlightTarget" | "decisionLeaderQueue" | "sceneDecisionQueues" | "decisionLeadersServed"> & { decision: PlayerDecisionView | null };
+  session: Omit<CampaignSession, "decision" | "decisionLeaderQueue" | "sceneDecisionQueues" | "decisionLeadersServed"> & { decision: PlayerDecisionView | null };
   progress: {
     revision: number;
     currentAreaId: string | null;
