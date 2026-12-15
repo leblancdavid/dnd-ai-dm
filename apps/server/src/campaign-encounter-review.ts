@@ -22,6 +22,18 @@ type RosterReview =
   | { monsters: NamedMonsterGroup[]; reason: null }
   | { monsters: null; reason: string; issue: "unsafe" | "too-easy" };
 
+export type CampaignRosterReplacement = {
+  encounterIndex: number;
+  variantIndex?: number;
+  monsterKeys: string[];
+};
+
+export class CampaignEncounterReviewError extends Error {
+  constructor(issues: string[], readonly replacements: CampaignRosterReplacement[]) {
+    super(issues.join("\n"));
+  }
+}
+
 /** Try the original first, then trim reinforcements without changing the opposition's identities. */
 export function reviewEncounterRoster(
   scenario: Scenario, proposed: readonly NamedMonsterGroup[], { oneOffClimax = false } = {},
@@ -129,11 +141,12 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
   const cache = new Map<string, { reviewed: RosterReview; alternatives: string[][] }>();
   const encounters = [...plan.encounters];
   const issues: string[] = [];
+  const replacements: CampaignRosterReplacement[] = [];
   for (const [index, encounter] of encounters.entries()) {
     if (encounter.kind !== "combat" || !encounter.prep) continue;
     const level = campaignActLevel(levelRange, encounter.prep.act - 1, acts);
     const oneOffClimax = plan.length === "one-off" && plan.mainStory.climax?.encounterIndex === index;
-    async function check(keys: string[], players: number, field: string) {
+    async function check(keys: string[], players: number, variantIndex?: number) {
       const cacheKey = `${oneOffClimax}|${level}|${players}|${keys.join(",")}`;
       let cached = cache.get(cacheKey);
       if (!cached) {
@@ -153,6 +166,7 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
       }
       const { reviewed, alternatives } = cached;
       if (!reviewed.monsters) {
+        const field = variantIndex === undefined ? "monsterKeys" : `prep.partyVariants[${variantIndex}].monsterKeys`;
         const location = `encounters[${index}].${field}, ${players} level-${level} heroes`;
         if (reviewed.issue === "too-easy") {
           issues.push(`${location}: ` +
@@ -164,18 +178,19 @@ export async function reviewCampaignEncounters(plan: CampaignPlan): Promise<Camp
             `Even the smallest reviewed version of ${[...new Set(keys)].join(", ")} missed the combat safety check. ` +
             "Choose weaker opposition consistent with the scene, update its setup and other references to match, and keep the required battle." +
             (alternatives.length ? ` Tested replacement rosters that pass for this field: ${alternatives.map((roster) => JSON.stringify(roster)).join(" or ")}.` : ""));
+          if (alternatives[0]) replacements.push({ encounterIndex: index, variantIndex, monsterKeys: alternatives[0] });
         }
         return keys;
       }
       return reviewed.monsters.flatMap(({ kind, count }) => Array<string>(count).fill(kind));
     }
-    const monsterKeys = await check(encounter.monsterKeys, partyRange.min, "monsterKeys");
+    const monsterKeys = await check(encounter.monsterKeys, partyRange.min);
     const partyVariants = [];
     for (const [variantIndex, { players, monsterKeys }] of encounter.prep.partyVariants.entries()) {
-      partyVariants.push({ players, monsterKeys: await check(monsterKeys, players, `prep.partyVariants[${variantIndex}].monsterKeys`) });
+      partyVariants.push({ players, monsterKeys: await check(monsterKeys, players, variantIndex) });
     }
     encounters[index] = { ...encounter, monsterKeys, prep: { ...encounter.prep, partyVariants } };
   }
-  if (issues.length) throw new Error(issues.join("\n"));
+  if (issues.length) throw new CampaignEncounterReviewError(issues, replacements);
   return { ...plan, encounters };
 }

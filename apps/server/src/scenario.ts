@@ -21,10 +21,15 @@ import { mockScenario } from "./mock-scenario";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { sceneClarityGuidance, storyLanguageGuidance } from "./story-language";
-import { reviewCampaignEncounters } from "./campaign-encounter-review";
+import { CampaignEncounterReviewError, reviewCampaignEncounters, type CampaignRosterReplacement } from "./campaign-encounter-review";
 
 type CampaignBrief = z.output<typeof NewCampaignSchema>;
 type ReportProgress = (stage: CampaignCreationStage) => void;
+
+function rosterEntry(scenario: Scenario, { encounterIndex, variantIndex }: CampaignRosterReplacement) {
+  const encounter = scenario.blueprint.encounters[encounterIndex];
+  return variantIndex === undefined ? encounter : encounter?.prep?.partyVariants[variantIndex];
+}
 
 export async function generateScenario(
   input: CampaignBrief,
@@ -159,18 +164,24 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
 
   let feedback = "";
   let draftToRepair: Scenario | undefined;
-  let attemptedRepair = false;
-  // A structurally valid draft gets one combat repair even if it took a schema retry to produce it.
-  for (let attempt = 0; !attemptedRepair && (attempt < 2 || draftToRepair); attempt++) {
-    reportProgress?.(attempt === 0 ? "drafting" : "retrying");
-    attemptedRepair = Boolean(draftToRepair);
+  const replacements: CampaignRosterReplacement[] = [];
+  let draftAttempts = 0;
+  let repairAttempts = 0;
+  // Give a structurally valid draft a separate repair budget, including after a schema retry.
+  while (draftToRepair ? repairAttempts < 2 : draftAttempts < 2) {
+    reportProgress?.(draftAttempts === 0 ? "drafting" : "retrying");
+    if (draftToRepair) repairAttempts++;
+    else draftAttempts++;
     let scenario: Scenario;
     try {
       const prompt = draftToRepair
         ? `${brief}\nReturn a complete corrected version of the draft below. Keep the existing route, objectives, and required battle. ` +
-          `Fix the flagged rosters using tested alternatives where they fit. Update the opposition's setup, foreshadowing, ` +
+          `Keep encounter and party-variant order. Fix any remaining flagged rosters. Update the opposition's setup, foreshadowing, ` +
           `climax and other references as needed so they agree with the new rosters across party sizes. ` +
           `Keep the ways the heroes can earn leverage. Preserve unrelated content.\n` +
+          (replacements.length
+            ? `These tested replacements are already applied to the draft. Keep their exact monsterKeys and revise the prose that still describes the old foes:\n${JSON.stringify(replacements)}\n`
+            : "") +
           `Validation feedback:\n${feedback}\nDraft to correct:\n${JSON.stringify(draftToRepair)}`
         : feedback ? `${brief}\nThe previous draft was invalid. Return a fresh complete draft and fix: ${feedback}` : brief;
       scenario = useChatGpt
@@ -200,12 +211,29 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     reportProgress?.("checking");
     try {
       const prepared = preparePlan(input, scenario);
+      const changedReplacement = replacements.find((replacement) => {
+        const keys = rosterEntry(prepared.scenario, replacement)?.monsterKeys;
+        return keys?.length !== replacement.monsterKeys.length ||
+          replacement.monsterKeys.some((key, index) => key !== keys[index]);
+      });
+      if (changedReplacement) {
+        throw new Error(`Keep the tested replacement roster already applied to the draft: ${JSON.stringify(changedReplacement)}.`);
+      }
       draftToRepair = prepared.scenario;
       const plan = await reviewCampaignEncounters(prepared.plan);
       const reviewedScenario = ScenarioSchema.parse({ ...prepared.scenario, blueprint: { ...prepared.scenario.blueprint, encounters: plan.encounters } });
       return { scenario: reviewedScenario, plan };
     } catch (error) {
       feedback = error instanceof z.ZodError ? describeIssues(error) : String(error);
+      if (error instanceof CampaignEncounterReviewError && draftToRepair) {
+        for (const replacement of error.replacements) {
+          const entry = rosterEntry(draftToRepair, replacement);
+          if (entry) {
+            entry.monsterKeys = replacement.monsterKeys;
+            replacements.push(replacement);
+          }
+        }
+      }
     }
   }
   throw new Error(`Campaign generation did not produce a valid plan: ${feedback}`);

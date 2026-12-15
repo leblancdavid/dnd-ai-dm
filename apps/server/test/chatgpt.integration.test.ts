@@ -209,7 +209,15 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             assert.match(body.input[0].content, /2 level-3 heroes: 78% wins/);
             assert.match(body.input[0].content, /pass for this field: \["homunculus","homunculus"\]/);
             assert.match(body.input[0].content, /Keep the existing route, objectives, and required battle/);
-            assert.match(body.input[0].content, /The armor shudders as the heroes reach for the bell seal/);
+            const repairDraft = JSON.parse(body.input[0].content.split("\nDraft to correct:\n")[1]);
+            const finale = repairDraft.blueprint.encounters[repairDraft.blueprint.mainStory.climax.encounterIndex];
+            assert.deepEqual(finale.monsterKeys, ["homunculus", "homunculus"]);
+            assert.equal(finale.setup, "The armor shudders as the heroes reach for the bell seal.");
+            // The first repair ignores the tested roster. It must get another chance to fix the plan.
+            draft.blueprint.encounters[draft.blueprint.mainStory.climax.encounterIndex]!.monsterKeys = ["animated_armor"];
+          }
+          if (draftRequests === 6) {
+            assert.match(body.input[0].content, /Keep the tested replacement roster already applied to the draft/);
             const { climax } = draft.blueprint.mainStory;
             const finale = draft.blueprint.encounters[climax.encounterIndex]!;
             finale.monsterKeys = ["homunculus", "homunculus"];
@@ -553,12 +561,16 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(customCampaign.setting, brief.setting);
   assert.equal(customCampaign.tone, brief.tone);
   assert.equal(customCampaign.premise, mockScenario(brief).premise);
-   const customPlan = getCampaignPlay(customCampaign.id).plan!;
-   const customClimax = customPlan.mainStory.climax!;
-   assert.deepEqual(customPlan.encounters[customClimax.encounterIndex]!.monsterKeys, ["homunculus", "homunculus"]);
-   assert.equal(customPlan.encounters[customClimax.encounterIndex]!.setup, "The homunculi stir beside the bell seal.");
-   assert.equal(customClimax.requiredBattle?.opposition, "The homunculi attack anyone reaching for the seal.");
-   assert.equal(draftRequests, 5);
+  const customPlan = getCampaignPlay(customCampaign.id).plan!;
+  const customClimax = customPlan.mainStory.climax!;
+  const originalBlueprint = mockScenario({ ...brief, oneOffHours: 1 }).blueprint;
+  assert.deepEqual(customPlan.oneOffRoute, originalBlueprint.oneOffRoute);
+  assert.equal(customClimax.encounterIndex, originalBlueprint.mainStory.climax.encounterIndex);
+  assert.equal(customClimax.requiredBattle?.leverage, originalBlueprint.mainStory.climax.requiredBattle?.leverage);
+  assert.deepEqual(customPlan.encounters[customClimax.encounterIndex]!.monsterKeys, ["homunculus", "homunculus"]);
+  assert.equal(customPlan.encounters[customClimax.encounterIndex]!.setup, "The homunculi stir beside the bell seal.");
+  assert.equal(customClimax.requiredBattle?.opposition, "The homunculi attack anyone reaching for the seal.");
+  assert.equal(draftRequests, 6);
 
   const joined = await app.inject({
     method: "POST", url: "/api/join", remoteAddress: "192.168.1.2",
