@@ -140,13 +140,14 @@ export default function AttackReactionPanel({
       </section>
     );
   }
-  const shield = reaction.kind === "shield";
+  const missiles = reaction.kind === "magic-missile-shield";
+  const shield = reaction.kind === "shield" || missiles;
   const label = shield ? "Shield reaction" : "Uncanny Dodge";
   const slots = isOwner && shield ? shieldSpellSlots(target) : [];
   const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
-  const critical = reaction.attack.natural === 20;
-  const stillHits = reaction.attack.total >= reaction.targetAc + SHIELD_AC_BONUS;
-  const incomingSpell = reaction.monsterSpell && SPELLS[reaction.monsterSpell.key].name;
+  const critical = !missiles && reaction.attack.natural >= (reaction.heroWeapon?.criticalThreshold ?? 20);
+  const stillHits = !missiles && reaction.attack.total >= reaction.targetAc + SHIELD_AC_BONUS;
+  const incomingSpell = !missiles && (reaction.monsterSpell ?? reaction.heroSpell);
 
   return (
     <section className="combat-actions" aria-label={label}>
@@ -157,13 +158,15 @@ export default function AttackReactionPanel({
           : <RuleHelp name="Uncanny Dodge" description={classAbilityHelp.uncannyDodge} />)}
       </div>
       <p>
-        {attackerName} rolled {reaction.attack.total}{incomingSpell ? ` with ${incomingSpell}` : ""} against {target.name}&rsquo;s AC {reaction.targetAc}.
-        {shield && critical && " A natural 20 still hits through Shield."}
-        {shield && !critical && stillHits && " This roll still hits through Shield."}
+        {missiles ? `${attackerName} targets ${target.name} with Magic Missile.` : <>
+          {attackerName} rolled {reaction.attack.total}{incomingSpell ? ` with ${SPELLS[incomingSpell.key].name}` : ""} against {target.name}&rsquo;s AC {reaction.targetAc}.
+          {shield && critical && " This critical hit still hits through Shield."}
+          {shield && !critical && stillHits && " This roll still hits through Shield."}
+        </>}
       </p>
       {isOwner && shield && (
         <>
-          <p className="muted small">Shield adds +{SHIELD_AC_BONUS} AC against this attack and until your next turn.</p>
+          <p className="muted small">{missiles ? "Shield blocks the darts targeting you." : `Shield adds +${SHIELD_AC_BONUS} AC against this attack and until your next turn.`}</p>
           <label className="field">
             <span>Spell slot</span>
             <select value={slot ?? ""} disabled={disabled || !slots.length} onChange={(event) => setChosenSlot(Number(event.target.value))}>

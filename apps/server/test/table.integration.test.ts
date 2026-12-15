@@ -5757,6 +5757,224 @@ describe("structured combat", () => {
     assert.match(ended.play.session.decision?.question ?? "", /Now that you’ve pulled back/);
     assert.equal(ended.characters.find(({ id }) => id === first.hero.id)?.hp, first.hero.hp);
   });
+
+  it("holds movement for Shield, restores the opportunity roll, and crosses the path only once", async (t) => {
+    const host = (await api("POST", "/api/campaigns", { body: { setting: "A guarded gate", tone: "heroic" } })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name: "Ada" } })).body as SessionResponse;
+    const { body } = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    const hero = body as Character;
+    assert.equal((await api("POST", `/api/table/characters/${hero.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["shield"] },
+    })).status, 200);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "goblin", count: 1 }],
+      layout: { ...encounterLayout("close-quarters"), enemyStart: "middle" }, rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [(hero.ac - 3 - 0.5) / 20];
+    t.mock.method(Math, "random", () => {
+      assert.ok(dice.length, "A paused attack cannot roll again");
+      return dice.shift()!;
+    });
+    const move = { kind: "move", turnId: combatTurn(combat).id, zoneId: "exit", expectedMovementSpent: 0 };
+    assert.equal((await api("POST", "/api/table/combat/actions", { token: owner.token, body: move })).status, 200);
+    const waiting = await table(owner.token);
+    const pending = waiting.combat?.pendingShield;
+    assert.ok(pending);
+    assert.deepEqual(pending.departure, { kind: "departure", destination: "exit" });
+    assert.equal(waiting.combat?.combatants[0].zoneId, "party");
+    assert.equal(waiting.combat?.turn?.movementSpent ?? 0, 0);
+    assert.equal(waiting.characters[0].hp, hero.hp);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const copy = imported.body as SessionResponse;
+    const saved = copy.state.combat?.pendingShield;
+    assert.ok(saved);
+    assert.notEqual(saved.id, pending.id);
+    assert.deepEqual(saved.attack, pending.attack);
+    const react = (token: string, id: string, response: object) => api("POST", "/api/table/combat/reactions", {
+      token, body: { id, ...response },
+    });
+    const shield = { response: "cast", slotLevel: 1 };
+    assert.equal((await react(host.token, pending.id, shield)).status, 403);
+    assert.equal((await react(owner.token, pending.id, shield)).status, 200);
+    assert.equal((await react(owner.token, pending.id, shield)).status, 409);
+    const moved = await table(owner.token);
+    assert.equal(moved.combat?.combatants[0].zoneId, "exit");
+    assert.equal(moved.combat?.turn?.movementSpent, 10);
+    assert.equal(moved.combat?.combatants[1].reactionSpent, true);
+    assert.deepEqual(moved.characters[0].slotsUsed, [1]);
+    assert.equal(moved.characters[0].hp, hero.hp);
+    await startSession(copy.token);
+    dice.push(0);
+    assert.equal((await react(copy.token, saved.id, { response: "pass" })).status, 200);
+    const passed = await table(copy.token);
+    assert.equal(passed.combat?.combatants[0].zoneId, "exit");
+    assert.equal(passed.characters[0].hp, hero.hp - 3);
+    assert.equal(dice.length, 0);
+  });
+
+  it("saves each Hellish Rebuke recipient of a player area spell without replaying damage or slot costs", async (t) => {
+    const host = (await api("POST", "/api/campaigns", { body: { setting: "A stone hall", tone: "heroic" } })).body as SessionResponse;
+    await startSession(host.token);
+    const join = async (name: string, className: "warlock" | "wizard", spell: string) => {
+      const player = (await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token: player.token, body: { name, className, ancestry: "Human" },
+      });
+      assert.equal(created.status, 200);
+      const advanced = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+        token: host.token, body: { amount: 6500 },
+      });
+      assert.equal(advanced.status, 200);
+      const { character: hero } = advanced.body as { character: Character };
+      assert.equal((await api("POST", `/api/table/characters/${hero.id}/prepared-spells`, {
+        token: player.token, body: { spells: [spell] },
+      })).status, 200);
+      return { token: player.token, hero };
+    };
+    const wizard = await join("Ada", "wizard", "shatter");
+    const first = await join("Bri", "warlock", "hellish_rebuke");
+    const second = await join("Ren", "warlock", "hellish_rebuke");
+    const initiative = [0.99, 0.7, 0.5, 0];
+    const combat = startCombat({ characters: [wizard.hero, first.hero, second.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0 });
+    combat.combatants[0].zoneId = "middle"; // Within 60 feet, but outside Shatter's 10-foot radius.
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const random = t.mock.method(Math, "random", () => 0);
+    const cast = await api("POST", "/api/table/combat/actions", { token: wizard.token, body: {
+      kind: "area-spell", spell: "shatter", slotLevel: 2, zoneId: "party", turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const waiting = await table(first.token);
+    const pending = waiting.combat?.pendingReaction;
+    assert.equal(pending?.kind, "hellish-rebuke");
+    assert.equal(pending.targetId, first.hero.id);
+    assert.deepEqual(pending.remainingTargets, [second.hero.id]);
+    assert.equal(waiting.characters.find(({ id }) => id === first.hero.id)?.hp, first.hero.hp - 3);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const copy = imported.body as SessionResponse;
+    const copied = copy.state.combat?.pendingReaction;
+    assert.equal(copied?.kind, "hellish-rebuke");
+    assert.notEqual(copied.id, pending.id);
+    assert.equal(copied.remainingTargets?.[0], copy.state.characters.find(({ name }) => name === "Ren")?.id);
+    const react = (token: string, id: string, response: object) => api("POST", "/api/table/combat/reactions", {
+      token, body: { id, ...response },
+    });
+    const rebuke = { response: "cast", slotLevel: 3 };
+    assert.equal((await react(second.token, pending.id, rebuke)).status, 403);
+    const before = random.mock.callCount();
+    assert.equal((await react(first.token, pending.id, rebuke)).status, 200);
+    assert.equal(random.mock.callCount() - before, 5); // Dexterity save plus four d10s for the Pact Magic slot.
+    assert.equal((await react(first.token, pending.id, rebuke)).status, 409);
+    const next = (await table(second.token)).combat?.pendingReaction;
+    assert.equal(next?.kind, "hellish-rebuke");
+    assert.equal(next.targetId, second.hero.id);
+    assert.equal((await react(second.token, next.id, { response: "pass" })).status, 200);
+    const after = await table(wizard.token);
+    assert.equal(after.combat?.pendingReaction, undefined);
+    assert.equal(after.combat?.turn?.id, combat.turn?.id);
+    assert.equal(after.combat?.combatants[0].hp, wizard.hero.hp - 4);
+    assert.equal(after.combat?.combatants[1].reactionSpent, true);
+    assert.deepEqual(after.characters.find(({ id }) => id === wizard.hero.id)?.slotsUsed, [0, 1]);
+    assert.deepEqual(after.characters.find(({ id }) => id === first.hero.id)?.slotsUsed, [0, 0, 1]);
+
+    await startSession(copy.token);
+    const beforePass = random.mock.callCount();
+    assert.equal((await react(copy.token, pending.id, { response: "pass" })).status, 409);
+    assert.equal((await react(copy.token, copied.id, { response: "pass" })).status, 200);
+    const copiedNext = (await table(copy.token)).combat?.pendingReaction;
+    assert.equal(copiedNext?.kind, "hellish-rebuke");
+    assert.equal(copiedNext.targetId, copied.remainingTargets?.[0]);
+    assert.equal((await react(copy.token, copiedNext.id, { response: "pass" })).status, 200);
+    const passed = await table(copy.token);
+    assert.equal(passed.combat?.pendingReaction, undefined);
+    assert.equal(passed.characters.find(({ name }) => name === "Ren")?.hp, second.hero.hp - 3);
+    assert.deepEqual(passed.characters.find(({ name }) => name === "Ada")?.slotsUsed, [0, 1]);
+    assert.equal(random.mock.callCount(), beforePass);
+  });
+
+  for (const attackKind of ["weapon", "spell"] as const) {
+    it(`saves a player ${attackKind} hit and applies Uncanny Dodge on the later damage roll`, async (t) => {
+      const host = (await api("POST", "/api/campaigns", { body: { setting: "A training hall", tone: "heroic" } })).body as SessionResponse;
+      await startSession(host.token);
+      const join = async (name: string, className: "rogue" | "fighter" | "wizard") => {
+        const player = (await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } })).body as SessionResponse;
+        const created = await api("POST", "/api/table/characters", {
+          token: player.token, body: { name, className, ancestry: "Human" },
+        });
+        assert.equal(created.status, 200);
+        const advanced = await api("POST", `/api/table/characters/${(created.body as Character).id}/xp`, {
+          token: host.token, body: { amount: 6500 },
+        });
+        assert.equal(advanced.status, 200);
+        return { token: player.token, hero: (advanced.body as { character: Character }).character };
+      };
+      const attacker = await join("Ada", attackKind === "spell" ? "wizard" : "fighter");
+      const defender = await join("Ren", "rogue");
+      if (attackKind === "spell") assert.equal((await api("POST", `/api/table/characters/${attacker.hero.id}/prepared-spells`, {
+        token: attacker.token, body: { spells: ["shield"], cantrips: ["fire_bolt"] },
+      })).status, 200);
+      const initiative = [0.99, 0.5, 0];
+      const combat = startCombat({ characters: [attacker.hero, defender.hero], monsters: [{ kind: "ogre", count: 1 }],
+        rng: () => initiative.shift() ?? 0 });
+      const { saveCombat } = await import("../src/db");
+      saveCombat(host.state.campaign.id, combat);
+      const dice = [0.9];
+      t.mock.method(Math, "random", () => {
+        assert.ok(dice.length, "A saved attack cannot roll to hit again");
+        return dice.shift()!;
+      });
+      const act = (body: object) => api("POST", "/api/table/combat/actions", { token: attacker.token, body: {
+        turnId: combatTurn(combat).id, ...body,
+      } });
+      const rolled = await act({
+        ...(attackKind === "spell" ? { kind: "spell", spell: "fire_bolt" } : { kind: "attack" }), targetId: defender.hero.id,
+      });
+      assert.equal(rolled.status, 200, JSON.stringify(rolled.body));
+      const waiting = await table(defender.token);
+      const pending = waiting.combat?.pendingReaction;
+      assert.equal(pending?.kind, "uncanny-dodge");
+      assert.equal(pending.attack.natural, 19);
+      assert.equal(waiting.combat?.combatants[1].hp, defender.hero.hp);
+      const backup = await api("GET", "/api/table/export", { token: host.token });
+      const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+      assert.equal(imported.status, 201, JSON.stringify(imported.body));
+      const saved = (imported.body as SessionResponse).state.combat?.pendingReaction;
+      assert.equal(saved?.kind, "uncanny-dodge");
+      assert.deepEqual(saved.attack, pending.attack);
+      const dodge = () => api("POST", "/api/table/combat/reactions", {
+        token: defender.token, body: { id: pending.id, response: "uncanny-dodge" },
+      });
+      assert.equal((await dodge()).status, 200);
+      assert.equal((await dodge()).status, 409);
+      const pendingDamage = (await table(attacker.token)).combat?.turn?.pendingAttack;
+      assert.ok(pendingDamage?.damage?.uncannyDodge);
+      assert.deepEqual(pendingDamage.attack, pending.attack);
+      const damageBackup = await api("GET", "/api/table/export", { token: host.token });
+      const restoredDamage = await api("POST", "/api/campaigns/import", { body: damageBackup.body });
+      assert.equal(restoredDamage.status, 201, JSON.stringify(restoredDamage.body));
+      const savedDamage = (restoredDamage.body as SessionResponse).state.combat?.turn?.pendingAttack;
+      assert.notEqual(savedDamage?.id, pendingDamage.id);
+      assert.deepEqual(savedDamage?.damage, pendingDamage.damage);
+      assert.deepEqual(savedDamage?.attack, pending.attack);
+      dice.push(...(attackKind === "spell" ? [0.5, 0.5] : [0.5]));
+      const damage = await act({ kind: "roll-attack-damage", id: pendingDamage.id });
+      assert.equal(damage.status, 200, JSON.stringify(damage.body));
+      assert.equal(dice.length, 0);
+      const { combat: finished } = await table(attacker.token);
+      const raw = attackKind === "spell" ? 12 : 5 + characterWeapon(attacker.hero).modifier;
+      assert.equal(finished?.combatants[1].hp, defender.hero.hp - Math.floor(raw / 2));
+      assert.equal(finished?.combatants[1].reactionSpent, true);
+    });
+  }
 });
 
 describe("campaign journal", () => {

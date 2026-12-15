@@ -24,10 +24,11 @@ export function createToolContext(
   actingCharacterId: string | null,
   difficulty?: CampaignDifficulty,
   onVictory?: (combat: CombatState) => void,
+  initialCombat?: CombatState,
 ): ToolContext {
   let currentCampaign = { ...campaign };
   let currentParty = party.map((character) => ({ ...character }));
-  let currentCombat = getCombat(campaign.id);
+  let currentCombat = initialCombat ?? getCombat(campaign.id);
 
   const syncPartyFromCombat = (combat: CombatState | null, persist = true) => {
     if (!combat) return;
@@ -385,7 +386,7 @@ export function createToolContext(
       else if (currentCombat?.active && currentCombat.combatants.some(({ aid }) => aid)) {
         syncPartyFromCombat(reconcileSpellConditions({ ...currentCombat, active: false }));
       }
-      if (onVictory && currentCombat?.active && combat && combatOutcome(combat) === "victory") {
+      if (onVictory && currentCombat?.active && combat && !pendingCombatReaction(combat) && combatOutcome(combat) === "victory") {
         onVictory(combat);
         syncPartyFromCombat(combat, false);
         currentCombat = null;

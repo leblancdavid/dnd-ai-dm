@@ -1,4 +1,4 @@
-import type { Character, Combatant, CombatReactionInput, CombatState, PendingCombatReaction } from "@dnd/shared";
+import type { Character, Combatant, CombatReactionInput, CombatState, DamageReactionContinuation, PendingCombatReaction } from "@dnd/shared";
 import {
   auraOfProtectionBonus, automaticallyFailsCombatSave, canReact, combatSavingThrow, combatTurn, damageForSavingThrow,
   damageSaveMode, isCombatTarget, randomId, resolveCombatDamage, useLegendaryResistance,
@@ -32,12 +32,37 @@ export function offerHellishRebuke(before: CombatState, after: CombatState, sour
   const previous = before.combatants.find(({ id }) => id === targetId);
   const caster = after.combatants.find(({ id }) => id === targetId);
   const source = after.combatants.find(({ id }) => id === sourceId);
-  if (!after.active || after.pendingShield || after.pendingReaction || !previous || !caster || !source || source.id === caster.id ||
+   if (!after.active || after.pendingShield || after.pendingReaction || !previous || !caster || !character.playerId ||
+     caster.kind !== "pc" || !source || source.id === caster.id ||
     !isCombatTarget(source) || !canReachReactionTarget(after, caster, source) || !canSeeCombatant(after, caster, source) ||
     !spellReactionSlots(after, { ...caster, reactionSpent: previous.reactionSpent }, character, "hellish_rebuke").length) return after;
   const refresh = combatTurn(before).id !== combatTurn(after).id && after.combatants[after.turnIndex]?.id === targetId;
   return { ...after, pendingReaction: { kind: "hellish-rebuke" as const, id: randomId(), attackerId: sourceId, targetId,
     ...(refresh && { refresh: true as const }) } };
+}
+
+export type DamageReactionOffer = (
+  state: CombatState, sourceId: string, hits: readonly { targetId: string; damage?: number }[],
+  continuation?: DamageReactionContinuation,
+) => CombatState;
+
+export function offerDamageReactions(
+  state: CombatState, sourceId: string, targets: readonly string[], findCharacter: (id: string) => Character | null | undefined,
+  continuation?: DamageReactionContinuation,
+): CombatState {
+  const damaged = new Set(targets);
+  const recipients = state.combatants.filter(({ id, kind }) => kind === "pc" && id !== sourceId && damaged.has(id)).map(({ id }) => id);
+  for (const [index, targetId] of recipients.entries()) {
+    const character = findCharacter(targetId);
+    if (!character) continue;
+    const offered = offerHellishRebuke(state, state, sourceId, targetId, character);
+    if (offered !== state && offered.pendingReaction?.kind === "hellish-rebuke") {
+      return { ...offered, pendingReaction: {
+        ...offered.pendingReaction, continuation, remainingTargets: recipients.slice(index + 1),
+      } };
+    }
+  }
+  return state;
 }
 
 export function offerFeatherFall(state: CombatState, caster: Character, falling: Extract<MagicReaction, { kind: "feather-fall" }>["falling"]) {
@@ -97,7 +122,7 @@ export function resolveMagicReaction(state: CombatState, caster: Character, prom
   } else if (cast) {
     const target = next.combatants.find(({ id }) => id === prompt.attackerId);
     const dc = spellSaveDC(caster, SPELLS.hellish_rebuke);
-    if (!target || dc === null || !canReachReactionTarget(state, actor, target) || !canSeeCombatant(state, actor, target)) {
+    if (!target || !isCombatTarget(target) || dc === null || !canReachReactionTarget(state, actor, target) || !canSeeCombatant(state, actor, target)) {
       return fail("The attacker is no longer a valid target.");
     }
     if (globeBlocks(state, actor.zoneId, target.zoneId, 1)) summary.push(`${target.name} is protected by Globe of Invulnerability.`);

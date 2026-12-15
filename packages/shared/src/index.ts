@@ -531,6 +531,15 @@ const AttackD20Schema = z.object({
   mode: z.enum(["normal", "advantage", "disadvantage"]),
 });
 
+const MonkStrikeSchema = z.enum(["unarmed", "martial-arts", "flurry-of-blows", "flurry-follow-up"]);
+const DepartureSchema = z.object({ kind: z.literal("departure"), destination: z.string().min(1).max(80).nullable() });
+const DamageReactionContinuationSchema = z.discriminatedUnion("kind", [
+  DepartureSchema,
+  z.object({ kind: z.literal("advance") }),
+  z.object({ kind: z.literal("finish-monster-attack"), bonus: z.boolean() }),
+]);
+export type DamageReactionContinuation = z.infer<typeof DamageReactionContinuationSchema>;
+
 export const PendingShieldReactionSchema = z.object({
   id: z.string().min(1).max(200),
   attackerId: z.string().min(1).max(200),
@@ -539,7 +548,16 @@ export const PendingShieldReactionSchema = z.object({
   attack: AttackD20Schema,
   ranged: z.literal(true).optional(),
   meleeOption: z.number().int().min(0).max(9).optional(),
-  monsterSpell: z.object({ key: SpellKeySchema, slotLevel: z.number().int().min(1).max(9) }).optional(),
+  monsterSpell: z.object({ key: SpellKeySchema, slotLevel: z.number().int().min(0).max(9) }).optional(),
+  departure: DepartureSchema.optional(),
+  summonedAttack: z.literal(true).optional(),
+  heroWeapon: z.object({
+    monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional(), interactive: z.boolean(),
+    criticalThreshold: z.number().int().min(18).max(20),
+  }).optional(),
+  heroSpell: z.object({
+    key: SpellKeySchema, slotLevel: z.number().int().min(0).max(9), wish: z.literal(true).optional(), interactive: z.boolean(),
+  }).optional(),
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
 
@@ -575,9 +593,14 @@ export const FallingCreaturesSchema = z.array(z.object({
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
+  PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
+    kind: z.literal("magic-missile-shield"), slotLevel: z.number().int().min(1).max(9),
+  }),
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
     kind: z.literal("hellish-rebuke"), refresh: z.literal(true).optional(),
+    continuation: DamageReactionContinuationSchema.optional(),
+    remainingTargets: z.array(PendingShieldReactionSchema.shape.targetId).max(100).optional(),
   }),
   z.object({
     kind: z.literal("feather-fall"), id: PendingShieldReactionSchema.shape.id, targetId: PendingShieldReactionSchema.shape.targetId,
@@ -1114,7 +1137,6 @@ export const CombatRulingInputSchema = z.union([
 ]);
 export type CombatRulingInput = z.infer<typeof CombatRulingInputSchema>;
 
-const MonkStrikeSchema = z.enum(["unarmed", "martial-arts", "flurry-of-blows", "flurry-follow-up"]);
 export type MonkStrike = z.infer<typeof MonkStrikeSchema>;
 
 export const CombatTurnSchema = z.object({
@@ -1173,6 +1195,7 @@ export const CombatTurnSchema = z.object({
       expression: z.string().min(1),
       critical: z.boolean(),
       sneakDice: z.number().int().nonnegative().optional(),
+      uncannyDodge: z.literal(true).optional(),
     }).optional(),
     spell: z.object({
       key: SpellKeySchema,

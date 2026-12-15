@@ -104,6 +104,7 @@ import {
   wakeCreature,
   resolveManeuver,
   resolveShieldReaction,
+  offerDamageReactions,
   resolveSpellBurst,
   windWallDeflects,
   resolveBattlefieldSpell,
@@ -1878,6 +1879,33 @@ describe("supplies and tactical effects", () => {
     expect(actingHero.id).toBe(character.id);
     expect(actingHero.shielded).toBeUndefined();
     expect(actingHero.reactionSpent).toBe(false);
+  });
+
+  it("offers Shield before a monster's Magic Missile damage, but not Uncanny Dodge", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "night_hag", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99) });
+    const waiting = resolveMonsterTurn(combat, () => { throw new Error("Magic Missile is waiting for Shield"); }, () => "shield")!;
+    expect(waiting.state.pendingReaction).toMatchObject({ kind: "magic-missile-shield", targetId: character.id, slotLevel: 1 });
+    expect(waiting.state.turnIndex).toBe(combat.turnIndex);
+    const shielded = resolveShieldReaction(waiting.state, true, seq(0, 0, 0))!;
+    expect(shielded.spell).toMatchObject({ spell: "magic_missile", damage: 0, targetHp: character.hp });
+    const unshielded = resolveMonsterTurn(combat, seq(0, 0, 0), () => "uncanny-dodge")!;
+    expect(unshielded.state.pendingReaction).toBeUndefined();
+    expect(unshielded.spell).toMatchObject({ spell: "magic_missile", targetHp: character.hp - 6 });
+  });
+
+  it("only queues Hellish Rebuke for a visible source in reach and a hero with a reaction left", () => {
+    const warlock: Character = { ...character, className: "warlock", preparedSpells: ["hellish_rebuke"] };
+    const layout = encounterLayout("open-approach");
+    const state = startCombat({ characters: [warlock], monsters: [{ kind: "goblin", count: 1 }],
+      layout, rng: seq(0.99, 0) });
+    const [hero, source] = state.combatants;
+    const offer = (position: CombatState) => offerDamageReactions(position, source.id, [hero.id], () => warlock);
+    expect(offer(state).pendingReaction).toMatchObject({ kind: "hellish-rebuke", targetId: hero.id });
+    expect(offer({ ...state, combatants: [{ ...hero, reactionSpent: true }, source] }).pendingReaction).toBeUndefined();
+    expect(offer({ ...state, combatants: [hero, { ...source, conditions: ["invisible"] }] }).pendingReaction).toBeUndefined();
+    const farther = { ...layout, paths: layout.paths.map((path) => ({ ...path, feet: 35 })) };
+    expect(offer({ ...state, layout: farther }).pendingReaction).toBeUndefined();
   });
 
   it("checks concentration against the damage taken and drops it without a roll when the caster is downed", () => {
