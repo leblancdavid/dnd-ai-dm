@@ -631,6 +631,52 @@ describe("multiplayer turn loop", () => {
     }
   });
 
+  it("waits for every player initiative roll before committing the turn order", async (t) => {
+    const settings = "/api/table/initiative-settings";
+    assert.equal((await api("PATCH", settings, { token: p1Token, body: { manualInitiative: true } })).status, 403);
+    assert.equal((await api("PATCH", settings, { token: hostToken, body: { manualInitiative: true } })).status, 200);
+    const rolls = [0, 0.4, 0.95];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    assert.equal((await api("POST", "/api/table/combat/start", {
+      token: hostToken, body: { monsters: [{ kind: "goblin", count: 1 }] },
+    })).status, 200);
+
+    const pending = await settled(hostToken);
+    assert.ok(pending.combat);
+    const encounterId = combatTurn(pending.combat).id;
+    assert.equal(pending.turn.activeCombatantId, null);
+    assert.deepEqual(pending.combat.combatants.filter(({ awaitingInitiative }) => awaitingInitiative).map(({ id }) => id).sort(),
+      [p1CharacterId, p2CharacterId].sort());
+    assert.equal((await api("POST", "/api/table/advance", { token: hostToken })).status, 409);
+    const roll = (token: string, characterId: string) => api("POST", "/api/table/combat/initiative", {
+      token, body: { encounterId, characterId },
+    });
+    assert.equal((await roll(p1Token, p2CharacterId)).status, 403);
+    assert.equal((await roll(p1Token, p1CharacterId)).status, 200);
+    assert.equal((await roll(p1Token, p1CharacterId)).status, 409);
+    const halfway = await table(hostToken);
+    assert.equal(halfway.turn.activeCombatantId, null);
+    assert.equal(halfway.messages.filter(({ toolEvents }) => toolEvents.some(({ name }) => name === "initiative")).length, 1);
+    const backup = await api("GET", "/api/table/export", { token: hostToken });
+    assert.equal(backup.status, 200);
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201);
+    const copy = (restored.body as SessionResponse).state;
+    assert.equal(copy.play.session.manualInitiative, true);
+    assert.equal(copy.turn.activeCombatantId, null);
+    assert.deepEqual(copy.combat?.combatants.map(({ initiative, awaitingInitiative }) => ({ initiative, awaitingInitiative })),
+      halfway.combat?.combatants.map(({ initiative, awaitingInitiative }) => ({ initiative, awaitingInitiative })));
+
+    assert.equal((await roll(p2Token, p2CharacterId)).status, 200);
+    const active = await settled(hostToken);
+    assert.equal(active.turn.activeCombatantId, p2CharacterId);
+    assert.ok(active.combat?.combatants.every(({ awaitingInitiative }) => !awaitingInitiative));
+    assert.ok(active.messages.some(({ content }) => content.startsWith("**Initiative order:**")));
+    assert.equal((await api("PATCH", settings, { token: hostToken, body: { manualInitiative: false } })).status, 200);
+    assert.equal((await api("POST", "/api/table/end-combat", { token: hostToken })).status, 200);
+    await settled(hostToken);
+  });
+
   it("lets owners edit their hero and the host edit any hero", async () => {
     const own = await api("PATCH", `/api/table/characters/${p1CharacterId}`, {
       token: p1Token,

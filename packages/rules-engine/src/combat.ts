@@ -105,41 +105,54 @@ export function sortByInitiative(combatants: Combatant[]): Combatant[] {
   });
 }
 
+function rollHeroInitiative(character: Character, rng: Rng) {
+  return rollD20(
+    abilityModifier(character.abilities.dex) + untrainedCheckBonus(character, "dex") + initiativeBonusFor(character.feats),
+    hasFeralInstinct(character) ? "advantage" : "normal", rng, undefined, hasHalflingLuck(character.lineage),
+  );
+}
+
+export function awaitingInitiative(state: CombatState): boolean {
+  return state.active && state.combatants.some((fighter) => fighter.awaitingInitiative);
+}
+
 export function startCombat(args: {
   characters: Character[];
   monsters: { kind: MonsterKey; count: number; name?: string }[];
   rng?: Rng;
   layout?: EncounterLayout;
   surprise?: EncounterSurprise;
+  manualInitiative?: boolean;
 }): CombatState {
-  const { characters, monsters, rng = defaultRng, layout, surprise } = args;
+  const { characters, monsters, rng = defaultRng, layout, surprise, manualInitiative } = args;
 
-  const combatants: Combatant[] = characters.map((character) => withCombatantVitality({
-    id: character.id,
-    name: character.name,
-    kind: "pc" as const,
-    playerId: character.playerId,
-    speed: walkingSpeedFor(character),
-    passivePerception: passiveSkillScore(character, "perception"),
-    ...combatClassFeatures(character),
-    lineage: character.lineage ?? null,
-    relentlessEnduranceSpent: character.supplies?.relentlessEnduranceSpent,
-    size: character.lineage ? LINEAGES[character.lineage.key].size : "Medium",
-    darkvision: character.lineage ? LINEAGES[character.lineage.key].darkvision : undefined,
-    ...(character.lineage?.key === "high_elf" || (!character.lineage && /^(?:(?:high|wood) )?elf$/i.test(character.ancestry.trim()))
-      ? { elf: true as const } : {}),
-    hp: character.hp,
-    maxHp: character.maxHp,
-    ac: character.ac,
-    initiative: rollD20(
-       abilityModifier(character.abilities.dex) + untrainedCheckBonus(character, "dex") + initiativeBonusFor(character.feats),
-      hasFeralInstinct(character) ? "advantage" : "normal", rng, undefined, hasHalflingLuck(character.lineage),
-    ).total,
-    conditions: [],
-    ...(character.feats?.includes("alert") ? { alert: true }
-      : character.hp > 0 && surprise?.heroIds.includes(character.id) ? { surprised: true, surprisedAtStart: true as const } : {}),
-    ...(layout && { zoneId: layout.partyStart }),
-  }, character));
+  const combatants: Combatant[] = characters.map((character) => {
+    const playerRoll = manualInitiative && character.playerId && (character.hp > 0 || isDying(character));
+    return withCombatantVitality({
+      id: character.id,
+      name: character.name,
+      kind: "pc" as const,
+      playerId: character.playerId,
+      speed: walkingSpeedFor(character),
+      passivePerception: passiveSkillScore(character, "perception"),
+      ...combatClassFeatures(character),
+      lineage: character.lineage ?? null,
+      relentlessEnduranceSpent: character.supplies?.relentlessEnduranceSpent,
+      size: character.lineage ? LINEAGES[character.lineage.key].size : "Medium",
+      darkvision: character.lineage ? LINEAGES[character.lineage.key].darkvision : undefined,
+      ...(character.lineage?.key === "high_elf" || (!character.lineage && /^(?:(?:high|wood) )?elf$/i.test(character.ancestry.trim()))
+        ? { elf: true as const } : {}),
+      hp: character.hp,
+      maxHp: character.maxHp,
+      ac: character.ac,
+      initiative: playerRoll ? 0 : rollHeroInitiative(character, rng).total,
+      ...(playerRoll && { awaitingInitiative: true as const }),
+      conditions: [],
+      ...(character.feats?.includes("alert") ? { alert: true }
+        : character.hp > 0 && surprise?.heroIds.includes(character.id) ? { surprised: true, surprisedAtStart: true as const } : {}),
+      ...(layout && { zoneId: layout.partyStart }),
+    }, character);
+  });
 
   for (const group of monsters) {
     for (let index = 0; index < group.count; index += 1) {
@@ -153,17 +166,32 @@ export function startCombat(args: {
     }
   }
 
-  const ordered = sortByInitiative(combatants);
   const state: CombatState = {
     active: true,
     round: 1,
-    turnIndex: firstEligibleIndex(ordered, 0),
-    combatants: ordered,
+    turnIndex: 0,
+    combatants,
     turn: newCombatTurn(),
     ...(layout && { layout }),
   };
-  const current = currentCombatant(state);
-  return current && (current.survivorHealing || monsterStats(current)?.fireAura) ? beginTurn(state, state.turnIndex, state.round, rng) : state;
+  return awaitingInitiative(state) ? state : beginInitiative(state, rng);
+}
+
+function beginInitiative(state: CombatState, rng: Rng): CombatState {
+  const combatants = sortByInitiative(state.combatants);
+  const next = { ...state, combatants, turnIndex: firstEligibleIndex(combatants, 0) };
+  const current = currentCombatant(next);
+  return current && (current.survivorHealing || monsterStats(current)?.fireAura)
+    ? beginTurn(next, next.turnIndex, next.round, rng) : next;
+}
+
+export function submitInitiative(state: CombatState, character: Character, rng: Rng = defaultRng) {
+  const fighter = state.combatants.find(({ id }) => id === character.id);
+  if (!state.active || !fighter?.awaitingInitiative) return null;
+  const roll = rollHeroInitiative(character, rng);
+  const next = { ...state, combatants: state.combatants.map((entry) => entry.id === fighter.id
+    ? { ...entry, initiative: roll.total, awaitingInitiative: undefined } : entry) };
+  return { roll, state: awaitingInitiative(next) ? next : beginInitiative(next, rng) };
 }
 
 export function validateEncounterSurprise(
@@ -176,7 +204,7 @@ export function validateEncounterSurprise(
 }
 
 export function currentCombatant(state: CombatState): Combatant | null {
-  if (!state.active) return null;
+  if (!state.active || awaitingInitiative(state)) return null;
   return state.combatants[state.turnIndex] ?? null;
 }
 

@@ -356,6 +356,10 @@ test("the host previews the opening and party positions, then players can open s
   }));
   await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
   await openTable(page, host);
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const playerInitiative = page.getByRole("checkbox", { name: "Players roll initiative" });
+  await playerInitiative.click();
+  await expect(playerInitiative).toBeChecked();
   await page.getByRole("tab", { name: "Host" }).click();
   await page.getByText("Add creatures", { exact: true }).click();
   const search = page.getByRole("searchbox", { name: "Search creatures" });
@@ -384,6 +388,10 @@ test("the host previews the opening and party positions, then players can open s
     await page.getByText("Ambush and surprise (optional)", { exact: true }).click();
     await page.getByLabel("Roadside dead", { exact: true }).check();
     await page.getByRole("button", { name: "Start combat (1)", exact: true }).click();
+    const initiative = playerPage.getByRole("region", { name: "Roll initiative" });
+    await expect(initiative.getByRole("status")).toHaveText("Waiting for Scout.");
+    await expect(playerPage.getByRole("complementary", { name: "Encounter" })).toHaveCount(0);
+    await initiative.getByRole("button", { name: "Roll initiative", exact: true }).click();
     await expect(playerPage.getByRole("complementary", { name: "Encounter" })).toBeVisible();
     await expect.poll(async () => (await json<TableState>(await request.get("/api/table", { headers }))).turn.mode).not.toBe("resolving");
     await json(await request.post("/api/table/end-combat", { headers }));

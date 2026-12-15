@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Combatant, CombatState } from "@dnd/shared";
+import { combatFalls } from "../src/combat-narration";
+
+const hero: Combatant = {
+  id: "hero", name: "Aster", kind: "pc", hp: 8, maxHp: 8, ac: 12, initiative: 10, conditions: [],
+};
+const foe: Combatant = {
+  id: "foe", name: "Goblin", kind: "monster", hp: 5, maxHp: 5, ac: 12, initiative: 8, conditions: [],
+};
+const state = (...combatants: Combatant[]): CombatState => ({ active: true, round: 1, turnIndex: 0, combatants });
+
+test("narration distinguishes a hero going down from a later death and does not repeat either", () => {
+  const down = { ...hero, hp: 0 };
+  const stable: Combatant = { ...down, life: { status: "stable" } };
+  const dead: Combatant = { ...down, life: { status: "dead" } };
+  assert.deepEqual(combatFalls(state(hero, foe), state(down, foe)), [
+    { name: hero.name, status: "dying", alreadyDown: false },
+  ]);
+  assert.deepEqual(combatFalls(state(down, foe), state(stable, foe)), []);
+  assert.deepEqual(combatFalls(state(down, foe), state(dead, foe)), [
+    { name: hero.name, status: "dead", alreadyDown: true },
+  ]);
+  assert.deepEqual(combatFalls(state(dead, foe), state(dead, foe)), []);
+});
+
+test("narration reports visible enemy deaths without treating retreat or unconsciousness as death", () => {
+  const slain = { ...foe, hp: 0, conditions: ["dead"] };
+  assert.deepEqual(combatFalls(state(hero, foe), state(hero, slain)), [
+    { name: foe.name, status: "dead", alreadyDown: false },
+  ]);
+  assert.deepEqual(combatFalls(state(hero, foe), state(hero, { ...foe, withdrawn: true })), []);
+  assert.deepEqual(combatFalls(state(hero, foe), state(hero, { ...slain, conditions: ["unconscious"] })), [
+    { name: foe.name, status: "unconscious", alreadyDown: false },
+  ]);
+  const hiding = { stealth: 15, from: [hero.id] };
+  assert.deepEqual(combatFalls(state(hero, { ...foe, hiding }), state(hero, { ...slain, hiding })), []);
+});

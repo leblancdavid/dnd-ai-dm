@@ -482,6 +482,7 @@ export const CampaignSessionSchema = z.object({
   storyDetail: StoryDetailSchema.optional(),
   storyLanguage: StoryLanguageSchema.optional(),
   disruptiveActions: DisruptiveActionsSchema.optional(),
+  manualInitiative: z.boolean().optional(),
   /** Split scenes in spotlight order, with the current scene first. */
   partyScenes: PartyScenesSchema.optional(),
   spotlightRounds: z.number().int().min(0).max(MAX_SPLIT_SCENE_ROUNDS).optional(),

@@ -27,7 +27,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, isSilenced, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene, SPELLS } from "@dnd/rules-engine";
+import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, currentCombatant, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, isSilenced, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene, SPELLS } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { rollOutcome, toolDice, type DiceResult } from "../roll-results";
@@ -712,9 +712,9 @@ export default function TableView({ session, onLeave }: Props) {
 
   const isDm = state.me.role === "dm";
   const combat = state.combat?.active ? state.combat : null;
-  const current = combat
-    ? (combat.combatants[combat.turnIndex] ?? null)
-    : null;
+  const current = combat && currentCombatant(combat);
+  const waitingForInitiative = combat?.combatants.filter(({ awaitingInitiative }) => awaitingInitiative) ?? [];
+  const initiativePending = waitingForInitiative.length > 0;
   const myCharacter =
     state.characters.find((character) => character.id === state.me.characterId) ??
     state.characters.find((character) => character.playerId === state.me.id) ??
@@ -813,6 +813,10 @@ export default function TableView({ session, onLeave }: Props) {
     turnClass = "turn-resolving";
     turnKicker = "Narration";
     turnText = "The next prompt will appear after the DM’s narration.";
+  } else if (initiativePending && !resolving) {
+    turnClass = myCombatant?.awaitingInitiative ? "turn-your" : "turn-wait";
+    turnKicker = "Initiative";
+    turnText = myCombatant?.awaitingInitiative ? "Roll initiative for your hero." : "Waiting for the remaining initiative rolls.";
   } else if (decision) {
     turnClass = isMyDecision ? "turn-your" : "turn-wait";
     turnKicker = isDm ? "Player decisions" : isMyDecision ? "Your decision" : answeredDecision ? "Answer submitted" : "Decision pending";
@@ -1403,7 +1407,8 @@ export default function TableView({ session, onLeave }: Props) {
               <span className="turn-text">
                 {paused ? "The session is paused."
                    : narrating ? "The next prompt will appear after narration."
-                   : resolving ? "The Dungeon Master is resolving the scene…"
+                    : resolving ? "The Dungeon Master is resolving the scene…"
+                   : initiativePending ? "Waiting for players to roll initiative."
                   : decision ? decisionStatus
                     : pendingReaction ? "Waiting for a player to answer a combat prompt."
                       : pendingAttack ? pendingAttack.damage ? "Waiting for a damage roll." : "Waiting for a Bardic Inspiration choice."
@@ -1535,7 +1540,7 @@ export default function TableView({ session, onLeave }: Props) {
               View encounter
             </button>
           )}
-          {combat && tab === "Story" && (
+          {combat && !initiativePending && tab === "Story" && (
             <button type="button" className="ghost-button encounter-jump"
               aria-controls="table-encounter" onClick={(event) => viewEncounter(event.currentTarget)}>
               Jump to encounter
@@ -1545,6 +1550,29 @@ export default function TableView({ session, onLeave }: Props) {
             <button type="button" className="ghost-button" onClick={() => setTab("Character")}>Set up character</button>
           )}
         </div>}
+
+        {combat && initiativePending && !paused && !resolving && (
+          <section className="panel initiative-panel" aria-label="Roll initiative">
+            <header className="panel-head"><h2>Roll initiative</h2></header>
+            <p role="status">Waiting for {new Intl.ListFormat().format(waitingForInitiative.map(({ name }) => name))}.</p>
+            <div className="decision-actions">
+              {waitingForInitiative.map(({ id, name, playerId }) => {
+                const own = playerId === state.me.id;
+                if (!own && (!isDm || !playerId || state.onlinePlayerIds.includes(playerId))) return null;
+                return <button key={id} type="button" className="primary-button" disabled={combatInputDisabled}
+                 onClick={() => void runControl(async () => {
+                   const { rollMessage } = await api.rollInitiative(session.token, combatTurn(combat).id, id);
+                   if (own) presentRoll(rollMessage);
+                 })}>
+                  <DieIcon sides={20} className="roll-die-icon" />
+                   {own ? "Roll initiative" : `Roll for ${name} (offline)`}
+                </button>;
+              })}
+              {isDm && <button type="button" className="ghost-button" disabled={combatInputDisabled}
+                onClick={() => void runControl(() => api.endCombat(session.token))}>End encounter</button>}
+            </div>
+          </section>
+        )}
 
         {isDm && recapPreview && !paused && (
           <PromptDialog title="Review the session recap" error={error} onDismiss={() => !busy && setRecapPreview(null)}>
@@ -1779,7 +1807,7 @@ export default function TableView({ session, onLeave }: Props) {
             </div>
             </>}
           </div>
-          {combat && (
+           {combat && !initiativePending && (
             <aside className="sidebar" id="table-encounter" aria-label="Encounter" ref={encounterRef} tabIndex={-1}>
               <button type="button" className="ghost-button encounter-jump encounter-return"
                  onClick={() => returnFromEncounter()}>
@@ -1870,6 +1898,13 @@ export default function TableView({ session, onLeave }: Props) {
                   ? "The DM declines unprovoked attacks on bystanders and attempts to sabotage fellow heroes, then offers alternatives."
                   : "The DM allows unexpected actions and plays out what follows. Attacking another hero requires host approval."}
               </p>
+              <label>
+                <input type="checkbox" checked={Boolean(campaignSession.manualInitiative)}
+                  disabled={busy || resolving || connection !== "live"}
+                  onChange={(event) => void runControl(() => api.setManualInitiative(session.token, event.target.checked))} />
+                {" "}Players roll initiative
+              </label>
+              <p className="muted">When enabled, each participating player rolls for their hero before the first turn. Changes apply to the next encounter.</p>
             </section>
           )}
           <section className="panel">

@@ -154,7 +154,7 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   const stunning = record(data.stunningStrike);
   add("Stunning Strike save", stunning?.save, stunning?.stunned ? "Stunned" : "Resisted");
   add("Healing", data.healing);
-  add("Roll", data.roll);
+  add(name === "initiative" ? "Initiative" : "Roll", data.roll);
   add("Guidance", data.guidance);
   add("Resistance", data.resistance);
 

@@ -9,6 +9,7 @@ import {
   RecordQuestUpdateSchema,
   RecordStoryCheckpointSchema,
   encounterMonsters,
+  encounterOpeningLine,
   fixSentenceSpacing,
   plannedPartySize,
   storyNarrationParts,
@@ -308,7 +309,9 @@ export async function runDmTurn(args: SkillActions & {
           });
         }
         const combatLeadIn = part.toolName === "start_combat" && value && typeof value === "object" &&
-          "ok" in value && value.ok && "leadIn" in value && typeof value.leadIn === "string" ? value.leadIn : undefined;
+          "ok" in value && value.ok
+          ? ("leadIn" in value && typeof value.leadIn === "string" ? value.leadIn : encounterOpeningLine())
+          : undefined;
         if (combatLeadIn) {
           const passage = `${text.trim() ? "\n\n" : ""}${combatLeadIn}\n\n`;
           text += passage;

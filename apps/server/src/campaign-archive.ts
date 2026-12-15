@@ -207,6 +207,7 @@ const ArchiveSchema = z.object({
       ...health,
       life: LifeStateSchema.optional(),
       initiative: z.number().int(),
+      awaitingInitiative: z.literal(true).optional(),
       conditions: z.array(z.string()),
       zoneId: id.optional(),
       withdrawn: z.boolean().optional(),
@@ -266,6 +267,10 @@ function hasValidLinks(archive: Archive): boolean {
   if ((archive.version > 1) !== Boolean(archive.play)) return false;
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
   if (archive.play?.session.status === "lobby" && (combat || messages.length > 0)) return false;
+  if (combat?.combatants.some((fighter) => fighter.awaitingInitiative &&
+    (!combat.active || combat.round !== 1 || !combat.turn || combat.turn.pendingAttack ||
+      combat.pendingReaction || combat.pendingShield || fighter.kind !== "pc" || fighter.withdrawn ||
+      !fighter.playerId || fighter.playerId !== charactersById.get(fighter.id)?.playerId))) return false;
   const decision = archive.play?.session.decision;
   if (decision && (combat?.active
     || decisionPlayerIds(decision).some((id) => playersById.get(id)?.role !== "player"))) {

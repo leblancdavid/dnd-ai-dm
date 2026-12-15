@@ -783,8 +783,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
    assert.equal(inspected.messages.at(-2)?.toolEvents[0]?.name, "ability_check");
    assert.deepEqual(inspected.play.session.decision?.suggestions, ["Call to the ferryman", "Step back from the rope"]);
 
-  assert.equal((await app.inject({
-    method: "POST", url: `/api/table/decisions/${inspected.play.session.decision!.id}/answer`, headers: lookoutHeaders,
+   assert.equal((await app.inject({
+     method: "PATCH", url: "/api/table/initiative-settings", headers: hostHeaders, payload: { manualInitiative: true },
+   })).statusCode, 200);
+   const initiativeRolls = [0, 0.95];
+   const initiativeRandom = t.mock.method(Math, "random", () => initiativeRolls.shift() ?? 0);
+   assert.equal((await app.inject({
+     method: "POST", url: `/api/table/decisions/${inspected.play.session.decision!.id}/answer`, headers: lookoutHeaders,
     payload: { kind: "custom", content: "I swing my sword at the older woman." },
   })).statusCode, 202);
   const confrontation = await settled();
@@ -795,10 +800,21 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     narration?.[0] === "The older woman clutches her basket when she sees your sword. There's nowhere to step back." &&
     toolEvents.some(({ name }) => name === "start_combat")));
 
-  assert.ok(confrontation.combat?.turn);
-  const dodge = await app.inject({
-    method: "POST", url: "/api/table/combat/actions", headers: lookoutHeaders,
-    payload: { kind: "dodge", turnId: confrontation.combat.turn.id },
+   assert.ok(confrontation.combat?.turn);
+   assert.equal(confrontation.turn.activeCombatantId, null);
+   const [waitingHero, ...otherHeroes] = confrontation.combat.combatants.filter(({ awaitingInitiative }) => awaitingInitiative);
+   assert.equal(waitingHero?.playerId, secondPlayer.state.me.id);
+   assert.equal(otherHeroes.length, 0);
+   assert.equal((await app.inject({
+     method: "POST", url: "/api/table/combat/initiative", headers: lookoutHeaders,
+     payload: { encounterId: confrontation.combat.turn.id, characterId: waitingHero.id },
+   })).statusCode, 200);
+   initiativeRandom.mock.restore();
+   const activeCombat = (await settled()).combat;
+   assert.ok(activeCombat?.turn);
+   const dodge = await app.inject({
+     method: "POST", url: "/api/table/combat/actions", headers: lookoutHeaders,
+     payload: { kind: "dodge", turnId: activeCombat.turn.id },
   });
   assert.equal(dodge.statusCode, 200, dodge.body);
   const dodgeId = dodge.json().rollMessage.id;

@@ -55,6 +55,7 @@ import {
   createMonsterCombatant,
   monsterStartingZone,
   monsterParryBonus,
+  awaitingInitiative,
   currentCombatant,
   damageHero,
   damageForSavingThrow,
@@ -317,6 +318,7 @@ export function buildTools(
   resolvingPartyDecision = false,
   options?: {
     combatParty?: () => Character[];
+    manualInitiative?: boolean;
     preparedRosters?: readonly (readonly string[])[];
     redirectDisruptiveActions?: boolean;
     freePlayCasterIds?: readonly string[];
@@ -635,11 +637,11 @@ export function buildTools(
 
     start_combat: tool({
       description:
-        "Start combat and roll initiative. Include a public leadIn so players know what turns the scene into a fight. Supply either monsters or a single reachable bystander. Set preparedRoster for a campaign blueprint fight whose numbers are still unrevealed, or fixedRoster for established opposition. Only call when no combat is active.",
+        "Start combat and set up initiative. Write the opening scene in leadIn; it is shown before initiative. The table handles player rolls if enabled. Supply either monsters or a single reachable bystander. Set preparedRoster for a campaign blueprint fight whose numbers are still unrevealed, or fixedRoster for established opposition. Only call when no combat is active.",
       inputSchema: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
-        leadIn: z.string().trim().min(1).max(500).optional()
-          .describe("Write 1–3 new sentences of public story: an observable cue, the immediate stakes, and what tips this moment into combat. Stop before any blows land. Do not reveal hidden attackers or unconfirmed numbers."),
+        leadIn: z.string().trim().min(1).max(800).optional()
+          .describe("Write a short public scene before initiative: the first sensory cue, what brings the confrontation to a head, and what is immediately at stake. For newly visible foes, give distinguishing physical details and show their apparent mood and fighting posture through observable behavior. For familiar foes, show what changes in their behavior. Stop before any blow lands; do not reveal unseen attackers, hidden motives, or unconfirmed numbers."),
         monsters: z.array(CombatMonsterSchema).min(1).optional().describe(
           `Monster groups entering initiative. Fixed rosters allow up to ${MAX_ENCOUNTER_MONSTERS} monsters total. For balanced rosters, propose up to ${MAX_ENCOUNTER_GROUPS} groups of ${MAX_MONSTERS_PER_GROUP} each. Omit for a bystander.`,
         ),
@@ -727,6 +729,7 @@ export function buildTools(
           monsters: encounter.monsters,
           layout: position,
           surprise,
+          manualInitiative: options?.manualInitiative,
         });
         const ambush = ambushBy ? resolveAmbush(initiative, combatParty, ambushBy) : null;
         const combat = ambush?.state ?? initiative;
@@ -741,7 +744,8 @@ export function buildTools(
           )
           .join("; ");
         return ok(
-          [`Combat begins (${reason}). ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}Initiative order: ${order}. First in initiative: ${first?.name}.`,
+           [`Combat begins (${reason}). ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}${awaitingInitiative(combat)
+             ? "Waiting for players to roll initiative." : `Initiative order: ${order}. First in initiative: ${first?.name}.`}`,
             ...recovery.map(({ summary }) => summary)].join(" "),
           { combat, encounter, ...(leadIn && { leadIn }), ...(ambush && { ambush: { checks: ambush.checks, defenders: ambush.defenders } }) },
         );

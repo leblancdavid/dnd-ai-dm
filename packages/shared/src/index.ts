@@ -740,6 +740,7 @@ export interface Combatant {
   maxHp: number;
   ac: number;
   initiative: number;
+  awaitingInitiative?: true;
   conditions: string[];
   zoneId?: string;
   /** Remains in the combat log and roster, but no longer participates in the encounter. */

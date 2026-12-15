@@ -308,11 +308,12 @@ export default function StartCombatPanel({
       </details>
       <label className="field">
         <span>Opening narration (optional)</span>
-        <input
+        <textarea
           value={reason}
           onChange={(event) => setReason(event.target.value)}
-          placeholder="A warning whistle cuts through the trees."
-          maxLength={120}
+          placeholder="A warning whistle cuts through the trees. Two wiry figures in patched leather step into the path. One keeps glancing over a shoulder while the other raises a spear to bar the way."
+          rows={3}
+          maxLength={800}
         />
       </label>
 

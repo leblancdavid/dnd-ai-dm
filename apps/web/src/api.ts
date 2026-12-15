@@ -253,6 +253,11 @@ export const api = {
       "/api/table/disruptive-actions", { method: "PATCH", body: JSON.stringify({ disruptiveActions }) }, token,
     ),
 
+  setManualInitiative: (token: string, manualInitiative: boolean) =>
+    request<CampaignPlayView>(
+      "/api/table/initiative-settings", { method: "PATCH", body: JSON.stringify({ manualInitiative }) }, token,
+    ),
+
   updateProgress: (token: string, command: CampaignProgressCommand) =>
     request<CampaignPlayView>(
       "/api/table/progress",
@@ -389,6 +394,11 @@ export const api = {
       "/api/table/combat/start",
       { method: "POST", body: JSON.stringify(input) },
       token,
+    ),
+
+  rollInitiative: (token: string, encounterId: string, characterId: string) =>
+    request<{ ok: boolean; turn: TurnInfo; rollMessage: Pick<ChatMessage, "id" | "toolEvents"> }>(
+      "/api/table/combat/initiative", { method: "POST", body: JSON.stringify({ encounterId, characterId }) }, token,
     ),
 
   updateCharacter: (
