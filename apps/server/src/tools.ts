@@ -61,6 +61,7 @@ import {
   type RestorableCondition,
   type PartyScenes,
   type Player,
+  type ReadyPreparation,
   type RequestDecisionInput,
   type SkillCheck,
 } from "@dnd/shared";
@@ -423,7 +424,7 @@ export function buildTools(
     defendedAttack?: { attack: D20Result; uncannyDodge: boolean };
     missileCast?: HeroMissilesCast;
     counteredCast?: "continue" | "interrupted";
-    readySpell?: string;
+    readySpell?: ReadyPreparation;
     releasedSpell?: true;
   },
 ) {
@@ -1611,7 +1612,8 @@ export function buildTools(
            const spellKey = wishDuplicate ?? castKey;
            const spell = SPELLS[spellKey];
             const castSpell = SPELLS[castKey];
-            const readyTrigger = options?.readySpell;
+            const readyTrigger = options?.readySpell?.trigger;
+            const readyDistance = options?.readySpell?.enemyTurnWithinFeet;
             const released = options?.releasedSpell;
             const castVerb = released ? "releases" : "casts";
             if ((readyTrigger || released) && (wishDuplicate || !ReadiedSpellKeySchema.safeParse(spellKey).success)) {
@@ -1674,6 +1676,9 @@ export function buildTools(
            const spellcaster = combat && (released ? findCombatant(character.id) : currentCombatant(combat));
            if ((readyTrigger || released) && (!combat || !spellcaster || !character.playerId || combat.timeStop)) {
              return fail("Readied spells require an eligible player hero in combat outside stopped time.");
+           }
+           if (readyDistance && (!combat?.layout || !spellcaster?.zoneId)) {
+             return fail("Automatic Ready triggers require a position on the encounter map.");
            }
            if (dispelAreaInput && ((spell.key !== "dispel_magic" && spell.key !== "disintegrate") || !combat || targetId || targetIds || zoneId)) {
             return fail("Use Dispel Magic without creature or zone arguments to target an active area spell.");
@@ -1906,7 +1911,7 @@ export function buildTools(
          if (readyTrigger && combat && spellcaster && spentTurn) {
            const offered = !options?.counteredCast && offerCounterspellPrompt(combat, spellcaster, {
              spell: spellKey, slotLevel: slotUsed, spellTargetId: character.id,
-             heroCast: { targetIds: [character.id], readyTrigger },
+             heroCast: { targetIds: [character.id], readyTrigger, readyEnemyTurnWithinFeet: readyDistance },
            }, (candidate) => {
              const observer = findCharacter(candidate.id);
              return Boolean(observer?.playerId && counterspellSlots(observer).length);
@@ -1919,7 +1924,7 @@ export function buildTools(
            const concentration = interrupted ? spellcaster.concentration : {
              id: randomId(), spell: ReadiedSpellKeySchema.parse(spellKey), targetId: character.id,
              expiresRound: combat.round + 1, saveModifier: savingThrowModifier(character, "con", spellcaster),
-             slotLevel: slotUsed || undefined, readiedTrigger: readyTrigger,
+             slotLevel: slotUsed || undefined, readiedTrigger: readyTrigger, readiedEnemyTurnWithinFeet: readyDistance,
            };
            const actor = revealCombatant(breakInvisibility({ ...spellcaster, concentration }));
            ctx.saveCombat(reconcileSpellConditions({ ...combat, turn: spentTurn, combatants: combat.combatants.map((entry) =>

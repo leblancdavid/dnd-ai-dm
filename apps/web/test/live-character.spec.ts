@@ -1138,7 +1138,7 @@ test("a readied attack can be confirmed by the host and answered after reload", 
   expect(after.combat?.combatants.find(({ id }) => id === ogre.id)).toBeDefined();
 });
 
-test("a player can ready movement and build a route after reloading", async ({ page, request }) => {
+for (const automatic of [false, true]) test(`a player can answer ${automatic ? "an automatic" : "a custom"} readied movement trigger after reloading`, async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A ruined arena", tone: "heroic" },
   }));
@@ -1156,18 +1156,36 @@ test("a player can ready movement and build a route after reloading", async ({ p
       layout: "open-approach", monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] },
     },
   }));
+  const table = async () => json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  const endTurn = async (turnId: string) => json(await request.post("/api/table/combat/actions", {
+    headers, data: { kind: "end-turn", turnId },
+  }));
+  if (automatic) {
+    await expect.poll(async () => (await table()).turn.activeCombatantId).toBe(hero.id);
+    const current = await table();
+    if (current.combat?.combatants.some(({ kind, surprised }) => kind === "monster" && surprised)) {
+      const turnId = current.combat.turn!.id;
+      await endTurn(turnId);
+      await expect.poll(async () => {
+        const next = await table();
+        return next.turn.activeCombatantId === hero.id && next.combat?.turn?.id !== turnId;
+      }).toBe(true);
+    }
+  }
   await openTable(page, player);
   const actions = page.getByRole("form", { name: "Combat actions" });
   await actions.getByRole("button", { name: "Defense & movement", exact: true }).click();
   await actions.locator("summary").filter({ hasText: /^Ready movement$/ }).click();
-  await actions.getByLabel("Perceivable trigger").fill("The drawbridge falls");
+  if (automatic) await actions.getByLabel("Ready trigger timing").selectOption("60");
+  else await actions.getByLabel("Perceivable trigger").fill("The drawbridge falls");
   const saved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/actions"));
   await actions.getByRole("button", { name: "Ready movement", exact: true }).click();
   expect((await saved).ok()).toBe(true);
-  await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
+  if (automatic) await endTurn((await table()).combat!.turn!.id);
+  else await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
   await page.reload();
   const prompt = page.getByRole("region", { name: "Readied movement" });
-  await expect(prompt).toContainText("The drawbridge falls");
+  await expect(prompt).toContainText(automatic ? "A visible enemy starts its turn within 60 feet" : "The drawbridge falls");
   const destination = prompt.getByLabel("Destination for readied movement");
   await destination.selectOption("exit");
   await destination.selectOption("party");
@@ -1181,8 +1199,10 @@ test("a player can ready movement and build a route after reloading", async ({ p
   const after = await json<TableState>(await request.get("/api/table", { headers }));
   const mover = after.combat?.combatants.find(({ id }) => id === hero.id);
   expect(mover?.zoneId).toBe("exit");
-  expect(mover?.reactionSpent).toBe(true);
-  expect(after.combat?.turn?.movementSpent ?? 0).toBe(0);
+  if (!automatic) {
+    expect(mover?.reactionSpent).toBe(true);
+    expect(after.combat?.turn?.movementSpent ?? 0).toBe(0);
+  }
 });
 
 for (const example of [

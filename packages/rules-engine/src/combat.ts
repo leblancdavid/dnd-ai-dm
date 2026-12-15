@@ -1368,10 +1368,49 @@ function finishOpeningTurn(state: CombatState, rng: Rng): TurnAdvanceResult {
   const controlled = currentCombatant(state);
   const next = updateHiding(controlled ? resolveControlTurn(state, controlled, rng) : state);
   const nextOutcome = combatOutcome(next);
+  const readyQueue = nextOutcome === "ongoing" && next.turn
+    ? next.combatants.filter((actor) => canTriggerReadyOnEnemyTurn(next, actor)).map(({ id }) => id) : [];
   return {
-    state: nextOutcome === "ongoing" ? next : { ...next, active: false },
+    state: nextOutcome !== "ongoing" ? { ...next, active: false }
+      : next.turn && readyQueue.length ? offerQueuedReady({ ...next, turn: { ...next.turn, readyQueue } }) : next,
     outcome: nextOutcome,
   };
+}
+
+export function readiedAction(actor: Combatant) {
+  if (actor.readiedAttack) return { kind: "ready-attack" as const, ...actor.readiedAttack };
+  if (actor.readiedMove) return { kind: "ready-move" as const, ...actor.readiedMove };
+  if (actor.concentration?.readiedTrigger) return {
+    kind: "ready-spell" as const, trigger: actor.concentration.readiedTrigger,
+    enemyTurnWithinFeet: actor.concentration.readiedEnemyTurnWithinFeet,
+  };
+}
+
+export function canTriggerReadyOnEnemyTurn(state: CombatState, actor: Combatant): boolean {
+  const ready = readiedAction(actor);
+  const enemy = currentCombatant(state);
+  if (!ready?.enemyTurnWithinFeet || !state.active || state.timeStop || !state.layout ||
+    actor.kind !== "pc" || !actor.playerId || !canReact(actor) ||
+    (ready.kind === "ready-spell" && !canReleaseReadiedSpell(state, actor)) ||
+    !enemy || enemy.monsterKind === "bystander" || !canTakeCombatAction(enemy) || partySide(enemy) === partySide(actor)) return false;
+  return (encounterEffectDistance(state, actor, enemy) ?? Infinity) <= ready.enemyTurnWithinFeet && canSeeCombatant(state, actor, enemy);
+}
+
+/** The queue only contains reactions offered by the current initiative handoff. */
+export function offerQueuedReady(state: CombatState): CombatState {
+  const turn = state.turn;
+  if (!turn?.readyQueue || !state.active || pendingCombatReaction(state) || turn.pendingAttack) return state;
+  for (const [index, id] of turn.readyQueue.entries()) {
+    const actor = state.combatants.find((entry) => entry.id === id);
+    const ready = actor && readiedAction(actor);
+    if (!actor || !ready || !canTriggerReadyOnEnemyTurn(state, actor)) continue;
+    const remaining = turn.readyQueue.slice(index + 1);
+    return {
+      ...state, turn: { ...turn, readyQueue: remaining.length ? remaining : undefined },
+      pendingReaction: { id: randomId(), kind: ready.kind, targetId: id, automatic: true },
+    };
+  }
+  return { ...state, turn: { ...turn, readyQueue: undefined } };
 }
 
 function firstEligibleIndex(combatants: Combatant[], start: number): number {
@@ -1451,12 +1490,17 @@ export function removeCombatant(
   const next = reconcileSpellConditions({ ...state, combatants, difficultAreas, spellAreas,
     timeStop: state.timeStop?.casterId === combatantId ? undefined : state.timeStop });
   const pending = pendingCombatReaction(state);
-  if (pending && (pending.targetId === combatantId || ("attackerId" in pending && pending.attackerId === combatantId))) {
+  if (pending && (pending.targetId === combatantId || ("attackerId" in pending && pending.attackerId === combatantId) ||
+    (wasCurrent && "automatic" in pending && pending.automatic))) {
     next.pendingShield = undefined;
     next.pendingReaction = undefined;
   }
   if (next.turn?.opportunityPassed?.includes(combatantId)) {
     next.turn = { ...next.turn, opportunityPassed: next.turn.opportunityPassed.filter((id) => id !== combatantId) };
+  }
+  if (next.turn?.readyQueue?.includes(combatantId)) {
+    const readyQueue = next.turn.readyQueue.filter((id) => id !== combatantId);
+    next.turn = { ...next.turn, readyQueue: readyQueue.length ? readyQueue : undefined };
   }
   if (next.turn?.pounceTargetId === combatantId) {
     next.turn = { ...next.turn, pounceTargetId: undefined };
@@ -1484,7 +1528,7 @@ export function removeCombatant(
   const turnIndex = firstEligibleIndex(next.combatants, start);
   return {
     state: combatants[turnIndex]?.id === currentCombatant(state)?.id
-      ? { ...next, turnIndex, turn: next.turn ?? combatTurn(state) }
+       ? offerQueuedReady({ ...next, turnIndex, turn: next.turn ?? combatTurn(state) })
       : beginTurn(next, turnIndex),
     outcome: "ongoing",
     removed,

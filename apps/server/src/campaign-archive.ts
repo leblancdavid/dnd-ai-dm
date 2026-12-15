@@ -98,7 +98,8 @@ import { planarStateError } from "./planar-spells";
 import { validRecoveryEffect } from "./recovery-spells";
 import { constructionError } from "./construction-spells";
 import { travelError, travelHeroIds } from "./travel-spells";
-import { applyAttackReaction, canCounterMonsterCast, canReleaseReadiedSpell, counterspellResponseSlots, pendingMonsterSpellChoice, prepareMagicReaction } from "@dnd/rules-engine";
+import { applyAttackReaction, canCounterMonsterCast, canReleaseReadiedSpell, canTriggerReadyOnEnemyTurn,
+  counterspellResponseSlots, pendingMonsterSpellChoice, prepareMagicReaction, readiedAction } from "@dnd/rules-engine";
 import { canEquipArmor, hasLifeDomain, maxSpellLevelFor } from "@dnd/rules-engine";
 import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells, combatSpellSlotLevels, combatTargetBlocker, combatTurn,
   encounterEffectDistance, isCombatTarget, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
@@ -856,9 +857,11 @@ function hasValidLinks(archive: Archive): boolean {
        reaction.falling.some(({ targetId }) => !combat.combatants.some(({ id, withdrawn }) => id === targetId && !withdrawn))) return false;
      } else if (combat && (reaction?.kind === "ready-attack" || reaction?.kind === "ready-move" || reaction?.kind === "ready-spell")) {
       const actor = combat.combatants.find(({ id }) => id === reaction.targetId);
+      const ready = actor && readiedAction(actor);
       if (!combat.active || combat.timeStop || actor?.kind !== "pc" || !actor.playerId || !canReact(actor) ||
-        !(reaction.kind === "ready-move" ? actor.readiedMove : reaction.kind === "ready-spell"
-          ? canReleaseReadiedSpell(combat, actor) : actor.readiedAttack)) return false;
+        ready?.kind !== reaction.kind || (reaction.kind === "ready-spell" && !canReleaseReadiedSpell(combat, actor)) ||
+        Boolean(reaction.automatic) !== Boolean(ready.enemyTurnWithinFeet) ||
+        (reaction.automatic && !canTriggerReadyOnEnemyTurn(combat, actor))) return false;
     } else if (combat && reaction?.kind === "save") {
     if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
       id === reaction.targetId && kind === "pc" && !withdrawn)) return false;
@@ -867,12 +870,13 @@ function hasValidLinks(archive: Archive): boolean {
      if (!caster || caster.id !== reaction.attackerId) return false;
      if (reaction.heroCast) {
        const owner = charactersById.get(caster.id);
-        const { targetIds, grouped, duplicate, readyTrigger, advantage, interactive } = reaction.heroCast;
+        const { targetIds, grouped, duplicate, readyTrigger, readyEnemyTurnWithinFeet, advantage, interactive } = reaction.heroCast;
        const casting = SPELLS[reaction.spell];
        const spell = duplicate ? SPELLS[duplicate] : casting;
        const target = combat.combatants.find(({ id }) => id === targetIds[0]);
-       if (caster.kind !== "pc" || !canTakeCombatAction(caster) || !owner || !target || target.id !== reaction.spellTargetId || reaction.originId ||
-         !characterSpells(owner).some(({ key }) => key === casting.key) || !spendCombatAction(combatTurn(combat), casting).ok ||
+        if (caster.kind !== "pc" || !canTakeCombatAction(caster) || !owner || !target || target.id !== reaction.spellTargetId || reaction.originId ||
+          !characterSpells(owner).some(({ key }) => key === casting.key) || !spendCombatAction(combatTurn(combat), casting).ok ||
+          (readyEnemyTurnWithinFeet && (!readyTrigger || !combat.layout || !caster.zoneId)) ||
          (duplicate && (casting.key !== "wish" || reaction.slotLevel !== 9 || !wishCanDuplicate(spell))) ||
          (casting.level ? !combatSpellSlotLevels(owner, casting).includes(reaction.slotLevel) : reaction.slotLevel !== 0)) return false;
         if (readyTrigger) {
@@ -1023,6 +1027,10 @@ function hasValidLinks(archive: Archive): boolean {
     (!monsterStats(combat.combatants[combat.turnIndex])?.distinctMeleeTargets || turn.monsterAttacks !== 1 ||
       !combat.combatants.some(({ id, kind }) => id === turn.monsterPreviousTargetId && kind === "pc"))) return false;
   if (turn?.opportunityPassed?.some((id) => !combat?.combatants.some((entry) => entry.kind === "pc" && entry.id === id))) return false;
+  if (turn?.readyQueue && (!combat?.active || !combat.layout || new Set(turn.readyQueue).size !== turn.readyQueue.length ||
+    turn.readyQueue.some((id) => id === combat.combatants[combat.turnIndex]?.id ||
+      !combat.combatants.some((entry) => entry.id === id && entry.kind === "pc" && entry.playerId)) ||
+    (outerReaction && "automatic" in outerReaction && outerReaction.automatic && turn.readyQueue.includes(outerReaction.targetId)))) return false;
   if (turn && ((turn.surgeAction && !turn.actionSurged) ||
     (turn.surgeWeaponAttacks && turn.surgeAction !== "other") || (turn.weaponAttacks && turn.action !== "other"))) return false;
   if (turn?.actionSurged && combat?.active) {
@@ -1060,7 +1068,8 @@ function hasValidLinks(archive: Archive): boolean {
       combat.combatants.every((actor) => {
         if (!actor.readiedAttack && !actor.readiedMove) return true;
         return actor.kind === "pc" && Boolean(actor.playerId) &&
-          (!actor.readiedMove || (!actor.readiedAttack && combat.layout?.zones.some(({ id }) => id === actor.zoneId)));
+          (!actor.readiedMove || !actor.readiedAttack) &&
+          (!(actor.readiedMove || actor.readiedAttack?.enemyTurnWithinFeet) || combat.layout?.zones.some(({ id }) => id === actor.zoneId));
       }) &&
     new Set(combat.combatants.flatMap(({ summoned }) => summoned ? [summoned.memberId] : [])).size ===
       combat.combatants.filter(({ summoned }) => summoned).length &&
@@ -1137,13 +1146,14 @@ function hasValidLinks(archive: Archive): boolean {
           const owner = charactersById.get(actor.id);
           return actor.kind === "pc" && Boolean(owner?.playerId) && actor.hp > 0 && !actor.withdrawn && !actor.rage &&
             !actor.readiedAttack && !actor.readiedMove && ReadiedSpellKeySchema.safeParse(spell).success &&
+            (!concentration.readiedEnemyTurnWithinFeet || (combat.layout && actor.zoneId)) &&
             targetId === actor.id && expiresRound >= combat.round && expiresRound <= combat.round + 1 &&
             (SPELLS[spell].level ? Boolean(slotLevel && slotLevel >= SPELLS[spell].level && owner?.slotsUsed[slotLevel - 1]) : slotLevel === undefined) &&
             !concentration.energyType && !concentration.dancingLights && !concentration.hand && !concentration.sustained && !concentration.directionZoneId &&
             !combat.spellAreas?.some(({ concentrationId }) => concentrationId === id) &&
             !combat.combatants.some(({ spellConditions }) => spellConditions?.some(({ concentrationId }) => concentrationId === id));
         }
-        if (concentration && ReadiedSpellKeySchema.safeParse(concentration.spell).success) return false;
+        if (concentration && (concentration.readiedEnemyTurnWithinFeet || ReadiedSpellKeySchema.safeParse(concentration.spell).success)) return false;
        if (actor.conditions.includes("blink ethereal") && !actor.timedEffects?.some(({ spell }) => spell === "blink")) return false;
        if (concentration && Boolean(concentration.sustained) !== isSustainedConcentration(concentration.spell)) return false;
         const focus = concentration?.sustained;
@@ -1304,9 +1314,12 @@ export function importCampaign(input: unknown) {
            ...(archive.combat.turn.proposal && { proposal: { ...archive.combat.turn.proposal, id: newId() } }),
            control: control?.kind === "command" ? { ...control, sourceId: combatantIds.get(control.sourceId)! } :
              control?.kind === "confusion" && control.targetId ? { ...control, targetId: combatantIds.get(control.targetId)! } : control,
-          ...(archive.combat.turn.opportunityPassed && {
-            opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
-          }),
+           ...(archive.combat.turn.opportunityPassed && {
+             opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
+           }),
+           ...(archive.combat.turn.readyQueue && {
+             readyQueue: archive.combat.turn.readyQueue.map((id) => combatantIds.get(id)!),
+           }),
            ...(archive.combat.turn.pounceTargetId && { pounceTargetId: combatantIds.get(archive.combat.turn.pounceTargetId)! }),
            ...(archive.combat.turn.monsterFollowUpTargetId && {
              monsterFollowUpTargetId: combatantIds.get(archive.combat.turn.monsterFollowUpTargetId)!,

@@ -31,10 +31,12 @@ export default function AttackReactionPanel({
   const [readyTargetId, setReadyTargetId] = useState("");
   const [groupTargets, setGroupTargets] = useState<string[]>([]);
   const [route, setRoute] = useState<string[]>([]);
+  const automaticSource = "automatic" in reaction && reaction.automatic ? combat?.combatants[combat.turnIndex]?.name : undefined;
   if (reaction.kind === "ready-move") {
     const paths = combat && combatant && isOwner ? readiedMovementPaths(combat, combatant, route) : null;
     const canAdd = Boolean(paths?.length && route.length < MAX_READIED_PATHS);
     return <section className="combat-actions" aria-label="Readied movement">
+      {automaticSource && <p>{automaticSource} is starting its turn.</p>}
       <p>{target.name}’s trigger happened: “{combatant?.readiedMove?.trigger}”</p>
       {isOwner && <>
         {route.length > 0 && <p>Route: {route.map((zoneId) => combat?.layout?.zones.find(({ id }) => id === zoneId)?.name ?? zoneId).join(" → ")}</p>}
@@ -79,6 +81,7 @@ export default function AttackReactionPanel({
     const groupProblem = combat && spell && group
       ? validateSpellGroupTargets(combat, target, spell, castLevel, allocations, undefined, true) : undefined;
     return <section className="combat-actions" aria-label={spellReaction ? "Readied spell" : "Readied attack"}>
+      {automaticSource && <p>{automaticSource} is starting its turn.</p>}
       {spell && <div className="rule-help-row"><strong>{spell.name}</strong> <SpellHelp spell={spell} /></div>}
       <p>{target.name}’s trigger happened: “{holding?.readiedTrigger ?? combatant?.readiedAttack?.trigger}”</p>
       {isOwner && !group && <label className="field"><span>Target for readied {spellReaction ? "spell" : "attack"}</span>

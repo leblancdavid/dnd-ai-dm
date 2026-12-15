@@ -478,6 +478,14 @@ export const SustainedSpellInputSchema = z.object({
 export type SustainedSpellInput = z.infer<typeof SustainedSpellInputSchema>;
 
 export const ReadyTriggerSchema = z.string().trim().min(1).max(200);
+export const ReadyEnemyDistanceSchema = z.number().int().min(5).max(120);
+export const ReadyPreparationSchema = z.object({
+  trigger: ReadyTriggerSchema, enemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
+});
+export type ReadyPreparation = z.infer<typeof ReadyPreparationSchema>;
+export function readyEnemyTurnDescription(feet: number) {
+  return `A visible enemy starts its turn within ${feet} feet`;
+}
 export const ReadiedSpellKeySchema = z.enum([
   "acid_arrow", "chill_touch", "fire_bolt", "guiding_bolt", "inflict_wounds", "ray_of_frost", "shocking_grasp",
   "blight", "disintegrate", "harm", "poison_spray", "sacred_flame", "vicious_mockery",
@@ -505,6 +513,7 @@ export const CombatConcentrationSchema = z.object({
   saveModifier: z.number().int(),
   slotLevel: z.number().int().min(1).max(9).optional(),
   readiedTrigger: ReadyTriggerSchema.optional(),
+  readiedEnemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
   energyType: EnergyDamageTypeSchema.optional(),
   directionZoneId: lightZoneId.optional(),
   hand: z.object({
@@ -540,8 +549,8 @@ const AttackD20Schema = z.object({
 });
 
 const MonkStrikeSchema = z.enum(["unarmed", "martial-arts", "flurry-of-blows", "flurry-follow-up"]);
-export const ReadiedAttackSchema = z.object({ trigger: ReadyTriggerSchema });
-export const ReadiedMoveSchema = z.object({ trigger: ReadyTriggerSchema });
+export const ReadiedAttackSchema = ReadyPreparationSchema;
+export const ReadiedMoveSchema = ReadyPreparationSchema;
 const MovementZoneSchema = z.string().min(1).max(80);
 export const MAX_READIED_PATHS = 20;
 const ReadiedRouteSchema = z.array(MovementZoneSchema).min(1).max(MAX_READIED_PATHS);
@@ -622,6 +631,7 @@ const HeroCounterspellCastSchema = z.object({
   advantage: z.literal(true).optional(),
   interactive: z.literal(true).optional(),
   readyTrigger: ReadyTriggerSchema.optional(),
+  readyEnemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
 });
 export type HeroCounterspellCast = z.infer<typeof HeroCounterspellCastSchema>;
 export const FallingCreaturesSchema = z.array(z.object({
@@ -693,9 +703,15 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingAttackReactionSchema,
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
-   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({ kind: z.literal("ready-attack") }),
-   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({ kind: z.literal("ready-move") }),
-   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({ kind: z.literal("ready-spell") }),
+   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
+     kind: z.literal("ready-attack"), automatic: z.literal(true).optional(),
+   }),
+   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
+     kind: z.literal("ready-move"), automatic: z.literal(true).optional(),
+   }),
+   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
+     kind: z.literal("ready-spell"), automatic: z.literal(true).optional(),
+   }),
    HellishRebukePromptSchema,
    FeatherFallPromptSchema,
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
@@ -1270,6 +1286,7 @@ export const CombatTurnSchema = z.object({
   chargeFrom: z.string().min(1).max(80).optional(),
   opportunityDestination: z.string().min(1).max(80).optional(),
   opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
+  readyQueue: z.array(combatTargetId).min(1).max(100).optional(),
   turnedUndeadFlight: z.literal(true).optional(),
   monsterAttacks: z.number().int().positive().optional(),
   monsterAttackLimit: z.number().int().min(1).max(4).optional(),
@@ -1314,9 +1331,9 @@ export const CombatTurnSchema = z.object({
 export type CombatTurn = z.infer<typeof CombatTurnSchema>;
 
 export const CombatActionSchema = z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("ready-attack"), turnId: z.string().min(1), trigger: ReadyTriggerSchema }),
-    z.object({ kind: z.literal("ready-move"), turnId: z.string().min(1), trigger: ReadyTriggerSchema }),
-    z.object({ kind: z.literal("ready-spell"), turnId: z.string().min(1), trigger: ReadyTriggerSchema,
+    ReadyPreparationSchema.extend({ kind: z.literal("ready-attack"), turnId: z.string().min(1) }),
+    ReadyPreparationSchema.extend({ kind: z.literal("ready-move"), turnId: z.string().min(1) }),
+    ReadyPreparationSchema.extend({ kind: z.literal("ready-spell"), turnId: z.string().min(1),
       spell: ReadiedSpellKeySchema, slotLevel: z.number().int().min(1).max(9).optional() }),
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId,
     reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional() }),

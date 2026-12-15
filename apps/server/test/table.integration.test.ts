@@ -6557,6 +6557,93 @@ describe("structured combat", () => {
     assert.equal(dice.length, 0);
   });
 
+  it("queues automatic Ready in initiative order before an enemy acts and restores the remaining prompts", async (t) => {
+    const { host, join, restore, react, reclaim } = await reactionTable();
+    const caster = await join("Ada", "wizard", ["acid_arrow"], 900);
+    const mover = await join("Bri", "wizard", ["shield"]);
+    const guard = await join("Ren", "warlock", ["hellish_rebuke"]);
+    const distant = await join("Dee", "wizard", ["magic_missile"]);
+    const initiative = [0.99, 0.8, 0.65, 0.45, 0];
+    const combat = startCombat({ characters: [caster.hero, mover.hero, guard.hero, distant.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift() ?? 0 });
+    const enemy = combat.combatants[4];
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => {
+      assert.ok(dice.length, "The enemy's turn must wait until all automatic Ready reactions are answered");
+      return dice.shift()!;
+    });
+    const act = (token: string, turnId: string, input: object) =>
+      api("POST", "/api/table/combat/actions", { token, body: { turnId, ...input } });
+    const declarations = [
+      { token: caster.token, kind: "ready-spell", spell: "acid_arrow", enemyTurnWithinFeet: 30 },
+      { token: mover.token, kind: "ready-move", enemyTurnWithinFeet: 10 },
+      { token: guard.token, kind: "ready-attack", enemyTurnWithinFeet: 30 },
+      { token: distant.token, kind: "ready-attack", enemyTurnWithinFeet: 5 },
+    ];
+    for (const { token, ...input } of declarations) {
+      const before = await table(host.token);
+      assert.equal(before.combat?.pendingReaction, undefined);
+      const turnId = combatTurn(before.combat!).id;
+      const declared = await act(token, turnId, { ...input, trigger: "Describe the trigger" });
+      assert.equal(declared.status, 200, JSON.stringify(declared.body));
+      if (token === distant.token) {
+        const position = (await table(host.token)).combat!;
+        const obscured = {
+          ...position, combatants: position.combatants.map((actor) => actor.id === enemy.id
+            ? { ...actor, conditions: [...actor.conditions, "invisible"] } : actor),
+        };
+        assert.equal(advanceTurn(obscured, () => 0).state.pendingReaction, undefined);
+      }
+      assert.equal((await act(token, turnId, { kind: "end-turn" })).status, 200);
+    }
+    const opening = await table(host.token);
+    assert.equal(opening.combat?.combatants[opening.combat.turnIndex].id, enemy.id);
+    assert.equal(opening.combat?.turn?.rechargeChecked, undefined);
+    const first = opening.combat?.pendingReaction;
+    assert.equal(first?.kind, "ready-spell");
+    assert.equal(first.targetId, caster.hero.id);
+    assert.equal(first.automatic, true);
+    assert.deepEqual(opening.combat?.turn?.readyQueue, [mover.hero.id, guard.hero.id]);
+    const copy = await restore();
+    const saved = copy.state.combat?.pendingReaction;
+    assert.equal(saved?.kind, "ready-spell");
+    assert.equal(saved.automatic, true);
+    assert.deepEqual(copy.state.combat?.turn?.readyQueue, copy.state.combat?.combatants.slice(1, 3).map(({ id }) => id));
+    await startSession(copy.token);
+    assert.equal((await react(copy.token, saved.id, { response: "pass" })).status, 200);
+    assert.equal((await react(copy.token, saved.id, { response: "pass" })).status, 409);
+    const copiedNext = await table(copy.token);
+    assert.equal(copiedNext.combat?.pendingReaction?.kind, "ready-move");
+    assert.equal(copiedNext.combat.pendingReaction.targetId, copy.state.combat?.combatants[1].id);
+    assert.equal(copiedNext.combat.combatants[0].reactionSpent, undefined);
+    assert.deepEqual(copiedNext.characters.find(({ name }) => name === "Ada")?.slotsUsed, [0, 1]);
+    const restoredMover = await reclaim(copy, "Bri");
+    assert.equal((await react(restoredMover, copiedNext.combat.pendingReaction.id, { response: "ready-move", zoneId: "exit" })).status, 200);
+    const copiedAfter = (await table(copy.token)).combat!;
+    assert.equal(copiedAfter.combatants[1].zoneId, "exit");
+    assert.equal(copiedAfter.pendingReaction?.targetId, copy.state.combat?.combatants[2].id);
+
+    const bonus = 2 + Math.floor((caster.hero.abilities.int - 10) / 2);
+    dice.push((mover.hero.ac + 1 - bonus - 0.5) / 20);
+    const released = await react(caster.token, first.id, { response: "ready-spell", targetId: mover.hero.id });
+    assert.equal(released.status, 200, JSON.stringify(released.body));
+    const waiting = (await table(host.token)).combat!;
+    assert.equal(waiting.pendingShield?.targetId, mover.hero.id);
+    assert.deepEqual(waiting.turn?.readyQueue, [mover.hero.id, guard.hero.id]);
+    dice.push(0, 0, 0, 0);
+    assert.equal((await react(mover.token, waiting.pendingShield.id, { response: "cast", slotLevel: 1 })).status, 200);
+    const after = (await table(host.token)).combat!;
+    assert.equal(after.pendingReaction?.kind, "ready-attack");
+    assert.equal(after.pendingReaction.targetId, guard.hero.id);
+    assert.equal(after.combatants[1].reactionSpent, true);
+    assert.equal(after.combatants[1].hp, mover.hero.hp - 2);
+    assert.equal(after.turn?.id, opening.combat?.turn?.id);
+    assert.equal(after.turn?.readyQueue, undefined);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores a readied route and provokes a single hit without using the active hero's movement", async (t) => {
     const { host, join, restore, react, reclaim } = await reactionTable();
     const mover = await join("Ren", "warlock", ["hellish_rebuke"]);

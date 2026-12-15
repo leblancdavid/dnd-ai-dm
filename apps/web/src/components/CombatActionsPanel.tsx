@@ -110,7 +110,7 @@ import WishControl from "./WishControl";
 import { formSpells } from "@dnd/rules-engine";
 import { activeArcaneHand } from "@dnd/rules-engine";
 import { defensiveCastConfirmation } from "@dnd/rules-engine";
-import { ReadiedSpellKeySchema, SustainedSpellKeySchema } from "@dnd/shared";
+import { ReadiedSpellKeySchema, readyEnemyTurnDescription, SustainedSpellKeySchema } from "@dnd/shared";
 
 const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
 const quickCategories = categories.slice(0, 3);
@@ -240,6 +240,7 @@ export default function CombatActionsPanel({
   const [allActions, setAllActions] = useState(false);
   const [selectionId, setSelectionId] = useState("");
   const [readyTrigger, setReadyTrigger] = useState("");
+  const [readyDistance, setReadyDistance] = useState(0);
   const [groupSelections, setGroupSelections] = useState<string[]>([]);
   const [splitTargets, setSplitTargets] = useState(false);
   const [chosenSlot, setChosenSlot] = useState(0);
@@ -372,6 +373,25 @@ export default function CombatActionsPanel({
    const budget = choice === "attack" || monkStrike || offhand || shove || grapple
      ? spendWeaponAttack(shove || grapple ? { ...turn, hasted: undefined } : turn, character, monkStrike, offhand) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok && turn.control?.kind !== "curse";
+  const readyDisabled = disabled || !actionAvailable || Boolean(combat.timeStop);
+  const automaticReadyDistance = combat.layout && actor?.zoneId && readyDistance ? readyDistance : undefined;
+  const readyPreparation = {
+    trigger: automaticReadyDistance ? readyEnemyTurnDescription(automaticReadyDistance) : readyTrigger.trim(),
+    enemyTurnWithinFeet: automaticReadyDistance,
+  };
+  const readyTriggerField = <>
+    {combat.layout && actor?.zoneId && <label className="field"><span>Ready trigger timing</span>
+      <select value={readyDistance} disabled={readyDisabled} onChange={(event) => setReadyDistance(Number(event.target.value))}>
+        <option value={0}>Host confirms a custom trigger</option>
+        {[5, 10, 30, 60, 120].map((feet) =>
+          <option key={feet} value={feet}>Visible enemy starts its turn within {feet} ft</option>)}
+      </select>
+    </label>}
+    {!automaticReadyDistance && <label className="field"><span>Perceivable trigger</span>
+      <input type="text" value={readyTrigger} maxLength={200} disabled={readyDisabled}
+        onChange={(event) => setReadyTrigger(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+    </label>}
+  </>;
   const equippedWeapon = characterWeapon(character, actor ?? undefined);
    const offhandWeapon = characterWeapon(character, actor ?? undefined, false, true);
    const weapon = offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
@@ -780,13 +800,10 @@ export default function CombatActionsPanel({
         {category === "Attacks" && <details className="combat-action-fields">
          <summary>Ready a weapon attack</summary>
          {actor?.readiedAttack && <p className="small">Waiting for: {actor.readiedAttack.trigger}</p>}
-         <label className="field"><span>Perceivable trigger</span>
-           <input type="text" value={readyTrigger} maxLength={200} disabled={disabled || !actionAvailable || Boolean(combat.timeStop)}
-             onChange={(event) => setReadyTrigger(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
-         </label>
+          {readyTriggerField}
          <button type="button" className="ghost-button"
-           disabled={disabled || !actionAvailable || Boolean(combat.timeStop) || !readyTrigger.trim()}
-           onClick={() => void onAction({ kind: "ready-attack", turnId: turn.id, trigger: readyTrigger.trim() })}>
+            disabled={readyDisabled || !readyPreparation.trigger}
+            onClick={() => void onAction({ kind: "ready-attack", turnId: turn.id, ...readyPreparation })}>
            Ready attack
          </button>
         </details>}
@@ -794,15 +811,12 @@ export default function CombatActionsPanel({
           <details className="combat-action-fields">
             <summary>Ready selected spell</summary>
             <p className="small">Cast {spell.name} now and hold it with concentration. Choose {spell.group ? "targets" : "a target"} when you release it.</p>
-            <label className="field"><span>Perceivable trigger</span>
-              <input type="text" value={readyTrigger} maxLength={200} disabled={disabled || !actionAvailable || Boolean(combat.timeStop)}
-                onChange={(event) => setReadyTrigger(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
-            </label>
+            {readyTriggerField}
             <button type="button" className="ghost-button"
-              disabled={disabled || !actionAvailable || Boolean(combat.timeStop || actor?.rage) || !readyTrigger.trim() || (spell.level > 0 && !slotLevel)}
+              disabled={readyDisabled || Boolean(actor?.rage) || !readyPreparation.trigger || (spell.level > 0 && !slotLevel)}
               onClick={() => {
                 const key = ReadiedSpellKeySchema.parse(spell.key);
-                void onAction({ kind: "ready-spell", turnId: turn.id, trigger: readyTrigger.trim(), spell: key, slotLevel });
+                void onAction({ kind: "ready-spell", turnId: turn.id, ...readyPreparation, spell: key, slotLevel });
               }}>
               Ready {spell.name}
             </button>
@@ -1066,13 +1080,10 @@ export default function CombatActionsPanel({
            {!planning && zone && <details className="combat-action-fields">
              <summary>Ready movement</summary>
              {actor?.readiedMove && <p className="small">Waiting for: {actor.readiedMove.trigger}</p>}
-             <label className="field"><span>Perceivable trigger</span>
-               <input type="text" value={readyTrigger} maxLength={200} disabled={disabled || !actionAvailable || Boolean(combat.timeStop)}
-                 onChange={(event) => setReadyTrigger(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
-             </label>
+             {readyTriggerField}
              <button type="button" className="ghost-button"
-               disabled={disabled || !actionAvailable || Boolean(combat.timeStop) || !readyTrigger.trim()}
-               onClick={() => void onAction({ kind: "ready-move", turnId: turn.id, trigger: readyTrigger.trim() })}>
+               disabled={readyDisabled || !readyPreparation.trigger}
+               onClick={() => void onAction({ kind: "ready-move", turnId: turn.id, ...readyPreparation })}>
                Ready movement
              </button>
            </details>}
