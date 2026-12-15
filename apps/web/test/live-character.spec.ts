@@ -1220,7 +1220,10 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   }
   allowOpeningAudio.resolve();
   for (const { viewer } of players) {
-    await viewer.getByRole("button", { name: "Ask Mara about the town" }).click();
+    const answer = viewer.getByRole("button", { name: "Ask Mara about the town" });
+    await expect(answer).toBeVisible();
+    await viewer.locator("#player-transcript .story-feed").evaluate((element) => { element.style.maxHeight = "40px"; });
+    await answer.click();
   }
   expect(await firstTurnRequest.promise).toBe(true);
   await Promise.all(players.map(async ({ viewer }) => {
@@ -1237,8 +1240,13 @@ test("a local table reveals prose with DM audio and waits for it before showing 
   const narratedTurn = waiting.messages.at(-1)!;
   expect(waiting.turn.narrationMessageId).toBe(narratedTurn.id);
   for (const { viewer } of players) {
-    const passage = viewer.locator(`[data-message-id="${narratedTurn.id}"] .rich-text`);
+    const feed = viewer.locator("#player-transcript .story-feed");
+    const passage = feed.locator(`[data-message-id="${narratedTurn.id}"] .rich-text`);
     await expect(passage.locator("p")).toHaveText([narratedTurn.narration![0]]);
+    await expect.poll(() => feed.evaluate((element) =>
+      element.scrollTop > 0 && element.scrollHeight - element.clientHeight - element.scrollTop <= 1,
+    )).toBe(true);
+    await feed.evaluate((element) => { element.style.removeProperty("max-height"); });
   }
   expect(await nextTurnPrefetch.promise).toBe(waiting.turn.narrationMessageId);
   expect(waiting.play.session.decision).toBeNull();

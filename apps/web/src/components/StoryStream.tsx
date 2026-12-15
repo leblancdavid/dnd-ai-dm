@@ -144,8 +144,8 @@ export default function StoryStream({
     : undefined;
   const followLatest = useCallback((passage?: HTMLElement) => {
     const element = feed.current;
-    if (!element || !visible || latestOnly || !pinned.current) return;
-    if (passage) {
+    if (!element || !visible || !pinned.current) return;
+    if (passage && !latestOnly) {
       const bounds = element.getBoundingClientRect();
       const bottom = passage.getBoundingClientRect().bottom;
       const target = bounds.bottom - 16;
@@ -169,9 +169,8 @@ export default function StoryStream({
     previouslyPaced.current = paced;
     if (!element || !visible) return;
     if (latestOnly) {
-      element.scrollTop = 0;
-      autoScrollTop.current = 0;
       pinned.current = true;
+      followLatest();
       return;
     }
     if (!pinned.current) return;
@@ -183,7 +182,16 @@ export default function StoryStream({
         followLatest();
       }
     }
-  }, [visible, latestOnly, atOpening, lastMessageId, draft, paced, waitingForDraft, followLatest]);
+  }, [visible, latestOnly, atOpening, lastMessageId, latest?.id, draft, paced, waitingForDraft, followLatest]);
+
+  useLayoutEffect(() => {
+    const element = feed.current;
+    if (!element || !visible || !latestOnly) return;
+    // The player transcript changes height when the action panel opens or closes.
+    const observer = new ResizeObserver(() => followLatest());
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [visible, latestOnly, followLatest]);
 
   const storyFeed = (
     <div className="story-feed" ref={feed} onScroll={onScroll}>
