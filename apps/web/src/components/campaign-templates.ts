@@ -18,10 +18,10 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
       {
         id: "missing-christmas-star", name: "The Missing Christmas Star",
         setting: "Snowbound Hollybrook on Christmas Eve", tone: "Cozy, whimsical, and hopeful",
-        opening: "Open in the warm bakery: soot defies the draft. Cart tracks from the empty star post lead to Dotti's shop.",
-        causeAndClues: "A storm snuffed the hearth relay's ward light, freeing a heat-stealing soot spirit. Clues: a carol and cold hearths. Dotti took the star to thaw Pip, her clockwork toy.",
-        progression: "Align the relay, choose how to defend it, then test it. The spirit attacks the beam before the relay cuts off its food.",
-        payoff: "Recover the star to power the relay, warm the hearths, and guide the sleigh. Show Pip moving again.",
+        opening: "Open in Clem's bakery. Soot defies the draft; tracks from the empty star post lead to Dotti's shop.",
+        causeAndClues: "A storm snuffed the hearth lantern. A carol and soot hint how to relight it. Dotti borrowed the star to warm Pip, her clockwork toy.",
+        progression: "Aim the lamp through the star to kindle the lantern. Post the star to guide the sleigh sooner, or shelter it until the soot spirit is beaten. It attacks to keep its stolen heat.",
+        payoff: "Show the sleigh's fate, then return to Dotti and Pip.",
       },
       {
         id: "midnight-sleigh-express", name: "The Midnight Sleigh Express",

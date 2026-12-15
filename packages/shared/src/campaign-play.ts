@@ -740,6 +740,7 @@ export const CampaignPlaySchema = z.object({
     playerIds: z.array(key).min(1),
     question: RequestDecisionSchema.shape.question,
     suggestions: RequestDecisionSchema.shape.suggestions,
+    suggestionChecks: RequestDecisionSchema.shape.suggestionChecks,
   })).max(8).optional(),
 }).superRefine(({ plan, session, progress, pendingOpening }, ctx) => {
   if (session.status === "lobby"

@@ -825,7 +825,7 @@ function sceneChoiceContext(play: CampaignPlay, areaId: string | null, scene: Pa
   const previous = play.recentSceneChoices?.find((prompt) => sameChoiceAudience(prompt, areaId, scene?.location, playerIds));
   return previous?.suggestions.length
     ? `Earlier unchosen choices for these heroes at ${scene?.location ?? "the current location"}: ${JSON.stringify({
-      question: previous.question, suggestions: previous.suggestions,
+      question: previous.question, suggestions: previous.suggestions, suggestionChecks: previous.suggestionChecks,
     })}`
     : "";
 }
@@ -1496,6 +1496,9 @@ async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, playe
       ],
       plan: play.plan,
       progress: playView(play, actor.id, actor.role).progress,
+      scene: play.session.partyScenes?.find(({ playerIds }) => playerIds.includes(actor.id)),
+      characterKnowledge: play.characterKnowledge?.filter(({ characterIds }) =>
+        actor.characterId && characterIds.includes(actor.characterId)),
       storyDetail: play.session.storyDetail,
       storyLanguage: play.session.storyLanguage,
       disruptiveActions: play.session.disruptiveActions,
@@ -1542,7 +1545,7 @@ async function runTurnChain(
     "In a short scene, show what actually stopped the fight and what lingers a moment later. Use a concrete sensory detail from the setting, then show an immediate consequence for the people, place, or objective. If the record doesn't say why fighting stopped, describe the pause without inventing a surrender, escape, or death.",
     "Respect who is still present, who withdrew, and who is dying, stable, or dead. Acknowledge a meaningful loss or someone still in danger when relevant, without repeating the blow or deciding how heroes react. Do not replay the fight, resolve new player actions, or start another encounter.",
     `Recorded end of combat: ${JSON.stringify(request)}.`,
-    "Unless the campaign has concluded or a scene handoff is due, use ask_player after the prose to give the current group a grounded question and concrete options. If no hero in the scene can act, frame choices around the situation or what happens when play next resumes, without having a downed hero take an action.",
+    "If this outcome settles the campaign's objective, follow the final checkpoint instructions instead of asking another question. If the goal is still open, show what remains at stake and use ask_player for the next meaningful choice, unless a scene handoff is due. If no hero in the scene can act, frame choices around the situation or what happens when play next resumes, without having a downed hero take an action.",
   ].join("\n") : null;
   resolving.add(campaignId);
   broadcastTurn(campaignId);
@@ -1639,6 +1642,23 @@ async function runTurnChain(
     };
     const currentScene = play.session.partyScenes?.[0];
     let characterKnowledge = play.characterKnowledge;
+    const recordCharacterKnowledge = (fact: string, characterIds: string[]) => {
+      const scenes = stagedScenes ?? play.session.partyScenes;
+      const discovererSeats = new Set(party.filter(({ id }) => characterIds.includes(id)).map(({ playerId }) => playerId));
+      const informedSeats = scenes?.length
+        ? new Set(scenes
+            .filter(({ playerIds }) => playerIds.some((id) => discovererSeats.has(id)))
+            .flatMap(({ playerIds }) => playerIds))
+        : null;
+      const informedHeroes = party.filter(({ playerId }) => playerId && (!informedSeats || informedSeats.has(playerId)));
+      const recorded = characterKnowledge?.find((entry) => entry.fact.toLowerCase() === fact.toLowerCase());
+      const knownBy = [...new Set([...(recorded?.characterIds ?? []), ...informedHeroes.map(({ id }) => id)])];
+      characterKnowledge = [
+        { fact, characterIds: knownBy },
+        ...(characterKnowledge ?? []).filter((entry) => entry !== recorded),
+      ].slice(0, 48);
+      return knownBy;
+    };
     const progress = campaignProgress(play);
     const conclusion = campaignConclusion(play, progress);
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
@@ -1709,13 +1729,7 @@ async function runTurnChain(
       aftermath,
       recordQuestUpdate,
       recordStoryCheckpoint,
-      recordCharacterKnowledge: (fact, characterIds) => {
-        const recorded = characterKnowledge?.find((entry) => entry.fact.toLowerCase() === fact.toLowerCase());
-        characterKnowledge = [
-          { fact, characterIds: [...new Set([...(recorded?.characterIds ?? []), ...characterIds])] },
-          ...(characterKnowledge ?? []).filter((entry) => entry !== recorded),
-        ].slice(0, 48);
-      },
+      recordCharacterKnowledge,
       tools: buildTools(context, (input, handoff) => {
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
         const targeted = input.playerId !== null || input.responders;
@@ -1802,7 +1816,7 @@ async function runTurnChain(
         before?.active ? "If combat ends this turn, show what stopped the fighting, a concrete detail of the scene just afterward, and an immediate consequence. Hand play back with ask_player unless the campaign concludes." : "",
         sceneChoiceContext(play, progress.currentAreaId, currentScene, players),
         skillRound ? [
-          "Use each action's plannedCheck when present: use its skill and base DC, or resolve directly if it is null. Reassess only if the combined actions or current fiction materially change the original ruling. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For an action without a plan, use a matching prepared challenge or judge the declared approach against current evidence, resistance, and hazards. Request a roll if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
+          "A submitted action with a non-null plannedCheck calls for request_skill_check using that skill and base DC before you narrate its outcome or ask for the next decision, unless a result is already recorded or the situation materially changed. Resolve a null plannedCheck directly. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For an action without a plan, use a matching prepared challenge or judge it against the current evidence, resistance, and hazards. Request a roll if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
           "For a consequential uncertain skill action, call request_skill_check by itself before narrating whether the action succeeds. This pauses the turn for that hero to roll. Do not call ask_player as a substitute for a roll.",
           "Use only the submitted characters below for these checks. A single check can cover related parts of one hero's action. For simultaneous independent searches, request each outstanding Perception check in turn before revealing their shared outcome or moving the scene forward, even if the first roll succeeds. Use recorded checks as final; do not repeat them or replay outcomes already narrated. In the outcome, show what each lookout noticed or how the helper aided the search.",
           JSON.stringify({ actions: skillActions, recordedChecks: skillRound.results }),
@@ -1839,9 +1853,12 @@ async function runTurnChain(
         draftText = "";
         const outcome = await runDmTurn({
           ...turn,
+          scene: (stagedScenes ?? play.session.partyScenes)?.[0],
           tools: {},
-          recordQuestUpdate,
-          recordStoryCheckpoint,
+            recordQuestUpdate,
+            recordStoryCheckpoint,
+            characterKnowledge,
+            recordCharacterKnowledge,
           partyResponses,
           instruction: [
             initialInstruction,
@@ -3143,10 +3160,16 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     const areaId = campaignProgress(play).currentAreaId;
     const playerIds = decisionAudience(decision);
     const attempted = new Set(responses.map(({ text }) => text.toLowerCase()));
-    const suggestions = decision.suggestions.filter((suggestion, index) =>
-      !decision.suggestionAudiences?.[index] && !attempted.has(suggestion.toLowerCase()));
+    const { suggestionChecks } = decision;
+    const unchosen = decision.suggestions.flatMap((suggestion, index) =>
+      !decision.suggestionAudiences?.[index] && !attempted.has(suggestion.toLowerCase())
+        ? [{ suggestion, index }] : []);
     play.recentSceneChoices = [
-      { areaId, scene: decision.scene, playerIds, question: decision.question, suggestions },
+      {
+        areaId, scene: decision.scene, playerIds, question: decision.question,
+        suggestions: unchosen.map(({ suggestion }) => suggestion),
+        suggestionChecks: suggestionChecks && unchosen.map(({ index }) => suggestionChecks[index]),
+      },
       ...(play.recentSceneChoices ?? []).filter((prompt) => !sameChoiceAudience(prompt, areaId, decision.scene, playerIds)),
     ].slice(0, 8);
   }

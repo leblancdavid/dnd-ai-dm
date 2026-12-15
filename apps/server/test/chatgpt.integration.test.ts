@@ -36,6 +36,10 @@ const ferryOutcome = "You lean into the mist. You find the missing rope.";
 const ropeDiscovery = "The frayed end of the rope shows that someone cut it.";
 const bellEnding = "You free the bell. As it rings, the surge recedes below the town's doorsteps.";
 const combatAftermath = "The older woman lowers her basket. She looks from your sword to the rope pulling tight.";
+const combatOpening = [
+  "The mooring rope groans, and a ripple runs through the planks under your boots. At the sight of your sword, the older woman draws her basket against her chest.",
+  "She takes a step back. Her heel catches on the raised edge of the wharf, and her eyes flick to the water below.",
+];
 const bellEpilogue = "The next morning, Mara opens the inn and sets her lamp on the sill. For the first time in days, the ferrymen come in with dry boots.";
 const brief = {
   name: "First test", setting: "A flooded village", tone: "Hopeful",
@@ -187,7 +191,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.equal(body.text.format.name, "campaign_plan");
           assert.equal(body.text.format.schema.properties.blueprint.properties.mainStory.type, "object");
           assert.match(body.instructions, "scenarioPrompt" in expectedBrief ? /Write for adults/ : /Write for younger readers/);
-          assert.match(body.instructions, /swarms and rechargeable area or breath attacks/);
+           assert.match(body.instructions, /swarms and rechargeable area or breath attacks/);
+           assert.match(body.instructions, /## Story framework\n/);
+           assert.match(body.instructions, /A player hearing a puzzle once should be able to repeat its immediate goal/);
           const briefLine = body.input[0].content.split("\n")[0];
           assert.deepEqual(JSON.parse(briefLine.slice("Creative brief: ".length)), expectedBrief);
            const duration = "scenarioPrompt" in expectedBrief ? 1 : brief.oneOffHours;
@@ -228,14 +234,20 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({ type: "response.output_text.delta", delta: JSON.stringify(draft) },
             { type: "response.completed", response: { output: [] } });
         }
-         assert.match(body.instructions, narrationLanguage);
+          assert.match(body.instructions, narrationLanguage);
+          assert.match(body.instructions, /## Story framework\n/);
          assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
          if (body.instructions.includes("Bring the two groups back together.")) {
            const knowledge = body.instructions.split("## Discoveries and who learned them\n")[1].split("\n")[1];
-           assert.deepEqual(JSON.parse(knowledge), [{
-             fact: scarfDiscovery,
-             knownBy: [{ name: "Lookout", playerId: splitScenes[1].playerIds[0] }],
-           }]);
+           assert.match(body.instructions, /A shared question must use only what its recipients know in common/);
+            const discoveries = JSON.parse(knowledge);
+            assert.deepEqual(discoveries[0], {
+              fact: scarfDiscovery,
+              knownBy: [{ name: "Lookout", playerId: splitScenes[1].playerIds[0] }],
+            });
+            assert.equal(discoveries[1].fact, ropeDiscovery);
+            assert.deepEqual(new Set(discoveries[1].knownBy.map(({ playerId }: { playerId: string }) => playerId)),
+              new Set(splitScenes.flatMap(({ playerIds }) => playerIds)));
            return events({ type: "response.output_text.delta", delta: "Scout and Lookout meet by the mooring post." }, {
              type: "response.completed", response: { output: [{
                type: "function_call", name: "set_party_scenes", call_id: "regroup",
@@ -253,7 +265,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
          }
         if (body.instructions.includes("Combat just ended.")) {
           assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name),
-            ["ask_player", "record_quest_update", "record_story_checkpoint"]);
+             ["ask_player", "record_character_knowledge", "record_quest_update", "record_story_checkpoint"]);
           const { parameters } = body.input[0].tools[0];
           assert.equal(parameters.properties.question.type, "string");
           assert.ok(parameters.required.includes("question"));
@@ -276,7 +288,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           const choices = body.instructions.split("\n").find((line: string) => line.startsWith("Earlier unchosen choices"));
           if (atWharf) {
              assert.ok(body.input.some(({ content }: { content?: string }) => content === scarfDiscovery));
-            assert.match(choices, /"suggestions":\["Call to the ferryman","Step back from the rope"\]/);
+             assert.match(choices, /"suggestions":\["Call to the ferryman","Read the current from the wharf"\]/);
+             assert.match(choices, /"suggestionChecks":\[null,\{"skill":"survival","dc":10,"reason":"Read the current"\}\]/);
             assert.doesNotMatch(choices, /Inspect the scarf|Call to the wharf/);
           } else {
             assert.match(choices, /"suggestions":\["Call to the wharf"\]/);
@@ -287,8 +300,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             type: "function_call", name: "ask_player", call_id: "test-recovered-prompt",
             arguments: JSON.stringify({
               playerId: null, question: atWharf ? "How do you respond to the rope pulling tight?" : ferryQuestion,
-              suggestions: atWharf ? ["Call to the ferryman", "Step back from the rope"] : ["Call to the wharf"],
-              suggestionChecks: atWharf ? [null, null] : [null],
+               suggestions: atWharf ? ["Call to the ferryman", "Read the current from the wharf"] : ["Call to the wharf"],
+               suggestionChecks: atWharf ? [null, { skill: "survival", dc: 10, reason: "Read the current" }] : [null],
             }),
           }] } });
         }
@@ -308,7 +321,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
          }
          ++narrationRequests;
          if (narrationRequests === 5) {
-           assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name), ["record_quest_update", "record_story_checkpoint"]);
+           assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name),
+             ["record_character_knowledge", "record_quest_update", "record_story_checkpoint"]);
           assert.match(body.instructions, /Write the missing public narrative outcome/);
           assert.match(body.instructions, /Secure the rope/);
           assert.match(body.instructions, /Warn the ferryman/);
@@ -325,8 +339,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               arguments: JSON.stringify({
                 playerId: null, scene: "the wharf", question: "What do you do by the mooring post?",
                 sceneHandoff: "You're still watching the mooring post. The rope draws tight against it.",
-                 suggestions: ["Inspect the scarf for clues", "Call to the ferryman", "Step back from the rope"], timed: true,
-                 suggestionChecks: [{ skill: "investigation", dc: 15, reason: "Examine the scarf for clues" }, null, null],
+                  suggestions: ["Inspect the scarf for clues", "Call to the ferryman", "Read the current from the wharf"], timed: true,
+                  suggestionChecks: [
+                    { skill: "investigation", dc: 15, reason: "Examine the scarf for clues" },
+                    null,
+                    { skill: "survival", dc: 10, reason: "Read the current" },
+                  ],
               }),
             }] },
           });
@@ -378,8 +396,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           });
           return events({ type: "response.output_text.delta", delta: `${ropeDiscovery} The ferry begins to drift.` }, {
             type: "response.completed",
-            response: { output: [
-              updateCall("test-hidden-note", "Brother Ansel plans to betray the party."),
+             response: { output: [
+               {
+                 type: "function_call", name: "record_character_knowledge", call_id: "rope-discovery",
+                 arguments: JSON.stringify({ fact: ropeDiscovery, characterIds: [heroId] }),
+               },
+               updateCall("test-hidden-note", "Brother Ansel plans to betray the party."),
               updateCall("test-public-note", ropeDiscovery),
               updateCall("test-duplicate-note", ropeDiscovery),
               checkpoint("test-unrevealed-checkpoint", 0, "resolved", "The bell is sealed."),
@@ -446,14 +468,15 @@ test("connects a local host, refreshes the plan token, and generates and narrate
                arguments: JSON.stringify({ fact: scarfDiscovery, characterIds: [lookoutId] }),
              }] } });
          }
-        if (narrationRequests === 8 + ferryRounds) {
-          assert.match(body.instructions, /use the bystander argument/);
-          assert.match(body.instructions, /I swing my sword at the older woman/);
-          return events({ type: "response.completed", response: { output: [{
+         if (narrationRequests === 8 + ferryRounds) {
+           assert.match(body.instructions, /use the bystander argument/);
+           assert.match(body.instructions, /I swing my sword at the older woman/);
+           assert.match(body.instructions, /Put the buildup in leadIn as one or two short read-aloud paragraphs/);
+           return events({ type: "response.completed", response: { output: [{
             type: "function_call", name: "start_combat", call_id: "bystander-initiative",
              arguments: JSON.stringify({
                reason: "A confrontation on the wharf", bystander: "The older woman",
-               leadIn: "The older woman clutches her basket when she sees your sword. There's nowhere to step back.",
+                leadIn: combatOpening.join("\n\n"),
                surprise: { heroIds: [], monsterIndices: [0] },
              }),
           }] } });
@@ -805,7 +828,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(outcome.play.session.partyScenes?.[0].location, "the wharf");
   assert.equal(outcome.play.session.decision?.question, "What do you do by the mooring post?");
   assert.deepEqual(outcome.play.session.decision?.suggestions, [
-    "Inspect the scarf for clues", "Call to the ferryman", "Step back from the rope",
+     "Inspect the scarf for clues", "Call to the ferryman", "Read the current from the wharf",
   ]);
   assert.ok(!("suggestionChecks" in outcome.play.session.decision!));
   assert.deepEqual(outcome.play.session.decision?.playerIds, [secondPlayer.state.me.id]);
@@ -841,7 +864,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(inspected.play.session.spotlightRounds, 1);
     assert.equal(inspected.messages.at(-1)?.content, scarfDiscovery);
    assert.equal(inspected.messages.at(-2)?.toolEvents[0]?.name, "ability_check");
-   assert.deepEqual(inspected.play.session.decision?.suggestions, ["Call to the ferryman", "Step back from the rope"]);
+    assert.deepEqual(inspected.play.session.decision?.suggestions, ["Call to the ferryman", "Read the current from the wharf"]);
 
    assert.equal((await app.inject({
      method: "PATCH", url: "/api/table/initiative-settings", headers: hostHeaders, payload: { manualInitiative: true },
@@ -856,9 +879,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(narrationRequests, 8 + ferryRounds);
   assert.deepEqual(confrontation.combat?.combatants.filter(({ kind }) => kind === "monster")
     .map(({ name }) => name), ["The older woman"]);
-  assert.ok(confrontation.messages.some(({ narration, toolEvents }) =>
-    narration?.[0] === "The older woman clutches her basket when she sees your sword. There's nowhere to step back." &&
-    toolEvents.some(({ name }) => name === "start_combat")));
+   const openingMessage = confrontation.messages.find(({ toolEvents }) =>
+     toolEvents.some(({ name }) => name === "start_combat"));
+   assert.deepEqual(openingMessage?.narration, combatOpening);
 
    assert.ok(confrontation.combat?.turn);
    assert.equal(confrontation.turn.activeCombatantId, null);
@@ -927,7 +950,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
    const copiedScout = copied.players.find(({ characterId }) => characterId &&
      copied.characters.some(({ id, name }) => id === characterId && name === "Scout"))!;
    const copiedPlay = getCampaignPlay(copied.campaign.id);
-   assert.deepEqual(copiedPlay.characterKnowledge, [{ fact: scarfDiscovery, characterIds: [copiedLookout.characterId] }]);
+    assert.deepEqual(copiedPlay.characterKnowledge?.[0], { fact: scarfDiscovery, characterIds: [copiedLookout.characterId] });
+    assert.equal(copiedPlay.characterKnowledge?.[1]?.fact, ropeDiscovery);
+    assert.deepEqual(new Set(copiedPlay.characterKnowledge?.[1]?.characterIds),
+      new Set([copiedScout.characterId, copiedLookout.characterId]));
    assert.deepEqual(copiedPlay.session.decision?.suggestionAudiences, [[copiedLookout.id], [copiedScout.id], null]);
    assert.equal((await app.inject({
      method: "DELETE", url: `/api/table/decisions/${reunion.id}`, headers: hostHeaders,

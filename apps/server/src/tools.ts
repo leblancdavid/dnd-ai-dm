@@ -644,7 +644,7 @@ export function buildTools(
       inputSchema: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
         leadIn: z.string().trim().min(1).max(800).optional()
-          .describe("Write a short public scene before initiative: the first sensory cue, what brings the confrontation to a head, and what is immediately at stake. For newly visible foes, give distinguishing physical details and show their apparent mood and fighting posture through observable behavior. For familiar foes, show what changes in their behavior. Stop before any blow lands; do not reveal unseen attackers, hidden motives, or unconfirmed numbers."),
+          .describe("Write one or two vivid read-aloud paragraphs before initiative. Anchor the scene with a sensory detail, show a visible foe's behavior and what brings the threat to a head, and make the immediate stakes clear. Stop on the verge of action. Do not narrate hits, undeclared hero actions, or hidden threats."),
         monsters: z.array(CombatMonsterSchema).min(1).optional().describe(
           `Monster groups entering initiative. Fixed rosters allow up to ${MAX_ENCOUNTER_MONSTERS} monsters total. For balanced rosters, propose up to ${MAX_ENCOUNTER_GROUPS} groups of ${MAX_MONSTERS_PER_GROUP} each. Omit for a bystander.`,
         ),
