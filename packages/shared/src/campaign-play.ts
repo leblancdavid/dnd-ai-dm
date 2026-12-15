@@ -551,6 +551,12 @@ export const EXPLORATION_SPELL_KEYS = [
   "wind_walk", "rope_trick", "pass_without_trace", "jump",
   "silent_image", "major_image", "programmed_illusion", "seeming", "project_image",
   "arcanists_magic_aura", "suggestion", "mass_suggestion", "zone_of_truth", "glibness",
+  "create_food_and_water", "plant_growth", "speak_with_plants", "control_water", "control_weather",
+  "move_earth", "mirage_arcane", "magnificent_mansion", "demiplane", "guards_and_wards",
+  "contact_other_plane", "scrying", "dream", "etherealness", "sequester",
+  "planar_binding", "gate", "secret_chest", "instant_summons", "planar_ally",
+  "goodberry", "heroes_feast", "regenerate", "enhance_ability", "alter_self",
+  "find_familiar", "find_steed", "awaken", "faithful_hound",
 ] as const;
 export type ExplorationSpellKey = (typeof EXPLORATION_SPELL_KEYS)[number];
 export const ClairvoyanceSenseSchema = z.enum(["seeing", "hearing"]);
@@ -657,6 +663,173 @@ export const InfluenceSpellSchema = z.discriminatedUnion("spell", [
 ]);
 export type InfluenceSpell = z.infer<typeof InfluenceSpellSchema>;
 
+export const WeatherStageSchema = z.object({
+  precipitation: z.number().int().min(1).max(5),
+  temperature: z.number().int().min(1).max(6),
+  wind: z.number().int().min(1).max(5),
+  windDirection: spellTarget.optional(),
+});
+export type WeatherStage = z.infer<typeof WeatherStageSchema>;
+export const WaterControlSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("flood"), riseFeet: z.number().positive().max(20) }),
+  z.object({ mode: z.literal("wave"), direction: spellTarget }),
+  z.object({ mode: z.literal("part") }),
+  z.object({ mode: z.literal("redirect"), direction: spellTarget }),
+  z.object({ mode: z.literal("whirlpool"), squareFeetPerSide: z.number().min(50).max(100), depthFeet: z.number().min(25).max(100) }),
+]);
+const earthwork = z.object({
+  terrain: z.enum(["dirt", "sand", "clay"]), sideFeet: z.number().positive().max(40), shiftFeet: z.number().positive().max(20),
+  shape: spellTarget,
+});
+export const GuardWardPartSchema = z.enum(["corridors", "doors", "stairs", "extra effect"]);
+const guardWard = z.object({
+  spell: z.literal("guards_and_wards"), floorSquareFeet: z.number().positive().max(2500), heightFeet: z.number().positive().max(20),
+  hiddenDoors: z.array(spellTarget).max(10).optional(), exemptions: z.array(spellTarget).max(30).optional(),
+  password: spellTarget.optional(), extra: z.object({
+    type: z.enum(["dancing lights", "magic mouth", "stinking cloud", "gust of wind", "suggestion"]),
+    details: sceneDescription,
+  }).optional(),
+});
+export const EnvironmentSpellSchema = z.discriminatedUnion("spell", [
+  z.object({ spell: z.literal("plant_growth"), mode: z.enum(["overgrow", "enrich"]),
+    exclusions: z.array(spellTarget).max(20).optional() }),
+  z.object({ spell: z.literal("speak_with_plants"), terrain: z.enum(["unchanged", "clear", "hinder"]) }),
+  z.object({ spell: z.literal("control_water"), cubeFeet: z.number().positive().max(100), water: WaterControlSchema }),
+  z.object({ spell: z.literal("control_weather"), current: WeatherStageSchema, desired: WeatherStageSchema,
+    clearSky: z.literal(true) }),
+  z.object({ spell: z.literal("move_earth"), work: earthwork }),
+  z.object({ spell: z.literal("mirage_arcane"), sideMiles: z.number().positive().max(1), terrain: sceneDescription }),
+  z.object({ spell: z.literal("magnificent_mansion"), cubes: z.number().int().min(1).max(50), design: sceneDescription,
+    guests: z.array(spellTarget).max(100).optional() }),
+  z.object({ spell: z.literal("demiplane"), room: z.discriminatedUnion("mode", [
+    z.object({ mode: z.literal("create"), name: spellTarget, material: z.enum(["wood", "stone"]) }),
+    z.object({ mode: z.literal("reopen"), roomId: key, knowsNatureAndContents: z.boolean().optional() }),
+  ]) }),
+  guardWard,
+]);
+export type EnvironmentSpell = z.infer<typeof EnvironmentSpellSchema>;
+
+const toggleMansion = z.object({ kind: z.literal("toggle-mansion"), effectId: key, open: z.boolean(), withinThirtyFeet: z.literal(true) });
+const recordDemiplaneContents = z.object({
+  kind: z.literal("record-demiplane-contents"), effectId: key, contents: z.string().trim().max(1000), sceneConfirmed: z.literal(true),
+});
+export const EnvironmentActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("change-water"), effectId: key, water: WaterControlSchema, sceneConfirmed: z.literal(true) }),
+  z.object({ kind: z.literal("check-water-wave"), effectId: key, vehicles: z.array(spellTarget).min(1).max(20),
+    sceneConfirmed: z.literal(true).describe("Each distinct vehicle is Huge or smaller and was struck by the current wave.") }),
+  z.object({ kind: z.literal("change-weather"), effectId: key, desired: WeatherStageSchema, clearSky: z.literal(true) }),
+  z.object({ kind: z.literal("lose-weather-sky"), effectId: key, skyBlocked: z.literal(true) }),
+  z.object({ kind: z.literal("shape-more-earth"), effectId: key, location: spellTarget, work: earthwork, sceneConfirmed: z.literal(true) }),
+  toggleMansion,
+  recordDemiplaneContents,
+  z.object({ kind: z.literal("check-ward-junction"), effectId: key, creature: spellTarget, passwordSpoken: spellTarget.optional(),
+    sceneConfirmed: z.literal(true) }),
+]);
+export type EnvironmentAction = z.infer<typeof EnvironmentActionSchema>;
+
+export const ScryingKnowledgeSchema = z.enum(["secondhand", "firsthand", "familiar"]);
+export const ScryingConnectionSchema = z.enum(["none", "likeness", "possession", "body part"]);
+const planarAgreement = z.discriminatedUnion("unit", [
+  z.object({ unit: z.literal("minutes"), duration: z.number().int().min(1).max(60) }),
+  z.object({ unit: z.literal("hours"), duration: z.number().int().min(1).max(24) }),
+  z.object({ unit: z.literal("days"), duration: z.number().int().min(1).max(10) }),
+]);
+const chestContents = z.object({
+  description: z.string().trim().max(500),
+  cubicFeet: z.number().min(0).max(12),
+});
+export const PlanarSpellSchema = z.discriminatedUnion("spell", [
+  z.object({ spell: z.literal("scrying"), subject: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("location") }),
+    z.object({ kind: z.literal("creature"), knowledge: ScryingKnowledgeSchema, connection: ScryingConnectionSchema,
+      saveModifier: sceneModifier, willinglyFails: z.boolean().optional() }),
+  ]) }),
+  z.object({ spell: z.literal("dream"), messenger: spellTarget, targetHeroId: key.optional(), approach: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("conversation") }),
+    z.object({ kind: z.literal("nightmare"), message: z.string().trim().max(160).regex(/^\S+(?:\s+\S+){0,9}$/),
+      bodyPart: z.boolean().optional() }),
+  ]) }),
+  z.object({ spell: z.literal("etherealness"), companionIds: z.array(key).max(5).optional() }),
+  z.object({ spell: z.literal("sequester"), targetKind: z.enum(["creature", "object"]), releaseCondition: spellTarget.optional() }),
+  z.object({ spell: z.literal("planar_binding"), creatureType: z.enum(["celestial", "elemental", "fey", "fiend"]),
+    saveModifier: sceneModifier, orders: sceneDescription }),
+  z.object({ spell: z.literal("gate"), plane: spellTarget, destination: spellTarget, diameterFeet: z.number().min(5).max(20),
+    facing: spellTarget, trueName: spellTarget.optional() }),
+  z.object({ spell: z.literal("secret_chest"), replica: spellTarget, contents: chestContents }),
+  z.object({ spell: z.literal("instant_summons"), sapphire: spellTarget, pounds: z.number().positive().max(10),
+    lengthFeet: z.number().positive().max(6) }),
+  z.object({ spell: z.literal("planar_ally"), requestedCreature: spellTarget.optional(),
+    agreement: z.object({ ally: spellTarget, task: sceneDescription, period: planarAgreement, payment: spellTarget }).optional() }),
+]);
+export type PlanarSpell = z.infer<typeof PlanarSpellSchema>;
+
+const crossingAction = { effectId: key, sceneConfirmed: z.literal(true) };
+const operateSecretChest = z.object({ kind: z.literal("operate-secret-chest"), ...crossingAction,
+  operation: z.enum(["recall", "send", "end"]), contents: chestContents.optional() });
+export const PlanarActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("deliver-dream"), ...crossingAction, wisdomSaveModifier: sceneModifier.optional() }),
+  z.object({ kind: z.literal("wake-from-dream"), ...crossingAction }),
+  z.object({ kind: z.literal("leave-ethereal"), ...crossingAction, heroId: key,
+    displacedFeet: z.number().int().min(0).max(10000) }),
+  z.object({ kind: z.literal("cross-gate"), ...crossingAction, traveler: spellTarget, from: z.enum(["here", "there"]) }),
+  z.object({ kind: z.literal("release-sequester"), ...crossingAction, reason: z.enum(["trigger", "damage"]) }),
+  operateSecretChest,
+  z.object({ kind: z.literal("crush-sapphire"), ...crossingAction, sapphire: spellTarget,
+    holder: z.object({ name: spellTarget, location: spellTarget }).optional() }),
+  z.object({ kind: z.literal("finish-planar-service"), ...crossingAction }),
+]);
+export type PlanarAction = z.infer<typeof PlanarActionSchema>;
+
+export const EnhancementAbilitySchema = z.enum(["str", "dex", "con", "int", "wis", "cha"]);
+export const FamiliarFormSchema = z.enum(["bat", "cat", "crab", "frog", "hawk", "lizard", "octopus", "owl",
+  "poisonous snake", "quipper", "rat", "raven", "sea horse", "spider", "weasel"]);
+export const SpiritTypeSchema = z.enum(["celestial", "fey", "fiend"]);
+export const AlterSelfFormSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("aquatic") }),
+  z.object({ mode: z.literal("appearance"), appearance: sceneDescription }),
+  z.object({ mode: z.literal("natural weapon"), weapon: spellTarget, damageType: z.enum(["bludgeoning", "piercing", "slashing"]) }),
+]);
+export const RecoverySpellSchema = z.discriminatedUnion("spell", [
+  z.object({ spell: z.literal("goodberry"), berries: z.number().int().min(1).max(10) }),
+  z.object({ spell: z.literal("heroes_feast"), heroIds: z.array(key).min(1).max(13) }),
+  z.object({ spell: z.literal("regenerate"), limb: spellTarget.optional(), reattach: z.boolean().optional() }),
+  z.object({ spell: z.literal("enhance_ability"), ability: EnhancementAbilitySchema, heroIds: z.array(key).min(1).max(8) }),
+  z.object({ spell: z.literal("alter_self"), form: AlterSelfFormSchema }),
+  z.object({ spell: z.literal("find_familiar"), form: FamiliarFormSchema, spirit: SpiritTypeSchema }),
+  z.object({ spell: z.literal("find_steed"), form: spellTarget, spirit: SpiritTypeSchema, language: spellTarget }),
+  z.object({ spell: z.literal("awaken"), kind: z.enum(["beast", "plant"]), size: z.enum(["Tiny", "Small", "Medium", "Large", "Huge"]),
+    intelligence: z.number().int().min(0).max(3).nullable(), language: spellTarget }),
+  z.object({ spell: z.literal("faithful_hound"), password: spellTarget }),
+]);
+export type RecoverySpell = z.infer<typeof RecoverySpellSchema>;
+
+const eatGoodberry = z.object({ kind: z.literal("eat-goodberry"), effectId: key, heroId: key, possessionConfirmed: z.literal(true) });
+const changeCompanion = z.object({ kind: z.literal("change-companion"), companionId: key,
+  action: z.enum(["dismiss", "recall", "lost", "release"]), sceneConfirmed: z.literal(true) });
+export const RecoveryActionSchema = z.discriminatedUnion("kind", [
+  eatGoodberry,
+  changeCompanion,
+  z.object({ kind: z.literal("alter-form"), effectId: key, form: AlterSelfFormSchema, sceneConfirmed: z.literal(true) }),
+  z.object({ kind: z.literal("harm-awakened"), companionId: key, sceneConfirmed: z.literal(true) }),
+  z.object({ kind: z.literal("hound-detect"), effectId: key, feet: z.number().min(0).max(30), passwordSpoken: spellTarget.optional(),
+    sceneConfirmed: z.literal(true).describe("Confirm a real Small or larger creature entered detection range.") }),
+  z.object({ kind: z.literal("hound-bite"), effectId: key, targetAc: z.number().int().min(1).max(40), target: spellTarget,
+    sceneConfirmed: z.literal(true).describe("Confirm this is the start of the caster's turn and a hostile creature is within 5 feet of the hound.") }),
+  z.object({ kind: z.literal("hound-out-of-range"), effectId: key, sceneConfirmed: z.literal(true) }),
+]);
+export type RecoveryAction = z.infer<typeof RecoveryActionSchema>;
+
+const companionFields = { id: key, casterId: key.nullable(), name: spellTarget };
+export const SpellCompanionSchema = z.discriminatedUnion("kind", [
+  z.object({ ...companionFields, kind: z.literal("familiar"), form: FamiliarFormSchema,
+    spirit: SpiritTypeSchema, status: z.enum(["present", "dismissed", "lost"]) }),
+  z.object({ ...companionFields, kind: z.literal("steed"), form: spellTarget, language: spellTarget,
+    spirit: SpiritTypeSchema, status: z.enum(["present", "dismissed", "lost"]) }),
+  z.object({ ...companionFields, kind: z.literal("awakened"), originalKind: z.enum(["beast", "plant"]),
+    language: spellTarget, charmedUntilMinute: z.number().int().positive().safe().optional() }),
+]);
+export type SpellCompanion = z.infer<typeof SpellCompanionSchema>;
+
 export const ExplorationSpellCastSchema = z.object({
   target: spellTarget.describe("Public name of the scene target, object, creature, or intended task."),
   ritual: z.boolean().optional().describe("True only if the player declared ritual casting."),
@@ -692,6 +865,11 @@ export const ExplorationSpellCastSchema = z.object({
   construction: ConstructionSpellSchema.optional().describe("Spell-specific details for construction, illusion, and ward spells."),
   travel: TravelSpellSchema.optional().describe("Travel spell details. Lists contain actual hero IDs; companionIds excludes the caster."),
   influence: InfluenceSpellSchema.optional().describe("Image, disguise, aura, or instruction details. Confirm legal targets and a reasonable, non-harmful suggestion before calling."),
+  environment: EnvironmentSpellSchema.optional().describe("Options for terrain, weather, refuges, and stronghold wards."),
+  wardPart: GuardWardPartSchema.optional().describe("Dispel Magic targeting one part of Guards and Wards."),
+  planar: PlanarSpellSchema.optional().describe("Remote or planar spell options, with scene eligibility confirmed."),
+  cureContactMadnessId: key.optional().describe("For Greater Restoration: a hero touched to end Contact Other Plane's madness."),
+  recovery: RecoverySpellSchema.optional().describe("Options for recovery, enhancements, or companions."),
 });
 export type ExplorationSpellCast = z.infer<typeof ExplorationSpellCastSchema>;
 
@@ -722,6 +900,21 @@ const ExplorationSpellEffectSchema = z.object({
   performanceUntilMinute: z.number().int().positive().safe().optional(),
   truthBoundNames: z.array(spellTarget).min(1).max(100).optional(),
   projectedSenses: z.literal(true).optional(),
+  environment: EnvironmentSpellSchema.optional(),
+  weatherReadyMinute: z.number().int().positive().safe().optional(),
+  earthworks: z.array(z.object({ location: spellTarget, work: earthwork, readyMinute: z.number().int().positive().safe() })).min(1).max(12).optional(),
+  mansionClosed: z.literal(true).optional(),
+  demiplaneId: key.optional(),
+  dispelledWardParts: z.array(GuardWardPartSchema).min(1).max(4).optional(),
+  planar: PlanarSpellSchema.optional(),
+  etherealHeroIds: z.array(key).min(1).max(6).optional(),
+  dreamStatus: z.enum(["delivered", "nightmare"]).optional(),
+  chestState: z.object({ onEthereal: z.boolean(), castMinute: z.number().int().nonnegative().safe(),
+    checkedDay: z.number().int().min(60).max(79) }).optional(),
+  recovery: RecoverySpellSchema.optional(),
+  regenerateStart: z.number().int().nonnegative().safe().optional(),
+  endurancePools: z.array(z.object({ heroId: key, hp: z.number().int().min(0).max(12) })).max(8).optional(),
+  houndAttackBonus: z.number().int().min(-5).max(30).optional(),
 });
 export type ExplorationSpellEffect = z.infer<typeof ExplorationSpellEffectSchema>;
 
@@ -747,6 +940,14 @@ export const CampaignProgressSchema = z.object({
   recallSanctuaries: z.array(z.object({ casterId: key, target: spellTarget, areaId: key.nullable() })).max(100).optional(),
   auraRenewals: z.array(z.object({ casterId: key, target: spellTarget, aura: magicAura,
     lastDay: z.number().int().nonnegative().safe(), days: z.number().int().min(1).max(29) })).max(100).optional(),
+  demiplanes: z.array(z.object({ id: key, creatorId: key.nullable(), name: spellTarget, material: z.enum(["wood", "stone"]),
+    contents: z.string().trim().max(1000) })).max(100).optional(),
+  strongholdRenewals: z.array(z.object({
+    casterId: key, areaId: key.nullable(), target: spellTarget, lastDay: z.number().int().nonnegative().safe(),
+    days: z.number().int().min(1).max(364),
+  })).max(100).optional(),
+  scryingBlocks: z.array(z.object({ casterId: key, target: spellTarget, untilMinute: z.number().int().positive().safe() })).max(100).optional(),
+  spellCompanions: z.array(SpellCompanionSchema).max(100).optional(),
   exploration: z.array(ExplorationEntrySchema).max(68).default([]),
   storyCheckpoints: z.array(StoryCheckpointSchema).max(12).optional(),
 });
@@ -797,6 +998,11 @@ export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
   TreeStrideStepSchema.extend({ kind: z.literal("tree-stride-step"), revision: progressRevision }),
   WindWalkFormSchema.extend({ kind: z.literal("wind-walk-form"), revision: progressRevision }),
   ProgrammedIllusionTriggerSchema.extend({ revision: progressRevision }),
+  toggleMansion.extend({ revision: progressRevision }),
+  recordDemiplaneContents.extend({ revision: progressRevision }),
+  operateSecretChest.extend({ revision: progressRevision }),
+  eatGoodberry.extend({ revision: progressRevision }),
+  changeCompanion.extend({ revision: progressRevision }),
   z.object({ kind: z.literal("add-quest"), revision: progressRevision, title: questTitle }),
   z.object({ kind: z.literal("quest-status"), revision: progressRevision, questId: key, status: QuestStatusSchema }),
   z.object({ kind: z.literal("pin-quest"), revision: progressRevision, questId: key.nullable() }),
@@ -982,6 +1188,8 @@ export type CampaignPlayView = {
     activityMinutes?: number;
     explorationSpells?: ExplorationSpellEffect[];
     recallSanctuaries?: CampaignProgress["recallSanctuaries"];
+    demiplanes?: CampaignProgress["demiplanes"];
+    spellCompanions?: CampaignProgress["spellCompanions"];
     exploration: ExplorationEntry[];
     storyStages?: (StoryStage | null)[];
   };

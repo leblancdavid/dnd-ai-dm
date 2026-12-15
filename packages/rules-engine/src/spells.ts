@@ -6,7 +6,7 @@
  */
 
 import type { Ability, Character, CharacterSupplies, ClassName, CombatConcentration, DamageType, Lineage, RestorableCondition, SpellCondition } from "@dnd/shared";
-import { characterSupplies, SPELL_KEYS, type SpellKey } from "@dnd/shared";
+import { characterSupplies, SPELL_KEYS, SustainedSpellKeySchema, type SpellKey } from "@dnd/shared";
 import { hasHalflingLuck, highElfCantrip } from "./lineages";
 import {
   abilityModifier,
@@ -49,7 +49,7 @@ export type ExplorationCantripEffect = keyof typeof EXPLORATION_CANTRIP_EFFECTS;
 
 interface ExplorationMagic {
   spell: import("@dnd/shared").ExplorationSpellKey;
-  castingMinutes: 0 | 1 | 10;
+  castingMinutes: 0 | 1 | 10 | 60 | 70 | 480;
   durationMinutes: number;
   untilDispelled?: true;
   extraMinutesPerSlot?: number;
@@ -67,7 +67,7 @@ export interface Spell {
   level: number;
   school: string;
   classes: ClassName[];
-  castingTime: "action" | "bonus action" | "reaction" | "1 minute" | "10 minutes" | "1 hour";
+  castingTime: "action" | "bonus action" | "reaction" | "1 minute" | "10 minutes" | "1 hour" | "8 hours";
   range: string;
   duration: string;
   requiresSight?: boolean;
@@ -122,7 +122,8 @@ export interface Spell {
 /** The combat picker needs an explicit target and an implemented resolution. */
 export function supportsCombatSpell(spell: Spell): boolean {
   return (spell.castingTime === "action" || spell.castingTime === "bonus action") && spell.resolution !== "utility" &&
-    spell.resolution !== "revive" && spell.key !== "spiritual_weapon" && (!spell.exploration || spell.key === "true_seeing") &&
+    spell.resolution !== "revive" && spell.key !== "spiritual_weapon" && !SustainedSpellKeySchema.safeParse(spell.key).success &&
+    (!spell.exploration || spell.key === "true_seeing") &&
     (!spell.concentration || spell.resolution === "ward" || spell.resolution === "condition" || spell.key === "ray_of_enfeeblement") &&
     (Boolean(spell.directionalArea) || spell.range === "self" || !spell.range.startsWith("self"));
 }
@@ -154,6 +155,261 @@ export function spellRangeFeet(spell: Spell): number | null {
 }
 
 export const SPELLS: Record<SpellKey, Spell> = {
+  flame_blade: {
+    key: "flame_blade", name: "Flame Blade", level: 2, school: "evocation", classes: ["druid"],
+    castingTime: "bonus action", range: "self", duration: "Concentration, up to 10 minutes", resolution: "attack", attackType: "melee",
+    concentration: { spell: "flame_blade", rounds: 100 }, damage: "3d6", damageType: "fire",
+    description: "Conjure a fiery blade in a free hand. Use an action for a melee spell attack dealing 3d6 fire damage plus 1d6 per two higher slot levels. It lights the area; if released, evoke it again with a bonus action.",
+  },
+  vampiric_touch: {
+    key: "vampiric_touch", name: "Vampiric Touch", level: 3, school: "necromancy", classes: ["warlock", "wizard"],
+    castingTime: "action", range: "self", duration: "Concentration, up to 1 minute", resolution: "attack", attackType: "melee",
+    concentration: { spell: "vampiric_touch", rounds: 10 }, damage: "3d6", damageType: "necrotic", upcastDice: 1,
+    description: "Make a melee spell attack that deals 3d6 necrotic damage and restores HP equal to half the damage dealt. Repeat as an action while concentrating.",
+  },
+  arcane_sword: {
+    key: "arcane_sword", name: "Arcane Sword", level: 7, school: "evocation", classes: ["bard", "wizard"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 minute", resolution: "attack", attackType: "melee",
+    concentration: { spell: "arcane_sword", rounds: 10 }, damage: "3d10", damageType: "force",
+    description: "Place a blade of force and make a melee spell attack within 5 feet of it for 3d10 force damage. On your later turns, move it up to 20 feet and repeat the attack as a bonus action. Requires a miniature platinum sword worth 250 gp.",
+  },
+  heat_metal: {
+    key: "heat_metal", name: "Heat Metal", level: 2, school: "transmutation", classes: ["bard", "druid"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 minute", resolution: "save", saveAbility: "con",
+    concentration: { spell: "heat_metal", rounds: 10 }, damage: "2d8", damageType: "fire", upcastDice: 1,
+    description: "Heat a visible manufactured metal object. A creature touching it takes fire damage. If it is held or worn, a Constitution save determines whether it is dropped. A holder who retains it has disadvantage on attacks and ability checks until your next turn. Reheat with a bonus action on later turns.",
+  },
+  call_lightning: {
+    key: "call_lightning", name: "Call Lightning", level: 3, school: "conjuration", classes: ["druid"],
+    castingTime: "action", range: "120 feet", duration: "Concentration, up to 10 minutes", resolution: "save", saveAbility: "dex",
+    concentration: { spell: "call_lightning", rounds: 100 }, requiresSight: true, areaRadiusFeet: 5,
+    damage: "3d10", damageType: "lightning", halfOnSave: true, upcastDice: 1,
+    description: "If a storm cloud can fit overhead, strike a point beneath it. Each creature within 5 feet takes 3d10 lightning, half on a Dexterity save. Using an existing outdoor storm adds 1d10. Call down another bolt as an action.",
+  },
+  sunbeam: {
+    key: "sunbeam", name: "Sunbeam", level: 6, school: "evocation", classes: ["druid", "sorcerer", "wizard"],
+    castingTime: "action", range: "self", duration: "Concentration, up to 1 minute", resolution: "save", saveAbility: "con",
+    concentration: { spell: "sunbeam", rounds: 10 }, directionalArea: { shape: "line", length: 60 },
+    damage: "6d8", damageType: "radiant", halfOnSave: true,
+    condition: { spell: "sunbeam", default: "blinded", rounds: 1, noRepeatSave: true },
+    description: "Fire a 60-foot line of light dealing 6d8 radiant damage and blinding until your next turn. A Constitution save halves damage and prevents blindness. Undead and oozes save at disadvantage. Repeat as an action while the sunlight mote lasts.",
+  },
+  flaming_sphere: {
+    key: "flaming_sphere", name: "Flaming Sphere", level: 2, school: "conjuration", classes: ["druid", "wizard"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 minute", resolution: "ward", saveAbility: "dex",
+    concentration: { spell: "flaming_sphere", rounds: 10 }, areaEffect: { spell: "flaming_sphere", rounds: 10 }, areaRadiusFeet: 5,
+    damage: "2d6", damageType: "fire", halfOnSave: true, upcastDice: 1,
+    description: "Place a sphere of fire. Creatures ending their turn within 5 feet save for half damage. Move it up to 30 feet as a bonus action and optionally ram one creature, which immediately makes the save. It sheds bright and dim light.",
+  },
+  eyebite: {
+    key: "eyebite", name: "Eyebite", level: 6, school: "necromancy", classes: ["bard", "sorcerer", "warlock", "wizard"],
+    castingTime: "action", range: "self", duration: "Concentration, up to 1 minute", resolution: "condition", saveAbility: "wis",
+    concentration: { spell: "eyebite", rounds: 10 },
+    description: "A visible creature within 60 feet saves with Wisdom or becomes asleep, panicked, or sickened. Use an action to affect another creature while concentrating. A creature that has saved against this casting cannot be targeted again.",
+  },
+  gust_of_wind: {
+    key: "gust_of_wind", name: "Gust of Wind", level: 2, school: "evocation", classes: ["druid", "sorcerer", "wizard"],
+    castingTime: "action", range: "self", duration: "Concentration, up to 1 minute", resolution: "ward", saveAbility: "str",
+    concentration: { spell: "gust_of_wind", rounds: 10 }, areaEffect: { spell: "gust_of_wind", rounds: 10 },
+    directionalArea: { shape: "line", length: 60 },
+    description: "A 60-foot line of wind pushes creatures that start in it up to 15 feet on a failed Strength save. Moving toward you in the line costs double. It disperses gas and can extinguish flames. Redirect it with a bonus action.",
+  },
+  blink: {
+    key: "blink", name: "Blink", level: 3, school: "transmutation", classes: ["sorcerer", "wizard"],
+    castingTime: "action", range: "self", duration: "1 minute", resolution: "ward",
+    description: "Roll a d20 at the end of each turn. On 11 or higher you vanish into the Ethereal Plane until your next turn, returning near the space you left. Dismiss it as an action.",
+  },
+  goodberry: {
+    key: "goodberry", name: "Goodberry", level: 1, school: "transmutation", classes: ["druid", "ranger"],
+    castingTime: "action", range: "touch", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "goodberry", castingMinutes: 0, durationMinutes: 1440, targetLabel: "Batch or bearer of the enchanted berries" },
+    description: "Create up to ten berries. Eating one takes an action, restores 1 HP, and nourishes a creature for a day. They lose their magic after 24 hours.",
+  },
+  heroes_feast: {
+    key: "heroes_feast", name: "Heroes’ Feast", level: 6, school: "conjuration", classes: ["cleric", "druid"],
+    castingTime: "10 minutes", range: "30 feet", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "heroes_feast", castingMinutes: 70, durationMinutes: 1440, component: "a gem-encrusted bowl worth at least 1,000 gp (consumed)",
+      targetLabel: "Place where the group eats for one hour" },
+    description: "After ten minutes to conjure the feast and an hour to eat, diners are cured of poison and disease. For 24 hours they gain 2d10 current and maximum HP, poison and fear immunity, and advantage on Wisdom saves.",
+  },
+  regenerate: {
+    key: "regenerate", name: "Regenerate", level: 7, school: "transmutation", classes: ["bard", "cleric", "druid"],
+    castingTime: "1 minute", range: "touch", duration: "1 hour", resolution: "utility",
+    exploration: { spell: "regenerate", castingMinutes: 1, durationMinutes: 60, targetLabel: "Living hero to regenerate" },
+    description: "Restore 4d8 + 15 HP immediately, then 1 HP at the start of each turn or 10 per exploration minute. A severed limb grows back after two minutes or reattaches immediately if held to the stump.",
+  },
+  enhance_ability: {
+    key: "enhance_ability", name: "Enhance Ability", level: 2, school: "transmutation", classes: ["bard", "cleric", "druid", "sorcerer"],
+    castingTime: "action", range: "touch", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "enhance_ability", castingMinutes: 0, durationMinutes: 60, concentration: true, targetLabel: "Willing heroes touched" },
+    description: "Grant advantage on checks using one ability. Constitution also grants 2d6 temporary HP, Strength doubles carrying capacity, and Dexterity prevents damage from a fall of 20 feet or less while conscious. Higher slots add one target per level.",
+  },
+  alter_self: {
+    key: "alter_self", name: "Alter Self", level: 2, school: "transmutation", classes: ["sorcerer", "wizard"],
+    castingTime: "action", range: "self", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "alter_self", castingMinutes: 0, durationMinutes: 60, concentration: true, targetLabel: "Your transformed form" },
+    description: "Adapt to water, change appearance within the same size and body plan, or grow a magical natural weapon dealing 1d6 damage with +1 to attack and damage. Switch options as an action.",
+  },
+  reincarnate: {
+    key: "reincarnate", name: "Reincarnate", level: 5, school: "transmutation", classes: ["druid"],
+    castingTime: "1 hour", range: "touch", duration: "Instantaneous", resolution: "revive",
+    revival: { minutesSinceDeath: 14400, castingMinutes: 60, fullHp: true, component: "rare oils and unguents worth at least 1,000 gp (consumed)" },
+    description: "Restore a willing soul to a new adult body using remains of a humanoid dead for no more than ten days. Keep class abilities and memories, and replace ancestry traits with the new body's traits.",
+  },
+  find_familiar: {
+    key: "find_familiar", name: "Find Familiar", level: 1, school: "conjuration", classes: ["wizard"],
+    castingTime: "1 hour", range: "10 feet", duration: "Instantaneous", resolution: "utility",
+    ritual: { spell: "find_familiar", castingMinutes: 60, durationMinutes: 0,
+      component: "charcoal, incense, and herbs worth 10 gp (consumed)", targetLabel: "Familiar’s name" },
+    description: "Bind one celestial, fey, or fiend spirit in an eligible animal form. It obeys but cannot attack. It can be dismissed temporarily and recalled, or recast to return after being lost or to change form.",
+  },
+  find_steed: {
+    key: "find_steed", name: "Find Steed", level: 2, school: "conjuration", classes: ["paladin"],
+    castingTime: "10 minutes", range: "30 feet", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "find_steed", castingMinutes: 10, durationMinutes: 0, targetLabel: "Steed’s name" },
+    description: "Bond with one loyal celestial, fey, or fiend mount with at least Intelligence 6. Reciting the spell again summons the same steed at full HP. You can dismiss it or release its bond.",
+  },
+  awaken: {
+    key: "awaken", name: "Awaken", level: 5, school: "transmutation", classes: ["bard", "druid"],
+    castingTime: "8 hours", range: "touch", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "awaken", castingMinutes: 480, durationMinutes: 0, component: "an agate worth at least 1,000 gp (consumed)",
+      targetLabel: "Eligible beast or plant to awaken" },
+    description: "A Huge or smaller beast or plant with Intelligence 3 or lower, or no Intelligence score, gains Intelligence 10 and a language you know. It is charmed by you for 30 days or until your group harms it.",
+  },
+  faithful_hound: {
+    key: "faithful_hound", name: "Faithful Hound", level: 4, school: "conjuration", classes: ["wizard"],
+    castingTime: "action", range: "30 feet", duration: "8 hours", resolution: "utility",
+    exploration: { spell: "faithful_hound", castingMinutes: 0, durationMinutes: 480, anchored: true, targetLabel: "Visible, unoccupied space for the watchdog" },
+    description: "An invisible watchdog that cannot be harmed barks when a Small or larger creature comes within 30 feet without the password. On your turns it can bite a hostile creature within 5 feet for 4d8 piercing. It vanishes if you move more than 100 feet away.",
+  },
+  contact_other_plane: {
+    key: "contact_other_plane", name: "Contact Other Plane", level: 5, school: "divination", classes: ["warlock", "wizard"],
+    castingTime: "1 minute", range: "self", duration: "1 minute", resolution: "utility",
+    ritual: { spell: "contact_other_plane", castingMinutes: 1, durationMinutes: 0, targetLabel: "Extraplanar entity to question" },
+    description: "Make a DC 15 Intelligence save. On success ask up to five questions. Failure deals 6d6 psychic damage and leaves you unable to act or communicate normally until a long rest or Greater Restoration.",
+  },
+  scrying: {
+    key: "scrying", name: "Scrying", level: 5, school: "divination", classes: ["bard", "cleric", "druid", "warlock", "wizard"],
+    castingTime: "10 minutes", range: "self", duration: "Concentration, up to 10 minutes", resolution: "utility",
+    exploration: { spell: "scrying", castingMinutes: 10, durationMinutes: 10, concentration: true,
+      component: "a focus worth at least 1,000 gp", targetLabel: "Creature on this plane or previously seen place" },
+    description: "See and hear through a sensor at a known location, or within 10 feet of a target creature. Knowledge and personal connections modify the creature's Wisdom save. A successful save blocks another attempt for 24 hours.",
+  },
+  dream: {
+    key: "dream", name: "Dream", level: 5, school: "illusion", classes: ["bard", "warlock", "wizard"],
+    castingTime: "1 minute", range: "special", duration: "8 hours", resolution: "utility",
+    exploration: { spell: "dream", castingMinutes: 1, durationMinutes: 480, targetLabel: "Known creature on this plane that sleeps" },
+    description: "A willing messenger in trance reaches a sleeping target to converse or deliver a nightmare of up to ten words. On a failed Wisdom save, the nightmare ruins the rest and deals 3d6 psychic damage on waking. A body part imposes disadvantage.",
+  },
+  etherealness: {
+    key: "etherealness", name: "Etherealness", level: 7, school: "transmutation", classes: ["bard", "cleric", "sorcerer", "warlock", "wizard"],
+    castingTime: "action", range: "self", duration: "8 hours", resolution: "utility",
+    exploration: { spell: "etherealness", castingMinutes: 0, durationMinutes: 480, targetLabel: "Crossing into the Border Ethereal" },
+    description: "Enter the Border Ethereal, passing through material obstacles. On returning inside an occupied space, take 2 force damage per foot you are shunted. Level 8 and 9 slots allow three or six willing travelers including you.",
+  },
+  sequester: {
+    key: "sequester", name: "Sequester", level: 7, school: "transmutation", classes: ["wizard"],
+    castingTime: "action", range: "touch", duration: "Until dispelled", resolution: "utility",
+    exploration: { spell: "sequester", castingMinutes: 0, durationMinutes: 0, untilDispelled: true, anchored: true,
+      component: "gem dust worth at least 5,000 gp (consumed)", targetLabel: "Willing creature or object to hide" },
+    description: "Hide the target from sight and divination; a creature enters suspended animation. Damage ends the spell, as does a chosen release condition that occurs or is visible within one mile.",
+  },
+  planar_binding: {
+    key: "planar_binding", name: "Planar Binding", level: 5, school: "abjuration", classes: ["bard", "cleric", "druid", "wizard"],
+    castingTime: "1 hour", range: "60 feet", duration: "24 hours", resolution: "utility",
+    exploration: { spell: "planar_binding", castingMinutes: 60, durationMinutes: 1440,
+      component: "a jewel worth at least 1,000 gp (consumed)", targetLabel: "Celestial, elemental, fey, or fiend held in range" },
+    description: "The eligible creature must remain in range for the full hour, then makes a Charisma save. On failure it serves you. Slots 6–9 extend service to 10, 30, 180, or 366 days.",
+  },
+  gate: {
+    key: "gate", name: "Gate", level: 9, school: "conjuration", classes: ["cleric", "sorcerer", "wizard"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 minute", resolution: "utility",
+    exploration: { spell: "gate", castingMinutes: 0, durationMinutes: 1, concentration: true, anchored: true,
+      component: "a diamond worth at least 5,000 gp", targetLabel: "Visible unoccupied space for the near portal" },
+    description: "Open a two-sided portal, 5 to 20 feet in diameter, to a precise point on another plane. Only the front of each end allows transit. A creature called by its true name can be drawn through from another plane, but you do not control it.",
+  },
+  secret_chest: {
+    key: "secret_chest", name: "Secret Chest", level: 4, school: "conjuration", classes: ["wizard"],
+    castingTime: "action", range: "touch", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "secret_chest", castingMinutes: 0, durationMinutes: 0, untilDispelled: true,
+      component: "a chest worth at least 5,000 gp and a matching replica worth at least 50 gp", targetLabel: "Chest holding up to 12 cubic feet of nonliving material" },
+    description: "Hide a chest on the Ethereal Plane. Touch its replica to recall it; touch both to send it back. After 60 days, the chance the link ends rises by five percentage points per day. If the link ends while hidden, the chest is lost.",
+  },
+  instant_summons: {
+    key: "instant_summons", name: "Instant Summons", level: 6, school: "conjuration", classes: ["wizard"],
+    castingTime: "1 minute", range: "touch", duration: "Until dispelled", resolution: "utility",
+    ritual: { spell: "instant_summons", castingMinutes: 1, durationMinutes: 0, untilDispelled: true,
+      component: "a separate sapphire worth at least 1,000 gp", targetLabel: "Object to mark for retrieval" },
+    description: "Mark an object no heavier than 10 pounds and no longer than 6 feet. Speak its name and crush the inscribed sapphire to retrieve it. If another creature holds it, you learn who and roughly where instead.",
+  },
+  planar_ally: {
+    key: "planar_ally", name: "Planar Ally", level: 6, school: "conjuration", classes: ["cleric"],
+    castingTime: "10 minutes", range: "60 feet", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "planar_ally", castingMinutes: 10, durationMinutes: 0, targetLabel: "Known extraplanar patron to petition" },
+    description: "Petition a known power for a celestial, elemental or fiend. It may bargain for a task, but you cannot compel it. Service ends once complete or when the agreed duration expires.",
+  },
+  create_food_and_water: {
+    key: "create_food_and_water", name: "Create Food and Water", level: 3, school: "conjuration", classes: ["cleric", "druid", "paladin"],
+    castingTime: "action", range: "30 feet", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "create_food_and_water", castingMinutes: 0, durationMinutes: 1440, anchored: true, targetLabel: "Ground or containers for the provisions" },
+    description: "Create 45 pounds of nourishing food and 30 gallons of clean water, enough for fifteen humanoids or five steeds for a day. Uneaten food spoils after 24 hours; the water does not.",
+  },
+  plant_growth: {
+    key: "plant_growth", name: "Plant Growth", level: 3, school: "transmutation", classes: ["bard", "druid", "ranger"],
+    castingTime: "action", range: "150 feet", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "plant_growth", castingMinutes: 0, durationMinutes: 0, anchored: true, targetLabel: "Center of the affected vegetation" },
+    description: "Overgrow ordinary plants in a 100-foot radius, leaving any areas you choose untouched. Moving through the growth costs four feet per foot. Alternatively, spend eight hours to double yields within a half-mile radius for one year.",
+  },
+  speak_with_plants: {
+    key: "speak_with_plants", name: "Speak with Plants", level: 3, school: "transmutation", classes: ["bard", "druid", "ranger"],
+    castingTime: "action", range: "self", duration: "10 minutes", resolution: "utility",
+    exploration: { spell: "speak_with_plants", castingMinutes: 0, durationMinutes: 10, anchored: true, targetLabel: "Plants or terrain within 30 feet" },
+    description: "Question plants about the past day, ask for simple help, or clear or create difficult terrain where plants are present. You can speak with plant creatures but do not control them. Entangling plants can release their hold.",
+  },
+  control_water: {
+    key: "control_water", name: "Control Water", level: 4, school: "transmutation", classes: ["cleric", "druid", "wizard"],
+    castingTime: "action", range: "300 feet", duration: "Concentration, up to 10 minutes", resolution: "utility",
+    exploration: { spell: "control_water", castingMinutes: 0, durationMinutes: 10, anchored: true, concentration: true, targetLabel: "Freestanding body of water" },
+    description: "Control water in a cube up to 100 feet on a side. Flood it or send a wave, part it, change its flow, or create a whirlpool in sufficiently deep water. You can repeat or change the effect with an action.",
+  },
+  control_weather: {
+    key: "control_weather", name: "Control Weather", level: 8, school: "transmutation", classes: ["cleric", "druid", "wizard"],
+    castingTime: "10 minutes", range: "self", duration: "Concentration, up to 8 hours", resolution: "utility",
+    exploration: { spell: "control_weather", castingMinutes: 10, durationMinutes: 480, concentration: true, targetLabel: "Outdoors with a clear path to the sky" },
+    description: "Control precipitation, temperature and wind within five miles, changing each by at most one stage. Changes take 1d4 × 10 minutes before another change can begin. The spell ends if you lose your clear path to the sky.",
+  },
+  move_earth: {
+    key: "move_earth", name: "Move Earth", level: 6, school: "transmutation", classes: ["druid", "sorcerer", "wizard"],
+    castingTime: "action", range: "120 feet", duration: "Concentration, up to 2 hours", resolution: "utility",
+    exploration: { spell: "move_earth", castingMinutes: 0, durationMinutes: 120, concentration: true, anchored: true, targetLabel: "First area of loose earth" },
+    description: "Reshape dirt, sand or clay in a patch up to 40 feet on a side. The change takes ten minutes and can extend by at most half the patch's largest dimension. Choose another patch after each completed interval.",
+  },
+  mirage_arcane: {
+    key: "mirage_arcane", name: "Mirage Arcane", level: 7, school: "illusion", classes: ["bard", "druid", "wizard"],
+    castingTime: "10 minutes", range: "sight", duration: "10 days", resolution: "utility",
+    exploration: { spell: "mirage_arcane", castingMinutes: 10, durationMinutes: 14400, anchored: true, targetLabel: "Visible terrain to transform" },
+    description: "Change how up to a square mile of terrain looks, sounds, smells and feels, including structures. Keep its general outline and leave creatures unchanged. Truesight reveals the original terrain without removing the tactile illusion.",
+  },
+  magnificent_mansion: {
+    key: "magnificent_mansion", name: "Magnificent Mansion", level: 7, school: "conjuration", classes: ["bard", "wizard"],
+    castingTime: "1 minute", range: "300 feet", duration: "24 hours", resolution: "utility",
+    exploration: { spell: "magnificent_mansion", castingMinutes: 1, durationMinutes: 1440, anchored: true,
+      component: "an ivory portal, polished marble, and silver spoon worth at least 5 gp each", targetLabel: "Entrance to the mansion" },
+    description: "Conjure a furnished dwelling of up to fifty 10-foot cubes, with a banquet for 100 and 100 harmless servants. Only you and designated guests can enter. You can open or close the portal from within 30 feet. On expiry, occupants are expelled.",
+  },
+  demiplane: {
+    key: "demiplane", name: "Demiplane", level: 8, school: "conjuration", classes: ["warlock", "wizard"],
+    castingTime: "action", range: "60 feet", duration: "1 hour", resolution: "utility",
+    exploration: { spell: "demiplane", castingMinutes: 0, durationMinutes: 60, anchored: true, targetLabel: "Visible flat, solid surface for the shadow door" },
+    description: "Open a door to a 30-foot room of wood or stone. Create a room, reopen your own, or connect to one whose nature and contents you know. When the door disappears, whatever remains inside stays there.",
+  },
+  guards_and_wards: {
+    key: "guards_and_wards", name: "Guards and Wards", level: 6, school: "abjuration", classes: ["bard", "wizard"],
+    castingTime: "10 minutes", range: "touch", duration: "24 hours", resolution: "utility",
+    exploration: { spell: "guards_and_wards", castingMinutes: 10, durationMinutes: 1440, anchored: true,
+      component: "a silver rod worth at least 10 gp", targetLabel: "Contiguous stronghold areas you can walk through" },
+    description: "Ward up to 2,500 square feet, with fogged corridors, magically locked doors and webbed stairs, plus an optional additional effect. Name exempt creatures or a password. Daily recasting for a year makes the ward permanent.",
+  },
   black_tentacles: {
     key: "black_tentacles", name: "Black Tentacles", level: 4, school: "conjuration", classes: ["wizard"],
     castingTime: "action", range: "90 feet", requiresSight: true, duration: "Concentration, up to 1 minute",

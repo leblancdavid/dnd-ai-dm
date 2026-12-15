@@ -496,6 +496,7 @@ export interface LevelableCharacter {
   lineage?: Lineage;
   slotsUsed?: number[];
   preparedSpells?: SpellKey[];
+  supplies?: Character["supplies"];
 }
 
 /**
@@ -518,7 +519,7 @@ export function applyLevel<T extends LevelableCharacter>(
     targetLevel,
     character.feats ?? [],
     character.lineage,
-  );
+  ) + (character.supplies?.heroesFeast?.extraHp ?? 0);
   const gained = Math.max(0, maxHp - character.maxHp);
   const next = {
     ...character,
@@ -836,7 +837,8 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
   }
 
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage);
+  const maxHp = maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage) +
+    (character.supplies?.heroesFeast?.extraHp ?? 0);
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {
@@ -924,7 +926,8 @@ export function applyFeat<T extends FeatTaker>(
 
   const feats = [...ownedFeats, featKey];
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, character.abilities, character.level, feats, character.lineage);
+  const maxHp = maxHpFor(preset, character.abilities, character.level, feats, character.lineage) +
+    (character.supplies?.heroesFeast?.extraHp ?? 0);
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {

@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { SKILL_LABELS, type Character } from "@dnd/shared";
 import { canCastAsRitual, characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
-  type ExplorationCantripEffect } from "@dnd/rules-engine";
+   LINEAGES, type ExplorationCantripEffect } from "@dnd/rules-engine";
 import { SpellHelp } from "./RuleHelp";
 import ConstructionSpellFields, { constructionDraft } from "./ConstructionSpellFields";
 import TravelSpellFields, { travelDraft } from "./TravelSpellFields";
 import InfluenceSpellFields, { influenceDraft } from "./InfluenceSpellFields";
+import EnvironmentSpellFields, { environmentDraft } from "./EnvironmentSpellFields";
+import PlanarSpellFields, { planarDraft } from "./PlanarSpellFields";
+import RecoverySpellFields, { recoveryDraft } from "./RecoverySpellFields";
 
 interface Props {
   character: Character;
@@ -38,7 +41,8 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
   const selected = spellOptions.find(({ value }) => value === action);
   const selectedSpell = selected?.spell;
   const explorationDetails = selectedSpell?.ritual ?? selectedSpell?.exploration;
-  const questionCount = selectedSpell?.key === "commune" ? 3 : selectedSpell?.key === "divination" ? 1 : 0;
+  const questionCount = selectedSpell?.key === "commune" ? 3 : selectedSpell?.key === "divination" ? 1
+    : selectedSpell?.key === "contact_other_plane" ? 5 : 0;
   const sceneMagic = selectedSpell && (selectedSpell.revival || SCENE_MAGIC_SPELLS.has(selectedSpell.key));
   const castingAsRitual = Boolean(selected?.ritualEligible && (ritual || selected.slot === undefined));
   const explorationSpell = selectedSpell?.explorationEffects ? selectedSpell : undefined;
@@ -93,6 +97,9 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              constructionDraft(selected.spell.key, form),
              travelDraft(selected.spell.key, form),
              influenceDraft(selected.spell.key, form),
+             environmentDraft(selected.spell.key, form),
+             planarDraft(selected.spell.key, form),
+             recoveryDraft(selected.spell.key, form),
              explorationDetails.component && `I have ${explorationDetails.component}.`,
           ].filter(Boolean).join(" ");
           onChoose(`I cast ${selected.spell.name} ${method}: ${detail.trim()}.${details ? ` ${details}` : ""}`);
@@ -101,7 +108,9 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
           const questions = form.get("corpse-questions");
           const contents = questions && typeof questions === "string" ? ` Questions: ${questions.trim().split(/\r?\n/).filter((line) => line.trim()).join("; ")}` : "";
           const materials = revival?.component ?? (selected.spell.key === "greater_restoration" ? "diamond dust worth 100 gp" : undefined);
-          onChoose(`I cast ${selected.spell.name} using a level ${selected.slot} slot: ${detail.trim()}.${materials ? ` I have ${materials}.` : ""}${contents}`);
+           const newLineage = form.get("reincarnate-lineage");
+           onChoose(`I cast ${selected.spell.name} using a level ${selected.slot} slot: ${detail.trim()}.${materials ? ` I have ${materials}.` : ""}${contents}${
+             newLineage ? ` The DM-selected new ancestry is ${newLineage}.` : ""}`);
         } else if (!explorationDetails && !explorationSpell && !sceneMagic) onChoose(selection);
         else if (explorationSpell && selectedEffect && detail.trim()) {
           onChoose(`I cast ${explorationSpell.name} to ${selectedEffect.label.toLowerCase()}: ${detail.trim()}`);
@@ -150,7 +159,8 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             )}
              {(explorationDetails.extraMinutesPerSlot || selectedSpell?.key === "create_or_destroy_water" ||
                 selectedSpell?.key === "creation" || selectedSpell?.key === "private_sanctum" || selectedSpell?.key === "major_image" ||
-                selectedSpell?.key === "mass_suggestion") && !castingAsRitual && selected.slots.length > 1 && (
+                selectedSpell?.key === "mass_suggestion" || selectedSpell?.key === "planar_binding" ||
+                selectedSpell?.key === "etherealness" || selectedSpell?.key === "enhance_ability") && !castingAsRitual && selected.slots.length > 1 && (
               <label className="field">
                 <span>Spell slot</span>
                 <select name="slot" disabled={disabled}>
@@ -169,7 +179,8 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
               </select>
              </label>}
              {questionCount > 0 && <label className="field">
-               <span>{questionCount === 1 ? "One question about the next seven days" : "Up to three yes/no questions, one per line"}</span>
+                <span>{questionCount === 1 ? "One question about the next seven days" : questionCount === 3
+                  ? "Up to three yes/no questions, one per line" : "Up to five questions, one per line"}</span>
                <textarea name="divination-questions" rows={questionCount} maxLength={questionCount * 161} required disabled={disabled}
                  onInput={(event) => event.currentTarget.setCustomValidity("")} />
              </label>}
@@ -202,6 +213,9 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
              <ConstructionSpellFields spell={selected.spell.key} disabled={disabled} />
               <TravelSpellFields spell={selected.spell.key} disabled={disabled} />
               <InfluenceSpellFields spell={selected.spell.key} disabled={disabled} />
+              <EnvironmentSpellFields spell={selected.spell.key} disabled={disabled} />
+              <PlanarSpellFields spell={selected.spell.key} disabled={disabled} />
+              <RecoverySpellFields spell={selected.spell.key} disabled={disabled} />
             {explorationDetails.spell === "alarm" && <>
               <label className="field">
                 <span>Alarm type</span>
@@ -267,9 +281,16 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
             <span>Up to five questions, one per line</span>
             <textarea name="corpse-questions" rows={5} maxLength={800} disabled={disabled} required />
           </label>}
-          {(selectedSpell?.revival || selectedSpell?.key === "greater_restoration") && <label>
+           {(selectedSpell?.revival || selectedSpell?.key === "greater_restoration") && <label>
             <input type="checkbox" required disabled={disabled} /> I have {selectedSpell.revival?.component ?? "diamond dust worth 100 gp"}.
-          </label>}
+           </label>}
+           {selectedSpell?.key === "reincarnate" && <label className="field">
+             <span>New ancestry (confirm with the DM)</span>
+             <select name="reincarnate-lineage" defaultValue="" required disabled={disabled}>
+               <option value="" disabled>Choose an ancestry</option>
+               {Object.values(LINEAGES).map(({ name }) => <option key={name}>{name}</option>)}
+             </select>
+           </label>}
         </>}
         <button className="ghost-button" type="submit"
           disabled={disabled || !action || Boolean(explorationSpell && (!selectedEffect || !detail.trim())) ||

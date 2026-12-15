@@ -5,6 +5,7 @@ export * from "./bestiary";
 export * from "./combat";
 export * from "./battlefield-hazards";
 export * from "./area-placement";
+export * from "./sustained-spells";
 export * from "./teleport";
 export * from "./combat-options";
 export * from "./vitality";

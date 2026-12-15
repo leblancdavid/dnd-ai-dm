@@ -6,9 +6,9 @@ import {
   spendCombatAction, useLegendaryResistance,
 } from "./combat";
 import { abilityModifier, defaultRng, rollDice, type Rng, type Roll } from "./dice";
-import { clearPathsFrom, spellAreaAt, windWallBetween, zoneDistance } from "./encounter-layout";
+import { clearPathsFrom, directionalAreaZoneIds, spellAreaAt, windWallBetween, zoneDistance } from "./encounter-layout";
 import { hasHalflingLuck } from "./lineages";
-import { hasFreedomOfMovement, reconcileSpellConditions } from "./spell-conditions";
+import { hasFreedomOfMovement, hasPoisonImmunity, reconcileSpellConditions } from "./spell-conditions";
 import { SPELLS, spellDamageRoll } from "./spells";
 import { revertWildShape } from "./wild-shape";
 
@@ -28,13 +28,15 @@ const triggers: Partial<Record<SpellArea["spell"], readonly Trigger[]>> = {
   wall_of_thorns: ["cast", "entry", "end"],
   wind_wall: ["cast"],
   guardian_of_faith: ["entry"],
+  flaming_sphere: ["cast", "end"],
+  gust_of_wind: ["start"],
 };
 
 const gasHazards = new Set<SpellArea["spell"]>(["cloudkill", "incendiary_cloud", "stinking_cloud"]);
 
 export type HeroAreaSave = (target: Combatant, ability: Ability) => number;
 export type AreaEvent = {
-  spell: SpellArea["spell"] | "phantasmal_killer";
+  spell: SpellArea["spell"] | "phantasmal_killer" | "blink";
   targetId: string;
   name: string;
   summary: string;
@@ -95,12 +97,12 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
   const stats = monsterStats(target);
   if (area.spell === "web" && (hasFreedomOfMovement(target) || stats?.conditionImmunities?.includes("restrained") ||
     target.spellConditions?.some(({ spell, concentrationId }) => spell === "web" && concentrationId === area.concentrationId))) return null;
-  if (area.spell === "stinking_cloud" && (target.purityOfBody || stats?.conditionImmunities?.includes("poisoned") ||
+  if (area.spell === "stinking_cloud" && (hasPoisonImmunity(target) || stats?.conditionImmunities?.includes("poisoned") ||
     stats?.damageImmunities?.includes("poison") ||
     (stats?.creatureType && ["construct", "undead", "elemental"].includes(stats.creatureType)))) return null;
   const damageType = area.spell === "wall_of_thorns" && trigger !== "cast" ? "slashing" : area.guardianDamageType ?? spell.damageType;
   if (damageType && area.spell !== "black_tentacles" &&
-    (stats?.damageImmunities?.includes(damageType) || (target.purityOfBody && damageType === "poison"))) return null;
+    (stats?.damageImmunities?.includes(damageType) || (hasPoisonImmunity(target) && damageType === "poison"))) return null;
   const shapechanged = area.spell === "moonbeam" && Boolean(target.wildShape);
   const alreadyBound = area.spell === "black_tentacles" && target.spellConditions?.some(({ spell, concentrationId }) =>
     spell === area.spell && concentrationId === area.concentrationId);
@@ -132,13 +134,30 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
     updated = applySpellCondition(updated, { sourceId: area.sourceId, spell: "web", condition: "restrained",
       concentrationId: area.concentrationId, dc: area.dc });
     outcome = "is restrained";
+  } else if (!success && area.spell === "gust_of_wind") {
+    const direction = area.zoneIds.indexOf(updated.zoneId ?? "");
+    let moved = updated.zoneId;
+    let feet = 0;
+    for (const zone of area.zoneIds.slice(direction + 1)) {
+      const step = moved && clearPathsFrom(state, moved).find(({ zoneId }) => zoneId === zone);
+      if (!step || step.feet + feet > 15) break;
+      moved = zone;
+      feet += step.feet;
+    }
+    if (feet) {
+      updated = { ...updated, zoneId: moved, bloodDrain: undefined };
+      outcome = `is pushed ${feet} ft`;
+    }
+    const event: AreaEvent = { spell: area.spell, targetId: target.id, name: target.name, save: resisted.save,
+      summary: `Gust of Wind: ${target.name} ${outcome}.` };
+    return { updated, retching, event, pushedFeet: feet };
   } else if (!success && area.spell === "stinking_cloud") {
     retching = true;
     outcome = "spends their action retching";
   }
   const event: AreaEvent = { spell: area.spell, targetId: target.id, name: target.name, save: resisted.save, damageRoll, damage,
     summary: `${spell.name}: ${target.name} ${outcome}.` };
-  return { updated, retching, event };
+  return { updated, retching, event, pushedFeet: 0 };
 }
 
 export function applyAreaHazards(state: CombatState, targetId: string, trigger: Trigger, rng: Rng,
@@ -150,7 +169,8 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
     const target = state.combatants.find(({ id }) => id === targetId);
     if (!target || !isCombatTarget(target) || area.expiresRound <= state.round || !state.spellAreas?.includes(area)) continue;
     if (target.zoneId && gasHazards.has(area.spell) &&
-      (spellAreaAt(state, target.zoneId, "wind_wall") || windWallBetween(state, area.originId, target.zoneId))) continue;
+      (spellAreaAt(state, target.zoneId, "wind_wall") || spellAreaAt(state, target.zoneId, "gust_of_wind") ||
+        windWallBetween(state, area.originId, target.zoneId))) continue;
     const inside = areaContains(area, target) ||
       (area.spell === "wall_of_fire" && trigger === "end" && area.hotZoneIds?.includes(target.zoneId ?? ""));
     const wasInside = Boolean(options.previousZone && area.zoneIds.includes(options.previousZone));
@@ -165,6 +185,7 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
       continue;
     }
     if (!inside || !triggers[area.spell]?.includes(trigger) || (area.spell === "black_tentacles" && options.flying)) continue;
+    if (area.spell === "gust_of_wind" && area.sourceId === targetId) continue;
     if (area.spell === "guardian_of_faith") {
       const source = state.combatants.find(({ id }) => id === area.sourceId);
       if (!source || source.kind === target.kind || !options.feet) continue;
@@ -188,6 +209,13 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
       if (dealt >= 60) impact.event.summary += " The guardian vanishes.";
     }
     events.push(impact.event);
+    if ("pushedFeet" in impact && impact.pushedFeet) {
+      const crossed = applyAreaHazards(state, target.id, "entry", rng, {
+        previousZone: target.zoneId, feet: impact.pushedFeet, heroSave: options.heroSave,
+      });
+      state = crossed.state;
+      events.push(...crossed.events);
+    }
   }
   return { state, events };
 }
@@ -210,8 +238,13 @@ function saveAreaTarget(state: CombatState, target: Combatant) {
 }
 
 export function followHazardSource(state: CombatState, area: SpellArea): SpellArea {
-  if (area.spell !== "spirit_guardians") return area;
+  if (area.spell !== "spirit_guardians" && area.spell !== "gust_of_wind") return area;
   const source = state.combatants.find(({ id }) => id === area.sourceId);
+  if (area.spell === "gust_of_wind" && state.layout && source?.zoneId && source.zoneId !== area.originId) {
+    const aim = source.concentration?.sustained?.zoneId ?? source.zoneId;
+    const zones = directionalAreaZoneIds(state.layout, source.zoneId, aim, SPELLS.gust_of_wind.directionalArea!);
+    return { ...area, originId: source.zoneId, zoneIds: zones.length ? zones : [source.zoneId] };
+  }
   return source?.zoneId && source.zoneId !== area.originId ? relocateArea(state, area, source.zoneId) : area;
 }
 

@@ -25,6 +25,7 @@ import type {
 } from "@dnd/shared";
 import { env } from "./env";
 import { legacyNarration } from "./story-narration";
+import { finishRecoveryClock } from "./recovery-spells";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = env.dbPath
@@ -401,11 +402,21 @@ export function getCampaignPlay(id: string): CampaignPlay {
 }
 
 export function saveCampaignPlay(id: string, play: CampaignPlay): void {
-  db.prepare("UPDATE campaigns SET play_json = ?, updated_at = ? WHERE id = ?").run(
-    JSON.stringify(play),
-    new Date().toISOString(),
-    id,
-  );
+  const write = () => {
+    if (play.progress) {
+      const before = getCampaignPlay(id).progress;
+      const now = play.progress.elapsedMinutes + (play.progress.activityMinutes ?? 0);
+      if (before && now > before.elapsedMinutes + (before.activityMinutes ?? 0)) {
+        for (const hero of getCharacters(id)) {
+          const updated = finishRecoveryClock(hero, before, now);
+          if (updated !== hero) updateCharacter(updated);
+        }
+      }
+    }
+    db.prepare("UPDATE campaigns SET play_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(play), new Date().toISOString(), id);
+  };
+  if (db.isTransaction || !play.progress) write();
+  else inTransaction(write);
 }
 
 export function deleteCampaign(id: string): void {
@@ -640,7 +651,7 @@ export function updateCharacter(character: Character): void {
     `UPDATE characters SET
       player_id = ?, name = ?, gender = ?, ancestry = ?, class_name = ?, level = ?, xp = ?, slots_used_json = ?, prepared_spells_json = ?, asi_taken = ?, feats_json = ?, abilities_json = ?,
        max_hp = ?, hp = ?, life_json = ?, supplies_json = ?, ac = ?, proficiency_bonus = ?, skills_json = ?,
-         notes = ?, backstory = ?, profile_json = ?, cantrips_json = ?, expertise_json = ?, martial_training_json = ?, divine_domain = ?
+         notes = ?, backstory = ?, profile_json = ?, lineage_json = ?, cantrips_json = ?, expertise_json = ?, martial_training_json = ?, divine_domain = ?
      WHERE id = ?`,
   ).run(
     character.playerId,
@@ -664,8 +675,9 @@ export function updateCharacter(character: Character): void {
     JSON.stringify(character.skills),
     character.notes,
     character.backstory,
-    character.profile ? JSON.stringify(character.profile) : null,
-    character.cantrips ? JSON.stringify(character.cantrips) : null,
+     character.profile ? JSON.stringify(character.profile) : null,
+     character.lineage ? JSON.stringify(character.lineage) : null,
+     character.cantrips ? JSON.stringify(character.cantrips) : null,
     character.expertise ? JSON.stringify(character.expertise) : null,
     character.martialTraining ? JSON.stringify(character.martialTraining) : null,
     character.divineDomain ?? null,

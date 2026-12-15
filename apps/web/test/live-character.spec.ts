@@ -553,6 +553,38 @@ test("the combat spell picker places a Minor Illusion in an encounter zone", asy
   await expect(actions.getByRole("button", { name: "Dismiss Minor Illusion (action)" })).toBeDisabled();
 });
 
+test("the sustained spell picker moves Flaming Sphere without spending another slot", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", { data: { setting: "A stone hall", tone: "heroic" } }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const druid = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: "druid", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post(`/api/table/characters/${druid.id}/xp`, { headers: hostHeaders, data: { amount: 900 } }));
+  await json(await request.post(`/api/table/characters/${druid.id}/prepared-spells`, { headers, data: { spells: ["flaming_sphere"] } }));
+  await openTable(page, player);
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders,
+    data: { layout: "close-quarters", monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+  }));
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Spells", exact: true }).click();
+  const sustained = actions.getByRole("group", { name: "Sustained spells" });
+  await sustained.getByRole("combobox", { name: "Destination or aim zone" }).selectOption("middle");
+  await sustained.getByRole("button", { name: "Cast Flaming Sphere" }).click();
+  await expect(sustained.getByRole("combobox", { name: "Spell slot" })).toHaveCount(0);
+  await sustained.getByRole("combobox", { name: "Destination or aim zone" }).selectOption("exit");
+  await sustained.getByRole("button", { name: "Use Flaming Sphere" }).click();
+  await expect(sustained.getByRole("button", { name: "Use Flaming Sphere" })).toBeDisabled();
+  const state = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(state.combat?.spellAreas?.[0]).toMatchObject({ spell: "flaming_sphere", originId: "exit" });
+  expect(state.characters[0].slotsUsed[1]).toBe(1);
+});
+
 test("offensive spells default to the closest eligible enemy and allow an override", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A flooded crossing", tone: "heroic" },

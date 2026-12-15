@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLASS_NAMES, CharacterSuppliesSchema, type Character, type Combatant, type CombatState } from "@dnd/shared";
+import { CLASS_NAMES, CharacterSuppliesSchema, type Character, type Combatant, type CombatState, type SustainedSpellInput } from "@dnd/shared";
 import {
   ABILITY_SCORE_MAX,
   abilityCheck,
@@ -22,6 +22,7 @@ import {
   lifeDivineStrikeDice,
   resolveAllocatedHealing,
   resolveSpiritualWeapon,
+  resolveSustainedSpell,
   walkingSpeedFor,
   weaponCriticalThreshold,
   resolveRolledAttack,
@@ -221,6 +222,126 @@ const character: Character = {
   backstory: "",
   createdAt: new Date(0).toISOString(),
 };
+
+describe("sustained combat spells", () => {
+  function encounter(className: Character["className"], spell: SustainedSpellInput["spell"], zoneId = "middle") {
+    const caster: Character = { ...character, className, level: 15, preparedSpells: [spell], hp: 30, maxHp: 80 };
+    const combat = startCombat({ characters: [caster], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0) });
+    const target = { ...combat.combatants.find(({ kind }) => kind === "monster")!, zoneId };
+    const state = { ...combat, combatants: combat.combatants.map((actor) => actor.id === target.id ? target : actor) };
+    const resolve = (input: Omit<SustainedSpellInput, "spell">, ready = state, rng: Rng = () => 0) =>
+      resolveSustainedSpell(ready, caster, { spell, ...input }, () => 0, rng);
+    const later = (ready: CombatState): CombatState => ({
+      ...ready, round: ready.round + 1, turn: { id: "later", action: null, bonusSpell: false },
+    });
+    return { caster, state, target, resolve, later };
+  }
+
+  it("evokes Flame Blade as a bonus action and re-evokes a released blade without a slot", () => {
+    const { target, resolve, later } = encounter("druid", "flame_blade");
+    const cast = resolve({ step: "cast", slotLevel: 4 });
+    if (!cast.ok) throw new Error(cast.error);
+    expect(cast.caster?.slotsUsed[3]).toBe(1);
+    expect(cast.state.turn?.bonusSpell).toBe(true);
+    const hit = resolve({ step: "use", targetId: target.id }, cast.state, seq(0.8, 0, 0, 0, 0));
+    if (!hit.ok) throw new Error(hit.error);
+    expect(hit.state.combatants.find(({ id }) => id === target.id)?.hp).toBe(target.hp - 4);
+    const released = resolve({ step: "release-blade" }, hit.state);
+    if (!released.ok) throw new Error(released.error);
+    expect(resolve({ step: "use", targetId: target.id }, later(released.state)).ok).toBe(false);
+    const evoked = resolve({ step: "evoke-blade" }, later(released.state));
+    expect(evoked.ok && evoked.caster).toBeUndefined();
+  });
+
+  it("heals through Vampiric Touch and repeats Arcane Sword from its own zone", () => {
+    const touch = encounter("wizard", "vampiric_touch");
+    const first = touch.resolve({ step: "cast", targetId: touch.target.id }, touch.state, seq(0.8, 0.5, 0.5, 0.5));
+    if (!first.ok) throw new Error(first.error);
+    expect(first.state.combatants.find(({ id }) => id === touch.caster.id)?.hp).toBe(36);
+    const repeat = touch.resolve({ step: "use", targetId: touch.target.id }, touch.later(first.state), seq(0.8, 0, 0, 0));
+    expect(repeat.ok && repeat.caster).toBeUndefined();
+    const sword = encounter("wizard", "arcane_sword", "enemy");
+    expect(sword.resolve({ step: "cast", zoneId: "middle" }).ok).toBe(false);
+    const cast = sword.resolve({ step: "cast", zoneId: "middle", componentConfirmed: true });
+    if (!cast.ok) throw new Error(cast.error);
+    const slash = sword.resolve({ step: "use", zoneId: "enemy", targetId: sword.target.id }, sword.later(cast.state), seq(0.8, 0, 0, 0));
+    if (!slash.ok) throw new Error(slash.error);
+    expect(slash.state.combatants.find(({ id }) => id === sword.target.id)?.hp).toBe(sword.target.hp - 3);
+    expect(slash.state.turn?.bonusActionUsed).toBe(true);
+  });
+
+  it("tracks a dropped Heat Metal object and prevents repeating damage on the casting turn", () => {
+    const { target, resolve, later } = encounter("druid", "heat_metal");
+    const cast = resolve({ step: "cast", targetId: target.id, metal: { name: "Sword", worn: false } });
+    if (!cast.ok) throw new Error(cast.error);
+    expect(cast.summary).toMatch(/dropped/);
+    expect(resolve({ step: "use" }, cast.state).ok).toBe(false);
+    const repeat = resolve({ step: "use" }, later(cast.state));
+    if (!repeat.ok) throw new Error(repeat.error);
+    expect(repeat.state.combatants.find(({ id }) => id === target.id)?.hp).toBe(target.hp - 2);
+    expect(repeat.caster).toBeUndefined();
+  });
+
+  it("repeats Call Lightning with its storm bonus and Sunbeam with a fresh line", () => {
+    const lightning = encounter("druid", "call_lightning");
+    expect(lightning.resolve({ step: "cast", zoneId: "enemy" }).ok).toBe(false);
+    const cast = lightning.resolve({ step: "cast", zoneId: "enemy", slotLevel: 4, skyConfirmed: true, stormy: true });
+    if (!cast.ok) throw new Error(cast.error);
+    expect(cast.state.combatants.find(({ id }) => id === lightning.target.id)?.hp).toBe(lightning.target.hp - 5);
+    const bolt = lightning.resolve({ step: "use", zoneId: "middle" }, lightning.later(cast.state));
+    if (!bolt.ok) throw new Error(bolt.error);
+    expect(bolt.state.combatants.find(({ id }) => id === lightning.target.id)?.hp).toBe(lightning.target.hp - 10);
+    expect(bolt.caster).toBeUndefined();
+
+    const beam = encounter("wizard", "sunbeam");
+    const flash = beam.resolve({ step: "cast", zoneId: "enemy" });
+    if (!flash.ok) throw new Error(flash.error);
+    const victim = flash.state.combatants.find(({ id }) => id === beam.target.id)!;
+    expect(victim.hp).toBe(beam.target.hp - 6);
+    expect(combatConditions(victim)).toContain("blinded");
+    const pass = advanceTurn(advanceTurn(flash.state, () => 0).state, () => 0).state;
+    expect(combatConditions(pass.combatants.find(({ id }) => id === beam.target.id)!)).not.toContain("blinded");
+    expect(beam.resolve({ step: "use", zoneId: "exit" }, pass).ok).toBe(true);
+  });
+
+  it("handles Flaming Sphere rams, Gust of Wind start-of-turn pushes, and Blink's return", () => {
+    const sphere = encounter("druid", "flaming_sphere", "enemy");
+    const cast = sphere.resolve({ step: "cast", zoneId: "middle" });
+    if (!cast.ok) throw new Error(cast.error);
+    const ram = sphere.resolve({ step: "use", zoneId: "enemy", targetId: sphere.target.id }, sphere.later(cast.state));
+    if (!ram.ok) throw new Error(ram.error);
+    const finish = advanceTurn(advanceTurn(ram.state, () => 0).state, () => 0).state;
+    expect(finish.combatants.find(({ id }) => id === sphere.target.id)?.hp).toBe(sphere.target.hp - 4);
+
+    const wind = encounter("druid", "gust_of_wind");
+    const line = wind.resolve({ step: "cast", zoneId: "enemy" });
+    if (!line.ok) throw new Error(line.error);
+    const gust = advanceTurn(line.state, () => 0);
+    expect(gust.state.combatants.find(({ id }) => id === wind.target.id)?.zoneId).toBe("enemy");
+    expect(gust.areaEvents?.[0]?.summary).toMatch(/pushed 5 ft/);
+
+    const blink = encounter("wizard", "blink");
+    const blinking = blink.resolve({ step: "cast" });
+    if (!blinking.ok) throw new Error(blinking.error);
+    const vanished = advanceTurn(blinking.state, () => 0.75);
+    expect(vanished.outcome).toBe("ongoing");
+    expect(isCombatTarget(vanished.state.combatants.find(({ id }) => id === blink.caster.id)!)).toBe(false);
+    const returned = advanceTurn(vanished.state, () => 0);
+    expect(isCombatTarget(returned.state.combatants.find(({ id }) => id === blink.caster.id)!)).toBe(true);
+  });
+
+  it("remembers Eyebite saves after the sickened effect ends", () => {
+    const { target, resolve } = encounter("wizard", "eyebite");
+    const cast = resolve({ step: "cast", targetId: target.id, eyebite: "sickened" });
+    if (!cast.ok) throw new Error(cast.error);
+    const victim = cast.state.combatants.find(({ id }) => id === target.id)!;
+    expect(combatAttackMode(victim, null)).toBe("disadvantage");
+    const later = advanceTurn(advanceTurn(cast.state, () => 0).state, () => 0.99).state;
+    expect(combatConditions(later.combatants.find(({ id }) => id === target.id)!)).not.toContain("sickened");
+    expect(resolve({ step: "use", targetId: target.id, eyebite: "asleep" }, later).ok).toBe(false);
+  });
+});
 
 describe("SRD character builds", () => {
   it("costs a point-buy spread before ancestry bonuses", () => {

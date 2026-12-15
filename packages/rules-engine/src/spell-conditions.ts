@@ -17,6 +17,10 @@ export function hasTimedCombatEffect(
   return Boolean(actor.timedEffects?.some((effect) => effect.spell === spell));
 }
 
+export function hasPoisonImmunity(actor: Combatant): boolean {
+  return Boolean(actor.purityOfBody || hasTimedCombatEffect(actor, "heroes_feast"));
+}
+
 export function combatConditions(actor: Combatant): readonly string[] {
   const restrained = actor.grapple && "restrains" in actor.grapple && actor.grapple.restrains;
   const blinded = actor.grapple && "blinds" in actor.grapple && actor.grapple.blinds;
@@ -24,7 +28,7 @@ export function combatConditions(actor: Combatant): readonly string[] {
   const mindBlank = hasTimedCombatEffect(actor, "mind_blank");
   if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
     !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length &&
-    !actor.turnedUndead && !actor.kiStuns?.length && !actor.purityOfBody && !actor.emptyBodyExpiresRound &&
+     !actor.turnedUndead && !actor.kiStuns?.length && !hasPoisonImmunity(actor) && !actor.emptyBodyExpiresRound &&
     !actor.harmReduction && !mindBlank) return actor.conditions;
   const freedom = hasFreedomOfMovement(actor);
   const spellConditions = actor.spellConditions?.filter(({ condition }) =>
@@ -44,9 +48,9 @@ export function combatConditions(actor: Combatant): readonly string[] {
     ...(actor.spellConditions?.some(({ spell }) => spell === "hypnotic_pattern") ? ["charmed"] : []),
   ];
   return [...new Set(conditions.filter((condition) =>
-    !immunities?.includes(condition) && !(actor.heroism?.length && condition === "frightened") &&
+     !immunities?.includes(condition) && !((actor.heroism?.length || hasTimedCombatEffect(actor, "heroes_feast")) && condition === "frightened") &&
     !(mindBlank && (condition === "charmed" || condition === "hypnotized" || condition === "dancing")) &&
-    !(actor.purityOfBody && condition === "poisoned")))];
+     !(hasPoisonImmunity(actor) && condition === "poisoned")))];
 }
 
 export function grantTemporaryHp(actor: Combatant, pool: NonNullable<Combatant["temporaryHp"]>): Combatant {
@@ -157,6 +161,8 @@ export function reconcileSpellConditions(state: CombatState, atTurnStart = false
       if (!effect.concentrationId) return true;
       const source = sourceIndex === undefined ? undefined : state.combatants[sourceIndex];
       if (!source || !canConcentrate(source) || source.concentration?.id !== effect.concentrationId) return false;
+      if (effect.spell === "eyebite" && effect.condition === "frightened" && state.layout && source.zoneId && actor.zoneId &&
+        zoneDistance(state.layout, source.zoneId, actor.zoneId) >= 60 && !canSeeCombatant(state, actor, source)) return false;
        if ((effect.spell === "web" || effect.spell === "black_tentacles") && !state.spellAreas?.some((area) => area.concentrationId === effect.concentrationId &&
         actor.zoneId && area.zoneIds.includes(actor.zoneId))) return false;
       if (!linkedTargets.has(effect.concentrationId)) linkedTargets.set(effect.concentrationId, actor.id);
@@ -292,13 +298,15 @@ export function inflictMonsterAilment(actor: Combatant, ailment: MonsterAilment)
 export function hasWakeableSleep(actor: Combatant): boolean {
   return Boolean(actor.venom?.sleepUntilRound || actor.venom?.unconsciousUntilRound ||
     actor.monsterAilments?.some(({ effect }) => effect === "sleep_breath") ||
-    actor.spellConditions?.some(({ spell }) => spell === "sleep" || spell === "hypnotic_pattern"));
+    actor.spellConditions?.some(({ spell, condition }) => spell === "sleep" || spell === "hypnotic_pattern" ||
+      (spell === "eyebite" && condition === "unconscious")));
 }
 
 export function wakeCreature(actor: Combatant, fromDamage = false): Combatant {
   if (!hasWakeableSleep(actor)) return actor;
   const remaining = actor.monsterAilments?.filter(({ effect }) => effect !== "sleep_breath");
-  const spellConditions = actor.spellConditions?.filter(({ spell }) => spell !== "sleep" && spell !== "hypnotic_pattern");
+  const spellConditions = actor.spellConditions?.filter(({ spell, condition }) => spell !== "sleep" && spell !== "hypnotic_pattern" &&
+    !(spell === "eyebite" && condition === "unconscious"));
   return {
     ...actor,
     ...(actor.venom && {
@@ -319,6 +327,7 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
   const aura = auraOfProtectionBonus(state, actor);
   const lucky = hasHalflingLuck(actor.lineage);
   let updated = actor;
+  const resistedEyebites = new Set<string>();
   const resolveSave = (roll: ReturnType<typeof savingThrow>) => {
     const resisted = useLegendaryResistance(updated, roll);
     updated = resisted.target;
@@ -337,6 +346,7 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
       ability, modifier: effect.saveModifier + aura, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition), rng, lucky,
     }));
     saves.push({ targetId: actor.id, name: actor.name, spell: effect.spell, ...result });
+    if (effect.spell === "eyebite" && effect.concentrationId && result.save.success) resistedEyebites.add(effect.concentrationId);
     return !result.save.success;
   });
   let repeatingPoison = actor.repeatingPoison;
@@ -362,8 +372,13 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
     });
     else if (save.success) updated = { ...updated, monsterAilments: updated.monsterAilments?.filter(({ effect }) => effect !== ailment.effect) };
   }
-  const combatants = state.combatants.map((target) => target.id === actor.id
-    ? { ...updated, repeatingPoison, spellConditions: spellConditions?.length ? spellConditions : undefined } : target);
+  const combatants = state.combatants.map((target) => {
+    const next = target.id === actor.id ? { ...updated, repeatingPoison, spellConditions: spellConditions?.length ? spellConditions : undefined } : target;
+    const concentration = next.concentration;
+    if (!concentration?.sustained || !resistedEyebites.has(concentration.id)) return next;
+    const resistedIds = [...new Set([...(concentration.sustained.resistedIds ?? []), actor.id])];
+    return { ...next, concentration: { ...concentration, sustained: { ...concentration.sustained, resistedIds } } };
+  });
   return { state: reconcileSpellConditions({ ...state, combatants }), saves };
 }
 

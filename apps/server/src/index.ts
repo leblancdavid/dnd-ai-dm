@@ -198,6 +198,7 @@ import {
   savingThrowModifier,
   searchForHidden,
   skillCheckModifier,
+  SKILL_ABILITY,
   reliableTalentMinimum,
   samePartyScene,
   spendCombatAction,
@@ -291,6 +292,8 @@ import { createToolContext } from "./tool-context";
 import { encounterHeroWards } from "./exploration-spells";
 import { passWithoutTraceBonus } from "./travel-spells";
 import { hasGlibness } from "./influence-spells";
+import { activeEnhancement } from "./recovery-spells";
+import { keepsPhysicalResult } from "./environment-spells";
 import { buildTools, resolveSkillCheck } from "./tools";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -690,6 +693,8 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
       activityMinutes: progress.activityMinutes,
       explorationSpells: hideOpening ? undefined : role === "dm" ? progress.explorationSpells : progress.explorationSpells?.map(playerExplorationSpell),
       recallSanctuaries: hideOpening ? undefined : progress.recallSanctuaries,
+      demiplanes: hideOpening || role !== "dm" ? undefined : progress.demiplanes,
+      spellCompanions: hideOpening ? undefined : progress.spellCompanions,
       exploration: progress.exploration,
       ...(role === "dm" && play.plan && { storyStages: campaignStoryStages(play.plan, progress) }),
     },
@@ -2742,12 +2747,13 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     if (input.kind !== "roll") return reply.code(400).send({ error: "This prompt requires a skill roll." });
     const { characterId, check, round } = decision.skillCheck;
     const hero = getCharacterById(characterId);
-    if (!hero || hero.playerId !== playerId || hero.hp <= 0) {
+    if (!hero || hero.playerId !== playerId || hero.hp <= 0 || hero.supplies?.contactMadness) {
       return reply.code(409).send({ error: "This hero is no longer able to roll. Ask the host to withdraw the check." });
     }
      const foresight = encounterHeroWards(play).some(({ heroId, spell }) => heroId === hero.id && spell === "foresight");
      const stealthWard = check.skill === "stealth" ? passWithoutTraceBonus(play, hero, getCharacters(campaignId)) : 0;
-     const result = resolveSkillCheck(hero, check, play.session.difficulty, null, foresight, stealthWard, hasGlibness(play, hero.id));
+      const enhanced = activeEnhancement(campaignProgress(play), hero, SKILL_ABILITY[check.skill]);
+      const result = resolveSkillCheck(hero, check, play.session.difficulty, null, foresight, stealthWard, hasGlibness(play, hero.id), enhanced);
     const { summary } = result;
     const message = dmMessage(campaignId, `${hero.name} rolls ${SKILL_LABELS[check.skill]}.`);
     message.toolEvents.push({ name: "ability_check", input: { characterId, ...check }, result });
@@ -3161,8 +3167,20 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
    inTransaction(() => {
      const play = getCampaignPlay(auth.campaign.id);
      const progress = campaignProgress(play);
-      const remaining = progress.explorationSpells?.flatMap((effect) => {
-        if ((effect.casterId === character.id && effect.expiresMinute !== null) || effect.wardTargetId === character.id) return [];
+       const remaining = progress.explorationSpells?.flatMap((effect) => {
+         if ((effect.casterId === character.id && effect.expiresMinute !== null && !keepsPhysicalResult(effect.spell) &&
+           !["goodberry", "heroes_feast", "regenerate"].includes(effect.spell)) ||
+           effect.wardTargetId === character.id || (effect.planar?.spell === "dream" && effect.planar.targetHeroId === character.id)) return [];
+         if (effect.recovery && "heroIds" in effect.recovery && effect.recovery.heroIds.includes(character.id)) {
+           const heroIds = effect.recovery.heroIds.filter((id) => id !== character.id);
+           return heroIds.length ? [{ ...effect, recovery: { ...effect.recovery, heroIds },
+             endurancePools: effect.endurancePools?.filter(({ heroId }) => heroId !== character.id) }] : [];
+         }
+         if (effect.planar?.spell === "etherealness" && effect.planar.companionIds?.includes(character.id)) {
+           const etherealHeroIds = effect.etherealHeroIds?.filter((id) => id !== character.id);
+           return etherealHeroIds?.length ? [{ ...effect, etherealHeroIds, planar: { ...effect.planar,
+             companionIds: effect.planar.companionIds.filter((id) => id !== character.id) } }] : [];
+         }
         const { travel } = effect;
         if (travel?.spell === "wind_walk" && travel.companionIds?.includes(character.id)) return [{ ...effect,
           travel: { ...travel, companionIds: travel.companionIds?.filter((id) => id !== character.id) },
@@ -3176,12 +3194,22 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
       });
       const sanctumRenewals = progress.sanctumRenewals?.filter(({ casterId }) => casterId !== character.id);
       const auraRenewals = progress.auraRenewals?.filter(({ casterId }) => casterId !== character.id);
-      const recallSanctuaries = progress.recallSanctuaries?.filter(({ casterId }) => casterId !== character.id);
+       const recallSanctuaries = progress.recallSanctuaries?.filter(({ casterId }) => casterId !== character.id);
+       const strongholdRenewals = progress.strongholdRenewals?.filter(({ casterId }) => casterId !== character.id);
+       const scryingBlocks = progress.scryingBlocks?.filter(({ casterId }) => casterId !== character.id);
+       const spellCompanions = progress.spellCompanions?.flatMap((entry) => entry.casterId !== character.id ? [entry]
+         : entry.kind === "awakened" ? [{ ...entry, casterId: null }] : []);
+       const demiplanes = progress.demiplanes?.map((room) => room.creatorId === character.id ? { ...room, creatorId: null } : room);
       if (remaining?.length !== progress.explorationSpells?.length || remaining?.some((effect, index) => effect !== progress.explorationSpells?.[index]) ||
         sanctumRenewals?.length !== progress.sanctumRenewals?.length || auraRenewals?.length !== progress.auraRenewals?.length ||
-        recallSanctuaries?.length !== progress.recallSanctuaries?.length) {
+         recallSanctuaries?.length !== progress.recallSanctuaries?.length || strongholdRenewals?.length !== progress.strongholdRenewals?.length ||
+         scryingBlocks?.length !== progress.scryingBlocks?.length ||
+         demiplanes?.some((room, index) => room !== progress.demiplanes?.[index]) ||
+         spellCompanions?.length !== progress.spellCompanions?.length ||
+         spellCompanions?.some((entry, index) => entry !== progress.spellCompanions?.[index])) {
         saveCampaignPlay(auth.campaign.id, { ...play,
-          progress: { ...progress, revision: progress.revision + 1, explorationSpells: remaining, sanctumRenewals, auraRenewals, recallSanctuaries } });
+           progress: { ...progress, revision: progress.revision + 1, explorationSpells: remaining, sanctumRenewals, auraRenewals,
+             recallSanctuaries, strongholdRenewals, demiplanes, scryingBlocks, spellCompanions } });
      }
      deleteCharacter(character.id);
    });
@@ -4391,9 +4419,10 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ...dmMessage(campaignId, `${actor.name} uses Lay on Hands to restore ${input.points} HP to ${target.name}.`),
         toolEvents: [{ name: "lay-on-hands", input, result: { hpRestored: input.points } }],
       };
-     } else if (input.kind === "revivify" || input.kind === "spiritual-weapon" || input.kind === "dispel-area") {
+     } else if (input.kind === "revivify" || input.kind === "spiritual-weapon" || input.kind === "dispel-area" || input.kind === "sustained-spell") {
        const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, actor.id);
-       const result = buildTools(context).cast_spell.resolve(input.kind === "revivify"
+        const tools = buildTools(context);
+        const result = input.kind === "sustained-spell" ? tools.sustain_spell.resolve(input) : tools.cast_spell.resolve(input.kind === "revivify"
          ? { spell: "revivify", targetId: input.targetId, slotLevel: input.slotLevel, revival: input.revival }
          : input.kind === "dispel-area"
            ? { spell: "dispel_magic", slotLevel: input.slotLevel, dispelArea: { spell: input.areaSpell, sourceId: input.sourceId, originId: input.zoneId } }
@@ -4403,7 +4432,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
        outcomeState = context.combat ?? combat;
        outcome = combatOutcome(outcomeState);
        if (outcome !== "ongoing") persistCombat(campaignId, { ...outcomeState, active: false });
-       message = { ...dmMessage(campaignId, result.summary), toolEvents: [{ name: "cast_spell", input, result }] };
+        message = { ...dmMessage(campaignId, result.summary),
+          toolEvents: [{ name: input.kind === "sustained-spell" ? "sustain_spell" : "cast_spell", input, result }] };
      } else if (input.kind === "allocate-healing") {
        if (input.source === "preserve_life") {
          const result = resolveAllocatedHealing(combat, character, input.source, input.allocations);

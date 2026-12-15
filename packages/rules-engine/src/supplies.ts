@@ -143,6 +143,13 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   };
 }
 
+export function clearContactMadness(character: Character): Character {
+  const supplies = characterSupplies(character);
+  return supplies.contactMadness
+    ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, contactMadness: undefined } }
+    : character;
+}
+
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
@@ -150,7 +157,7 @@ export function recoverLongRestSupplies(character: Character): Character {
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
       !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
-      !supplies.auguryCasts && !supplies.communeCasts && !supplies.divinationCasts) return character;
+       !supplies.auguryCasts && !supplies.communeCasts && !supplies.divinationCasts && !supplies.contactMadness) return character;
   return {
     ...character,
     supplies: {
@@ -176,6 +183,7 @@ export function recoverLongRestSupplies(character: Character): Character {
        ...(supplies.auguryCasts && { auguryCasts: undefined }),
        ...(supplies.communeCasts && { communeCasts: undefined }),
        ...(supplies.divinationCasts && { divinationCasts: undefined }),
+       ...(supplies.contactMadness && { contactMadness: undefined }),
     },
   };
 }

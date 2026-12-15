@@ -8,6 +8,14 @@ import {
   ArcaneLockPasswordSchema,
   MagicMouthTriggerSchema,
   AreaPlacementSchema,
+  SustainedSpellInputSchema,
+  SustainedSpellKeySchema,
+  EnvironmentActionSchema,
+  type EnvironmentAction,
+  PlanarActionSchema,
+  type PlanarAction,
+  RecoveryActionSchema,
+  type RecoveryAction,
   InfluenceActionSchema,
   TreeStrideStepSchema,
   WindWalkFormSchema,
@@ -150,6 +158,8 @@ import {
   resolveRolledAttack,
   resolveSpellBurst,
   resolveBattlefieldSpell,
+  resolveSustainedSpell,
+  clearContactMadness,
   retaliateFireShield,
   windWallDeflects,
   resolveConditionSpell,
@@ -231,6 +241,9 @@ import type { resolveExplorationCast, resolveExplorationConcentration, resolveEx
 import type { activateSceneWard, SceneWardCommand } from "./construction-spells";
 import type { activateTravelEffect, TravelEffectCommand } from "./travel-spells";
 import type { InfluenceAction, resolveInfluenceAction } from "./influence-spells";
+import type { resolveEnvironmentAction } from "./environment-spells";
+import type { resolvePlanarAction } from "./planar-spells";
+import type { resolveRecoveryAction } from "./recovery-spells";
 
 type ExplorationConcentration = NonNullable<ReturnType<typeof resolveExplorationConcentration>>["result"];
 
@@ -249,6 +262,12 @@ export interface ToolContext {
   stealthWardBonus?(hero: Character): number;
   glibness?(hero: Character): boolean;
   influenceAction?(action: InfluenceAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveInfluenceAction>;
+  environmentAction?(action: EnvironmentAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveEnvironmentAction>;
+  planarAction?(action: PlanarAction, caster?: Character, rng?: Rng): ReturnType<typeof resolvePlanarAction>;
+  activeNightmares?(): { id: string; heroId: string }[];
+  recoveryAction?(action: RecoveryAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveRecoveryAction>;
+  enhancement?(hero: Character, ability: Ability): boolean | undefined;
+  absorbEndurance?(hero: Character, damage: number): number;
   activateTravelEffect?(caster: Character,
     action: Omit<Extract<TravelEffectCommand, { kind: "tree-stride-step" }>, "revision"> |
       Omit<Extract<TravelEffectCommand, { kind: "wind-walk-form" }>, "revision">): ReturnType<typeof activateTravelEffect>;
@@ -329,11 +348,12 @@ export function resolveSkillCheck(
   foresight = false,
   stealthWard = 0,
   glibness = false,
+  enhanced = false,
 ) {
   const { skill, dc: baseDc, reason, advantage, disadvantage } = input;
   const modifier = skillCheckModifier(character, skill, combatant ?? undefined) + (skill === "stealth" ? stealthWard : 0);
   const dc = heroDifficultyClass(baseDc, difficulty);
-  const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight,
+   const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced,
     disadvantage || (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)));
   const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
   const check = abilityCheck({ modifier, dc, mode, minimumFace: glibCheck ? 15 : reliableTalentMinimum(character, skill),
@@ -443,15 +463,17 @@ export function buildTools(
     }
     const character = findCharacter(targetId);
     if (!character) return null;
-     const immune = damageType === "psychic" && ctx.heroWards?.().some(({ heroId, spell }) => heroId === targetId && spell === "mind_blank");
-     const damage = immune ? 0 : damageType && lineageResists(character.lineage, damageType) ? Math.floor(amount / 2) : amount;
-     let wounded = damageHero(character, damage, critical);
+      const immune = (damageType === "psychic" || damageType === "poison") && ctx.heroWards?.().some(({ heroId, spell }) =>
+        heroId === targetId && (damageType === "psychic" ? spell === "mind_blank" : spell === "heroes_feast"));
+      const damage = immune ? 0 : damageType && lineageResists(character.lineage, damageType) ? Math.floor(amount / 2) : amount;
+      const absorbed = character.hp > 0 ? ctx.absorbEndurance?.(character, damage) ?? 0 : 0;
+      let wounded = damageHero(character, damage - absorbed, critical);
     const disintegrated = Boolean(impact?.disintegrates && character.hp > 0 && wounded.hp === 0);
     if (disintegrated) wounded = { ...wounded, life: { status: "dead" } };
     const explorationConcentration = ctx.saveExplorationDamage?.(wounded, damage);
     if (!ctx.saveExplorationDamage) ctx.saveCharacter(wounded);
     return { name: wounded.name, hp: wounded.hp, maxHp: wounded.maxHp, downed: wounded.hp === 0,
-       life: wounded.life, damage, explorationConcentration, ...(disintegrated && { disintegrated }),
+        life: wounded.life, damage: damage - absorbed, ...(absorbed && { absorbed }), explorationConcentration, ...(disintegrated && { disintegrated }),
        ...(!character.supplies?.relentlessEnduranceSpent && wounded.supplies?.relentlessEnduranceSpent && { relentlessEndurance: true }) };
   };
 
@@ -597,7 +619,9 @@ export function buildTools(
 
         const foresight = !ctx.combat?.active && ctx.heroWards?.().some(({ heroId, spell }) => heroId === character.id && spell === "foresight");
         const stealthWard = !ctx.combat?.active && check.skill === "stealth" ? ctx.stealthWardBonus?.(character) : undefined;
-        return resolveSkillCheck(character, check, ctx.difficulty, findCombatant(character.id), foresight, stealthWard, ctx.glibness?.(character));
+        if (character.supplies?.contactMadness) return fail("This hero cannot act until Contact Other Plane's madness ends.");
+        const enhanced = !ctx.combat?.active && ctx.enhancement?.(character, SKILL_ABILITY[check.skill]);
+        return resolveSkillCheck(character, check, ctx.difficulty, findCombatant(character.id), foresight, stealthWard, ctx.glibness?.(character), enhanced);
       },
     }),
 
@@ -617,16 +641,19 @@ export function buildTools(
         advantage: z.boolean().optional().describe("True to roll with advantage."),
           againstPoison: z.boolean().optional().describe("True when a failure can inflict the poisoned condition."),
           magical: z.boolean().optional().describe("True against a spell or another magical effect."),
-          againstCharm: z.boolean().optional().describe("True when resisting the charmed condition."),
+           againstCharm: z.boolean().optional().describe("True when resisting the charmed condition."),
+           againstFear: z.boolean().optional().describe("True when resisting the frightened condition."),
       }),
-       execute: async ({ characterId, ability, dc: baseDc, reason, advantage, againstPoison, magical, againstCharm }) => {
+        execute: async ({ characterId, ability, dc: baseDc, reason, advantage, againstPoison, magical, againstCharm, againstFear }) => {
         const character = checkCharacter(characterId);
         if (!character) {
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the save." : "No eligible character for this save; use the acting character.");
         }
 
         const target = findCombatant(character.id);
-        const wards = !ctx.combat?.active ? ctx.heroWards?.().filter(({ heroId }) => heroId === character.id) : undefined;
+         const wards = !ctx.combat?.active ? ctx.heroWards?.().filter(({ heroId }) => heroId === character.id) : undefined;
+         const feast = Boolean(wards?.some(({ spell }) => spell === "heroes_feast") || target?.timedEffects?.some(({ spell }) => spell === "heroes_feast"));
+         if (feast && (againstPoison || againstFear)) return ok(`${character.name} is protected by Heroes' Feast.`, { save: null, success: true });
         if (againstCharm && (target?.timedEffects?.some(({ spell }) => spell === "mind_blank") ||
           wards?.some(({ spell }) => spell === "mind_blank"))) {
           return ok(`${character.name} is immune to charm while protected by Mind Blank.`, { save: null, success: true });
@@ -642,7 +669,8 @@ export function buildTools(
         }
          const mode = target
            ? combatSaveMode(target, ability, againstPoison ? "poison" : magical ? "spell" : undefined, false, againstCharm ? "charmed" : undefined, magical)
-           : lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm }) ? "advantage" : "normal";
+            : (ability === "wis" && feast) || lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm })
+              ? "advantage" : "normal";
         const save = combatSavingThrow(ctx.combat, target, {
           ability, modifier,
           dc,
@@ -1242,6 +1270,49 @@ export function buildTools(
         return result.ok ? ok(result.log, { influenceOutcome: result.detail }) : fail(result.error);
       },
     }),
+    resolve_environment_spell: combatTool({
+      description: "Continue a journal environment spell, operate a refuge, record a demiplane's contents, or resolve a warded junction or wave. Confirm the actual scene and range.",
+      inputSchema: z.object({ action: EnvironmentActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.environmentAction || ctx.combat?.active) return fail("Resolve this journal spell during exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.environmentAction(action, caster?.hp ? caster : undefined, ctx.rng);
+        return result.ok ? ok(result.log, { environmentOutcome: "detail" in result ? result.detail : undefined }) : fail(result.error);
+      },
+    }),
+    resolve_planar_spell: combatTool({
+      description: "Act on a recorded Dream, Etherealness, Gate, Sequester, Secret Chest, Instant Summons or Planar Ally. Confirm the scene event and supply the effect ID.",
+      inputSchema: z.object({ action: PlanarActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.planarAction || ctx.combat?.active) return fail("Use planar journal effects in exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.planarAction(action, caster ?? undefined, ctx.rng);
+        return result.ok ? ok(result.log, { planarOutcome: "detail" in result ? result.detail : undefined }) : fail(result.error);
+      },
+    }),
+    resolve_recovery_spell: combatTool({
+      description: "Use a journal spell: eat a berry, change Alter Self form, operate a spirit companion, end an awakened charm, or resolve Faithful Hound.",
+      inputSchema: z.object({ action: RecoveryActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.recoveryAction || ctx.combat?.active) return fail("Choose a recovery spell during exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.recoveryAction(action, caster ?? undefined, ctx.rng);
+        return result.ok ? ok(result.log, { recoveryOutcome: "detail" in result ? result.detail : undefined }) : fail(result.error);
+      },
+    }),
+    sustain_spell: combatTool({
+      description: "Cast or reuse a sustained combat spell. Give spell and step, and supply an eligible zone, target, mode, or component confirmation where required. Reuse does not spend a slot.",
+      inputSchema: SustainedSpellInputSchema,
+      resolve: (input) => {
+        const caster = ctx.actingCharacter;
+        if (!caster || !ctx.combat?.active) return fail("Use a sustained spell on the acting hero's combat turn.");
+        const result = resolveSustainedSpell(ctx.combat, caster, input, saveModifierFor, ctx.rng);
+        if (!result.ok) return fail(result.error);
+        if (result.caster) ctx.saveCharacter(result.caster);
+        ctx.saveCombat(result.state);
+        return ok(result.summary, { spell: input.spell, targetId: input.targetId, ...result.detail });
+      },
+    }),
     cast_spell: combatTool({
       description:
         "Resolve a known spell, spending its slot and applying its effects. Area spells use zoneId. Group spells use targetIds; Mass Cure Wounds uses both zoneId and targetIds. Magic Missile can also use targetId to focus all darts on one creature.",
@@ -1313,7 +1384,9 @@ export function buildTools(
             "No conscious player character is taking this turn, so no spell can be cast.",
           );
         }
+         if (character.supplies?.contactMadness) return fail("The caster cannot act until Contact Other Plane's madness ends.");
          const spell = SPELLS[spellKey];
+         if (SustainedSpellKeySchema.safeParse(spell.key).success) return fail(`Use the dedicated sustained-spell action for ${spell.name}.`);
           if ((exemptIds !== undefined || guardianDamageType !== undefined) && spell.key !== "spirit_guardians") {
             return fail("Only Spirit Guardians takes exemptions or a guardian damage type.");
           }
@@ -1322,7 +1395,10 @@ export function buildTools(
          if (spell.key === "message") return fail("Use the Message panel to send a private whisper to another seat.");
          if (explorationCantrip && !spell.explorationEffects) return fail(`${spell.name} does not have an exploration cantrip effect.`);
           if (explorationSpell && !spell.ritual && !spell.exploration && !SCENE_MAGIC_SPELLS.has(spell.key)) return fail(`${spell.name} does not accept a leveled exploration effect.`);
-          if (Boolean(revival) !== Boolean(spell.revival)) return fail("Specify confirmed revival details only for a revival spell.");
+           if (Boolean(revival) !== Boolean(spell.revival)) return fail("Specify confirmed revival details only for a revival spell.");
+           if (revival && Boolean(revival.newLineage) !== (spell.key === "reincarnate")) {
+             return fail("Choose a supported new lineage only for Reincarnate.");
+           }
           if (moveSpiritualWeapon && spell.key !== "spiritual_weapon") return fail("Only Spiritual Weapon accepts a move command.");
           if (greaterRestoration && spell.key !== "greater_restoration") return fail("Only Greater Restoration takes a restoration choice.");
           if (componentsConfirmed && spell.key !== "greater_restoration" && spell.key !== "true_seeing") return fail("This spell does not take a component confirmation here.");
@@ -1391,10 +1467,14 @@ export function buildTools(
           if (!cast.ok) return fail(cast.error);
           const timing = explorationSpell.ritual ? ` as a ritual (${cast.castingMinutes} min, no slot)`
             : ` using a level ${cast.slotLevel} slot${cast.castingMinutes ? ` (${cast.castingMinutes} min)` : ""}`;
-           const dispel = cast.dispel && ` ${SPELLS[cast.dispel.spell].name} ${cast.dispel.ended ? "ends" : "remains active"}.`;
+            const dispel = cast.dispel && (cast.dispel.wardPart
+              ? `The ward's ${cast.dispel.wardPart} component ${cast.dispel.ended ? "ends" : "remains active"}.`
+              : ` ${SPELLS[cast.dispel.spell].name} ${cast.dispel.ended ? "ends" : "remains active"}.`);
            const details = [dispel?.trim(), cast.waterEffect, cast.constructionEffect,
-             cast.journey.summary,
-             cast.journey.travelResult?.teleport?.damageRolls.length &&
+              cast.journey.summary, cast.environmentSummary,
+              cast.planarSummary, cast.recoverySummary, ...cast.chestLosses,
+              explorationSpell.cureContactMadnessId && "The target recovers from Contact Other Plane.",
+              cast.journey.travelResult?.teleport?.damageRolls.length &&
                `Mishaps deal ${cast.journey.travelResult.teleport.damageRolls.map(({ total }) => total).join(" + ")} force damage to each traveler or the object.`,
              cast.suppressedLock && `Arcane Lock on ${cast.suppressedLock.target} is suppressed for 10 minutes.`,
              cast.sanctumDays === 365 && "A year of daily castings makes the sanctum permanent."].filter(Boolean).join(" ");
@@ -1413,6 +1493,7 @@ export function buildTools(
              ...(cast.journey.travelResult && { journey: cast.journey.travelResult }),
               ...(cast.jump && { jump: cast.jump }),
               ...(cast.influenceResults && { influenceOutcome: cast.influenceResults }),
+              ...(cast.planarDetail !== undefined && { planarOutcome: cast.planarDetail }),
               ...(cast.auraDays && { auraDays: cast.auraDays }),
           });
         }
@@ -1957,7 +2038,16 @@ export function buildTools(
              if (spell.key === "greater_restoration" && (!componentsConfirmed || !greaterRestoration)) {
                return fail("Confirm the diamond dust and choose one effect for Greater Restoration.");
              }
-             const choice = spell.key === "remove_curse" || greaterRestoration === "curse" ? "cursed" : greaterRestoration;
+              const choice = spell.key === "remove_curse" || greaterRestoration === "curse" ? "cursed" : greaterRestoration;
+              if (choice === "contact madness") {
+                const patient = findCharacter(target);
+                if (!patient?.supplies?.contactMadness || !defender.conditions.includes(choice)) return fail("Choose a hero with Contact Other Plane's madness.");
+                ctx.saveCharacter(clearContactMadness(patient));
+                const restored = { ...defender, conditions: defender.conditions.filter((condition) => condition !== choice) };
+                return finish(`${caster.name} casts ${spell.name}. ${patient.name} recovers from Contact Other Plane.${slotNote}`,
+                  { spell: spell.key, targetId: target, cleared: [choice] },
+                  { ...combat, combatants: combat.combatants.map((actor) => actor.id === target ? restored : actor) });
+              }
              if (choice !== "charmed" && choice !== "petrified" && choice !== "cursed") {
                return fail("This effect needs scene adjudication outside structured combat.");
              }
@@ -2283,15 +2373,27 @@ export function buildTools(
         if (ctx.party.some(isDying)) return fail("Resolve any dying heroes before the party rests.");
         const resting = ctx.party.filter(({ hp }) => hp > 0);
         if (!resting.length) return fail("No hero has enough HP to benefit from a long rest.");
-        const lines: string[] = [];
-        for (const character of resting) {
-          const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
-          ctx.saveCharacter(rested);
-          lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
-        }
-        return ok(
-          `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. Spell slots, eligible Hit Dice, and class resources restored.`,
-          { characterIds: resting.map((character) => character.id) },
+         const lines: string[] = [];
+         const nightmares = ctx.activeNightmares?.() ?? [];
+         const recovered: string[] = [];
+         for (const character of resting) {
+           const interrupted = nightmares.filter(({ heroId }) => heroId === character.id);
+           if (interrupted.length && ctx.planarAction) {
+             const outcomes = interrupted.map(({ id }) => ctx.planarAction!({ kind: "wake-from-dream", effectId: id, sceneConfirmed: true }, undefined, ctx.rng));
+             const notes = outcomes.flatMap((result) => result.ok ? [result.log] : []);
+             lines.push(`${character.name}'s nightmare prevents recovery. ${notes.join(" ")}`);
+             continue;
+           }
+           const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
+           ctx.saveCharacter(rested);
+           recovered.push(character.id);
+           lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
+         }
+         return ok(
+           `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. ${nightmares.length
+             ? "Heroes who completed the rest recover spell slots, eligible Hit Dice, and class resources."
+             : "Spell slots, eligible Hit Dice, and class resources restored."}`,
+           { characterIds: recovered },
         );
       },
     }),

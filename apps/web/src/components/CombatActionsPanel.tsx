@@ -97,6 +97,8 @@ import { classAbilityHelp } from "../class-ability-help";
 import WildShapeControls from "./WildShapeControls";
 import HealingAllocationControl from "./HealingAllocationControl";
 import { DispelAreaControl, RevivifyControl, SpiritualWeaponControl } from "./SpecialCombatSpells";
+import SustainedSpellControl from "./SustainedSpellControl";
+import { SustainedSpellKeySchema } from "@dnd/shared";
 
 const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
 const quickCategories = categories.slice(0, 3);
@@ -245,6 +247,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
   const silenced = Boolean(actor && isSilenced(combat, actor));
   const characterSpellList = characterSpells(character);
   const canCastSpecial = !silenced && !actor?.wildShape && !actor?.rage;
+  const hasSustainedSpells = characterSpellList.some(({ key }) => SustainedSpellKeySchema.safeParse(key).success);
   const canCastWeapon = canCastSpecial && characterSpellList.some(({ key }) => key === "spiritual_weapon");
   const canCastRevivify = canCastSpecial && characterSpellList.some(({ key }) => key === "revivify");
   const spiritualWeapon = activeSpiritualWeapon(combat, actor);
@@ -386,7 +389,7 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
     ? spell.restores?.filter((status) => combatConditions(target).includes(status)) ?? []
     : [];
   const restoreCondition = restoreChoices.find((status) => status === chosenRestoration) ?? restoreChoices[0];
-  const greaterChoices = (["charmed", "petrified", "curse"] as const).filter((choice) => target &&
+  const greaterChoices = (["charmed", "petrified", "curse", "contact madness"] as const).filter((choice) => target &&
     combatConditions(target).includes(choice === "curse" ? "cursed" : choice));
   const greaterRestoration = spell?.key === "greater_restoration"
     ? greaterChoices.find((choice) => choice === chosenGreater) ?? greaterChoices[0] : undefined;
@@ -601,7 +604,9 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
         {turn.hasted && <div data-spent={!hasteAction}><dt>Haste</dt><dd>{hasteAction ? "Extra action ready" : "Spent"}</dd></div>}
       </dl>
       <div className="combat-categories" role="group" aria-label="Action category">
-        {categories.filter((item) => allActions || item === category || (item === "Spells" ? knownSpells.length > 0 : quickCategories.includes(item))).map((item) => (
+         {categories.filter((item) => allActions || item === category || (item === "Spells"
+           ? knownSpells.length > 0 || hasSustainedSpells || Boolean(actor?.concentration?.sustained)
+           : quickCategories.includes(item))).map((item) => (
           <button key={item} type="button" className="ghost-button"
             id={item === "Defense & movement" ? movementCategoryId : undefined}
             aria-pressed={category === item} onClick={() => selectCategory(item)}>{item}</button>
@@ -1029,14 +1034,17 @@ export default function CombatActionsPanel({ character, combat, disabled, onActi
        {actor && bonusCategory && (canCastWeapon || spiritualWeapon) &&
          <SpiritualWeaponControl key={turn.id} character={character} combat={combat} actor={actor} disabled={disabled}
            onAction={onAction} canCast={canCastWeapon} />}
-       {actor && category === "Spells" && canCastRevivify &&
-         <RevivifyControl key={turn.id} character={character} combat={combat} actor={actor} disabled={disabled} onAction={onAction} />}
+        {actor && category === "Spells" && canCastRevivify &&
+          <RevivifyControl key={turn.id} character={character} combat={combat} actor={actor} disabled={disabled} onAction={onAction} />}
+        {actor && category === "Spells" && (hasSustainedSpells || actor.concentration?.sustained) &&
+          <SustainedSpellControl key={turn.id} character={character} combat={combat} actor={actor} disabled={disabled}
+            canCast={canCastSpecial} onAction={onAction} />}
        {actor && category === "Spells" && canCastSpecial && spells.some(({ key }) => key === "dispel_magic") &&
          <DispelAreaControl key={turn.id} character={character} combat={combat} actor={actor} disabled={disabled} onAction={onAction} />}
        {actor?.grapple && category === "Defense & movement" && hasFreedomOfMovement(actor) &&
          <button type="button" className="ghost-button" disabled={disabled}
            onClick={() => onAction({ kind: "freedom-escape", turnId: turn.id })}>Escape grapple (5 ft)</button>}
-       {category === "Spells" && !knownSpells.length && !canCastRevivify && <p className="muted small">
+        {category === "Spells" && !knownSpells.length && !canCastRevivify && !hasSustainedSpells && !actor?.concentration?.sustained && <p className="muted small">
         {actor?.wildShape ? "Revert from Wild Shape before casting a spell." : "No prepared combat spells."}
       </p>}
        {(showTargetPicker || (category === "Spells" && blockedSpells.length > 0)) && <section className="combat-action-setup" aria-label="Action setup">

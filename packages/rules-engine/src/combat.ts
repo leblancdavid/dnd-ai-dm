@@ -28,7 +28,7 @@ import { initiativeBonusFor, passiveSkillScore } from "./feats";
 import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, kiRemaining, rageUses, weaponAttacksPerAction } from "./class-features";
 import { battlefieldSaves, canDualWield, canUseMartialArts } from "./character";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
-import { hasFreedomOfMovement, hasTimedCombatEffect } from "./spell-conditions";
+import { hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
 import { hasFeyAncestry, hasHalflingLuck, lineageResists, lineageSaveAdvantage, LINEAGES, walkingSpeedFor } from "./lineages";
 import { reliableTalentMinimum, skillCheckModifier, untrainedCheckBonus } from "./skills";
@@ -116,7 +116,7 @@ export function startCombat(args: {
   rng?: Rng;
   layout?: EncounterLayout;
   surprise?: EncounterSurprise;
-  heroWards?: { heroId: string; spell: "foresight" | "mind_blank" | "true_seeing"; rounds: number }[];
+  heroWards?: { heroId: string; spell: "foresight" | "mind_blank" | "true_seeing" | "heroes_feast" | "regenerate"; rounds: number }[];
 }): CombatState {
   const { characters, monsters, rng = defaultRng, layout, surprise } = args;
 
@@ -147,7 +147,7 @@ export function startCombat(args: {
           (character.supplies?.resurrectionPenalty ?? 0),
       foresight || hasFeralInstinct(character) ? "advantage" : "normal", rng, undefined, hasHalflingLuck(character.lineage),
     ).total,
-    conditions: [],
+    conditions: character.supplies?.contactMadness ? ["contact madness"] : [],
     ...(character.feats?.includes("alert") ? { alert: true }
       : !foresight && character.hp > 0 && surprise?.heroIds.includes(character.id) ? { surprised: true, surprisedAtStart: true as const } : {}),
     ...(layout && { zoneId: layout.partyStart }),
@@ -178,7 +178,8 @@ export function startCombat(args: {
     ...(layout && { layout }),
   };
   const current = currentCombatant(state);
-  return current && (current.survivorHealing || monsterStats(current)?.fireAura) ? beginTurn(state, state.turnIndex, state.round, rng) : state;
+  return current && (current.survivorHealing || monsterStats(current)?.fireAura || hasTimedCombatEffect(current, "regenerate"))
+    ? beginTurn(state, state.turnIndex, state.round, rng) : state;
 }
 
 export function validateEncounterSurprise(
@@ -401,11 +402,12 @@ function awaitingRegeneration(combatant: Combatant): boolean {
 
 export function hasInitiative(combatant: Combatant): boolean {
   return canTakeTurn(combatant) || (!combatant.withdrawn &&
-    (awaitingRegeneration(combatant) || (combatant.kind === "pc" && isDying(combatant))));
+    (awaitingRegeneration(combatant) || (combatant.kind === "pc" && (isDying(combatant) ||
+      (lifeAtZero(combatant)?.status !== "dead" && hasTimedCombatEffect(combatant, "regenerate"))))));
 }
 
 export function isCombatTarget(target: Combatant): boolean {
-  return !target.withdrawn && !combatConditions(target).includes("banished") &&
+  return !target.withdrawn && !combatConditions(target).includes("banished") && !target.conditions.includes("blink ethereal") &&
     (target.hp > 0 || awaitingRegeneration(target) || (target.kind === "pc" && lifeAtZero(target)?.status !== "dead"));
 }
 
@@ -442,6 +444,7 @@ export function canTargetCombatant(state: CombatState, source: Combatant, target
 }
 
 function targetingBlocker(state: CombatState, source: Combatant, target: Combatant, spell?: Spell): string | null {
+  if (source.conditions.includes("blink ethereal") || target.conditions.includes("blink ethereal")) return "The creature is on the Ethereal Plane.";
   if (combatConditions(target).includes("banished")) return "The target is banished.";
   if (spell?.range === "self") return source.id === target.id ? null : "This spell targets only the caster.";
   if ((spell?.key === "protection_from_energy" || spell?.key === "heroism" || spell?.key === "guidance" || spell?.key === "resistance" ||
@@ -568,13 +571,15 @@ export function updateGrapples(state: CombatState): CombatState {
     ...state,
     combatants: state.combatants.map((actor) => {
       const host = actor.bloodDrain && state.combatants.find(({ id }) => id === actor.bloodDrain?.targetId);
-      const target = !actor.bloodDrain ? actor : !host || host.withdrawn || lifeAtZero(host)?.status === "dead" || !canTakeTurn(actor)
+      const target = !actor.bloodDrain ? actor : !host || host.withdrawn || lifeAtZero(host)?.status === "dead" ||
+        host.conditions.includes("blink ethereal") || actor.conditions.includes("blink ethereal") || !canTakeTurn(actor)
         ? { ...actor, bloodDrain: undefined } : host.zoneId === actor.zoneId ? actor : { ...actor, zoneId: host.zoneId };
       if (!target.grapple) return target;
       const source = state.combatants.find(({ id }) => id === target.grapple?.sourceId);
       const reach = "reach" in target.grapple ? target.grapple.reach : MELEE_REACH;
       const engulfed = "engulfed" in target.grapple && target.grapple.engulfed;
-      return !source || !canConcentrate(source) || (engulfed ? !isCombatTarget(target) || source.zoneId !== target.zoneId
+      return !source || source.conditions.includes("blink ethereal") || target.conditions.includes("blink ethereal") ||
+        !canConcentrate(source) || (engulfed ? !isCombatTarget(target) || source.zoneId !== target.zoneId
         : !canTakeTurn(target) || (encounterEffectDistance(state, source, target) ?? 0) > reach) ? clearGrapple(target) : target;
     }),
   };
@@ -919,7 +924,9 @@ function expireTimedEffects(target: Combatant, sourceId: string, round: number, 
     ? undefined : target.emptyBodyExpiresRound;
   if (remaining?.length === target.timedEffects?.length && ailments?.length === target.monsterAilments?.length &&
     stuns?.length === target.kiStuns?.length && emptyBodyExpiresRound === target.emptyBodyExpiresRound) return target;
-  return { ...target, timedEffects: remaining?.length ? remaining : undefined, monsterAilments: ailments?.length ? ailments : undefined,
+  const conditions = target.conditions.includes("blink ethereal") && !remaining?.some(({ spell }) => spell === "blink")
+    ? target.conditions.filter((value) => value !== "blink ethereal") : target.conditions;
+  return { ...target, conditions, timedEffects: remaining?.length ? remaining : undefined, monsterAilments: ailments?.length ? ailments : undefined,
     kiStuns: stuns?.length ? stuns : undefined, emptyBodyExpiresRound };
 }
 
@@ -986,10 +993,19 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
       }),
       ...(flameExpired && { produceFlameExpiresRound: undefined }) };
   });
-  const withExpiry = actor ? combatants.map((target) => expireTimedEffects(target, actor.id, round)) : combatants;
+  const withExpiry = actor ? combatants.map((target) => {
+    const ready = expireTimedEffects(target, actor.id, round);
+    return ready.id === actor.id && ready.conditions.includes("blink ethereal") ? {
+      ...ready, conditions: ready.conditions.filter((condition) => condition !== "blink ethereal"),
+    } : ready;
+  }) : combatants;
   const ready = reconcileSpellConditions({ ...state, round, turnIndex, turn: newCombatTurn(), combatants: withExpiry }, true);
   let current = ready.combatants[turnIndex];
   if (current && combatConditions(current).includes("banished")) return ready;
+  if (current && hasTimedCombatEffect(current, "regenerate")) {
+    current = heal(current, 1);
+    ready.combatants[turnIndex] = current;
+  }
   if (current?.survivorHealing && current.hp > 0 && current.hp * 2 <= current.maxHp) {
     const recovered = heal(current, current.survivorHealing);
     const restored = recovered.hp - current.hp;
@@ -1103,6 +1119,15 @@ export function advanceTurn(
       ? { ...candidate, tookDamage: undefined, rage: keepRage ? candidate.rage : undefined, surprised: undefined }
       : candidate);
   }
+  const blink = combatants[index];
+  if (blink && blink.hp > 0 && isCombatTarget(blink) && blink.timedEffects?.some(({ spell, expiresRound }) =>
+    spell === "blink" && expiresRound > round) && rollDie(20, rng) >= 11) {
+    combatants = combatants.map((candidate) => candidate.id === blink.id ? {
+      ...candidate, conditions: [...candidate.conditions, "blink ethereal"], hiding: undefined,
+    } : candidate);
+    combatants = updateGrapples({ ...state, combatants }).combatants;
+    closing.events.push({ spell: "blink", targetId: blink.id, name: blink.name, summary: `${blink.name} blinks into the Ethereal Plane.` });
+  }
   for (let step = 0; step < state.combatants.length; step += 1) {
     const source = combatants[index];
     if (source) {
@@ -1143,7 +1168,9 @@ export function advanceTurn(
     }
   }
 
+  const returning = combatants[index]?.conditions.includes("blink ethereal") ? combatants[index] : undefined;
   let next = beginTurn({ ...state, combatants, difficultAreas: difficultAreas?.length ? difficultAreas : undefined }, index, round, rng);
+  if (returning) closing.events.push({ spell: "blink", targetId: returning.id, name: returning.name, summary: `${returning.name} returns from the Ethereal Plane.` });
   const starter = currentCombatant(next);
   if (starter) next = driftSpellClouds(next, starter);
   const opening = starter ? applyAreaHazards(next, starter.id, "start", rng, { heroSave: heroSaveModifier }) : { state: next, events: [] };
@@ -1217,6 +1244,10 @@ export function removeCombatant(
       }),
     }, combatantId);
     const concentration = revealed.concentration;
+    if (concentration?.sustained?.resistedIds?.includes(combatantId)) {
+      return { ...revealed, concentration: { ...concentration, sustained: { ...concentration.sustained,
+        resistedIds: concentration.sustained.resistedIds.filter((id) => id !== combatantId) } } };
+    }
     return concentration?.targetId === combatantId && !["heroism", "bless", "bane", "hold_person", "hold_monster", "invisibility", "fly",
       "faerie_fire", "hypnotic_pattern", "beacon_of_hope"].includes(concentration.spell)
       ? { ...revealed, concentration: undefined } : revealed;
@@ -1413,7 +1444,8 @@ export function auraOfProtectionBonus(state: CombatState | null | undefined, tar
 }
 
 export function canTakeCombatAction(actor: Combatant): boolean {
-  return !actor.surprised && !actor.turnedUndead && !hasTimedCombatEffect(actor, "haste") && canConcentrate(actor);
+  return !actor.surprised && !actor.turnedUndead && !actor.conditions.includes("blink ethereal") &&
+    !hasTimedCombatEffect(actor, "haste") && canConcentrate(actor);
 }
 
 export function canReact(actor: Combatant): boolean {
@@ -1487,7 +1519,7 @@ function damageAfterResistance(target: Combatant, amount: number, damageType?: D
   if (damageType) {
     if (damageType === "psychic" && hasTimedCombatEffect(target, "mind_blank")) return 0;
     if (damageType === "thunder" && isSilenced(state, target)) return 0;
-    if (monster?.damageImmunities?.includes(damageType) || (damageType === "poison" && (petrified || target.purityOfBody)) ||
+    if (monster?.damageImmunities?.includes(damageType) || (damageType === "poison" && (petrified || hasPoisonImmunity(target))) ||
       (nonmagicalWeapon && monster?.nonmagicalWeaponImmunity && rageResistance.has(damageType))) return 0;
     const protectedFromPoison = damageType === "poison" && target.poisonProtectionExpiresRound !== undefined &&
       target.poisonProtectionExpiresRound > (state?.round ?? 0);
@@ -1872,7 +1904,7 @@ function resolveSpellArea(
     const modifier = saveModifier(target, ability);
     const monster = monsterStats(target);
     const disadvantage = (spell.key === "shatter" && monster?.inorganic) ||
-      (spell.key === "sunburst" && (monster?.creatureType === "undead" || monster?.creatureType === "ooze"));
+      ((spell.key === "sunburst" || spell.key === "sunbeam") && (monster?.creatureType === "undead" || monster?.creatureType === "ooze"));
     return {
       target, modifier,
       save: automaticallyFailsCombatSave(target, ability) ? null
@@ -1982,7 +2014,7 @@ export function combatSaveMode(
   const advantage = hasTimedCombatEffect(target, "foresight") ||
     (ability === "dex" && (isDodging(target) || combatConditions(target).includes("hasted"))) ||
     (ability === "str" && (Boolean(target.rage) || sizeChangeCondition(target) === "enlarged")) ||
-    (ability === "wis" && hasBeaconOfHope(target)) ||
+    (ability === "wis" && (hasBeaconOfHope(target) || hasTimedCombatEffect(target, "heroes_feast"))) ||
     (magical && (stats?.magicResistance || (stats?.gnomeCunning && mental))) ||
     (condition === "frightened" && Boolean(stats?.brave)) ||
     (against === "prone" && (ability === "str" || ability === "dex") && stats?.sureFooted) ||
@@ -2034,7 +2066,7 @@ export function resolveConditionSpell(
     const immune = monsterStats(target)?.conditionImmunities?.includes(saveCondition) ||
       (hasFreedomOfMovement(target) && (condition === "paralyzed" || condition === "restrained")) ||
       (saveCondition === "charmed" && (protectedFromCreature(ready, target, caster) || hasTimedCombatEffect(target, "mind_blank"))) ||
-      (condition === "frightened" && target.heroism?.length) || eligible?.(target, ready) === false;
+      (condition === "frightened" && (target.heroism?.length || hasTimedCombatEffect(target, "heroes_feast"))) || eligible?.(target, ready) === false;
     const hpLimit = effect.startingHpLimit;
     const overLimit = hpLimit !== undefined && target.hp > hpLimit;
     const saveModifier = ability ? targetSaveModifier(target, ability) : undefined;
@@ -2102,7 +2134,7 @@ export function combatCheckMode(actor: Combatant | null, ability: Ability, advan
     disadvantage ||= ability === "str" && sizeChangeCondition(actor) === "reduced";
   }
   advantage ||= ability === "str" && Boolean(actor?.rage);
-  disadvantage ||= Boolean(actor && combatConditions(actor).some((condition) => condition === "poisoned" || condition === "exhausted"));
+  disadvantage ||= Boolean(actor && combatConditions(actor).some((condition) => ["poisoned", "exhausted", "sickened", "heated"].includes(condition)));
   return advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
 }
 
@@ -2131,14 +2163,15 @@ export function combatAttackMode(
   }
   disadvantage ||= Boolean(target && seesAttacker && isDodging(target));
   disadvantage ||= Boolean(target && hasTimedCombatEffect(target, "foresight"));
-  disadvantage ||= Boolean(state && attacker?.spellConditions?.some(({ spell, sourceId }) => {
-    const source = spell === "fear" && state.combatants.find(({ id }) => id === sourceId);
+  disadvantage ||= Boolean(state && attacker?.spellConditions?.some(({ spell, condition, sourceId }) => {
+    const source = (spell === "fear" || (spell === "eyebite" && condition === "frightened")) && state.combatants.find(({ id }) => id === sourceId);
     return source && combatConditions(attacker).includes("frightened") && canSeeCombatant(state, attacker, source);
   }));
   disadvantage ||= Boolean(state && attacker && target && protectedFromCreature(state, target, attacker));
   disadvantage ||= Boolean(seesTarget && target && isConcentratingOn(target, "blur") &&
     !(state && attacker && (canUseBlindsight(state, attacker, target) || canUseTruesight(state, attacker, target))));
-  disadvantage ||= Boolean(attacker && combatConditions(attacker).some((condition) => ["poisoned", "restrained", "prone", "dancing"].includes(condition)));
+  disadvantage ||= Boolean(attacker && combatConditions(attacker).some((condition) =>
+    ["poisoned", "restrained", "prone", "dancing", "sickened", "heated"].includes(condition)));
   disadvantage ||= Boolean(attacker?.spellConditions?.some(({ spell }) => spell === "phantasmal_killer") &&
     combatConditions(attacker).includes("frightened"));
   disadvantage ||= Boolean(attacker?.timedEffects?.some(({ spell, sourceId, endsAtTurnEnd }) =>
@@ -2343,7 +2376,7 @@ function applyMonsterAttack(
   }
   let poison: MonsterTurnAction["poison"];
   const sharesPoisonSave = weapon.venom && weapon.venom.dc === weapon.poison?.dc;
-  if (attack.hit && weapon.poison && !target.purityOfBody) {
+  if (attack.hit && weapon.poison && !hasPoisonImmunity(target)) {
     const save = combatSavingThrow(state, target, {
       modifier: (heroSaveModifier?.(target, "con") ?? 0) + auraOfProtectionBonus(state, target), dc: weapon.poison.dc,
       mode: combatSaveMode(target, "con", sharesPoisonSave || target.lineage?.key === "hill_dwarf" ? "poison" : undefined),
@@ -2381,7 +2414,7 @@ function applyMonsterAttack(
   if (fell) wounded = { ...wounded, conditions: [...wounded.conditions, "prone"] };
   const poisonCanDrop = (poison?.damage ?? 0) > 0 && weaponDamage + (extraDamage?.damage ?? 0) <
     target.hp + (target.temporaryHp?.amount ?? 0);
-  const paralyzed = wounded.kind === "pc" && !wounded.purityOfBody && target.hp > 0 && wounded.hp === 0 &&
+  const paralyzed = wounded.kind === "pc" && !hasPoisonImmunity(wounded) && target.hp > 0 && wounded.hp === 0 &&
     (weapon.paralyticOnZero === "hit" || (weapon.paralyticOnZero === "poison" && poisonCanDrop));
   if (paralyzed) {
     const until = state.round + 600;
@@ -2405,7 +2438,7 @@ function applyMonsterAttack(
   let venom: MonsterTurnAction["venom"];
   const susceptibleToVenom = wounded.hp > 0 || ((weapon.venom?.repeatSave || weapon.venom?.persistent) &&
     wounded.kind === "pc" && lifeAtZero(wounded)?.status !== "dead");
-  if (attack.hit && weapon.venom && susceptibleToVenom && !wounded.purityOfBody && !combatConditions(wounded).includes("petrified") &&
+  if (attack.hit && weapon.venom && susceptibleToVenom && !hasPoisonImmunity(wounded) && !combatConditions(wounded).includes("petrified") &&
     !monsterStats(wounded)?.conditionImmunities?.includes("poisoned")) {
     const { dc, rounds: normalRounds, unconsciousMargin, unconsciousMinutes, wakesOnDamage, repeatSave, blocksHealing, persistent, ongoingDamage } = weapon.venom;
     const modifier = target.kind === "monster" ? monsterStats(target)?.saves?.con ?? 0 : heroSaveModifier?.(target, "con") ?? 0;
@@ -2931,7 +2964,7 @@ function chooseMonsterAction(
         const venom = option.venom;
         const sleepMargin = venom?.unconsciousMargin;
         const sleepingVenom = venom && sleepMargin !== undefined &&
-          !target.purityOfBody && !monsterStats(target)?.conditionImmunities?.includes("poisoned") && !combatConditions(target).includes("unconscious");
+           !hasPoisonImmunity(target) && !monsterStats(target)?.conditionImmunities?.includes("poisoned") && !combatConditions(target).includes("unconscious");
         const sleepValue = sleepingVenom ? 8 * (1 - d20SuccessChance(
            venom.dc - sleepMargin + 1 - (heroSaveModifier?.(target, "con") ?? 0) - auraOfProtectionBonus(state, target),
           combatSaveMode(target, "con", "poison"),
@@ -3096,7 +3129,7 @@ function resolveDeathGlare(
 
 function tentacleTarget(state: CombatState, chuul: Combatant): Combatant | undefined {
   return state.combatants.find((target) => target.grapple?.sourceId === chuul.id &&
-    canTakeTurn(target) && !target.purityOfBody && !target.monsterAilments?.some(({ effect }) => effect === "chuul_tentacles") &&
+     canTakeTurn(target) && !hasPoisonImmunity(target) && !target.monsterAilments?.some(({ effect }) => effect === "chuul_tentacles") &&
     !monsterStats(target)?.conditionImmunities?.includes("poisoned"));
 }
 
@@ -3550,7 +3583,8 @@ export function resolveMonsterTurn(
     const advanced = advanceTurn(state, rng, difficulty, heroSaveModifier);
     return { ...advanced, action: null, log: null };
   }
-  const fear = combatConditions(current).includes("frightened") && current.spellConditions?.find(({ spell }) => spell === "fear");
+  const fear = combatConditions(current).includes("frightened") && current.spellConditions?.find(({ spell, condition }) =>
+    spell === "fear" || (spell === "eyebite" && condition === "frightened"));
   if (state.turn?.turnedUndeadFlight && !current.turnedUndead && !fear) return resolveTurnedUndeadTurn(state, current, rng);
 
   const upright = standUp(state, current);

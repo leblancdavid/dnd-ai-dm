@@ -28,7 +28,8 @@ export function playerCombat(combat: CombatState | null): CombatState | null {
 
 const isEnemyId = (value: unknown) => typeof value === "string" && value.startsWith("monster_");
 const privateFields = new Set(["combat", "encounter", "added", "monsterKind", "targetAc", "defeatedXp", "defenders",
-  "auguryReading", "divinationReading", "communeSilent", "sendingDelivered", "influenceOutcome", "influence", "affectedNames", "truthBoundNames"]);
+  "auguryReading", "divinationReading", "communeSilent", "sendingDelivered", "influenceOutcome", "influence", "affectedNames", "truthBoundNames",
+  "environmentOutcome", "demiplaneId", "planarOutcome", "planar", "chestState", "dreamStatus", "recoveryOutcome"]);
 const targetStats = new Set(["hp", "maxHp", "targetHp", "targetMaxHp", "save", "opposition", "fortitude", "concentration", "absorbed"]);
 
 function privateConstruction(value: unknown): boolean {
@@ -36,9 +37,21 @@ function privateConstruction(value: unknown): boolean {
   return value.spell === "arcane_lock" || value.spell === "magic_mouth";
 }
 
+function privateRecovery(value: unknown): boolean {
+  return Boolean(value && typeof value === "object" && "spell" in value && value.spell === "faithful_hound");
+}
+
 export function playerExplorationSpell(effect: ExplorationSpellEffect): ExplorationSpellEffect {
   return { ...effect, influence: undefined, affectedNames: undefined, truthBoundNames: undefined,
+    environment: privateEnvironment(effect.environment) ? undefined : effect.environment, demiplaneId: undefined,
+    planar: undefined, chestState: undefined, dreamStatus: undefined,
+    recovery: privateRecovery(effect.recovery) ? undefined : effect.recovery,
     construction: privateConstruction(effect.construction) ? undefined : effect.construction };
+}
+
+function privateEnvironment(value: unknown): boolean {
+  return Boolean(value && typeof value === "object" && "spell" in value &&
+    (value.spell === "guards_and_wards" || value.spell === "demiplane" || value.spell === "mirage_arcane" || value.spell === "magnificent_mansion"));
 }
 
 function publicResult(value: unknown, enemyTarget: boolean): unknown {
@@ -48,7 +61,8 @@ function publicResult(value: unknown, enemyTarget: boolean): unknown {
   const enemy = enemyTarget || isEnemyId(row.targetId);
   return Object.fromEntries(Object.entries(row)
     .filter(([key, child]) => !privateFields.has(key) && !(enemy && targetStats.has(key)) &&
-      !(key === "construction" && privateConstruction(child)))
+       !(key === "construction" && privateConstruction(child)) && !(key === "environment" && privateEnvironment(child)) &&
+       !(key === "recovery" && privateRecovery(child)))
     .map(([key, child]) => [key, publicResult(child, enemy)]));
 }
 
@@ -58,11 +72,15 @@ export function playerToolEvent(event: ToolEvent): ToolEvent {
   const enemyTarget = isEnemyId(input?.targetId ?? rulingDamage?.targetId);
   const exploration = input?.explorationSpell as Record<string, unknown> | undefined;
   const safeInput = exploration ? { ...input, explorationSpell: { ...exploration, influence: undefined,
+    planar: undefined,
+    recovery: privateRecovery(exploration.recovery) ? undefined : exploration.recovery,
+    environment: privateEnvironment(exploration.environment) ? undefined : exploration.environment,
     construction: privateConstruction(exploration.construction) ? undefined : exploration.construction } } : event.input;
   return {
     ...event,
     input: event.name === "start_combat" || event.name === "spawn_monster" || event.name === "activate_scene_ward" ||
-      event.name === "resolve_influence_spell" ? {} : safeInput,
+      event.name === "resolve_influence_spell" || event.name === "resolve_environment_spell" || event.name === "resolve_planar_spell" ||
+      event.name === "resolve_recovery_spell" ? {} : safeInput,
     result: publicResult(event.result, enemyTarget),
   };
 }
