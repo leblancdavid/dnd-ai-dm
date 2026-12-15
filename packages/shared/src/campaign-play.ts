@@ -473,15 +473,15 @@ export const DEFAULT_CAMPAIGN_DIFFICULTY: CampaignDifficulty = "standard";
 export const CAMPAIGN_DIFFICULTIES = {
   story: {
     label: "Story", heroDcModifier: -2, monsterDamagePercent: 75,
-    monsterTactics: "Enemies are less likely to spend recharge abilities and don't single out wounded or concentrating heroes.",
+    monsterTactics: "Enemies favor simpler attacks and use control spells and recharge powers more sparingly.",
   },
   standard: {
     label: "Standard", heroDcModifier: 0, monsterDamagePercent: 100,
-    monsterTactics: "Enemies weigh hit odds, vulnerable targets, and friendly fire.",
+    monsterTactics: "Enemies weigh attacks and special abilities against hit and save odds, vulnerable targets, and friendly fire.",
   },
   challenging: {
     label: "Challenging", heroDcModifier: 2, monsterDamagePercent: 125,
-    monsterTactics: "Enemies press openings, prioritizing chances to down heroes or break concentration.",
+    monsterTactics: "Enemies make greater use of control and recharge powers and press openings to down heroes or break concentration.",
   },
 } satisfies Record<CampaignDifficulty, { label: string; heroDcModifier: number; monsterDamagePercent: number; monsterTactics: string }>;
 

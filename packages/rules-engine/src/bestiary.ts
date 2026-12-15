@@ -464,7 +464,7 @@ export const BESTIARY = {
     rangedAttack: { name: "Dagger", attackBonus: 4, damage: "1d4+2", damageType: "piercing", range: 20, longRange: 60 },
     saves: { dex: 2, con: 1, wis: 1, cha: 2 },
     spellcasting: { level: 4, modifier: 1, dc: 11, attackBonus: 3, slots: [4, 3], prepared: ["shield_of_faith", "inflict_wounds", "sacred_flame", "hold_person"] },
-    blurb: "Makes two melee dagger attacks and casts Inflict Wounds, Sacred Flame, or Shield of Faith.",
+    blurb: "Makes two melee dagger attacks and casts Hold Person, Inflict Wounds, Sacred Flame, or Shield of Faith.",
   },
   dire_wolf: {
     keenSenses: ["hearing", "smell"],

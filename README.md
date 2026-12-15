@@ -121,11 +121,12 @@ invent a roll or quietly heal a character.
   character sheets stay in place.
 - **Combat** — server-rolled initiative, rounds, damage/heal, conditions, downed
   characters, victory/defeat and manual end-combat. **The rules engine runs enemy
-  tactics**: it weighs hit odds, cover, opportunities to down a hero or disrupt
-  concentration, and the risk of friendly fire. The server rolls and resolves
-  the chosen action automatically; no model call is needed. Story enemies use
-  recharge powers more sparingly, while Challenging enemies put more pressure
-  on vulnerable heroes.
+  turns** for creatures and named NPCs using their stat blocks. It weighs attacks
+  and supported abilities against hit and save odds, cover, and friendly fire.
+  Story enemies lean toward basic attacks; Standard enemies use special abilities
+  when they look worthwhile; Challenging enemies put more weight on control
+  powers and chances to down a hero or break concentration. The server rolls and
+  resolves the choice automatically.
 - **Monster stat blocks** — monsters in the initiative panel carry their attack
   bonus, damage dice, saving throws, XP and a one-line description, sourced from
   the shared bestiary. The host's summon panel and the DM prompt use the same

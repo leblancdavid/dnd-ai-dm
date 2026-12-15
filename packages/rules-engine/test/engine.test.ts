@@ -2874,6 +2874,43 @@ describe("supplies and tactical effects", () => {
     expect(fanatic?.state.combatants[0].monsterSlotsUsed).toEqual([0, 1]);
   });
 
+  it("weighs control spells against attacks according to difficulty and expected saves", () => {
+    const hero = { ...character, hp: 30, maxHp: 30 };
+    const ally = { ...hero, id: "second-hero" };
+    const combat = startCombat({
+      characters: [hero, ally], monsters: [{ kind: "cult_fanatic", name: "Prior Voss", count: 1 }],
+      rng: seq(0.8, 0.7, 0.99),
+    });
+    const saveModifier = (target: Combatant, ability: string) =>
+      ability === "wis" && target.id === hero.id ? 15 : 0;
+    const act = (difficulty: "story" | "standard" | "challenging", state = combat) =>
+      resolveMonsterTurn(state, seq(0), undefined, difficulty, undefined, saveModifier);
+
+    expect(act("story")?.spell?.spell).toBe("shield_of_faith");
+    for (const difficulty of ["standard", "challenging"] as const) {
+      const result = act(difficulty);
+      expect(result?.spell).toMatchObject({ spell: "hold_person", targetId: ally.id, condition: "paralyzed" });
+      expect(result?.log).toContain("Prior Voss");
+      expect(result?.state.combatants[0].monsterSlotsUsed).toEqual([0, 1]);
+    }
+    const solo = { ...combat, combatants: combat.combatants.filter(({ id }) => id !== hero.id) };
+    expect(act("standard", solo)?.spell).toMatchObject({ spell: "hold_person", targetId: ally.id });
+    const spent = { ...solo, combatants: [{ ...solo.combatants[0], monsterSlotsUsed: [0, 3] }, solo.combatants[1]] };
+    expect(act("challenging", spent)?.spell?.spell).toBe("shield_of_faith");
+  });
+
+  it("values a marginal control opportunity more on Challenging than on Standard", () => {
+    const combat = startCombat({
+      characters: [character], monsters: [{ kind: "cult_fanatic", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99),
+    });
+    const saveModifier = (_target: Combatant, ability: string) => ability === "wis" ? 8 : 0;
+    expect(resolveMonsterTurn(combat, seq(0), undefined, "standard", undefined, saveModifier)?.spell?.spell)
+      .toBe("shield_of_faith");
+    expect(resolveMonsterTurn(combat, seq(0), undefined, "challenging", undefined, saveModifier)?.spell?.spell)
+      .toBe("hold_person");
+  });
+
   it("applies Power Word Stun at the current HP threshold without an initial save", () => {
     const wizard = { ...character, className: "wizard" as const, level: 15 };
     const combat = startCombat({

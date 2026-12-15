@@ -2299,6 +2299,8 @@ describe("structured combat", () => {
       characters: [wizard], monsters: [{ kind: "cult_fanatic", count: 1 }],
       layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0,
     });
+    // The fanatic has already spent its Hold Person slots; exercise its ward and attack instead.
+    combat.combatants[0].monsterSlotsUsed = [0, 3];
     const { saveCombat } = await import("../src/db");
     saveCombat(host.state.campaign.id, combat);
     const attackNatural = wizard.ac - 2;
@@ -2310,7 +2312,7 @@ describe("structured combat", () => {
     assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
     const opened = await table(host.token);
     const attacker = opened.combat?.combatants.find(({ kind }) => kind === "monster");
-    assert.deepEqual(attacker?.monsterSlotsUsed, [1]);
+    assert.deepEqual(attacker?.monsterSlotsUsed, [1, 3]);
     assert.equal(attacker?.concentration?.spell, "shield_of_faith");
     assert.ok(opened.messages.some(({ toolEvents }) => toolEvents.some(({ name, input }) =>
       name === "cast_spell" && (input as { spell: string }).spell === "shield_of_faith")));
@@ -2325,7 +2327,7 @@ describe("structured combat", () => {
     const waiting = await table(owner.token);
     const pending = waiting.combat?.pendingShield;
     assert.deepEqual(pending?.monsterSpell, { key: "inflict_wounds", slotLevel: 1 });
-    assert.deepEqual((await table(host.token)).combat?.combatants.find(({ kind }) => kind === "monster")?.monsterSlotsUsed, [2]);
+    assert.deepEqual((await table(host.token)).combat?.combatants.find(({ kind }) => kind === "monster")?.monsterSlotsUsed, [2, 3]);
     assert.equal(rolls.length, 0);
 
     const backup = await api("GET", "/api/table/export", { token: host.token });
@@ -2344,7 +2346,7 @@ describe("structured combat", () => {
     })).status, 200);
     const after = await table(copy.token);
     assert.equal(after.characters[0].hp, wizard.hp - 3);
-    assert.deepEqual(after.combat?.combatants.find(({ kind }) => kind === "monster")?.monsterSlotsUsed, [2]);
+    assert.deepEqual(after.combat?.combatants.find(({ kind }) => kind === "monster")?.monsterSlotsUsed, [2, 3]);
     assert.ok(after.messages.some(({ content }) => /Inflict Wounds.*HIT for 3 damage/.test(content)));
     assert.deepEqual(rolls, []);
   });

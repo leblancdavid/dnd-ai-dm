@@ -2618,10 +2618,13 @@ function averageMonsterDamage(expression: string, difficulty?: CampaignDifficult
 }
 
 const monsterTactics = {
-  story: { finishing: 0, concentration: 0, recharge: 0.4 },
-  standard: { finishing: 6, concentration: 2, recharge: 0.85 },
-  challenging: { finishing: 10, concentration: 4, recharge: 1 },
-} satisfies Record<CampaignDifficulty, { finishing: number; concentration: number; recharge: number }>;
+  story: { finishing: 0, concentration: 0, recharge: 0.4, control: 0.4 },
+  standard: { finishing: 6, concentration: 2, recharge: 0.85, control: 1 },
+  challenging: { finishing: 10, concentration: 4, recharge: 1, control: 1.3 },
+} satisfies Record<CampaignDifficulty, { finishing: number; concentration: number; recharge: number; control: number }>;
+
+// Compare the value of denying a turn with the expected damage of an attack.
+const monsterSpellControlValue: Readonly<Record<string, number>> = { paralyzed: 24, stunned: 20 };
 
 function damageValue(target: Combatant, damage: number, tactics: (typeof monsterTactics)[CampaignDifficulty]): number {
   if (damage <= 0) return 0;
@@ -2736,7 +2739,8 @@ function chooseMonsterAction(
           combatSaveMode(target, "con", "poison"),
         )) : 0;
         const condition = attackAilment(target, option) ? 4 : sleepValue;
-        return chance * (damageValue(target, dealt, tactics) + knockdown + grab + condition + (charge && stats.pounce ? 3 : 0));
+        const control = knockdown + grab + condition + (charge && stats.pounce ? 3 : 0);
+        return chance * (damageValue(target, dealt, tactics) + tactics.control * control);
       };
       const followUpChance = stats.followUpOnHit ? d20SuccessChance(ac - weapon.attackBonus, mode, true) : 1;
       const score = scoreWeapon(weapon) * swings + followUpChance * following.reduce((sum, option) => sum + scoreWeapon(option), 0);
@@ -2749,14 +2753,23 @@ function chooseMonsterAction(
   const casting = stats.spellcasting;
   if (casting) {
     const options = monsterSpellOptions(state, monster, stats, targets);
-    const control = targets.length > 1 && options.find(({ spell, target }) =>
-      spell.condition && !combatTargetBlocker(state, monster, target, spell) &&
-      !combatConditions(target).includes(spell.condition.default));
-    if (control) return { target: control.target, cast: control, score: 0 };
+    const support = options.find(({ spell }) => spell.castingTime === "bonus action" || spell.resolution === "heal");
     for (const cast of options) {
       const { spell, target, slotLevel } = cast;
-      // Keep the stat block's support priorities: ward as a bonus action, heal injured allies.
-      if (spell.castingTime === "bonus action" || spell.resolution === "heal") return { target, cast, score: 0 };
+      if (spell.condition) {
+        const condition = spell.condition.default;
+        const value = monsterSpellControlValue[condition];
+        if (!value || !canConcentrate(target) || combatTargetBlocker(state, monster, target, spell) ||
+          monsterStats(target)?.conditionImmunities?.includes(condition)) continue;
+        const ability = spell.saveAbility;
+        const saveChance = !ability || spell.condition.startingHpLimit !== undefined || automaticallyFailsCombatSave(target, ability)
+          ? 0 : d20SuccessChance(casting.dc - (heroSaveModifier?.(target, ability) ?? 0) - auraOfProtectionBonus(state, target),
+            combatSaveMode(target, ability, "spell", false, condition));
+        const score = (1 - saveChance) * (tactics.control * value + (target.concentration ? tactics.concentration : 0));
+        if (score > (best?.score ?? 0)) best = { target, cast, score };
+        continue;
+      }
+      if (spell.castingTime === "bonus action" || spell.resolution === "heal") continue;
       if (cast.originId && spell.saveAbility) {
         const area = spellAreaTargets(state, cast.originId, spell);
         const ability = spell.saveAbility;
@@ -2783,8 +2796,8 @@ function chooseMonsterAction(
         if (score > (best?.score ?? 0)) best = { target, cast, score };
         continue;
       }
-      if (spell.resolution === "kill" || spell.key === "power_word_stun") {
-        const score = spell.resolution === "kill" ? damageValue(target, target.hp, tactics) : conditionBreathValue.paralyzing_breath;
+      if (spell.resolution === "kill") {
+        const score = damageValue(target, target.hp, tactics);
         if (score > (best?.score ?? 0)) best = { target, cast, score };
         continue;
       }
@@ -2808,6 +2821,8 @@ function chooseMonsterAction(
       // On a tie, save the slot and use the free attack.
       if (score > (best?.score ?? 0)) best = { target, cast, score };
     }
+    // A worthwhile control spell can take priority over a ward that would block its casting this turn.
+    if (support && !best?.cast?.spell.condition) return { target: support.target, cast: support, score: 0 };
   }
 
   if ((stats.breathAfterMelee && best) || monster.breathSpent || !targets.length || (stats.breathNeedsFreeGrapple &&
@@ -2965,7 +2980,7 @@ function chooseMonsterBreath(
       let value: number;
       if (breath.effect) {
          const applies = !immuneToBreathEffect(target, breath.effect, breath.magical) && !combatConditions(target).includes(breathConditions[breath.effect]);
-        value = applies ? (1 - saveChance) * conditionBreathValue[breath.effect] : 0;
+        value = applies ? (1 - saveChance) * conditionBreathValue[breath.effect] * tactics.control : 0;
       } else if (breath.pushFeet) {
         const push = pushFromArea(state, monster, target, toward ?? aim.zoneId ?? "", breath.pushFeet);
         value = push ? (1 - saveChance) * push.feet / 2 : 0;

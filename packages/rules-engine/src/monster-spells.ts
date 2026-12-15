@@ -67,7 +67,8 @@ export function monsterSpellOptions(
       for (const target of heroes.filter((target) => target.hp <= 100 && target.deathWardExpiresRound === undefined && reachable(target))) {
         options.push({ spell, target, slotLevel });
       }
-    } else if (spell.group?.kind === "darts" || spell.resolution === "attack" || spell.resolution === "save" || (spell.condition && !caster.concentration)) {
+    } else if (spell.group?.kind === "darts" || spell.resolution === "attack" || spell.resolution === "save" ||
+      (spell.condition && (!spell.concentration || !caster.concentration))) {
       for (const target of heroes.filter(reachable)) {
         if (spell.condition?.startingHpLimit !== undefined && target.hp > spell.condition.startingHpLimit) continue;
         options.push({ spell, target, slotLevel });
