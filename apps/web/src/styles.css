@@ -470,6 +470,14 @@ button:disabled {
   margin: 8px 0 16px;
 }
 
+.campaign-hook-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 16px;
+  color: var(--text-soft);
+}
+
 .campaign-party-range {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

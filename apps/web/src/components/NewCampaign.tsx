@@ -22,7 +22,7 @@ import { toStoredSession } from "../session";
 import { api } from "../api";
 import Brand from "./Brand";
 import ThemeSelect from "./ThemeSelect";
-import { ATMOSPHERE_IDEAS, CAMPAIGN_TEMPLATE_GROUPS, CAMPAIGN_TEMPLATES } from "./campaign-templates";
+import { ATMOSPHERE_IDEAS, CAMPAIGN_TEMPLATE_GROUPS, CAMPAIGN_TEMPLATES, SETTING_IDEAS } from "./campaign-templates";
 
 interface Props {
   onCreated: (session: StoredSession) => void;
@@ -48,11 +48,63 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+interface BriefFieldProps {
+  label: "Setting" | "Atmosphere";
+  value: string;
+  ideas: string[];
+  templateValue?: string;
+  onChange: (value: string) => void;
+}
+
+function BriefField({ label, value, ideas, templateValue, onChange }: BriefFieldProps) {
+  const [editingCustom, setEditingCustom] = useState(false);
+  const custom = editingCustom || (value !== "" && value !== templateValue && !ideas.includes(value));
+  const fieldName = label.toLowerCase();
+
+  return (
+    <>
+      <label className="field">
+        <span>{label}{!templateValue && " (optional)"}</span>
+        <select
+          value={custom ? CUSTOM_SCENARIO : value}
+          onChange={(event) => {
+            const selected = event.target.value;
+            setEditingCustom(selected === CUSTOM_SCENARIO);
+            if (selected !== CUSTOM_SCENARIO) onChange(selected);
+          }}
+          required={!!templateValue}
+        >
+          <option value="" disabled={!!templateValue}>
+            {templateValue ? `Choose a ${fieldName}` : "Let the DM decide"}
+          </option>
+          {templateValue && <option value={templateValue}>Template: {templateValue}</option>}
+          {ideas.filter((idea) => idea !== templateValue).map((idea) => (
+            <option key={idea} value={idea}>{idea}</option>
+          ))}
+          <option value={CUSTOM_SCENARIO}>Custom {fieldName}…</option>
+        </select>
+      </label>
+      {custom && (
+        <label className="field">
+          <span>Custom {fieldName}</span>
+          <input
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            maxLength={80}
+            required={!!templateValue}
+          />
+        </label>
+      )}
+    </>
+  );
+}
+
 export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [name, setName] = useState("");
   const [template, setTemplate] = useState(randomTemplate);
   const [isCustom, setIsCustom] = useState(false);
   const [customBrief, setCustomBrief] = useState({ setting: "", tone: "", premise: "" });
+  const [showHook, setShowHook] = useState(false);
   const [dmName, setDmName] = useState("");
   const [length, setLength] = useState<(typeof CAMPAIGN_LENGTHS)[number]>("one-off");
   const [oneOffHours, setOneOffHours] = useState(DEFAULT_ONE_OFF_HOURS);
@@ -70,6 +122,8 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
     ? Math.min(75, CREATION_PROGRESS.drafting.percent + draftTime)
     : progress?.percent;
   const brief = isCustom ? customBrief : template;
+  const scenarioId = isCustom ? CUSTOM_SCENARIO : template.id;
+  const templateDefaults = isCustom ? undefined : CAMPAIGN_TEMPLATES.find(({ id }) => id === template.id);
 
   const updateBrief = (field: "setting" | "tone" | "premise", value: string) => {
     if (isCustom) {
@@ -80,6 +134,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   };
 
   const selectTemplate = (id: string) => {
+    setShowHook(false);
     if (id === CUSTOM_SCENARIO) {
       setIsCustom(true);
       return;
@@ -163,14 +218,14 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           <p className="eyebrow">New campaign</p>
           <h1>Forge a world</h1>
           <p className="lede small">
-            Prepare the whole campaign before play. Review the private plan
-            from the host console before sharing the join code.
+            Prepare the whole campaign before play. If you’re also playing, you can leave the hook hidden
+            and skip the private plan in the host console.
           </p>
 
           <div className="campaign-template-picker">
             <label className="field">
               <span>Scenario template</span>
-              <select value={isCustom ? CUSTOM_SCENARIO : template.id} onChange={(event) => selectTemplate(event.target.value)}>
+              <select value={scenarioId} onChange={(event) => selectTemplate(event.target.value)}>
                 <option value={CUSTOM_SCENARIO}>Custom scenario</option>
                 {CAMPAIGN_TEMPLATE_GROUPS.map((group) => (
                   <optgroup key={group.name} label={group.name}>
@@ -182,10 +237,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             <button
               type="button"
               className="ghost-button"
-              onClick={() => {
-                setTemplate(randomTemplate(template.id));
-                setIsCustom(false);
-              }}
+              onClick={() => selectTemplate(randomTemplate(template.id).id)}
             >
               Surprise me
             </button>
@@ -195,45 +247,44 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               : "Use this springboard as written, or change the setting, atmosphere, and opening hook."}
           </p>
 
-          <label className="field">
-            <span>Setting{isCustom && " (optional)"}</span>
-            <input
-              value={brief.setting}
-              onChange={(event) => updateBrief("setting", event.target.value)}
-              maxLength={80}
-              required={!isCustom}
-            />
-          </label>
+          <BriefField
+            key={`${scenarioId}-setting`}
+            label="Setting"
+            value={brief.setting}
+            ideas={SETTING_IDEAS}
+            templateValue={templateDefaults?.setting}
+            onChange={(value) => updateBrief("setting", value)}
+          />
+          <BriefField
+            key={`${scenarioId}-atmosphere`}
+            label="Atmosphere"
+            value={brief.tone}
+            ideas={ATMOSPHERE_IDEAS}
+            templateValue={templateDefaults?.tone}
+            onChange={(value) => updateBrief("tone", value)}
+          />
 
-          <label className="field">
-            <span>Atmosphere{isCustom && " (optional)"}</span>
-            <input
-              value={brief.tone}
-              onChange={(event) => updateBrief("tone", event.target.value)}
-              list="atmosphere-ideas"
-              maxLength={80}
-              required={!isCustom}
-            />
-            <datalist id="atmosphere-ideas">
-              {ATMOSPHERE_IDEAS.map((idea) => (
-                <option key={idea} value={idea} />
-              ))}
-            </datalist>
-          </label>
-
-          <label className="field">
-            <span>{isCustom ? "Custom scenario prompt" : "Story brief (optional)"}</span>
-            <textarea
-              value={brief.premise}
-              onChange={(event) => updateBrief("premise", event.target.value)}
-              rows={isCustom ? 5 : 4}
-              maxLength={isCustom ? MAX_SCENARIO_PROMPT_LENGTH : 500}
-              required={isCustom}
-              placeholder={isCustom
-                ? "Where does the party begin? What is changing, and what should the adventure feel like?"
-                : "Private notes for the GM: where play begins, what's behind the trouble, and what choices might follow…"}
-            />
-          </label>
+          {!isCustom && (
+            <label className="campaign-hook-toggle">
+              <input type="checkbox" checked={showHook} onChange={(event) => setShowHook(event.target.checked)} />
+              Show campaign hook and story details (spoilers)
+            </label>
+          )}
+          {(isCustom || showHook) && (
+            <label className="field">
+              <span>{isCustom ? "Custom scenario prompt" : "Story brief (optional)"}</span>
+              <textarea
+                value={brief.premise}
+                onChange={(event) => updateBrief("premise", event.target.value)}
+                rows={isCustom ? 5 : 4}
+                maxLength={isCustom ? MAX_SCENARIO_PROMPT_LENGTH : 500}
+                required={isCustom}
+                placeholder={isCustom
+                  ? "Where does the party begin? What is changing, and what should the adventure feel like?"
+                  : "Private notes for the GM: where play begins, what's behind the trouble, and what choices might follow…"}
+              />
+            </label>
+          )}
 
           <label className="field">
             <span>Campaign length</span>

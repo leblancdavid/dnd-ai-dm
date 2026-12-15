@@ -23,6 +23,70 @@ const templateGroups: { name: string; templates: CampaignTemplateDraft[] }[] = [
         progression: "Align the relay, choose how to defend it, then test it. The spirit attacks the beam before the relay cuts off its food.",
         payoff: "Recover the star to power the relay, warm the hearths, and guide the sleigh. Show Pip moving again.",
       },
+      {
+        id: "midnight-sleigh-express", name: "The Midnight Sleigh Express",
+        setting: "A mountain railway that delivers Christmas parcels by starlight", tone: "Swashbuckling and bold",
+        opening: "On Christmas Eve, the lead sleigh vanishes into a tunnel and its bell rings from the caboose.",
+        causeAndClues: "A retired switch spirit rerouted the train to a village dropped from the delivery map. Old gift tags and fresh runners' marks point to a forgotten siding.",
+        progression: "Find the siding before dawn. Decide whether to split the load for a risky shortcut or take everyone over the pass with the relief crew.",
+        payoff: "Show which parcels arrive and who puts the village back on the map.",
+      },
+      {
+        id: "gingerbread-uprising", name: "The Gingerbread Uprising",
+        setting: "A city square hosting a Christmas gingerbread fair", tone: "Playful and mischievous",
+        opening: "A gingerbread castle rolls off the judging table with the mayor's sash and barricades the ovens.",
+        causeAndClues: "Wish sugar brought the exhibits to life. Crumb tracks and the judges' menu show why the gingerbread folk fear the midnight tasting.",
+        progression: "Parley at the drawbridge. Offer the gingerbread folk a permanent home or move them before the judges storm the ovens.",
+        payoff: "Show what replaces the tasting and where the castle spends Christmas morning.",
+      },
+      {
+        id: "last-carol-at-frostgate", name: "The Last Carol at Frostgate",
+        setting: "A cliffside abbey where Christmas carols carry out to sea", tone: "Eerie and slow-burning",
+        opening: "A voice from an empty choir stall sings a verse no one remembers, and harbor lights go out.",
+        causeAndClues: "An omitted verse used to guide a ghost ship home. The scraped hymnbook and a sailor's grave marker preserve different lines of it.",
+        progression: "Rebuild the verse, then choose whether to sing it from the abbey for the ghosts or from a boat guiding the living fishing fleet.",
+        payoff: "Show who reaches the harbor and whose names the choir sings next year.",
+      },
+      {
+        id: "reindeer-on-strike", name: "The Reindeer Are on Strike",
+        setting: "A flying reindeer depot above a snow-covered forest", tone: "Fast and funny",
+        opening: "Minutes before launch, the reindeer lock the runway gates and start dueling with gift ribbons.",
+        causeAndClues: "A new route removed their rest stops. The flight chart and half-frozen feed buckets show which old stops can still be used.",
+        progression: "Negotiate a route before the depot manager sends clockwork substitutes into a squall. Choose which deliveries to make first with the rested team.",
+        payoff: "Show the first safe landing and the changes posted to next year's flight board.",
+      },
+      {
+        id: "gift-of-thaw", name: "The Gift of the Thaw",
+        setting: "A snowbound valley with a frozen orchard and a Christmas market", tone: "Intimate and bittersweet",
+        opening: "A wrapped gift at the market thaws every ornament nearby, but nobody can lift it.",
+        causeAndClues: "The orchard's winter guardian packed its spring warmth into a gift. The tag and a pattern of budding branches show where it expects the gift to go.",
+        progression: "Gain the guardian's trust. Choose between keeping the market's stranded families warm tonight and saving the orchard's warmth for the late frost.",
+        payoff: "Show who shares their hearth and what blooms when winter ends.",
+      },
+      {
+        id: "snow-globe-heist", name: "The Snow Globe Heist",
+        setting: "A Christmas market tucked inside a giant snow globe", tone: "Pulpy and fast-paced",
+        opening: "The market tilts, the gates vanish under drifting snow, and a huge hand reaches for the globe.",
+        causeAndClues: "A collector stole the globe and cracked its base. A snowfall pattern maps the crack, and a repair label identifies the seal that keeps the market inside.",
+        progression: "Follow the crack to the winding key. Choose to turn the globe upright from within or send someone out to bargain while the collector winds it faster.",
+        payoff: "Show where the market settles and whether it opens on Christmas morning.",
+      },
+      {
+        id: "twelve-nights-of-christmas", name: "The Twelve Nights That Wouldn't End",
+        setting: "A riverside village lit by floating Christmas candles", tone: "Dreamlike and surreal",
+        opening: "At midnight the same Christmas toast begins again, but a candle drifts farther downstream.",
+        causeAndClues: "The lamplighter made a wish to keep a farewell from coming. The changing candle stubs and a letter with unwritten lines mark what the loop hasn't reset.",
+        progression: "Help finish the farewell, then decide whether to break the loop at once or spend one last repeat helping the people who missed their goodbyes.",
+        payoff: "Show what changes when morning finally comes.",
+      },
+      {
+        id: "nutcracker-night-watch", name: "The Nutcracker Night Watch",
+        setting: "A toy workshop where carved figures wake at midnight on Christmas Eve", tone: "Heroic and hopeful",
+        opening: "Nutcracker sentries ring the alarm when the mice carry off the workshop's last bundle of gifts.",
+        causeAndClues: "A blocked chimney route left the mice's own parcels undelivered. Tiny delivery slips and soot prints map a way through the workshop walls.",
+        progression: "Open a route before the sentries march. Negotiate a shared delivery run or escort the mice through the walls while the sentries guard the main floor.",
+        payoff: "Show the first gifts reaching both sides and who takes the next watch together.",
+      },
     ],
   },
   {
@@ -307,9 +371,20 @@ export const CAMPAIGN_TEMPLATE_GROUPS = templateGroups.map(({ name, templates })
 
 export const CAMPAIGN_TEMPLATES = CAMPAIGN_TEMPLATE_GROUPS.flatMap(({ templates }) => templates);
 
+export const SETTING_IDEAS = [
+  "A bustling market town", "A coastal port", "A desert oasis", "A floating city",
+  "A forest village", "A frontier outpost", "A jungle citadel", "A lakeside resort",
+  "A magical academy", "A mining town", "A mountain pass", "A remote island",
+  "A remote monastery", "A riverside settlement", "A ship at sea", "A snowbound village",
+  "A sprawling capital", "A traveling caravan", "A winter festival", "An enchanted marsh",
+  "An icy tundra", "An isolated manor", "An underground city", "Ancient ruins in the wilderness",
+];
+
 export const ATMOSPHERE_IDEAS = [
-  "Bright and adventurous", "Cozy and low-stakes", "Darkly comic", "Dreamlike and surreal",
-  "Eerie and slow-burning", "Gothic and mournful", "Grim and dangerous", "Heroic and hopeful",
-  "Intimate and bittersweet", "Playful and mischievous", "Pulpy and fast-paced", "Quietly haunting",
-  "Swashbuckling and bold", "Tense and political", "Whimsical and strange", "Wondrous and mythic",
+  "Bright and adventurous", "Competitive and lighthearted", "Cozy and low-stakes", "Darkly comic",
+  "Dreamlike and surreal", "Eerie and slow-burning", "Fast and funny", "Festive and heartfelt",
+  "Folksy and warm", "Gothic and mournful", "Grim and dangerous", "Heroic and hopeful",
+  "Intimate and bittersweet", "Noir and investigative", "Playful and mischievous", "Pulpy and fast-paced",
+  "Quietly haunting", "Romantic and dramatic", "Somber and reflective", "Swashbuckling and bold",
+  "Tense and political", "Triumphant and celebratory", "Whimsical and strange", "Wondrous and mythic",
 ];
