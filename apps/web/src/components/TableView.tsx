@@ -13,6 +13,7 @@ import {
   STORY_PAGE_SIZE,
   StoryDetailSchema,
   StoryLanguageSchema,
+  automaticReadyDistance,
   defaultNarratorVoice,
   isNarratorVoice,
   narratorVoiceGroups,
@@ -56,6 +57,7 @@ import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
 import CombatActionsPanel, { type CombatTargetPreview } from "./CombatActionsPanel";
+import { canReact, canReleaseReadiedSpell, readiedAction } from "@dnd/rules-engine";
 import CombatPartyStatus from "./CombatPartyStatus";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
@@ -731,6 +733,10 @@ export default function TableView({ session, onLeave }: Props) {
 
   const isDm = state.me.role === "dm";
   const combat = state.combat?.active ? state.combat : null;
+  const readiedActors = combat?.combatants.flatMap((actor) => {
+    const ready = readiedAction(actor);
+    return ready && !actor.withdrawn ? [{ actor, ready }] : [];
+  }) ?? [];
   const current = combat && currentCombatant(combat);
   const waitingForInitiative = combat?.combatants.filter(({ awaitingInitiative }) => awaitingInitiative) ?? [];
   const initiativePending = waitingForInitiative.length > 0;
@@ -1723,7 +1729,26 @@ export default function TableView({ session, onLeave }: Props) {
                </header>
              )}
              {narrationControls}
-            {campaignResult}
+             {campaignResult}
+              {combat && readiedActors.length > 0 && (
+                <section className="combat-actions" aria-label="Readied actions">
+                  <strong>Readied actions</strong>
+                  {readiedActors.map(({ actor, ready }) => {
+                    const held = actor.concentration?.readiedTrigger ? actor.concentration : undefined;
+                    const action = held ? `holds ${SPELLS[held.spell].name}` : actor.readiedMove ? "readies movement" : "readies an attack";
+                    return <div key={actor.id}>
+                      <p>{actor.name} {action}: {ready.trigger}</p>
+                      {automaticReadyDistance(ready)
+                        ? <p className="small">Automatic trigger</p> : <button type="button" className="ghost-button"
+                        disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack || combat.timeStop || proposal) ||
+                          !(held ? canReleaseReadiedSpell(combat, actor) : canReact(actor))}
+                       onClick={() => void runControl(() => api.confirmReadyTrigger(session.token, actor.id))}>
+                       Confirm trigger for {actor.name}
+                      </button>}
+                    </div>;
+                  })}
+               </section>
+             )}
             {!resolving && pendingReaction && reactionTarget && isDm && !ownsReaction && (
               <AttackReactionPanel
                 key={pendingReaction.id}

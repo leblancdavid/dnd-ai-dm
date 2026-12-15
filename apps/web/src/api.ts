@@ -534,6 +534,8 @@ export const api = {
 
   requestCombatSave: (token: string, input: RequestCombatSaveInput) =>
     request<{ ok: boolean }>("/api/table/combat/saves", { method: "POST", body: JSON.stringify(input) }, token),
+  confirmReadyTrigger: (token: string, targetId: string) =>
+    request<{ ok: boolean }>("/api/table/combat/ready-trigger", { method: "POST", body: JSON.stringify({ targetId }) }, token),
 
   updateCombatVulnerability: (token: string, input: CombatVulnerabilityInput) =>
     request<{ ok: boolean }>("/api/table/combat/vulnerabilities", { method: "POST", body: JSON.stringify(input) }, token),

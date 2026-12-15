@@ -193,6 +193,7 @@ import {
   resolveAmbush,
   resolveCombatDeathSave,
   resolvePlayerMove,
+  resolveReadiedMove,
   resolveRetreat,
   resolveSurprisedTurn,
   recoverOnInitiative,
@@ -210,7 +211,6 @@ import {
   rollCantripSource,
   spendRollCantrip,
   resolveAttackReaction,
-  resolveCounterspellReaction,
   counterspellSlots,
   rollDeathSave,
   rollEncounterLoot,
@@ -306,7 +306,12 @@ import { playerCombat, playerExplorationSpell, playerMessage } from "./combat-vi
 import { prepareCombatTravel } from "./combat-travel";
 import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
-import { monsterStats, offerHellishRebuke, resolveMagicReaction } from "@dnd/rules-engine";
+import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
+  offerCounterspellPrompt, offerDamageEvents, offerDamageReactions, offerQueuedReady, prepareMagicReaction, readiedAction, resolveMagicReaction, resolveSpellRays,
+  resumeDamageStep, resumeLegendaryTurn, resumePlayerDeparture } from "@dnd/rules-engine";
+import { automaticReadyDistance, hasMultipleAutomaticReadyTriggers, readyTriggerDescription, type MagicReactionPrompt, type SpellRays } from "@dnd/shared";
+import type { PendingAttackReaction, ShieldCastPrompt } from "@dnd/shared";
+import { combatDamageOffer, heroAttackReaction } from "./combat-reactions";
 import { magicJarEffect } from "./planar-spells";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
@@ -1248,21 +1253,10 @@ function persistMonsterTurn(
   campaignId: string,
   combat: CombatState,
   result: MonsterTurnResult,
-  reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge" | "counterspell"; updatedCaster?: Character },
+  reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge" | "counterspell" | "hellish-rebuke" | "feather-fall";
+    updatedCaster?: Character; reactionSpellCaster?: Character },
 ): void {
-  const direct = result.action ? [{ sourceId: result.action.monsterId, targetId: result.action.targetId, damage: result.action.damage }] : [];
-  const spell = result.spell;
-  const breath = result.breath;
-  const strikes = [...direct, ...(spell ? (spell.targets ?? [{ targetId: spell.targetId, damage: spell.damage ?? 0 }])
-    .map(({ targetId, damage }) => ({ sourceId: spell.monsterId, targetId, damage })) : []),
-    ...(breath?.targets.map(({ targetId, damage }) => ({ sourceId: breath.monsterId, targetId, damage })) ?? []),
-    ...(result.legendaryAttacks?.map(({ action }) => ({ sourceId: action.monsterId, targetId: action.targetId, damage: action.damage })) ?? [])];
-  for (const { sourceId, targetId, damage } of strikes) {
-    const character = damage > 0 ? getCharacterById(targetId) : undefined;
-    if (!character?.playerId) continue;
-    result.state = offerHellishRebuke(combat, result.state, sourceId, targetId, character);
-    if (result.state.pendingReaction?.kind === "hellish-rebuke") break;
-  }
+  if (result.outcome === "ongoing") result = { ...result, state: offerQueuedReady(result.state) };
   const messages: ChatMessage[] = [];
   let reactionPrompt: ChatMessage | undefined;
   const saves = conditionSaveMessage(campaignId, result.conditionSaves);
@@ -1311,6 +1305,11 @@ function persistMonsterTurn(
       const { monsterId, ability, ...resolution } = result.breath;
       message.toolEvents.push({ name: "monster_breath", input: { monsterId, ability }, result: resolution });
     }
+    for (const { action } of result.opportunityAttacks ?? []) {
+      message.toolEvents.push({
+        name: "opportunity_attack", input: { attackerId: action.monsterId, targetId: action.targetId }, result: action,
+      });
+    }
     const pending = pendingCombatReaction(result.state);
     if (pending) reactionPrompt = message;
     if (pending?.kind === "shield" || pending?.kind === "uncanny-dodge") {
@@ -1322,10 +1321,10 @@ function persistMonsterTurn(
     }
     if (reaction) {
       message.toolEvents.push({
-        name: reaction.kind === "counterspell" ? "counterspell_reaction" : reaction.kind === "shield" ? "shield_reaction" : "uncanny_dodge_reaction",
+        name: `${reaction.kind.replaceAll("-", "_")}_reaction`,
         input: reaction.input,
         result: reaction.input.response === "cast"
-          ? { response: "cast", slotLevel: reaction.input.slotLevel, bonusAc: SHIELD_AC_BONUS }
+          ? { response: "cast", slotLevel: reaction.input.slotLevel, ...(reaction.kind === "shield" && { bonusAc: SHIELD_AC_BONUS }) }
           : { response: reaction.input.response, ...(reaction.kind === "counterspell" && result.counterspell) },
       });
     }
@@ -1343,6 +1342,7 @@ function persistMonsterTurn(
   }
   inTransaction(() => {
     if (reaction?.updatedCaster) updateCharacter(reaction.updatedCaster);
+    if (reaction?.reactionSpellCaster) updateCharacter(reaction.reactionSpellCaster);
     persistCombat(campaignId, result.state);
     for (const message of messages) insertCombatMessage(message, combat, message !== reactionPrompt);
   });
@@ -1386,10 +1386,124 @@ function heroCombatSave(target: CombatState["combatants"][number], ability: Abil
 }
 
 function offerHeroAttackReaction(target: CombatState["combatants"][number]) {
-  const character = getCharacterById(target.id);
-  if (!character?.playerId) return undefined;
-  if (character.className === "rogue" && character.level >= 5) return "uncanny-dodge" as const;
-  return !target.antimagicSuppressed && shieldSpellSlots(character).length > 0 ? "shield" as const : undefined;
+  return heroAttackReaction(target, getCharacterById(target.id));
+}
+const offerHeroDamageReaction = combatDamageOffer(getCharacterById);
+const advanceTableTurn = (campaignId: string, combat: CombatState) => advanceTurn(combat, undefined,
+  getCampaignPlay(campaignId).session.difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
+
+function resumeHeroRays(
+  state: CombatState, cast: SpellRays, casterId: string, difficulty: ReturnType<typeof getCampaignPlay>["session"]["difficulty"],
+  defended?: Parameters<typeof resolveSpellRays>[7],
+): MonsterTurnResult {
+  const character = getCharacterById(casterId);
+  if (!character || (!cast.readied && currentCombatant(state)?.id !== casterId)) return resumeDamageStep(state, undefined);
+  const rays = resolveSpellRays(state, character, cast, (target, ability) => target.kind === "monster"
+    ? monsterStats(target)?.saves?.[ability] ?? 0 : heroCombatSave(target, ability), undefined, offerHeroAttackReaction, offerHeroDamageReaction, defended);
+  const downed = currentCombatant(rays.state)?.hp === 0 && (!cast.readied || (currentCombatant(state)?.hp ?? 0) > 0);
+  const result = pendingCombatReaction(rays.state) ? { state: rays.state, outcome: "ongoing" as const, action: null }
+    : resumeDamageStep(rays.state, downed ? { kind: "advance" } : undefined, undefined, difficulty, heroCombatSave,
+      offerHeroAttackReaction, offerHeroDamageReaction);
+  return { ...result, log: [...rays.targets.map(({ summary }) => summary), rays.reactionLog].filter(Boolean).join(" ") || null };
+}
+
+function resumeMagicResponse(
+  state: CombatState, prompt: MagicReactionPrompt, difficulty: ReturnType<typeof getCampaignPlay>["session"]["difficulty"],
+): MonsterTurnResult {
+  const continuation = prompt.kind === "hellish-rebuke" ? prompt.continuation : undefined;
+  const sourceId = prompt.kind === "hellish-rebuke" ? prompt.attackerId : "";
+  let next = state;
+  if (prompt.kind === "hellish-rebuke") {
+    if (prompt.remainingTargets?.length) next = offerDamageReactions(state, sourceId, prompt.remainingTargets, getCharacterById, continuation);
+    else if (prompt.remainingDamage?.length) next = offerDamageEvents(state,
+      prompt.remainingDamage.map((event) => ({ ...event, damage: 1 })), offerHeroDamageReaction, continuation);
+  }
+  if (pendingCombatReaction(next)) return { state: next, outcome: "ongoing", action: null, log: null };
+  if (continuation?.kind === "departure") return resumePlayerDeparture(next, continuation.destination, undefined, difficulty,
+    heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
+  if (continuation?.kind === "after-legendary-attack") return resumeLegendaryTurn(next, sourceId, undefined, difficulty,
+    heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
+  if (continuation?.kind === "spell-rays") return resumeHeroRays(next, continuation.cast, sourceId, difficulty);
+  return resumeDamageStep(next, continuation, undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
+}
+
+function reactionDexteritySave(target: CombatState["combatants"][number]) {
+  return target.kind === "monster" ? monsterStats(target)?.saves?.dex ?? 0 : heroCombatSave(target, "dex");
+}
+
+function finishDefensiveReaction(auth: Auth, before: CombatState, combat: CombatState, pending: PendingAttackReaction | ShieldCastPrompt,
+  input: CombatReactionInput, response: "shield" | "uncanny-dodge" | "pass", updatedCaster?: Character, counter?: {
+    input: CombatReactionInput; summary: string; result: NonNullable<MonsterTurnResult["counterspell"]>; updatedCaster?: Character;
+  },
+) {
+  const campaignId = auth.campaign.id;
+  const missiles = pending.kind === "magic-missile-shield" ? pending.heroCast : undefined;
+  const attack = pending.kind !== "magic-missile-shield" ? pending : undefined;
+  const kind = pending.kind === "magic-missile-shield" ? "shield" : pending.kind;
+  const interrupted = counter?.result.interrupted ?? false;
+  if (missiles || attack?.heroWeapon || attack?.heroSpell) {
+    const applied = applyAttackReaction(combat, response, interrupted);
+    const readied = attack?.heroSpell?.readied || missiles?.readied;
+    if (!applied || (!attack?.heroWeapon?.readied && !readied && currentCombatant(combat)?.id !== applied.attacker.id)) {
+      return { ok: false as const, error: "That reaction cannot be resolved." };
+    }
+    const finished = inTransaction(() => {
+      const party = getCharacters(campaignId).map((hero) => hero.id === counter?.updatedCaster?.id ? counter.updatedCaster : hero);
+      const context = createToolContext(auth.campaign, getPlayers(campaignId), party, auth.player,
+        applied.attacker.id, undefined, undefined, applied.state);
+      const tools = buildTools(context, undefined, false, {
+        weaponAttack: attack?.heroWeapon,
+        spellAttack: attack?.heroSpell,
+        releasedSpell: readied,
+        defendedAttack: attack && { attack: attack.attack, uncannyDodge: response === "uncanny-dodge" },
+        missileCast: missiles && { ...missiles, declined: [...missiles.declined, pending.targetId] },
+      });
+      const spell = attack?.heroSpell;
+      const result = missiles ? tools.cast_spell.resolve({
+        spell: missiles.wish ? "wish" : "magic_missile", wishDuplicate: missiles.wish ? "magic_missile" : undefined,
+        slotLevel: missiles.wish || pending.kind !== "magic-missile-shield" ? undefined : pending.slotLevel,
+        targetIds: missiles.targetIds,
+      }) : spell ? tools.cast_spell.resolve({
+        spell: spell.wish ? "wish" : spell.key, wishDuplicate: spell.wish ? spell.key : undefined,
+        slotLevel: spell.wish || spell.slotLevel === 0 ? undefined : spell.slotLevel, targetId: applied.target.id,
+      }) : tools.attack.resolve({ attackerId: applied.attacker.id, targetId: applied.target.id });
+      if (!result.ok) return result;
+      let state = offerQueuedReady(context.combat!);
+      if (state !== context.combat) saveCombat(campaignId, state);
+      const outcome = pendingCombatReaction(state) ? "ongoing" : combatOutcome(state);
+      const counterCaster = context.party.find(({ id }) => id === counter?.updatedCaster?.id);
+      for (const caster of [updatedCaster, counterCaster]) {
+        if (caster) updateCharacter({ ...getCharacterById(caster.id)!, slotsUsed: caster.slotsUsed });
+      }
+      const message: ChatMessage = { ...dmMessage(campaignId, [counter?.summary, applied.log, result.summary].filter(Boolean).join(" ")),
+        toolEvents: [{ name: spell || missiles ? "cast_spell" : "attack", input: { attackerId: applied.attacker.id, targetId: applied.target.id },
+          result: { ...result, ...(attack && { attackAlreadyRolled: true }) } },
+          { name: `${kind.replaceAll("-", "_")}_reaction`, input, result: { response, ...(counter && { interrupted }) } }] };
+      if (counter) message.toolEvents.push({ name: "counterspell_reaction", input: counter.input, result: counter.result });
+      const messages = [message];
+      if (outcome !== "ongoing") {
+        state = { ...state, active: false };
+        persistCombat(campaignId, state);
+        messages.push(combatOutcomeMessage(campaignId, outcome, state));
+      }
+      for (const entry of messages) insertCombatMessage(entry, before, entry !== message || (!state.turn?.pendingAttack && !pendingCombatReaction(state)));
+      return { ok: true as const, messages, state, outcome };
+    });
+    if (!finished.ok) return finished;
+    publishCombatMessages(campaignId, finished.messages, before, finished.state, finished.outcome);
+    return { ok: true as const };
+  }
+  const difficulty = getCampaignPlay(campaignId).session.difficulty;
+  const applied = attack?.heroRays ? applyAttackReaction(combat, response, interrupted) : undefined;
+  const result = attack?.heroRays ? applied && resumeHeroRays(applied.state, attack.heroRays, applied.attacker.id, difficulty,
+    { attack: attack.attack, uncannyDodge: response === "uncanny-dodge" })
+    : resolveAttackReaction(combat, response, undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction, interrupted);
+  if (!result) return { ok: false as const, error: "That reaction cannot be resolved." };
+  persistMonsterTurn(campaignId, before, { ...result, log: [counter?.summary, applied?.log, result.log].filter(Boolean).join(" "),
+    ...(counter && { counterspell: counter.result }) }, counter
+    ? { input: counter.input, kind: "counterspell", updatedCaster: counter.updatedCaster, reactionSpellCaster: updatedCaster }
+    : { input, kind, updatedCaster });
+  return { ok: true as const };
 }
 
 function offerHeroCounterspell(target: CombatState["combatants"][number]) {
@@ -1399,15 +1513,19 @@ function offerHeroCounterspell(target: CombatState["combatants"][number]) {
 }
 
 function resolveAutomaticTurn(campaignId: string, combat: CombatState) {
+  if (combat.turn?.legendaryReadyResumeIndex !== undefined) {
+    const resumed = advanceTableTurn(campaignId, combat);
+    return { ...resumed, action: null, log: resumed.reactionLog ?? null };
+  }
   const difficulty = getCampaignPlay(campaignId).session.difficulty;
-  const skipped = resolveSurprisedTurn(combat, undefined, difficulty, heroCombatSave);
+  const skipped = resolveSurprisedTurn(combat, undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
   if (skipped) return skipped;
   return resolveMonsterTurn(combat, undefined, offerHeroAttackReaction, difficulty, (hero) => {
     const character = getCharacterById(hero.id);
     if (!character?.playerId) return false;
     const weapon = characterWeapon(character);
     return !weapon.range && (!weapon.twoHanded || !combat.combatants.some(({ grapple }) => grapple?.sourceId === hero.id));
-  }, heroCombatSave, offerHeroCounterspell);
+  }, heroCombatSave, offerHeroCounterspell, offerHeroDamageReaction);
 }
 
 /**
@@ -1417,7 +1535,8 @@ async function runAutomaticTurns(campaignId: string, previousTurn?: string | nul
   const initial = getCombat(campaignId);
   const actor = initial && currentCombatant(initial);
   const handoff = initial?.active && previousTurn !== undefined && combatTurn(initial).id !== previousTurn;
-  if (!opening && !pendingCombatAftermath.has(campaignId) && !handoff &&
+  if (!opening && !pendingCombatAftermath.has(campaignId) && !handoff && !initial?.turn?.readyQueue &&
+    initial?.turn?.legendaryReadyResumeIndex === undefined &&
     actor?.kind !== "monster" && !actor?.surprised) return;
 
   const ownsTurn = !resolving.has(campaignId);
@@ -1436,9 +1555,16 @@ async function runAutomaticTurns(campaignId: string, previousTurn?: string | nul
     if (preceding && (handoff || !initial?.active || pendingCombatReaction(initial))) await preceding.done;
 
     for (let step = 0; step < limit; step += 1) {
-      const combat = getCombat(campaignId);
+      let combat = getCombat(campaignId);
       if (!combat?.active || pendingCombatReaction(combat)) return;
       if (pendingCombatTravel(combat).length) return;
+      const queued = offerQueuedReady(combat);
+      if (queued !== combat) {
+        saveCombat(campaignId, queued);
+        broadcastState(campaignId);
+        if (pendingCombatReaction(queued)) return;
+        combat = queued;
+      }
       const current = currentCombatant(combat);
       if (!current) return;
       const turnId = combatTurn(combat).id;
@@ -1450,8 +1576,8 @@ async function runAutomaticTurns(campaignId: string, previousTurn?: string | nul
         const playback = publishCombatAnnouncement(announcement);
         if (playback) await playback;
       }
-      if (current.kind !== "monster" && !current.surprised) return;
-      if (current.kind === "pc" && current.surprised) {
+      if (current.kind !== "monster" && !current.surprised && combat.turn?.legendaryReadyResumeIndex === undefined) return;
+      if (current.kind === "pc" && current.surprised && combat.turn?.legendaryReadyResumeIndex === undefined) {
         const character = getCharacterById(current.id);
         if (character?.playerId && canRageThroughSurprise(combat, current, character)) return;
       }
@@ -1506,6 +1632,7 @@ function removeCombatantById(
   if (!result.removed) return;
   persistCombat(campaignId, result.state);
   broadcastState(campaignId);
+  if (result.state.turn?.legendaryReadyResumeIndex !== undefined) void runAutomaticTurns(campaignId, combatTurn(combat).id);
   broadcastTurn(campaignId);
 }
 
@@ -2694,6 +2821,12 @@ function openSession(campaignId: string, play: CampaignPlay, pendingOpening: str
     resolving.delete(campaignId);
     broadcastTurn(campaignId);
   }).catch((error) => app.log.error(error, "Could not open the first decision"));
+  const restored = getCombat(campaignId);
+  if (restored?.turn?.legendaryReadyResumeIndex !== undefined && !pendingCombatReaction(restored)) {
+    const resume = () => runAutomaticTurns(campaignId, combatTurn(restored).id);
+    if (playback) void playback.then(resume).catch((error) => app.log.error(error, "Could not resume the combat handoff"));
+    else void resume();
+  }
   const [backdrop, hook] = pendingOpening.split(openingHookSeparator, 2);
   const setting = backdrop.split("**Opening scene**\n\n").at(-1);
   illustrateAutomatically(campaignId, opening.id, [setting, hook].filter(Boolean).join("\n\n"));
@@ -2781,8 +2914,8 @@ app.patch("/api/table/session", async (request, reply) => {
   if (play.session.status === "lobby") {
     if (status === "active") {
       const { pendingOpening } = play;
-      if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
-      openSession(campaignId, play, pendingOpening);
+       if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
+       openSession(campaignId, play, pendingOpening);
     }
     return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
   }
@@ -2823,7 +2956,10 @@ app.patch("/api/table/session", async (request, reply) => {
           decision.timer = { endsAt: Date.now() + decision.timer.remainingMs };
         }
         commitPlayUpdate(campaignId, updated, dmMessage(campaignId, `**Session ${number + 1} resumed.**\n\n${summary}`));
-        if (activeCombat?.combatants[activeCombat.turnIndex]?.surprised) await runAutomaticTurns(campaignId);
+         if (activeCombat?.turn?.readyQueue || activeCombat?.turn?.legendaryReadyResumeIndex !== undefined ||
+           activeCombat?.combatants[activeCombat.turnIndex]?.surprised) {
+           await runAutomaticTurns(campaignId);
+         }
         return playView(updated, auth.player.id, auth.player.role);
       } finally {
         releaseTurn(campaignId);
@@ -4608,6 +4744,28 @@ app.post("/api/table/combat/saves", async (request, reply) => {
   return { ok: true };
 });
 
+app.post("/api/table/combat/ready-trigger", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the host can confirm a readied trigger." });
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  const { targetId } = z.object({ targetId: z.string().min(1).max(200) }).parse(request.body);
+  const combat = getCombat(campaignId);
+  const actor = combat?.combatants.find(({ id }) => id === targetId);
+  const ready = actor && readiedAction(actor);
+  if (!combat?.active || resolving.has(campaignId) || pendingCombatReaction(combat) || combat.turn?.pendingAttack || combat.turn?.proposal ||
+    combat.timeStop || !actor?.playerId || !ready || automaticReadyDistance(ready) || !canReact(actor) ||
+    (ready.kind === "ready-spell" && !canReleaseReadiedSpell(combat, actor))) {
+    return reply.code(409).send({ error: "Choose an eligible hero with a readied action between combat rolls." });
+  }
+  saveCombat(campaignId, { ...combat, pendingReaction: { id: newId(), kind: ready.kind, targetId } });
+  broadcastState(campaignId);
+  broadcastTurn(campaignId);
+  return { ok: true };
+});
+
 app.post("/api/table/combat/reactions", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -4628,20 +4786,103 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
    if (character.playerId !== auth.player.id && !hostResponse) {
     return reply.code(403).send({ error: "Only this hero's owner can choose a response. The host can pass on reactions or roll required saves." });
   }
-  if (pending.kind === "hellish-rebuke" || pending.kind === "feather-fall") {
-    const resolved = resolveMagicReaction(combat, character, pending, input,
-      (target) => target.kind === "monster" ? monsterStats(target)?.saves?.dex ?? 0 : heroCombatSave(target, "dex"));
-    if (!resolved.ok) return reply.code(409).send({ error: resolved.error });
-    const outcome = combatOutcome(resolved.state);
-    const state = outcome === "ongoing" ? resolved.state : { ...resolved.state, active: false };
-    const messages = [dmMessage(campaignId, resolved.summary)];
-    if (outcome !== "ongoing") messages.push(combatOutcomeMessage(campaignId, outcome, state));
-    inTransaction(() => {
-      if (resolved.caster) updateCharacter(resolved.caster);
-      persistCombat(campaignId, state);
-      for (const message of messages) insertCombatMessage(message, combat);
+  if (pending.kind === "ready-move" && input.response === "ready-move") {
+    const actor = combat.combatants.find(({ id }) => id === pending.targetId);
+    if (!actor) return reply.code(409).send({ error: "The mover is no longer in combat." });
+    const difficulty = getCampaignPlay(campaignId).session.difficulty;
+    const result = resolveReadiedMove({ ...combat, pendingReaction: undefined }, actor, input.zoneIds ?? [input.zoneId], undefined,
+      difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
+    if (!result.ok) return reply.code(409).send({ error: result.error });
+    persistMonsterTurn(campaignId, combat, { ...result, action: null, opportunityAttacks: result.reactions });
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
+  }
+  if (pending.kind === "ready-attack" || pending.kind === "ready-move" || pending.kind === "ready-spell") {
+    if (input.response !== "pass" && !(pending.kind === "ready-attack" && input.response === "ready-attack") &&
+      !(pending.kind === "ready-spell" && input.response === "ready-spell")) {
+      return reply.code(409).send({ error: "Choose a response to the readied trigger or pass." });
+    }
+    const actor = combat.combatants.find(({ id }) => id === pending.targetId);
+    const heldSpell = actor?.concentration?.readiedTrigger ? actor.concentration : undefined;
+    if (!actor || !(pending.kind === "ready-attack" ? actor.readiedAttack : pending.kind === "ready-move" ? actor.readiedMove : heldSpell)) {
+      return reply.code(409).send({ error: "That action is no longer readied." });
+    }
+    const ready = { ...combat, pendingReaction: undefined };
+    const applied = inTransaction(() => {
+      let state: CombatState = ready;
+      let message = dmMessage(campaignId, `${actor.name} lets the trigger pass.`);
+      if (input.response === "ready-spell" && heldSpell) {
+        if (!canReleaseReadiedSpell(combat, actor)) return { ok: false as const, error: "That spell can no longer be released." };
+        const initial = { ...ready, combatants: ready.combatants.map((entry) => entry.id === actor.id
+          ? { ...entry, reactionSpent: true, concentration: undefined } : entry) };
+        const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player,
+          actor.id, undefined, undefined, initial);
+        const cast = { spell: heldSpell.spell, slotLevel: heldSpell.slotLevel, targetId: input.targetId, targetIds: input.targetIds };
+        const result = buildTools(context, undefined, false, { releasedSpell: true }).cast_spell.resolve(cast);
+        if (!result.ok) return result;
+        state = context.combat!;
+        message = { ...dmMessage(campaignId, result.summary), playerRollBy: actor.name,
+          toolEvents: [{ name: "cast_spell", input: cast, result }] };
+      } else if (input.response === "ready-attack") {
+        const initial = { ...ready, combatants: ready.combatants.map((entry) => entry.id === actor.id
+          ? { ...entry, readiedAttack: undefined } : entry) };
+        const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player,
+          actor.id, undefined, undefined, initial);
+        const tools = buildTools(context, undefined, false, { weaponAttack: { readied: true } });
+        const attack = { attackerId: actor.id, targetId: input.targetId, reason: "readied attack" };
+        const result = tools.attack.resolve(attack);
+        if (!result.ok) return result;
+        state = context.combat!;
+        message = { ...dmMessage(campaignId, result.summary), playerRollBy: actor.name,
+          toolEvents: [{ name: "attack", input: attack, result }] };
+      }
+      const promoted = offerQueuedReady(state);
+      if (input.response === "pass" || promoted !== state) saveCombat(campaignId, promoted);
+      state = promoted;
+      const nextPrompt = pendingCombatReaction(state);
+      const outcome = nextPrompt ? "ongoing" : combatOutcome(state);
+      const messages = [message];
+      if (outcome !== "ongoing") {
+        state = { ...state, active: false };
+        persistCombat(campaignId, state);
+        messages.push(combatOutcomeMessage(campaignId, outcome, state));
+      }
+      for (const entry of messages) insertCombatMessage(entry, combat, entry !== message || (input.response !== "pass" && !nextPrompt));
+      return { ok: true as const, messages, state, outcome, message };
     });
-     publishCombatMessages(campaignId, messages, combat, state, outcome);
+    if (!applied.ok) return reply.code(409).send({ error: applied.error });
+    publishCombatMessages(campaignId, applied.messages, combat, applied.state, applied.outcome);
+    broadcastPlayerRoll(applied.message);
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    const { id, toolEvents } = applied.message;
+    return { ok: true, turn: computeTurn(campaignId),
+      rollMessage: toolEvents.length ? { id, toolEvents: toolEvents.map((event) => playerToolEvent(event)) } : undefined };
+  }
+  if (pending.kind === "hellish-rebuke" || pending.kind === "feather-fall") {
+    if (input.response === "cast") {
+      const prepared = prepareMagicReaction(combat, character, pending, input);
+      if (!prepared.ok) return reply.code(409).send({ error: prepared.error });
+      const offered = offerCounterspellPrompt(combat, prepared.actor, {
+        spell: prepared.key, slotLevel: input.slotLevel, spellTargetId: pending.targetId,
+        magicCast: { prompt: pending, protectedIds: prepared.protectedIds && [...prepared.protectedIds] },
+      }, offerHeroCounterspell);
+      if (offered) {
+        persistMonsterTurn(campaignId, combat, offered);
+        broadcastState(campaignId);
+        broadcastTurn(campaignId);
+        return { ok: true, turn: computeTurn(campaignId) };
+      }
+    }
+    const resolved = resolveMagicReaction(combat, character, pending, input, reactionDexteritySave);
+    if (!resolved.ok) return reply.code(409).send({ error: resolved.error });
+    const difficulty = getCampaignPlay(campaignId).session.difficulty;
+    const result = resumeMagicResponse(resolved.state, pending, difficulty);
+    persistMonsterTurn(campaignId, combat, { ...result, log: [resolved.summary, result.log].filter(Boolean).join(" ") },
+      { input, kind: pending.kind, updatedCaster: resolved.caster });
     void runAutomaticTurns(campaignId, combatTurn(combat).id);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
@@ -4652,10 +4893,82 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       return reply.code(409).send({ error: "Choose whether to cast Counterspell or pass." });
     }
     const level = input.response === "counterspell" ? input.slotLevel : undefined;
-    const result = resolveCounterspellReaction(combat, character, level, undefined, offerHeroCounterspell,
-      offerHeroAttackReaction, getCampaignPlay(campaignId).session.difficulty, heroCombatSave);
-    if (!result) return reply.code(409).send({ error: "This Counterspell reaction is no longer available." });
-    persistMonsterTurn(campaignId, combat, result, { input, kind: pending.kind, updatedCaster: result.updatedCountercaster });
+    const chain = advanceCounterspellChain(combat, character, level, getCharacterById, offerHeroCounterspell);
+    if (!chain) return reply.code(409).send({ error: "This Counterspell reaction is no longer available." });
+    const { root, state, log, updatedCaster } = chain;
+    if (chain.waiting) {
+      persistMonsterTurn(campaignId, combat, { state, outcome: "ongoing", action: null, log },
+        { input, kind: "counterspell", updatedCaster });
+      broadcastState(campaignId);
+      broadcastTurn(campaignId);
+      return { ok: true, turn: computeTurn(campaignId) };
+    }
+    const counterspell = chain.result;
+    const difficulty = getCampaignPlay(campaignId).session.difficulty;
+    if (root.shieldCast) {
+      const caster = getCharacterById(root.attackerId);
+      const spent = caster && spendSpellSlot(caster, root.slotLevel);
+      if (!spent?.ok) return reply.code(409).send({ error: "The original Shield slot is unavailable." });
+      const shield = root.shieldCast;
+      const resolved = finishDefensiveReaction(auth, combat, { ...state, pendingReaction: shield }, shield,
+        { id: shield.id, response: "cast", slotLevel: root.slotLevel }, "shield", spent.character,
+        { input, summary: log, result: counterspell, updatedCaster });
+      if (!resolved.ok) return reply.code(409).send({ error: resolved.error });
+    } else if (root.magicCast) {
+      const caster = getCharacterById(root.attackerId);
+      const { prompt, protectedIds } = root.magicCast;
+      if (!caster) return reply.code(409).send({ error: "The original reaction caster is unavailable." });
+      const resolved = resolveMagicReaction({ ...state, pendingReaction: prompt }, caster, prompt,
+        { id: prompt.id, response: "cast", slotLevel: root.slotLevel, protectedIds }, reactionDexteritySave, undefined, counterspell.interrupted);
+      if (!resolved.ok) return reply.code(409).send({ error: resolved.error });
+      const result = resumeMagicResponse(resolved.state, prompt, difficulty);
+      persistMonsterTurn(campaignId, combat, { ...result, log: [log, resolved.summary, result.log].filter(Boolean).join(" "), counterspell },
+        { input, kind: "counterspell", updatedCaster, reactionSpellCaster: resolved.caster });
+    } else if (root.heroCast) {
+      const cast = root.heroCast;
+      const applied = inTransaction(() => {
+        const party = getCharacters(campaignId).map((hero) => hero.id === updatedCaster?.id ? updatedCaster : hero);
+        const context = createToolContext(auth.campaign, getPlayers(campaignId), party, auth.player,
+          root.attackerId, undefined, undefined, state);
+        const tools = buildTools(context, undefined, false, {
+          counteredCast: counterspell.interrupted ? "interrupted" : "continue",
+          spellAttack: { interactive: Boolean(cast.interactive) },
+          readySpell: cast.readyTrigger ? { trigger: cast.readyTrigger, enemyTurnWithinFeet: cast.readyEnemyTurnWithinFeet,
+            enemyEntersWithinFeet: cast.readyEnemyEntersWithinFeet, enemyCastsWithinFeet: cast.readyEnemyCastsWithinFeet,
+            enemyAttacksWithinFeet: cast.readyEnemyAttacksWithinFeet } : undefined,
+        });
+        const castInput = {
+          spell: root.spell, wishDuplicate: cast.duplicate, advantage: cast.advantage,
+          slotLevel: cast.duplicate || root.slotLevel === 0 ? undefined : root.slotLevel,
+          ...(!cast.readyTrigger && (cast.grouped ? { targetIds: cast.targetIds } : { targetId: cast.targetIds[0] })),
+        };
+        const result = tools.cast_spell.resolve(castInput);
+        if (!result.ok) return result;
+        const counterCaster = context.party.find(({ id }) => id === updatedCaster?.id);
+        if (counterCaster) updateCharacter({ ...getCharacterById(counterCaster.id)!, slotsUsed: counterCaster.slotsUsed });
+        let finished = context.combat!;
+        const prompt = pendingCombatReaction(finished);
+        const outcome = prompt ? "ongoing" : combatOutcome(finished);
+        const message: ChatMessage = { ...dmMessage(campaignId, [log, result.summary].filter(Boolean).join(" ")),
+          toolEvents: [{ name: "counterspell_reaction", input, result: counterspell }, { name: "cast_spell", input: castInput, result }] };
+        const messages = [message];
+        if (outcome !== "ongoing") {
+          finished = { ...finished, active: false };
+          persistCombat(campaignId, finished);
+          messages.push(combatOutcomeMessage(campaignId, outcome, finished));
+        }
+        for (const entry of messages) insertCombatMessage(entry, combat, entry !== message || (!prompt && !finished.turn?.pendingAttack));
+        return { ok: true as const, state: finished, outcome, messages };
+      });
+      if (!applied.ok) return reply.code(409).send({ error: applied.error });
+      publishCombatMessages(campaignId, applied.messages, combat, applied.state, applied.outcome);
+    } else {
+      const result = finishMonsterCounterspell(state, root, counterspell.interrupted, undefined, offerHeroAttackReaction,
+        difficulty, heroCombatSave, offerHeroDamageReaction);
+      if (!result) return reply.code(409).send({ error: "This cast is no longer available." });
+      persistMonsterTurn(campaignId, combat, { ...result, log: [log, result.log].filter(Boolean).join(" "), counterspell },
+        { input, kind: "counterspell", updatedCaster });
+    }
     void runAutomaticTurns(campaignId, combatTurn(combat).id);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
@@ -4746,7 +5059,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId), rollMessage: { id, toolEvents: auth.player.role === "dm" ? toolEvents : toolEvents.map((event) => playerToolEvent(event)) } };
   }
   const response = input.response === "cast" ? "shield" : input.response;
-  if (response !== "pass" && pending.kind !== response) {
+  const kind = pending.kind === "magic-missile-shield" ? "shield" : pending.kind;
+  if (response !== "pass" && kind !== response) {
     return reply.code(409).send({ error: "That reaction was not offered." });
   }
   let updatedCaster: Character | undefined;
@@ -4757,13 +5071,32 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const spent = spendSpellSlot(character, input.slotLevel);
     if (!spent.ok) return reply.code(409).send({ error: spent.error });
     updatedCaster = spent.character;
+    const shield = applyAttackReaction(combat, "shield");
+    if (!shield || (pending.kind !== "shield" && pending.kind !== "magic-missile-shield")) {
+      return reply.code(409).send({ error: "That Shield reaction cannot be resolved." });
+    }
+    const cast = {
+      spell: "shield", slotLevel: input.slotLevel, spellTargetId: character.id,
+      shieldCast: pending.kind === "magic-missile-shield" ? pending : { ...pending, kind: "shield" as const },
+    } as const;
+    const source = combat.combatants.find(({ id }) => id === character.id)!;
+    const offered = offerCounterspellPrompt({ ...combat, pendingShield: undefined }, source, cast, (candidate) => {
+      const observer = getCharacterById(candidate.id);
+      return Boolean(observer?.playerId && !candidate.antimagicSuppressed &&
+        counterspellResponseSlots(observer, { ...cast, attackerId: source.id }).length);
+    });
+    if (offered) {
+      persistMonsterTurn(campaignId, combat, offered);
+      broadcastState(campaignId);
+      broadcastTurn(campaignId);
+      return { ok: true, turn: computeTurn(campaignId) };
+    }
   }
   if (input.response === "uncanny-dodge" && (character.className !== "rogue" || character.level < 5)) {
     return reply.code(409).send({ error: "Uncanny Dodge requires a level 5 rogue." });
   }
-  const result = resolveAttackReaction(combat, response, undefined, getCampaignPlay(campaignId).session.difficulty, heroCombatSave);
-  if (!result) return reply.code(409).send({ error: "That reaction cannot be resolved." });
-  persistMonsterTurn(campaignId, combat, result, { input, kind: pending.kind, updatedCaster });
+  const result = finishDefensiveReaction(auth, combat, combat, pending, input, response, updatedCaster);
+  if (!result.ok) return reply.code(409).send({ error: result.error });
   void runAutomaticTurns(campaignId, combatTurn(combat).id);
   broadcastState(campaignId);
   broadcastTurn(campaignId);
@@ -4832,6 +5165,10 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   const combat = getCombat(campaignId);
   if (pendingCombatTravel(combat).length) return reply.code(409).send({ error: COMBAT_TRAVEL_PENDING });
   if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
+  if (combat?.turn?.legendaryReadyResumeIndex !== undefined) {
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
   const actor = combat ? currentCombatant(combat) : null;
   if (!combat?.active || !actor) return reply.code(409).send({ error: "There is no active combat turn." });
   const character = getCharacterById(actor.id);
@@ -4880,12 +5217,17 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     let outcomeState = combat;
     let outcome = combatOutcome(combat);
     if (input.kind === "death-save") {
-      const saved = resolveCombatDeathSave(combat);
+       const saved = resolveCombatDeathSave(combat, undefined, (next) => advanceTableTurn(campaignId, next));
       if (!saved) return { error: "This character does not need a death saving throw." };
       outcome = saved.outcome;
       outcomeState = saved.state;
       persistCombat(campaignId, saved.state);
-      message = deathSaveMessage(campaignId, saved);
+       message = deathSaveMessage(campaignId, saved);
+       const hazards = areaHazardMessage(campaignId, saved.areaEvents);
+       if (hazards) {
+         message.content += ` ${hazards.content}`;
+         message.toolEvents.push(...hazards.toolEvents);
+       }
     } else if (input.kind === "wake-venom") {
       const target = venomSleepTargets(combat, actor).find(({ id }) => id === input.targetId);
       if (!target) return { error: "Choose a creature within 5 feet that can be shaken awake." };
@@ -4944,14 +5286,45 @@ app.post("/api/table/combat/actions", async (request, reply) => {
          { ...entry, withdrawn: true } : entry) };
        persistCombat(campaignId, outcomeState);
        message = dmMessage(campaignId, `${insect.name} reverts to its natural size.`);
-     } else if (input.kind === "end-turn") {
-      const advanced = advanceTurn(combat, undefined, getCampaignPlay(campaignId).session.difficulty, heroCombatSave);
+        } else if (input.kind === "ready-spell") {
+         const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, actor.id);
+         const cast = { spell: input.spell, slotLevel: input.slotLevel };
+         if (hasMultipleAutomaticReadyTriggers(input)) return { error: "Choose one automatic trigger." };
+         const readySpell = { trigger: readyTriggerDescription(input), enemyTurnWithinFeet: input.enemyTurnWithinFeet,
+           enemyEntersWithinFeet: input.enemyEntersWithinFeet, enemyCastsWithinFeet: input.enemyCastsWithinFeet,
+           enemyAttacksWithinFeet: input.enemyAttacksWithinFeet };
+         const result = buildTools(context, undefined, false, { readySpell }).cast_spell.resolve(cast);
+         if (!result.ok) return { error: result.error };
+         outcomeState = context.combat!;
+         narrateAction = !pendingCombatReaction(outcomeState);
+         message = { ...dmMessage(campaignId, result.summary), toolEvents: [{ name: "cast_spell", input, result }] };
+       } else if (input.kind === "ready-attack" || input.kind === "ready-move") {
+         if (!character.playerId || combat.timeStop) return { error: "Only a player hero can use Ready outside stopped time." };
+         const moving = input.kind === "ready-move";
+         const { enemyTurnWithinFeet, enemyEntersWithinFeet, enemyCastsWithinFeet, enemyAttacksWithinFeet } = input;
+         if (hasMultipleAutomaticReadyTriggers(input)) return { error: "Choose one automatic trigger." };
+         if ((moving || automaticReadyDistance(input)) && (!combat.layout || !actor.zoneId)) {
+           return { error: "This Ready action requires a position on the encounter map." };
+         }
+         const spent = spendCombatAction(combatTurn(combat));
+         if (!spent.ok) return { error: spent.error };
+         const readied = { trigger: readyTriggerDescription(input), enemyTurnWithinFeet, enemyEntersWithinFeet,
+           enemyCastsWithinFeet, enemyAttacksWithinFeet };
+         outcomeState = { ...combat, turn: spent.turn, combatants: combat.combatants.map((entry) => entry.id === actor.id
+           ? { ...entry, readiedAttack: moving ? undefined : readied, readiedMove: moving ? readied : undefined,
+             ...(entry.concentration?.readiedTrigger && { concentration: undefined }) } : entry) };
+         persistCombat(campaignId, outcomeState);
+         message = dmMessage(campaignId, `${actor.name} readies ${moving ? "movement" : "one weapon attack"}: “${readied.trigger}”`);
+      } else if (input.kind === "end-turn") {
+        const advanced = advanceTableTurn(campaignId, combat);
       outcome = advanced.outcome;
       outcomeState = advanced.state;
       persistCombat(campaignId, advanced.state);
       const saves = conditionSaveMessage(campaignId, advanced.conditionSaves);
        const turnMessages = [saves, acidArrowMessage(campaignId, advanced.acidArrow), areaHazardMessage(campaignId, advanced.areaEvents),
-         legendaryAttackMessage(campaignId, advanced.legendaryAttacks)].filter((entry): entry is ChatMessage => entry !== null);
+          legendaryAttackMessage(campaignId, advanced.legendaryAttacks),
+          advanced.reactionLog ? dmMessage(campaignId, advanced.reactionLog) : null].filter((entry): entry is ChatMessage => entry !== null);
+        narrateAction = !pendingCombatReaction(advanced.state);
        message = turnMessages.shift() ?? dmMessage(campaignId, "");
        for (const entry of turnMessages) {
          message.content += ` ${entry.content}`;
@@ -4964,11 +5337,12 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       }
       const difficulty = getCampaignPlay(campaignId).session.difficulty;
       const departure = input.kind === "move"
-        ? resolvePlayerMove(combat, actor, input.zoneId, undefined, difficulty, heroCombatSave)
-        : resolveRetreat(combat, actor, undefined, difficulty, heroCombatSave);
+         ? resolvePlayerMove(combat, actor, input.zoneId, undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction)
+         : resolveRetreat(combat, actor, undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
       if (!departure.ok) return { error: departure.error };
       outcome = departure.outcome;
-      outcomeState = departure.state;
+       outcomeState = departure.state;
+       narrateAction = !pendingCombatReaction(departure.state);
       persistCombat(campaignId, departure.state);
       for (const { action, log } of departure.reactions) {
         messages.push({
@@ -5144,8 +5518,9 @@ app.post("/api/table/combat/actions", async (request, reply) => {
            : { spell: "spiritual_weapon", targetId: input.targetId, slotLevel: input.slotLevel, zoneId: input.zoneId,
            ...(input.moving && { moveSpiritualWeapon: true }) });
        if (!result.ok) return { error: result.error };
-       outcomeState = context.combat ?? combat;
-       outcome = combatOutcome(outcomeState);
+        outcomeState = context.combat ?? combat;
+        narrateAction = !pendingCombatReaction(outcomeState);
+        outcome = narrateAction ? combatOutcome(outcomeState) : "ongoing";
        if (outcome !== "ongoing") persistCombat(campaignId, { ...outcomeState, active: false });
         message = { ...dmMessage(campaignId, result.summary),
            toolEvents: [{ name: input.kind === "form-spell" ? "use_form_spell" :
@@ -5313,17 +5688,26 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     } else if (input.kind === "shove" || input.kind === "grapple") {
       const maneuver = resolveManeuver(combat, actor, character, input.kind, input.targetId, input.kind === "shove" ? input.zoneId : undefined,
         undefined, input.useGuidance);
-      if (!maneuver.ok) return { error: maneuver.error };
-      const { target, check, opposition, defenseAbility, success, destination } = maneuver;
-      persistCombat(campaignId, maneuver.state);
+       if (!maneuver.ok) return { error: maneuver.error };
+       const { target, check, opposition, defenseAbility, success, destination } = maneuver;
+       const pending = pendingCombatReaction(maneuver.state);
+       outcome = pending ? "ongoing" : combatOutcome(maneuver.state);
+       outcomeState = outcome === "ongoing" ? maneuver.state : { ...maneuver.state, active: false };
+       narrateAction = !pending;
+       persistCombat(campaignId, outcomeState);
       const description = success
         ? input.kind === "grapple" ? "is grappled" : destination ? `is pushed to ${destination.name}` : "falls prone"
         : input.kind === "grapple" ? "avoids the grapple" : "stands firm";
       const contest = check && opposition ? `: Athletics ${check.total}${target.kind === "pc" ? ` vs ${defenseAbility === "str" ? "Athletics" : "Acrobatics"} ${opposition.total}` : ""}` : "";
-      message = {
-        ...dmMessage(campaignId, `${actor.name} tries to ${input.kind} ${target.name}${contest} — ${target.name} ${description}.`),
-        toolEvents: [{ name: input.kind, input, result: { check, opposition, success, guidance: maneuver.guidance } }],
-      };
+       message = {
+         ...dmMessage(campaignId, `${actor.name} tries to ${input.kind} ${target.name}${contest} — ${target.name} ${description}.`),
+         toolEvents: [{ name: input.kind, input, result: { check, opposition, success, guidance: maneuver.guidance } }],
+       };
+       const hazards = areaHazardMessage(campaignId, maneuver.areaEvents);
+       if (hazards) {
+         message.content += ` ${hazards.content}`;
+         message.toolEvents.push(...hazards.toolEvents);
+       }
     } else if (input.kind === "help" || input.kind === "search") {
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
@@ -5477,9 +5861,9 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         });
       if (!result.ok) return { error: result.error };
       const updated = context.combat ?? combat;
-      narrateAction = !updated.turn?.pendingAttack;
+       narrateAction = !updated.turn?.pendingAttack && !pendingCombatReaction(updated);
       outcomeState = updated;
-      outcome = combatOutcome(updated);
+       outcome = pendingCombatReaction(updated) ? "ongoing" : combatOutcome(updated);
       if (outcome !== "ongoing") persistCombat(campaignId, { ...updated, active: false });
       message = {
         ...dmMessage(campaignId, result.summary),
@@ -5674,13 +6058,15 @@ app.post("/api/table/advance", async (request, reply) => {
   if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const current = currentCombatant(combat);
-  if (current?.kind === "monster" || (current?.surprised && !isDying(current))) {
+  if (combat.turn?.legendaryReadyResumeIndex !== undefined || current?.kind === "monster" || (current?.surprised && !isDying(current))) {
     const result = resolveAutomaticTurn(auth.campaign.id, combat);
     if (result) persistMonsterTurn(auth.campaign.id, combat, result);
   } else if (current && isDying(current)) {
-    const save = resolveCombatDeathSave(combat);
+    const save = resolveCombatDeathSave(combat, undefined, (next) => advanceTableTurn(auth.campaign.id, next));
     if (save) {
       const messages = [deathSaveMessage(auth.campaign.id, save)];
+      const hazards = areaHazardMessage(auth.campaign.id, save.areaEvents);
+      if (hazards) messages.push(hazards);
       if (save.outcome !== "ongoing") messages.push(combatOutcomeMessage(auth.campaign.id, save.outcome, save.state));
       inTransaction(() => {
         persistCombat(auth.campaign.id, save.state);
@@ -5690,16 +6076,15 @@ app.post("/api/table/advance", async (request, reply) => {
     }
   } else {
     const campaignId = auth.campaign.id;
-     const { state, outcome, conditionSaves, legendaryAttacks, acidArrow } = advanceTurn(
-      combat, undefined, getCampaignPlay(campaignId).session.difficulty, heroCombatSave,
-    );
+      const { state, outcome, conditionSaves, legendaryAttacks, acidArrow, areaEvents, reactionLog } = advanceTableTurn(campaignId, combat);
     const messages = [
-       conditionSaveMessage(campaignId, conditionSaves), acidArrowMessage(campaignId, acidArrow), legendaryAttackMessage(campaignId, legendaryAttacks),
+        conditionSaveMessage(campaignId, conditionSaves), acidArrowMessage(campaignId, acidArrow), areaHazardMessage(campaignId, areaEvents),
+        legendaryAttackMessage(campaignId, legendaryAttacks), reactionLog ? dmMessage(campaignId, reactionLog) : null,
       outcome === "ongoing" ? null : combatOutcomeMessage(campaignId, outcome, state),
     ].filter((message): message is ChatMessage => Boolean(message));
     inTransaction(() => {
       persistCombat(campaignId, state);
-      for (const message of messages) insertCombatMessage(message, combat);
+       for (const message of messages) insertCombatMessage(message, combat, message.content !== reactionLog);
     });
     publishCombatMessages(campaignId, messages, combat, state, outcome);
   }

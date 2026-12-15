@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { classAbilityHelp } from "../class-ability-help";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
-import { ABILITY_LABELS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
-import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, combatSpellSlotLevels, counterspellSlots, formatModifier,
-  hasImprovedDivineSmite, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+import { ABILITY_LABELS, MAX_READIED_PATHS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
+import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, combatSpellSlotLevels, counterspellResponseSlots, formatModifier,
+  canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
+  readiedMovementPaths, remainingSlots, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
+  savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
 
@@ -26,6 +28,102 @@ export default function AttackReactionPanel({
 }: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
   const [protectedChoice, setProtected] = useState<string[]>();
+  const [readyTargetId, setReadyTargetId] = useState("");
+  const [groupTargets, setGroupTargets] = useState<string[]>([]);
+  const [route, setRoute] = useState<string[]>([]);
+  const automaticSource = "automatic" in reaction && reaction.automatic && combat
+    ? (reaction.triggerSourceId ? combat.combatants.find(({ id }) => id === reaction.triggerSourceId)
+      : combat.combatants[combat.turnIndex])?.name : undefined;
+  const automatic = "automatic" in reaction && reaction.automatic;
+  const automaticSummary = automaticSource && automatic &&
+    `${automaticSource} ${automatic === true ? "is starting its turn." : {
+      "enemy-entered-range": "moved into range.",
+      "enemy-finished-spell": "finished casting a spell.",
+      "enemy-finished-attack": "finished a weapon attack.",
+    }[automatic]}`;
+  if (reaction.kind === "ready-move") {
+    const paths = combat && combatant && isOwner ? readiedMovementPaths(combat, combatant, route) : null;
+    const canAdd = Boolean(paths?.length && route.length < MAX_READIED_PATHS);
+    return <section className="combat-actions" aria-label="Readied movement">
+      {automaticSummary && <p>{automaticSummary}</p>}
+      <p>{target.name}’s trigger happened: “{combatant?.readiedMove?.trigger}”</p>
+      {isOwner && <>
+        {route.length > 0 && <p>Route: {route.map((zoneId) => combat?.layout?.zones.find(({ id }) => id === zoneId)?.name ?? zoneId).join(" → ")}</p>}
+        <label className="field"><span>Destination for readied movement</span>
+          <select value="" onChange={(event) => {
+            const zoneId = event.target.value;
+            if (zoneId) setRoute([...route, zoneId]);
+          }} disabled={disabled || !canAdd}>
+            <option value="">{canAdd ? "Add a destination" : "No more reachable destinations"}</option>
+            {paths?.map(({ zoneId, name, feet, moveCost }) => <option key={zoneId} value={zoneId}>
+              {name} · {feet} ft{moveCost > feet ? ` (${moveCost} ft movement)` : ""}
+            </option>)}
+          </select>
+        </label>
+        {route.length > 0 && <button className="ghost-button" type="button" disabled={disabled}
+          onClick={() => setRoute(route.slice(0, -1))}>Remove last path</button>}
+      </>}
+      {isOwner && <button className="primary-button" type="button" disabled={disabled || !paths || !route.length}
+        onClick={() => onRespond({ id: reaction.id, response: "ready-move", zoneIds: route })}>
+        Move as a reaction
+      </button>}
+      <button className="ghost-button" type="button" disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "pass" })}>
+        {isOwner ? "Pass" : `Pass for ${target.name}`}
+      </button>
+    </section>;
+  }
+  if (reaction.kind === "ready-attack" || reaction.kind === "ready-spell") {
+    const holding = reaction.kind === "ready-spell" ? combatant?.concentration : undefined;
+    const spell = holding?.readiedTrigger ? SPELLS[holding.spell] : undefined;
+    const spellReaction = reaction.kind === "ready-spell";
+    const weapon = characterWeapon(target, combatant);
+    const canRespond = combat && combatant && isOwner && (!spellReaction || (spell && canReleaseReadiedSpell(combat, combatant)));
+    const range = spell ? spellRangeFeet(spell) ?? 0 : weapon.longRange ?? weapon.range ?? 5;
+    const targets = canRespond ? combat.combatants.filter((candidate) =>
+      (candidate.id !== combatant.id || spell?.resolution === "heal") && !combatTargetBlocker(combat, combatant, candidate, spell) &&
+      (encounterEffectDistance(combat, combatant, candidate) ?? 0) <= range) : [];
+    const selected = targets.find(({ id }) => id === readyTargetId);
+    const group = spell?.group;
+    const castLevel = holding?.slotLevel ?? 0;
+    const maxTargets = group && spell ? spellTargetCount(spell, target.level, castLevel) : 0;
+    const allocations = groupTargets.filter(Boolean);
+    const groupProblem = combat && spell && group
+      ? validateSpellGroupTargets(combat, target, spell, castLevel, allocations, undefined, true) : undefined;
+    return <section className="combat-actions" aria-label={spellReaction ? "Readied spell" : "Readied attack"}>
+      {automaticSummary && <p>{automaticSummary}</p>}
+      {spell && <div className="rule-help-row"><strong>{spell.name}</strong> <SpellHelp spell={spell} /></div>}
+      <p>{target.name}’s trigger happened: “{holding?.readiedTrigger ?? combatant?.readiedAttack?.trigger}”</p>
+      {isOwner && !group && <label className="field"><span>Target for readied {spellReaction ? "spell" : "attack"}</span>
+        <select value={selected?.id ?? ""} onChange={(event) => setReadyTargetId(event.target.value)} disabled={disabled}>
+          <option value="">Choose a target</option>
+          {targets.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        </select>
+      </label>}
+      {isOwner && group && <>
+        {Array.from({ length: maxTargets }, (_, index) => <label className="field" key={index}>
+          <span>{group.kind === "darts" ? "Dart" : group.kind === "rays" ? "Spell attack" : "Target"} {index + 1}</span>
+          <select value={groupTargets[index] ?? ""} disabled={disabled || !targets.length} onChange={(event) => {
+            const id = event.target.value;
+            setGroupTargets((previous) => Array.from({ length: maxTargets }, (_, position) => position === index ? id : previous[position] ?? ""));
+          }}>
+            <option value="">Choose a target</option>
+            {targets.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>)}
+        {allocations.length > 0 && groupProblem && <p className="small">{groupProblem}</p>}
+      </>}
+      {isOwner && <button className="primary-button" type="button" disabled={disabled || !canRespond || (group ? Boolean(groupProblem) : !selected)}
+         onClick={() => {
+           if (group) onRespond({ id: reaction.id, response: "ready-spell", targetIds: allocations });
+           else if (selected) onRespond({ id: reaction.id, response: reaction.kind, targetId: selected.id });
+         }}>
+         {spellReaction ? `Release ${spell?.name ?? "spell"}` : "Make readied attack"}
+      </button>}
+      <button className="ghost-button" type="button" disabled={disabled} onClick={() => onRespond({ id: reaction.id, response: "pass" })}>
+        {isOwner ? "Pass" : `Pass for ${target.name}`}
+      </button>
+    </section>;
+  }
   if (reaction.kind === "feather-fall" || reaction.kind === "hellish-rebuke") {
     const feather = reaction.kind === "feather-fall";
     const spell = SPELLS[feather ? "feather_fall" : "hellish_rebuke"];
@@ -57,7 +155,7 @@ export default function AttackReactionPanel({
     </section>;
   }
   if (reaction.kind === "counterspell") {
-    const slots = isOwner ? counterspellSlots(target) : [];
+    const slots = isOwner ? counterspellResponseSlots(target, reaction.chain?.root ?? reaction) : [];
     const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
     return (
       <section className="combat-actions" aria-label="Counterspell reaction">
@@ -67,7 +165,7 @@ export default function AttackReactionPanel({
           <span>Counterspell slot</span>
           <select value={slot ?? ""} disabled={disabled || !slots.length} onChange={(event) => setChosenSlot(Number(event.target.value))}>
             {!slots.length && <option value="">No slots available</option>}
-            {slots.map((level) => <option key={level} value={level}>Level {level} ({remainingSlots(target, level)} left)</option>)}
+            {slots.map((level) => <option key={level} value={level}>Level {level}</option>)}
           </select>
         </label>}
         {slot !== undefined && reaction.slotLevel > slot && <p className="small">Spellcasting ability check · DC {10 + reaction.slotLevel}</p>}
@@ -140,13 +238,14 @@ export default function AttackReactionPanel({
       </section>
     );
   }
-  const shield = reaction.kind === "shield";
+  const missiles = reaction.kind === "magic-missile-shield";
+  const shield = reaction.kind === "shield" || missiles;
   const label = shield ? "Shield reaction" : "Uncanny Dodge";
   const slots = isOwner && shield ? shieldSpellSlots(target) : [];
   const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
-  const critical = reaction.attack.natural === 20;
-  const stillHits = reaction.attack.total >= reaction.targetAc + SHIELD_AC_BONUS;
-  const incomingSpell = reaction.monsterSpell && SPELLS[reaction.monsterSpell.key].name;
+  const critical = !missiles && reaction.attack.natural >= (reaction.heroWeapon?.criticalThreshold ?? 20);
+  const stillHits = !missiles && reaction.attack.total >= reaction.targetAc + SHIELD_AC_BONUS;
+  const incomingSpell = !missiles && (reaction.monsterSpell?.key ?? reaction.heroSpell?.key ?? reaction.heroRays?.spell);
 
   return (
     <section className="combat-actions" aria-label={label}>
@@ -157,13 +256,15 @@ export default function AttackReactionPanel({
           : <RuleHelp name="Uncanny Dodge" description={classAbilityHelp.uncannyDodge} />)}
       </div>
       <p>
-        {attackerName} rolled {reaction.attack.total}{incomingSpell ? ` with ${incomingSpell}` : ""} against {target.name}&rsquo;s AC {reaction.targetAc}.
-        {shield && critical && " A natural 20 still hits through Shield."}
-        {shield && !critical && stillHits && " This roll still hits through Shield."}
+        {missiles ? `${attackerName} targets ${target.name} with Magic Missile.` : <>
+          {attackerName} rolled {reaction.attack.total}{incomingSpell ? ` with ${SPELLS[incomingSpell].name}` : ""} against {target.name}&rsquo;s AC {reaction.targetAc}.
+          {shield && critical && " This critical hit still hits through Shield."}
+          {shield && !critical && stillHits && " This roll still hits through Shield."}
+        </>}
       </p>
       {isOwner && shield && (
         <>
-          <p className="muted small">Shield adds +{SHIELD_AC_BONUS} AC against this attack and until your next turn.</p>
+          <p className="muted small">{missiles ? "Shield blocks the darts targeting you." : `Shield adds +${SHIELD_AC_BONUS} AC against this attack and until your next turn.`}</p>
           <label className="field">
             <span>Spell slot</span>
             <select value={slot ?? ""} disabled={disabled || !slots.length} onChange={(event) => setChosenSlot(Number(event.target.value))}>

@@ -1010,6 +1010,365 @@ test("the sustained spell picker moves Flaming Sphere without spending another s
   expect(state.characters[0].slotsUsed[1]).toBe(1);
 });
 
+for (const spell of ["slow", "mass_cure_wounds"] as const) {
+  test(`Wish picks a zone and creatures for ${spell}`, async ({ page, request }) => {
+    const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+      data: { setting: "An open causeway", tone: "heroic" },
+    }));
+    const player = await json<SessionResponse>(await request.post("/api/join", {
+      data: { code: host.state.campaign.joinCode, name: "Ada" },
+    }));
+    const headers = { authorization: `Bearer ${player.token}` };
+    const hostHeaders = { authorization: `Bearer ${host.token}` };
+    const wizard = await json<Character>(await request.post("/api/table/characters", {
+      headers, data: { name: "Ada", className: "wizard", ancestry: "Human" },
+    }));
+    await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+    for (const amount of [100_000, 100_000, 25_000]) {
+      await json(await request.post(`/api/table/characters/${wizard.id}/xp`, { headers: hostHeaders, data: { amount } }));
+    }
+    await json(await request.post(`/api/table/characters/${wizard.id}/prepared-spells`, { headers, data: { spells: ["wish"] } }));
+    await json(await request.post("/api/table/combat/start", {
+      headers: hostHeaders,
+      data: { layout: "open-approach", monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+    }));
+    const initial = await json<TableState>(await request.get("/api/table", { headers }));
+    const ogre = initial.combat!.combatants.find(({ kind }) => kind === "monster")!;
+    await openTable(page, player);
+    await page.getByRole("form", { name: "Combat actions" }).getByRole("button", { name: "Spells", exact: true }).click();
+    const wish = page.getByRole("group", { name: "Wish · duplicate a spell" });
+    await wish.getByLabel("Duplicate spell").selectOption(spell);
+    const zone = wish.getByLabel("Encounter zone");
+    const recipients = wish.getByRole("listbox", { name: /Creatures/ });
+    const cast = wish.getByRole("button", { name: "Cast Wish" });
+    await expect(cast).toBeDisabled();
+    await zone.selectOption("middle");
+    await recipients.selectOption(ogre.id);
+    await expect(cast).toBeEnabled();
+    await zone.selectOption("exit");
+    await expect(recipients.getByRole("option", { name: ogre.name })).toHaveCount(0);
+    await expect(cast).toBeDisabled();
+    await zone.selectOption("middle");
+    await recipients.selectOption(ogre.id);
+    const response = page.waitForResponse((result) => result.url().endsWith("/api/table/combat/actions"));
+    await cast.click();
+    expect((await response).ok()).toBe(true);
+    const after = await json<TableState>(await request.get("/api/table", { headers }));
+    expect(after.characters.find(({ id }) => id === wizard.id)?.slotsUsed).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 1]);
+    expect(after.messages.flatMap(({ toolEvents }) => toolEvents).at(-1)?.result).toMatchObject({
+      spell, wishDuplicate: spell, slotLevel: 9, targets: [expect.objectContaining({ targetId: ogre.id })],
+      ...(spell === "mass_cure_wounds" && { healing: expect.objectContaining({ expression: expect.stringMatching(/^3d8/) }) }),
+    });
+  });
+}
+
+test("Shield against a monster's Magic Missile is still offered after reloading", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A hag on the far side of a causeway", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const wizard = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: "wizard", ancestry: "Human" },
+  }));
+  await json(await request.post(`/api/table/characters/${wizard.id}/prepared-spells`, { headers, data: { spells: ["shield"] } }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: { layout: "open-approach", monsters: [{ kind: "night_hag", count: 1 }] },
+  }));
+  await openTable(page, player);
+  const initial = await json<TableState>(await request.get("/api/table", { headers }));
+  if (!initial.combat?.pendingReaction && initial.turn.activeCombatantId === wizard.id) {
+    await json(await request.post("/api/table/combat/actions", {
+      headers, data: { kind: "end-turn", turnId: initial.combat?.turn?.id },
+    }));
+  }
+  const shield = page.getByRole("region", { name: "Shield reaction" });
+  await expect(shield).toContainText("with Magic Missile");
+  await page.reload();
+  await expect(shield).toContainText("with Magic Missile");
+  const response = page.waitForResponse((result) => result.url().endsWith("/api/table/combat/reactions"));
+  await shield.getByRole("button", { name: "Cast Shield" }).click();
+  expect((await response).ok()).toBe(true);
+  await expect(shield).toHaveCount(0);
+  const after = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(after.characters[0]).toMatchObject({ hp: wizard.hp, slotsUsed: [1] });
+});
+
+test("a readied attack can be confirmed by the host and answered after reload", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A ruined arena", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      layout: "close-quarters", monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] },
+    },
+  }));
+  const state = await json<TableState>(await request.get("/api/table", { headers }));
+  const ogre = state.combat!.combatants.find(({ kind }) => kind === "monster")!;
+  await openTable(page, player);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByText("Ready a weapon attack", { exact: true }).click();
+  await actions.getByLabel("Perceivable trigger").fill("The ogre approaches");
+  const saved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/actions"));
+  await actions.getByRole("button", { name: "Ready attack", exact: true }).click();
+  expect((await saved).ok()).toBe(true);
+  await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
+  await page.reload();
+  const prompt = page.getByRole("region", { name: "Readied attack" });
+  await expect(prompt).toContainText("The ogre approaches");
+  const attack = prompt.getByRole("button", { name: "Make readied attack" });
+  await expect(attack).toBeDisabled(); // The ogre is still 10 feet away.
+  await prompt.getByRole("button", { name: "Pass", exact: true }).click();
+  await expect(prompt).toHaveCount(0);
+  const after = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(after.combat?.combatants.find(({ id }) => id === hero.id)?.reactionSpent).toBeFalsy();
+  expect(after.combat?.combatants.find(({ id }) => id === ogre.id)).toBeDefined();
+});
+
+for (const trigger of ["custom", "turn start", "range crossing", "teleport arrival", "spell completion", "weapon attack"]) test(`a player can answer a ${trigger} Ready trigger after reloading`, async ({ page, request }) => {
+  const automatic = trigger !== "custom";
+  const onEntry = trigger === "range crossing" || trigger === "teleport arrival";
+  const onSpell = trigger === "spell completion";
+  const onAttack = trigger === "weapon attack";
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A ruined arena", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: onSpell ? "wizard" : "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  if (onSpell || onAttack) {
+    await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers: hostHeaders, data: { amount: 6500 } }));
+  }
+  if (onSpell) {
+    await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, { headers, data: { spells: ["shield"] } }));
+  }
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      layout: "open-approach", monsters: [{
+        kind: onSpell ? "night_hag" : onAttack ? "scout" : trigger === "teleport arrival" ? "blink_dog" : onEntry ? "wolf" : "ogre", count: 1,
+      }],
+      surprise: { heroIds: [], monsterIndices: [0] },
+    },
+  }));
+  const table = async () => json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  const endTurn = async (turnId: string) => json(await request.post("/api/table/combat/actions", {
+    headers, data: { kind: "end-turn", turnId },
+  }));
+  if (automatic) {
+    await expect.poll(async () => (await table()).turn.activeCombatantId).toBe(hero.id);
+    const current = await table();
+    if (current.combat?.combatants.some(({ kind, surprised }) => kind === "monster" && surprised)) {
+      const turnId = current.combat.turn!.id;
+      await endTurn(turnId);
+      await expect.poll(async () => {
+        const next = await table();
+        return next.turn.activeCombatantId === hero.id && next.combat?.turn?.id !== turnId;
+      }).toBe(true);
+    }
+  }
+  await openTable(page, player);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Defense & movement", exact: true }).click();
+  await actions.locator("summary").filter({ hasText: /^Ready movement$/ }).click();
+  if (automatic) await actions.getByLabel("Ready trigger timing").selectOption(onSpell ? "spell:60" : onAttack ? "attack:60" : onEntry ? "enter:30" : "60");
+  else await actions.getByLabel("Perceivable trigger").fill("The drawbridge falls");
+  const saved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/actions"));
+  await actions.getByRole("button", { name: "Ready movement", exact: true }).click();
+  expect((await saved).ok()).toBe(true);
+  if (automatic) await endTurn((await table()).combat!.turn!.id);
+  else await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
+  if (onSpell) {
+    const shield = page.getByRole("region", { name: "Shield reaction" });
+    await expect(shield).toContainText("with Magic Missile");
+    await expect(page.getByRole("region", { name: "Readied movement" })).toHaveCount(0);
+    const answered = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
+    await shield.getByRole("button", { name: "Pass", exact: true }).click();
+    expect((await answered).ok()).toBe(true);
+  }
+  await page.reload();
+  const prompt = page.getByRole("region", { name: "Readied movement" });
+  const expected = onEntry ? "A visible enemy moves within 30 feet"
+    : onSpell ? "A visible enemy finishes casting a spell within 60 feet"
+      : onAttack ? "A visible enemy finishes a weapon attack within 60 feet"
+      : automatic ? "A visible enemy starts its turn within 60 feet" : "The drawbridge falls";
+  await expect(prompt).toContainText(expected);
+  if (onSpell) await expect(prompt).toContainText(/night hag finished casting a spell/i);
+  if (onAttack) await expect(prompt).toContainText(/scout finished a weapon attack/i);
+  if (trigger === "teleport arrival") {
+    await expect(prompt).toContainText(/blink dog moved into range/i);
+    const passed = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
+    await prompt.getByRole("button", { name: "Pass", exact: true }).click();
+    expect((await passed).ok()).toBe(true);
+    await expect(prompt).toHaveCount(0);
+    return;
+  }
+  const destination = prompt.getByLabel("Destination for readied movement");
+  await destination.selectOption("exit");
+  await destination.selectOption("party");
+  await expect(destination.locator('option[value="middle"]')).toHaveCount(0);
+  await destination.selectOption("exit");
+  await expect(destination).toBeDisabled();
+  const moved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
+  await prompt.getByRole("button", { name: "Move as a reaction" }).click();
+  expect((await moved).ok()).toBe(true);
+  await expect(prompt).toHaveCount(0);
+  const after = await json<TableState>(await request.get("/api/table", { headers }));
+  const mover = after.combat?.combatants.find(({ id }) => id === hero.id);
+  expect(mover?.zoneId).toBe("exit");
+  if (!automatic) {
+    expect(mover?.reactionSpent).toBe(true);
+    expect(after.combat?.turn?.movementSpent ?? 0).toBe(0);
+  }
+});
+
+for (const example of [
+  { spell: "acid_arrow", label: "Acid Arrow", className: "wizard", target: "ogre" },
+  { spell: "cure_wounds", label: "Cure Wounds", className: "cleric", target: "self" },
+  { spell: "magic_missile", label: "Magic Missile", className: "wizard", target: "darts" },
+]) test(`a player can hold and release readied ${example.label} after reloading`, async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A wizard's training ground", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: example.className, ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers: hostHeaders, data: { amount: 900 } }));
+  await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, { headers, data: { spells: [example.spell] } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      layout: "open-approach", monsters: [{ kind: "ogre", count: example.target === "darts" ? 2 : 1 }],
+      surprise: { heroIds: [], monsterIndices: example.target === "darts" ? [0, 1] : [0] },
+    },
+  }));
+  const table = async () => json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  await openTable(page, player);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Spells", exact: true }).click();
+  await actions.getByRole("combobox", { name: "Spell", exact: true }).selectOption(example.spell);
+  await actions.locator("summary").filter({ hasText: /^Ready selected spell$/ }).click();
+  await actions.getByLabel("Perceivable trigger").fill("The ogre approaches");
+  const saved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/actions"));
+  await actions.getByRole("button", { name: `Ready ${example.label}`, exact: true }).click();
+  expect((await saved).ok()).toBe(true);
+  const before = await table();
+  const [ogre, secondOgre] = before.combat!.combatants.filter(({ kind }) => kind === "monster");
+  const expectedSlots = example.target === "ogre" ? [0, 1] : [1];
+  expect(before.characters.find(({ id }) => id === hero.id)?.slotsUsed).toEqual(expectedSlots);
+  await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
+  await page.reload();
+  const prompt = page.getByRole("region", { name: "Readied spell" });
+  await expect(prompt).toContainText("The ogre approaches");
+  const release = prompt.getByRole("button", { name: `Release ${example.label}` });
+  if (example.target === "darts") {
+    await prompt.getByRole("combobox", { name: "Dart 1" }).selectOption(ogre.id);
+    await expect(release).toBeDisabled();
+    await prompt.getByRole("combobox", { name: "Dart 2" }).selectOption(secondOgre.id);
+    await prompt.getByRole("combobox", { name: "Dart 3" }).selectOption(ogre.id);
+  } else {
+    await prompt.getByLabel("Target for readied spell").selectOption(example.target === "self" ? hero.id : ogre.id);
+  }
+  const released = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
+  await release.click();
+  expect((await released).ok()).toBe(true);
+  await expect(prompt).toHaveCount(0);
+  const after = await table();
+  if (example.target !== "self") expect(after.combat?.combatants.find(({ id }) => id === ogre.id)?.hp).toBeLessThan(ogre.hp);
+  if (example.target === "darts") expect(after.combat?.combatants.find(({ id }) => id === secondOgre.id)?.hp).toBeLessThan(secondOgre.hp);
+  const caster = after.combat?.combatants.find(({ id }) => id === hero.id);
+  expect(caster?.reactionSpent).toBe(true);
+  expect(caster?.concentration).toBeUndefined();
+  expect(after.characters.find(({ id }) => id === hero.id)?.slotsUsed).toEqual(expectedSlots);
+});
+
+test("both players can answer a Counterspell chain after reloading", async ({ page, browser, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A wizard's training ground", tone: "heroic" },
+  }));
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  const wizards = await Promise.all(["Ada", "Bri"].map(async (name) => {
+    const player = await json<SessionResponse>(await request.post("/api/join", {
+      data: { name, code: host.state.campaign.joinCode },
+    }));
+    const headers = { authorization: `Bearer ${player.token}` };
+    const hero = await json<Character>(await request.post("/api/table/characters", {
+      headers, data: { name, className: "wizard", ancestry: "Human" },
+    }));
+    await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers: hostHeaders, data: { amount: 6500 } }));
+    await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, {
+      headers, data: { spells: ["counterspell"], cantrips: ["fire_bolt"] },
+    }));
+    return { player, headers, hero };
+  }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders,
+    data: { layout: "open-approach", monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+  }));
+  const table = async () => json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  await expect.poll(async () => {
+    const { turn } = await table();
+    return turn.mode === "combat" && wizards.some(({ hero }) => hero.id === turn.activeCombatantId);
+  }).toBe(true);
+  const initial = await table();
+  const caster = wizards.find(({ hero }) => hero.id === initial.turn.activeCombatantId)!;
+  const counter = wizards.find((entry) => entry !== caster)!;
+  const ogre = initial.combat!.combatants.find(({ kind }) => kind === "monster")!;
+  await json(await request.post("/api/table/combat/actions", {
+    headers: caster.headers,
+    data: { kind: "spell", spell: "fire_bolt", turnId: initial.combat!.turn!.id, targetId: ogre.id },
+  }));
+  await openTable(page, counter.player);
+  const panel = page.getByRole("region", { name: "Counterspell reaction" });
+  await expect(panel).toContainText(`${caster.hero.name} is casting Fire Bolt`);
+  await page.reload();
+  const response = page.waitForResponse((result) => result.url().endsWith("/api/table/combat/reactions"));
+  await panel.getByRole("button", { name: "Cast Counterspell" }).click();
+  expect((await response).ok()).toBe(true);
+  const casterPage = await browser.newPage();
+  try {
+    await openTable(casterPage, caster.player);
+    const reply = casterPage.getByRole("region", { name: "Counterspell reaction" });
+    await expect(reply).toContainText(`${counter.hero.name} is casting Counterspell`);
+    await casterPage.reload();
+    const passed = casterPage.waitForResponse((result) => result.url().endsWith("/api/table/combat/reactions"));
+    await reply.getByRole("button", { name: "Pass" }).click();
+    expect((await passed).ok()).toBe(true);
+    await expect(reply).toHaveCount(0);
+  } finally {
+    await casterPage.close();
+  }
+  const after = await table();
+  expect(after.combat?.turn?.action).toBe("cantrip");
+  expect(after.characters.find(({ id }) => id === counter.hero.id)?.slotsUsed).toEqual([0, 0, 1]);
+  expect(after.characters.find(({ id }) => id === caster.hero.id)?.slotsUsed).toEqual([]);
+  expect(after.combat?.combatants.find(({ id }) => id === ogre.id)?.hp).toBe(ogre.hp);
+});
+
 test("offensive spells default to the closest eligible enemy and allow an override", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A flooded crossing", tone: "heroic" },

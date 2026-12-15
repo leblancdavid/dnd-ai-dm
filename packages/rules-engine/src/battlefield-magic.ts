@@ -1,7 +1,7 @@
 import type { Ability, BattlefieldMagic, Character, Combatant, CombatConcentration, CombatState } from "@dnd/shared";
 import {
   applySpellCondition, canTakeCombatAction, canTargetCombatant, combatArmorClass, combatAttackMode, combatCheckMode, combatTurn,
-  currentCombatant, pendingCombatReaction, randomId, resolveCombatDamage, spellRollModifier, spendBonusAction, spendCombatAction,
+  currentCombatant, offerReadyAfterMovement, pendingCombatReaction, randomId, resolveCombatDamage, spellRollModifier, spendBonusAction, spendCombatAction,
   spendWeaponAttack, updateGrapples,
 } from "./combat";
 import {
@@ -14,6 +14,7 @@ import {
   characterSpells, SPELLS, spellAttackBonus, spellcastingModifier, spendSpellSlot,
 } from "./spells";
 import { detonateBead, saveAgainstArea } from "./battlefield-hazards";
+import { offerDamageEvents, type DamageReactionOffer } from "./spell-reactions";
 import { breakInvisibility, reconcileSpellConditions } from "./spell-conditions";
 import { breakSanctuary, sphereAround } from "./defensive-magic";
 import { revealCombatant } from "./stealth";
@@ -84,6 +85,7 @@ export function battlefieldSpellZones(state: CombatState, actor: Combatant, mode
 export function resolveBattlefieldMagic(state: CombatState, character: Character, use: BattlefieldMagic,
   saveModifier: (target: Combatant, ability: Ability) => number,
   physicalCheck: (target: Combatant, skill?: "athletics" | "acrobatics") => number, rng: Rng = defaultRng,
+  offerDamage?: DamageReactionOffer,
 ) {
   const actor = currentCombatant(state);
   if (!state.active || actor?.id !== character.id || !canTakeCombatAction(actor) || pendingCombatReaction(state) || state.turn?.pendingAttack) {
@@ -115,7 +117,8 @@ export function resolveBattlefieldMagic(state: CombatState, character: Character
     const caught = saveAgainstArea(state, actor, "dex", bead.dc, rng, saveModifier);
     if (caught.success && !use.destinationId) return finish(replace(state, caught.target), `${actor.name} touches the bead without detonating it.`);
     const burst = detonateBead(replace(state, caught.target), bead, caught.success ? use.destinationId : undefined, rng, saveModifier);
-    return finish(burst.state, `${actor.name} ${caught.success && use.destinationId ? "throws the bead" : "touches the bead"}. ${burst.events.map(({ summary }) => summary).join(" ")}`);
+    const done = finish(burst.state, `${actor.name} ${caught.success && use.destinationId ? "throws the bead" : "touches the bead"}. ${burst.events.map(({ summary }) => summary).join(" ")}`);
+    return { ...done, state: offerDamageEvents(done.state, burst.events, offerDamage) };
   }
   if (use.kind === "escape-hand") {
     const owner = state.combatants.find(({ id }) => id === use.sourceId);
@@ -215,6 +218,8 @@ export function resolveBattlefieldMagic(state: CombatState, character: Character
   const concentration = position ? { ...focus, hand: { zoneId: position, hp: hand?.hp ?? actor.maxHp,
     ...(command === "cover" ? { mode: "cover" as const, targetId: target?.id } : held ? { mode: "grip" as const, targetId: held } : {}) } } : focus;
   const updated = { ...casterAfter, concentration };
-  return finish(replace(next, isCast || target ? revealCombatant(breakInvisibility(target ? breakSanctuary(updated) : updated)) : updated),
+  const result = finish(replace(next, isCast || target ? revealCombatant(breakInvisibility(target ? breakSanctuary(updated) : updated)) : updated),
     `${actor.name} ${isCast ? "casts" : "uses"} ${spell.name}.${detail}`, slotSpent?.character);
+  return forced && target && use.destinationId
+    ? { ...result, state: offerReadyAfterMovement(state, result.state, target) } : result;
 }

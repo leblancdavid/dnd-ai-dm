@@ -555,11 +555,12 @@ export function effectiveSpeed(state: CombatState, actor: Combatant, mode?: Path
     ? Math.floor(slowed / 2) : slowed;
 }
 
-export function remainingMovement(state: CombatState, actor: Combatant, mode?: PathMode): number {
+export function remainingMovement(state: CombatState, actor: Combatant, mode?: PathMode, readied = false): number {
   if (combatConditions(actor).some((condition) => ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious", "hypnotized"].includes(condition))) {
     return 0;
   }
   const speed = effectiveSpeed(state, actor, mode);
+  if (readied) return speed;
   const dashes = state.turn?.dashed ? 1 + (state.turn.extraDashes ?? 0) : 0;
   return Math.max(0, speed * (1 + dashes) - (state.turn?.movementSpent ?? 0));
 }
@@ -613,7 +614,7 @@ export function encounterMovementDistance(state: CombatState, actor: Combatant, 
     (start, path) => pathMovementCost(state, actor, start, path, pathMode(actor, path))) : Infinity;
 }
 
-export function encounterDestinations(state: CombatState, actor: Combatant) {
+export function encounterDestinations(state: CombatState, actor: Combatant, readied = false) {
   const { layout } = state;
   if (!layout || !actor.zoneId || sphereAround(state, actor) || combatConditions(actor).includes("suspended")) return [];
   const from = actor.zoneId;
@@ -622,7 +623,7 @@ export function encounterDestinations(state: CombatState, actor: Combatant) {
     const moveCost = pathMovementCost(state, actor, from, path, mode);
     if (!Number.isFinite(moveCost)) return [];
     const zone = layout.zones.find(({ id }) => id === path.zoneId);
-    const movement = remainingMovement(state, actor, mode);
+    const movement = remainingMovement(state, actor, mode, readied);
     return [{ ...path, moveCost, movement, flying: mode === "fly", name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false }];
   });
   const rule = state.combatants[state.turnIndex]?.id === actor.id ? state.turn?.control : undefined;

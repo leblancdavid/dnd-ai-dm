@@ -272,6 +272,9 @@ function reconcileCombatSpellDurations(state: CombatState): CombatState {
   let changed = false;
   const combatants = state.combatants.map((actor) => {
     let updated = actor;
+    if (actor.concentration?.readiedTrigger && (!state.active || !canConcentrate(actor) || actor.rage)) {
+      updated = { ...updated, concentration: undefined };
+    }
     if (actor.mirrorImage && (!state.active || actor.mirrorImage.expiresRound <= state.round)) {
       updated = { ...updated, mirrorImage: undefined };
     }
