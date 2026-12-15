@@ -374,12 +374,14 @@ export default function CombatActionsPanel({
      ? spendWeaponAttack(shove || grapple ? { ...turn, hasted: undefined } : turn, character, monkStrike, offhand) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok && turn.control?.kind !== "curse";
   const readyDisabled = disabled || !actionAvailable || Boolean(combat.timeStop);
-  const readyOnEntry = readyTiming.startsWith("enter:");
-  const automaticReadyDistance = combat.layout && actor?.zoneId ? Number(readyOnEntry ? readyTiming.slice(6) : readyTiming) || undefined : undefined;
+   const readyOnEntry = readyTiming.startsWith("enter:");
+  const readyOnSpell = readyTiming.startsWith("spell:");
+  const automaticReadyDistance = combat.layout && actor?.zoneId ? Number(readyTiming.split(":").at(-1)) || undefined : undefined;
   const readyTriggerSelection = {
     trigger: readyTrigger.trim(),
-    enemyTurnWithinFeet: readyOnEntry ? undefined : automaticReadyDistance,
+    enemyTurnWithinFeet: readyOnEntry || readyOnSpell ? undefined : automaticReadyDistance,
     enemyEntersWithinFeet: readyOnEntry ? automaticReadyDistance : undefined,
+    enemyCastsWithinFeet: readyOnSpell ? automaticReadyDistance : undefined,
   };
   const readyPreparation = { ...readyTriggerSelection, trigger: readyTriggerDescription(readyTriggerSelection) };
   const readyTriggerField = <>
@@ -390,9 +392,13 @@ export default function CombatActionsPanel({
           {[5, 10, 30, 60, 120].map((feet) =>
             <option key={feet} value={feet}>Visible enemy starts its turn within {feet} ft</option>)}
         </optgroup>
-        <optgroup label="Enemy moves into range">
+         <optgroup label="Enemy moves into range">
           {[5, 10, 30, 60, 120].map((feet) =>
             <option key={feet} value={`enter:${feet}`}>Visible enemy moves within {feet} ft</option>)}
+         </optgroup>
+        <optgroup label="Enemy finishes casting a spell">
+          {[5, 10, 30, 60, 120].map((feet) =>
+            <option key={feet} value={`spell:${feet}`}>Visible enemy finishes casting within {feet} ft</option>)}
         </optgroup>
       </select>
     </label>}

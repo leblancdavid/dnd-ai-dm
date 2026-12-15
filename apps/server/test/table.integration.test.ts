@@ -6947,6 +6947,80 @@ describe("structured combat", () => {
     assert.equal(dice.length, 0);
   });
 
+  it("offers spell-completion Ready after damage reactions and skips it when Counterspell succeeds", async (t) => {
+    const { host, join, restore, react } = await reactionTable();
+    const watcher = await join("Ada", "wizard", ["counterspell", "acid_arrow"], 6500);
+    const target = await join("Ren", "warlock", ["hellish_rebuke"], 6500);
+    const initiative = [0.99, 0.8, 0];
+    const combat = startCombat({ characters: [watcher.hero, target.hero], monsters: [{ kind: "night_hag", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0 });
+    combat.combatants[1].zoneId = "middle";
+    combat.combatants[1].hp = 12;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => {
+      assert.ok(dice.length, "Only the original spell damage should roll");
+      return dice.shift()!;
+    });
+    const act = (token: string, turnId: string, input: object) =>
+      api("POST", "/api/table/combat/actions", { token, body: { turnId, ...input } });
+    const first = combatTurn(combat).id;
+    assert.equal((await act(watcher.token, first, { kind: "ready-spell", spell: "acid_arrow", slotLevel: 2,
+      enemyCastsWithinFeet: 60, trigger: "The hag finishes a spell" })).status, 200);
+    assert.equal((await act(watcher.token, first, { kind: "end-turn" })).status, 200);
+    const before = (await table(host.token)).combat!;
+    assert.equal((await act(target.token, combatTurn(before).id, { kind: "ready-attack",
+      enemyCastsWithinFeet: 30, trigger: "The hag finishes a spell" })).status, 200);
+    assert.equal((await act(target.token, combatTurn(before).id, { kind: "end-turn" })).status, 200);
+    const casting = (await settled(host.token)).combat!;
+    const counter = casting.pendingReaction;
+    assert.equal(counter?.kind, "counterspell");
+    assert.equal(counter.spell, "magic_missile");
+    assert.equal(counter.spellTargetId, target.hero.id);
+    const copy = await restore();
+    await startSession(copy.token);
+    const cancelled = await react(watcher.token, counter.id, { response: "counterspell", slotLevel: 3 });
+    assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+    const interrupted = (await settled(host.token)).combat!;
+    assert.equal(interrupted.turnIndex, 0);
+    assert.equal(interrupted.pendingReaction, undefined);
+    assert.equal(interrupted.combatants[1].hp, 12);
+
+    dice.push(0, 0, 0);
+    const passed = await react(copy.token, copy.state.combat!.pendingReaction!.id, { response: "pass" });
+    assert.equal(passed.status, 200, JSON.stringify(passed.body));
+    const damaged = (await settled(copy.token)).combat!;
+    assert.equal(damaged.pendingReaction?.kind, "hellish-rebuke");
+    assert.equal(damaged.pendingReaction.continuation?.kind, "after-monster-spell");
+    assert.equal(damaged.combatants[1].hp, 6);
+    assert.equal((await react(copy.token, damaged.pendingReaction.id, { response: "pass" })).status, 200);
+    const ready = (await settled(copy.token)).combat!;
+    assert.equal(ready.pendingReaction?.kind, "ready-spell");
+    assert.equal(ready.pendingReaction.automatic, "enemy-finished-spell");
+    assert.equal(ready.turn?.finishAfterSpellReady, true);
+    assert.equal(ready.turn?.id, damaged.turn?.id);
+    assert.deepEqual(ready.turn?.readyQueue, [ready.combatants[1].id]);
+    const backup = await api("GET", "/api/table/export", { token: copy.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const restored = imported.body as SessionResponse;
+    await startSession(restored.token);
+    assert.equal((await react(restored.token, restored.state.combat!.pendingReaction!.id, { response: "pass" })).status, 200);
+    const second = (await settled(restored.token)).combat!;
+    assert.equal(second.pendingReaction?.kind, "ready-attack");
+    assert.equal(second.pendingReaction.automatic, "enemy-finished-spell");
+    assert.equal(second.pendingReaction.targetId, restored.state.combat?.combatants[1].id);
+    assert.equal(second.turn?.id, restored.state.combat?.turn?.id);
+    assert.equal((await react(restored.token, second.pendingReaction.id, { response: "pass" })).status, 200);
+    const resumed = await settled(restored.token);
+    assert.equal(resumed.combat?.turnIndex, 0);
+    assert.equal(resumed.combat?.pendingReaction, undefined);
+    assert.equal(resumed.combat?.combatants[1].hp, 6);
+    assert.deepEqual(resumed.characters.find(({ name }) => name === "Ada")?.slotsUsed, [0, 1]);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores a readied route and provokes a single hit without using the active hero's movement", async (t) => {
     const { host, join, restore, react, reclaim } = await reactionTable();
     const mover = await join("Ren", "warlock", ["hellish_rebuke"]);

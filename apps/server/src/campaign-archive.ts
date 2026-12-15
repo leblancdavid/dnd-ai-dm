@@ -1,4 +1,7 @@
 import {
+  automaticReadyDistance,
+  automaticReadyTrigger,
+  hasMultipleAutomaticReadyTriggers,
   AbilityScoresSchema,
   CampaignPlaySchema,
   CharacterGenderSchema,
@@ -772,6 +775,10 @@ function hasValidLinks(archive: Archive): boolean {
       shape.expiresRound < combat.round;
   })) return false;
 
+   const spellCaster = combat?.combatants[combat.turnIndex];
+   const spellBudget = combat?.turn;
+   const spentMonsterSpell = spellCaster?.kind === "monster" && Boolean(monsterStats(spellCaster)?.spellcasting) &&
+     (spellBudget?.action === "cantrip" || spellBudget?.action === "leveled-spell" || spellBudget?.bonusSpell === true);
    const outerReaction = pendingCombatReaction(combat);
    if (combat?.pendingShield && combat.pendingReaction) return false;
    const counterspell = outerReaction?.kind === "counterspell" ? outerReaction : undefined;
@@ -844,7 +851,10 @@ function hasValidLinks(archive: Archive): boolean {
            damage.some(({ sourceId, targetId }) => sourceId === targetId || (sourceId === source.id && targetId === actor.id) ||
              !combat.combatants.some(({ id }) => id === sourceId) || !charactersById.has(targetId)) ||
            (continuation?.kind === "delayed-acid" && active?.id !== actor.id) ||
-           (continuation?.kind === "finish-monster-attack" && (active?.id !== source.id || source.kind !== "monster")) ||
+           ((continuation?.kind === "finish-monster-attack" || continuation?.kind === "after-monster-spell") &&
+             (active?.id !== source.id || source.kind !== "monster")) ||
+           (continuation?.kind === "after-monster-spell" && (!spentMonsterSpell ||
+             (!continuation.endTurn && !spellBudget?.bonusSpell))) ||
            (continuation?.kind === "after-legendary-attack" && (active?.id !== actor.id || !monsterStats(source)?.legendaryAttack ||
              !source.legendaryActionsSpent)) ||
             (continuation?.kind === "spell-rays" && !validPendingRays(combat, continuation.cast, source.id, charactersById.get(source.id))) ||
@@ -861,9 +871,10 @@ function hasValidLinks(archive: Archive): boolean {
       const fromMovement = reaction.automatic === "enemy-entered-range";
       if (!combat.active || combat.timeStop || actor?.kind !== "pc" || !actor.playerId || !canReact(actor) ||
         ready?.kind !== reaction.kind || (reaction.kind === "ready-spell" && !canReleaseReadiedSpell(combat, actor)) ||
-        (reaction.automatic !== (ready.enemyEntersWithinFeet ? "enemy-entered-range" : ready.enemyTurnWithinFeet ? true : undefined)) ||
+        reaction.automatic !== automaticReadyTrigger(ready) ||
         (reaction.triggerSourceId && !fromMovement) ||
-        (reaction.automatic && !canTriggerAutomaticReady(combat, actor, fromMovement, reaction.triggerSourceId))) return false;
+        (reaction.automatic === "enemy-finished-spell" && !spentMonsterSpell) ||
+        (reaction.automatic && !canTriggerAutomaticReady(combat, actor, reaction.automatic, reaction.triggerSourceId))) return false;
     } else if (combat && reaction?.kind === "save") {
     if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
       id === reaction.targetId && kind === "pc" && !withdrawn)) return false;
@@ -872,14 +883,16 @@ function hasValidLinks(archive: Archive): boolean {
      if (!caster || caster.id !== reaction.attackerId) return false;
      if (reaction.heroCast) {
        const owner = charactersById.get(caster.id);
-        const { targetIds, grouped, duplicate, readyTrigger, readyEnemyTurnWithinFeet, readyEnemyEntersWithinFeet, advantage, interactive } = reaction.heroCast;
+         const { targetIds, grouped, duplicate, readyTrigger, readyEnemyTurnWithinFeet, readyEnemyEntersWithinFeet, advantage, interactive } = reaction.heroCast;
+        const prepared = { trigger: readyTrigger ?? "", enemyTurnWithinFeet: readyEnemyTurnWithinFeet,
+          enemyEntersWithinFeet: readyEnemyEntersWithinFeet, enemyCastsWithinFeet: reaction.heroCast.readyEnemyCastsWithinFeet };
        const casting = SPELLS[reaction.spell];
        const spell = duplicate ? SPELLS[duplicate] : casting;
        const target = combat.combatants.find(({ id }) => id === targetIds[0]);
         if (caster.kind !== "pc" || !canTakeCombatAction(caster) || !owner || !target || target.id !== reaction.spellTargetId || reaction.originId ||
           !characterSpells(owner).some(({ key }) => key === casting.key) || !spendCombatAction(combatTurn(combat), casting).ok ||
-          (readyEnemyTurnWithinFeet && readyEnemyEntersWithinFeet) ||
-          ((readyEnemyTurnWithinFeet || readyEnemyEntersWithinFeet) && (!readyTrigger || !combat.layout || !caster.zoneId)) ||
+           hasMultipleAutomaticReadyTriggers(prepared) ||
+           (automaticReadyDistance(prepared) && (!readyTrigger || !combat.layout || !caster.zoneId)) ||
          (duplicate && (casting.key !== "wish" || reaction.slotLevel !== 9 || !wishCanDuplicate(spell))) ||
          (casting.level ? !combatSpellSlotLevels(owner, casting).includes(reaction.slotLevel) : reaction.slotLevel !== 0)) return false;
         if (readyTrigger) {
@@ -1038,9 +1051,13 @@ function hasValidLinks(archive: Archive): boolean {
       !combat.combatants.some((entry) => entry.id === id && entry.kind === "pc" && entry.playerId)) ||
     (outerReaction && "automatic" in outerReaction && outerReaction.automatic &&
        (turn.readyQueue.includes(outerReaction.targetId) || turn.readyQueueSourceId !== outerReaction.triggerSourceId ||
-         (turn.readyQueueFromMovement && outerReaction.automatic !== "enemy-entered-range"))))) return false;
+          (turn.readyQueueFromMovement && outerReaction.automatic !== "enemy-entered-range"))))) return false;
+   if (turn?.readyQueue && outerReaction && "automatic" in outerReaction && outerReaction.automatic &&
+     Boolean(turn.readyQueueFromSpell) !== (outerReaction.automatic === "enemy-finished-spell")) return false;
    if (turn?.readyQueueFromMovement && (!turn.readyQueue || readySource?.kind !== "monster")) return false;
    if (turn?.readyQueueSourceId && !turn.readyQueueFromMovement) return false;
+   if (turn?.readyQueueFromSpell && (!turn.readyQueue || turn.readyQueueFromMovement || !spentMonsterSpell)) return false;
+   if (turn?.finishAfterSpellReady && (!combat?.active || turn.finishAfterTeleport || !spentMonsterSpell)) return false;
    if (turn?.finishAfterTeleport && (!combat?.active || current?.kind !== "monster" || !current.teleportSpent ||
      !turn.rechargeChecked || !monsterStats(current)?.teleport)) return false;
   if (turn && ((turn.surgeAction && !turn.actionSurged) ||
@@ -1081,8 +1098,8 @@ function hasValidLinks(archive: Archive): boolean {
         if (!actor.readiedAttack && !actor.readiedMove) return true;
         const ready = actor.readiedAttack ?? actor.readiedMove!;
         return actor.kind === "pc" && Boolean(actor.playerId) &&
-          (!actor.readiedMove || !actor.readiedAttack) && !(ready.enemyTurnWithinFeet && ready.enemyEntersWithinFeet) &&
-          (!(actor.readiedMove || ready.enemyTurnWithinFeet || ready.enemyEntersWithinFeet) ||
+          (!actor.readiedMove || !actor.readiedAttack) && !hasMultipleAutomaticReadyTriggers(ready) &&
+          (!(actor.readiedMove || automaticReadyDistance(ready)) ||
             combat.layout?.zones.some(({ id }) => id === actor.zoneId));
       }) &&
     new Set(combat.combatants.flatMap(({ summoned }) => summoned ? [summoned.memberId] : [])).size ===
@@ -1157,18 +1174,20 @@ function hasValidLinks(archive: Archive): boolean {
        const { concentration } = actor;
         if (concentration?.readiedTrigger) {
           const { spell, slotLevel, targetId, expiresRound, id } = concentration;
-          const owner = charactersById.get(actor.id);
+           const owner = charactersById.get(actor.id);
+           const ready = readiedAction(actor)!;
           return actor.kind === "pc" && Boolean(owner?.playerId) && actor.hp > 0 && !actor.withdrawn && !actor.rage &&
             !actor.readiedAttack && !actor.readiedMove && ReadiedSpellKeySchema.safeParse(spell).success &&
-            !(concentration.readiedEnemyTurnWithinFeet && concentration.readiedEnemyEntersWithinFeet) &&
-            (!(concentration.readiedEnemyTurnWithinFeet || concentration.readiedEnemyEntersWithinFeet) || (combat.layout && actor.zoneId)) &&
+             !hasMultipleAutomaticReadyTriggers(ready) &&
+             (!automaticReadyDistance(ready) || (combat.layout && actor.zoneId)) &&
             targetId === actor.id && expiresRound >= combat.round && expiresRound <= combat.round + 1 &&
             (SPELLS[spell].level ? Boolean(slotLevel && slotLevel >= SPELLS[spell].level && owner?.slotsUsed[slotLevel - 1]) : slotLevel === undefined) &&
             !concentration.energyType && !concentration.dancingLights && !concentration.hand && !concentration.sustained && !concentration.directionZoneId &&
             !combat.spellAreas?.some(({ concentrationId }) => concentrationId === id) &&
             !combat.combatants.some(({ spellConditions }) => spellConditions?.some(({ concentrationId }) => concentrationId === id));
         }
-        if (concentration && (concentration.readiedEnemyTurnWithinFeet || concentration.readiedEnemyEntersWithinFeet ||
+         if (concentration && (concentration.readiedEnemyTurnWithinFeet || concentration.readiedEnemyEntersWithinFeet ||
+           concentration.readiedEnemyCastsWithinFeet ||
           ReadiedSpellKeySchema.safeParse(concentration.spell).success)) return false;
        if (actor.conditions.includes("blink ethereal") && !actor.timedEffects?.some(({ spell }) => spell === "blink")) return false;
        if (concentration && Boolean(concentration.sustained) !== isSustainedConcentration(concentration.spell)) return false;

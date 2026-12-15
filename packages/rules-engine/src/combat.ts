@@ -1,5 +1,6 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type AreaPlacement, type CampaignDifficulty, type Character, type Combatant, type CombatConcentration, type CombatState, type CombatTurn, type DamageType, type EncounterLayout, type EncounterSurprise, type MonkStrike, type MonsterAilment, type PendingAttackReaction, type PendingCombatReaction, type PendingCounterspell, type SpellArea, type SpellCondition } from "@dnd/shared";
 import type { CounterspellLayer, CounterspellPrompt, DamageReactionContinuation, HeroMissilesCast, TurnDamageContinuation } from "@dnd/shared";
+import { automaticReadyDistance, automaticReadyTrigger, type AutomaticReadyTrigger } from "@dnd/shared";
 import { offerDamageEvents, type DamageReactionOffer } from "./spell-reactions";
 import {
   abilityModifier,
@@ -1391,23 +1392,24 @@ export function readiedAction(actor: Combatant) {
     kind: "ready-spell" as const, trigger: actor.concentration.readiedTrigger,
     enemyTurnWithinFeet: actor.concentration.readiedEnemyTurnWithinFeet,
     enemyEntersWithinFeet: actor.concentration.readiedEnemyEntersWithinFeet,
+    enemyCastsWithinFeet: actor.concentration.readiedEnemyCastsWithinFeet,
   };
 }
 
-export function canTriggerAutomaticReady(state: CombatState, actor: Combatant, fromMovement = false, sourceId?: string): boolean {
+export function canTriggerAutomaticReady(state: CombatState, actor: Combatant, event: AutomaticReadyTrigger = true, sourceId?: string): boolean {
   const ready = readiedAction(actor);
-  const distance = fromMovement ? ready?.enemyEntersWithinFeet : ready?.enemyTurnWithinFeet;
+  const distance = ready && automaticReadyTrigger(ready) === event && automaticReadyDistance(ready);
   const enemy = sourceId ? state.combatants.find(({ id }) => id === sourceId) : currentCombatant(state);
   if (!distance || !state.active || state.timeStop || !state.layout ||
     actor.kind !== "pc" || !actor.playerId || !canReact(actor) ||
     (ready?.kind === "ready-spell" && !canReleaseReadiedSpell(state, actor)) ||
     !enemy || enemy.monsterKind === "bystander" || partySide(enemy) === partySide(actor) ||
-    !(fromMovement ? canTakeTurn(enemy) : canTakeCombatAction(enemy))) return false;
-  const separation = fromMovement ? encounterDistance(state, actor, enemy) : encounterEffectDistance(state, actor, enemy);
+    !(event === true ? canTakeCombatAction(enemy) : canTakeTurn(enemy))) return false;
+  const separation = event === true ? encounterEffectDistance(state, actor, enemy) : encounterDistance(state, actor, enemy);
   return (separation ?? Infinity) <= distance && canSeeCombatant(state, actor, enemy);
 }
 
-/** The queue belongs to one turn-opening or movement event. */
+/** The queue belongs to one movement, turn opening, or spell completion. */
 export function offerQueuedReady(state: CombatState): CombatState {
   const turn = state.turn;
   if (!turn?.readyQueue || !state.active || pendingCombatReaction(state) || turn.pendingAttack) return state;
@@ -1415,19 +1417,22 @@ export function offerQueuedReady(state: CombatState): CombatState {
   for (const [index, id] of turn.readyQueue.entries()) {
     const actor = state.combatants.find((entry) => entry.id === id);
     const ready = actor && readiedAction(actor);
-    const fromMovement = Boolean(ready?.enemyEntersWithinFeet);
-    if (turn.readyQueueFromMovement && !fromMovement) continue;
-    if (!actor || !ready || !canTriggerAutomaticReady(state, actor, fromMovement, triggerSourceId)) continue;
+    if (!actor || !ready) continue;
+    const automatic = automaticReadyTrigger(ready);
+    if (!automatic || Boolean(turn.readyQueueFromSpell) !== (automatic === "enemy-finished-spell") ||
+      (turn.readyQueueFromMovement && automatic !== "enemy-entered-range") ||
+      !canTriggerAutomaticReady(state, actor, automatic, triggerSourceId)) continue;
     const remaining = turn.readyQueue.slice(index + 1);
     return {
       ...state, turn: { ...turn, readyQueue: remaining.length ? remaining : undefined,
         readyQueueFromMovement: remaining.length ? turn.readyQueueFromMovement : undefined,
+        readyQueueFromSpell: remaining.length ? turn.readyQueueFromSpell : undefined,
         readyQueueSourceId: remaining.length ? triggerSourceId : undefined },
-      pendingReaction: { id: randomId(), kind: ready.kind, targetId: id,
-        automatic: fromMovement ? "enemy-entered-range" : true, triggerSourceId },
+      pendingReaction: { id: randomId(), kind: ready.kind, targetId: id, automatic, triggerSourceId },
     };
   }
-  return { ...state, turn: { ...turn, readyQueue: undefined, readyQueueFromMovement: undefined, readyQueueSourceId: undefined } };
+  return { ...state, turn: { ...turn, readyQueue: undefined, readyQueueFromMovement: undefined,
+    readyQueueFromSpell: undefined, readyQueueSourceId: undefined } };
 }
 
 function readyMovementCandidates(before: CombatState, state: CombatState, previousEnemy: Combatant): string[] {
@@ -1437,7 +1442,7 @@ function readyMovementCandidates(before: CombatState, state: CombatState, previo
     const distance = readiedAction(actor)?.enemyEntersWithinFeet;
     const previousObserver = distance && before.combatants.find(({ id }) => id === actor.id);
     return previousObserver && distance && (encounterDistance(before, previousObserver, previousEnemy) ?? 0) > distance &&
-      canTriggerAutomaticReady(state, actor, true, movedEnemy.id);
+      canTriggerAutomaticReady(state, actor, "enemy-entered-range", movedEnemy.id);
   }).map(({ id }) => id);
 }
 
@@ -1538,6 +1543,7 @@ export function removeCombatant(
     const readyQueue = next.turn.readyQueueSourceId === combatantId ? [] : next.turn.readyQueue.filter((id) => id !== combatantId);
     next.turn = { ...next.turn, readyQueue: readyQueue.length ? readyQueue : undefined,
       readyQueueFromMovement: readyQueue.length ? next.turn.readyQueueFromMovement : undefined,
+      readyQueueFromSpell: readyQueue.length ? next.turn.readyQueueFromSpell : undefined,
       readyQueueSourceId: readyQueue.length ? next.turn.readyQueueSourceId : undefined };
   }
   if (next.turn?.pounceTargetId === combatantId) {
@@ -4039,14 +4045,16 @@ function resolveMonsterSpell(
   const { spell, target, slotLevel } = choice;
   const spent = spendCombatAction(combatTurn(state), spell);
   if (!spent.ok) return null;
+  const completion = { kind: "after-monster-spell", endTurn: true } as const;
   const harmful = partySide(caster) !== partySide(target) && spell.resolution !== "heal";
   let source = monsterAfterSpellSlot(harmful ? breakSanctuary(caster) : caster, stats, choice);
   if (!choice.originId) {
     const globe = globeBlocks(state, caster.zoneId, target.zoneId, spell.level);
     const ward = !globe && harmful ? sanctuaryDefense(state, caster, target, rng) : undefined;
     if (globe || (ward && !ward.success)) return {
-      ...advanceTurn({ ...state, turn: spent.turn,
-       combatants: state.combatants.map((actor) => actor.id === source.id ? source : actor) }, rng, difficulty, heroSaveModifier, offerReaction, offerDamage), action: null,
+      ...resumeDamageStep({ ...state, turn: spent.turn,
+        combatants: state.combatants.map((actor) => actor.id === source.id ? source : actor) },
+        completion, rng, difficulty, heroSaveModifier, offerReaction, offerDamage),
       log: `${globe ? "Globe of Invulnerability" : "Sanctuary"} protects ${target.name} from ${caster.name}'s ${spell.name}.`,
     };
   }
@@ -4058,7 +4066,7 @@ function resolveMonsterSpell(
       rng, undefined, difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY);
     if (!area) return null;
     const summary = area.results.map((affected) => `${affected.name} takes ${affected.damage} damage.`).join(" ");
-     const advanced = finishDamageStep(area.state, caster.id, area.results, { kind: "advance" }, rng, difficulty, heroSaveModifier, offerDamage);
+     const advanced = finishDamageStep(area.state, caster.id, area.results, completion, rng, difficulty, heroSaveModifier, offerDamage);
     return {
       ...advanced, action: null, areaEvents: [...area.areaEvents, ...(advanced.areaEvents ?? [])],
       spell: { monsterId: caster.id, targetId: target.id, spell: spell.key, slotLevel, originId: choice.originId,
@@ -4077,7 +4085,7 @@ function resolveMonsterSpell(
     if (!result) return null;
     const [affected] = result.targets;
     return {
-      ...advanceTurn(result.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage), action: null,
+      ...resumeDamageStep(result.state, completion, rng, difficulty, heroSaveModifier, offerReaction, offerDamage),
       spell: { monsterId: caster.id, targetId: target.id, spell: spell.key, slotLevel,
         targetHp: target.hp, condition: affected.condition, save: affected.save },
       log: `${caster.name} casts ${spell.name} (level ${slotLevel}). ${affected.summary}`,
@@ -4157,7 +4165,7 @@ function resolveMonsterSpell(
     ...state, turn: spent.turn,
     combatants: state.combatants.map((actor) => actor.id === source.id ? source : actor.id === recipient.id ? recipient : actor),
   };
-   const continuation = spell.castingTime === "bonus action" ? undefined : { kind: "advance" } as const;
+   const continuation = { ...completion, endTurn: spell.castingTime !== "bonus action" };
    const advanced = finishDamageStep(next, caster.id, [resolution], continuation, rng, difficulty, heroSaveModifier, offerDamage);
   return { ...advanced, action: null, spell: resolution,
     log: `${caster.name} casts ${spell.name}${slotLevel ? ` (level ${slotLevel})` : ""}. ${summary}` };
@@ -4177,7 +4185,8 @@ function finishMonsterMissiles(
     darts: rolls.length, dartRolls: rolls.map((roll) => ({ targetId: target.id, name: target.name, roll, blocked })),
     damageRoll, damage: aftermath.damage, concentration: aftermath.concentration };
   return {
-    ...finishDamageStep(next, caster.id, [resolution], { kind: "advance" }, rng, difficulty, heroSaveModifier, offerDamage),
+    ...finishDamageStep(next, caster.id, [resolution], { kind: "after-monster-spell", endTurn: true },
+      rng, difficulty, heroSaveModifier, offerDamage),
     action: null, spell: resolution,
     log: `${caster.name} casts Magic Missile (level ${slotLevel}). ${target.name} takes ${aftermath.damage} force damage from ${rolls.length} darts.${describeDamageEffects(target.name, aftermath)}`,
   };
@@ -4202,7 +4211,8 @@ function finishMonsterSpellAttack(
     combatants: state.combatants.map((actor) => actor.id === target.id ? wounded : actor.id === caster.id ? attacker : actor),
   };
   return {
-     ...finishDamageStep(resolved, caster.id, [action], { kind: "advance" }, rng, difficulty, heroSaveModifier, offerDamage), action: null,
+     ...finishDamageStep(resolved, caster.id, [action], { kind: "after-monster-spell", endTurn: true },
+       rng, difficulty, heroSaveModifier, offerDamage),
     spell: {
       monsterId: caster.id, targetId: target.id, spell: cast.key, slotLevel: cast.slotLevel,
       targetHp: wounded.hp, attack: action.attack, damage: action.damage, concentration: action.concentration,
@@ -4290,9 +4300,10 @@ export function resolveMonsterTurn(
   const current = currentCombatant(state);
   if (!current || current.kind !== "monster") return null;
   const advance = (next: CombatState) => advanceTurn(next, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
-  if (state.turn?.finishAfterTeleport) {
-    const finished = { ...state, turn: { ...state.turn, finishAfterTeleport: undefined } };
-    return { ...advance(finished), action: null, log: null };
+  if (state.turn?.finishAfterTeleport || state.turn?.finishAfterSpellReady) {
+    const finished = { ...state, turn: { ...state.turn, finishAfterTeleport: undefined, finishAfterSpellReady: undefined } };
+    const advanced = advance(finished);
+    return { ...advanced, action: null, log: advanced.reactionLog ?? null };
   }
   const compelled = compulsionDirection(state, current);
   if (compelled && canTakeCombatAction(current) && encounterDestinations(state, current).some(({ movement, moveCost }) => moveCost <= movement)) {
@@ -4836,6 +4847,23 @@ export function resumeDamageStep(
     return { ...next, action: null, log: next.reactionLog ?? null };
   }
   if (continuation?.kind === "after-opening-hazards") return { ...finishOpeningTurn(state, rng), action: null, log: null };
+  if (continuation?.kind === "after-monster-spell") {
+    const outcome = combatOutcome(state);
+    if (outcome === "ongoing" && state.turn) {
+      const readyQueue = state.combatants.filter((actor) =>
+        canTriggerAutomaticReady(state, actor, "enemy-finished-spell")).map(({ id }) => id);
+      if (readyQueue.length) {
+        const offered = offerQueuedReady({ ...state, turn: { ...state.turn, readyQueue, readyQueueFromSpell: true,
+          finishAfterSpellReady: continuation.endTurn ? true : undefined } });
+        return { state: offered, outcome, action: null, log: null };
+      }
+    }
+    if (continuation.endTurn) {
+      const advanced = advanceTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+      return { ...advanced, action: null, log: advanced.reactionLog ?? null };
+    }
+    return { state: { ...state, active: outcome === "ongoing" }, outcome, action: null, log: null };
+  }
   if (continuation?.kind === "readied-route") {
     const moved = followReadiedRoute(state, continuation, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
     return { ...moved, action: null, opportunityAttacks: moved.reactions, log: moved.log || null };

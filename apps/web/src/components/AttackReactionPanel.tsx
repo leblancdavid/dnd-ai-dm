@@ -34,9 +34,10 @@ export default function AttackReactionPanel({
   const automaticSource = "automatic" in reaction && reaction.automatic && combat
     ? (reaction.triggerSourceId ? combat.combatants.find(({ id }) => id === reaction.triggerSourceId)
       : combat.combatants[combat.turnIndex])?.name : undefined;
-  const automaticSummary = automaticSource && (
-    "automatic" in reaction && reaction.automatic === "enemy-entered-range"
-      ? `${automaticSource} moved into range.` : `${automaticSource} is starting its turn.`
+  const automaticSummary = automaticSource && "automatic" in reaction && (
+    reaction.automatic === "enemy-entered-range"
+      ? `${automaticSource} moved into range.` : reaction.automatic === "enemy-finished-spell"
+        ? `${automaticSource} finished casting a spell.` : `${automaticSource} is starting its turn.`
   );
   if (reaction.kind === "ready-move") {
     const paths = combat && combatant && isOwner ? readiedMovementPaths(combat, combatant, route) : null;

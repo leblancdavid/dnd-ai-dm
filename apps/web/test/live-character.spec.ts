@@ -1138,9 +1138,10 @@ test("a readied attack can be confirmed by the host and answered after reload", 
   expect(after.combat?.combatants.find(({ id }) => id === ogre.id)).toBeDefined();
 });
 
-for (const trigger of ["custom", "turn start", "range crossing", "teleport arrival"]) test(`a player can answer a ${trigger} Ready trigger after reloading`, async ({ page, request }) => {
+for (const trigger of ["custom", "turn start", "range crossing", "teleport arrival", "spell completion"]) test(`a player can answer a ${trigger} Ready trigger after reloading`, async ({ page, request }) => {
   const automatic = trigger !== "custom";
   const onEntry = trigger === "range crossing" || trigger === "teleport arrival";
+  const onSpell = trigger === "spell completion";
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A ruined arena", tone: "heroic" },
   }));
@@ -1150,12 +1151,18 @@ for (const trigger of ["custom", "turn start", "range crossing", "teleport arriv
   const headers = { authorization: `Bearer ${player.token}` };
   const hostHeaders = { authorization: `Bearer ${host.token}` };
   const hero = await json<Character>(await request.post("/api/table/characters", {
-    headers, data: { name: "Ada", className: "fighter", ancestry: "Human" },
+    headers, data: { name: "Ada", className: onSpell ? "wizard" : "fighter", ancestry: "Human" },
   }));
   await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  if (onSpell) {
+    await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers: hostHeaders, data: { amount: 6500 } }));
+    await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, { headers, data: { spells: ["shield"] } }));
+  }
   await json(await request.post("/api/table/combat/start", {
     headers: hostHeaders, data: {
-      layout: "open-approach", monsters: [{ kind: trigger === "teleport arrival" ? "blink_dog" : trigger === "range crossing" ? "wolf" : "ogre", count: 1 }],
+      layout: "open-approach", monsters: [{
+        kind: onSpell ? "night_hag" : trigger === "teleport arrival" ? "blink_dog" : onEntry ? "wolf" : "ogre", count: 1,
+      }],
       surprise: { heroIds: [], monsterIndices: [0] },
     },
   }));
@@ -1179,18 +1186,28 @@ for (const trigger of ["custom", "turn start", "range crossing", "teleport arriv
   const actions = page.getByRole("form", { name: "Combat actions" });
   await actions.getByRole("button", { name: "Defense & movement", exact: true }).click();
   await actions.locator("summary").filter({ hasText: /^Ready movement$/ }).click();
-  if (automatic) await actions.getByLabel("Ready trigger timing").selectOption(onEntry ? "enter:30" : "60");
+  if (automatic) await actions.getByLabel("Ready trigger timing").selectOption(onSpell ? "spell:60" : onEntry ? "enter:30" : "60");
   else await actions.getByLabel("Perceivable trigger").fill("The drawbridge falls");
   const saved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/actions"));
   await actions.getByRole("button", { name: "Ready movement", exact: true }).click();
   expect((await saved).ok()).toBe(true);
   if (automatic) await endTurn((await table()).combat!.turn!.id);
   else await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
+  if (onSpell) {
+    const shield = page.getByRole("region", { name: "Shield reaction" });
+    await expect(shield).toContainText("with Magic Missile");
+    await expect(page.getByRole("region", { name: "Readied movement" })).toHaveCount(0);
+    const answered = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
+    await shield.getByRole("button", { name: "Pass", exact: true }).click();
+    expect((await answered).ok()).toBe(true);
+  }
   await page.reload();
   const prompt = page.getByRole("region", { name: "Readied movement" });
   const expected = onEntry ? "A visible enemy moves within 30 feet"
-    : automatic ? "A visible enemy starts its turn within 60 feet" : "The drawbridge falls";
+    : onSpell ? "A visible enemy finishes casting a spell within 60 feet"
+      : automatic ? "A visible enemy starts its turn within 60 feet" : "The drawbridge falls";
   await expect(prompt).toContainText(expected);
+  if (onSpell) await expect(prompt).toContainText(/night hag finished casting a spell/i);
   if (trigger === "teleport arrival") {
     await expect(prompt).toContainText(/blink dog moved into range/i);
     const passed = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
