@@ -186,6 +186,7 @@ import {
   useFlexibleCasting,
   spendWeaponAttack,
   useSupplies,
+  spendHealersKit,
   type Rng,
   type MonsterKey,
 } from "../src";
@@ -1025,6 +1026,56 @@ describe("Martial training", () => {
     const turn = { id: "turn", action: null, bonusSpell: false } as const;
     expect(spendWeaponAttack(turn, pair, undefined, true).ok).toBe(false);
     expect(spendWeaponAttack({ ...turn, offhandReady: true }, pair, undefined, true)).toMatchObject({ ok: true, turn: { bonusActionUsed: true } });
+  });
+
+  it("uses ten charges per kit and removes the last empty stack", () => {
+    let hero: Character = { ...fighter, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0,
+      inventory: [{ item: "equipment:healers-kit", quantity: 2 }] } };
+    for (let i = 1; i <= 20; i++) {
+      hero = spendHealersKit(hero)!;
+      expect(hero.supplies?.revision).toBe(i);
+      if (i === 10) expect(hero.supplies?.inventory).toEqual([{ item: "equipment:healers-kit", quantity: 1 }]);
+    }
+    expect(hero.supplies?.inventory).toEqual([]);
+    expect(spendHealersKit(hero)).toBeUndefined();
+  });
+
+  it("spends only the requested healing potion and rejects stale or empty stacks", () => {
+    for (const [tier, maximum] of [["greater", 20], ["superior", 40], ["supreme", 60]] as const) {
+      const hero = { ...fighter, hp: 1, maxHp: 90, supplies: { revision: 0, healingPotions: 1, hitDiceSpent: 0,
+        inventory: [{ item: `magicItems:potion-of-healing-${tier}`, quantity: 1 }] } };
+      const drink = { kind: "drink-potion", tier, revision: 0 } as const;
+      const result = useSupplies(hero, drink, () => 0.99);
+      if (!result.ok) throw new Error(result.error);
+      expect(result.target).toMatchObject({ hp: maximum + 1, supplies: { healingPotions: 1, inventory: [], revision: 1 } });
+      expect(useSupplies(result.target, drink).ok).toBe(false);
+      expect(useSupplies(result.target, { ...drink, revision: 1 }).ok).toBe(false);
+    }
+  });
+
+  it("changes versatile dice and fighting styles only while both hands are available", () => {
+    for (const weapon of ["spear", "quarterstaff", "trident", "longsword", "battleaxe", "warhammer"] as const) {
+      const hero: Character = { ...fighter, martialTraining: { styles: ["dueling", "great_weapon_fighting"] },
+        supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0,
+          equipment: { items: [weapon, "shield", "dagger"], weapon, armor: null } } };
+      const smallDie = ["spear", "quarterstaff", "trident"].includes(weapon);
+      expect(characterWeapon(hero)).toMatchObject({ damage: smallDie ? "1d6" : "1d8", modifier: 5, rerollWeaponDice: false });
+      const both = useSupplies(hero, { kind: "change-grip", twoHanded: true, revision: 0 });
+      if (!both.ok) throw new Error(both.error);
+      expect(characterWeapon(both.target)).toMatchObject({ damage: smallDie ? "1d8" : "1d10", modifier: 3,
+        twoHanded: true, rerollWeaponDice: true, attackBonus: 7 });
+      expect(useSupplies(both.target, { kind: "equip", slot: "shield", item: "shield", revision: 1 }).ok).toBe(false);
+      const one = useSupplies(both.target, { kind: "change-grip", twoHanded: false, revision: 1 });
+      if (!one.ok) throw new Error(one.error);
+      expect(characterWeapon(one.target)).toEqual(characterWeapon(hero));
+      const shield = useSupplies(one.target, { kind: "equip", slot: "shield", item: "shield", revision: 2 });
+      if (!shield.ok) throw new Error(shield.error);
+      expect(useSupplies(shield.target, { kind: "change-grip", twoHanded: true, revision: 3 }).ok).toBe(false);
+      const swap = useSupplies(both.target, { kind: "equip", slot: "weapon", item: "dagger", revision: 1 });
+      if (!swap.ok) throw new Error(swap.error);
+      expect(swap.target.supplies?.equipment?.twoHandedGrip).toBeUndefined();
+      expect(useSupplies(swap.target, { kind: "change-grip", twoHanded: true, revision: 2 }).ok).toBe(false);
+    }
   });
 
   it("equips half plate and applies longbow range, proficiency and hand requirements", () => {
@@ -4000,6 +4051,13 @@ describe("feats", () => {
     expect(passiveSkillScore(observant, "stealth")).toBe(11);
   });
 
+  it("requires Strength 13 to take Grappler", () => {
+    expect(applyFeat({ ...mage, abilities: { ...mage.abilities, str: 12 } }, "grappler").ok).toBe(false);
+    expect(applyFeat({ ...mage, abilities: { ...mage.abilities, str: 13 } }, "grappler")).toMatchObject({
+      ok: true, character: { feats: ["grappler"], asiTaken: 1 },
+    });
+  });
+
   it("takes Tough and re-derives max and current HP", () => {
     const result = applyFeat(mage, "tough");
     expect(result.ok).toBe(true);
@@ -4618,6 +4676,29 @@ describe("player combat maneuvers", () => {
     const stood = standUp(monstersTurn, monstersTurn.combatants[1]);
     expect(stood?.turn?.movementSpent).toBe(15);
     expect(stood?.combatants[1].conditions).not.toContain("prone");
+  });
+
+  it("limits Grappler advantage to the holder and restrains both sides only after a successful pin", () => {
+    const hero: Character = { ...fighter, abilities: { ...fighter.abilities, str: 16 }, feats: ["grappler"] };
+    const held = resolveManeuver(encounter, actor, hero, "grapple", target.id, undefined, seq(0.99, 0));
+    if (!held.ok) throw new Error(held.error);
+    const enemy = held.state.combatants[1];
+    expect(combatAttackMode(actor, enemy)).toBe("advantage");
+    expect(combatAttackMode({ ...actor, id: "another" }, enemy)).toBe("normal");
+    expect(resolveManeuver(held.state, actor, hero, "pin", enemy.id).ok).toBe(false);
+    const fresh = { ...encounter, combatants: held.state.combatants };
+    expect(resolveManeuver(fresh, actor, fighter, "pin", enemy.id).ok).toBe(false);
+    const failed = resolveManeuver(fresh, actor, hero, "pin", enemy.id, undefined, seq(0, 0.99));
+    expect(failed).toMatchObject({ success: false, state: { turn: { action: "other" } } });
+    const pin = resolveManeuver(fresh, actor, hero, "pin", enemy.id, undefined, seq(0.99, 0));
+    if (!pin.ok) throw new Error(pin.error);
+    for (const participant of pin.state.combatants) {
+      expect(combatConditions(participant)).toContain("restrained");
+      expect(remainingMovement(pin.state, participant)).toBe(0);
+    }
+    const escaped = resolveMonsterTurn(advanceTurn(pin.state).state, seq(0.99, 0));
+    expect(escaped?.escape?.success).toBe(true);
+    for (const participant of escaped!.state.combatants) expect(combatConditions(participant)).not.toContain("restrained");
   });
 
   it("drags a grappled enemy at half speed and lets it escape on its turn", () => {

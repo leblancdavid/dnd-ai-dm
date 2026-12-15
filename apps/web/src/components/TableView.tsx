@@ -759,6 +759,7 @@ export default function TableView({ session, onLeave }: Props) {
   const ownsReaction = reactionTarget?.playerId === state.me.id;
    const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
      : pendingReaction?.kind === "counterspell" ? "Counterspell"
+     : pendingReaction?.kind === "ready-attack" && pendingReaction.hit ? "Readied attack hits"
     : pendingReaction?.kind === "opportunity" ? (pendingReaction.hit ? "Opportunity attack hits" : "Opportunity attack") : "Your reaction";
   const editingCharacter = editingCharacterId
     ? (state.characters.find(

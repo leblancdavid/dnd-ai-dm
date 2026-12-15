@@ -84,6 +84,7 @@ import {
   hasTimedCombatEffect,
   spendWeaponAttack,
   stabilizationTargets,
+  potionRecipients,
   standUp,
   standUpCost,
   supportsCombatSpell,
@@ -110,8 +111,9 @@ import WishControl from "./WishControl";
 import { formSpells } from "@dnd/rules-engine";
 import { activeArcaneHand } from "@dnd/rules-engine";
 import { defensiveCastConfirmation } from "@dnd/rules-engine";
-import { ReadiedSpellKeySchema, readyTriggerDescription, SustainedSpellKeySchema } from "@dnd/shared";
+import { ReadiedSpellKeySchema, readyTriggerDescription, SustainedSpellKeySchema, versatileDamage } from "@dnd/shared";
 import CombatPartyStatus from "./CombatPartyStatus";
+import { ownedHealingPotions, remainingKitUses } from "@dnd/shared";
 
 const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
 const quickCategories = categories.slice(0, 3);
@@ -241,6 +243,7 @@ export default function CombatActionsPanel({
   const [category, setCategory] = useState<typeof categories[number]>("Attacks");
   const [allActions, setAllActions] = useState(false);
   const [selectionId, setSelectionId] = useState("");
+  const [potionTarget, setPotionTarget] = useState("");
   const [readyTrigger, setReadyTrigger] = useState("");
   const [readyTiming, setReadyTiming] = useState("0");
   const [groupSelections, setGroupSelections] = useState<string[]>([]);
@@ -319,6 +322,11 @@ export default function CombatActionsPanel({
   const monkStrike = choice === "flurry-of-blows" ? flurryStrike
     : choice === "unarmed" || choice === "martial-arts" ? choice : undefined;
   const allies = useMemo(() => actor ? stabilizationTargets(combat, actor) : [], [actor, combat]);
+  const recipients = actor ? potionRecipients(combat, actor) : [];
+  const potionAlly = recipients.find(({ id }) => id === potionTarget && id !== actor?.id);
+  const canDrink = recipients.some(({ id }) => id === actor?.id);
+  const canUsePotions = !actor?.wildShape && !actor?.antimagicSuppressed && !conditions.includes("feebleminded");
+  const potions = ownedHealingPotions(supplies.inventory);
   const spell = spells.find(({ key }) => key === choice);
   const spellSetupProblem = (candidate: Spell) =>
     !combat.layout && (spellUsesZones(candidate) || candidate.key === "light") ? "requires positioned combat"
@@ -825,6 +833,14 @@ export default function CombatActionsPanel({
           {" "}Add Guidance (1d4) to my next ability check
         </label>
       )}
+        {category === "Attacks" && !actor?.wildShape && supplies.equipment && versatileDamage(supplies.equipment.weapon) &&
+          !supplies.equipment.shield && !supplies.equipment.offhand && (
+          <button type="button" className="ghost-button" disabled={disabled || Boolean(heldTarget && !supplies.equipment.twoHandedGrip)}
+            onClick={() => void onAction({ kind: "change-grip", turnId: turn.id, revision: supplies.revision,
+              twoHanded: !supplies.equipment?.twoHandedGrip })}>
+            {supplies.equipment.twoHandedGrip ? "Switch to one hand" : "Use both hands"} · no action
+          </button>
+        )}
         {category === "Attacks" && <details className="combat-action-fields">
          <summary>Ready a weapon attack</summary>
          {actor?.readiedAttack && <p className="small">Waiting for: {actor.readiedAttack.trigger}</p>}
@@ -917,6 +933,13 @@ export default function CombatActionsPanel({
         <BreathWeaponControl combat={combat} actor={actor} character={character} disabled={disabled || !actionAvailable}
           onBreathe={(aim) => onAction({ kind: "breath-weapon", turnId: turn.id, aim })} />
       )}
+      {category === "Attacks" && heldTarget && !actor?.wildShape && !actor?.pinning && character.feats.includes("grappler") && (
+        <DescribedAction description="Contest Athletics to restrain both of you until the grapple ends."
+          disabled={disabled || !actionAvailable}
+          onClick={() => onAction({ kind: "pin", turnId: turn.id, targetId: heldTarget.id, useGuidance })}>
+          Pin {heldTarget.name} (action)
+        </DescribedAction>
+      )}
       {category === "Attacks" && heldTarget && (
         <button className="ghost-button" type="button" disabled={disabled}
           onClick={() => onAction({ kind: "release-grapple", turnId: turn.id, targetId: heldTarget.id })}>
@@ -936,12 +959,36 @@ export default function CombatActionsPanel({
           </button>}
         </div>
       )}
-      {category === "Support & items" && !actor?.wildShape && supplies.healingPotions > 0 && (
-        <DescribedAction description="Drink one healing potion to regain 2d4 + 2 HP."
-          disabled={disabled || !actionAvailable || !injured} onClick={() => onAction({ kind: "drink-potion", turnId: turn.id })}>
-          Drink potion (action)
+      {category === "Support & items" && canUsePotions && (supplies.healingPotions > 0 || potions.length > 0) &&
+        recipients.some(({ id }) => id !== actor?.id) && (
+        <label>Potion recipient
+          <select value={potionAlly?.id ?? ""} onChange={(event) => setPotionTarget(event.target.value)}>
+            <option value="">Myself</option>
+            {recipients.filter(({ id }) => id !== actor?.id).map(({ id, name, hp, maxHp }) =>
+              <option key={id} value={id}>{name} · {hp}/{maxHp} HP</option>)}
+          </select>
+        </label>
+      )}
+      {category === "Support & items" && canUsePotions && supplies.healingPotions > 0 && (
+        <DescribedAction description="Restore 2d4 + 2 HP."
+          disabled={disabled || !actionAvailable || (!potionAlly && !canDrink)}
+          onClick={() => onAction({ kind: "drink-potion", targetId: potionAlly?.id, turnId: turn.id })}>
+          {potionAlly ? `Give potion to ${potionAlly.name}` : "Drink potion"} (action)
         </DescribedAction>
       )}
+      {category === "Support & items" && canUsePotions && potions.map(({ tier, name, dice, bonus, quantity }) => (
+        <DescribedAction key={tier} description={`Restore ${dice}d4 + ${bonus} HP. ${quantity} left.`}
+          disabled={disabled || !actionAvailable || (!potionAlly && !canDrink)}
+          onClick={() => onAction({ kind: "drink-potion", tier, targetId: potionAlly?.id, turnId: turn.id })}>
+          {potionAlly ? `Give ${name} to ${potionAlly.name}` : `Drink ${name}`} (action)
+        </DescribedAction>
+      ))}
+      {category === "Support & items" && !actor?.wildShape && remainingKitUses(supplies.inventory) > 0 && allies.map((ally) => (
+        <DescribedAction key={ally.id} description={`Stabilize without a Medicine check. ${remainingKitUses(supplies.inventory)} uses left.`}
+          disabled={disabled || !actionAvailable} onClick={() => onAction({ kind: "stabilize", turnId: turn.id, targetId: ally.id, useKit: true })}>
+          Use healer’s kit on {ally.name} (action)
+        </DescribedAction>
+      ))}
        {actor?.spellConditions?.some(({ spell }) => spell === "web") && !hasFreedomOfMovement(actor) && (
         <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
           onClick={() => onAction({ kind: "escape-web", turnId: turn.id })}>Escape Web (action)</button>
@@ -966,8 +1013,8 @@ export default function CombatActionsPanel({
           </button>
         </div>
       )}
-      {category === "Support & items" && hasteAction && !actor?.wildShape && supplies.healingPotions > 0 && (
-        <button className="ghost-button" type="button" disabled={disabled || !injured}
+      {category === "Support & items" && hasteAction && canUsePotions && supplies.healingPotions > 0 && (
+        <button className="ghost-button" type="button" disabled={disabled || !canDrink}
           onClick={() => onAction({ kind: "haste-action", turnId: turn.id, action: "drink-potion" })}>Drink potion (Haste)</button>
       )}
       {category === "Defense & movement" && actor?.mirrorImage && (

@@ -22,14 +22,24 @@ export function gearKeyForReference(id: string): GearKey | undefined {
   return result.success ? result.data : undefined;
 }
 
+const versatileDice: Partial<Record<z.infer<typeof WeaponKeySchema>, string>> = {
+  quarterstaff: "1d8", spear: "1d8", trident: "1d8",
+  battleaxe: "1d10", longsword: "1d10", warhammer: "1d10",
+};
+export function versatileDamage(weapon: z.infer<typeof WeaponKeySchema> | null | undefined) {
+  return weapon ? versatileDice[weapon] : undefined;
+}
+
 export const EquipmentSchema = z.object({
   items: z.array(GearKeySchema).max(GearKeySchema.options.length),
   weapon: WeaponKeySchema.nullable(),
+  twoHandedGrip: z.literal(true).optional(),
   offhand: WeaponKeySchema.nullable().optional(),
   armor: ArmorKeySchema.nullable(),
   shield: z.literal("shield").nullable().optional(),
   startingKit: z.literal(true).optional(),
-}).refine(({ items, weapon, offhand, armor, shield, startingKit }) =>
+}).refine(({ items, weapon, offhand, armor, shield, startingKit, twoHandedGrip }) =>
+  (!twoHandedGrip || (versatileDamage(weapon) && !shield && !offhand)) &&
   new Set(items).size === items.length && (weapon === null || items.includes(weapon)) &&
   (!startingKit || weapon !== null) &&
   (!offhand || (offhand !== weapon && items.includes(offhand) && !shield)) &&

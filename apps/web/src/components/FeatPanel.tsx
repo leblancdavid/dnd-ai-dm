@@ -7,7 +7,7 @@ import {
   type FeatKey,
   type Skill,
 } from "@dnd/shared";
-import { FEATS, pendingAbilityIncreases } from "@dnd/rules-engine";
+import { FEATS, meetsFeatPrerequisite, pendingAbilityIncreases } from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
@@ -59,7 +59,7 @@ export default function FeatPanel({
   const valid =
     pending > 0 &&
     available.length > 0 &&
-    Boolean(feat) &&
+    Boolean(feat) && meetsFeatPrerequisite(character, selected) &&
     (skillChoices === 0 || skills.length === skillChoices);
 
   const submit = async (event: FormEvent) => {
@@ -103,6 +103,7 @@ export default function FeatPanel({
           return (
             <button
               key={key}
+              disabled={!meetsFeatPrerequisite(character, key)}
               type="button"
               className={`feat-option${selected === key ? " chosen" : ""}`}
               onClick={() => {

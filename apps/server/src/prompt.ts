@@ -137,7 +137,7 @@ function characterSheet(character: Character, players: Player[]): string {
     `Potions of Healing: ${supplies.healingPotions} · Hit Dice available: ${Math.max(0, character.level - supplies.hitDiceSpent)}. Players use these from their sheets.`,
     supplies.equipment?.items.length ? `Owned gear: ${supplies.equipment.items.map(gearName).join(", ")}.` : "",
     supplies.inventory?.length
-      ? `Tracked items: ${supplies.inventory.map(({ item, quantity }) => `${quantity} × ${TRACKED_ITEMS.get(item)?.name ?? item}`).join(", ")}. These items use table adjudication; the host records quantity changes in the journal.`
+      ? `Tracked items: ${supplies.inventory.map(({ item, quantity, kitUsesSpent }) => `${quantity} × ${TRACKED_ITEMS.get(item)?.name ?? item}${kitUsesSpent ? ` (${quantity * 10 - kitUsesSpent} uses left)` : ""}`).join(", ")}. Healing potions and healer's kits are spent automatically through player controls. Other items use table adjudication; the host records quantity changes in the journal.`
       : "",
     levelUp,
     character.backstory ? `Backstory: ${character.backstory}` : "",

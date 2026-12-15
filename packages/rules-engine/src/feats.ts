@@ -5,7 +5,7 @@
  * new skill proficiencies.
  */
 
-import type { FeatKey, Skill } from "@dnd/shared";
+import type { Ability, Character, FeatKey, Skill } from "@dnd/shared";
 import { abilityModifier } from "./dice";
 import { skillCheckModifier, type SkilledCharacter } from "./skills";
 
@@ -21,9 +21,21 @@ export interface Feat {
   passiveBonus?: number;
   /** Number of new skill proficiencies the feat grants. */
   skillChoices?: number;
+  prerequisite?: { ability: Ability; minimum: number };
+}
+
+export function meetsFeatPrerequisite(character: Pick<Character, "abilities">, key: FeatKey) {
+  const requirement = FEATS[key].prerequisite;
+  return !requirement || character.abilities[requirement.ability] >= requirement.minimum;
 }
 
 export const FEATS: Record<FeatKey, Feat> = {
+  grappler: {
+    key: "grappler",
+    name: "Grappler",
+    description: "Requires Strength 13. Gain advantage on attacks against a creature you grapple. Use an action to try to pin it, restraining both of you until the grapple ends.",
+    prerequisite: { ability: "str", minimum: 13 },
+  },
   tough: {
     key: "tough",
     name: "Tough",

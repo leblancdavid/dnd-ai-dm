@@ -1,9 +1,38 @@
-import { CHARACTER_GENDERS, characterSupplies, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
+import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
 import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { restoreSpellSlots, spellSlotsFor } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
+import { HEALERS_KIT, HEALING_POTIONS, healingPotionKey, remainingKitUses, TRACKED_ITEMS, type CharacterSupplies } from "@dnd/shared";
+
+export function spendHealingPotion(supplies: CharacterSupplies, tier?: keyof typeof HEALING_POTIONS, rng: Rng = defaultRng) {
+  const next = { ...supplies, revision: supplies.revision + 1 };
+  const key = tier && healingPotionKey(tier);
+  const name = key ? TRACKED_ITEMS.get(key)!.name : "Potion of Healing";
+  if (key) {
+    if (!next.inventory?.some(({ item }) => item === key)) return { ok: false as const, error: `That hero has no ${name}.` };
+    next.inventory = next.inventory.flatMap((stack) => stack.item !== key ? [stack]
+      : stack.quantity > 1 ? [{ ...stack, quantity: stack.quantity - 1 }] : []);
+  } else {
+    if (!next.healingPotions) return { ok: false as const, error: "That hero has no Potion of Healing." };
+    next.healingPotions--;
+  }
+  const { dice, bonus } = tier ? HEALING_POTIONS[tier] : { dice: 2, bonus: 2 };
+  return { ok: true as const, supplies: next, name, roll: rollDice(dice, 4, bonus, rng) };
+}
+
+export function spendHealersKit(character: Character): Character | undefined {
+  const supplies = characterSupplies(character);
+  if (!remainingKitUses(supplies.inventory)) return;
+  const inventory = supplies.inventory!.flatMap((stack) => {
+    if (stack.item !== HEALERS_KIT) return [stack];
+    const spent = (stack.kitUsesSpent ?? 0) + 1;
+    if (spent < 10) return [{ ...stack, kitUsesSpent: spent }];
+    return stack.quantity > 1 ? [{ item: HEALERS_KIT, quantity: stack.quantity - 1 }] : [];
+  });
+  return { ...character, supplies: { ...supplies, inventory, revision: supplies.revision + 1 } };
+}
 
 export function arcaneRecoveryOptions(character: Character) {
   const budget = character.className === "wizard" && !character.supplies?.arcaneRecoverySpent
@@ -34,6 +63,21 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     return { ok: true as const, target, roll: null,
       action: "spends 1 minute entreating their patron and restores all Pact Magic slots with Eldritch Master" };
   }
+  if (input.kind === "change-grip") {
+    const equipment = supplies.equipment;
+    if (!equipment?.weapon || !versatileDamage(equipment.weapon)) {
+      return { ok: false as const, error: "Equip a versatile weapon to change grip." };
+    }
+    if (input.twoHanded && (equipment.shield || equipment.offhand)) {
+      return { ok: false as const, error: "Free your other hand before switching to two hands." };
+    }
+    if (Boolean(equipment.twoHandedGrip) === input.twoHanded) {
+      return { ok: false as const, error: "That grip is already in use." };
+    }
+    next.equipment = { ...equipment, twoHandedGrip: input.twoHanded ? true : undefined };
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null,
+      action: `switches to a ${input.twoHanded ? "two" : "one"}-handed grip` };
+  }
   if (input.kind === "equip") {
     const equipment: Equipment = { ...(supplies.equipment ?? { items: [], armor: null, weapon: null }) };
     const { item, slot } = input;
@@ -43,6 +87,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     if (item && !equipment.items.includes(item)) return { ok: false as const, error: "That item is not in this hero's pack." };
     if (slot === "weapon" && (!item || isGearWeapon(item))) {
       equipment.weapon = item;
+      equipment.twoHandedGrip = undefined;
     } else if (slot === "offhand" && (!item || isLightMeleeWeapon(item))) {
       equipment.offhand = item;
     } else if (slot === "armor" && (!item || (item !== "shield" && !isGearWeapon(item)))) {
@@ -58,7 +103,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     } else {
       return { ok: false as const, error: "Choose an item that fits that equipment slot." };
     }
-    if (equipment.shield && weaponForEquipment(character, equipment.weapon).twoHanded) {
+    if (equipment.shield && (equipment.twoHandedGrip || weaponForEquipment(character, equipment.weapon).twoHanded)) {
       return { ok: false as const, error: "A shield and a two-handed weapon cannot be equipped together." };
     }
     if (equipment.offhand && !canDualWield({ ...character, supplies: { ...next, equipment } })) {
@@ -79,11 +124,10 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     return { ok: false as const, error: "That hero is already at full health." };
   }
   if (input.kind === "drink-potion") {
-    if (next.healingPotions === 0) return { ok: false as const, error: "That hero has no Potion of Healing." };
-    next.healingPotions--;
-    const roll = rollDice(2, 4, 2, rng);
-    const target = healHero({ ...character, supplies: next }, roll.total);
-    return { ok: true as const, roll, target, action: "drinks a Potion of Healing" };
+    const potion = spendHealingPotion(supplies, input.tier, rng);
+    if (!potion.ok) return potion;
+    const target = healHero({ ...character, supplies: potion.supplies }, potion.roll.total);
+    return { ok: true as const, roll: potion.roll, target, action: `drinks a ${potion.name}` };
   }
   if (input.kind === "second-wind") {
     if (character.className !== "fighter" || next.secondWindSpent) {

@@ -1,4 +1,4 @@
-import { COMMON_HEALING_POTION_ID, SpellKeySchema, TRACKED_ITEMS, gearKeyForReference } from "@dnd/shared";
+import { COMMON_HEALING_POTION_ID, SpellKeySchema, TRACKED_ITEMS, gearKeyForReference, usableInventoryItem } from "@dnd/shared";
 import { MONSTER_KEYS } from "@dnd/rules-engine";
 import counts from "./reference-data/counts.json";
 
@@ -107,6 +107,7 @@ export function coverage(category: WikiCategory, id: string): string {
   }
   if (category === "equipment" && gearKeyForReference(id)) return "Equippable";
   if (category === "magicItems" && id === COMMON_HEALING_POTION_ID) return "Usable in play";
+  if (usableInventoryItem(`${category}:${id}`)) return "Usable in play";
   if (TRACKED_ITEMS.has(`${category}:${id}`)) return TRACKED_ITEM_COVERAGE;
   if (category === "classes" || category === "ancestry") return "Available in character builder";
   if (category === "rules") return "SRD rules text";

@@ -1825,6 +1825,13 @@ test("enemy options update after moving into melee and spending an attack", asyn
   const footer = actions.getByRole("group", { name: "Turn controls" });
   await expect(footer.getByRole("button", { name: "Roll attack" })).toBeDisabled();
   await expect(footer.getByRole("button", { name: "End turn" })).toBeEnabled();
+  await actions.getByRole("button", { name: "Use both hands · no action" }).click();
+  await expect(actions.getByRole("button", { name: "Switch to one hand · no action" })).toBeEnabled();
+  const gripped = await json<TableState>(await request.get("/api/table", { headers }));
+  expect(gripped.characters.find(({ id }) => id === guard.id)?.supplies?.equipment?.twoHandedGrip).toBe(true);
+  expect(gripped.combat?.turn?.action).toBeNull();
+  await actions.getByRole("button", { name: "Switch to one hand · no action" }).click();
+  await expect(actions.getByRole("button", { name: "Use both hands · no action" })).toBeEnabled();
   const movement = actions.getByRole("button", { name: "Defense & movement", exact: true });
   await actions.getByRole("button", { name: "Open movement" }).click();
   await expect(movement).toBeFocused();

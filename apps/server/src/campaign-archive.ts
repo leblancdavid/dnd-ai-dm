@@ -105,7 +105,7 @@ import { applyAttackReaction, canCounterMonsterCast, canReleaseReadiedSpell, can
   counterspellResponseSlots, partySide, pendingMonsterSpellChoice, prepareMagicReaction, readiedAction } from "@dnd/rules-engine";
 import { canEquipArmor, hasLifeDomain, maxSpellLevelFor } from "@dnd/rules-engine";
 import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells, combatSpellSlotLevels, combatTargetBlocker, combatTurn,
-  encounterEffectDistance, isCombatTarget, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
+  canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
 
@@ -199,6 +199,7 @@ const ArchiveSchema = z.object({
       monsterSlotsUsed: z.array(z.number().int().nonnegative().safe()).max(9).optional(),
       helpedBy: z.array(id).optional(),
       grapple: GrappleSchema.optional(),
+      pinning: z.literal(true).optional(),
   size: z.enum(["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"]).optional(),
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
       battlefieldSaves: BattlefieldSavesSchema.optional(),
@@ -494,7 +495,8 @@ function hasValidLinks(archive: Archive): boolean {
   })) return false;
   if (characters.some((character) => {
     const equipment = character.supplies?.equipment;
-    return (equipment?.shield && (!canEquipShield(character.className) || weaponForEquipment(character, equipment.weapon).twoHanded)) ||
+    return character.feats.some((feat) => !meetsFeatPrerequisite(character, feat)) ||
+      (equipment?.shield && (!canEquipShield(character.className) || weaponForEquipment(character, equipment.weapon).twoHanded)) ||
       (equipment?.offhand && !canDualWield(character)) ||
       (equipment?.armor && equipment.armor in HEAVY_ARMOR_STRENGTH && !canEquipArmor(character, equipment.armor)) ||
       (character.divineDomain && !hasLifeDomain(character));
@@ -543,11 +545,15 @@ function hasValidLinks(archive: Archive): boolean {
   } else if (combat?.difficultAreas?.length || combat?.combatants.some(({ withdrawn }) => withdrawn)) {
     return false;
   }
-  if (combat?.combatants.some(({ kind, zoneId, grapple, conditions }) => {
+  if (combat?.combatants.some(({ id, kind, zoneId, grapple, conditions, pinning }) => {
+    if (Boolean(pinning) !== combat.combatants.some((target) => target.grapple?.sourceId === id &&
+      "athletics" in target.grapple && target.grapple.restrains)) return true;
     if (!grapple) return false;
     const source = combat.combatants.find(({ id }) => id === grapple.sourceId);
     const holder = charactersById.get(grapple.sourceId);
     return !source || source.kind === kind || !conditions.includes("grappled") ||
+      ("athletics" in grapple && (Boolean(grapple.grappler) !== Boolean(holder?.feats.includes("grappler")) ||
+        (grapple.restrains && !grapple.grappler) || holder?.supplies?.equipment?.twoHandedGrip)) ||
       ("engulfed" in grapple && grapple.engulfed && (!monsterStats(source)?.engulf || source.zoneId !== zoneId)) ||
       ("reliableTalent" in grapple && grapple.reliableTalent && (!holder || !reliableTalentMinimum(holder, "athletics"))) ||
       source.kind !== ("escapeDc" in grapple ? "monster" : "pc");
@@ -783,6 +789,12 @@ function hasValidLinks(archive: Archive): boolean {
    const lastLegendaryAttacker = legendaryResumeIndex !== undefined ? combat?.combatants[legendaryResumeIndex - 1] : undefined;
    const legendaryReadySourceId = lastLegendaryAttacker?.legendaryActionsSpent && monsterStats(lastLegendaryAttacker)?.legendaryAttack
      ? lastLegendaryAttacker.id : undefined;
+   const departure = combat?.turn?.readyDeparture;
+   if (departure && (!combat?.active || activeCombatant?.kind !== "pc" || legendaryResumeIndex !== undefined ||
+     !validDeparture(combat, departure.destination) || combat.turn?.readyQueueFromMovement || combat.turn?.readyQueueFromSpell ||
+     !combat.combatants.some((actor) => actor.id === departure.attackerId && actor.kind === "monster" &&
+       !partySide(actor) && actor.reactionSpent))) return false;
+   const offTurnSourceId = departure?.attackerId ?? legendaryReadySourceId;
    const normalAttackReady = activeCombatant?.kind === "monster" && (combat?.turn?.monsterAttacks || combat?.turn?.finishAfterAttackReady);
    const outerReaction = pendingCombatReaction(combat);
    if (combat?.pendingShield && combat.pendingReaction) return false;
@@ -872,18 +884,32 @@ function hasValidLinks(archive: Archive): boolean {
             !validDeparture(combat, continuation.destination)))) return false;
      } else if (new Set(reaction.falling.map(({ targetId }) => targetId)).size !== reaction.falling.length ||
        reaction.falling.some(({ targetId }) => !combat.combatants.some(({ id, withdrawn }) => id === targetId && !withdrawn))) return false;
+     } else if (combat && reaction?.kind === "ready-attack" && reaction.hit) {
+       const actor = combat.combatants.find(({ id }) => id === reaction.targetId);
+       const character = charactersById.get(reaction.targetId);
+       const { attack, victimId, critical, uncannyDodge } = reaction.hit;
+       const victim = combat.combatants.find(({ id }) => id === victimId);
+       if (!combat.active || combat.timeStop || actor?.kind !== "pc" || !actor.playerId || !canReact(actor) ||
+         readiedAction(actor) || reaction.automatic || reaction.triggerSourceId || !character || !victim || victim === actor ||
+         !canTargetCombatant(combat, actor, victim) || characterWeapon(character, actor).range ||
+         (!divineSmiteSlots(character).length && (stunningStrikeDC(character) === null || !kiRemaining(character))) ||
+         (uncannyDodge && (victim.kind !== "pc" || !victim.reactionSpent))) return false;
+       const distance = encounterEffectDistance(combat, actor, victim) ?? 5;
+       if (distance > 5 || attack.total !== attack.natural + attack.modifier ||
+         !attackHits(attack, combatArmorClass(combat, victim, actor)) ||
+         critical !== (attack.natural === 20 || conditionCriticalOnHit(victim, distance))) return false;
      } else if (combat && (reaction?.kind === "ready-attack" || reaction?.kind === "ready-move" || reaction?.kind === "ready-spell")) {
       const actor = combat.combatants.find(({ id }) => id === reaction.targetId);
        const ready = actor && readiedAction(actor);
        const fromMovement = reaction.automatic === "enemy-entered-range";
-       const fromLegendary = reaction.automatic === "enemy-finished-attack" && reaction.triggerSourceId &&
-         reaction.triggerSourceId === legendaryReadySourceId;
+       const fromOffTurnAttack = reaction.automatic === "enemy-finished-attack" && reaction.triggerSourceId &&
+         reaction.triggerSourceId === offTurnSourceId;
       if (!combat.active || combat.timeStop || actor?.kind !== "pc" || !actor.playerId || !canReact(actor) ||
         ready?.kind !== reaction.kind || (reaction.kind === "ready-spell" && !canReleaseReadiedSpell(combat, actor)) ||
         reaction.automatic !== automaticReadyTrigger(ready) ||
-        (reaction.triggerSourceId && !fromMovement && !fromLegendary) ||
+        (reaction.triggerSourceId && !fromMovement && !fromOffTurnAttack) ||
         (reaction.automatic === "enemy-finished-spell" && !spentMonsterSpell) ||
-        (reaction.automatic === "enemy-finished-attack" && !fromLegendary && !normalAttackReady) ||
+        (reaction.automatic === "enemy-finished-attack" && !fromOffTurnAttack && !normalAttackReady) ||
         (reaction.automatic && !canTriggerAutomaticReady(combat, actor, reaction.automatic, reaction.triggerSourceId))) return false;
     } else if (combat && reaction?.kind === "save") {
     if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
@@ -1067,12 +1093,12 @@ function hasValidLinks(archive: Archive): boolean {
      (Boolean(turn.readyQueueFromSpell) !== (outerReaction.automatic === "enemy-finished-spell") ||
        Boolean(turn.readyQueueFromAttack) !== (outerReaction.automatic === "enemy-finished-attack"))) return false;
    if (turn?.readyQueueFromMovement && (!turn.readyQueue || readySource?.kind !== "monster")) return false;
-   const legendaryReadyQueue = turn?.readyQueueFromAttack && turn.readyQueueSourceId && turn.readyQueueSourceId === legendaryReadySourceId;
-   if (turn?.readyQueueSourceId && !turn.readyQueueFromMovement && !legendaryReadyQueue) return false;
+   const offTurnReadyQueue = turn?.readyQueueFromAttack && turn.readyQueueSourceId && turn.readyQueueSourceId === offTurnSourceId;
+   if (turn?.readyQueueSourceId && !turn.readyQueueFromMovement && !offTurnReadyQueue) return false;
    if (turn?.readyQueueFromSpell && (!turn.readyQueue || turn.readyQueueFromMovement || !spentMonsterSpell)) return false;
    if (turn?.finishAfterSpellReady && (!combat?.active || turn.finishAfterTeleport || !spentMonsterSpell)) return false;
    if (turn?.readyQueueFromAttack && (!turn.readyQueue || turn.readyQueueFromMovement || turn.readyQueueFromSpell ||
-     (!normalAttackReady && !legendaryReadyQueue))) return false;
+     (!normalAttackReady && !offTurnReadyQueue))) return false;
    if (legendaryResumeIndex !== undefined && (!combat?.active || !combat.layout || current?.kind !== "pc" ||
      legendaryResumeIndex > combat.combatants.length || turn?.readyQueueFromMovement || turn?.readyQueueFromSpell)) return false;
    if (turn?.finishAfterAttackReady && (!combat?.active || current?.kind !== "monster" ||
@@ -1371,6 +1397,10 @@ export function importCampaign(input: unknown) {
            ...(archive.combat.turn.opportunityPassed && {
              opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
            }),
+           ...(archive.combat.turn.readyDeparture && {
+             readyDeparture: { ...archive.combat.turn.readyDeparture,
+               attackerId: combatantIds.get(archive.combat.turn.readyDeparture.attackerId)! },
+           }),
            ...(archive.combat.turn.readyQueue && {
              readyQueue: archive.combat.turn.readyQueue.map((id) => combatantIds.get(id)!),
              readyQueueSourceId: archive.combat.turn.readyQueueSourceId && combatantIds.get(archive.combat.turn.readyQueueSourceId)!,
@@ -1404,6 +1434,9 @@ export function importCampaign(input: unknown) {
            ...archive.combat.pendingReaction,
            id: newId(),
            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
+           ...(archive.combat.pendingReaction.kind === "ready-attack" && archive.combat.pendingReaction.hit && {
+             hit: { ...archive.combat.pendingReaction.hit, victimId: combatantIds.get(archive.combat.pendingReaction.hit.victimId)! },
+           }),
            ...("triggerSourceId" in archive.combat.pendingReaction && archive.combat.pendingReaction.triggerSourceId && {
              triggerSourceId: combatantIds.get(archive.combat.pendingReaction.triggerSourceId)!,
            }),

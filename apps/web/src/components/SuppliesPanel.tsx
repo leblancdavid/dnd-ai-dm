@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { characterSupplies, GearKeySchema, TRACKED_ITEMS, type Character, type UseSuppliesInput } from "@dnd/shared";
+import { characterSupplies, GearKeySchema, TRACKED_ITEMS, versatileDamage, type Character, type UseSuppliesInput } from "@dnd/shared";
 import { arcaneRecoveryOptions, canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, sorcerousRestorationPoints, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
 import FlexibleCastingControls from "./FlexibleCastingControls";
 import LayOnHandsControls from "./LayOnHandsControls";
 import RuleHelp from "./RuleHelp";
 import { classAbilityHelp } from "../class-ability-help";
+import { ownedHealingPotions, remainingKitUses, usableInventoryItem } from "@dnd/shared";
 
 interface Props {
   character: Character;
@@ -16,7 +17,7 @@ interface Props {
 export default function SuppliesPanel({ character, party, disabled, onUse }: Props) {
   const [dice, setDice] = useState(1);
   const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, actionSurgeSpent, kiSpent, channelDivinitySpent, wildShapeSpent, equipment, inventory } = characterSupplies(character);
-  const trackedItems = (inventory ?? []).map(({ item, quantity }) => ({
+  const trackedItems = (inventory ?? []).filter(({ item }) => !usableInventoryItem(item)).map(({ item, quantity }) => ({
     item, quantity, name: TRACKED_ITEMS.get(item)?.name ?? item,
   })).sort((first, second) => first.name.localeCompare(second.name));
   const offhandChoices = equipment?.items.filter(isLightMeleeWeapon) ?? [];
@@ -38,6 +39,13 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
     <details className="sheet-supplies">
       <summary>Inventory, supplies and short rest</summary>
       <p className="small">Potions of Healing: {healingPotions} · Hit Dice: {remaining}/{character.level}d{CLASS_PRESETS[character.className].hitDie}</p>
+      {remainingKitUses(inventory) > 0 && <p className="small">Healer’s kit: {remainingKitUses(inventory)} uses left · stabilize a dying ally in combat</p>}
+      {ownedHealingPotions(inventory).map(({ tier, name, dice, bonus, quantity }) => (
+        <button key={tier} type="button" className="ghost-button" disabled={!canHeal}
+          onClick={() => onUse({ kind: "drink-potion", tier, revision })}>
+          Drink {name} ({dice}d4 + {bonus} HP) · {quantity} left
+        </button>
+      ))}
       {!!equipment?.items.length && <p className="small"><strong>Owned gear:</strong> {equipment.items.map(gearName).join(", ")}</p>}
       {trackedItems.length > 0 && (
         <>
@@ -76,6 +84,13 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
           </label>
         );
       })}
+       {equipment && versatileDamage(equipment.weapon) && (
+         <button className="ghost-button" type="button"
+           disabled={disabled || character.hp === 0 || Boolean(equipment.shield || equipment.offhand)}
+           onClick={() => onUse({ kind: "change-grip", revision, twoHanded: !equipment.twoHandedGrip })}>
+           {equipment.twoHandedGrip ? "Switch to one hand" : `Use both hands (${versatileDamage(equipment.weapon)})`}
+         </button>
+       )}
        {equipment && (offhandChoices.length > 0 || equipment.offhand) && (
          <label className="field">
            <span>Offhand weapon</span>
@@ -93,7 +108,7 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
        )}
        {equipment?.items.includes("shield") && canEquipShield(character.className) && (
         <button className="ghost-button" type="button"
-           disabled={disabled || character.hp === 0 || Boolean(equipment.offhand) || weaponForEquipment(character, equipment.weapon).twoHanded}
+           disabled={disabled || character.hp === 0 || Boolean(equipment.offhand || equipment.twoHandedGrip) || weaponForEquipment(character, equipment.weapon).twoHanded}
           onClick={() => onUse({ kind: "equip", revision, slot: "shield", item: equipment.shield ? null : "shield" })}>
           {equipment.shield ? "Remove shield" : "Equip shield (+2 AC)"}
         </button>

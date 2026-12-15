@@ -51,10 +51,11 @@ invent a roll or quietly heal a character.
   sheet. Players spend their own increases; the host can spend them for any
   hero, including unclaimed ones.
 - **Feats** — a level-up choice can be spent on a feat instead of raising
-  abilities. The current list (Tough, Alert, Observant, Skilled) has effects the
-  engine applies directly: extra hit points per level, a bonus to initiative,
-  better passive Perception and Investigation, or three new skill
-  proficiencies. Feats are non-repeatable and also respect the combat lock.
+  abilities. Grappler requires Strength 13, gives advantage against a creature
+  the hero is grappling, and lets them spend an action to try to pin it.
+  Tough, Alert, Observant, and Skilled offer extra HP, better initiative,
+  higher passive scores, or new skill proficiencies. Feats are non-repeatable
+  and respect the combat lock.
 - **Spellcasting** — spellcasting classes get level-appropriate slots and a
   limited playable spell selection. Warlocks recover Pact Magic slots on a
   short or long rest. The `cast_spell` tool spends the slot and rolls
@@ -81,15 +82,17 @@ invent a roll or quietly heal a character.
   until the wizard's next turn. The host can pass for a disconnected player.
 - **Supplies and equipment** — prepared rewards can give a usable healing potion
   or equipment from a small catalog. Heroes can change equipped gear in free
-  play and spend Hit Dice on a short rest. Fighters can use Second Wind once per
-  short or long rest.
+  play and spend Hit Dice on a short rest. Versatile weapons can switch grips
+  in free play or during the hero's turn. Fighters can use Second Wind once
+  per short or long rest.
 - **Divine Smite** — starting at level 2, paladins can spend a spell slot
-  after a melee weapon hit, including an opportunity attack. The slot adds
+  after a melee weapon hit, including opportunity and readied attacks. The slot adds
   radiant damage, with extra dice against fiends and undead.
 - **Monk Martial Arts and ki** — monks can strike unarmed and follow an
   eligible attack with a bonus unarmed strike. From level 2, spend ki for
   Flurry of Blows, Patient Defense, or Step of the Wind. Short and long rests
-  restore ki.
+  restore ki. From level 5, a melee hit can trigger Stunning Strike, including
+  on opportunity and readied attacks.
 - **Cleric Channel Divinity** — from level 2, Turn Undead forces nearby undead
   to make a Wisdom save or flee. From level 5, weaker undead that fail are
   destroyed. Short and long rests restore Channel Divinity.
@@ -158,7 +161,9 @@ invent a roll or quietly heal a character.
   and Search rolls Perception to find hidden foes.
 - **Dying and recovery** — heroes at 0 HP roll death saves on their turn.
   Damage while downed can cause failures or instant death. Allies can use an
-  action to attempt a DC 10 Wisdom (Medicine) check, or heal a living hero.
+  action to attempt a DC 10 Wisdom (Medicine) check or spend one of ten
+  healer's kit uses to stabilize without rolling. All four tiers of healing
+  potion can be administered to an injured ally within 5 feet.
   The host can resolve pending saves or wait for a stable hero to recover 1 HP
   outside combat. Health states and save counts survive backups.
 - **Seat recovery** — every device receives a short recovery code. Lost a
@@ -568,12 +573,13 @@ will play. Mock campaign drafts use their scripted rosters.
   proposal. Drafting doesn't roll dice or change the encounter.
 - `POST /api/table/combat/actions` — active player attacks, casts a supported
   spell at a creature or zone, moves, Dashes, Disengages, Dodges, retreats, stabilizes an ally, rolls a
-  death save, drinks a potion, uses Second Wind, or ends their turn using the
+  death save, drinks or administers a potion, uses Second Wind, or ends their turn using the
   current turn ID.
 - `POST /api/table/combat/concentration/end` — the caster's owner or the host
   ends the named concentration effect without spending an action.
-- `POST /api/table/combat/reactions` — the attacked wizard can cast Shield or
-  pass; the host can pass on their behalf. Uses the saved reaction ID.
+- `POST /api/table/combat/reactions` — answer a saved reaction prompt by ID.
+  The host can pass on optional reactions or roll required damage without
+  spending the owner's spell slots or ki.
 - `POST /api/table/characters/:id/supplies` — owner or host equips gear, drinks
   a potion, uses Second Wind, or spends Hit Dice outside combat.
 - `POST /api/table/characters/:id/recovery` — host resolves a death save or

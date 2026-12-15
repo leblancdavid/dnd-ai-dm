@@ -1,12 +1,13 @@
 import { SKILLS, type Ability, type Character, type ChooseMartialTrainingInput, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
 import { abilityModifier, parseDice, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
-import { FEATS, featHpBonus } from "./feats";
+import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 import { availableFightingStyles, canChooseChampion, hasFightingStyle } from "./martial";
 import { hasLifeDomain } from "./life-domain";
 import { startingSupplies } from "./starting-gear";
+import { versatileDamage } from "@dnd/shared";
 
 export interface WeaponPreset {
   name: string;
@@ -177,9 +178,12 @@ export function characterWeapon(
   const equipped = offhand ? equipment?.offhand : equipment?.weapon;
   const martialArts = canUseMartialArts(character);
   const martialArtsSides = character.level >= 17 ? 10 : character.level >= 11 ? 8 : character.level >= 5 ? 6 : 4;
+  const versatile = !unarmed && !offhand && equipment?.twoHandedGrip && versatileDamage(equipped);
+  const baseWeapon = weaponForEquipment(character, equipped);
   const weapon: WeaponPreset = unarmed
     ? { name: "Unarmed Strike", damage: `1d${martialArts ? martialArtsSides : 1}`, damageType: "bludgeoning", ability: "str" }
-    : weaponForEquipment(character, equipped);
+    : versatile ? { ...baseWeapon, damage: versatile, twoHanded: true,
+      name: baseWeapon.name.replace("(one-handed)", "(two-handed)") } : baseWeapon;
   const { className, abilities, lineage } = character;
   const proficiency = equipped ? WEAPON_PROFICIENCIES[equipped] : undefined;
   const ancestryProficient = equipped && (
@@ -900,6 +904,9 @@ export function applyFeat<T extends FeatTaker>(
   }
 
   const ownedFeats = character.feats ?? [];
+  if (!meetsFeatPrerequisite(character, featKey)) {
+    return { ok: false, error: `${feat.name} requires ${feat.prerequisite!.ability.toUpperCase()} ${feat.prerequisite!.minimum}.` };
+  }
   if (ownedFeats.includes(featKey)) {
     return { ok: false, error: `This character already has ${feat.name}.` };
   }

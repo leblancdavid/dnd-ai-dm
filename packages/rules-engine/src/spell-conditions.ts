@@ -28,7 +28,7 @@ export function hasPoisonImmunity(actor: Combatant): boolean {
 }
 
 export function combatConditions(actor: Combatant): readonly string[] {
-  const restrained = actor.grapple && "restrains" in actor.grapple && actor.grapple.restrains;
+  const restrained = actor.pinning || actor.grapple?.restrains;
   const blinded = (actor.grapple && "blinds" in actor.grapple && actor.grapple.blinds) || hasTimedCombatEffect(actor, "holy_aura_blindness");
   const immunities = monsterStats(actor)?.conditionImmunities;
   const mindBlank = hasTimedCombatEffect(actor, "mind_blank");

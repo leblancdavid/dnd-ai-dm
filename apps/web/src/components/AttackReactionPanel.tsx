@@ -72,6 +72,31 @@ export default function AttackReactionPanel({
       </button>
     </section>;
   }
+  if ((reaction.kind === "ready-attack" || reaction.kind === "opportunity") && reaction.hit) {
+    const weapon = characterWeapon(target, combatant);
+    const ready = reaction.kind === "ready-attack";
+    const response = ready ? "roll-ready-damage" : "roll-opportunity-damage";
+    const victimId = reaction.kind === "ready-attack" ? reaction.hit.victimId : reaction.attackerId;
+    const victim = combat?.combatants.find(({ id }) => id === victimId)?.name ?? attackerName;
+    return (
+      <section className="combat-actions" aria-label={ready ? "Readied attack damage" : "Opportunity attack damage"}>
+        <p>{target.name} {reaction.hit.critical ? "scores a critical hit on" : "hits"} {victim} with {weapon.name}.</p>
+        {!weapon.range && hasImprovedDivineSmite(target) && (
+          <p>Improved Divine Smite adds {reaction.hit.critical ? "2d8" : "1d8"} radiant damage.</p>
+        )}
+        {isOwner && (
+          <>
+            <DivineSmiteControls character={target} critical={reaction.hit.critical} disabled={disabled}
+              onSmite={(smiteSlot) => onRespond({ id: reaction.id, response, smiteSlot })} />
+            <StunningStrikeControl character={target} disabled={disabled}
+              onStun={() => onRespond({ id: reaction.id, response, stunningStrike: true })} />
+          </>
+        )}
+        <button className="primary-button" type="button" disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response })}>Roll damage</button>
+      </section>
+    );
+  }
   if (reaction.kind === "ready-attack" || reaction.kind === "ready-spell") {
     const holding = reaction.kind === "ready-spell" ? combatant?.concentration : undefined;
     const spell = holding?.readiedTrigger ? SPELLS[holding.spell] : undefined;
@@ -201,26 +226,6 @@ export default function AttackReactionPanel({
   }
   if (reaction.kind === "opportunity") {
     const weapon = characterWeapon(target, combatant);
-    if (reaction.hit) {
-      return (
-        <section className="combat-actions" aria-label="Opportunity attack damage">
-          <p>{target.name} {reaction.hit.critical ? "scores a critical hit on" : "hits"} {attackerName} with {weapon.name}.</p>
-          {!weapon.range && hasImprovedDivineSmite(target) && (
-            <p>Improved Divine Smite adds {reaction.hit.critical ? "2d8" : "1d8"} radiant damage.</p>
-          )}
-          {isOwner && (
-            <>
-              <DivineSmiteControls character={target} critical={reaction.hit.critical} disabled={disabled}
-                onSmite={(smiteSlot) => onRespond({ id: reaction.id, response: "roll-opportunity-damage", smiteSlot })} />
-              <StunningStrikeControl character={target} disabled={disabled}
-                onStun={() => onRespond({ id: reaction.id, response: "roll-opportunity-damage", stunningStrike: true })} />
-            </>
-          )}
-          <button className="primary-button" type="button" disabled={disabled}
-            onClick={() => onRespond({ id: reaction.id, response: "roll-opportunity-damage" })}>Roll damage</button>
-        </section>
-      );
-    }
     return (
       <section className="combat-actions" aria-label="Opportunity attack details">
         <p>{attackerName} is leaving {isOwner ? "your" : `${target.name}’s`} reach.</p>

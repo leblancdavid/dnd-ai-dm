@@ -20,7 +20,7 @@ import {
 } from "./campaign-play";
 import type { EncounterLayout, EncounterPreset } from "./encounter-layout";
 import { EquipmentSchema, GearKeySchema } from "./equipment";
-import { ItemInventorySchema } from "./item-inventory";
+import { HealingPotionTierSchema, ItemInventorySchema } from "./item-inventory";
 import type { NarrationClip } from "./narration";
 import { SkillSchema, type Skill } from "./skills";
 
@@ -280,7 +280,7 @@ export { LineageSchema };
 export type Lineage = z.infer<typeof LineageSchema>;
 
 /** Feats a character can take instead of an Ability Score Improvement. */
-export const FEAT_KEYS = ["tough", "alert", "observant", "skilled"] as const;
+export const FEAT_KEYS = ["tough", "alert", "observant", "skilled", "grappler"] as const;
 export type FeatKey = (typeof FEAT_KEYS)[number];
 export const FeatKeySchema = z.enum([...FEAT_KEYS] as [FeatKey, ...FeatKey[]]);
 
@@ -332,8 +332,12 @@ export const FlexibleCastingSchema = z.discriminatedUnion("direction", [
 ]);
 export type FlexibleCastingInput = z.infer<typeof FlexibleCastingSchema>;
 
+const GripSchema = z.object({
+  kind: z.literal("change-grip"), revision: CharacterSuppliesSchema.shape.revision, twoHanded: z.boolean(),
+});
 export const UseSuppliesSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("drink-potion"), revision: CharacterSuppliesSchema.shape.revision }),
+  GripSchema,
+  z.object({ kind: z.literal("drink-potion"), revision: CharacterSuppliesSchema.shape.revision, tier: HealingPotionTierSchema.optional() }),
   z.object({ kind: z.literal("second-wind"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("eldritch-master"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("flexible-casting"), revision: CharacterSuppliesSchema.shape.revision, conversion: FlexibleCastingSchema }),
@@ -740,7 +744,9 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingAttackReactionSchema,
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
-   ReadyReactionPromptSchema.extend({ kind: z.literal("ready-attack") }),
+   ReadyReactionPromptSchema.extend({ kind: z.literal("ready-attack"),
+     hit: z.object({ victimId: PendingShieldReactionSchema.shape.targetId, attack: AttackD20Schema,
+       critical: z.boolean(), uncannyDodge: z.literal(true).optional() }).optional() }),
    ReadyReactionPromptSchema.extend({ kind: z.literal("ready-move") }),
    ReadyReactionPromptSchema.extend({ kind: z.literal("ready-spell") }),
    HellishRebukePromptSchema,
@@ -773,7 +779,7 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
      z.object({ zoneIds: ReadiedRouteSchema, zoneId: z.never().optional() }),
      z.object({ zoneId: MovementZoneSchema, zoneIds: z.never().optional() }),
    ])))
-  .or(z.object({ response: z.literal("roll-opportunity-damage"), id: reactionId,
+  .or(z.object({ response: z.enum(["roll-opportunity-damage", "roll-ready-damage"]), id: reactionId,
     smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional() }));
 export type CombatReactionInput = z.infer<typeof CombatReactionInputSchema>;
 
@@ -798,7 +804,8 @@ const grappleSource = z.object({
   slowsMovement: z.boolean(),
 });
 export const GrappleSchema = z.union([
-  grappleSource.extend({ athletics: z.number().int(), reliableTalent: z.literal(true).optional() }),
+  grappleSource.extend({ athletics: z.number().int(), reliableTalent: z.literal(true).optional(),
+    grappler: z.literal(true).optional(), restrains: z.literal(true).optional() }),
   grappleSource.extend({
     escapeDc: z.number().int().positive(),
     reach: z.number().int().positive(),
@@ -1079,6 +1086,7 @@ export interface Combatant {
   monsterSlotsUsed?: number[];
   helpedBy?: string[];
   grapple?: z.infer<typeof GrappleSchema>;
+  pinning?: true;
   size?: "Tiny" | "Small" | "Medium" | "Large" | "Huge" | "Gargantuan";
   /** Observable reach used when previewing movement for players. */
   meleeReaches?: number[];
@@ -1323,6 +1331,7 @@ export const CombatTurnSchema = z.object({
   readyQueueFromAttack: z.literal(true).optional(),
   readyQueueSourceId: combatTargetId.optional(),
   legendaryReadyResumeIndex: z.number().int().nonnegative().optional(),
+  readyDeparture: DepartureSchema.extend({ attackerId: combatTargetId }).optional(),
   finishAfterTeleport: z.literal(true).optional(),
   finishAfterSpellReady: z.literal(true).optional(),
   finishAfterAttackReady: z.enum(["finish", "advance"]).optional(),
@@ -1459,7 +1468,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     method: z.enum(["investigate", "touch"]), useGuidance: z.boolean().optional(),
   }),
   z.object({ kind: z.literal("death-save"), turnId: z.string().min(1) }),
-  z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId, useKit: z.boolean().optional() }),
   z.object({ kind: z.literal("detach-stirge"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({ kind: z.literal("wake-venom"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
@@ -1487,7 +1496,9 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("shove"), turnId: z.string().min(1), targetId: combatTargetId, zoneId: z.string().min(1).max(80).optional(),
     useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("grapple"), turnId: z.string().min(1), targetId: combatTargetId, useGuidance: z.boolean().optional() }),
+  z.object({ kind: z.literal("pin"), turnId: z.string().min(1), targetId: combatTargetId, useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("release-grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
+  GripSchema.extend({ turnId: z.string().min(1) }),
   z.object({ kind: z.literal("escape-entangle"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("escape-grapple"), turnId: z.string().min(1), skill: z.enum(["athletics", "acrobatics"]),
     useGuidance: z.boolean().optional() }),
@@ -1501,7 +1512,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("rage"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("end-rage"), turnId: z.string().min(1) }),
-  z.object({ kind: z.literal("drink-potion"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("drink-potion"), turnId: z.string().min(1), tier: HealingPotionTierSchema.optional(),
+    targetId: combatTargetId.optional() }),
   z.object({
     kind: z.literal("retreat"),
     turnId: z.string().min(1),

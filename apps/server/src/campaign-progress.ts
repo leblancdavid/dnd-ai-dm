@@ -36,12 +36,13 @@ function changeInventory(party: Character[], input: { recipientId: string; item:
 
   const supplies = characterSupplies(recipient);
   const inventory = supplies.inventory ?? [];
-  const current = inventory.find((stack) => stack.item === input.item)?.quantity ?? 0;
+  const stack = inventory.find((stack) => stack.item === input.item);
+  const current = stack?.quantity ?? 0;
   const quantity = operation === "add" ? current + input.quantity : current - input.quantity;
   if (quantity < 0) return { ok: false as const, error: "That hero does not have that many of this item." };
   if (quantity > MAX_ITEM_QUANTITY) return { ok: false as const, error: "That hero has reached the quantity limit for this item." };
   const remaining = inventory.filter((stack) => stack.item !== input.item);
-  if (quantity > 0) remaining.push({ item: input.item, quantity });
+  if (quantity > 0) remaining.push({ ...stack, item: input.item, quantity });
   const character = { ...recipient, supplies: { ...supplies, revision: supplies.revision + 1, inventory: remaining } };
   const detail = operation === "add" ? `${recipient.name} receives ${input.quantity} × ${item.name}.`
     : `Removed ${input.quantity} × ${item.name} from ${recipient.name}'s inventory.`;

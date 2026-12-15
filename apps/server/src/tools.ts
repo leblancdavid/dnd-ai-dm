@@ -1003,7 +1003,7 @@ export function buildTools(
         if (inspirationChoice && (!pending || pending.damage || inspirationChoice.id !== pending.id || pending.targetId !== targetId || !attacker.inspiration)) {
           return fail("That attack is no longer waiting for Bardic Inspiration.");
         }
-        if (!opportunity && finishingDamage &&
+        if (!reactionAttack && finishingDamage &&
           (!pending?.damage || pending.spell || pending.id !== options?.weaponAttack?.damageId || pending.targetId !== target.id)) {
           return fail("That attack is no longer waiting for damage.");
         }
@@ -1116,6 +1116,13 @@ export function buildTools(
              return ok(defense.log!, { attack: attackRoll, pendingDefense: true, ...(inspiration && { inspiration }) });
            }
          }
+        if (readied && !finishingDamage && hit && (smiteSlots.length || canStun)) {
+          ctx.saveCombat({ ...combat, pendingReaction: { kind: "ready-attack", id: randomId(), targetId: attacker.id,
+            hit: { victimId: target.id, attack: attackRoll, critical: naturalCritical || criticalOnHit,
+              ...(defended?.uncannyDodge && { uncannyDodge: true }) } } });
+          return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`,
+            { attack: attackRoll, pendingDamage: true, ...(defended && { attackAlreadyRolled: true }) });
+        }
         if (interactive && opportunity && prompt?.kind === "opportunity" && !opportunityHit &&
            (smiteSlots.length || canStun) && hit) {
           ctx.saveCombat({ ...combat, pendingReaction: { ...prompt, id: randomId(),
