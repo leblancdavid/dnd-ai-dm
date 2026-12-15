@@ -143,13 +143,21 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   };
 }
 
+export function clearContactMadness(character: Character): Character {
+  const supplies = characterSupplies(character);
+  return supplies.contactMadness
+    ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, contactMadness: undefined } }
+    : character;
+}
+
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
-    !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent) return character;
+      !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
+       !supplies.auguryCasts && !supplies.communeCasts && !supplies.divinationCasts && !supplies.contactMadness) return character;
   return {
     ...character,
     supplies: {
@@ -171,6 +179,11 @@ export function recoverLongRestSupplies(character: Character): Character {
       ...(supplies.arcanumSpent?.length && { arcanumSpent: undefined }),
       ...(supplies.breathWeaponSpent && { breathWeaponSpent: undefined }),
       ...(supplies.relentlessEnduranceSpent && { relentlessEnduranceSpent: undefined }),
+      ...(supplies.resurrectionPenalty && { resurrectionPenalty: supplies.resurrectionPenalty > 1 ? supplies.resurrectionPenalty - 1 : undefined }),
+       ...(supplies.auguryCasts && { auguryCasts: undefined }),
+       ...(supplies.communeCasts && { communeCasts: undefined }),
+       ...(supplies.divinationCasts && { divinationCasts: undefined }),
+       ...(supplies.contactMadness && { contactMadness: undefined }),
     },
   };
 }

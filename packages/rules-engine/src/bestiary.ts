@@ -3,6 +3,7 @@ import { abilityModifier } from "./dice";
 import type { DirectionalArea } from "./encounter-layout";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
 import { REVIEWED_SRD_MONSTERS } from "./srd-monsters-reviewed";
+import { animatedObjectStats } from "./animated-objects";
 
 export interface MonsterAttack {
   attackBonus: number;
@@ -674,13 +675,16 @@ export function hasLowIntelligence(monster: Monster): boolean {
   return lowIntelligenceExceptions.has(monster.key) || (monster.saves?.int ?? 0) < -3;
 }
 
-export function monsterStats(target: Pick<Combatant, "kind" | "monsterKind">): Monster | undefined {
+export function monsterStats(target: Pick<Combatant, "kind" | "monsterKind" | "summoned" | "wildShape">): Monster | undefined {
+  if (target.wildShape?.magic) return wildShapeStats(target);
+  if (target.summoned?.object) return animatedObjectStats(target.summoned.object);
   return target.kind === "monster" && target.monsterKind && isMonsterKey(target.monsterKind)
     ? BESTIARY[target.monsterKind] : undefined;
 }
 
 export function wildShapeStats(target?: Pick<Combatant, "wildShape">): Monster | undefined {
-  return target?.wildShape ? BESTIARY[target.wildShape.form] : undefined;
+  const form = target?.wildShape?.form;
+  return form && isMonsterKey(form) ? BESTIARY[form] : undefined;
 }
 
 export function wildShapeAbilityModifier(target: Pick<Combatant, "wildShape"> | undefined, ability: Ability): number | undefined {
@@ -689,6 +693,7 @@ export function wildShapeAbilityModifier(target: Pick<Combatant, "wildShape"> | 
   if (ability === "str") return abilityModifier(form.strength);
   if (ability === "dex") return abilityModifier(form.dex);
   if (ability === "con") return form.saves?.con;
+  if (target?.wildShape?.magic?.spell === "polymorph" || target?.wildShape?.magic?.spell === "true_polymorph") return form.saves?.[ability] ?? 0;
 }
 
 export function isUndeadOrConstruct(target: Combatant): boolean {

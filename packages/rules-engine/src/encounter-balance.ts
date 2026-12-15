@@ -141,8 +141,8 @@ export function randomEncounter(
 
 /** Incidental treasure uses defeated XP, without the action-economy multiplier. */
 export function rollEncounterLoot(combat: CombatState, rng: Rng = defaultRng) {
-  const defeatedXp = combat.combatants.reduce((total, { kind, monsterKind, hp }) =>
-    kind === "monster" && hp <= 0 && monsterKind && isMonsterKey(monsterKind)
+   const defeatedXp = combat.combatants.reduce((total, { kind, monsterKind, hp, summoned }) =>
+     kind === "monster" && !summoned && hp <= 0 && monsterKind && isMonsterKey(monsterKind)
       ? total + BESTIARY[monsterKind].xp : total, 0);
   if (defeatedXp === 0) return null;
   const roll = rollDie(6, rng);

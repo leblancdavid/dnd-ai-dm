@@ -5,7 +5,11 @@ import type {
   EncounterPreset,
 } from "@dnd/shared";
 import { monsterStats, wildShapeStats } from "./bestiary";
-import { combatConditions } from "./spell-conditions";
+import { combatConditions, hasFreedomOfMovement } from "./spell-conditions";
+import { isConcentratingOn } from "./combat";
+import { activeWard, creatureType, lifeShellBlocks, lifeShellCrossing, sphereAround } from "./defensive-magic";
+import { compulsionDirection, handBlocksMovement } from "./battlefield-magic";
+import { stormPhase } from "./battlefield-hazards";
 
 export function encounterLayout(preset: EncounterPreset): EncounterLayout {
   if (preset === "submerged-grotto") return {
@@ -168,8 +172,13 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
 }
 
 export function suffersSunlightSensitivity(state: CombatState, actor: Combatant): boolean {
-  return Boolean(monsterStats(actor)?.sunlightSensitivity &&
-    state.layout?.zones.some(({ id, sunlight, darkness }) => id === actor.zoneId && sunlight && !darkness));
+  const { layout } = state;
+  const target = actor.zoneId;
+  return Boolean(monsterStats(actor)?.sunlightSensitivity && layout && target &&
+    (layout.zones.some(({ id, sunlight, darkness }) => id === target && sunlight && !darkness) ||
+      state.combatants.some((source) => source.zoneId && source.hp > 0 && !source.conditions.includes("blink ethereal") &&
+        source.concentration?.spell === "sunbeam" &&
+        source.concentration.expiresRound > state.round && zoneDistance(layout, source.zoneId, target, true) <= 30)));
 }
 
 function adjacentPaths(layout: EncounterLayout, zoneId: string, clearPath = false) {
@@ -263,7 +272,7 @@ export function directionalAreaZoneIds(layout: EncounterLayout, from: string, to
   return route;
 }
 
-export function clearPathsFrom(state: CombatState, from: string) {
+export function clearPathsFrom(state: Pick<CombatState, "layout">, from: string) {
   return state.layout ? adjacentPaths(state.layout, from, true) : [];
 }
 
@@ -275,17 +284,45 @@ export function encounterDistance(state: CombatState, from: Combatant, to: Comba
 /** The zone model treats a barricade as half cover from every other zone. */
 export function encounterCoverBonus(state: CombatState, source: Combatant, target: Combatant): number {
   if (!source.zoneId || !target.zoneId || source.zoneId === target.zoneId) return 0;
+  if (wallBetween(state, source.zoneId, target.zoneId, "blade_barrier")) return 5;
   const zone = state.layout?.zones.find(({ id }) => id === target.zoneId);
   return zone?.threeQuartersCover ? 5 : zone?.halfCover ? 2 : 0;
 }
 
-export function encounterEffectDistance(state: CombatState, source: Combatant, target: Combatant): number | null {
+export function encounterEffectDistance(state: CombatState, source: Pick<Combatant, "zoneId">, target: Pick<Combatant, "zoneId">): number | null {
   if (!state.layout) return null;
-  return source.zoneId && target.zoneId ? zoneDistance(state.layout, source.zoneId, target.zoneId, true) : Infinity;
+  return source.zoneId && target.zoneId ? zoneDistance(state.layout, source.zoneId, target.zoneId, true,
+    (from, path) => solidBarrierBlocks(state, from, path.zoneId) ? Infinity : path.feet) : Infinity;
+}
+
+export function solidBarrierBlocks(state: CombatState, from: string, to: string) {
+  return state.spellAreas?.some((area) => {
+    if (!area.permanent && area.expiresRound <= state.round && area.spell !== "wall_of_stone") return false;
+    const first = area.zoneIds.includes(from) && area.panelDamage?.[from] !== wallPanelMax(area.spell) &&
+      (area.permanent || !antimagicAt(state, from));
+    const second = area.zoneIds.includes(to) && area.panelDamage?.[to] !== wallPanelMax(area.spell) &&
+      (area.permanent || !antimagicAt(state, to));
+    return area.spell === "forcecage" ? area.cageForm !== "bars" && first !== second :
+      (area.spell === "wall_of_force" || area.spell === "wall_of_stone" || area.spell === "wall_of_ice") && (first || second);
+  });
+}
+
+export function wallPanelMax(spell: string) {
+  return spell === "wall_of_ice" ? 30 : 180;
 }
 
 export function hasClearPath(state: CombatState, source: Combatant, target: Combatant): boolean {
   return Number.isFinite(encounterEffectDistance(state, source, target) ?? 0);
+}
+
+export function encounterSightDistance(state: CombatState, observer: Combatant, target: Combatant): number | null {
+  const { layout } = state;
+  if (!layout) return null;
+  if (!observer.zoneId || !target.zoneId) return Infinity;
+  const stone = (state.spellAreas ?? []).filter(({ spell }) => spell === "wall_of_stone" || spell === "wall_of_ice");
+  return zoneDistance(layout, observer.zoneId, target.zoneId, true, (from, path) =>
+    stone.some(({ spell, zoneIds, panelDamage }) => (zoneIds.includes(from) && panelDamage?.[from] !== wallPanelMax(spell)) ||
+      (zoneIds.includes(path.zoneId) && panelDamage?.[path.zoneId] !== wallPanelMax(spell))) ? Infinity : path.feet);
 }
 
 export function isHiddenFrom(target: Combatant, observer: Combatant): boolean {
@@ -309,7 +346,8 @@ export function canSenseInvisibleCreature(state: CombatState, observer: Combatan
 }
 
 export function canLocateCombatant(state: CombatState, observer: Combatant, target: Combatant): boolean {
-  return !isHiddenFrom(target, observer) || canUseBlindsight(state, observer, target) || canUseBlindsense(state, observer, target);
+  return !combatConditions(target).includes("banished") && !target.conditions.includes("blink ethereal") &&
+    (!isHiddenFrom(target, observer) || canUseBlindsight(state, observer, target) || canUseBlindsense(state, observer, target));
 }
 
 export function canUseBlindsight(state: CombatState, observer: Combatant, target: Combatant): boolean {
@@ -325,6 +363,7 @@ export function canUseBlindsight(state: CombatState, observer: Combatant, target
 
 /** Light spreads from each bearer along paths that admit line of effect. */
 export function spellAreaAt(state: CombatState, zoneId: string, spell: NonNullable<CombatState["spellAreas"]>[number]["spell"]) {
+  if (spell !== "antimagic_field" && spell !== "prismatic_wall" && antimagicAt(state, zoneId)) return undefined;
   return state.spellAreas?.find((area) => area.spell === spell && area.expiresRound > state.round &&
     area.zoneIds.includes(zoneId) && (!area.concentrationId || state.combatants.some((source) =>
       source.id === area.sourceId && source.hp > 0 && !source.withdrawn && source.concentration?.id === area.concentrationId)));
@@ -338,30 +377,100 @@ export function zoneDarkness(state: CombatState, zoneId: string) {
   return spellAreaAt(state, zoneId, "darkness") ? "magical" : state.layout?.zones.find(({ id }) => id === zoneId)?.darkness;
 }
 
-export function zoneObscured(state: CombatState, zoneId: string) {
-  return Boolean(spellAreaAt(state, zoneId, "fog_cloud") || state.layout?.zones.find(({ id }) => id === zoneId)?.obscured);
+const obscuringClouds = ["fog_cloud", "cloudkill", "incendiary_cloud", "stinking_cloud"] as const;
+
+function inObscuringCloud(state: CombatState, zoneId: string): boolean {
+  return Boolean(spellAreaAt(state, zoneId, "sleet_storm") ||
+    (!spellAreaAt(state, zoneId, "wind_wall") && !spellAreaAt(state, zoneId, "gust_of_wind") &&
+      obscuringClouds.some((spell) => spellAreaAt(state, zoneId, spell))));
 }
 
+export function antimagicAt(state: CombatState | undefined | null, zoneId: string | undefined): boolean {
+  if (!state?.active || !state.layout || !zoneId) return false;
+  const layout = state.layout;
+  return Boolean(state.spellAreas?.some((area) => area.spell === "antimagic_field" && area.concentrationId && area.expiresRound > state.round &&
+    state.combatants.some((source) => source.id === area.sourceId && source.hp > 0 && !source.withdrawn && source.zoneId &&
+      source.concentration?.id === area.concentrationId && zoneDistance(layout, source.zoneId, zoneId, true) <= 10)));
+}
+
+function wallBetween(state: CombatState, from: string, to: string, spell: "blade_barrier" | "wall_of_fire" | "wall_of_thorns" | "wind_wall") {
+  const { layout } = state;
+  if (!layout || from === to) return false;
+  const walls = new Set(layout.zones.filter(({ id }) => spellAreaAt(state, id, spell)).map(({ id }) => id));
+  if (!walls.size) return false;
+  if (walls.has(from) || walls.has(to)) return true;
+  const direct = zoneDistance(layout, from, to, true);
+  return Number.isFinite(direct) && direct < zoneDistance(layout, from, to, true,
+    (start, path) => walls.has(start) || walls.has(path.zoneId) ? Infinity : path.feet);
+}
+
+export function windWallDeflects(state: CombatState, source: Combatant, target: Combatant, weaponName: string) {
+  return Boolean(source.zoneId && target.zoneId && (violentStormAt(state, source.zoneId) || violentStormAt(state, target.zoneId) ||
+    /bow|sling|arrow|bolt|dart/i.test(weaponName) && windWallBetween(state, source.zoneId, target.zoneId)));
+}
+
+export function prismaticBarrier(state: CombatState, from: string | undefined, to: string | undefined, layer: number) {
+  const layout = state.layout;
+  if (!layout || !from || !to || from === to) return false;
+  const walls = new Set(state.spellAreas?.filter((area) => area.spell === "prismatic_wall" && area.expiresRound > state.round &&
+    (area.layersRemoved ?? 0) < layer).flatMap(({ zoneIds }) => zoneIds));
+  if (!walls.size) return false;
+  const direct = zoneDistance(layout, from, to, true);
+  return Number.isFinite(direct) && direct < zoneDistance(layout, from, to, true,
+    (start, path) => walls.has(start) || walls.has(path.zoneId) ? Infinity : path.feet);
+}
+
+export function windWallBetween(state: CombatState, from: string, to: string) {
+  return wallBetween(state, from, to, "wind_wall");
+}
+
+export function zoneObscured(state: CombatState, zoneId: string) {
+  return violentStormAt(state, zoneId) || inObscuringCloud(state, zoneId) || Boolean(state.layout?.zones.find(({ id }) => id === zoneId)?.obscured);
+}
+
+function violentStormAt(state: CombatState, zoneId: string) {
+  return Boolean(state.spellAreas?.some((area) => area.expiresRound > state.round && stormPhase(state, area) >= 5 && area.zoneIds.includes(zoneId)));
+}
 export function encounterIllumination(state: CombatState, zoneId: string): "bright" | "dim" | undefined {
   const { layout } = state;
   if (!layout || zoneDarkness(state, zoneId) === "magical") return;
   if (spellAreaAt(state, zoneId, "daylight")) return "bright";
-  let dim = false;
+  let dim = Boolean(spellAreaAt(state, zoneId, "moonbeam"));
+  for (const area of state.spellAreas ?? []) {
+    if (area.spell === "prismatic_wall" && area.expiresRound > state.round) {
+      const distance = Math.min(...area.zoneIds.map((id) => zoneDistance(layout, id, zoneId, true)));
+      if (distance <= 100) return "bright";
+      dim ||= distance <= 200;
+    }
+    if (area.spell !== "flaming_sphere" || !spellAreaAt(state, area.originId, area.spell)) continue;
+    const distance = zoneDistance(layout, area.originId, zoneId, true);
+    if (distance <= 20) return "bright";
+    dim ||= distance <= 40;
+  }
   dim ||= Boolean(state.spellAreas?.some((area) => area.spell === "daylight" && area.expiresRound > state.round &&
     zoneDistance(layout, area.originId, zoneId, true) <= 120));
   for (const actor of state.combatants) {
+    if (actor.conditions.includes("blink ethereal")) continue;
     const concentration = actor.concentration;
     if (concentration?.dancingLights && actor.hp > 0 && !actor.withdrawn && concentration.expiresRound > state.round) {
       dim ||= concentration.dancingLights.some((id) => zoneDistance(layout, id, zoneId, true) <= 10);
     }
     const shortLight = (actor.produceFlameExpiresRound ?? 0) > state.round || actor.shedsLight ||
       monsterStats(actor)?.illumination || (actor.hp > 0 && (monsterStats(actor)?.livingIllumination || actor.ignited));
+    const shield = actor.timedEffects?.some(({ spell, expiresRound }) => spell === "fire_shield" && expiresRound >= state.round);
+    const fireBlade = actor.concentration?.spell === "flame_blade" && !actor.concentration.sustained?.bladeReleased &&
+      actor.concentration.expiresRound > state.round;
+    const sunbeam = actor.concentration?.spell === "sunbeam" && actor.concentration.expiresRound > state.round;
     const light = actor.lightSpell;
     const bearer = light && light.expiresRound > state.round ? state.combatants.find(({ id }) => id === light.targetId) : undefined;
-    if (actor.zoneId && !actor.withdrawn && actor.hp > 0 && combatConditions(actor).includes("outlined")) {
-      dim ||= zoneDistance(layout, actor.zoneId, zoneId, true) <= 10;
-    }
-    for (const [source, bright] of [[shortLight ? actor : undefined, 10], [bearer, 20]] as const) {
+     if (actor.zoneId && !actor.withdrawn && actor.hp > 0 && combatConditions(actor).includes("outlined")) {
+       dim ||= zoneDistance(layout, actor.zoneId, zoneId, true) <= 10;
+     }
+      if (actor.zoneId && !actor.withdrawn && actor.hp > 0 &&
+        (combatConditions(actor).includes("branded") || activeWard(state, actor, "holy_aura"))) {
+       dim ||= zoneDistance(layout, actor.zoneId, zoneId, true) <= 5;
+     }
+    for (const [source, bright] of [[shortLight || shield || fireBlade ? actor : undefined, 10], [bearer, 20], [sunbeam ? actor : undefined, 30]] as const) {
       if (!source?.zoneId || source.withdrawn) continue;
       const distance = zoneDistance(layout, source.zoneId, zoneId, true);
       if (distance <= bright) return "bright";
@@ -371,8 +480,17 @@ export function encounterIllumination(state: CombatState, zoneId: string): "brig
   return dim ? "dim" : undefined;
 }
 
+export function canUseTruesight(state: CombatState, observer: Combatant, target: Combatant): boolean {
+  const natural = (wildShapeStats(observer) ?? monsterStats(observer))?.truesight ?? 0;
+  const granted = observer.timedEffects?.some(({ spell }) => spell === "true_seeing") ? 120 : 0;
+  const range = Math.max(natural, granted);
+  return range > 0 && (encounterEffectDistance(state, observer, target) ?? 0) <= range;
+}
+
 export function canSeeCombatant(state: CombatState, observer: Combatant, target: Combatant, useBlindsight = true): boolean {
   if (observer.id === target.id) return true;
+  if (combatConditions(target).includes("banished") || combatConditions(observer).includes("banished") ||
+    target.conditions.includes("blink ethereal")) return false;
   if (useBlindsight && canUseBlindsight(state, observer, target)) return true;
   const zone = state.layout?.zones.find(({ id }) => id === target.zoneId);
   const darkness = zone && zoneDarkness(state, zone.id);
@@ -382,16 +500,20 @@ export function canSeeCombatant(state: CombatState, observer: Combatant, target:
   const granted = observer.timedEffects?.some(({ spell }) => spell === "darkvision") ? 60 : 0;
   const range = Math.max(granted, (form ? form.darkvision : observer.darkvision ?? stats?.darkvision) ?? 0);
   const seesInvisible = observer.timedEffects?.some(({ spell }) => spell === "see_invisibility");
-  const truesight = stats?.truesight !== undefined && (encounterEffectDistance(state, observer, target) ?? 0) <= stats.truesight;
-  const hasDarkvision = Boolean(darkness && range > 0 && (encounterEffectDistance(state, observer, target) ?? Infinity) <= range);
+  const truesight = canUseTruesight(state, observer, target);
+  const hasDarkvision = Boolean(darkness && range > 0 && (encounterSightDistance(state, observer, target) ?? Infinity) <= range);
   const hasLight = !darkness || (darkness === "natural" && Boolean(zone && encounterIllumination(state, zone.id))) ||
     (hasDarkvision && (darkness === "natural" || Boolean(stats?.devilsSight)));
   const conditions = combatConditions(target);
   return !combatConditions(observer).some((condition) => condition === "blinded" || condition === "unconscious") &&
     (truesight || seesInvisible || conditions.includes("outlined") || !conditions.includes("invisible")) &&
-    !(observer.zoneId && spellAreaAt(state, observer.zoneId, "fog_cloud")) &&
+     !(observer.zoneId && inObscuringCloud(state, observer.zoneId)) &&
+     !(target.id !== "prismatic-wall" && !state.spellAreas?.some((area) => area.spell === "prismatic_wall" && target.zoneId &&
+       area.zoneIds.includes(target.zoneId)) && prismaticBarrier(state, observer.zoneId, target.zoneId, 7)) &&
+    !(observer.zoneId && target.zoneId && (wallBetween(state, observer.zoneId, target.zoneId, "wall_of_fire") ||
+      wallBetween(state, observer.zoneId, target.zoneId, "wall_of_thorns"))) &&
     !(zone && zoneObscured(state, zone.id)) && (truesight || hasLight) &&
-    hasClearPath(state, observer, target) && !isHiddenFrom(target, observer);
+     Number.isFinite(encounterSightDistance(state, observer, target) ?? 0) && !isHiddenFrom(target, observer);
 }
 
 export function encounterSpeed(actor: Combatant): number {
@@ -420,11 +542,17 @@ function pathMode(actor: Combatant, path: AdjacentPath): PathMode | undefined {
 }
 
 export function effectiveSpeed(state: CombatState, actor: Combatant, mode?: PathMode): number {
-  const reduction = actor.timedEffects?.some(({ spell }) => spell === "ray_of_frost") ? 10 : 0;
+  const conditions = combatConditions(actor);
+  if (conditions.includes("banished") || conditions.includes("dancing") || actor.timedEffects?.some(({ spell }) => spell === "haste")) return 0;
+  const reduction = !hasFreedomOfMovement(actor) && actor.timedEffects?.some(({ spell }) => spell === "ray_of_frost") ? 10 : 0;
   const longstrider = actor.timedEffects?.some(({ spell }) => spell === "longstrider") ? 10 : 0;
-  const speed = Math.max(0, (specializedSpeed(actor, mode) ?? encounterSpeed(actor)) + longstrider - reduction);
+  const speed = Math.floor(Math.max(0, (specializedSpeed(actor, mode) ?? encounterSpeed(actor)) + longstrider - reduction) *
+    (conditions.includes("hasted") ? 2 : 1) / (conditions.includes("slowed") && !hasFreedomOfMovement(actor) ? 2 : 1));
+  const guarded = !hasFreedomOfMovement(actor) && state.spellAreas?.some((area) => area.spell === "spirit_guardians" &&
+    area.sourceId !== actor.id && !area.exemptIds?.includes(actor.id) && actor.zoneId && area.zoneIds.includes(actor.zoneId));
+  const slowed = guarded ? Math.floor(speed / 2) : speed;
   return state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id && grapple.slowsMovement)
-    ? Math.floor(speed / 2) : speed;
+    ? Math.floor(slowed / 2) : slowed;
 }
 
 export function remainingMovement(state: CombatState, actor: Combatant, mode?: PathMode): number {
@@ -439,7 +567,7 @@ export function remainingMovement(state: CombatState, actor: Combatant, mode?: P
 export const RETREAT_MOVEMENT_FEET = 5;
 
 export function retreatMovementCost(actor: Combatant, state?: CombatState): number {
-  const difficult = Boolean(state && actor.zoneId && isDifficultArea(state, actor.zoneId));
+  const difficult = Boolean(state && actor.zoneId && !hasFreedomOfMovement(actor) && isDifficultArea(state, actor.zoneId));
   return RETREAT_MOVEMENT_FEET * (1 + Number(actor.conditions.includes("prone")) + Number(difficult));
 }
 
@@ -448,22 +576,36 @@ export function isEncounterExit(state: CombatState, actor: Combatant): boolean {
 }
 
 export function isDifficultArea(state: CombatState, zoneId: string): boolean {
-  if (spellAreaAt(state, zoneId, "entangle") || spellAreaAt(state, zoneId, "grease")) return true;
+  const spells = ["entangle", "grease", "spike_growth", "web", "insect_plague", "black_tentacles", "sleet_storm", "blade_barrier", "wall_of_thorns", "earthquake"] as const;
+  if (violentStormAt(state, zoneId) || spells.some((spell) => spellAreaAt(state, zoneId, spell))) return true;
   return state.difficultAreas?.some(({ zoneIds }) => zoneIds.includes(zoneId)) ?? false;
 }
 
 function pathMovementCost(state: CombatState, actor: Combatant, from: string, path: AdjacentPath, mode: PathMode | undefined): number {
+  if (solidBarrierBlocks(state, from, path.zoneId) || lifeShellBlocks(state, actor, from, path.zoneId)) return Infinity;
+  const hand = handBlocksMovement(state, actor, path.zoneId);
+  if (hand === "blocked") return Infinity;
+  if (state.spellAreas?.some((area) => area.spell === "forcecage" && area.expiresRound > state.round &&
+    area.cageForm === "bars" && area.zoneIds.includes(from) !== area.zoneIds.includes(path.zoneId))) return Infinity;
   if (path.fly && mode !== "fly") return Infinity;
   if (mode === "burrow" && !specializedSpeed(actor, mode)) return Infinity;
   if (monsterStats(actor)?.swimOnly && (!path.swim || !state.layout?.zones.some(({ id, underwater }) => id === path.zoneId && underwater))) {
     return Infinity;
   }
-  const affected = isDifficultArea(state, from) || isDifficultArea(state, path.zoneId);
+  const affected = hand === "difficult" || isDifficultArea(state, from) || isDifficultArea(state, path.zoneId);
+  const thorny = spellAreaAt(state, from, "wall_of_thorns") || spellAreaAt(state, path.zoneId, "wall_of_thorns");
+  const gust = spellAreaAt(state, from, "gust_of_wind");
+  const againstGust = gust && state.layout && gust.sourceId !== actor.id && gust.zoneIds.includes(path.zoneId) &&
+    zoneDistance(state.layout, gust.originId, path.zoneId, true) < zoneDistance(state.layout, gust.originId, from, true);
+  const wind = spellAreaAt(state, from, "wind_wall") || spellAreaAt(state, path.zoneId, "wind_wall");
+  const size = wildShapeStats(actor)?.size ?? actor.size ?? monsterStats(actor)?.size;
+  if (wind && mode === "fly" && (size === "Tiny" || size === "Small")) return Infinity;
   const pathCost = actor.landsStride ? path.feet : path.moveCost;
-  const terrainCost = mode === "fly" ? path.feet : affected ? path.feet * 2 : pathCost;
+  const terrainCost = hasFreedomOfMovement(actor) ? path.feet : thorny ? path.feet * 4
+    : mode === "fly" ? path.feet : affected ? path.feet * 2 : pathCost;
   const extraEffort = Boolean(mode && !specializedSpeed(actor, mode));
   const crawling = actor.conditions.includes("prone");
-  return terrainCost + (Number(extraEffort) + Number(crawling)) * path.feet;
+  return terrainCost + (Number(extraEffort) + Number(crawling) + Number(Boolean(againstGust && !hasFreedomOfMovement(actor)))) * path.feet;
 }
 
 export function encounterMovementDistance(state: CombatState, actor: Combatant, from: string, to: string): number {
@@ -473,9 +615,9 @@ export function encounterMovementDistance(state: CombatState, actor: Combatant, 
 
 export function encounterDestinations(state: CombatState, actor: Combatant) {
   const { layout } = state;
-  if (!layout || !actor.zoneId) return [];
+  if (!layout || !actor.zoneId || sphereAround(state, actor) || combatConditions(actor).includes("suspended")) return [];
   const from = actor.zoneId;
-  return adjacentPaths(layout, from).flatMap((path) => {
+  const paths = adjacentPaths(layout, from).flatMap((path) => {
     const mode = pathMode(actor, path);
     const moveCost = pathMovementCost(state, actor, from, path, mode);
     if (!Number.isFinite(moveCost)) return [];
@@ -483,13 +625,44 @@ export function encounterDestinations(state: CombatState, actor: Combatant) {
     const movement = remainingMovement(state, actor, mode);
     return [{ ...path, moveCost, movement, flying: mode === "fly", name: zone?.name ?? path.zoneId, exit: zone?.exit ?? false }];
   });
+  const rule = state.combatants[state.turnIndex]?.id === actor.id ? state.turn?.control : undefined;
+  if (rule?.kind === "command") {
+    if (rule.word !== "approach" && rule.word !== "flee") return [];
+    const source = state.combatants.find(({ id }) => id === rule.sourceId);
+    if (!source?.zoneId) return [];
+    if (rule.word === "approach") {
+      if (zoneDistance(layout, from, source.zoneId, true) <= 5) return [];
+      const distance = encounterMovementDistance(state, actor, from, source.zoneId);
+      return paths.filter((path) => path.moveCost + encounterMovementDistance(state, actor, path.zoneId, source.zoneId!) === distance);
+    }
+    const distance = zoneDistance(layout, from, source.zoneId);
+    return paths.filter(({ zoneId }) => zoneDistance(layout, zoneId, source.zoneId!) > distance);
+  }
+  if (rule?.kind === "confusion" && rule.roll < 9) {
+    if (rule.direction === undefined) return [];
+    const available = paths.filter(({ zoneId, moveCost, movement }) => zoneId !== rule.previousZone && moveCost <= movement)
+      .sort((left, right) => left.zoneId.localeCompare(right.zoneId));
+    return available.length ? [available[(rule.direction - 1) % available.length]] : [];
+  }
+  const direction = state.combatants[state.turnIndex]?.id === actor.id ? compulsionDirection(state, actor) : undefined;
+  if (direction) {
+    const distance = encounterMovementDistance(state, actor, from, direction);
+    return paths.filter(({ zoneId }) => encounterMovementDistance(state, actor, zoneId, direction) < distance &&
+      !state.spellAreas?.some((area) => ["wall_of_fire", "spike_growth", "incendiary_cloud", "cloudkill", "reverse_gravity"].includes(area.spell) &&
+        area.zoneIds.includes(zoneId)));
+  }
+  return paths;
 }
 
 export function placeCombatant(state: CombatState, actor: Combatant, zoneId: string): CombatState {
+  const shellCrossed = actor.zoneId && isConcentratingOn(actor, "antilife_shell") && state.combatants.some((other) =>
+    other.id !== actor.id && other.hp > 0 && !other.withdrawn && other.zoneId &&
+    lifeShellCrossing(state, other.zoneId, actor.zoneId!, zoneId) &&
+    !["construct", "undead"].includes(creatureType(other) ?? ""));
   return {
     ...state,
     combatants: state.combatants.map((candidate) =>
-      candidate.id === actor.id ? { ...candidate, zoneId } : candidate,
+      candidate.id === actor.id ? { ...candidate, zoneId, ...(shellCrossed && { concentration: undefined }) } : candidate,
     ),
   };
 }

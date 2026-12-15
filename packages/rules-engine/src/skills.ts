@@ -25,7 +25,7 @@ export const SKILL_ABILITY: Record<Skill, Ability> = {
 };
 
 type CheckProficiency = Pick<Character, "proficiencyBonus"> & Partial<Pick<Character, "className" | "level" | "martialTraining">>;
-export type SkilledCharacter = CheckProficiency & Pick<Character, "abilities" | "skills" | "expertise" | "lineage">;
+export type SkilledCharacter = CheckProficiency & Pick<Character, "abilities" | "skills" | "expertise" | "lineage" | "supplies">;
 
 export function jackOfAllTradesBonus(character: CheckProficiency): number {
   return character.className === "bard" && (character.level ?? 1) >= 2 ? Math.floor(character.proficiencyBonus / 2) : 0;
@@ -40,13 +40,15 @@ export function untrainedCheckBonus(character: CheckProficiency, ability: Abilit
 export function skillCheckModifier(
   character: SkilledCharacter,
   skill: Skill,
-  actor?: Pick<Combatant, "wildShape">,
+  actor?: Pick<Combatant, "wildShape" | "spellConditions">,
 ): number {
   const ability = SKILL_ABILITY[skill];
   const proficiency = character.skills.includes(skill)
     ? character.proficiencyBonus * (character.expertise?.includes(skill) ? 2 : 1)
     : untrainedCheckBonus(character, ability);
-  return (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + proficiency;
+  const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
+  return (feebleminded ? -5 : wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + proficiency -
+    (character.supplies?.resurrectionPenalty ?? 0);
 }
 
 export function expertiseLimit(character: Pick<Character, "className" | "level">): number {

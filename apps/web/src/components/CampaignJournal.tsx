@@ -8,11 +8,19 @@ import {
   type CampaignQuest,
   type CampaignSession,
   type Character,
+  type ConstructionSpell,
 } from "@dnd/shared";
-import { SPELLS } from "@dnd/rules-engine";
+import { abilityModifier, SPELLS } from "@dnd/rules-engine";
 import ExplorationPanel from "./ExplorationPanel";
 import FieldMark from "./FieldMark";
 import InventoryJournalControls from "./InventoryJournalControls";
+import EnvironmentJournal from "./EnvironmentJournal";
+import PlanarJournal from "./PlanarJournal";
+import { CompanionJournal, RecoveryJournal } from "./RecoveryJournal";
+import EnchantmentJournal from "./EnchantmentJournal";
+import SceneMagicJournal from "./SceneMagicJournal";
+import SummonJournal from "./SummonJournal";
+import { undeadSummon } from "@dnd/rules-engine";
 
 interface Props {
   progress: CampaignPlayView["progress"];
@@ -43,6 +51,18 @@ export function SessionRecap({ recap }: { recap: NonNullable<CampaignSession["re
       )}
     </article>
   );
+}
+
+function constructionLabel(details: ConstructionSpell): string | undefined {
+  switch (details.spell) {
+    case "arcane_lock": return `Authorized: ${details.authorized?.join(", ") || "caster only"}${details.password ? ` · Password: ${details.password}` : ""}`;
+    case "magic_mouth": return `Trigger: ${details.trigger} · ${details.repeat ? "Repeating" : "One use"} · “${details.message}”`;
+    case "passwall": return `${details.widthFeet} × ${details.heightFeet} × ${details.depthFeet} ft through ${details.material}`;
+    case "creation": return `${details.cubeFeet}-foot cube · ${details.materials.join(", ")}`;
+    case "magic_circle": return `${details.reversed ? "Contains" : "Wards against"} ${details.creatureTypes.join(", ")}`;
+    case "private_sanctum": return `${details.cubeFeet}-foot cube · Blocks ${details.protections.join(", ")}`;
+    case "hallucinatory_terrain": return `Appears to be ${details.appearance}`;
+  }
 }
 
 export default function CampaignJournal({ progress, plan, characters, recaps, disabled, onUpdate, onPin, pinDisabled }: Props) {
@@ -189,21 +209,155 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
                 <strong>{SPELLS[effect.spell].name}</strong> · {effect.target}
                 {" · "}{characters.find(({ id }) => id === effect.casterId)?.name ?? "Former caster"}
                 {effect.areaId && locations.has(effect.areaId) && ` · ${locations.get(effect.areaId)}`}
-                {" · "}{effect.expiresMinute - now} min left
-                {effect.concentration && " · Concentration"}
+                  {" · "}{effect.expiresMinute === null ? effect.spell === "plant_growth" ? "Physical overgrowth" : "Until ended"
+                    : `${effect.expiresMinute - now} min left`}
+                 {effect.concentration && " · Concentration"}
+                 {(effect.suppressedUntilMinute ?? 0) > now && ` · Suppressed (${effect.suppressedUntilMinute! - now} min left)`}
+                  {effect.construction && <p className="small">{constructionLabel(effect.construction)}</p>}
+                  <EnvironmentJournal effect={effect} progress={progress} now={now} disabled={disabled} onUpdate={onUpdate} />
+                  <PlanarJournal effect={effect} revision={revision} characters={characters} disabled={disabled} onUpdate={onUpdate} />
+                   <RecoveryJournal effect={effect} revision={revision} characters={characters} disabled={disabled} onUpdate={onUpdate} now={now} />
+                    <EnchantmentJournal effect={effect} revision={revision} disabled={disabled} onUpdate={onUpdate} />
+                    <SceneMagicJournal effect={effect} revision={revision} now={now} disabled={disabled} onUpdate={onUpdate}
+                      inScene={effect.areaId === null || effect.areaId === progress.currentAreaId} />
+                    <SummonJournal effect={effect} revision={revision} now={now} disabled={disabled} onUpdate={onUpdate} />
+                  {effect.influence && "image" in effect.influence && <p className="small">{effect.influence.image}</p>}
+                  {effect.influence?.spell === "seeming" && <p className="small">{effect.influence.appearance}</p>}
+                  {effect.influence && "course" in effect.influence &&
+                    <p className="small">{effect.influence.course}{effect.influence.condition && ` · If ${effect.influence.condition}`}</p>}
+                  {effect.influence?.spell === "arcanists_magic_aura" &&
+                    <p className="small">{[effect.influence.falseAura?.appearance, effect.influence.mask].filter(Boolean).join(" · ")}</p>}
+                  {effect.affectedNames && <p className="small">Affected: {effect.affectedNames.join(", ")}</p>}
+                  {effect.truthBoundNames && <p className="small">Failed saves: {effect.truthBoundNames.join(", ")}</p>}
+                  {effect.projectedSenses && " · Using the copy’s senses"}
+                  {effect.influence?.spell === "programmed_illusion" && (
+                    <p className="small">Trigger: {effect.influence.trigger} · {(effect.performanceUntilMinute ?? -10) > now ? "Performing"
+                      : (effect.performanceUntilMinute ?? -10) + 10 > now ? "Dormant" : "Ready"}</p>
+                  )}
+                 {effect.travel?.spell === "rope_trick" && ` · ${effect.travel.ropeFeet} ft of rope`}
+                 {effect.travel?.spell === "pass_without_trace" &&
+                   ` · ${effect.travel.recipientIds.map((id) => characters.find((hero) => hero.id === id)?.name).filter(Boolean).join(", ")} · +10 Stealth`}
+                 {effect.spell === "tree_stride" && ` · ${10 - (effect.treeStrideUses ?? 0)} crossings left`}
+                 {effect.spell === "jump" && characters.filter(({ id }) => id === effect.wardTargetId).map((hero) =>
+                   <p key={hero.id} className="small">Running jump: {3 * hero.abilities.str} ft long or {3 * Math.max(0, 3 + abilityModifier(hero.abilities.str))} ft high, limited by movement.</p>)}
+                 {effect.travel?.spell === "wind_walk" && (
+                   <ul>
+                     {[effect.casterId, ...(effect.travel.companionIds ?? [])].map((id) => {
+                       const hero = characters.find((entry) => entry.id === id);
+                       if (!hero) return null;
+                       const normal = effect.normalFormIds?.includes(id);
+                       return <li key={id}>{hero.name} · {normal ? "Normal form" : "Cloud form"}
+                         {onUpdate && <button type="button" className="ghost-button" disabled={disabled || hero.hp <= 0}
+                           onClick={() => void onUpdate({ kind: "wind-walk-form", revision, effectId: effect.id,
+                             heroIds: [id], form: normal ? "cloud" : "normal", willingConfirmed: true })}>
+                           Switch to {normal ? "cloud" : "normal"} (1 min)
+                         </button>}
+                       </li>;
+                     })}
+                   </ul>
+                 )}
+                 {effect.sense && ` · ${effect.sense}`}
+                 {effect.thoughtFocus && ` · ${effect.thoughtFocus === "surface" ? "Reading surface thoughts" : "Searching for thoughts"}`}
+                 {onUpdate && effect.checkDc !== undefined && ` · DC ${effect.checkDc}`}
                 {effect.alarm && ` · ${effect.alarm.mode} alarm`}
                 {effect.loadPounds !== undefined && ` · ${effect.loadPounds} lb initial load`}
                 {effect.recipients && ` · Recipients: ${effect.recipients.join(", ")}`}
                 {effect.messenger && ` · To ${effect.messenger.recipient} at ${effect.messenger.destination}: “${effect.messenger.message}”`}
-                {onUpdate && <button type="button" className="ghost-button" disabled={disabled}
-                  onClick={() => void onUpdate({ kind: "end-exploration-spell", revision, effectId: effect.id })}>
-                  End {SPELLS[effect.spell].name}
+                 {onUpdate && effect.sense && <button type="button" className="ghost-button" disabled={disabled}
+                   onClick={() => void onUpdate({ kind: "switch-clairvoyance-sense", revision, effectId: effect.id,
+                     sense: effect.sense === "seeing" ? "hearing" : "seeing" })}>
+                   Switch to {effect.sense === "seeing" ? "hearing" : "seeing"}
+                  </button>}
+                  {onUpdate && effect.spell === "arcane_eye" && (
+                    <form className="journal-controls" key={effect.target} onSubmit={(event) => {
+                      event.preventDefault();
+                      const input = new FormData(event.currentTarget);
+                      void onUpdate({ kind: "move-arcane-eye", revision, effectId: effect.id,
+                        destination: String(input.get("destination")).trim(), feet: Number(input.get("feet")), pathConfirmed: true });
+                    }}>
+                      <label className="field"><span>New eye position</span><input name="destination" maxLength={160} required disabled={disabled} /></label>
+                      <label className="field"><span>Feet to move</span><input name="feet" type="number" min={1} max={30} required disabled={disabled} /></label>
+                      <label><input type="checkbox" required disabled={disabled} /> The eye has a clear path.</label>
+                      <button type="submit" className="ghost-button" disabled={disabled}>Move Arcane Eye</button>
+                    </form>
+                  )}
+                   {onUpdate && effect.construction?.spell === "magic_mouth" && (
+                    <form className="journal-controls" onSubmit={(event) => {
+                      event.preventDefault();
+                      void onUpdate({ kind: "trigger-magic-mouth", revision, effectId: effect.id, triggerConfirmed: true });
+                    }}>
+                      <label><input type="checkbox" required disabled={disabled} /> The trigger happened within 30 feet.</label>
+                      <button type="submit" className="ghost-button" disabled={disabled}>Trigger Magic Mouth</button>
+                    </form>
+                   )}
+                   {onUpdate && effect.influence?.spell === "programmed_illusion" &&
+                     (effect.performanceUntilMinute ?? -10) + 10 <= now && (
+                     <form className="journal-controls" onSubmit={(event) => {
+                       event.preventDefault();
+                       void onUpdate({ kind: "trigger-programmed-illusion", revision, effectId: effect.id, triggerConfirmed: true });
+                     }}>
+                       <label><input type="checkbox" required disabled={disabled} /> The trigger happened within 30 feet.</label>
+                       <button type="submit" className="ghost-button" disabled={disabled}>Trigger Programmed Illusion</button>
+                     </form>
+                   )}
+                  {onUpdate && effect.construction?.spell === "arcane_lock" && effect.construction.password && (
+                    <form className="journal-controls" onSubmit={async (event) => {
+                      event.preventDefault();
+                      const form = event.currentTarget;
+                      const password = String(new FormData(form).get("spoken-password") ?? "").trim();
+                      if (password && await onUpdate({ kind: "speak-arcane-lock-password", revision, effectId: effect.id,
+                        spokenPassword: password, withinFiveFeet: true })) form.reset();
+                    }}>
+                      <label className="field"><span>Spoken password</span>
+                        <input name="spoken-password" type="password" maxLength={80} required disabled={disabled} />
+                      </label>
+                      <label><input type="checkbox" required disabled={disabled} /> The speaker is within 5 feet.</label>
+                      <button type="submit" className="ghost-button" disabled={disabled}>Speak password</button>
+                    </form>
+                  )}
+                  {onUpdate && effect.spell === "tree_stride" && (effect.treeStrideUses ?? 0) < 10 && (
+                    <form className="journal-controls" onSubmit={async (event) => {
+                      event.preventDefault();
+                      const form = event.currentTarget;
+                      const input = new FormData(form);
+                      if (await onUpdate({
+                        kind: "tree-stride-step", revision, effectId: effect.id,
+                        fromTree: String(input.get("start-tree")).trim(), toTree: String(input.get("end-tree")).trim(),
+                        distanceFeet: Number(input.get("tree-distance")), treesConfirmed: true,
+                      })) form.reset();
+                    }}>
+                      <label className="field"><span>Entry tree</span><input name="start-tree" maxLength={160} required disabled={disabled} /></label>
+                      <label className="field"><span>Exit tree</span><input name="end-tree" maxLength={160} required disabled={disabled} /></label>
+                      <label className="field"><span>Distance in feet</span><input name="tree-distance" type="number" min={1} max={500} required disabled={disabled} /></label>
+                      <label><input type="checkbox" required disabled={disabled} /> Both trees and the caster's movement qualify.</label>
+                      <button type="submit" className="ghost-button" disabled={disabled}>Cross with Tree Stride</button>
+                    </form>
+                  )}
+                   {onUpdate && effect.spell !== "secret_chest" && effect.spell !== "heroes_feast" && !effect.memoryCommitted &&
+                     !undeadSummon(effect.spell) && !effect.summonsHostile && <button type="button" className="ghost-button" disabled={disabled}
+                   onClick={() => void onUpdate({ kind: "end-exploration-spell", revision, effectId: effect.id })}>
+                   {effect.spell === "plant_growth" || effect.spell === "create_food_and_water" ? "Remove recorded result" : `End ${SPELLS[effect.spell].name}`}
                 </button>}
               </li>
             ))}
           </ul>
         </details>
       )}
+      {Boolean(progress.recallSanctuaries?.length) && (
+        <details open>
+          <summary>Recall sanctuaries</summary>
+          <ul>{progress.recallSanctuaries?.map(({ casterId, target }) =>
+            <li key={casterId}>{characters.find(({ id }) => id === casterId)?.name}: {target}</li>)}</ul>
+        </details>
+      )}
+      {Boolean(progress.demiplanes?.length) && <details open>
+        <summary>Recorded demiplanes</summary>
+        <ul>{progress.demiplanes?.map((room) => <li key={room.id}>
+          {room.name} · {room.material}{room.contents && ` · ${room.contents}`}
+        </li>)}</ul>
+      </details>}
+      {Boolean(progress.spellCompanions?.length) && <CompanionJournal
+        companions={progress.spellCompanions!} revision={revision} now={now} disabled={disabled} onUpdate={onUpdate} />}
       {onUpdate && (
         <form className="journal-controls" onSubmit={async (event) => {
           event.preventDefault();

@@ -4,9 +4,31 @@ import { combatantReadiness, MinorIllusionInputSchema } from "@dnd/shared";
 import {
   characterSupplies,
   ABILITIES,
+  ArcaneEyeMoveSchema,
+  ArcaneLockPasswordSchema,
+  MagicMouthTriggerSchema,
+  AreaPlacementSchema,
+  SustainedSpellInputSchema,
+  SustainedSpellKeySchema,
+  EnvironmentActionSchema,
+  type EnvironmentAction,
+  SceneMagicActionSchema,
+  type SceneMagicAction,
+  PlanarActionSchema,
+  type PlanarAction,
+  RecoveryActionSchema,
+  type RecoveryAction,
+  InfluenceActionSchema,
+  TreeStrideStepSchema,
+  WindWalkFormSchema,
   ABILITY_LABELS,
   CHARACTER_GENDERS,
   BlindnessDeafnessChoiceSchema,
+  ControlCastSchema,
+  SummonCastSchema,
+  SummonJournalActionSchema,
+  SummonOrderSchema,
+  type SummonJournalAction,
   RestorableConditionSchema,
   DamageTypeSchema,
   EnergyDamageTypeSchema,
@@ -17,6 +39,10 @@ import {
   CombatApproachesSchema,
   MAX_HEALING_TARGETS,
   HealingAllocationsSchema,
+  GreaterRestorationChoiceSchema,
+  RevivalDetailsSchema,
+  SpellAreaSchema,
+  SizeChangeSchema,
   AmbushSideSchema,
   PartyScenesSchema,
   RequestDecisionSchema,
@@ -72,6 +98,11 @@ import {
   healingRollAmount,
   lifeDivineStrikeDice,
   resolveAllocatedHealing,
+  dispelCreature,
+  dispelArea,
+  resolveSpiritualWeapon,
+  reviveCreature,
+  SCENE_MAGIC_SPELLS,
   armorImposesStealthDisadvantage,
   spellAreaOrigins,
   killCombatant,
@@ -129,10 +160,17 @@ import {
   randomEncounter,
   rangedAttackThreatened,
   resolveCombatDamage,
+  resolveHarm,
+  huntersMarkRounds,
+  sizeChangedWeaponDamage,
   revealCombatant,
   resolveRolledAttack,
   resolveSpellBurst,
   resolveBattlefieldSpell,
+  resolveSustainedSpell,
+  clearContactMadness,
+  retaliateFireShield,
+  windWallDeflects,
   resolveConditionSpell,
   hasVerbalComponent,
   hasLowIntelligence,
@@ -208,8 +246,25 @@ import {
 /* Shared context                                                      */
 /* ------------------------------------------------------------------ */
 
-import type { resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer } from "./exploration-spells";
 import { prepareCombatTravel } from "./combat-travel";
+import type { resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer, resolveExplorationRevival, resolveThoughtProbe } from "./exploration-spells";
+import type { activateSceneWard, SceneWardCommand } from "./construction-spells";
+import type { activateTravelEffect, TravelEffectCommand } from "./travel-spells";
+import type { InfluenceAction, resolveInfluenceAction } from "./influence-spells";
+import type { resolveEnvironmentAction } from "./environment-spells";
+import type { resolveSceneMagicAction } from "./scene-magic";
+import { brandingHit, controlAllows, curseDamageDice, curseSpellDamage, diseaseAttackDisadvantage, needsControlChoice,
+  resolveControlCast, resolvesControlCast, validateSpellGroupTargets } from "@dnd/rules-engine";
+import { combatSummon, orderCombatSummons, partySide } from "@dnd/rules-engine";
+import { breakSanctuary, defensiveCastConfirmation, globeBlocks, lifeShellBlocks, resolveDefensiveMagicUse, sanctuaryDefense, sphereAround, wildShapeStats } from "@dnd/rules-engine";
+import { DefensiveMagicUseSchema } from "@dnd/shared";
+import { BattlefieldMagicSchema } from "@dnd/shared";
+import { FallingCreaturesSchema, FormSpellInputSchema, PrismaticLayerEvidenceSchema } from "@dnd/shared";
+import { antimagicAt, formSpells, offerFeatherFall, prismaticBarrier, removePrismaticLayer, resolveFormSpell, wishCanDuplicate } from "@dnd/rules-engine";
+import { defaultRng, prismaticSpray, resolveBattlefieldMagic, rollDie, settleStoppedTime, startTimeStop } from "@dnd/rules-engine";
+import type { resolveSummonJournal } from "./summon-journal";
+import type { resolvePlanarAction } from "./planar-spells";
+import type { resolveRecoveryAction } from "./recovery-spells";
 
 type ExplorationConcentration = NonNullable<ReturnType<typeof resolveExplorationConcentration>>["result"];
 
@@ -223,8 +278,31 @@ export interface ToolContext {
   readonly combat: CombatState | null;
   readonly difficulty?: CampaignDifficulty;
   readonly rng?: Rng;
-  castExplorationSpell?(caster: Character, spell: Spell, cast: ExplorationSpellCast, slotLevel?: number): ReturnType<typeof resolveExplorationCast>;
+  castExplorationSpell?(caster: Character, spell: Spell, cast: ExplorationSpellCast, slotLevel?: number, rng?: Rng): ReturnType<typeof resolveExplorationCast>;
+  heroWards?(): NonNullable<Parameters<typeof startCombat>[0]["heroWards"]>;
+  stealthWardBonus?(hero: Character): number;
+  glibness?(hero: Character): boolean;
+  influenceAction?(action: InfluenceAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveInfluenceAction>;
+  environmentAction?(action: EnvironmentAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveEnvironmentAction>;
+  sceneMagicAction?(action: SceneMagicAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveSceneMagicAction>;
+  summonJournalAction?(action: SummonJournalAction, caster?: Character): ReturnType<typeof resolveSummonJournal>;
+  deploySummons?(combat: CombatState): CombatState;
+  unavailableForInitiative?(heroId: string): boolean;
+  planarAction?(action: PlanarAction, caster?: Character, rng?: Rng): ReturnType<typeof resolvePlanarAction>;
+  activeNightmares?(): { id: string; heroId: string }[];
+  recoveryAction?(action: RecoveryAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveRecoveryAction>;
+  enhancement?(hero: Character, ability: Ability): boolean | undefined;
+  absorbEndurance?(hero: Character, damage: number): number;
+  activateTravelEffect?(caster: Character,
+    action: Omit<Extract<TravelEffectCommand, { kind: "tree-stride-step" }>, "revision"> |
+      Omit<Extract<TravelEffectCommand, { kind: "wind-walk-form" }>, "revision">): ReturnType<typeof activateTravelEffect>;
+  moveArcaneEye?(caster: Character, movement: z.infer<typeof ArcaneEyeMoveSchema>): { ok: true; log: string } | { ok: false; error: string };
+  probeThoughts?(caster: Character, effectId: string, wisdomSaveModifier: number, rng?: Rng): ReturnType<typeof resolveThoughtProbe>;
+  activateSceneWard?(action: Omit<Extract<SceneWardCommand, { kind: "trigger-magic-mouth" }>, "revision"> |
+    Omit<Extract<SceneWardCommand, { kind: "speak-arcane-lock-password" }>, "revision">): ReturnType<typeof activateSceneWard>;
   castExplorationPrayer?(caster: Character, targetIds: string[], slotLevel: number, rng?: Rng): ReturnType<typeof resolveExplorationPrayer>;
+  castExplorationRevival?(caster: Character, targetId: string, spell: Spell, slotLevel: number,
+    details: z.infer<typeof RevivalDetailsSchema>): ReturnType<typeof resolveExplorationRevival>;
   saveExplorationDamage?(wounded: Character, damage: number): ExplorationConcentration | undefined;
   saveCombat(combat: CombatState | null, initiativeRecoveries?: Character[]): void;
   saveCharacter(character: Character): void;
@@ -292,14 +370,20 @@ const ExplorationCantripSchema = z.object({
 
 export function resolveSkillCheck(
   character: Character, input: SkillCheck, difficulty?: CampaignDifficulty, combatant?: Combatant | null,
+  foresight = false,
+  stealthWard = 0,
+  glibness = false,
+  enhanced = false,
 ) {
   const { skill, dc: baseDc, reason, advantage, disadvantage } = input;
-  const modifier = skillCheckModifier(character, skill, combatant ?? undefined);
+  const modifier = skillCheckModifier(character, skill, combatant ?? undefined) + (skill === "stealth" ? stealthWard : 0);
   const dc = heroDifficultyClass(baseDc, difficulty);
-  const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage,
+   const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced,
     disadvantage || (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)));
-  const check = abilityCheck({ modifier, dc, mode, minimumFace: reliableTalentMinimum(character, skill), lucky: hasHalflingLuck(character.lineage) });
-  const natural = check.effectiveFace !== undefined ? ` (Reliable Talent: ${check.effectiveFace})`
+  const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
+  const check = abilityCheck({ modifier, dc, mode, minimumFace: glibCheck ? 15 : reliableTalentMinimum(character, skill),
+    lucky: hasHalflingLuck(character.lineage) });
+  const natural = check.effectiveFace !== undefined ? ` (${glibCheck ? "Glibness" : "Reliable Talent"}: ${check.effectiveFace})`
     : check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
   return {
     ok: true,
@@ -353,6 +437,7 @@ export function buildTools(
       const character = findCharacter(combatant.id);
       return character ? savingThrowModifier(character, ability, combatant) : 0;
     }
+    if ((ability === "int" || ability === "cha") && combatConditions(combatant).includes("feebleminded")) return -5;
     if (combatant.monsterKind && isMonsterKey(combatant.monsterKind)) {
       const saves: Partial<Record<Ability, number>> =
         BESTIARY[combatant.monsterKind].saves ?? {};
@@ -375,15 +460,18 @@ export function buildTools(
   /** Applies damage to a combatant in combat, or a hero outside it. */
   const damageTarget = (
     targetId: string, amount: number, critical = false, damageType?: DamageType,
-    impact?: { afterDamage?: (target: Combatant) => Combatant; disintegrates?: boolean },
+     impact?: { afterDamage?: (target: Combatant) => Combatant; disintegrates?: boolean; harm?: boolean; spellSourceId?: string },
   ): TargetState | null => {
     const combat = ctx.combat;
     if (combat?.active) {
       const target = findCombatant(targetId);
-      if (!target) return null;
+      if (!target || combatConditions(target).includes("banished")) return null;
       if (pendingCombatReaction(combat) ||
         (combat.turn?.pendingAttack && combat.turn.pendingAttack.id !== options?.spellAttack?.damageId)) return null;
-      const { target: damaged, ...effects } = resolveCombatDamage(target, amount, critical, ctx.rng, damageType, combat);
+      const { target: damaged, ...effects } = impact?.harm === undefined
+         ? resolveCombatDamage(target, amount, critical, ctx.rng, damageType, combat, false,
+           amount > 0 && impact?.spellSourceId ? curseSpellDamage(target, impact.spellSourceId, critical, ctx.rng ?? Math.random) : undefined)
+        : resolveHarm(combat, target, amount, impact.harm, ctx.rng);
       const disintegrated = Boolean(impact?.disintegrates && target.hp > 0 && damaged.hp === 0);
       const wounded = disintegrated ? killCombatant(damaged) : impact?.afterDamage?.(damaged) ?? damaged;
       ctx.saveCombat({
@@ -404,14 +492,17 @@ export function buildTools(
     }
     const character = findCharacter(targetId);
     if (!character) return null;
-     const damage = damageType && lineageResists(character.lineage, damageType) ? Math.floor(amount / 2) : amount;
-     let wounded = damageHero(character, damage, critical);
+      const immune = (damageType === "psychic" || damageType === "poison") && ctx.heroWards?.().some(({ heroId, spell }) =>
+        heroId === targetId && (damageType === "psychic" ? spell === "mind_blank" : spell === "heroes_feast"));
+      const damage = immune ? 0 : damageType && lineageResists(character.lineage, damageType) ? Math.floor(amount / 2) : amount;
+      const absorbed = character.hp > 0 ? ctx.absorbEndurance?.(character, damage) ?? 0 : 0;
+      let wounded = damageHero(character, damage - absorbed, critical);
     const disintegrated = Boolean(impact?.disintegrates && character.hp > 0 && wounded.hp === 0);
     if (disintegrated) wounded = { ...wounded, life: { status: "dead" } };
     const explorationConcentration = ctx.saveExplorationDamage?.(wounded, damage);
     if (!ctx.saveExplorationDamage) ctx.saveCharacter(wounded);
     return { name: wounded.name, hp: wounded.hp, maxHp: wounded.maxHp, downed: wounded.hp === 0,
-       life: wounded.life, damage, explorationConcentration, ...(disintegrated && { disintegrated }),
+        life: wounded.life, damage: damage - absorbed, ...(absorbed && { absorbed }), explorationConcentration, ...(disintegrated && { disintegrated }),
        ...(!character.supplies?.relentlessEnduranceSpent && wounded.supplies?.relentlessEnduranceSpent && { relentlessEndurance: true }) };
   };
 
@@ -555,7 +646,11 @@ export function buildTools(
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the check." : "No eligible character for this check; use the acting character.");
         }
 
-        return resolveSkillCheck(character, check, ctx.difficulty, findCombatant(character.id));
+        const foresight = !ctx.combat?.active && ctx.heroWards?.().some(({ heroId, spell }) => heroId === character.id && spell === "foresight");
+        const stealthWard = !ctx.combat?.active && check.skill === "stealth" ? ctx.stealthWardBonus?.(character) : undefined;
+        if (character.supplies?.contactMadness) return fail("This hero cannot act until Contact Other Plane's madness ends.");
+        const enhanced = !ctx.combat?.active && ctx.enhancement?.(character, SKILL_ABILITY[check.skill]);
+        return resolveSkillCheck(character, check, ctx.difficulty, findCombatant(character.id), foresight, stealthWard, ctx.glibness?.(character), enhanced);
       },
     }),
 
@@ -575,15 +670,23 @@ export function buildTools(
         advantage: z.boolean().optional().describe("True to roll with advantage."),
           againstPoison: z.boolean().optional().describe("True when a failure can inflict the poisoned condition."),
           magical: z.boolean().optional().describe("True against a spell or another magical effect."),
-          againstCharm: z.boolean().optional().describe("True when resisting the charmed condition."),
+           againstCharm: z.boolean().optional().describe("True when resisting the charmed condition."),
+           againstFear: z.boolean().optional().describe("True when resisting the frightened condition."),
       }),
-       execute: async ({ characterId, ability, dc: baseDc, reason, advantage, againstPoison, magical, againstCharm }) => {
+        execute: async ({ characterId, ability, dc: baseDc, reason, advantage, againstPoison, magical, againstCharm, againstFear }) => {
         const character = checkCharacter(characterId);
         if (!character) {
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the save." : "No eligible character for this save; use the acting character.");
         }
 
         const target = findCombatant(character.id);
+         const wards = !ctx.combat?.active ? ctx.heroWards?.().filter(({ heroId }) => heroId === character.id) : undefined;
+         const feast = Boolean(wards?.some(({ spell }) => spell === "heroes_feast") || target?.timedEffects?.some(({ spell }) => spell === "heroes_feast"));
+         if (feast && (againstPoison || againstFear)) return ok(`${character.name} is protected by Heroes' Feast.`, { save: null, success: true });
+        if (againstCharm && (target?.timedEffects?.some(({ spell }) => spell === "mind_blank") ||
+          wards?.some(({ spell }) => spell === "mind_blank"))) {
+          return ok(`${character.name} is immune to charm while protected by Mind Blank.`, { save: null, success: true });
+        }
         const aura = ctx.combat?.active ? auraOfProtectionBonus(ctx.combat, target)
           : character.hp > 0 ? protectionAuraFor(character)?.bonus ?? 0 : 0;
         const modifier = savingThrowModifier(character, ability, target ?? undefined) + aura;
@@ -595,11 +698,12 @@ export function buildTools(
         }
          const mode = target
            ? combatSaveMode(target, ability, againstPoison ? "poison" : magical ? "spell" : undefined, false, againstCharm ? "charmed" : undefined, magical)
-           : lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm }) ? "advantage" : "normal";
-         const save = combatSavingThrow(ctx.combat, target, {
-          modifier,
+            : (ability === "wis" && feast) || lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm })
+              ? "advantage" : "normal";
+        const save = combatSavingThrow(ctx.combat, target, {
+          ability, modifier,
           dc,
-           mode: advantage ? mode === "disadvantage" ? "normal" : "advantage" : mode,
+           mode: advantage || wards?.some(({ spell }) => spell === "foresight") ? mode === "disadvantage" ? "normal" : "advantage" : mode,
            lucky: hasHalflingLuck(character.lineage),
         });
         return ok(
@@ -670,7 +774,7 @@ export function buildTools(
         if (bystander && options?.redirectDisruptiveActions) {
           return fail("The host has chosen to redirect attacks on bystanders. Leave the attempt unperformed and offer alternatives.");
         }
-        const combatParty = sceneHeroes();
+         const combatParty = sceneHeroes().filter(({ id }) => !ctx.unavailableForInitiative?.(id));
         if (combatParty.length === 0) {
           return fail(
             "No player characters exist yet. Ask the players to create their characters first.",
@@ -738,9 +842,11 @@ export function buildTools(
           layout: position,
           surprise,
           manualInitiative: options?.manualInitiative,
+          heroWards: ctx.heroWards?.(),
         });
         const ambush = ambushBy ? resolveAmbush(initiative, combatParty, ambushBy) : null;
-        const combat = { ...(ambush?.state ?? initiative), ...travel };
+        const opening = { ...(ambush?.state ?? initiative), ...travel };
+        const combat = ctx.deploySummons?.(opening) ?? opening;
         const recovery = combatParty.map(recoverOnInitiative).filter((entry) => entry !== null);
         ctx.saveCombat(combat, recovery.map(({ character }) => character));
 
@@ -779,8 +885,8 @@ export function buildTools(
           return hero ? [{ level: hero.level, hp: combatant.hp }] : [];
         });
         const budget = encounterBudget(heroes, ctx.difficulty);
-        const monsters = combat.combatants.flatMap(({ kind, monsterKind }) =>
-          kind === "monster" && monsterKind && isMonsterKey(monsterKind) ? [{ kind: monsterKind, count: 1 }] : []);
+         const monsters = combat.combatants.flatMap((actor) =>
+           !partySide(actor) && actor.monsterKind && isMonsterKey(actor.monsterKind) ? [{ kind: actor.monsterKind, count: 1 }] : []);
         const score = scoreEncounter(budget, [...monsters, { kind, count }]);
         if (score.count > MAX_ENCOUNTER_MONSTERS || BESTIARY[kind].xp > budget.singleMonsterLimit || score.adjustedXp >= budget.deadly) {
           return fail("Those reinforcements would exceed this scene's encounter budget.");
@@ -862,7 +968,9 @@ export function buildTools(
             "Enemy attacks are resolved automatically by the rules engine. Do not roll for monsters; narrate the engine's result instead.",
           );
         }
-        const turn = combatTurn(combat);
+         const turn = combatTurn(combat);
+         if (!opportunity && !controlAllows(combat, turn.pendingAttack?.damage ? "roll-attack-damage" :
+           turn.pendingAttack ? "finish-inspired-attack" : "attack", targetId)) return fail("The spell controlling this turn prevents this attack.");
         const pending = turn.pendingAttack;
         const inspirationChoice = options?.weaponAttack?.inspiration;
         const opportunityHit = opportunity && prompt?.kind === "opportunity" ? prompt.hit : undefined;
@@ -882,7 +990,12 @@ export function buildTools(
          const spent = opportunity ? { ok: true as const, turn } :
            spendWeaponAttack(inspirationChoice || finishingDamage ? { ...turn, pendingAttack: undefined } : turn, character, monkStrike, offhand);
          if (!spent.ok) return fail(spent.error);
-         const weapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand);
+          const focusedMelee = !opportunity && turn.control?.kind === "confusion" && turn.control.roll < 9;
+          if (focusedMelee && !finishingDamage && !inspirationChoice && (offhand || monkStrike || turn.weaponAttacks)) {
+            return fail("Confusion allows only one melee attack.");
+          }
+          const heldWeapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand);
+          const weapon = focusedMelee && heldWeapon.range ? characterWeapon(character, attacker, true) : heldWeapon;
          const criticalThreshold = attacker.wildShape || monkStrike ? 20 : weaponCriticalThreshold(character);
         const flurryCost = monkStrike === "flurry-of-blows" ? 1 : 0;
         const stunningDc = weapon.range ? null : stunningStrikeDC(character);
@@ -917,21 +1030,39 @@ export function buildTools(
         const attacking = reckless ? { ...attacker, reckless: true } : attacker;
         const hasAdvantage = advantage || downedHero || (strengthMelee && attacking.reckless);
         const threatened = Boolean(weapon.range && rangedAttackThreatened(combat, attacker));
-        const mode = combatAttackMode(attacker, target, hasAdvantage, longRange || weapon.heavyDisadvantage || threatened, distance ?? range, combat);
+         const mode = combatAttackMode(attacker, target, hasAdvantage,
+           longRange || weapon.heavyDisadvantage || threatened || Boolean(diseaseAttackDisadvantage(attacker, weapon.ability)), distance ?? range, combat);
         const modifier = weapon.modifier + (strengthMelee && attacking.rage ? rageDamage(character.level) : 0);
         const parsed = parseDice(weapon.damage);
         if (!parsed) return fail("The weapon has an invalid damage expression.");
         const damage = `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
          const enchantment = attacker.shillelagh ? "Shillelagh" : "Magic Weapon";
          const weaponName = weapon.magical && !monkStrike ? `${weapon.name} (${enchantment})` : weapon.name;
+         if (!weapon.range && attacker.zoneId && target.zoneId && lifeShellBlocks(combat, attacker, attacker.zoneId, target.zoneId)) {
+           return fail("Antilife Shell blocks that melee attack.");
+         }
+         const ward = !pending && !opportunityHit ? sanctuaryDefense(combat, attacker, target, ctx.rng, saveModifierFor(attacker, "wis")) : undefined;
+         if (ward && !ward.success) {
+           ctx.saveCombat({ ...combat, turn: spent.turn, ...(opportunity && { pendingReaction: undefined }),
+             combatants: combat.combatants.map((actor) => actor.id === attacker.id
+               ? breakSanctuary({ ...attacking, ...(opportunity && { reactionSpent: true }) }) : actor) });
+           return ok(`Sanctuary protects ${target.name} from ${attacker.name}'s attack.`, { save: ward });
+         }
 
          const rolled = opportunityHit?.attack ?? pending?.attack ??
-           rollD20(weapon.attackBonus + spellRollModifier(combat, attacker, ctx.rng), mode, ctx.rng, undefined, hasHalflingLuck(character.lineage));
+            rollD20(weapon.attackBonus + spellRollModifier(combat, attacker, ctx.rng), mode, ctx.rng, undefined, hasHalflingLuck(character.lineage));
+          if (weapon.range && (windWallDeflects(combat, attacker, target, weapon.name) ||
+            prismaticBarrier(combat, attacker.zoneId, target.zoneId, weapon.magical ? 2 : 1))) {
+           ctx.saveCombat({ ...combat, turn: { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
+             combatants: combat.combatants.map((candidate) => candidate.id === attacker.id
+                ? breakSanctuary(breakInvisibility(clearMockery(revealCombatant(attacking)))) : candidate) });
+           return ok(`The barrier deflects ${attacker.name}'s ${weapon.name} attack.`);
+         }
         if (!opportunity && !pending && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
              turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand } },
-            combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? clearMockery(attacking) : candidate),
+             combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? breakSanctuary(clearMockery(attacking)) : candidate),
           });
           return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true, attack: rolled });
         }
@@ -959,7 +1090,7 @@ export function buildTools(
                damage: { expression: damage, critical: naturalCritical || criticalOnHit, sneakDice: dice },
             } },
             combatants: combat.combatants.map((candidate) => candidate.id === attacking.id
-              ? { ...clearMockery(attacking), ...(inspiration && { inspiration: undefined }) } : candidate),
+               ? { ...breakSanctuary(clearMockery(attacking)), ...(inspiration && { inspiration: undefined }) } : candidate),
           });
           return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`, {
              attack: attackRoll, pendingDamage: true, ...(inspirationChoice && { attackAlreadyRolled: true }), ...(inspiration && { inspiration }),
@@ -992,26 +1123,39 @@ export function buildTools(
            ? rollDice(outcome.critical ? 2 : 1, 8, 0, ctx.rng) : undefined;
           const divineFavor = outcome.hit && isConcentratingOn(attacking, "divine_favor")
             ? rollDice(outcome.critical ? 2 : 1, 4, 0, ctx.rng) : undefined;
+          const huntersMark = outcome.hit && isConcentratingOn(attacking, "hunters_mark") &&
+            attacking.concentration?.targetId === target.id ? rollDice(outcome.critical ? 2 : 1, 6, 0, ctx.rng) : undefined;
+          const sizeDamage = outcome.hit ? sizeChangedWeaponDamage(attacking, outcome.critical, ctx.rng) : 0;
           const lifeDice = outcome.hit && !monkStrike && !opportunity && !turn.lifeDivineStrikeSpent
             ? lifeDivineStrikeDice(character, outcome.critical) : 0;
-          const lifeDivineStrike = lifeDice ? rollDice(lifeDice, 8, 0, ctx.rng) : undefined;
+           const lifeDivineStrike = lifeDice ? rollDice(lifeDice, 8, 0, ctx.rng) : undefined;
+           const brand = outcome.hit && isConcentratingOn(attacking, "branding_smite") && attacking.concentration?.targetId === attacking.id
+             ? rollDice((attacking.concentration.slotLevel ?? 2) * (outcome.critical ? 2 : 1), 6, 0, ctx.rng) : undefined;
+           const curseDice = outcome.hit ? curseDamageDice(target, attacking.id) : 0;
+           const curse = curseDice ? rollDice(curseDice * (outcome.critical ? 2 : 1), 8, 0, ctx.rng) : undefined;
          const multiplier = weapon.ability === "str" && combatConditions(attacking).includes("enfeebled") ? 0.5 : 1;
           const radiantDamage = Math.floor(((divineSmite?.total ?? 0) + (improvedDivineSmite?.total ?? 0) +
-            (divineFavor?.total ?? 0) + (lifeDivineStrike?.total ?? 0)) * multiplier);
-         const dealt = Math.floor(Math.max(0, (outcome.damage?.total ?? 0) + (sneakAttack?.total ?? 0) +
-           (brutalCritical?.total ?? 0) + (savageAttacks?.total ?? 0)) * multiplier);
+             (divineFavor?.total ?? 0) + (lifeDivineStrike?.total ?? 0) + (brand?.total ?? 0)) * multiplier);
+         const dealt = Math.floor((Math.max(sizeDamage < 0 ? 1 : 0, (outcome.damage?.total ?? 0) + sizeDamage) +
+           (sneakAttack?.total ?? 0) + (brutalCritical?.total ?? 0) + (savageAttacks?.total ?? 0) +
+           (huntersMark?.total ?? 0)) * multiplier);
          const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical,
-           radiantDamage ? { amount: radiantDamage, type: "radiant" } : undefined);
+            [...(radiantDamage ? [{ amount: radiantDamage, type: "radiant" as const }] : []),
+              ...(curse ? [{ amount: curse.total, type: "necrotic" as const }] : [])]);
         const { target: damaged, concentration, fortitude, damage: appliedDamage } = aftermath;
         const stunning = stunningStrike && stunningDc !== null
           ? resolveStunningStrike(combat, attacking, damaged, stunningDc, saveModifierFor(damaged, "con"), ctx.rng)
           : undefined;
-        const wounded = stunning?.target ?? damaged;
-         const attackerAfter = breakInvisibility(clearMockery(revealCombatant({
-          ...consumeTrueStrike(combat, attacking, target),
+         const wounded = brand ? brandingHit(attacking, stunning?.target ?? damaged) : stunning?.target ?? damaged;
+          const retaliation = outcome.hit && !weapon.range ? retaliateFireShield(combat, target, attacking, ctx.rng) : undefined;
+           const attackerAfter = breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
+            ...consumeTrueStrike(combat, retaliation?.attacker ?? attacking, target),
           ...(inspiration && { inspiration: undefined }),
           ...(opportunity && { reactionSpent: true }),
-         })));
+           }))));
+          if (brand && attackerAfter.concentration?.spell === "branding_smite") {
+            attackerAfter.concentration = wounded.hp > 0 ? { ...attackerAfter.concentration, targetId: wounded.id } : undefined;
+          }
          const readiesMartialArts = !offhand && (!monkStrike || monkStrike === "unarmed") && canUseMartialArts(character);
          const readiesOffhand = !offhand && !monkStrike && !attacker.wildShape && canDualWield(character);
         const nextCombat: CombatState = {
@@ -1032,9 +1176,12 @@ export function buildTools(
 
         const inspirationNote = inspiration ? ` (includes ${inspiration.total} from Bardic Inspiration)` : "";
          const bonuses = [
+            brand && `${brand.total} radiant from Branding Smite`,
+            curse && `${curse.total} necrotic from Bestow Curse`,
            divineSmite && `${divineSmite.total} radiant from Divine Smite`,
            improvedDivineSmite && `${improvedDivineSmite.total} radiant from Improved Divine Smite`,
-           divineFavor && `${divineFavor.total} radiant from Divine Favor`,
+            divineFavor && `${divineFavor.total} radiant from Divine Favor`,
+            huntersMark && `${huntersMark.total} from Hunter's Mark`,
            lifeDivineStrike && `${lifeDivineStrike.total} radiant from Divine Strike`,
            sneakAttack && `${sneakAttack.total} Sneak Attack`,
            brutalCritical && `${brutalCritical.total} from Brutal Critical`,
@@ -1047,7 +1194,7 @@ export function buildTools(
         const result = outcome.hit
            ? `HIT${outcome.critical ? " (CRITICAL)" : ""} for ${appliedDamage} damage${bonusNote}. ${target.name}: ${target.kind === "monster" ? combatantReadiness(wounded) : `${wounded.hp}/${wounded.maxHp} HP${wounded.life ? ` (${wounded.life.status})` : ""}`}.${describeDamageEffects(target.name, aftermath, target.kind === "monster")}${stunNote}`
            : parry ? `MISS. ${target.name} parries the blow.` : "MISS.";
-        return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}`,
+         return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}${retaliation?.summary ?? ""}`,
           {
             attack: outcome,
             ...(finishingDamage || inspirationChoice ? { attackAlreadyRolled: true } : {}),
@@ -1058,6 +1205,7 @@ export function buildTools(
              ...(divineSmite && { divineSmite }),
              ...(improvedDivineSmite && { improvedDivineSmite }),
              ...(divineFavor && { divineFavor }),
+             ...(huntersMark && { huntersMark }),
              ...(lifeDivineStrike && { lifeDivineStrike }),
             ...(stunning && { stunningStrike: { dc: stunningDc, save: stunning.save, immune: stunning.immune,
               stunned: stunning.stunned, legendaryResistance: stunning.legendaryResistance } }),
@@ -1123,11 +1271,236 @@ export function buildTools(
       },
     }),
 
+    move_arcane_eye: combatTool({
+      description: "Move the acting hero's existing Arcane Eye up to 30 feet during exploration. Confirm the route; this action spends no slot.",
+      inputSchema: ArcaneEyeMoveSchema.extend({ casterId: z.string().optional().describe("The caster's character ID in a party decision.") }),
+      resolve: ({ casterId, ...movement }) => {
+        const caster = checkCharacter(casterId);
+        if (!caster || !ctx.moveArcaneEye || ctx.combat?.active) return fail("Move the acting hero's Arcane Eye during exploration.");
+        const result = ctx.moveArcaneEye(caster, movement);
+        return result.ok ? ok(result.log, { spell: "arcane_eye", target: movement.destination, feet: movement.feet }) : fail(result.error);
+      },
+    }),
+    probe_detect_thoughts: combatTool({
+      description: "Attempt a deeper probe of the NPC whose surface thoughts the acting hero is reading. Either outcome alerts the NPC. A successful Wisdom save ends the spell; a failure reveals deeper thoughts.",
+      inputSchema: z.object({
+        casterId: z.string().optional().describe("The caster's character ID in a party decision."),
+        effectId: ArcaneEyeMoveSchema.shape.effectId.describe("The journal's active Detect Thoughts effect ID."),
+        wisdomSaveModifier: z.number().int().min(-5).max(20).describe("The NPC's Wisdom saving throw modifier."),
+        sceneConfirmed: z.literal(true).describe("The NPC is eligible, within 30 feet, already being read, and unprotected by effects such as Mind Blank."),
+      }),
+      resolve: ({ casterId, effectId, wisdomSaveModifier }) => {
+        const caster = checkCharacter(casterId);
+        if (!caster || !ctx.probeThoughts || ctx.combat?.active) return fail("Probe an NPC with the acting hero's Detect Thoughts during exploration.");
+        const result = ctx.probeThoughts(caster, effectId, wisdomSaveModifier, ctx.rng);
+        if (!result.ok) return fail(result.error);
+        return ok(`${result.target} notices the probe. ${result.save.success ? "Detect Thoughts ends." : "The probe reaches deeper thoughts."}`,
+          { spell: "detect_thoughts", target: result.target, save: result.save, ended: result.save.success });
+      },
+    }),
+    activate_scene_ward: combatTool({
+      description: "Trigger a recorded Magic Mouth after its visual or audible condition happens, or suppress a registered Arcane Lock by a password actually spoken within five feet.",
+      inputSchema: z.discriminatedUnion("kind", [
+        MagicMouthTriggerSchema.extend({ kind: z.literal("trigger-magic-mouth") }),
+        ArcaneLockPasswordSchema.extend({ kind: z.literal("speak-arcane-lock-password") }),
+      ]),
+      resolve: (action) => {
+        if (!ctx.activateSceneWard || ctx.combat?.active) return fail("Resolve a journal ward during exploration.");
+        const result = ctx.activateSceneWard(action);
+        return result.ok ? ok(result.log) : fail(result.error);
+      },
+    }),
+    activate_travel_spell: combatTool({
+      description: "Use the acting hero's Tree Stride once this round, or switch eligible Wind Walk recipients between cloud and normal forms, taking one minute.",
+      inputSchema: z.discriminatedUnion("kind", [
+        TreeStrideStepSchema.extend({ kind: z.literal("tree-stride-step"), casterId: z.string().optional() }),
+        WindWalkFormSchema.extend({ kind: z.literal("wind-walk-form"), casterId: z.string().optional() }),
+      ]),
+      resolve: ({ casterId, ...action }) => {
+        const caster = checkCharacter(casterId);
+        if (!caster || !ctx.activateTravelEffect || ctx.combat?.active) return fail("Use an active travel spell during exploration.");
+        const result = ctx.activateTravelEffect(caster, action);
+        return result.ok ? ok(result.log) : fail(result.error);
+      },
+    }),
+    resolve_influence_spell: combatTool({
+      description: "Resolve a journal illusion or influence spell, including a scene enchantment's follow-up. Confirm the event and applicable range before calling.",
+      inputSchema: z.object({ action: InfluenceActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.influenceAction || ctx.combat?.active) return fail("Resolve this journal spell during exploration.");
+        const caster = checkCharacter(casterId);
+        if ((action.kind === "move-image" || action.kind === "projected-senses") && (!caster || caster.hp <= 0)) {
+          return fail("Only the acting caster can control this image.");
+        }
+        const result = ctx.influenceAction(action, caster ?? undefined, ctx.rng);
+        return result.ok ? ok(result.log, { influenceOutcome: result.detail }) : fail(result.error);
+      },
+    }),
+    resolve_environment_spell: combatTool({
+      description: "Continue a journal environment spell, operate a refuge, record a demiplane's contents, or resolve a warded junction or wave. Confirm the actual scene and range.",
+      inputSchema: z.object({ action: EnvironmentActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.environmentAction || ctx.combat?.active) return fail("Resolve this journal spell during exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.environmentAction(action, caster?.hp ? caster : undefined, ctx.rng);
+        return result.ok ? ok(result.log, { environmentOutcome: "detail" in result ? result.detail : undefined }) : fail(result.error);
+      },
+    }),
+    resolve_scene_magic: combatTool({
+      description: "Resolve a recorded inscription, ward, prison, duplicate, or exploration form. Confirm the scene event, range, and spell-specific timing.",
+      inputSchema: z.object({ action: SceneMagicActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.sceneMagicAction || ctx.combat?.active) return fail("Resolve this scene spell during exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.sceneMagicAction(action, caster ?? undefined, ctx.rng);
+        return result.ok ? ok(result.log, { sceneMagicOutcome: result.detail }) : fail(result.error);
+      },
+    }),
+    resolve_summon_journal: combatTool({
+      description: "Give a recorded summon an order, record actual damage, or dismiss a Giant Insect in exploration.",
+      inputSchema: z.object({ action: SummonJournalActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.summonJournalAction || ctx.combat?.active) return fail("Use a recorded summon during exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.summonJournalAction(action, caster ?? undefined);
+        return result.ok ? ok(result.log) : fail(result.error);
+      },
+    }),
+    request_feather_fall: combatTool({
+      description: "Offer Feather Fall before resolving a confirmed fall. Supply the eligible reactor and real falling creatures with distance to landing.",
+      inputSchema: z.object({ casterId: z.string().min(1), falling: FallingCreaturesSchema }),
+      resolve: ({ casterId, falling }) => {
+        const caster = findCharacter(casterId);
+        if (!ctx.combat?.active || !caster) return fail("Choose a caster in an active encounter.");
+        const result = offerFeatherFall(ctx.combat, caster, falling);
+        if (!result.ok) return fail(result.error);
+        ctx.saveCombat(result.state);
+        return ok(`${caster.name} can cast Feather Fall or pass.`);
+      },
+    }),
+    record_prismatic_layer: combatTool({
+      description: "Record an adjudicated effect that has reached a Prismatic Wall. Only the outermost intact layer is checked in the order red through violet.",
+      inputSchema: z.object({ sourceId: z.string().min(1), originId: z.string().min(1), evidence: PrismaticLayerEvidenceSchema }),
+      resolve: ({ sourceId, originId, evidence }) => {
+        if (!ctx.combat?.active || pendingCombatReaction(ctx.combat) || ctx.combat.turn?.pendingAttack) {
+          return fail("Wait for an active encounter without a pending prompt.");
+        }
+        const result = removePrismaticLayer(ctx.combat, sourceId, originId, evidence);
+        if (!result.ok) return fail(result.error);
+        ctx.saveCombat(result.state);
+        return ok(result.summary);
+      },
+    }),
+    use_form_spell: combatTool({
+      description: "Cast Animal Shapes, Polymorph, Shapechange, or creature-to-creature True Polymorph. Confirm willing targets as appropriate, and the jade circlet and seen form for Shapechange.",
+      inputSchema: z.object({ use: FormSpellInputSchema }),
+      resolve: ({ use }) => {
+        const { combat, actingCharacter } = ctx;
+        if (!combat || !actingCharacter) return fail("Choose an eligible combat turn.");
+        const result = resolveFormSpell(combat, actingCharacter, use, findCharacter, saveModifierFor, ctx.rng);
+        if (!result.ok) return fail(result.error);
+        if (result.caster) ctx.saveCharacter(result.caster);
+        ctx.saveCombat(result.state);
+        return ok(result.summary);
+      },
+    }),
+    use_battlefield_magic: combatTool({
+      description: "Cast or reuse Arcane Hand or Telekinesis, attack or escape a hand, direct Compulsion, or touch and throw a Delayed Blast Fireball bead.",
+      inputSchema: z.object({ use: BattlefieldMagicSchema }),
+      resolve: ({ use }) => {
+        const { combat, actingCharacter } = ctx;
+        if (!combat || !actingCharacter) return fail("Wait for the eligible combat turn.");
+        const result = resolveBattlefieldMagic(combat, actingCharacter, use, saveModifierFor, (target, skill) => {
+          const hero = findCharacter(target.id);
+          const strength = wildShapeStats(target)?.strength ?? monsterStats(target)?.strength ?? hero?.abilities.str ?? 10;
+          return hero && skill ? skillCheckModifier(hero, skill, target) : abilityModifier(skill === "acrobatics" ? monsterStats(target)?.dex ?? 10 : strength);
+        }, ctx.rng);
+        if (!result.ok) return fail(result.error);
+        if (result.caster) ctx.saveCharacter(result.caster);
+        ctx.saveCombat(settleStoppedTime(combat, result.state));
+        return ok(result.summary);
+      },
+    }),
+    use_defensive_magic: combatTool({
+      description: "Dismiss Warding Bond, roll an enclosing Resilient Sphere, attack a Wall of Stone panel, or use Dispel Evil and Good to break an enchantment or dismiss a confirmed outsider.",
+      inputSchema: z.object({ use: DefensiveMagicUseSchema }),
+      resolve: ({ use }) => {
+        if (!ctx.combat?.active || !ctx.actingCharacter || pendingCombatReaction(ctx.combat)) return fail("Wait for the eligible combat turn.");
+        const result = resolveDefensiveMagicUse(ctx.combat, ctx.actingCharacter, use, saveModifierFor, ctx.rng);
+        if (!result.ok) return fail(result.error);
+        ctx.saveCombat(result.state);
+        return ok(result.summary);
+      },
+    }),
+    cast_summon: combatTool({
+      description: "Cast an eligible one-action summoning spell during the current hero's combat turn. Confirm eligible creatures or objects, components, and room to appear.",
+      inputSchema: z.object({ summoning: SummonCastSchema, zoneId: z.string().optional(), sceneConfirmed: z.literal(true),
+        slotLevel: z.number().int().min(1).max(9).optional() }),
+      resolve: ({ summoning, zoneId, slotLevel }) => {
+        const { actingCharacter, combat } = ctx;
+        if (!combat?.active || !actingCharacter || pendingCombatReaction(combat) || !controlAllows(combat, "spell")) {
+          return fail("Wait for the caster's eligible combat turn.");
+        }
+        const result = combatSummon(combat, actingCharacter, summoning, slotLevel, zoneId, ctx.rng);
+        if (!result.ok) return fail(result.error);
+        ctx.saveCharacter(result.character);
+        ctx.saveCombat(result.state);
+        return ok(`${actingCharacter.name} casts ${SPELLS[summoning.spell].name}; ${result.cohort.length} creatures enter the encounter.`);
+      },
+    }),
+    order_summons: combatTool({
+      description: "Give selected allied summons a shared order during their caster's turn.",
+      inputSchema: z.object({ memberIds: z.array(z.string().min(1)).min(1).max(100), order: SummonOrderSchema }),
+      resolve: ({ memberIds, order }) => {
+        const combat = ctx.combat;
+        const caster = combat && currentCombatant(combat);
+        if (!combat?.active || !caster || caster.id !== ctx.actingCharacter?.id || !canTakeCombatAction(caster) ||
+          pendingCombatReaction(combat) || combat.turn?.pendingAttack || !controlAllows(combat, "bonus-action")) return fail("Wait for the caster's eligible combat turn.");
+        const result = orderCombatSummons(combat, caster, memberIds, order);
+        if (!result.ok) return fail(result.error);
+        ctx.saveCombat(result.state);
+        return ok(`${caster.name} orders ${result.members.length} creatures to ${order.kind}.`);
+      },
+    }),
+    resolve_planar_spell: combatTool({
+      description: "Resolve a journal spell event, including Astral Projection return or severance, Magic Jar possession or return, or a Contingency trigger or statuette loss. Confirm the scene event and supply the effect ID.",
+      inputSchema: z.object({ action: PlanarActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.planarAction || (ctx.combat?.active && action.kind !== "release-contingency")) return fail("Use planar journal effects in exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.planarAction(action, caster ?? undefined, ctx.rng);
+        return result.ok ? ok(result.log, { planarOutcome: "detail" in result ? result.detail : undefined }) : fail(result.error);
+      },
+    }),
+    resolve_recovery_spell: combatTool({
+      description: "Use a journal spell: eat a berry, change Alter Self form, operate a spirit companion, end an awakened charm, or resolve Faithful Hound.",
+      inputSchema: z.object({ action: RecoveryActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.recoveryAction || ctx.combat?.active) return fail("Choose a recovery spell during exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.recoveryAction(action, caster ?? undefined, ctx.rng);
+        return result.ok ? ok(result.log, { recoveryOutcome: "detail" in result ? result.detail : undefined }) : fail(result.error);
+      },
+    }),
+    sustain_spell: combatTool({
+      description: "Cast or reuse a sustained combat spell. Give spell and step, and supply an eligible zone, target, mode, or component confirmation where required. Reuse does not spend a slot.",
+      inputSchema: SustainedSpellInputSchema,
+      resolve: (input) => {
+        const caster = ctx.actingCharacter;
+        if (!caster || !ctx.combat?.active) return fail("Use a sustained spell on the acting hero's combat turn.");
+        const result = resolveSustainedSpell(ctx.combat, caster, input, saveModifierFor, ctx.rng);
+        if (!result.ok) return fail(result.error);
+        if (result.caster) ctx.saveCharacter(result.caster);
+        ctx.saveCombat(result.state);
+        return ok(result.summary, { spell: input.spell, targetId: input.targetId, ...result.detail });
+      },
+    }),
     cast_spell: combatTool({
       description:
         "Resolve a known spell, spending its slot and applying its effects. Area spells use zoneId. Group spells use targetIds; Mass Cure Wounds uses both zoneId and targetIds. Magic Missile can also use targetId to focus all darts on one creature.",
       inputSchema: z.object({
-        spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
+         spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
+         wishDuplicate: SpellKeySchema.optional().describe("For Wish only: a supported combat spell of level 1–8 to duplicate."),
         casterId: z.string().optional().describe("Character id of the hero who declared the spell. Required for shared free-play decisions; omit otherwise."),
         targetId: z
           .string()
@@ -1139,17 +1512,28 @@ export function buildTools(
          additionalLightZones: z.array(z.string().min(1).max(80)).max(3).optional()
            .describe("For Dancing Lights, up to three extra light zones beyond the first zoneId."),
          minorIllusion: MinorIllusionInputSchema.optional().describe("For Minor Illusion, the sound or small object image to place."),
+         exemptIds: SpellAreaSchema.shape.exemptIds.describe("Spirit Guardians only: visible creatures to spare."),
+          guardianDamageType: SpellAreaSchema.shape.guardianDamageType.describe("Spirit Guardians only: radiant for good or neutral casters, necrotic for evil."),
+          areaPlacement: AreaPlacementSchema.optional().describe("Additional consecutive wall zones, Fire Storm cubes, or Meteor Swarm impact zones. For Wall of Fire, hotZones lists nearby zones on the chosen side."),
          explorationCantrip: ExplorationCantripSchema.optional().describe(
            "One declared scene effect for Druidcraft, Prestidigitation, Thaumaturgy, Mage Hand, or Mending. Check range, target, and timing before calling.",
          ),
          explorationSpell: ExplorationSpellCastSchema.optional().describe(
            "For supported leveled exploration spells. Describe an established public scene target and honor whether the player declared a ritual.",
          ),
+         revival: RevivalDetailsSchema.optional(),
+         greaterRestoration: GreaterRestorationChoiceSchema.optional(),
+         componentsConfirmed: z.literal(true).optional().describe("Confirm the component for Greater Restoration or combat True Seeing."),
+         sizeChange: SizeChangeSchema.optional().describe("Choose enlarged or reduced for Enlarge/Reduce."),
+         moveSpiritualWeapon: z.literal(true).optional().describe("Use a bonus action to move or attack with the existing Spiritual Weapon without casting again."),
+         dispelArea: SpellAreaSchema.pick({ spell: true, sourceId: true, originId: true }).optional()
+           .describe("Target an existing encounter area with Dispel Magic; omit individual target and zoneId."),
         companionId: z.string().min(1).max(200).optional().describe("One adjacent willing ally to bring along with Dimension Door."),
         upcastDamageType: DamageTypeSchema.optional().describe("For an upcast Flame Strike, choose fire or radiant for its extra dice. Defaults to fire."),
-        condition: BlindnessDeafnessChoiceSchema.optional().describe("For Blindness/Deafness, choose blinded or deafened. Defaults to blinded."),
+         condition: BlindnessDeafnessChoiceSchema.optional().describe("For Blindness/Deafness, choose blinded or deafened. Defaults to blinded."),
+         control: ControlCastSchema.optional(),
         restoreCondition: RestorableConditionSchema.optional().describe("For Lesser Restoration, choose one condition to end."),
-        energyType: EnergyDamageTypeSchema.optional().describe("For Protection from Energy, choose acid, cold, fire, lightning, or thunder."),
+         energyType: EnergyDamageTypeSchema.optional().describe("Resistance for Protection from Energy, or fire/cold resistance for Fire Shield."),
          targetIds: z.array(z.string().min(1)).min(1).max(MAX_HEALING_TARGETS).optional()
            .describe("Selected creatures for a group spell, or one entry per ray or dart. Rays and darts may repeat targets."),
          healingAllocations: HealingAllocationsSchema.optional().describe("For Mass Heal only: split up to 700 HP among visible targets."),
@@ -1167,8 +1551,10 @@ export function buildTools(
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-         resolve: ({ spell: spellKey, casterId, targetId, targetIds, healingAllocations, zoneId, additionalLightZones, minorIllusion, explorationCantrip, explorationSpell,
-          companionId, slotLevel, upcastDamageType, condition, restoreCondition, energyType, advantage }) => {
+          resolve: ({ spell: castKey, wishDuplicate, casterId, targetId, targetIds, healingAllocations, zoneId, additionalLightZones, minorIllusion, exemptIds,
+           guardianDamageType, areaPlacement, explorationCantrip, explorationSpell,
+           companionId, slotLevel, upcastDamageType, condition, control, restoreCondition, energyType, revival, greaterRestoration,
+          componentsConfirmed, sizeChange, moveSpiritualWeapon, dispelArea: dispelAreaInput, advantage }) => {
         const casterIds = ctx.combat?.active ? undefined : options?.freePlayCasterIds;
         if (casterIds && (!casterId || !casterIds.includes(casterId))) {
           return fail("Choose the character id of a hero who declared this spell in the current round.");
@@ -1176,16 +1562,52 @@ export function buildTools(
         if (!casterIds && casterId && casterId !== ctx.actingCharacter?.id) {
           return fail("Only the acting character can cast this spell.");
         }
-        const character = casterIds && casterId ? findCharacter(casterId) : ctx.actingCharacter;
+         const character = casterIds && casterId ? findCharacter(casterId) : ctx.actingCharacter;
         if (!character || character.hp <= 0) {
           return fail(
             "No conscious player character is taking this turn, so no spell can be cast.",
           );
         }
-         const spell = SPELLS[spellKey];
+         if (character.supplies?.contactMadness) return fail("The caster cannot act until Contact Other Plane's madness ends.");
+           if (castKey === "wish" ? (!wishDuplicate || !ctx.combat?.active || !wishCanDuplicate(SPELLS[wishDuplicate]) ||
+             slotLevel !== undefined || explorationSpell || explorationCantrip) : wishDuplicate !== undefined) {
+             return fail("Wish duplicates a supported combat spell of 8th level or lower using a ninth-level slot.");
+           }
+           const spellKey = wishDuplicate ?? castKey;
+           const spell = SPELLS[spellKey];
+           const castSpell = SPELLS[castKey];
+           if (formSpells.some((key) => key === spellKey)) return fail(`Use the form spell action for ${spell.name}.`);
+          if ((!control && needsControlChoice(spell.key)) || (control && control.kind !== spell.key)) {
+            return fail("Supply matching control options for Command, Bestow Curse, Contagion, or Flesh to Stone.");
+          }
+         if (SustainedSpellKeySchema.safeParse(spell.key).success) return fail(`Use the dedicated sustained-spell action for ${spell.name}.`);
+           if ((exemptIds !== undefined && spell.key !== "prismatic_wall" || guardianDamageType !== undefined) && spell.key !== "spirit_guardians") {
+             return fail("Only Spirit Guardians and Prismatic Wall take exemptions. Only Spirit Guardians takes a damage type.");
+          }
+           if (areaPlacement && !spell.areaShape && !["forcecage", "reverse_gravity", "storm_of_vengeance"].includes(spell.key)) {
+             return fail(`${spell.name} does not take area options.`);
+           }
+         if (Boolean(sizeChange) !== (spellKey === "enlarge_reduce")) return fail("Choose enlarge or reduce only for Enlarge/Reduce.");
          if (spell.key === "message") return fail("Use the Message panel to send a private whisper to another seat.");
          if (explorationCantrip && !spell.explorationEffects) return fail(`${spell.name} does not have an exploration cantrip effect.`);
-         if (explorationSpell && !spell.ritual) return fail(`${spell.name} does not accept a leveled exploration effect.`);
+          if (explorationSpell && !spell.ritual && !spell.exploration && !SCENE_MAGIC_SPELLS.has(spell.key)) return fail(`${spell.name} does not accept a leveled exploration effect.`);
+           if (Boolean(revival) !== Boolean(spell.revival)) return fail("Specify confirmed revival details only for a revival spell.");
+           if (revival && Boolean(revival.newLineage) !== (spell.key === "reincarnate")) {
+             return fail("Choose a supported new lineage only for Reincarnate.");
+           }
+          if (moveSpiritualWeapon && spell.key !== "spiritual_weapon") return fail("Only Spiritual Weapon accepts a move command.");
+          if (greaterRestoration && spell.key !== "greater_restoration") return fail("Only Greater Restoration takes a restoration choice.");
+           const needsConfirmation = defensiveCastConfirmation[spell.key];
+           if (componentsConfirmed && !needsConfirmation && spell.key !== "greater_restoration" && spell.key !== "true_seeing") {
+             return fail("This spell does not take a component confirmation here.");
+           }
+            if (needsConfirmation && !componentsConfirmed && !wishDuplicate) return fail(`Confirm with the DM: ${needsConfirmation}`);
+           if (!ctx.combat?.active && (needsConfirmation || ["sanctuary", "resilient_sphere", "antilife_shell", "dispel_evil_and_good",
+             "wall_of_force", "globe_of_invulnerability", "compulsion", "delayed_blast_fireball", "earthquake",
+              "prismatic_spray", "reverse_gravity", "storm_of_vengeance", "time_stop", "wall_of_ice", "prismatic_wall"].includes(spell.key))) {
+             return fail(`${spell.name} uses structured combat.`);
+           }
+           if (spell.key === "arcane_hand" || spell.key === "telekinesis") return fail(`Use the battlefield magic action for ${spell.name}.`);
          if (additionalLightZones && spell.key !== "dancing_lights") return fail(`${spell.name} does not place lights.`);
          if (Boolean(minorIllusion) !== (spell.key === "minor_illusion")) {
            return fail(minorIllusion ? `${spell.name} does not create an illusion.` : "Choose a sound or image for Minor Illusion.");
@@ -1193,12 +1615,13 @@ export function buildTools(
         if (companionId && !spell.teleport?.companion) return fail(`${spell.name} cannot bring a companion.`);
         if (condition && spellKey !== "blindness_deafness") return fail(`${spell.name} does not choose a condition.`);
         if (restoreCondition && spell.resolution !== "restore") return fail(`${spell.name} does not choose a condition to remove.`);
-        if (Boolean(energyType) !== (spell.key === "protection_from_energy")) {
+         if (spell.key === "fire_shield" ? energyType !== "cold" && energyType !== "fire"
+           : Boolean(energyType) !== (spell.key === "protection_from_energy")) {
           return fail(energyType ? `${spell.name} does not choose an energy type.` : "Choose an energy type for Protection from Energy.");
         }
         if (spell.castingTime === "reaction") return fail(`${spell.name} must be cast through its reaction prompt.`);
         const known = characterSpells(character);
-        if (!known.some((candidate) => candidate.key === spellKey)) {
+         if (!known.some((candidate) => candidate.key === castKey)) {
           return fail(
             known.length
               ? `${character.name} does not have ${spell.name} prepared. Available spells: ${known.map((knownSpell) => knownSpell.name).join(", ")}.`
@@ -1206,7 +1629,27 @@ export function buildTools(
           );
         }
 
-         const combat = ctx.combat?.active ? ctx.combat : null;
+          const combat = ctx.combat?.active ? ctx.combat : null;
+           if (dispelAreaInput && ((spell.key !== "dispel_magic" && spell.key !== "disintegrate") || !combat || targetId || targetIds || zoneId)) {
+            return fail("Use Dispel Magic without creature or zone arguments to target an active area spell.");
+          }
+          if (spell.key === "spiritual_weapon") {
+            if (!combat || targetIds || explorationSpell || healingAllocations) return fail("Spiritual Weapon uses an encounter zone and an optional creature.");
+            const result = resolveSpiritualWeapon(combat, character, { moving: Boolean(moveSpiritualWeapon), zoneId, targetId, slotLevel }, ctx.rng);
+            if (!result.ok) return fail(result.error);
+            ctx.saveCombat(result.state);
+            if (result.caster) ctx.saveCharacter({ ...(findCharacter(character.id) ?? character), slotsUsed: result.caster.slotsUsed });
+            return ok(result.summary, { spell: spell.key, targetId, attack: result.attack, damage: result.damage });
+          }
+          if (spell.revival && revival && !combat) {
+            if (!targetId || targetIds || zoneId || healingAllocations || !ctx.castExplorationRevival) return fail("Choose one dead hero in the current scene.");
+            const level = slotLevel ?? spell.level;
+            const revived = ctx.castExplorationRevival(character, targetId, spell, level, revival);
+            if (!revived.ok) return fail(revived.error);
+            return ok(`${character.name} casts ${spell.name}. ${revived.patient.name} returns to life with ${revived.patient.hp} HP.`,
+              { spell: spell.key, slotLevel: level, targetId, targetHp: revived.patient.hp, castingMinutes: revived.castingMinutes });
+          }
+          if (spell.revival?.castingMinutes) return fail(`${spell.name} requires an hour outside combat.`);
          if (spell.key === "prayer_of_healing") {
            if (combat || !ctx.castExplorationPrayer) return fail("Prayer of Healing requires ten uninterrupted minutes during exploration.");
            if (!targetIds || targetId || zoneId || healingAllocations) return fail("Choose up to six visible heroes in this scene.");
@@ -1219,19 +1662,47 @@ export function buildTools(
          if (spell.key === "mass_heal") {
            if (!combat || !healingAllocations || targetId || targetIds || zoneId) return fail("Allocate up to 700 HP among visible combatants for Mass Heal.");
          } else if (healingAllocations) return fail("Only Mass Heal uses a healing allocation.");
-        if (spell.ritual) {
+         if (spell.ritual || (spell.exploration && (!combat || spell.key !== "true_seeing")) ||
+           spell.key === "speak_with_dead" || (!combat && SCENE_MAGIC_SPELLS.has(spell.key))) {
           if (combat) return fail(`${spell.name} is resolved during exploration.`);
           if (!explorationSpell || targetId !== undefined || targetIds !== undefined || zoneId !== undefined) {
             return fail(`Describe a scene target for ${spell.name} using explorationSpell.`);
           }
           if (!ctx.castExplorationSpell) return fail("Exploration spellcasting needs an active campaign.");
-          const cast = ctx.castExplorationSpell(character, spell, explorationSpell, slotLevel);
+           const cast = ctx.castExplorationSpell(character, spell, explorationSpell, slotLevel, ctx.rng);
           if (!cast.ok) return fail(cast.error);
           const timing = explorationSpell.ritual ? ` as a ritual (${cast.castingMinutes} min, no slot)`
             : ` using a level ${cast.slotLevel} slot${cast.castingMinutes ? ` (${cast.castingMinutes} min)` : ""}`;
-          return ok(`${character.name} casts ${spell.name}${timing}.`, {
-            spell: spell.key, target: explorationSpell.target, slotLevel: cast.slotLevel, ritual: Boolean(explorationSpell.ritual),
-            castingMinutes: cast.castingMinutes, completedMinute: cast.completedMinute, effect: cast.effect, rule: spell.description,
+            const dispel = cast.dispel && (cast.dispel.wardPart
+              ? `The ward's ${cast.dispel.wardPart} component ${cast.dispel.ended ? "ends" : "remains active"}.`
+              : ` ${SPELLS[cast.dispel.spell].name} ${cast.dispel.ended ? "ends" : "remains active"}.`);
+           const details = [dispel?.trim(), cast.waterEffect, cast.constructionEffect,
+              cast.journey.summary, cast.environmentSummary,
+               cast.planarSummary, cast.recoverySummary, cast.summonSummary, ...cast.chestLosses,
+               explorationSpell.cureContactMadnessId && "The target recovers from Contact Other Plane.",
+               cast.restoredEnchantment && `${SPELLS[cast.restoredEnchantment].name} is reversed on the target.`,
+              cast.journey.travelResult?.teleport?.damageRolls.length &&
+               `Mishaps deal ${cast.journey.travelResult.teleport.damageRolls.map(({ total }) => total).join(" + ")} force damage to each traveler or the object.`,
+             cast.suppressedLock && `Arcane Lock on ${cast.suppressedLock.target} is suppressed for 10 minutes.`,
+             cast.sanctumDays === 365 && "A year of daily castings makes the sanctum permanent."].filter(Boolean).join(" ");
+           return ok(`${character.name} casts ${spell.name}${timing}.${details ? ` ${details}` : ""}`, {
+            spell: spell.key, target: cast.suppressedLock?.target ?? explorationSpell.target, slotLevel: cast.slotLevel, ritual: Boolean(explorationSpell.ritual),
+             castingMinutes: cast.castingMinutes, completedMinute: cast.completedMinute, effect: cast.effect, rule: spell.description,
+             ...(cast.dispel && { dispel: cast.dispel }), ...(explorationSpell.questions && { questions: explorationSpell.questions }),
+             ...(cast.auguryReading && { auguryReading: cast.auguryReading }),
+             ...(cast.divinationReading && { divinationReading: cast.divinationReading }),
+             ...(cast.communeSilent && { communeSilent: true }),
+             ...(cast.sendingDelivered !== undefined && { sendingDelivered: cast.sendingDelivered }),
+             ...(cast.waterEffect && { waterEffect: cast.waterEffect }),
+             ...(cast.checkDc !== undefined && { checkDc: cast.checkDc }),
+             ...(cast.suppressedLock && { suppressedLock: cast.suppressedLock }),
+             ...(cast.sanctumDays && { sanctumDays: cast.sanctumDays }),
+             ...(cast.journey.travelResult && { journey: cast.journey.travelResult }),
+              ...(cast.jump && { jump: cast.jump }),
+               ...(cast.influenceResults && { influenceOutcome: cast.influenceResults }),
+               ...(cast.sceneMagicOutcome !== undefined && { sceneMagicOutcome: cast.sceneMagicOutcome }),
+              ...(cast.planarDetail !== undefined && { planarOutcome: cast.planarDetail }),
+              ...(cast.auraDays && { auraDays: cast.auraDays }),
           });
         }
         if (spell.explorationEffects) {
@@ -1257,7 +1728,8 @@ export function buildTools(
             { spell: spellKey, ...explorationCantrip, rule, range: spell.range, castingTime: spell.castingTime });
         }
         if (spell.temporaryHp && !combat) return fail(`${spell.name}'s temporary hit points are tracked during combat only.`);
-          if (["protection_from_poison", "death_ward", "mage_armor", "darkvision", "see_invisibility", "acid_arrow"].includes(spell.key) && !combat) {
+         if (!combat && (spell.key === "mirror_image" || spell.key === "harm" || spell.key === "fire_shield")) return fail(`${spell.name} is tracked in combat.`);
+           if (["protection_from_poison", "death_ward", "mage_armor", "darkvision", "see_invisibility", "acid_arrow", "freedom_of_movement"].includes(spell.key) && !combat) {
           return fail(`${spell.name} is tracked during combat only.`);
         }
         if (spell.resolution === "restore" && !combat) return fail(`${spell.name} needs a tracked combat condition to remove.`);
@@ -1289,8 +1761,13 @@ export function buildTools(
               `It is ${current.name}'s turn (${current.id}), not ${character.name}'s.`,
             );
           }
-           if (!current || !canTakeCombatAction(current)) return fail("The caster cannot act on this turn.");
-           if (isSilenced(combat, current) && hasVerbalComponent(spell)) {
+            if (!current || !canTakeCombatAction(current)) return fail("The caster cannot act on this turn.");
+             if (!controlAllows(combat, castSpell.castingTime === "bonus action" ? "bonus-action" : "spell")) {
+              return fail("The spell controlling this turn prevents spellcasting.");
+            }
+            if (combatConditions(current).includes("feebleminded")) return fail("Feeblemind prevents spellcasting.");
+            if (antimagicAt(combat, current.zoneId)) return fail("Antimagic Field prevents spellcasting here.");
+            if (isSilenced(combat, current) && hasVerbalComponent(castSpell)) {
              return fail(`${spell.name} has a verbal component and cannot be cast inside Silence.`);
            }
           if (current.rage) return fail("A raging character cannot cast spells.");
@@ -1302,13 +1779,13 @@ export function buildTools(
             pending.spell?.key !== spellKey || pending.spell.slotLevel !== slotLevel)) {
             return fail("That spell is no longer waiting for damage.");
           }
-          const spent = spendCombatAction(damageId ? { ...turn, pendingAttack: undefined } : turn, spell);
+           const spent = spendCombatAction(damageId ? { ...turn, pendingAttack: undefined } : turn, castSpell);
           if (!spent.ok) return fail(spent.error);
           spentTurn = spent.turn;
         }
 
-         const needsTarget = spell.resolution !== "utility" && !zoneSpell && !spell.group && !healingAllocations;
-         const defaultSelf = !spell.group && !healingAllocations && (spell.resolution === "heal" || spell.key === "produce_flame" ||
+          const needsTarget = spell.resolution !== "utility" && !zoneSpell && !spell.group && !healingAllocations && !dispelAreaInput;
+         const defaultSelf = !zoneSpell && !spell.group && !healingAllocations && (spell.resolution === "heal" || spell.key === "produce_flame" ||
           (spell.resolution === "ward" && spell.key !== "true_strike"));
         const target = targetId ?? (defaultSelf ? character.id : null);
         const holdingFlame = spell.key === "produce_flame" && target === character.id;
@@ -1326,16 +1803,19 @@ export function buildTools(
               `Unknown target "${target}". Available ids: ${validTargetIds()}.`,
             );
           }
-          if (exists.hp <= 0 &&
+           if (exists.hp <= 0 && spell.resolution !== "revive" &&
             (("kind" in exists && exists.kind === "monster") || lifeAtZero(exists)?.status === "dead")) {
-            return fail("Choose a living target; spells in this catalog cannot revive the dead.");
+             return fail("Choose a living target for this spell.");
           }
         }
 
         if (combat && target) {
           const caster = currentCombatant(combat);
           const defender = findCombatant(target);
-          if (!caster || !defender || !canTargetCombatant(combat, caster, defender, spell)) {
+          if (defender && (spell.key === "hunters_mark" || spell.key === "harm" || spell.key === "haste" || spell.key === "enlarge_reduce") &&
+            (defender.hp <= 0 || (spell.key === "harm" && defender.wildShape))) return fail("Choose a conscious target; Harm needs its normal form.");
+           if (!caster || !defender || (spell.resolution === "revive" ? defender.kind !== "pc" || defender.withdrawn
+             : !canTargetCombatant(combat, caster, defender, spell))) {
             return fail(`${spell.name} cannot reach or see its target.`);
           }
           if (spell.resolution === "heal" && isUndeadOrConstruct(defender)) {
@@ -1354,19 +1834,19 @@ export function buildTools(
          let slotUsed = 0;
          let slotsRemaining: number | null = null;
          let spentCaster: Character | undefined;
-         const arcanum = mysticArcanumStatus(character, spell);
+          const arcanum = mysticArcanumStatus(character, castSpell);
         if (spell.level === 0 && slotLevel !== undefined) {
           return fail("Cantrips do not use a spell slot.");
         }
         if (spell.level > 0) {
-           const level = slotLevel ?? (character.className === "warlock" && !arcanum
+            const level = wishDuplicate ? 9 : slotLevel ?? (character.className === "warlock" && !arcanum
              ? maxSpellLevelFor("warlock", character.level) : spell.level);
           if (level < spell.level) {
             return fail(
               `${spell.name} is a level ${spell.level} spell; it cannot be cast with a level ${level} slot.`,
             );
           }
-           const spent = arcanum ? spendMysticArcanum(character, spell, level) : spendSpellSlot(character, level);
+            const spent = arcanum ? spendMysticArcanum(character, castSpell, level) : spendSpellSlot(character, level);
            if (!spent.ok) return fail(spent.error);
            spentCaster = spent.character;
           slotUsed = level;
@@ -1376,11 +1856,25 @@ export function buildTools(
         const finish = (summary: string, extra: Record<string, unknown>, updatedCombat = ctx.combat) => {
           if (spentTurn && updatedCombat?.active) {
             const next = {
-              ...updatedCombat, turn: spentTurn,
-              combatants: updatedCombat.combatants.map((actor) => {
+               ...updatedCombat, turn: spell.key === "time_stop" ? updatedCombat.turn :
+                 { ...spentTurn, ...(updatedCombat.turn?.hazardEntries && { hazardEntries: updatedCombat.turn.hazardEntries }) },
+               combatants: updatedCombat.combatants.map((actor) => {
+                  if (!wishDuplicate && slotUsed > spell.level) {
+                   const before = combat?.combatants.find(({ id }) => id === actor.id);
+                   const stamp = <T extends { spell: string; slotLevel?: number }>(after: T, previous?: readonly T[]) =>
+                     after.spell === spell.key && !previous?.includes(after) ? { ...after, slotLevel: slotUsed } : after;
+                   actor = { ...actor, timedEffects: actor.timedEffects?.map((effect) => stamp(effect, before?.timedEffects)),
+                     spellConditions: actor.spellConditions?.map((effect) => stamp(effect, before?.spellConditions)),
+                     concentration: actor.concentration && stamp(actor.concentration, before?.concentration ? [before.concentration] : []) };
+                 }
                 if (actor.id !== character.id) return actor;
                   const newInvisibility = spell.key === "invisibility" ? actor.concentration?.id : undefined;
-                  const visibleActor = breakInvisibility(actor, newInvisibility);
+                   const hostile = updatedCombat.combatants.some((recipient) => partySide(recipient) !== partySide(actor) &&
+                     (recipient.id === target || targetIds?.includes(recipient.id)));
+                   const harmful = !holdingFlame && (spell.resolution === "attack" ||
+                     (hostile && !["heal", "restore", "revive"].includes(spell.resolution)) ||
+                     (zoneSpell && Boolean(spell.damage || spell.condition || spell.areaEffect?.spell === "wall_of_fire")));
+                   const visibleActor = breakInvisibility(harmful ? breakSanctuary(actor) : actor, newInvisibility);
                   const revealed = hasVerbalComponent(spell) || spell.resolution === "attack" ? revealCombatant(visibleActor) : visibleActor;
                  const defender = target && combat ? combat.combatants.find(({ id }) => id === target) : undefined;
                 if (spell.resolution !== "attack" || holdingFlame) return revealed;
@@ -1389,7 +1883,8 @@ export function buildTools(
               }),
             };
             const visible = spell.key === "light" || spell.key === "produce_flame" || spell.key === "dancing_lights" ? updateHiding(next) : next;
-            ctx.saveCombat(currentCombatant(visible)?.hp === 0 ? advanceTurn(visible, ctx.rng).state : reconcileSpellConditions(visible));
+             const resolved = currentCombatant(visible)?.hp === 0 ? advanceTurn(visible, ctx.rng).state : reconcileSpellConditions(visible);
+             ctx.saveCombat(settleStoppedTime(combat, resolved));
           }
            if (spentCaster) {
              const current = findCharacter(character.id) ?? character;
@@ -1397,17 +1892,112 @@ export function buildTools(
              ctx.saveCharacter({ ...current, slotsUsed: spentCaster.slotsUsed,
                ...(arcanum && { supplies: { ...supplies, revision: supplies.revision + 1, arcanumSpent: spentCaster.supplies?.arcanumSpent } }) });
            }
-          return ok(summary, extra);
+           return wishDuplicate ? ok(`${character.name} uses Wish to duplicate ${spell.name}. ${summary}`, { ...extra, wishDuplicate }) : ok(summary, extra);
         };
         const caster = character;
-        const castLevel = spell.level === 0 ? 0 : slotUsed;
+         const castLevel = wishDuplicate ? spell.level : spell.level === 0 ? 0 : slotUsed;
         if (upcastDamageType && !areaUpcastDamageTypes(spell, castLevel).includes(upcastDamageType)) {
           return fail(`${spell.name} cannot add upcast dice to ${upcastDamageType} damage at that slot level.`);
         }
          const slotNote = arcanum ? " Spent this Mystic Arcanum until the next long rest."
            : slotUsed > 0
              ? ` Spent a level ${slotUsed} slot (${slotsRemaining} remaining).`
-             : "";
+              : "";
+
+         if (combat && spell.key === "time_stop") {
+           if (combat.timeStop) return fail("Time is already stopped.");
+           const turns = rollDie(4, ctx.rng) + 1;
+           return finish(`${caster.name} stops time and takes ${turns} extra turns.${slotNote}`,
+             { spell: spell.key, numTurns: turns, slotLevel: slotUsed }, startTimeStop(combat, currentCombatant(combat)!, turns));
+         }
+         if (!ctx.combat?.active && character.supplies?.permanentForm) return fail("The current form cannot cast from the hero's spell list.");
+         if (combat && spell.key === "prismatic_spray" && zoneId) {
+           const source = currentCombatant(combat)!;
+           const dc = spellSaveDC(caster, spell);
+           if (dc === null || !spellAreaOrigins(combat, source, spell).some(({ id }) => id === zoneId)) return fail("Choose a direction for the cone.");
+           const result = prismaticSpray(combat, source, zoneId, dc, ctx.rng ?? defaultRng, saveModifierFor);
+           return finish(`${caster.name} casts Prismatic Spray. ${result.targets.map(({ summary }) => summary).join(" ")}${slotNote}`,
+             { spell: spell.key, slotLevel: slotUsed, zoneId, targets: result.targets }, result.state);
+         }
+         if (combat && target && !options?.spellAttack?.damageId) {
+           const source = currentCombatant(combat)!;
+           const recipient = findCombatant(target)!;
+           if (globeBlocks(combat, source.zoneId, recipient.zoneId, spell.level)) {
+             return finish(`${caster.name} casts ${spell.name}, but Globe of Invulnerability protects ${recipient.name}.${slotNote}`,
+               { spell: spell.key, slotLevel: slotUsed, targetId: target });
+           }
+           if (partySide(source) !== partySide(recipient) && !["heal", "restore", "revive"].includes(spell.resolution)) {
+             const ward = sanctuaryDefense(combat, source, recipient, ctx.rng, saveModifierFor(source, "wis"));
+             if (ward && !ward.success) return finish(`Sanctuary protects ${recipient.name} from ${spell.name}.${slotNote}`,
+               { spell: spell.key, slotLevel: slotUsed, targetId: target, save: ward });
+           }
+         }
+         if (combat && target && (spell.key === "sanctuary" || spell.key === "warding_bond")) {
+           const source = currentCombatant(combat)!;
+           const dc = spellSaveDC(caster, spell);
+           if (spell.key === "sanctuary" && dc === null) return fail("Sanctuary needs a spell save DC.");
+           if (spell.key === "warding_bond" && source.id === target) return fail("Choose another willing creature wearing the other platinum ring.");
+           const involved = new Set([source.id, target]);
+           const effect = { spell: spell.key, sourceId: source.id, expiresRound: combat.round + (spell.key === "sanctuary" ? 10 : 600),
+             ...(spell.key === "sanctuary" && dc !== null && { dc }), slotLevel: slotUsed };
+           const combatants = combat.combatants.map((actor) => {
+             const effects = actor.timedEffects?.filter((entry) => spell.key === "sanctuary"
+               ? actor.id !== target || entry.spell !== "sanctuary"
+               : entry.spell !== "warding_bond" || (!involved.has(actor.id) && !involved.has(entry.sourceId)));
+             return { ...actor, timedEffects: actor.id === target ? [...(effects ?? []), effect] : effects };
+           });
+           return finish(`${caster.name} casts ${spell.name} on ${findCombatant(target)!.name}.${slotNote}`,
+             { spell: spell.key, slotLevel: slotUsed, targetId: target }, { ...combat, combatants });
+         }
+         if (combat && target && spell.key === "resilient_sphere") {
+           const source = currentCombatant(combat)!;
+           const recipient = findCombatant(target)!;
+           const size = wildShapeStats(recipient)?.size ?? recipient.size ?? monsterStats(recipient)?.size ?? "Medium";
+           const dc = spellSaveDC(caster, spell);
+           if (size === "Huge" || size === "Gargantuan" || dc === null) return fail("Choose a Large or smaller creature.");
+           const hostile = partySide(source) !== partySide(recipient);
+           const save = hostile && !automaticallyFailsCombatSave(recipient, "dex") ? combatSavingThrow(combat, recipient, {
+             ability: "dex", dc, modifier: saveModifierFor(recipient, "dex") + auraOfProtectionBonus(combat, recipient),
+             mode: combatSaveMode(recipient, "dex", "spell"), rng: ctx.rng,
+           }) : null;
+           const result = hostile ? useLegendaryResistance(recipient, save) : { target: recipient, success: false };
+           const concentration = { id: randomId(), spell: "resilient_sphere" as const, targetId: target, expiresRound: combat.round + 10,
+             saveModifier: saveModifierFor(source, "con"), slotLevel: slotUsed };
+           return finish(`${caster.name} casts Resilient Sphere. ${recipient.name} ${result.success ? "evades the sphere" : "is enclosed"}.${slotNote}`,
+             { spell: spell.key, slotLevel: slotUsed, targetId: target, save }, { ...combat, combatants: combat.combatants.map((actor) => {
+               const updated = actor.id === target ? result.target : actor;
+               return actor.id === source.id ? { ...updated, concentration: result.success ? undefined : concentration } : updated;
+             }) });
+         }
+         if (combat && target && spell.key === "disintegrate" && sphereAround(combat, findCombatant(target)!)) {
+           return finish(`${caster.name} disintegrates Resilient Sphere without harming its occupant.${slotNote}`,
+             { spell: spell.key, slotLevel: slotUsed, targetId: target }, { ...combat, combatants: combat.combatants.map((actor) =>
+               actor.concentration?.spell === "resilient_sphere" && actor.concentration.targetId === target
+                 ? { ...actor, concentration: undefined } : actor) });
+         }
+
+         if (combat && target && revival && spell.key === "revivify") {
+           const defender = findCombatant(target)!;
+           const result = reviveCreature(defender, spell, revival);
+           if (!result.ok) return fail(result.error);
+           const revived = { ...result.target, conditions: result.target.conditions.filter((status) => status !== "dead") };
+           return finish(`${caster.name} casts Revivify. ${revived.name} returns to life with 1 HP.${slotNote}`,
+             { spell: spell.key, targetId: target, targetHp: 1 },
+             { ...combat, combatants: combat.combatants.map((actor) => actor.id === target ? revived : actor) });
+         }
+         if (combat && target && spell.key === "dispel_magic") {
+           const result = dispelCreature(combat, caster, target, castLevel, ctx.rng);
+           const summary = result.outcomes.map(({ spell, ended }) => `${SPELLS[spell].name} ${ended ? "ends" : "remains active"}.`).join(" ");
+           return finish(`${caster.name} casts Dispel Magic on ${findCombatant(target)!.name}. ${summary || "No tracked spell ends."}${slotNote}`,
+             { spell: spell.key, targetId: target, dispelled: result.outcomes }, result.state);
+         }
+         if (combat && dispelAreaInput) {
+            const result = dispelArea(combat, caster, dispelAreaInput, castLevel, ctx.rng, spell.key === "disintegrate");
+           if (!result.ok) return fail(result.error);
+           const { spell: area, ended } = result.outcome;
+            return finish(`${caster.name} casts ${spell.name}. ${SPELLS[area].name} ${ended ? "ends" : "remains active"}.${slotNote}`,
+             { spell: spell.key, zoneId: dispelAreaInput.originId, dispelled: [result.outcome] }, result.state);
+         }
 
          if (spell.key === "mass_heal" && combat && healingAllocations) {
            const healed = resolveAllocatedHealing(combat, caster, "mass_heal", healingAllocations);
@@ -1461,7 +2051,8 @@ export function buildTools(
           const bearer = findCombatant(target)!;
           const expiresRound = combat.round + (holdingFlame ? 100 : 600);
            const dc = spellSaveDC(caster, spell)!;
-           const save = bearer.kind !== source.kind && !automaticallyFailsCombatSave(bearer, "dex") ? combatSavingThrow(combat, bearer, {
+            const save = bearer.kind !== source.kind && !automaticallyFailsCombatSave(bearer, "dex") ? combatSavingThrow(combat, bearer, {
+              ability: "dex",
             modifier: targetSaveModifier(target, "dex") + encounterCoverBonus(combat, source, bearer) + auraOfProtectionBonus(combat, bearer),
              dc, mode: combatSaveMode(bearer, "dex", "spell"), rng: ctx.rng, lucky: hasHalflingLuck(bearer.lineage),
           }) : null;
@@ -1476,7 +2067,29 @@ export function buildTools(
           }, next);
         }
 
-        if (spell.group && combat) {
+         if (resolvesControlCast(spell.key)) {
+           if (!combat) return fail(`${spell.name} uses structured combat.`);
+           const ids = spell.group ? targetIds ?? [] : target ? [target] : [];
+           if (spell.group) {
+             const blocker = validateSpellGroupTargets(combat, caster, spell, castLevel, ids, zoneId);
+             if (blocker) return fail(blocker);
+           }
+            const source = currentCombatant(combat)!;
+            const targets = ids.map((id) => findCombatant(id)!);
+            const protectedTargets = spell.group ? targets.filter((recipient) =>
+              globeBlocks(combat, source.zoneId, recipient.zoneId, spell.level)) : [];
+            const victims = targets.filter((recipient) => !protectedTargets.includes(recipient));
+            const protectedSummary = protectedTargets.map(({ name }) => `Globe of Invulnerability protects ${name}.`).join(" ");
+            if (targets.length && !victims.length) return finish(`${caster.name} casts ${spell.name}. ${protectedSummary}${slotNote}`,
+              { spell: spell.key, slotLevel: slotUsed });
+            const castControl = control?.kind === "divine_word" ? { ...control, awayFromHome: control.awayFromHome.filter((id) =>
+              !protectedTargets.some((recipient) => recipient.id === id)) } : control;
+            const result = resolveControlCast(combat, caster, spell, castLevel, victims, saveModifierFor, castControl, ctx.rng);
+           if (!result.ok) return fail(result.error);
+            return finish(`${caster.name} casts ${spell.name}. ${[...result.targets.map(({ summary }) => summary), protectedSummary].filter(Boolean).join(" ")}${slotNote}`,
+             { spell: spell.key, slotLevel: slotUsed, targets: result.targets }, result.state);
+         }
+         if (spell.group && combat) {
           const group = focusedDarts ? Array<string>(spellTargetCount(spell, caster.level, castLevel)).fill(targetId!) : targetIds!;
           const result = resolveSpellGroup(combat, caster, spell, castLevel, group, saveModifierFor, advantage, ctx.rng, zoneId, condition);
            if (!result.ok) return fail(result.error);
@@ -1504,15 +2117,18 @@ export function buildTools(
 
         if (spell.teleport && combat && zoneId) {
           const actor = currentCombatant(combat)!;
-          const teleport = resolveSpellTeleport(combat, actor, spell, zoneId, companionId);
+           const teleport = resolveSpellTeleport(combat, actor, spell, zoneId, companionId, ctx.rng, saveModifierFor);
           if (!teleport) {
             const sight = spell.teleport.requiresSight ? "visible " : "";
             const companion = companionId ? " The companion must be a willing ally of your size or smaller within 5 feet." : "";
             return fail(`Choose a ${sight}destination within ${spell.teleport.feet} feet for ${spell.name}.${companion}`);
           }
-          const passenger = teleport.companion ? ` with ${teleport.companion.name}` : "";
-          return finish(`${caster.name} casts ${spell.name} and teleports to ${teleport.destination.name}${passenger}.${slotNote}`,
-            { spell: spell.key, zoneId, slotLevel: slotUsed, feet: teleport.destination.distance, companionId }, teleport.state);
+           const passenger = teleport.companion ? ` with ${teleport.companion.name}` : "";
+            if (teleport.blocked) return finish(`${caster.name} casts ${spell.name}, but fails the Charisma save to escape Forcecage.${slotNote}`,
+              { spell: spell.key, slotLevel: slotUsed, zoneId, blocked: true }, teleport.state);
+           const hazards = teleport.areaEvents.map(({ summary }) => summary).join(" ");
+           return finish(`${caster.name} casts ${spell.name} and teleports to ${teleport.destination.name}${passenger}.${slotNote}${hazards ? ` ${hazards}` : ""}`,
+             { spell: spell.key, zoneId, slotLevel: slotUsed, feet: teleport.destination.distance, companionId, areaEvents: teleport.areaEvents }, teleport.state);
         }
 
          if (spell.hpPool && combat && zoneId) {
@@ -1523,7 +2139,8 @@ export function buildTools(
              { spell: spell.key, slotLevel: slotUsed, hpPool: pool.roll, targets: pool.targets }, pool.state);
          }
          if (combat && zoneId && (spell.areaEffect || spell.resolution === "condition")) {
-           const effect = resolveBattlefieldSpell(combat, caster, spell, castLevel, zoneId, saveModifierFor, ctx.rng);
+             const guardians = spell.key === "spirit_guardians" || spell.key === "prismatic_wall" ? { exemptIds, guardianDamageType } : undefined;
+             const effect = resolveBattlefieldSpell(combat, caster, spell, castLevel, zoneId, saveModifierFor, ctx.rng, guardians, areaPlacement);
            if (!effect) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
            const zone = combat.layout?.zones.find(({ id }) => id === zoneId);
            const summaries = effect.targets.map(({ summary }) => summary).join(" ");
@@ -1544,8 +2161,31 @@ export function buildTools(
            return finish(`${caster.name} casts ${spell.name}. ${effect.targets[0].summary}${slotNote}`,
              { spell: spell.key, slotLevel: slotUsed, targets: effect.targets }, effect.state);
          }
-         if (zoneSpell && combat && zoneId) {
-          const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, ctx.rng, upcastDamageType);
+          if ((spell.key === "haste" || spell.key === "enlarge_reduce" || spell.key === "irresistible_dance" ||
+            spell.key === "phantasmal_killer") && combat && target) {
+            const source = currentCombatant(combat)!;
+            const effect = resolveConditionSpell(combat, source, spell, [findCombatant(target)!], spellSaveDC(caster, spell)!,
+              saveModifierFor, saveModifierFor(source, "con"), ctx.rng, sizeChange);
+            if (!effect) return fail(`${spell.name} needs a creature in this encounter.`);
+            return finish(`${caster.name} casts ${spell.name}. ${effect.targets[0].summary}${slotNote}`,
+              { spell: spell.key, slotLevel: slotUsed, targets: effect.targets }, effect.state);
+          }
+          if (spell.key === "mirror_image" && combat) {
+            const mirrorImage = { duplicates: 3, armorClass: 10 + abilityModifier(caster.abilities.dex), expiresRound: combat.round + 10 };
+            return finish(`${caster.name} creates three Mirror Image duplicates.${slotNote}`, { spell: spell.key, slotLevel: slotUsed },
+              { ...combat, combatants: combat.combatants.map((actor) => actor.id === caster.id ? { ...actor, mirrorImage } : actor) });
+          }
+           if (spell.key === "fire_shield" && combat && (energyType === "fire" || energyType === "cold")) {
+             const actor = currentCombatant(combat)!;
+             const otherEffects = (actor.timedEffects ?? []).filter(({ spell: key }) => key !== "fire_shield");
+             const shield = { spell: "fire_shield" as const, sourceId: caster.id, expiresRound: combat.round + 100,
+               shieldResistance: energyType, slotLevel: castLevel };
+             return finish(`${caster.name} casts ${spell.name}, gaining ${energyType} resistance.${slotNote}`,
+               { spell: spell.key, slotLevel: slotUsed, energyType }, { ...combat, combatants: combat.combatants.map((candidate) =>
+                 candidate.id === caster.id ? { ...candidate, timedEffects: [...otherEffects, shield] } : candidate) });
+           }
+           if (zoneSpell && combat && zoneId) {
+           const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, ctx.rng, upcastDamageType, areaPlacement);
           if (!burst) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
            const affected = burst.results.map(({ targetId, name, save, damage, hp, maxHp, life, pushedFeet, pushedTo, condition, legendaryResistance, ...effects }) => {
              const defender = combat.combatants.find(({ id }) => id === targetId);
@@ -1567,9 +2207,9 @@ export function buildTools(
             ? `${zoneId === currentCombatant(combat)?.zoneId ? "within" : "toward"} ${burst.origin.name}`
             : `centered on ${burst.origin.name}`;
           return finish(
-            `${caster.name} casts ${spell.name} ${aim}: ${damage} damage. ${outcomes}${terrain}${slotNote}`,
+             `${caster.name} casts ${spell.name} ${aim}: ${damage} damage. ${outcomes}${terrain}${slotNote}${burst.areaEvents.map(({ summary }) => ` ${summary}`).join("")}`,
             { spell: spell.key, slotLevel: slotUsed, zoneId, dc: burst.dc, damage: burst.damage,
-              damageParts: burst.damageParts, targets: burst.results },
+               damageParts: burst.damageParts, targets: burst.results, areaEvents: burst.areaEvents },
             burst.state,
           );
         }
@@ -1615,7 +2255,11 @@ export function buildTools(
             { spell: spell.key, slotLevel: slotUsed, targetId: target, killed, ...(warded && { deathWard: true }) }, next);
         }
 
-         if ((spell.key === "darkvision" || spell.key === "see_invisibility") && combat && target) {
+           if ((spell.key === "darkvision" || spell.key === "see_invisibility" || spell.key === "freedom_of_movement" ||
+             spell.key === "true_seeing") && combat && target) {
+             if (spell.key === "true_seeing" && ((!componentsConfirmed && !wishDuplicate) || explorationSpell || findCombatant(target)!.hp <= 0)) {
+              return fail("Confirm the 25 gp eye ointment and choose a willing, conscious recipient.");
+            }
            const warded = findCombatant(target)!;
            const rounds = spell.key === "darkvision" ? 4800 : 600;
            const affected = applyTimedEffect(warded, spell.key, warded.id, combat.round + rounds);
@@ -1644,11 +2288,11 @@ export function buildTools(
            if (spell.key === "magic_weapon" && (!recipient || warded.wildShape || characterWeapon(recipient, warded).magical)) {
              return fail("Choose a hero wielding a nonmagical weapon.");
            }
-          const concentration = {
-            id: randomId(),
-            spell: spell.concentration.spell,
-            targetId: warded.id,
-            expiresRound: combat.round + spell.concentration.rounds,
+           const concentration = {
+             id: randomId(),
+             spell: spell.concentration.spell,
+             targetId: warded.id,
+             expiresRound: combat.round + (spell.key === "hunters_mark" ? huntersMarkRounds(castLevel) : spell.concentration.rounds),
             saveModifier: savingThrowModifier(caster, "con"),
             ...(energyType && { energyType }),
           };
@@ -1656,7 +2300,8 @@ export function buildTools(
           const nextCombat = {
             ...combat,
              combatants: combat.combatants.map((candidate) => {
-               const actor = candidate.id === caster.id ? { ...candidate, concentration } : candidate;
+                const actor = candidate.id === caster.id ? { ...candidate, concentration,
+                  huntersMarkTurnId: spell.key === "hunters_mark" ? combatTurn(combat).id : undefined } : candidate;
                if (!spell.condition || actor.id !== warded.id) return actor;
                const weaponBonus = castLevel >= 6 ? 3 : castLevel >= 4 ? 2 : 1;
                return applySpellCondition(actor, { sourceId: caster.id, concentrationId: concentration.id,
@@ -1702,9 +2347,32 @@ export function buildTools(
             { spell: spell.key, targetHp: 0, life: stabilized.life }, next);
         }
 
-        if (spell.resolution === "restore" && combat && target) {
-          const defender = findCombatant(target);
-          if (!defender) return fail("Choose a creature in this encounter.");
+         if (spell.resolution === "restore" && combat && target) {
+           const defender = findCombatant(target);
+           if (!defender) return fail("Choose a creature in this encounter.");
+           if (spell.key === "greater_restoration" || spell.key === "remove_curse") {
+             if (spell.key === "greater_restoration" && (!componentsConfirmed || !greaterRestoration)) {
+               return fail("Confirm the diamond dust and choose one effect for Greater Restoration.");
+             }
+              const choice = spell.key === "remove_curse" || greaterRestoration === "curse" ? "cursed" : greaterRestoration;
+              if (choice === "contact madness") {
+                const patient = findCharacter(target);
+                if (!patient?.supplies?.contactMadness || !defender.conditions.includes(choice)) return fail("Choose a hero with Contact Other Plane's madness.");
+                ctx.saveCharacter(clearContactMadness(patient));
+                const restored = { ...defender, conditions: defender.conditions.filter((condition) => condition !== choice) };
+                return finish(`${caster.name} casts ${spell.name}. ${patient.name} recovers from Contact Other Plane.${slotNote}`,
+                  { spell: spell.key, targetId: target, cleared: [choice] },
+                  { ...combat, combatants: combat.combatants.map((actor) => actor.id === target ? restored : actor) });
+              }
+              if (choice !== "charmed" && choice !== "petrified" && choice !== "cursed" && choice !== "feebleminded") {
+               return fail("This effect needs scene adjudication outside structured combat.");
+             }
+             const { actor: restored, cleared } = clearCombatConditions(defender, [choice]);
+             if (!cleared.length) return fail(`${defender.name} has no tracked ${choice} condition.`);
+             return finish(`${caster.name} casts ${spell.name}. ${defender.name} is no longer ${choice}.${slotNote}`,
+               { spell: spell.key, targetId: target, cleared },
+               { ...combat, combatants: combat.combatants.map((actor) => actor.id === target ? restored : actor) });
+           }
           const active = combatConditions(defender);
           const eligible = spell.restores?.filter((status) => active.includes(status)) ?? [];
           const choice = restoreCondition ?? (eligible.length === 1 ? eligible[0] : undefined);
@@ -1784,7 +2452,7 @@ export function buildTools(
           }
           if (!damageExpression) return fail(`Could not resolve the spell damage from ${spell.name}.`);
            const criticalOnHit = conditionCriticalOnHit(defender, distance ?? spellRangeFeet(spell) ?? Infinity);
-           if (combat && defender && options?.spellAttack?.interactive && !finishing && attackHits(rolled, ac)) {
+             if (combat && defender && options?.spellAttack?.interactive && !wishDuplicate && !finishing && attackHits(rolled, ac)) {
              ctx.saveCombat({ ...combat, turn: { ...combatTurn(combat), pendingAttack: {
                id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel },
                damage: { expression: damageExpression, critical: rolled.natural === 20 || criticalOnHit },
@@ -1815,7 +2483,8 @@ export function buildTools(
           }
           const dealt = outcome.damage?.total ?? 0;
           let effect = "";
-          const hit = damageTarget(target, dealt, outcome.critical, spell.damageType, {
+           const hit = damageTarget(target, dealt, outcome.critical, spell.damageType, {
+             spellSourceId: caster.id,
             afterDamage: (damaged) => {
               const cleared = combat && current ? consumeAttackAdvantages(combat, current, damaged) : damaged;
                if (!combat || (cleared.hp === 0 && cleared.kind === "monster") || lifeAtZero(cleared)?.status === "dead") return cleared;
@@ -1849,9 +2518,13 @@ export function buildTools(
               return cleared;
             },
           });
-          if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
-          return finish(
-            `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total}${defense} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${hit.damage} ${spell.damageType ?? ""} damage. ${hit.name}: ${defender?.kind === "monster" ? combatantReadiness(hit) : `${hit.hp}/${hit.maxHp} HP${hit.life ? ` (${hit.life.status})` : ""}`}.${effect}${describeDamageEffects(hit.name, hit, defender?.kind === "monster")}${slotNote}`,
+           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
+           const retaliation = combat && current && defender && spell.attackType === "melee"
+             ? retaliateFireShield(combat, defender, current, ctx.rng) : undefined;
+           if (retaliation && ctx.combat) ctx.saveCombat({ ...ctx.combat, combatants: ctx.combat.combatants.map((actor) =>
+             actor.id === retaliation.attacker.id ? retaliation.attacker : actor) });
+           return finish(
+             `${caster.name} casts ${spell.name} at ${hit.name}: ${outcome.attack.total}${defense} — HIT${outcome.critical ? " (CRITICAL)" : ""} for ${hit.damage} ${spell.damageType ?? ""} damage. ${hit.name}: ${defender?.kind === "monster" ? combatantReadiness(hit) : `${hit.hp}/${hit.maxHp} HP${hit.life ? ` (${hit.life.status})` : ""}`}.${effect}${describeDamageEffects(hit.name, hit, defender?.kind === "monster")}${retaliation?.summary ?? ""}${slotNote}`,
             {
               spell: spell.key,
               slotLevel: slotUsed,
@@ -1890,6 +2563,7 @@ export function buildTools(
             ? encounterCoverBonus(combat, attacker, defender)
             : 0;
            const rolled = automaticallyFailsCombatSave(defender, ability) ? null : combatSavingThrow(combat, defender, {
+            ability,
             modifier: targetSaveModifier(target, ability) + cover + auraOfProtectionBonus(combat, defender),
             dc,
             mode: blightsPlant ? "disadvantage" : damageSaveMode(defender, ability, spell.damageType, true),
@@ -1907,7 +2581,9 @@ export function buildTools(
            const dealt = defender ? damageForSavingThrow(defender, ability, damage.total, success, spell.halfOnSave)
              : success ? (spell.halfOnSave ? Math.floor(damage.total / 2) : 0) : damage.total;
           let effect = "";
-          const hit = dealt > 0 ? damageTarget(target, dealt, false, spell.damageType, {
+           const hit = dealt > 0 ? damageTarget(target, dealt, false, spell.damageType, {
+             spellSourceId: caster.id,
+            ...(spell.key === "harm" && { harm: !success }),
             disintegrates: spell.key === "disintegrate",
             afterDamage: (damaged) => {
               if (!mockery || !combat || (damaged.kind === "monster" && damaged.hp === 0) || lifeAtZero(damaged)?.status === "dead") return damaged;
@@ -1958,7 +2634,7 @@ export function buildTools(
             return fail(`Could not roll the damage for ${spell.name}.`);
           }
           const defender = findCombatant(target);
-          const hit = damageTarget(target, damage.total, false, spell.damageType);
+           const hit = damageTarget(target, damage.total, false, spell.damageType, { spellSourceId: caster.id });
           if (!hit) return fail(`Could not apply ${spell.name} to the target.`);
           return finish(
             `${caster.name} casts ${spell.name} at ${hit.name} for ${hit.damage} ${spell.damageType ?? ""} damage (${damage.expression}). ${hit.name}: ${defender?.kind === "monster" ? combatantReadiness(hit) : `${hit.hp}/${hit.maxHp} HP${hit.life ? ` (${hit.life.status})` : ""}`}.${describeDamageEffects(hit.name, hit, defender?.kind === "monster")}${slotNote}`,
@@ -2015,15 +2691,27 @@ export function buildTools(
         if (ctx.party.some(isDying)) return fail("Resolve any dying heroes before the party rests.");
         const resting = ctx.party.filter(({ hp }) => hp > 0);
         if (!resting.length) return fail("No hero has enough HP to benefit from a long rest.");
-        const lines: string[] = [];
-        for (const character of resting) {
-          const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
-          ctx.saveCharacter(rested);
-          lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
-        }
-        return ok(
-          `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. Spell slots, eligible Hit Dice, and class resources restored.`,
-          { characterIds: resting.map((character) => character.id) },
+         const lines: string[] = [];
+         const nightmares = ctx.activeNightmares?.() ?? [];
+         const recovered: string[] = [];
+         for (const character of resting) {
+           const interrupted = nightmares.filter(({ heroId }) => heroId === character.id);
+           if (interrupted.length && ctx.planarAction) {
+             const outcomes = interrupted.map(({ id }) => ctx.planarAction!({ kind: "wake-from-dream", effectId: id, sceneConfirmed: true }, undefined, ctx.rng));
+             const notes = outcomes.flatMap((result) => result.ok ? [result.log] : []);
+             lines.push(`${character.name}'s nightmare prevents recovery. ${notes.join(" ")}`);
+             continue;
+           }
+           const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
+           ctx.saveCharacter(rested);
+           recovered.push(character.id);
+           lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
+         }
+         return ok(
+           `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. ${nightmares.length
+             ? "Heroes who completed the rest recover spell slots, eligible Hit Dice, and class resources."
+             : "Spell slots, eligible Hit Dice, and class resources restored."}`,
+           { characterIds: recovered },
         );
       },
     }),
@@ -2057,12 +2745,12 @@ export function buildTools(
             outcome: deathSave.outcome,
           });
         }
-         const { state: next, outcome, conditionSaves, legendaryAttacks, acidArrow } = advanceTurn(combat, ctx.rng, ctx.difficulty,
+          const { state: next, outcome, conditionSaves, legendaryAttacks, acidArrow, areaEvents } = advanceTurn(combat, ctx.rng, ctx.difficulty,
           (target, ability) => {
             const character = findCharacter(target.id);
             return character ? savingThrowModifier(character, ability, target) : 0;
           });
-         const events = [...(conditionSaves ?? []).map(describeConditionSave),
+          const events = [...(conditionSaves ?? []).map(describeConditionSave), ...(areaEvents ?? []).map(({ summary }) => summary),
            ...(acidArrow ? [describeAcidArrow(acidArrow)] : []), ...(legendaryAttacks ?? []).map(({ log }) => log)];
          ctx.saveCombat(next);
 
@@ -2089,7 +2777,7 @@ export function buildTools(
          return ok(
              [...events,
              `Round ${next.round}. It is now ${currentCombatantNext?.name}'s turn (${currentCombatantNext?.id})${owner ? `, played by ${owner}` : ""}.`].join(" "),
-             { combat: next, outcome, targets: conditionSaves, legendaryAttacks, acidArrow },
+              { combat: next, outcome, targets: conditionSaves, legendaryAttacks, acidArrow, areaEvents },
         );
       },
     }),

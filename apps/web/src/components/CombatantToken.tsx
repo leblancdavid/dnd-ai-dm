@@ -1,7 +1,8 @@
 import type { Combatant } from "@dnd/shared";
+import { partySide } from "@dnd/rules-engine";
 
 export default function CombatantToken({ combatant }: { combatant: Combatant }) {
-  const enemy = combatant.kind === "monster";
+  const enemy = !partySide(combatant);
   return (
     <svg className="combatant-token" data-enemy={enemy || undefined} viewBox="0 0 32 32"
       aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">

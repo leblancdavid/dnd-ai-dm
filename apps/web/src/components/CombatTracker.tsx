@@ -129,7 +129,9 @@ export default function CombatTracker({
                     Vulnerable to {vulnerabilities.has("all") ? "all damage types" : [...vulnerabilities].join(", ")}
                   </span>}
                   {combatant.emptyBodyExpiresRound !== undefined && <span className="conditions">Empty Body</span>}
-                  {combatant.wildShape && <span className="conditions">Wild Shape · {wildShapeStats(combatant)?.name}</span>}
+                   {combatant.wildShape && <span className="conditions">
+                     {combatant.wildShape.magic ? SPELLS[combatant.wildShape.magic.spell].name : "Wild Shape"} · {wildShapeStats(combatant)?.name}
+                   </span>}
                   {combatant.reckless && <span className="conditions">Reckless</span>}
                   {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}
                   {combatant.mockeryExpiresRound !== undefined && <span className="conditions">Vicious Mockery: next attack disadvantaged</span>}
@@ -158,7 +160,8 @@ export default function CombatTracker({
                    )}
                    {combatant.timedEffects?.some(({ spell }) => spell === "mage_armor") && <span className="conditions">Mage Armor</span>}
                    {combatant.timedEffects?.some(({ spell }) => spell === "longstrider") && <span className="conditions">Longstrider: +10 ft speed</span>}
-                   {combatant.timedEffects?.some(({ spell }) => spell === "darkvision") && <span className="conditions">Darkvision spell</span>}
+                    {combatant.timedEffects?.some(({ spell }) => spell === "darkvision") && <span className="conditions">Darkvision spell</span>}
+                    {combatant.timedEffects?.some(({ spell }) => spell === "true_seeing") && <span className="conditions">Truesight</span>}
                    {combatant.timedEffects?.some(({ spell }) => spell === "see_invisibility") && <span className="conditions">See Invisibility</span>}
                    {combatant.aid && <span className="conditions">Aid: +{combatant.aid.amount} max HP</span>}
                    {combatant.acidArrows?.length ? <span className="conditions">Acid Arrow: lingering damage</span> : null}

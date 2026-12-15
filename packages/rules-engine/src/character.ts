@@ -159,7 +159,7 @@ export function canUseMartialArts(character: Pick<Character, "className" | "supp
 
 export function characterWeapon(
   character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage" | "martialTraining">,
-  actor?: Pick<Combatant, "shillelagh" | "wildShape" | "spellConditions">,
+  actor?: Pick<Combatant, "shillelagh" | "wildShape" | "spellConditions" | "antimagicSuppressed">,
   unarmed = false,
   offhand = false,
 ) {
@@ -170,14 +170,15 @@ export function characterWeapon(
       name: form.meleeName ?? "Natural Attack", damage: `${naturalDamage.count}d${naturalDamage.sides}`,
       damageType: form.damageType, ability: "str",
     };
-    return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus, magical: false, heavyDisadvantage: false, rerollWeaponDice: false };
+    return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus - (character.supplies?.resurrectionPenalty ?? 0),
+      magical: false, heavyDisadvantage: false, rerollWeaponDice: false };
   }
   const equipment = character.supplies?.equipment;
   const equipped = offhand ? equipment?.offhand : equipment?.weapon;
   const martialArts = canUseMartialArts(character);
   const martialArtsSides = character.level >= 17 ? 10 : character.level >= 11 ? 8 : character.level >= 5 ? 6 : 4;
   const weapon: WeaponPreset = unarmed
-    ? { name: "Unarmed Strike", damage: `1d${martialArtsSides}`, damageType: "bludgeoning", ability: "str" }
+    ? { name: "Unarmed Strike", damage: `1d${martialArts ? martialArtsSides : 1}`, damageType: "bludgeoning", ability: "str" }
     : weaponForEquipment(character, equipped);
   const { className, abilities, lineage } = character;
   const proficiency = equipped ? WEAPON_PROFICIENCIES[equipped] : undefined;
@@ -187,8 +188,10 @@ export function characterWeapon(
   );
   const isProficient = unarmed || !proficiency || proficiency.includes(className) || ancestryProficient;
   const baseAbility = weapon.finesse || martialArts ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
-  const shillelagh = !unarmed && !offhand && Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
-  const weaponBonus = unarmed || offhand ? 0 : Math.max(0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
+  const shillelagh = !unarmed && !offhand && !actor?.antimagicSuppressed &&
+    Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
+  const weaponBonus = unarmed || offhand || actor?.antimagicSuppressed ? 0 :
+    Math.max(0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
   const magical = shillelagh || weaponBonus > 0 || (unarmed && character.className === "monk" && character.level >= 6);
   const castingAbility = shillelagh ? castingAbilityFor(className) : null;
   const ability = castingAbility && abilities[castingAbility] >= abilities[baseAbility] ? castingAbility : baseAbility;
@@ -202,7 +205,8 @@ export function characterWeapon(
   const baseDamage = shillelagh ? "1d8" : weapon.damage;
   const damage = martialArts && (parseDice(baseDamage)?.sides ?? 0) < martialArtsSides ? `1d${martialArtsSides}` : baseDamage;
   return { ...weapon, damage, magical, ability, modifier, heavyDisadvantage, rerollWeaponDice,
-    attackBonus: abilityBonus + weaponBonus + (archery ? 2 : 0) + (isProficient ? character.proficiencyBonus : 0) };
+     attackBonus: abilityBonus + weaponBonus + (archery ? 2 : 0) + (isProficient ? character.proficiencyBonus : 0) -
+       (character.supplies?.resurrectionPenalty ?? 0) };
 }
 
 function startingWeapon(character: Pick<Character, "className" | "lineage">): WeaponPreset {
@@ -494,6 +498,7 @@ export interface LevelableCharacter {
   lineage?: Lineage;
   slotsUsed?: number[];
   preparedSpells?: SpellKey[];
+  supplies?: Character["supplies"];
 }
 
 /**
@@ -516,7 +521,7 @@ export function applyLevel<T extends LevelableCharacter>(
     targetLevel,
     character.feats ?? [],
     character.lineage,
-  );
+  ) + (character.supplies?.heroesFeast?.extraHp ?? 0);
   const gained = Math.max(0, maxHp - character.maxHp);
   const next = {
     ...character,
@@ -702,6 +707,7 @@ export interface SaveProficient {
   level?: number;
   abilities: Record<Ability, number>;
   proficiencyBonus: number;
+  supplies?: Character["supplies"];
 }
 
 export function hasSavingThrowProficiency(character: Pick<SaveProficient, "className" | "level">, ability: Ability): boolean {
@@ -710,14 +716,24 @@ export function hasSavingThrowProficiency(character: Pick<SaveProficient, "class
 }
 
 /** d20 modifier for an ability save, including class proficiency. */
+export function battlefieldSaves(character: Character, actor?: Combatant) {
+  return {
+    dex: savingThrowModifier(character, "dex", actor),
+    con: savingThrowModifier(character, "con", actor),
+    wis: savingThrowModifier(character, "wis", actor),
+  };
+}
+
 export function savingThrowModifier(
   character: SaveProficient,
   ability: Ability,
-  actor?: Pick<Combatant, "wildShape">,
+  actor?: Pick<Combatant, "wildShape" | "spellConditions">,
 ): number {
+  const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
   return (
-    (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
-    (hasSavingThrowProficiency(character, ability) ? character.proficiencyBonus : 0)
+    (feebleminded ? -5 : wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
+    (hasSavingThrowProficiency(character, ability) ? character.proficiencyBonus : 0) -
+    (character.supplies?.resurrectionPenalty ?? 0)
   );
 }
 
@@ -824,7 +840,8 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
   }
 
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage);
+  const maxHp = maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage) +
+    (character.supplies?.heroesFeast?.extraHp ?? 0);
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {
@@ -912,7 +929,8 @@ export function applyFeat<T extends FeatTaker>(
 
   const feats = [...ownedFeats, featKey];
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, character.abilities, character.level, feats, character.lineage);
+  const maxHp = maxHpFor(preset, character.abilities, character.level, feats, character.lineage) +
+    (character.supplies?.heroesFeast?.extraHp ?? 0);
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {

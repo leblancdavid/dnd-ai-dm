@@ -8,6 +8,7 @@ import type {
   CampaignPlayView,
   Character,
   ChatMessage,
+  CombatState,
   Player,
   SeatInfo,
   SessionResponse,
@@ -1947,6 +1948,121 @@ describe("session introductions", () => {
 });
 
 describe("structured combat", () => {
+  it("restores a sustained cast with its target and turn lock, then reuses it without spending another slot", async (t) => {
+    const host = (await api("POST", "/api/campaigns", { body: { setting: "A vaulted hall", tone: "heroic" } })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "druid", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const { getCombat, updateCharacter, saveCombat } = await import("../src/db");
+    const { character } = awardXp(created.body as Character, 85_000);
+    updateCharacter(character);
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["heat_metal", "sunbeam", "gust_of_wind"] },
+    })).status, 200);
+    const [druid] = (await table(owner.token)).characters;
+    const rolls = [0.99, 0];
+    const combat = startCombat({ characters: [druid], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => rolls.shift() ?? 0 });
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0);
+    const monster = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const act = (token: string, combat: CombatState, body: object) => api("POST", "/api/table/combat/actions", {
+      token, body: { kind: "sustained-spell", turnId: combatTurn(combat).id, ...body },
+    });
+    const heat = { spell: "heat_metal", step: "use" };
+    const cast = await act(owner.token, combat, { spell: "heat_metal", step: "cast", slotLevel: 2,
+      targetId: monster.id, metal: { name: "Iron collar", worn: true } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const hot = getCombat(host.state.campaign.id)!;
+    assert.equal(hot.combatants.find(({ id }) => id === monster.id)?.hp, monster.hp - 2);
+    assert.equal((await act(owner.token, hot, heat)).status, 409);
+    const copy = async () => {
+      const backup = await api("GET", "/api/table/export", { token: host.token });
+      const result = await api("POST", "/api/campaigns/import", { body: backup.body });
+      assert.equal(result.status, 201, JSON.stringify(result.body));
+      return result.body as SessionResponse;
+    };
+    const restored = (await copy()).state;
+    const restoredHero = restored.combat!.combatants.find(({ kind }) => kind === "pc")!;
+    const restoredMonster = restored.combat!.combatants.find(({ kind }) => kind === "monster")!;
+    assert.equal(restoredHero.concentration?.targetId, restoredMonster.id);
+    assert.equal(restoredHero.concentration?.sustained?.initialTurnId, restored.combat?.turn?.id);
+    const nextTurn = (state: CombatState, id: string): CombatState => ({
+      ...state, round: state.round + 1, turn: { id, action: null, bonusSpell: false },
+    });
+    const later = nextTurn(hot, "heat-repeat");
+    saveCombat(host.state.campaign.id, later);
+    const repeat = await act(owner.token, later, heat);
+    assert.equal(repeat.status, 200, JSON.stringify(repeat.body));
+    const after = await table(owner.token);
+    assert.equal(after.characters[0].slotsUsed[1], 1);
+    assert.equal(getCombat(host.state.campaign.id)?.combatants.find(({ id }) => id === monster.id)?.hp, monster.hp - 4);
+
+    const beamTurn = nextTurn(getCombat(host.state.campaign.id)!, "sunbeam-cast");
+    saveCombat(host.state.campaign.id, beamTurn);
+    const beam = await act(owner.token, beamTurn, { spell: "sunbeam", step: "cast", zoneId: "enemy" });
+    assert.equal(beam.status, 200, JSON.stringify(beam.body));
+    const sunlight = (await copy()).state.combat!;
+    assert.equal(sunlight.combatants.find(({ kind }) => kind === "monster")?.spellConditions?.[0]?.spell, "sunbeam");
+
+    const gustTurn = nextTurn(getCombat(host.state.campaign.id)!, "gust-cast");
+    saveCombat(host.state.campaign.id, gustTurn);
+    const gust = await act(owner.token, gustTurn, { spell: "gust_of_wind", step: "cast", zoneId: "enemy" });
+    assert.equal(gust.status, 200, JSON.stringify(gust.body));
+    assert.deepEqual((await copy()).state.combat?.spellAreas?.[0]?.zoneIds, ["party", "middle", "enemy"]);
+  });
+
+  it("restores an active Moonbeam and moves it on a later turn without spending a second slot", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "An ivy-covered crossing", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "druid", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const { updateCharacter, saveCombat } = await import("../src/db");
+    const { character } = awardXp(created.body as Character, 6500);
+    updateCharacter(character);
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["moonbeam"] },
+    })).status, 200);
+    const [druid] = (await table(owner.token)).characters;
+    const rolls = [0.99, 0];
+    const combat = startCombat({ characters: [druid], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => rolls.shift() ?? 0 });
+    saveCombat(host.state.campaign.id, combat);
+    const monster = combat.combatants.find(({ kind }) => kind === "monster")!;
+    const act = (body: object, turnId: string) => api("POST", "/api/table/combat/actions", {
+      token: owner.token, body: { ...body, turnId },
+    });
+    const cast = await act({ kind: "area-spell", spell: "moonbeam", zoneId: monster.zoneId, slotLevel: 2 }, combatTurn(combat).id);
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const next = (await table(host.token)).combat!;
+    assert.equal(next.combatants.find(({ id }) => id === monster.id)?.hp, monster.hp);
+    assert.equal((await act({ kind: "move-moonbeam", zoneId: combat.layout?.partyStart }, combatTurn(next).id)).status, 409);
+    const later = { ...next, round: next.round + 1, turn: { id: "later", action: null, bonusSpell: false } };
+    saveCombat(host.state.campaign.id, later);
+    const moved = await act({ kind: "move-moonbeam", zoneId: combat.layout?.partyStart }, "later");
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const restoredState = (restored.body as SessionResponse).state;
+    assert.equal(restoredState.combat?.spellAreas?.[0].originId, combat.layout?.partyStart);
+    assert.equal(restoredState.combat?.spellAreas?.[0].expiresRound, next.spellAreas?.[0].expiresRound);
+    assert.equal(restoredState.combat?.spellAreas?.[0].sourceId, restoredState.characters[0].id);
+    assert.equal(restoredState.characters[0].slotsUsed[1], 1);
+  });
+
   it("uses Life Domain heavy armor, Prayer of Healing, Preserve Life, and Mass Heal through the table", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "An infirmary under siege", tone: "heroic" },
@@ -2277,6 +2393,147 @@ describe("structured combat", () => {
     assert.equal(passed.characters[0].hp, wizard.hp - 3);
     assert.deepEqual(passed.characters[0].slotsUsed, []);
     assert.ok(passed.messages.some(({ content }) => /passes on Shield.*HIT/.test(content)));
+  });
+
+  it("restores a pending Counterspell and either spends one slot or resumes the monster's cast", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A ruined chapel", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    const { updateCharacter, saveCombat } = await import("../src/db");
+    const { character } = awardXp(created.body as Character, 6500);
+    updateCharacter(character);
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["counterspell"] },
+    })).status, 200);
+    const [wizard] = (await table(owner.token)).characters;
+    const initiative = [0, 0.99];
+    const combat = startCombat({ characters: [wizard], monsters: [{ kind: "cult_fanatic", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0 });
+    saveCombat(host.state.campaign.id, combat);
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const waiting = await table(host.token);
+    const reaction = waiting.combat?.pendingReaction;
+    assert.ok(reaction?.kind === "counterspell");
+    assert.equal(reaction.spell, "hold_person");
+    assert.equal(waiting.combat?.combatants.find(({ kind }) => kind === "monster")?.monsterSlotsUsed, undefined);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = restored.body as SessionResponse;
+    const copied = copy.state.combat?.pendingReaction;
+    assert.ok(copied?.kind === "counterspell");
+    assert.notEqual(copied.attackerId, reaction.attackerId);
+    assert.notEqual(copied.targetId, reaction.targetId);
+    assert.equal(copied.spellTargetId, copied.targetId);
+    await startSession(copy.token);
+    t.mock.method(Math, "random", () => 0);
+    assert.equal((await api("POST", "/api/table/combat/reactions", {
+      token: copy.token, body: { id: copied.id, response: "pass" },
+    })).status, 200);
+    const passed = await settled(copy.token);
+    assert.ok(passed.combat?.combatants.some(({ concentration }) => concentration?.spell === "hold_person"));
+    assert.deepEqual(passed.characters[0].slotsUsed, []);
+
+    const reply = { id: reaction.id, response: "counterspell", slotLevel: 3 };
+    assert.equal((await api("POST", "/api/table/combat/reactions", { token: host.token, body: reply })).status, 403);
+    assert.equal((await api("POST", "/api/table/combat/reactions", { token: owner.token, body: reply })).status, 200);
+    const interrupted = await settled(host.token);
+    assert.equal(interrupted.characters[0].slotsUsed[2], 1);
+    assert.equal(interrupted.combat?.combatants.find(({ kind }) => kind === "monster")?.concentration, undefined);
+    assert.ok(interrupted.messages.some(({ content }) => /interrupts Hold Person/.test(content)));
+    assert.equal((await api("POST", "/api/table/combat/reactions", { token: owner.token, body: reply })).status, 409);
+  });
+
+  it("restores a slowed monster and the wizard's spent action after a structured cast", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A flooded vault", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const { updateCharacter, saveCombat } = await import("../src/db");
+    const { character } = awardXp(created.body as Character, 6500);
+    updateCharacter({ ...character, abilities: { ...character.abilities, int: 18 } });
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["slow"] },
+    })).status, 200);
+    const [wizard] = (await table(owner.token)).characters;
+    const rolls = [0.99, 0];
+    const combat = startCombat({ characters: [wizard], monsters: [{ kind: "goblin", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => rolls.shift() ?? 0 });
+    saveCombat(host.state.campaign.id, combat);
+    const monster = combat.combatants.find(({ kind }) => kind === "monster")!;
+    t.mock.method(Math, "random", () => 0);
+    const cast = await api("POST", "/api/table/combat/actions", { token: owner.token, body: {
+      kind: "multi-spell", turnId: combat.turn!.id, spell: "slow", targetIds: [monster.id], zoneId: monster.zoneId,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const resumed = (restored.body as SessionResponse).state;
+    assert.equal(resumed.combat?.turn?.action, "leveled-spell");
+    const enemy = resumed.combat?.combatants.find(({ kind }) => kind === "monster");
+    assert.equal(enemy?.spellConditions?.[0].condition, "slowed");
+    const caster = resumed.combat?.combatants.find(({ kind }) => kind === "pc");
+    assert.equal(enemy?.spellConditions?.[0].sourceId, caster?.id);
+    assert.equal(enemy?.spellConditions?.[0].concentrationId, caster?.concentration?.id);
+    assert.equal(resumed.characters[0].slotsUsed[2], 1);
+  });
+
+  it("restores a commanded hero's restricted turn and remaps the caster", async (t) => {
+    const host = (await api("POST", "/api/campaigns", { body: { setting: "A bell tower", tone: "heroic" } })).body as SessionResponse;
+    await startSession(host.token);
+    const join = async (name: string, className: string) => {
+      const seat = (await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", { token: seat.token, body: { name, className, ancestry: "Human" } });
+      assert.equal(created.status, 200);
+      return { token: seat.token, hero: created.body as Character };
+    };
+    const caster = await join("Ari", "cleric");
+    const target = await join("Bea", "fighter");
+    assert.equal((await api("POST", `/api/table/characters/${caster.hero.id}/prepared-spells`, {
+      token: caster.token, body: { spells: ["command"] },
+    })).status, 200);
+    const party = (await table(host.token)).characters;
+    const initiative = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [party.find(({ id }) => id === caster.hero.id)!, target.hero],
+      monsters: [{ kind: "goblin", count: 1 }], layout: encounterLayout("close-quarters"), rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0);
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", turnId: combat.turn!.id, spell: "command", targetIds: [target.hero.id],
+      control: { kind: "command", word: "grovel", understoodAndSafe: true },
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    assert.equal((await api("POST", "/api/table/combat/actions", { token: caster.token,
+      body: { kind: "end-turn", turnId: combat.turn!.id },
+    })).status, 200);
+    const controlled = (await table(target.token)).combat!;
+    assert.equal(controlled.combatants[controlled.turnIndex].id, target.hero.id);
+    const move = await api("POST", "/api/table/combat/actions", { token: target.token, body: { kind: "stand", turnId: controlled.turn!.id } });
+    assert.equal(move.status, 409);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state;
+    const copiedCaster = copy.characters.find(({ name }) => name === "Ari")!;
+    assert.notEqual(copiedCaster.id, caster.hero.id);
+    assert.deepEqual(copy.combat!.turn?.control, { kind: "command", word: "grovel", sourceId: copiedCaster.id });
+    assert.ok(copy.combat!.combatants[copy.combat!.turnIndex].conditions.includes("prone"));
   });
 
   it("restores a cult fanatic's spell slots, concentration, and pending Inflict Wounds attack", async (t) => {
@@ -5503,6 +5760,1856 @@ describe("structured combat", () => {
 });
 
 describe("campaign journal", () => {
+  async function preparedExplorer(spells: string[], className: "wizard" | "cleric" | "druid" | "bard" | "paladin" = "wizard") {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "An old tower and its workshop", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const joined = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ren" },
+    })).body as SessionResponse;
+    const observer = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: joined.token, body: { name: "Ren", className, ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const { updateCharacter } = await import("../src/db");
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const { character } = awardXp(created.body as Character, 355000);
+    updateCharacter(character);
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token: joined.token, body: { spells },
+    })).status, 200);
+    const state = await table(joined.token);
+    const prepared = state.characters.find(({ id }) => id === character.id)!;
+    const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, character.id));
+    return { host, joined, observer, prepared, tools, cast: tools.cast_spell.resolve };
+  }
+
+  it("casts and restores an Antimagic Field linked to its caster", async () => {
+    const { host, joined, prepared } = await preparedExplorer(["antimagic_field"]);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [prepared], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const cast = await api("POST", "/api/table/combat/actions", { token: joined.token, body: {
+      kind: "area-spell", spell: "antimagic_field", turnId: combat.turn!.id, zoneId: combat.layout!.partyStart,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state.combat!;
+    const caster = copy.combatants[0];
+    assert.equal(caster.antimagicSuppressed, true);
+    assert.equal(copy.spellAreas?.[0].sourceId, caster.id);
+    assert.equal(copy.spellAreas?.[0].concentrationId, caster.concentration?.id);
+    assert.equal(copy.spellAreas?.[0].originId, caster.zoneId);
+  });
+
+  it("stores Contingency with both slots and releases its companion once without spending a turn", async (t) => {
+    const { host, joined, prepared, cast } = await preparedExplorer(["contingency", "false_life"]);
+    const input = { spell: "contingency" as const, explorationSpell: { target: prepared.name, sceneConfirmed: true as const,
+      componentAvailable: true as const, planar: { spell: "contingency" as const, companion: "false_life" as const,
+        slotLevel: 3, statuette: "Ivory likeness", trigger: "When I enter battle" } } };
+    assert.ok(cast(input).ok);
+    const before = await table(host.token);
+    const hero = before.characters.find(({ id }) => id === prepared.id)!;
+    assert.equal(hero.slotsUsed[5], 1);
+    assert.equal(hero.slotsUsed[2], 1);
+    const effect = before.play.progress.explorationSpells!.find(({ spell }) => spell === "contingency")!;
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const fight = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, fight);
+    const live = await table(joined.token);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const tools = buildTools(createToolContext(live.campaign, live.players, live.characters, live.me, hero.id));
+    const action = { kind: "release-contingency" as const, effectId: effect.id, sceneConfirmed: true as const, reason: "trigger" as const };
+    t.mock.method(Math, "random", () => 0);
+    assert.ok(tools.resolve_planar_spell.resolve({ action }).ok);
+    assert.equal(tools.resolve_planar_spell.resolve({ action }).ok, false);
+    const after = await table(host.token);
+    assert.equal(after.combat!.combatants.find(({ id }) => id === hero.id)?.temporaryHp?.amount, 15);
+    assert.equal(after.combat!.turn?.id, fight.turn?.id);
+    assert.deepEqual(after.characters.find(({ id }) => id === hero.id)?.slotsUsed, hero.slotsUsed);
+  });
+
+  it("restores Astral Projection travelers, then records the return and fatal severance of different travelers", async () => {
+    const { host, observer, prepared } = await preparedExplorer(["astral_projection"]);
+    const created = await api("POST", "/api/table/characters", {
+      token: observer.token, body: { name: "Ada", className: "fighter", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const ally = (await table(host.token)).characters.find(({ name }) => name === "Ada")!;
+    const state = await table(host.token);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const fresh = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, prepared.id));
+    const input = { target: "The watchtower", sceneConfirmed: true as const, componentAvailable: true as const,
+      planar: { spell: "astral_projection" as const, companionIds: [ally.id] } };
+    assert.ok(fresh.cast_spell.resolve({ spell: "astral_projection", explorationSpell: input }).ok);
+    const projected = (await table(host.token)).play.progress.explorationSpells!.find(({ spell }) => spell === "astral_projection")!;
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state;
+    const projection = copy.play.progress.explorationSpells!.find(({ spell }) => spell === "astral_projection")!;
+    assert.deepEqual(projection.astralHeroIds, ["Ren", "Ada"].map((name) => copy.characters.find((hero) => hero.name === name)!.id));
+    const end = (kind: "astral-body-destroyed" | "cord-severed", heroId: string) => fresh.resolve_planar_spell.resolve({
+      action: { kind: "end-astral-projection", effectId: projected.id, sceneConfirmed: true, outcome: { kind, heroId } },
+    });
+    assert.ok(end("astral-body-destroyed", prepared.id).ok);
+    assert.ok(end("cord-severed", ally.id).ok);
+    const ended = await table(host.token);
+    assert.equal(ended.characters.find(({ id }) => id === prepared.id)?.hp, prepared.hp);
+    assert.equal(ended.characters.find(({ id }) => id === ally.id)?.life?.status, "dead");
+    assert.equal(ended.play.progress.explorationSpells?.some(({ spell }) => spell === "astral_projection"), false);
+  });
+
+  it("tracks Magic Jar possession, prevents retrying a resistant host, and returns the caster to their body", async (t) => {
+    const { host, prepared, cast, tools } = await preparedExplorer(["magic_jar"]);
+    const start = cast({ spell: "magic_jar", explorationSpell: { target: prepared.name, sceneConfirmed: true, componentAvailable: true,
+      planar: { spell: "magic_jar", container: "An amber reliquary" } } });
+    assert.ok(start.ok, JSON.stringify(start));
+    const effect = (await table(host.token)).play.progress.explorationSpells!.find(({ spell }) => spell === "magic_jar")!;
+    const act = (action: Parameters<typeof tools.resolve_planar_spell.resolve>[0]["action"]) =>
+      tools.resolve_planar_spell.resolve({ casterId: prepared.id, action });
+    const event = { effectId: effect.id, sceneConfirmed: true as const };
+    const possess = (host: string, charismaSaveModifier: number) => act({ ...event, kind: "possess-humanoid", host, charismaSaveModifier });
+    t.mock.method(Math, "random", () => 0);
+    assert.ok(possess("Gate warden", 30).ok);
+    assert.equal(possess("gate warden", 0).ok, false);
+    assert.ok(possess("Oathbreaker", 0).ok);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state.play.progress.explorationSpells!.find(({ spell }) => spell === "magic_jar")!;
+    assert.equal(copy.jarState?.host, "Oathbreaker");
+    assert.equal(copy.jarState?.resisted?.[0].host, "Gate warden");
+    assert.equal(act({ ...event, kind: "leave-possessed-body", hostDied: false, jarInRange: false }).ok, false);
+    assert.ok(act({ ...event, kind: "leave-possessed-body", hostDied: false, jarInRange: true }).ok);
+    assert.ok(act({ ...event, kind: "end-magic-jar", bodyInRange: true, bodyAlive: true }).ok);
+    assert.equal((await table(host.token)).play.progress.explorationSpells?.some(({ spell }) => spell === "magic_jar"), false);
+  });
+
+  it("restores a Polymorph and an unresolved Feather Fall with the copied creature IDs", async (t) => {
+    const { host, joined, prepared } = await preparedExplorer(["polymorph", "feather_fall"]);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [prepared], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0);
+    const cast = await api("POST", "/api/table/combat/actions", {
+      token: joined.token, body: { kind: "form-spell", turnId: combat.turn!.id, use: { spell: "polymorph",
+        targets: [{ targetId: combat.combatants[1].id, form: "rat" }] } },
+    });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const tableState = await table(joined.token);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const tools = buildTools(createToolContext(tableState.campaign, tableState.players, tableState.characters, tableState.me, prepared.id));
+    const falling = tools.request_feather_fall.resolve({ casterId: prepared.id,
+      falling: combat.combatants.map(({ id }) => ({ targetId: id, feet: 20 })),
+    });
+    assert.ok(falling.ok, JSON.stringify(falling));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state.combat!;
+    const [hero, enemy] = copy.combatants;
+    assert.equal(enemy.wildShape?.magic?.sourceId, hero.id);
+    assert.equal(enemy.wildShape?.magic?.concentrationId, hero.concentration?.id);
+    const prompt = copy.pendingReaction;
+    assert.equal(prompt?.kind, "feather-fall");
+    if (prompt?.kind !== "feather-fall") return;
+    assert.equal(prompt.targetId, hero.id);
+    assert.deepEqual(prompt.falling.map(({ targetId }) => targetId), [hero.id, enemy.id]);
+  });
+
+  it("restores a charged bead and a stopped turn, then detonates the bead using the restored concentration link", async (t) => {
+    const { host, joined, prepared } = await preparedExplorer(["delayed_blast_fireball", "time_stop"]);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [prepared], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const action = (turnId: string, body: object) => api("POST", "/api/table/combat/actions", {
+      token: joined.token, body: { ...body, turnId },
+    });
+    const cast = await action(combat.turn!.id, { kind: "area-spell", spell: "delayed_blast_fireball", zoneId: combat.layout!.enemyStart });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const ready = (await table(host.token)).combat!;
+    const charged = advanceTurn(ready, () => 0).state;
+    const again = advanceTurn(charged, () => 0).state;
+    saveCombat(host.state.campaign.id, again);
+    t.mock.method(Math, "random", () => 0);
+    const stopped = await action(again.turn!.id, { kind: "spell", spell: "time_stop", targetId: prepared.id });
+    assert.equal(stopped.status, 200, JSON.stringify(stopped.body));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state.combat!;
+    const [hero, enemy] = copy.combatants;
+    assert.equal(copy.timeStop?.casterId, hero.id);
+    assert.equal(copy.timeStop?.turns, 2);
+    assert.equal(copy.spellAreas?.[0].charge, 1);
+    assert.equal(copy.spellAreas?.[0].concentrationId, hero.concentration?.id);
+    const detonated = reconcileSpellConditions({ ...copy, combatants: [{ ...hero, concentration: undefined }, enemy] });
+    assert.equal(detonated.combatants[1].hp, enemy.hp - 13);
+    assert.equal(detonated.spellAreas?.length ?? 0, 0);
+  });
+
+  it("restores a positioned Forcecage and the creature link for Resilient Sphere", async (t) => {
+    const { host, joined, prepared } = await preparedExplorer(["forcecage", "resilient_sphere"]);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [prepared], monsters: [{ kind: "goblin", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const action = (turnId: string, body: object) => api("POST", "/api/table/combat/actions", {
+      token: joined.token, body: { ...body, turnId },
+    });
+    const cage = await action(combat.turn!.id, { kind: "area-spell", spell: "forcecage", zoneId: combat.layout!.enemyStart,
+      componentsConfirmed: true, areaPlacement: { cageForm: "bars" } });
+    assert.equal(cage.status, 200, JSON.stringify(cage.body));
+    const caged = (await table(host.token)).combat!;
+    saveCombat(host.state.campaign.id, { ...caged, turn: { ...caged.turn!, action: null } });
+    t.mock.method(Math, "random", () => 0);
+    const sphere = await action(caged.turn!.id, { kind: "spell", spell: "resilient_sphere", targetId: caged.combatants[1].id });
+    assert.equal(sphere.status, 200, JSON.stringify(sphere.body));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state.combat!;
+    assert.equal(copy.spellAreas?.[0].cageForm, "bars");
+    assert.equal(copy.spellAreas?.[0].sourceId, copy.combatants[0].id);
+    assert.equal(copy.combatants[0].concentration?.spell, "resilient_sphere");
+    assert.equal(copy.combatants[0].concentration?.targetId, copy.combatants[1].id);
+  });
+
+  it("enforces summoning tiers, group counts, and hostile concentration loss across backup", async () => {
+    const { host, cast } = await preparedExplorer(["conjure_animals", "conjure_woodland_beings", "conjure_minor_elementals",
+      "conjure_elemental", "conjure_fey", "giant_insect"], "druid");
+    const scene = { target: "The tower yard", sceneConfirmed: true as const };
+    const summon = (summoning: NonNullable<Parameters<typeof cast>[0]["explorationSpell"]>["summoning"], slotLevel?: number) =>
+      cast({ spell: summoning!.spell, slotLevel, explorationSpell: { ...scene, summoning } });
+    const animals = { spell: "conjure_animals", tier: 8, roster: [{ profile: "wolf", count: 32 }] } as const;
+    assert.equal(summon({ ...animals, roster: [...animals.roster] }, 7).ok, false);
+    assert.equal(summon({ ...animals, roster: [{ profile: "owlbear", count: 32 }] }, 9).ok, false);
+    assert.ok(summon({ ...animals, roster: [...animals.roster] }, 9).ok);
+    const effects = async () => (await table(host.token)).play.progress.explorationSpells ?? [];
+    assert.equal((await effects()).find(({ spell }) => spell === "conjure_animals")?.summons?.length, 32);
+    assert.ok(summon({ spell: "conjure_woodland_beings", tier: 2, roster: [{ profile: "satyr", count: 2 }] }).ok);
+    assert.ok(summon({ spell: "conjure_minor_elementals", tier: 1, roster: [{ profile: "azer", count: 1 }] }).ok);
+    assert.equal(summon({ spell: "conjure_elemental", profile: "fire_elemental", element: "water" }).ok, false);
+    assert.ok(summon({ spell: "conjure_elemental", profile: "fire_elemental", element: "fire" }).ok);
+    assert.ok(summon({ spell: "conjure_fey", profile: "giant_crocodile" }).ok);
+    assert.equal(summon({ spell: "giant_insect", profile: "giant_spider", count: 4 }).ok, false);
+    assert.ok(summon({ spell: "giant_insect", profile: "giant_spider", count: 3 }).ok);
+    const active = await effects();
+    assert.deepEqual(active.filter(({ summonsHostile }) => summonsHostile).map(({ spell }) => spell), ["conjure_elemental", "conjure_fey"]);
+    assert.equal(active.filter(({ concentration }) => concentration).length, 1);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const restoredEffects = (restored.body as SessionResponse).state.play.progress.explorationSpells!;
+    assert.equal(restoredEffects.find(({ spell }) => spell === "conjure_fey")?.summonsHostile, true);
+    assert.equal(restoredEffects.find(({ spell }) => spell === "giant_insect")?.summons?.length, 3);
+  });
+
+  it("renews selected undead before control expires, keeping the injured members and costing another slot", async () => {
+    const { host, cast } = await preparedExplorer(["animate_dead", "create_undead", "conjure_celestial"], "cleric");
+    const scene = { target: "Crypt", sceneConfirmed: true as const, componentAvailable: true };
+    const summon = (summoning: NonNullable<NonNullable<Parameters<typeof cast>[0]["explorationSpell"]>["summoning"]>, slotLevel?: number) =>
+      cast({ spell: summoning.spell, slotLevel, explorationSpell: { ...scene, summoning } });
+    assert.ok(summon({ spell: "conjure_celestial", profile: "couatl" }).ok);
+    assert.ok(summon({ spell: "animate_dead", operation: { mode: "create", bodies: [{ remains: "Old bones", profile: "skeleton" }] } }).ok);
+    assert.equal(summon({ spell: "animate_dead", operation: { mode: "create", bodies: [{ remains: "old bones", profile: "skeleton" }] } }).ok, false);
+    assert.ok(summon({ spell: "create_undead", atNight: true,
+      operation: { mode: "create", bodies: [{ remains: "Grave knight", profile: "wight" }, { remains: "Grave captain", profile: "wight" }] } }, 8).ok);
+    const progress = async () => (await table(host.token)).play.progress;
+    const skeleton = (await progress()).explorationSpells!.find(({ spell }) => spell === "animate_dead")!;
+    assert.equal((await progress()).explorationSpells!.some(({ spell }) => spell === "conjure_celestial"), false);
+    const id = skeleton.summons![0].id;
+    const hurt = await api("PATCH", "/api/table/progress", { token: host.token, body: {
+      kind: "summon-journal", effectId: skeleton.id, revision: (await progress()).revision, sceneConfirmed: true,
+      event: { type: "damage", memberId: id, damage: 4 },
+    } });
+    assert.equal(hurt.status, 200, JSON.stringify(hurt.body));
+    const renew = () => summon({ spell: "animate_dead", operation: { mode: "renew", memberIds: [id] } });
+    assert.ok(renew().ok);
+    const refreshed = (await progress()).explorationSpells!.find(({ id }) => id === skeleton.id)!.summons![0];
+    assert.equal(refreshed.id, id);
+    assert.equal(refreshed.hp, skeleton.summons![0].hp - 4);
+    assert.ok(refreshed.controlledUntilMinute! > skeleton.summons![0].controlledUntilMinute!);
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: {
+      kind: "advance-time", revision: (await progress()).revision, minutes: 1440,
+    } })).status, 200);
+    assert.equal(renew().ok, false);
+    assert.ok((await progress()).explorationSpells!.find(({ id }) => id === skeleton.id));
+  });
+
+  it("animates objects through the combat action, restores orders, and keeps survivors after combat", async (t) => {
+    const { host, joined, prepared } = await preparedExplorer(["animate_objects"]);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [prepared], monsters: [{ kind: "ogre", count: 1 }], rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0);
+    const action = (body: object) => api("POST", "/api/table/combat/actions", {
+      token: joined.token, body: { ...body, turnId: combat.turn!.id },
+    });
+    const animation = { kind: "cast-summon", sceneConfirmed: true, summoning: {
+      spell: "animate_objects", objects: [{ size: "Huge", mobility: "walk", count: 2 }],
+    } };
+    assert.equal((await action(animation)).status, 409);
+    const legal = { ...animation, slotLevel: 8 };
+    const cast = await action(legal);
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const state = await table(host.token);
+    const bodies = state.combat!.combatants.filter(({ summoned }) => summoned);
+    assert.equal(bodies.length, 2);
+    assert.ok(bodies.every(({ hp, ac }) => hp === 80 && ac === 10));
+    const targetId = combat.combatants[1].id;
+    const order = { kind: "order-summons", memberIds: bodies.map(({ id }) => id), order: { kind: "attack", targetId } };
+    assert.equal((await action(order)).status, 200);
+    assert.equal((await action(order)).status, 409);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state;
+    const copies = copy.combat!.combatants.filter(({ summoned }) => summoned);
+    assert.ok(copies.every(({ summoned }) => summoned?.casterId === copy.characters[0].id &&
+      summoned.order?.kind === "attack" && summoned.order.targetId === copy.combat!.combatants.find(({ summoned, kind }) => kind === "monster" && !summoned)!.id));
+    assert.equal((await api("POST", "/api/table/end-combat", { token: host.token })).status, 200);
+    const carried = (await table(host.token)).play.progress.explorationSpells?.find(({ spell }) => spell === "animate_objects");
+    assert.equal(carried?.summons?.length, 2);
+  });
+
+  it("renews a ritual Forbiddance thirty times and tracks Hallow resistance until exit", async (t) => {
+    const { host, tools, cast } = await preparedExplorer(["forbiddance", "hallow"], "cleric");
+    t.mock.method(Math, "random", () => 0);
+    const progress = async () => (await table(host.token)).play.progress;
+    const advance = async (minutes: number) => api("PATCH", "/api/table/progress", { token: host.token,
+      body: { kind: "advance-time", revision: (await progress()).revision, minutes } });
+    const spell = "forbiddance" as const;
+    const scene = { target: "Library", sceneConfirmed: true as const, componentAvailable: true as const };
+    for (let day = 1; day <= 30; day++) {
+      if (day > 1) assert.equal((await advance(1420)).status, 200);
+      const result = cast({ spell, explorationSpell: { ...scene, ritual: true,
+        sceneMagic: { spell, squareFeet: 20_000, creatures: ["fiend"], damageType: "radiant", password: "Lantern" } } });
+      assert.ok(result.ok, JSON.stringify(result));
+    }
+    const ward = (await progress()).explorationSpells!.find((effect) => effect.spell === spell)!;
+    assert.equal(ward.expiresMinute, null);
+    const action = { kind: "scene-magic-event" as const, sceneConfirmed: true as const };
+    const damage = (password?: string) => tools.resolve_scene_magic.resolve({ action: { ...action, effectId: ward.id,
+      event: { type: "ward-creature", creature: "Imp", creatureKind: "fiend", password } } });
+    assert.match((damage() as { summary: string }).summary, /takes 5 radiant/);
+    assert.match((damage("Lantern") as { summary: string }).summary, /no ward damage/);
+    const hallow = "hallow" as const;
+    assert.ok(cast({ spell: hallow, explorationSpell: { ...scene, sceneMagic: {
+      spell: hallow, radiusFeet: 60, extra: { effect: "fear", affects: "intruders" },
+    } } }).ok);
+    const holy = (await progress()).explorationSpells!.find((effect) => effect.spell === hallow)!;
+    const resolve = (event: Parameters<typeof tools.resolve_scene_magic.resolve>[0]["action"]["event"]) =>
+      tools.resolve_scene_magic.resolve({ action: { ...action, effectId: holy.id, event } });
+    const entrant = { type: "ward-creature" as const, creature: "Bandit", extraApplies: true, charismaModifier: 30 };
+    assert.ok(resolve(entrant).ok);
+    assert.match((resolve({ ...entrant, charismaModifier: -20 }) as { summary: string }).summary, /until it leaves/);
+    assert.ok(resolve({ type: "leave-hallow", creature: entrant.creature }).ok);
+    assert.match((resolve({ ...entrant, charismaModifier: -20 }) as { summary: string }).summary, /Apply fear/);
+  });
+
+  it("spends both spell glyph slots, breaks moved glyphs, and restores an activated Symbol", async (t) => {
+    const { host, joined, observer, prepared, tools, cast } = await preparedExplorer(["glyph_of_warding", "fireball", "symbol"]);
+    t.mock.method(Math, "random", () => 0);
+    const progress = async () => (await table(host.token)).play.progress;
+    const find = async (spell: string) => (await progress()).explorationSpells!.find((effect) => effect.spell === spell)!;
+    const scene = { target: "Iron box", sceneConfirmed: true as const, componentAvailable: true as const };
+    const inscription = { kind: "object" as const, closable: true as const };
+    const glyph = "glyph_of_warding" as const;
+    const extras = { inscription, trigger: "Open on the red moon", password: "Private phrase" };
+    assert.ok(cast({ spell: glyph, slotLevel: 3, explorationSpell: { ...scene, sceneMagic: {
+      ...extras, spell: glyph, payload: { kind: "spell", spell: "fireball", slotLevel: 3, eligibleTargeting: true },
+    } } }).ok);
+    const spent = (await table(joined.token)).characters.find(({ id }) => id === prepared.id)!.slotsUsed;
+    assert.equal(spent[2], 2);
+    const action = { kind: "scene-magic-event" as const, sceneConfirmed: true as const };
+    const trigger = (effectId: string, password?: string) => tools.resolve_scene_magic.resolve({ action: {
+      ...action, effectId, event: { type: "trigger-inscription", creature: "Intruder", password,
+        targets: [{ name: "Intruder", saveModifier: -20 }, { name: "Scout", saveModifier: 30 }] },
+    } });
+    const loaded = await find(glyph);
+    assert.ok(trigger(loaded.id, "Private phrase").ok);
+    assert.equal((await find(glyph))?.id, loaded.id);
+    assert.match((trigger(loaded.id) as { summary: string }).summary, /releases Fireball/);
+    assert.equal(await find(glyph), undefined);
+    const runes = () => cast({ spell: glyph, slotLevel: 4, explorationSpell: { ...scene, sceneMagic: {
+      ...extras, spell: glyph, payload: { kind: "explosive", damageType: "thunder" },
+    } } });
+    assert.ok(runes().ok);
+    assert.ok(tools.resolve_scene_magic.resolve({ action: { ...action, effectId: (await find(glyph)).id,
+      event: { type: "move-inscription", distanceFromOriginFeet: 11 } } }).ok);
+    assert.equal(await find(glyph), undefined);
+    assert.ok(runes().ok);
+    assert.match((trigger((await find(glyph)).id) as { summary: string }).summary, /Intruder takes 6 thunder damage.*Scout takes 3 thunder damage/);
+    const symbol = "symbol" as const;
+    assert.ok(cast({ spell: symbol, explorationSpell: { ...scene, sceneMagic: { ...extras, spell: symbol, effect: "death" } } }).ok);
+    const symbolId = (await find(symbol)).id;
+    const started = await progress();
+    assert.match((trigger(symbolId) as { summary: string }).summary, /Intruder takes 10 necrotic damage.*Scout takes 5 necrotic damage/);
+    assert.equal((await find(symbol)).expiresMinute, started.elapsedMinutes + (started.activityMinutes ?? 0) + 10);
+    assert.doesNotMatch(JSON.stringify((await table(observer.token)).play.progress), /Private phrase|Open on the red moon|sceneMagicState/);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    assert.deepEqual((copy.body as SessionResponse).state.play.progress.explorationSpells!.find((effect) => effect.spell === symbol)?.sceneMagicState,
+      { kind: "symbol", triggered: true });
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token,
+      body: { kind: "advance-time", revision: (await progress()).revision, minutes: 10 } })).status, 200);
+    assert.equal(await find(symbol), undefined);
+  });
+
+  it("tracks movement and concentration for Mislead, Levitate, and Gaseous Form", async (t) => {
+    const { host, tools, cast } = await preparedExplorer(["mislead", "levitate", "gaseous_form", "dispel_magic"]);
+    t.mock.method(Math, "random", () => 0);
+    const scene = { target: "Atrium", sceneConfirmed: true as const };
+    const progress = async () => (await table(host.token)).play.progress;
+    const find = async (spell: string) => (await progress()).explorationSpells!.find((effect) => effect.spell === spell)!;
+    type Event = Parameters<typeof tools.resolve_scene_magic.resolve>[0]["action"]["event"];
+    const act = (effectId: string, event: Event) => tools.resolve_scene_magic.resolve({
+      action: { kind: "scene-magic-event", effectId, sceneConfirmed: true, event },
+    });
+    assert.ok(cast({ spell: "mislead", explorationSpell: { ...scene, sceneMagic: { spell: "mislead" } } }).ok);
+    const double = await find("mislead");
+    assert.equal(act(double.id, { type: "move-double", destination: "Bridge", feet: 100 }).ok, false);
+    assert.ok(act(double.id, { type: "move-double", destination: "Bridge", feet: 20 }).ok);
+    assert.ok(act(double.id, { type: "double-senses", remote: true }).ok);
+    assert.ok(act(double.id, { type: "mislead-attack-or-cast" }).ok);
+    assert.deepEqual((await find("mislead")).sceneMagicState, { kind: "mislead", doubleAt: "Bridge", invisible: false, remoteSenses: true });
+    const levitate = "levitate" as const;
+    const lift = (modifier: number) => cast({ spell: levitate, explorationSpell: { ...scene, target: "Guard",
+      sceneMagic: { spell: levitate, pounds: 240, riseFeet: 20, subject: { kind: "unwilling creature", constitutionModifier: modifier } },
+    } });
+    assert.ok(lift(30).ok);
+    assert.equal(await find(levitate), undefined);
+    assert.equal(await find("mislead"), undefined);
+    assert.ok(lift(0).ok);
+    assert.ok(act((await find(levitate)).id, { type: "change-altitude", feet: -15 }).ok);
+    assert.deepEqual((await find(levitate)).sceneMagicState, { kind: levitate, altitudeFeet: 5 });
+    assert.ok(cast({ spell: "gaseous_form", explorationSpell: { ...scene, target: "Guide",
+      sceneMagic: { spell: "gaseous_form", willingCorporeal: true } } }).ok);
+    assert.equal(await find(levitate), undefined);
+    assert.ok(act((await find("gaseous_form")).id, { type: "gaseous-zero-hp" }).ok);
+    assert.equal(await find("gaseous_form"), undefined);
+  });
+
+  it("tracks clone maturity, duplicate repairs, and resolved prisons", async (t) => {
+    const { host, prepared, tools, cast } = await preparedExplorer(["clone", "simulacrum", "imprisonment", "dispel_magic"]);
+    const { getCharacterById, updateCharacter } = await import("../src/db");
+    t.mock.method(Math, "random", () => 0);
+    const scene = { target: "The archivist", sceneConfirmed: true as const, componentAvailable: true as const };
+    const progress = async () => (await table(host.token)).play.progress;
+    const find = async (spell: string) => (await progress()).explorationSpells!.find((effect) => effect.spell === spell)!;
+    type Event = Parameters<typeof tools.resolve_scene_magic.resolve>[0]["action"]["event"];
+    const act = (effectId: string, event: Event) => tools.resolve_scene_magic.resolve({
+      action: { kind: "scene-magic-event", effectId, sceneConfirmed: true, event },
+    });
+    assert.ok(cast({ spell: "clone", explorationSpell: { ...scene, sceneMagic: { spell: "clone", vessel: "Marble urn" } } }).ok);
+    const clone = await find("clone");
+    const activate = { type: "activate-clone", originalDeadAndSoulFreeAndWilling: true } as const;
+    assert.equal(act(clone.id, activate).ok, false);
+    assert.equal(cast({ spell: "dispel_magic", explorationSpell: { ...scene, effectId: clone.id } }).ok, false);
+    for (let month = 0; month < 4; month++) assert.equal((await api("PATCH", "/api/table/progress", { token: host.token,
+      body: { kind: "advance-time", revision: (await progress()).revision, minutes: 43_200 } })).status, 200);
+    assert.ok(act(clone.id, activate).ok);
+    assert.equal(await find("clone"), undefined);
+    assert.ok(cast({ spell: "simulacrum", explorationSpell: { ...scene, sceneMagic: { spell: "simulacrum",
+      originalKind: "humanoid", maximumHp: 39 } } }).ok);
+    const duplicate = await find("simulacrum");
+    assert.ok(act(duplicate.id, { type: "change-duplicate-hp", amount: -8 }).ok);
+    assert.equal(act(duplicate.id, { type: "change-duplicate-hp", amount: 8 }).ok, false);
+    assert.ok(act(duplicate.id, { type: "change-duplicate-hp", amount: 8, laboratoryAndMaterials: true }).ok);
+    assert.deepEqual((await find("simulacrum")).sceneMagicState, { kind: "simulacrum", hp: 19 });
+    assert.ok(act(duplicate.id, { type: "change-duplicate-hp", amount: -19 }).ok);
+    assert.equal(await find("simulacrum"), undefined);
+    const prison = "imprisonment" as const;
+    assert.ok(cast({ spell: prison, explorationSpell: { ...scene, sceneMagic: { spell: prison, form: "minimus containment",
+      hitDice: 10, component: "Clear opal", saveModifier: 0, release: "The bell rings at dawn" },
+    } }).ok);
+    const binding = await find(prison);
+    assert.equal(cast({ spell: "dispel_magic", slotLevel: 8, explorationSpell: { ...scene, target: "Clear opal", effectId: binding.id } }).ok, false);
+    const restoreNinthSlot = () => {
+      const live = getCharacterById(prepared.id)!;
+      updateCharacter({ ...live, slotsUsed: live.slotsUsed.map((count, index) => index === 8 ? 0 : count) });
+    };
+    restoreNinthSlot();
+    assert.equal(cast({ spell: "dispel_magic", slotLevel: 9, explorationSpell: { ...scene, effectId: binding.id } }).ok, false);
+    assert.ok(cast({ spell: "dispel_magic", slotLevel: 9, explorationSpell: { ...scene, target: "Clear opal", effectId: binding.id } }).ok);
+    assert.equal(await find(prison), undefined);
+    restoreNinthSlot();
+    const resisted = { ...scene, sceneMagic: { spell: prison, form: "chaining", hitDice: 10, component: "Silver chain", saveModifier: 30 } } as const;
+    assert.ok(cast({ spell: prison, explorationSpell: resisted }).ok);
+    assert.equal(await find(prison), undefined);
+    restoreNinthSlot();
+    assert.match((cast({ spell: prison, explorationSpell: resisted }) as { error: string }).error, /immune/);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+  });
+
+  it("enforces charm target limits, Intelligence and fighting saves, and resolves damage to a dominated beast", async (t) => {
+    const { host, tools, cast } = await preparedExplorer(["animal_friendship", "charm_person", "dominate_beast"], "druid");
+    const scene = { target: "Creatures near the tower", sceneConfirmed: true as const };
+    const rolls: number[] = [];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    const animals = { spell: "animal_friendship" as const, targets: [
+      { name: "Wolf", saveModifier: 0, intelligence: 3 },
+      { name: "Blink dog", saveModifier: 0, intelligence: 10 },
+    ] };
+    const castAnimals = (slotLevel: number) => cast({ spell: animals.spell, slotLevel, explorationSpell: { ...scene, influence: animals } });
+    assert.equal(castAnimals(1).ok, false);
+    assert.equal(castAnimals(2).ok, true);
+    const charm = "charm_person" as const;
+    rolls.push(0, 0.99, 0);
+    assert.equal(cast({ spell: charm, slotLevel: 2, explorationSpell: { ...scene, influence: { spell: charm, targets: [
+      { name: "Guard", saveModifier: 0, fighting: true }, { name: "Guide", saveModifier: 0 },
+    ] } } }).ok, true);
+    const effects = async () => (await table(host.token)).play.progress.explorationSpells ?? [];
+    const animalEffect = (await effects()).find(({ spell }) => spell === animals.spell)!;
+    assert.deepEqual(animalEffect.affectedNames, ["Wolf"]);
+    const charmEffect = (await effects()).find(({ spell }) => spell === charm)!;
+    assert.deepEqual(charmEffect.affectedNames, ["Guide"]);
+    const trigger = (effectId: string) => ({ kind: "enchantment-event" as const, sceneConfirmed: true as const, effectId });
+    assert.equal(tools.resolve_influence_spell.resolve({ action: { ...trigger(charmEffect.id),
+      event: { type: "break", cause: "party harm", creature: "Guide" } } }).ok, true);
+    assert.equal((await effects()).some(({ id }) => id === charmEffect.id), false);
+
+    const dominate = "dominate_beast" as const;
+    assert.equal(cast({ spell: dominate, slotLevel: 5, explorationSpell: { ...scene, target: "Wolf",
+      influence: { spell: dominate, targets: [{ name: "Wolf", saveModifier: 0 }] } } }).ok, true);
+    const dominated = (await effects()).find(({ spell }) => spell === dominate)!;
+    assert.equal(dominated.expiresMinute, 10);
+    const order = tools.resolve_influence_spell.resolve({ action: { ...trigger(dominated.id),
+      event: { type: "dominate-order", order: "Wait by the tower." } } });
+    assert.equal(order.ok, true);
+    rolls.push(0.99);
+    assert.equal(tools.resolve_influence_spell.resolve({ action: { ...trigger(dominated.id),
+      event: { type: "dominate-damage", wisdomSaveModifier: 0 } } }).ok, true);
+    assert.equal((await effects()).some(({ id }) => id === dominated.id), false);
+    assert.equal(cast({ spell: dominate, slotLevel: 7, explorationSpell: { ...scene, target: "Wolf",
+      influence: { spell: dominate, targets: [{ name: "Wolf", saveModifier: 0 }] } } }).ok, true);
+    assert.equal((await effects()).find(({ spell }) => spell === dominate)?.expiresMinute, 480);
+    const { revision } = (await table(host.token)).play.progress;
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token,
+      body: { kind: "advance-time", revision, minutes: 480 } })).status, 200);
+    assert.equal((await effects()).some(({ spell }) => spell === dominate), false);
+  });
+
+  it("enforces Geas's daily damage and restores a completed memory after backup", async (t) => {
+    const { host, observer, tools, cast } = await preparedExplorer(["geas", "modify_memory", "remove_curse", "dispel_magic"]);
+    t.mock.method(Math, "random", () => 0);
+    const scene = { target: "The archivist", sceneConfirmed: true as const };
+    const target = { name: scene.target, saveModifier: 0 };
+    const geas = "geas" as const;
+    assert.equal(cast({ spell: geas, slotLevel: 9, explorationSpell: { ...scene,
+      influence: { spell: geas, targets: [target], order: "Keep the ledgers in the library." } } }).ok, true);
+    const progress = async () => (await table(host.token)).play.progress;
+    const spellEffect = async (spell: string) => (await progress()).explorationSpells!.find((effect) => effect.spell === spell)!;
+    const command = async (effectId: string, event: object) => api("PATCH", "/api/table/progress", { token: host.token,
+      body: { kind: "enchantment-event", sceneConfirmed: true, revision: (await progress()).revision, effectId, event } });
+    const geasId = (await spellEffect(geas)).id;
+    assert.equal((await spellEffect(geas)).expiresMinute, null);
+    const damage = { type: "geas-violation" };
+    assert.equal((await command(geasId, damage)).status, 200);
+    assert.equal((await command(geasId, damage)).status, 409);
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token,
+      body: { kind: "advance-time", revision: (await progress()).revision, minutes: 1440 } })).status, 200);
+    assert.equal((await command(geasId, damage)).status, 200);
+    const memory = "modify_memory" as const;
+    const forget = (slotLevel: number) => cast({ spell: memory, slotLevel, explorationSpell: { ...scene,
+      influence: { spell: memory, targets: [target], eventAgeMinutes: 2880, eventDurationMinutes: 8, memory: "The ledger was blank." } } });
+    assert.equal(forget(5).ok, false);
+    assert.equal(forget(6).ok, true);
+    const first = await spellEffect(memory);
+    assert.equal((await command(first.id, { type: "break", cause: "memory interrupted" })).status, 200);
+    assert.equal(await spellEffect(memory), undefined);
+    assert.equal(forget(7).ok, true);
+    const second = await spellEffect(memory);
+    assert.equal(tools.resolve_influence_spell.resolve({ action: { kind: "enchantment-event", effectId: second.id,
+      sceneConfirmed: true, event: { type: "memory-complete" } } }).ok, true);
+    assert.equal((await spellEffect(memory)).expiresMinute, null);
+    assert.equal((await spellEffect(memory)).concentration, undefined);
+    const publicTable = await table(observer.token);
+    assert.doesNotMatch(JSON.stringify(publicTable.play.progress), /ledger was blank|geasViolationDay|memoryCommitted/);
+    assert.ok((await table(host.token)).messages.some(({ content }) => content.includes("takes 5 psychic damage")));
+    assert.ok(publicTable.messages.every(({ content }) => !content.includes("takes 5 psychic damage")));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const restored = (copy.body as SessionResponse).state.play.progress.explorationSpells!;
+    assert.equal(restored.find(({ spell }) => spell === memory)?.memoryCommitted, true);
+    assert.equal(restored.find(({ spell }) => spell === geas)?.geasViolationDay, 1);
+    assert.equal(cast({ spell: "dispel_magic", explorationSpell: { ...scene, effectId: second.id } }).ok, false);
+    assert.equal(cast({ spell: "dispel_magic", slotLevel: 9, explorationSpell: { ...scene, effectId: geasId } }).ok, false);
+    assert.equal(cast({ spell: "remove_curse", explorationSpell: { ...scene, effectId: second.id } }).ok, true);
+    assert.equal(await spellEffect(memory), undefined);
+  });
+
+  it("tracks Antipathy/Sympathy exposure, immunity, and daily saves", async (t) => {
+    const { host, tools, cast } = await preparedExplorer(["antipathy_sympathy"]);
+    const rolls: number[] = [];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    const spell = "antipathy_sympathy" as const;
+    assert.equal(cast({ spell, explorationSpell: { target: "Silver gong", sceneConfirmed: true,
+      influence: { spell, mode: "sympathy", creatureKind: "Goblins", focus: { kind: "creature or object", hugeOrSmaller: true } } } }).ok, true);
+    const progress = async () => (await table(host.token)).play.progress;
+    const effect = (await progress()).explorationSpells![0];
+    assert.equal(effect.expiresMinute, 60 + 14_400);
+    const save = (trigger: "exposure" | "daily save" | "harmed by focus") => tools.resolve_influence_spell.resolve({
+      action: { kind: "enchantment-event", effectId: effect.id, sceneConfirmed: true,
+        event: { type: "aura-save", creature: "Goblin courier", wisdomSaveModifier: 0, trigger } },
+    });
+    assert.equal(save("exposure").ok, true);
+    assert.equal(save("daily save").ok, false);
+    assert.equal(save("exposure").ok, false);
+    rolls.push(0.99);
+    assert.equal(save("harmed by focus").ok, true);
+    assert.equal(save("exposure").ok, false);
+    const advance = async (minutes: number) => api("PATCH", "/api/table/progress", { token: host.token,
+      body: { kind: "advance-time", revision: (await progress()).revision, minutes } });
+    assert.equal((await advance(1)).status, 200);
+    assert.equal(save("exposure").ok, true);
+    assert.equal((await advance(1440)).status, 200);
+    assert.equal(save("daily save").ok, true);
+    assert.equal((await progress()).explorationSpells?.[0].auraSubjects?.[0].dailyFromMinute, 1501);
+  });
+
+  it("distinguishes Calm Emotions suppression from indifference and applies Dominate upcast durations", async (t) => {
+    const { host, tools, cast } = await preparedExplorer(["calm_emotions", "enthrall", "dominate_person", "dominate_monster"], "bard");
+    t.mock.method(Math, "random", () => 0);
+    const scene = { target: "The gatehouse", sceneConfirmed: true as const };
+    const calm = "calm_emotions" as const;
+    assert.equal(cast({ spell: calm, explorationSpell: { ...scene, influence: { spell: calm, toward: "Ren", targets: [
+      { name: "Guard", saveModifier: 30, mode: "indifference", willing: true },
+      { name: "Scout", saveModifier: 0, mode: "suppress" },
+    ] } } }).ok, true);
+    const effects = async () => (await table(host.token)).play.progress.explorationSpells ?? [];
+    const calmEffect = (await effects()).find(({ spell }) => spell === calm)!;
+    assert.deepEqual(calmEffect.affectedNames, ["Guard", "Scout"]);
+    const resumed = (creature: string) => tools.resolve_influence_spell.resolve({ action: {
+      kind: "enchantment-event", effectId: calmEffect.id, sceneConfirmed: true, event: { type: "break", cause: "hostility resumed", creature },
+    } });
+    assert.equal(resumed("Scout").ok, false);
+    assert.equal(resumed("Guard").ok, true);
+    const enthrall = "enthrall" as const;
+    assert.equal(cast({ spell: enthrall, explorationSpell: { ...scene, influence: { spell: enthrall, targets: [
+      { name: "Scout", saveModifier: 0 }, { name: "Construct", saveModifier: 0, immuneToCharm: true },
+    ] } } }).ok, true);
+    assert.deepEqual((await effects()).find(({ spell }) => spell === enthrall)?.affectedNames, ["Scout"]);
+    for (const [spell, slotLevel, duration] of [["dominate_person", 7, 60], ["dominate_monster", 9, 480]] as const) {
+      assert.equal(cast({ spell, slotLevel, explorationSpell: { ...scene, influence: { spell, targets: [{ name: "Scout", saveModifier: 0 }] } } }).ok, true);
+      assert.equal((await effects()).find((effect) => effect.spell === spell)?.expiresMinute, duration);
+    }
+    assert.equal((await effects()).some(({ spell }) => spell === "dominate_person" || spell === calm), false);
+  });
+
+  it("consumes Goodberries atomically and applies Regenerate using elapsed journal time", async (t) => {
+    const { host, tools, prepared, cast } = await preparedExplorer(["goodberry", "regenerate", "enhance_ability", "awaken"], "druid");
+    const { getCharacterById, updateCharacter } = await import("../src/db");
+    const scene = { target: "Ren", sceneConfirmed: true as const, componentAvailable: true };
+    updateCharacter({ ...prepared, hp: prepared.maxHp - 50 });
+    t.mock.method(Math, "random", () => 0);
+    assert.equal(cast({ spell: "goodberry", explorationSpell: { ...scene, recovery: { spell: "goodberry", berries: 2 } } }).ok, true);
+    let state = await table(host.token);
+    let progress = state.play.progress;
+    const jar = progress.explorationSpells!.find(({ spell }) => spell === "goodberry")!;
+    const eat = { kind: "eat-goodberry", revision: progress.revision, effectId: jar.id, heroId: prepared.id, possessionConfirmed: true };
+    const updates = await Promise.all([eat, eat].map((body) => api("PATCH", "/api/table/progress", { token: host.token, body })));
+    assert.deepEqual(updates.map(({ status }) => status).sort(), [200, 409]);
+    state = await table(host.token);
+    assert.equal(state.characters[0].hp, prepared.maxHp - 49);
+    assert.deepEqual(state.play.progress.explorationSpells?.find(({ id }) => id === jar.id)?.recovery, { spell: "goodberry", berries: 1 });
+    const regen = cast({ spell: "regenerate", explorationSpell: { ...scene, wardTargetId: prepared.id,
+      recovery: { spell: "regenerate", limb: "left hand" } } });
+    assert.ok(regen.ok && /regains 19 HP/.test(regen.summary));
+    assert.equal(getCharacterById(prepared.id)?.hp, prepared.maxHp - 30);
+    progress = (await table(host.token)).play.progress;
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: {
+      kind: "advance-time", revision: progress.revision, minutes: 2,
+    } })).status, 200);
+    assert.equal(getCharacterById(prepared.id)?.hp, prepared.maxHp - 10);
+    const { encounterHeroWards } = await import("../src/exploration-spells");
+    const { getCampaignPlay } = await import("../src/db");
+    const rolls = [0.99, 0];
+    const healed = startCombat({ characters: [{ ...prepared, hp: 0, life: { status: "stable" } }],
+      monsters: [{ kind: "goblin", count: 1 }], heroWards: encounterHeroWards(getCampaignPlay(host.state.campaign.id)),
+      rng: () => rolls.shift() ?? 0 });
+    assert.equal(healed.combatants.find(({ id }) => id === prepared.id)?.hp, 1);
+
+    assert.equal(cast({ spell: "enhance_ability", explorationSpell: { ...scene,
+      recovery: { spell: "enhance_ability", ability: "int", heroIds: [prepared.id] } } }).ok, true);
+    const check = await tools.ability_check.execute!({ skill: "investigation", dc: 15, reason: "Find a clue" }, {} as never);
+    assert.ok("check" in check && check.check.mode === "advantage");
+    assert.equal(cast({ spell: "enhance_ability", explorationSpell: { ...scene,
+      recovery: { spell: "enhance_ability", ability: "con", heroIds: [prepared.id] } } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    assert.deepEqual(progress.explorationSpells?.find(({ spell }) => spell === "enhance_ability")?.endurancePools, [{ heroId: prepared.id, hp: 2 }]);
+    const spell = "awaken" as const;
+    assert.equal(cast({ spell, explorationSpell: { ...scene, target: "The oak",
+      recovery: { spell, size: "Huge", kind: "plant", intelligence: null, language: "Common" } } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    assert.equal(progress.activityMinutes, 483);
+    assert.match(JSON.stringify(progress.spellCompanions), /"kind":"awakened"/);
+    assert.ok(!progress.explorationSpells?.some(({ spell }) => spell === "regenerate" || spell === "enhance_ability"));
+    assert.equal(getCharacterById(prepared.id)?.hp, prepared.maxHp);
+  });
+
+  it("preserves a feast through backup, grants its combat protections, and removes the added maximum on expiry", async (t) => {
+    const { host, prepared, cast } = await preparedExplorer(["heroes_feast"], "cleric");
+    const { getCampaignPlay } = await import("../src/db");
+    const { encounterHeroWards } = await import("../src/exploration-spells");
+    const { combatConditions, combatSaveMode, resolveCombatDamage } = await import("@dnd/rules-engine");
+    t.mock.method(Math, "random", () => 0);
+    assert.equal(cast({ spell: "heroes_feast", explorationSpell: { target: "Dinner in the keep", sceneConfirmed: true, componentAvailable: true,
+      recovery: { spell: "heroes_feast", heroIds: [prepared.id] } } }).ok, true);
+    const state = await table(host.token);
+    assert.equal(state.play.progress.activityMinutes, 70);
+    assert.equal(state.characters[0].maxHp, prepared.maxHp + 2);
+    assert.equal(state.characters[0].hp, prepared.maxHp + 2);
+    const combat = startCombat({ characters: state.characters, monsters: [{ kind: "goblin", count: 1 }],
+      heroWards: encounterHeroWards(getCampaignPlay(state.campaign.id)), rng: () => 0 });
+    const hero = combat.combatants.find(({ id }) => id === prepared.id)!;
+    assert.equal(combatSaveMode(hero, "wis"), "advantage");
+    assert.equal(resolveCombatDamage(hero, 10, false, undefined, "poison", combat).damage, 0);
+    assert.ok(!combatConditions({ ...hero, conditions: ["frightened"] }).includes("frightened"));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const restored = (copy.body as SessionResponse).state;
+    const meal = restored.play.progress.explorationSpells?.find(({ spell }) => spell === "heroes_feast");
+    assert.deepEqual(meal?.recovery, { spell: "heroes_feast", heroIds: [restored.characters[0].id] });
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: {
+      kind: "advance-time", revision: state.play.progress.revision, minutes: 1440,
+    } })).status, 200);
+    const finished = await table(host.token);
+    assert.equal(finished.characters[0].maxHp, prepared.maxHp);
+    assert.equal(finished.characters[0].hp, prepared.maxHp);
+    assert.equal(finished.characters[0].supplies?.heroesFeast, undefined);
+  });
+
+  it("reincarnates a dead humanoid with a new supported ancestry and retains class progression", async () => {
+    const { host, observer, cast } = await preparedExplorer(["reincarnate"], "druid");
+    const created = await api("POST", "/api/table/characters", { token: observer.token, body: {
+      name: "Ada", className: "fighter", ancestry: "Human", lineage: { key: "human" },
+    } });
+    assert.equal(created.status, 200);
+    const hero = created.body as Character;
+    const { updateCharacter } = await import("../src/db");
+    updateCharacter({ ...hero, hp: 0, life: { status: "dead" } });
+    const revival = { confirmed: true as const, minutesSinceDeath: 600, newLineage: { key: "hill_dwarf" as const } };
+    const result = cast({ spell: "reincarnate", targetId: hero.id, revival });
+    assert.ok(result.ok && result.summary.includes("returns to life"));
+    const restored = (await table(host.token)).characters.find(({ id }) => id === hero.id)!;
+    assert.equal(restored.lineage?.key, "hill_dwarf");
+    assert.equal(restored.ancestry, "Hill Dwarf");
+    assert.equal(restored.className, hero.className);
+    assert.equal(restored.abilities.con, hero.abilities.con + 1);
+    assert.equal(restored.abilities.str, hero.abilities.str - 1);
+    assert.equal(restored.life, undefined);
+    assert.equal(restored.hp, restored.maxHp);
+  });
+
+  it("keeps one companion per spell, changes Alter Self, and applies the watchdog password", async () => {
+    const { host, tools, cast } = await preparedExplorer(["find_familiar", "alter_self", "faithful_hound"]);
+    const scene = { target: "Pip", sceneConfirmed: true as const, componentAvailable: true };
+    const spell = "find_familiar" as const;
+    const find = (form: "owl" | "cat") => cast({ spell, explorationSpell: {
+      ...scene, ritual: true, recovery: { spell, form, spirit: "fey" },
+    } });
+    assert.equal(find("owl").ok, true);
+    let progress = (await table(host.token)).play.progress;
+    assert.equal(progress.activityMinutes, 70);
+    const familiar = progress.spellCompanions![0];
+    const companionAction = { kind: "change-companion" as const, companionId: familiar.id, sceneConfirmed: true as const };
+    assert.equal(tools.resolve_recovery_spell.resolve({ action: { ...companionAction, action: "dismiss" } }).ok, true);
+    assert.equal(tools.resolve_recovery_spell.resolve({ action: { ...companionAction, action: "recall" } }).ok, true);
+    assert.equal(find("cat").ok, true);
+    progress = (await table(host.token)).play.progress;
+    assert.equal(progress.spellCompanions?.length, 1);
+    assert.deepEqual(progress.spellCompanions?.[0], { ...familiar, form: "cat" });
+
+    assert.equal(cast({ spell: "alter_self", explorationSpell: { ...scene, recovery: { spell: "alter_self", form: { mode: "aquatic" } } } }).ok, true);
+    assert.equal(cast({ spell: "faithful_hound", explorationSpell: { ...scene, target: "The door",
+      recovery: { spell: "faithful_hound", password: "Rosebud" } } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    const alteration = progress.explorationSpells!.find(({ spell }) => spell === "alter_self")!;
+    const hound = progress.explorationSpells!.find(({ spell }) => spell === "faithful_hound")!;
+    assert.equal(tools.resolve_recovery_spell.resolve({ action: {
+      kind: "alter-form", effectId: alteration.id, sceneConfirmed: true, form: { mode: "appearance", appearance: "Green eyes" },
+    } }).ok, true);
+    const detect = { kind: "hound-detect" as const, effectId: hound.id, feet: 15, sceneConfirmed: true as const };
+    const quiet = tools.resolve_recovery_spell.resolve({ action: { ...detect, passwordSpoken: "rosebud" } });
+    assert.ok(quiet.ok && /stays quiet/.test(quiet.summary));
+    const alarm = tools.resolve_recovery_spell.resolve({ action: detect });
+    assert.ok(alarm.ok && /barks/.test(alarm.summary));
+
+    const paladin = await preparedExplorer(["find_steed"], "paladin");
+    const summon = (target: string, form: string) => paladin.cast({ spell: "find_steed", explorationSpell: {
+      ...scene, target, recovery: { spell: "find_steed", form, spirit: "celestial", language: "Common" },
+    } });
+    assert.equal(summon("Bran", "Warhorse").ok, true);
+    const steed = (await table(paladin.host.token)).play.progress.spellCompanions![0];
+    assert.equal(paladin.tools.resolve_recovery_spell.resolve({ action: {
+      kind: "change-companion", companionId: steed.id, sceneConfirmed: true, action: "lost",
+    } }).ok, true);
+    assert.equal(summon("A different mount", "Elk").ok, true);
+    assert.deepEqual((await table(paladin.host.token)).play.progress.spellCompanions, [steed]);
+  });
+
+  it("rolls Contact Other Plane's ritual save, persists madness, and clears it on a long rest", async (t) => {
+    const { host, tools, prepared, cast } = await preparedExplorer(["contact_other_plane", "scrying"]);
+    t.mock.method(Math, "random", () => 0);
+    const request = { spell: "contact_other_plane" as const, explorationSpell: {
+      target: "The oracle", ritual: true, sceneConfirmed: true as const, questions: ["Is the missing book here?"],
+    } };
+    const failed = cast(request);
+    assert.ok(failed.ok && /takes 6 psychic damage/.test(failed.summary));
+    let state = await table(host.token);
+    assert.equal(state.characters[0].hp, prepared.hp - 6);
+    assert.equal(state.characters[0].supplies?.contactMadness, true);
+    assert.equal(state.characters[0].slotsUsed[4] ?? 0, 0);
+    assert.equal(state.play.progress.activityMinutes, 11);
+    assert.equal(cast(request).ok, false);
+    const rested = await tools.long_rest.execute!({ reason: "Sleep in the inn" }, {} as never);
+    assert.ok("ok" in rested && rested.ok);
+    state = await table(host.token);
+    assert.equal(state.characters[0].supplies?.contactMadness, undefined);
+    assert.equal(state.characters[0].hp, prepared.maxHp);
+  });
+
+  it("enforces Scrying's retry lockout and tracks a nightmare until waking after backup restore", async (t) => {
+    const { host, observer, tools, cast } = await preparedExplorer(["scrying", "dream", "sequester"]);
+    const scene = { target: "The magistrate", sceneConfirmed: true as const, componentAvailable: true };
+    const scry = { spell: "scrying" as const, explorationSpell: { ...scene,
+      planar: { spell: "scrying" as const, subject: {
+        kind: "creature" as const, knowledge: "secondhand" as const, connection: "likeness" as const, saveModifier: 12,
+      } },
+    } };
+    t.mock.method(Math, "random", () => 0);
+    const failed = cast(scry);
+    assert.ok(failed.ok && "planarOutcome" in failed);
+    assert.match(JSON.stringify(failed.planarOutcome), /"modifier":15/);
+    assert.equal(cast(scry).ok, false);
+    const { getCampaignPlay } = await import("../src/db");
+    assert.equal(getCampaignPlay(host.state.campaign.id).progress?.scryingBlocks?.[0]?.untilMinute, 1450);
+    assert.equal(cast({ spell: "scrying", explorationSpell: {
+      ...scene, target: "A known hall", planar: { spell: "scrying", subject: { kind: "location" } },
+    } }).ok, true);
+
+    assert.equal(cast({ spell: "sequester", explorationSpell: { ...scene, target: "Bronze idol",
+      planar: { spell: "sequester", targetKind: "object", releaseCondition: "The tide reaches its pedestal" } } }).ok, true);
+    let progress = (await table(host.token)).play.progress;
+    const hidden = progress.explorationSpells!.find(({ spell }) => spell === "sequester")!;
+    assert.equal(tools.resolve_planar_spell.resolve({ action: {
+      kind: "release-sequester", effectId: hidden.id, sceneConfirmed: true, reason: "trigger",
+    } }).ok, true);
+
+    assert.equal(cast({ spell: "dream", slotLevel: 6, explorationSpell: { ...scene,
+      planar: { spell: "dream", messenger: "Ren", approach: { kind: "nightmare", message: "Beware the door", bodyPart: true } },
+    } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    const dream = progress.explorationSpells!.find(({ spell }) => spell === "dream")!;
+    const sleep = { effectId: dream.id, sceneConfirmed: true as const };
+    const outcome = tools.resolve_planar_spell.resolve({ action: { ...sleep, kind: "deliver-dream", wisdomSaveModifier: 0 } });
+    assert.ok(outcome.ok && "planarOutcome" in outcome);
+    assert.match(JSON.stringify(outcome.planarOutcome), /"mode":"disadvantage"/);
+    assert.equal((await table(observer.token)).play.progress.explorationSpells?.find(({ id }) => id === dream.id)?.dreamStatus, undefined);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const restored = (copy.body as SessionResponse).state;
+    assert.equal(restored.play.progress.explorationSpells?.find(({ id }) => id === dream.id)?.dreamStatus, "nightmare");
+    assert.equal(getCampaignPlay(restored.campaign.id).progress?.scryingBlocks?.[0].casterId, restored.characters[0].id);
+    const waking = tools.resolve_planar_spell.resolve({ action: { ...sleep, kind: "wake-from-dream" } });
+    assert.ok(waking.ok && /3 psychic damage/.test(waking.summary));
+    assert.equal((await table(host.token)).play.progress.explorationSpells?.some(({ id }) => id === dream.id), false);
+  });
+
+  it("applies a hero's nightmare on waking instead of granting long-rest recovery", async (t) => {
+    const { host, observer, tools, cast } = await preparedExplorer(["dream"]);
+    const created = await api("POST", "/api/table/characters", {
+      token: observer.token, body: { name: "Ada", className: "fighter", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const target = created.body as Character;
+    const spell = "dream" as const;
+    t.mock.method(Math, "random", () => 0);
+    assert.equal(cast({ spell, explorationSpell: { target: "Ada", sceneConfirmed: true, planar: {
+      spell, messenger: "Ren", targetHeroId: target.id, approach: { kind: "nightmare", message: "Leave the tower" },
+    } } }).ok, true);
+    const dream = (await table(host.token)).play.progress.explorationSpells!.find((entry) => entry.spell === spell)!;
+    assert.equal(tools.resolve_planar_spell.resolve({ action: {
+      kind: "deliver-dream", effectId: dream.id, sceneConfirmed: true,
+    } }).ok, true);
+    // Rebuild the rest tool with the whole current party, including the new fighter.
+    const state = await table(host.token);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const rest = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, null));
+    const result = await rest.long_rest.execute!({}, {} as never);
+    assert.ok("ok" in result && result.ok && /Ada's nightmare prevents recovery/.test(result.summary));
+    const updated = await table(host.token);
+    assert.equal(updated.characters.find(({ id }) => id === target.id)?.hp, target.hp - 3);
+    assert.ok(!updated.play.progress.explorationSpells?.some(({ id }) => id === dream.id));
+  });
+
+  it("recalls a Secret Chest and keeps its cumulative loss check, spends an Instant Summons sapphire, and shunts an ethereal traveler", async (t) => {
+    const { host, prepared, tools, cast } = await preparedExplorer(["secret_chest", "instant_summons", "etherealness", "gate"]);
+    const scene = { target: "Oak chest", componentAvailable: true, sceneConfirmed: true as const };
+    const spell = "secret_chest" as const;
+    assert.equal(cast({ spell, explorationSpell: { ...scene, planar: { spell, replica: "Miniature oak chest",
+      contents: { description: "Three books", cubicFeet: 2 },
+    } } }).ok, true);
+    let progress = (await table(host.token)).play.progress;
+    const chest = progress.explorationSpells!.find((entry) => entry.spell === spell)!;
+    const chestAction = { kind: "operate-secret-chest", effectId: chest.id, sceneConfirmed: true };
+    const patchJournal = (body: object) => api("PATCH", "/api/table/progress", { token: host.token, body: { revision: progress.revision, ...body } });
+    assert.equal((await patchJournal({ ...chestAction, operation: "recall" })).status, 200);
+    progress = (await table(host.token)).play.progress;
+    assert.equal(progress.explorationSpells?.find(({ id }) => id === chest.id)?.chestState?.onEthereal, false);
+    assert.equal((await patchJournal({ ...chestAction, operation: "send", contents: { description: "New maps", cubicFeet: 1 } })).status, 200);
+    const { getCampaignPlay, saveCampaignPlay } = await import("../src/db");
+    const campaignId = host.state.campaign.id;
+    const play = getCampaignPlay(campaignId);
+    saveCampaignPlay(campaignId, { ...play, progress: { ...play.progress!, elapsedMinutes: 60 * 1440 } });
+    t.mock.method(Math, "random", () => 0);
+    progress = (await table(host.token)).play.progress;
+    assert.equal((await patchJournal({ kind: "advance-time", minutes: 1440 })).status, 200);
+    assert.ok(!(await table(host.token)).play.progress.explorationSpells?.some(({ id }) => id === chest.id));
+
+    const summons = { spell: "instant_summons" as const, ritual: true, explorationSpell: { ...scene, target: "Brass key", ritual: true,
+      planar: { spell: "instant_summons" as const, sapphire: "Marked sapphire", pounds: 0.1, lengthFeet: 0.2 } } };
+    assert.equal(cast(summons).ok, true);
+    assert.equal(cast({ ...summons, explorationSpell: { ...summons.explorationSpell, target: "A second key" } }).ok, false);
+    let effects = (await table(host.token)).play.progress.explorationSpells!;
+    const mark = effects.find(({ spell }) => spell === "instant_summons")!;
+    const crush = { kind: "crush-sapphire" as const, effectId: mark.id, sceneConfirmed: true as const,
+      sapphire: "Marked sapphire", holder: { name: "A guard", location: "Old gate" } };
+    const result = tools.resolve_planar_spell.resolve({ action: crush });
+    assert.ok(result.ok && "planarOutcome" in result);
+    assert.deepEqual(result.planarOutcome, { holder: crush.holder });
+    assert.equal(tools.resolve_planar_spell.resolve({ action: crush }).ok, false);
+    assert.equal(cast({ spell: "gate", explorationSpell: { ...scene, target: "The arch",
+      planar: { spell: "gate", plane: "Astral", destination: "Silver bridge", diameterFeet: 10, facing: "east" } } }).ok, true);
+    assert.equal(cast({ spell: "etherealness", explorationSpell: { ...scene, planar: { spell: "etherealness" } } }).ok, true);
+    effects = (await table(host.token)).play.progress.explorationSpells!;
+    const ether = effects.find(({ spell }) => spell === "etherealness")!;
+    assert.equal(tools.resolve_planar_spell.resolve({ action: {
+      kind: "leave-ethereal", effectId: ether.id, sceneConfirmed: true, heroId: prepared.id, displacedFeet: 5,
+    } }).ok, true);
+    assert.equal((await table(host.token)).characters[0].hp, prepared.hp - 10);
+  });
+
+  it("tracks binding and voluntary ally service with independent durations", async (t) => {
+    const { host, tools, cast } = await preparedExplorer(["planar_binding", "planar_ally"], "cleric");
+    t.mock.method(Math, "random", () => 0);
+    const scene = { target: "The summoned elemental", componentAvailable: true, sceneConfirmed: true as const };
+    assert.equal(cast({ spell: "planar_binding", slotLevel: 8, explorationSpell: { ...scene, planar: {
+      spell: "planar_binding", creatureType: "elemental", saveModifier: 0, orders: "Guard the bridge.",
+    } } }).ok, true);
+    const ally = cast({ spell: "planar_ally", explorationSpell: { ...scene, target: "The patron", planar: {
+      spell: "planar_ally", agreement: {
+        ally: "The guardian", task: "Scout the nearby road", period: { unit: "hours", duration: 2 }, payment: "A visit to the temple",
+      },
+    } } });
+    assert.ok(ally.ok && "planarOutcome" in ally);
+    assert.deepEqual(ally.planarOutcome, { suggestedGold: 2000 });
+    const progress = (await table(host.token)).play.progress;
+    assert.equal(progress.activityMinutes, 70);
+    assert.equal(progress.explorationSpells?.find(({ spell }) => spell === "planar_binding")?.expiresMinute, 60 + 180 * 1440);
+    const service = progress.explorationSpells!.find(({ spell }) => spell === "planar_ally")!;
+    assert.equal(service.expiresMinute, 190);
+    assert.equal(tools.resolve_planar_spell.resolve({ action: {
+      kind: "finish-planar-service", effectId: service.id, sceneConfirmed: true,
+    } }).ok, true);
+    assert.ok(!(await table(host.token)).play.progress.explorationSpells?.some(({ id }) => id === service.id));
+  });
+
+  it("applies staged weather and earthworks on the journal clock and validates water controls", async (t) => {
+    const { host, tools, cast } = await preparedExplorer(["control_water", "control_weather", "move_earth", "mirage_arcane"]);
+    t.mock.method(Math, "random", () => 0);
+    const scene = { target: "River valley", sceneConfirmed: true as const };
+    const spell = "control_weather" as const;
+    const current = { precipitation: 3, temperature: 4, wind: 2, windDirection: "North" };
+    const desired = { ...current, precipitation: 4 };
+    const weather = { spell, current, desired, clearSky: true as const };
+    assert.equal(cast({ spell, explorationSpell: { ...scene, environment: { ...weather, desired: { ...desired, precipitation: 5 } } } }).ok, false);
+    assert.equal(cast({ spell, explorationSpell: { ...scene, environment: weather } }).ok, true);
+    let progress = (await table(host.token)).play.progress;
+    const effect = progress.explorationSpells!.find((entry) => entry.spell === spell)!;
+    assert.equal(progress.activityMinutes, 10);
+    assert.equal(effect.weatherReadyMinute, 20);
+    const change = { kind: "change-weather" as const, effectId: effect.id, clearSky: true as const,
+      desired: { precipitation: 5, temperature: 4, wind: 3 } };
+    assert.equal(tools.resolve_environment_spell.resolve({ action: change }).ok, false);
+    const advance = async (minutes: number) => {
+      const { revision } = (await table(host.token)).play.progress;
+      assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: { kind: "advance-time", revision, minutes } })).status, 200);
+    };
+    await advance(10);
+    assert.equal(tools.resolve_environment_spell.resolve({ action: change }).ok, true);
+    const pending = (await table(host.token)).play.progress.explorationSpells?.find(({ id }) => id === effect.id);
+    assert.equal(pending?.weatherReadyMinute, 30);
+    assert.equal(pending?.environment?.spell === "control_weather" && pending.environment.desired.windDirection, "North");
+    assert.equal(tools.resolve_environment_spell.resolve({ action: { kind: "lose-weather-sky", effectId: effect.id, skyBlocked: true } }).ok, true);
+    assert.ok(!(await table(host.token)).play.progress.explorationSpells?.some(({ id }) => id === effect.id));
+
+    const work = { terrain: "clay" as const, sideFeet: 40, shiftFeet: 20, shape: "A drainage trench" };
+    assert.equal(cast({ spell: "move_earth", explorationSpell: { ...scene, environment: { spell: "move_earth", work } } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    const earth = progress.explorationSpells!.find((entry) => entry.spell === "move_earth")!;
+    const more = { kind: "shape-more-earth" as const, effectId: earth.id, location: "The embankment", work, sceneConfirmed: true as const };
+    assert.equal(tools.resolve_environment_spell.resolve({ action: more }).ok, false);
+    await advance(10);
+    assert.equal(tools.resolve_environment_spell.resolve({ action: { ...more, work: { ...work, sideFeet: 10 } } }).ok, false);
+    assert.equal(tools.resolve_environment_spell.resolve({ action: more }).ok, true);
+    assert.deepEqual((await table(host.token)).play.progress.explorationSpells?.find(({ id }) => id === earth.id)
+      ?.earthworks?.map(({ readyMinute }) => readyMinute), [30, 40]);
+
+    const water = { spell: "control_water" as const, cubeFeet: 80, water: { mode: "wave" as const, direction: "Downstream" } };
+    assert.equal(cast({ spell: water.spell, explorationSpell: { ...scene, environment: water } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    const stream = progress.explorationSpells!.find((entry) => entry.spell === water.spell)!;
+    assert.ok(!progress.explorationSpells?.some(({ spell: key }) => key === "move_earth"));
+    const wave = tools.resolve_environment_spell.resolve({ action: {
+      kind: "check-water-wave", effectId: stream.id, vehicles: ["Skiff"], sceneConfirmed: true,
+    } });
+    assert.ok(wave.ok && "environmentOutcome" in wave);
+    assert.deepEqual(wave.environmentOutcome, { vehicles: [{ name: "Skiff", roll: 1, capsized: true }] });
+    assert.equal(tools.resolve_environment_spell.resolve({ action: { kind: "change-water", effectId: stream.id,
+      water: { mode: "part" }, sceneConfirmed: true } }).ok, true);
+    assert.equal(cast({ spell: "mirage_arcane", explorationSpell: { ...scene,
+      environment: { spell: "mirage_arcane", sideMiles: 1, terrain: "A swaying corduroy bridge" } } }).ok, true);
+    const mirage = (await table(host.token)).play.progress.explorationSpells!.find(({ spell }) => spell === "mirage_arcane")!;
+    assert.equal(mirage.expiresMinute, 40 + 10 * 1440);
+  });
+
+  it("keeps demiplane contents after the door closes and restores them alongside a partially dispelled ward", async () => {
+    const { host, observer, tools, cast, prepared } = await preparedExplorer(["demiplane", "guards_and_wards", "magnificent_mansion", "dispel_magic"]);
+    const scene = { target: "The tower side door", sceneConfirmed: true as const, componentAvailable: true };
+    assert.equal(cast({ spell: "demiplane", explorationSpell: { ...scene, environment: {
+      spell: "demiplane", room: { mode: "create", name: "The Archive", material: "stone" },
+    } } }).ok, true);
+    let progress = (await table(host.token)).play.progress;
+    const room = progress.demiplanes![0];
+    const door = progress.explorationSpells!.find(({ spell }) => spell === "demiplane")!;
+    const journal = (body: object) => api("PATCH", "/api/table/progress", {
+      token: host.token, body: { revision: progress.revision, ...body },
+    });
+    assert.equal((await journal({ kind: "record-demiplane-contents", effectId: door.id, contents: "Two crates and a bronze key", sceneConfirmed: true })).status, 200);
+    progress = (await table(host.token)).play.progress;
+    assert.equal((await journal({ kind: "advance-time", minutes: 60 })).status, 200);
+    progress = (await table(host.token)).play.progress;
+    assert.ok(!progress.explorationSpells?.some(({ id }) => id === door.id));
+    assert.equal(progress.demiplanes?.[0].contents, "Two crates and a bronze key");
+    assert.equal((await table(observer.token)).play.progress.demiplanes, undefined);
+    const reopened = cast({ spell: "demiplane", slotLevel: 9, explorationSpell: { ...scene, environment: {
+      spell: "demiplane", room: { mode: "reopen", roomId: room.id },
+    } } });
+    assert.ok(reopened.ok && reopened.summary.includes("The Archive"));
+    assert.equal(cast({ spell: "magnificent_mansion", explorationSpell: { ...scene, environment: {
+      spell: "magnificent_mansion", cubes: 20, design: "Library with bedrooms", guests: ["Ada"],
+    } } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    const mansion = progress.explorationSpells!.find(({ spell }) => spell === "magnificent_mansion")!;
+    assert.equal((await journal({ kind: "toggle-mansion", effectId: mansion.id, open: false, withinThirtyFeet: true })).status, 200);
+
+    assert.equal(cast({ spell: "guards_and_wards", explorationSpell: { ...scene, environment: {
+      spell: "guards_and_wards", floorSquareFeet: 1000, heightFeet: 10, password: "Keyhole",
+    } } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    const ward = progress.explorationSpells!.find(({ spell }) => spell === "guards_and_wards")!;
+    const junction = { kind: "check-ward-junction" as const, effectId: ward.id, creature: "Ada", passwordSpoken: "keyhole", sceneConfirmed: true as const };
+    const passage = tools.resolve_environment_spell.resolve({ action: junction });
+    assert.ok(passage.ok && "environmentOutcome" in passage);
+    assert.deepEqual(passage.environmentOutcome, { exempt: true, roll: undefined, misled: false });
+    assert.equal(cast({ spell: "dispel_magic", slotLevel: 6, explorationSpell: { ...scene, effectId: ward.id, wardPart: "doors" } }).ok, true);
+    assert.equal((await table(observer.token)).play.progress.explorationSpells?.find(({ id }) => id === ward.id)?.environment, undefined);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const restored = (copy.body as SessionResponse).state;
+    const restoredRoom = restored.play.progress.demiplanes![0];
+    assert.equal(restoredRoom.creatorId, restored.characters[0].id);
+    assert.notEqual(restoredRoom.creatorId, prepared.id);
+    assert.equal(restoredRoom.contents, "Two crates and a bronze key");
+    assert.deepEqual(restored.play.progress.explorationSpells?.find(({ id }) => id === ward.id)?.dispelledWardParts, ["doors"]);
+    assert.equal(restored.play.progress.explorationSpells?.find(({ id }) => id === mansion.id)?.mansionClosed, true);
+  });
+
+  it("tracks physical provisions and both forms of Plant Growth without treating them as dispellable magic", async () => {
+    const { host, cast } = await preparedExplorer(["create_food_and_water", "plant_growth", "speak_with_plants", "dispel_magic"], "druid");
+    const scene = { target: "Orchard", sceneConfirmed: true as const };
+    const provisions = cast({ spell: "create_food_and_water", explorationSpell: scene });
+    assert.ok(provisions.ok && /45 lb.*30 gallons/.test(provisions.summary));
+    assert.equal(cast({ spell: "plant_growth", explorationSpell: { ...scene, environment: {
+      spell: "plant_growth", mode: "overgrow", exclusions: ["The footpath"],
+    } } }).ok, true);
+    assert.equal(cast({ spell: "plant_growth", explorationSpell: { ...scene, environment: {
+      spell: "plant_growth", mode: "enrich",
+    } } }).ok, true);
+    assert.equal(cast({ spell: "speak_with_plants", slotLevel: 4, explorationSpell: { ...scene, environment: {
+      spell: "speak_with_plants", terrain: "clear",
+    } } }).ok, true);
+    const progress = (await table(host.token)).play.progress;
+    assert.equal(progress.activityMinutes, 480);
+    assert.equal(progress.explorationSpells?.find(({ spell }) => spell === "create_food_and_water")?.expiresMinute, 1440);
+    assert.equal(progress.explorationSpells?.find(({ spell }) => spell === "speak_with_plants")?.expiresMinute, 490);
+    const growth = progress.explorationSpells!.filter(({ spell }) => spell === "plant_growth");
+    assert.deepEqual(growth.map(({ expiresMinute }) => expiresMinute), [null, 480 + 365 * 1440]);
+    assert.equal(cast({ spell: "dispel_magic", slotLevel: 4, explorationSpell: { ...scene, effectId: growth[0].id } }).ok, false);
+  });
+
+  it("makes a matching stronghold ward permanent on its 365th day", async () => {
+    const { host, cast } = await preparedExplorer(["guards_and_wards"]);
+    const { getCampaignPlay, saveCampaignPlay } = await import("../src/db");
+    const spell = "guards_and_wards" as const;
+    const request = { spell, explorationSpell: { target: "The keep", componentAvailable: true as const, sceneConfirmed: true as const,
+      environment: { spell, floorSquareFeet: 2400, heightFeet: 20 } } };
+    assert.equal(cast(request).ok, true);
+    const campaignId = host.state.campaign.id;
+    const play = getCampaignPlay(campaignId);
+    const progress = play.progress!;
+    const [streak] = progress.strongholdRenewals!;
+    saveCampaignPlay(campaignId, { ...play, progress: { ...progress, elapsedMinutes: 364 * 1440,
+      strongholdRenewals: [{ ...streak, days: 364, lastDay: 363 }] } });
+    assert.equal(cast(request).ok, true);
+    assert.equal((await table(host.token)).play.progress.explorationSpells?.find((entry) => entry.spell === spell)?.expiresMinute, null);
+    assert.deepEqual(getCampaignPlay(campaignId).progress?.strongholdRenewals, []);
+  });
+
+  it("casts a shaped combat wall through player actions and restores its path, hot side and Fire Shield", async () => {
+    const { host, joined, prepared } = await preparedExplorer(["wall_of_fire", "fire_shield", "meteor_swarm"]);
+    const campaignId = host.state.campaign.id;
+    const { saveCombat, getCombat } = await import("../src/db");
+    const layout = {
+      partyStart: "party", enemyStart: "far",
+      zones: [{ id: "party", name: "Party" }, { id: "wall", name: "Wall" }, { id: "corner", name: "Corner" }, { id: "far", name: "Far" }],
+      paths: [{ from: "party", to: "wall", feet: 20 }, { from: "wall", to: "corner", feet: 10 }, { from: "corner", to: "far", feet: 10 }],
+    };
+    const rolls = [0.99, 0];
+    const combat = startCombat({ characters: [prepared], monsters: [{ kind: "ogre", count: 1 }], layout, rng: () => rolls.shift() ?? 0 });
+    saveCombat(campaignId, combat);
+    const action = (body: object) => api("POST", "/api/table/combat/actions", { token: joined.token, body: {
+      turnId: combatTurn(getCombat(campaignId)!).id, ...body,
+    } });
+    assert.equal((await action({ kind: "area-spell", spell: "wall_of_fire", zoneId: "wall",
+      areaPlacement: { additionalZones: ["far"] } })).status, 409);
+    assert.equal((await table(joined.token)).characters[0].slotsUsed[3] ?? 0, 0);
+    const cast = await action({ kind: "area-spell", spell: "wall_of_fire", zoneId: "wall",
+      areaPlacement: { additionalZones: ["corner"], hotZones: ["far"] } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const active = getCombat(campaignId)!;
+    saveCombat(campaignId, { ...active, turn: { ...combatTurn(active), id: "shield-turn", action: null } });
+    const shield = await action({ kind: "spell", spell: "fire_shield", targetId: prepared.id, energyType: "cold" });
+    assert.equal(shield.status, 200, JSON.stringify(shield.body));
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const restored = (copy.body as SessionResponse).state;
+    const restoredHero = restored.combat?.combatants.find(({ kind }) => kind === "pc");
+    const restoredWall = restored.combat?.spellAreas?.find(({ spell }) => spell === "wall_of_fire");
+    assert.equal(restoredWall?.sourceId, restoredHero?.id);
+    assert.deepEqual(restoredWall?.zoneIds, ["wall", "corner"]);
+    assert.deepEqual(restoredWall?.hotZoneIds, ["far"]);
+    assert.equal(restoredHero?.timedEffects?.find(({ spell }) => spell === "fire_shield")?.shieldResistance, "cold");
+  });
+
+  it("persists an upcast image and enforces a programmed illusion's performance and cooldown", async (t) => {
+    const { host, observer, tools, cast } = await preparedExplorer(["silent_image", "major_image", "programmed_illusion", "project_image"]);
+    const images = [
+      { spell: "silent_image", image: "A false screen", cubeFeet: 10 },
+      { spell: "major_image", image: "A roaring fire", cubeFeet: 20 },
+      { spell: "programmed_illusion", image: "A sentinel calls a warning", cubeFeet: 20, trigger: "A bell rings", performanceMinutes: 2 },
+    ] as const;
+    const scene = { target: "The arch", sceneConfirmed: true as const };
+    for (const [index, influence] of images.entries()) {
+      assert.equal(cast({ spell: influence.spell, slotLevel: [1, 6, 7][index],
+        explorationSpell: { ...scene, influence, componentAvailable: true } }).ok, true);
+    }
+    let progress = (await table(host.token)).play.progress;
+    assert.equal(progress.explorationSpells?.find(({ spell }) => spell === "silent_image")?.concentration, true);
+    assert.equal(progress.explorationSpells?.find(({ spell }) => spell === "major_image")?.expiresMinute, null);
+    assert.equal(progress.explorationSpells?.find(({ spell }) => spell === "major_image")?.concentration, undefined);
+    const program = progress.explorationSpells!.find(({ spell }) => spell === "programmed_illusion")!;
+    assert.equal((await table(observer.token)).play.progress.explorationSpells?.find(({ id }) => id === program.id)?.influence, undefined);
+    const inspect = { kind: "inspect-illusion" as const, effectId: program.id, sceneConfirmed: true as const,
+      observer: "The guard", investigationModifier: 10 };
+    assert.equal(tools.resolve_influence_spell.resolve({ action: inspect }).ok, false);
+    const trigger = { kind: "trigger-programmed-illusion", effectId: program.id, triggerConfirmed: true };
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: { ...trigger, revision: progress.revision } })).status, 200);
+    progress = (await table(host.token)).play.progress;
+    t.mock.method(Math, "random", () => 0.7);
+    const examination = tools.resolve_influence_spell.resolve({ action: inspect });
+    assert.ok(examination.ok && "influenceOutcome" in examination);
+    assert.match(JSON.stringify(examination.influenceOutcome), /"success":true/);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    assert.equal((copy.body as SessionResponse).state.play.progress.explorationSpells?.find(({ id }) => id === program.id)?.performanceUntilMinute, 2);
+    for (const minutes of [11, 1]) {
+      assert.equal((await api("PATCH", "/api/table/progress", { token: host.token,
+        body: { kind: "advance-time", minutes, revision: progress.revision } })).status, 200);
+      progress = (await table(host.token)).play.progress;
+      assert.equal((await api("PATCH", "/api/table/progress", { token: host.token,
+        body: { ...trigger, revision: progress.revision } })).status, minutes === 11 ? 409 : 200);
+    }
+    assert.equal(cast({ spell: "project_image", explorationSpell: { ...scene, componentAvailable: true } }).ok, true);
+    const projection = (await table(host.token)).play.progress.explorationSpells!.find(({ spell }) => spell === "project_image")!;
+    const useProjection = { effectId: projection.id, sceneConfirmed: true as const };
+    assert.equal(tools.resolve_influence_spell.resolve({ action: { ...useProjection, kind: "projected-senses", useProjection: true } }).ok, true);
+    assert.equal((await table(host.token)).play.progress.explorationSpells?.find(({ id }) => id === projection.id)?.projectedSenses, true);
+    assert.equal(tools.resolve_influence_spell.resolve({ action: { ...useProjection, kind: "damage-projection" } }).ok, true);
+    assert.ok(!(await table(host.token)).play.progress.explorationSpells?.some(({ id }) => id === projection.id));
+  });
+
+  it("resolves influence saves per target, guards private results, and applies Glibness only to Charisma", async (t) => {
+    const { host, observer, tools, cast } = await preparedExplorer(["seeming", "suggestion", "mass_suggestion", "zone_of_truth", "glibness"], "bard");
+    const scene = { target: "The courtyard", sceneConfirmed: true as const };
+    const guard = { name: "Guard", saveModifier: 0 };
+    t.mock.method(Math, "random", () => 0.05);
+    assert.equal(cast({ spell: "suggestion", explorationSpell: { ...scene,
+      influence: { spell: "suggestion", course: "Go finish your rounds.", targets: [guard] } } }).ok, true);
+    const mass = { spell: "mass_suggestion" as const, course: "Take an afternoon off.", targets: [guard,
+      { name: "Mage", saveModifier: 30 }, { name: "Construct", saveModifier: 0, immuneToCharm: true }] };
+    assert.equal(cast({ spell: mass.spell, slotLevel: 9, explorationSpell: { ...scene, influence: mass } }).ok, true);
+    assert.equal(cast({ spell: "seeming", explorationSpell: { ...scene, influence: { spell: "seeming", appearance: "Court retainers",
+      targets: [{ ...guard, willing: true }, { name: "Mage", willing: false, saveModifier: 30 }] } } }).ok, true);
+    assert.equal(cast({ spell: "zone_of_truth", explorationSpell: scene }).ok, true);
+    assert.equal(cast({ spell: "glibness", explorationSpell: { ...scene, target: "Ren" } }).ok, true);
+    let effects = (await table(host.token)).play.progress.explorationSpells!;
+    assert.deepEqual(effects.find(({ spell }) => spell === "seeming")?.affectedNames, ["Guard"]);
+    const massEffect = effects.find(({ spell }) => spell === "mass_suggestion")!;
+    assert.deepEqual(massEffect.affectedNames, ["Guard"]);
+    assert.equal(massEffect.expiresMinute, 366 * 1440);
+    const zone = effects.find(({ spell }) => spell === "zone_of_truth")!;
+    const truth = { kind: "truth-save" as const, effectId: zone.id, sceneConfirmed: true as const, creature: "Guard", charismaSaveModifier: 0 };
+    assert.equal(tools.resolve_influence_spell.resolve({ action: truth }).ok, true);
+    effects = (await table(host.token)).play.progress.explorationSpells!;
+    assert.deepEqual(effects.find(({ id }) => id === zone.id)?.truthBoundNames, ["Guard"]);
+    assert.equal((await table(observer.token)).play.progress.explorationSpells?.find(({ id }) => id === zone.id)?.truthBoundNames, undefined);
+    assert.equal(tools.resolve_influence_spell.resolve({ action: { kind: "end-suggestion", effectId: massEffect.id,
+      creature: "Guard", sceneConfirmed: true } }).ok, true);
+    assert.ok(!(await table(host.token)).play.progress.explorationSpells?.some(({ id }) => id === massEffect.id));
+    for (const skill of ["deception", "investigation"] as const) {
+      const check = await tools.ability_check.execute!({ skill, dc: 15, reason: "Inspect the testimony" }, {} as never);
+      assert.ok("check" in check);
+      assert.equal(check.check.effectiveFace, skill === "deception" ? 15 : undefined);
+    }
+  });
+
+  it("preserves an aura renewal streak in backups and makes the thirtieth matching casting permanent", async () => {
+    const { host, prepared, cast } = await preparedExplorer(["arcanists_magic_aura"]);
+    const { getCampaignPlay, saveCampaignPlay } = await import("../src/db");
+    const spell = "arcanists_magic_aura" as const;
+    const request = { spell, explorationSpell: { target: "The brass idol", sceneConfirmed: true as const,
+      influence: { spell, falseAura: { appearance: "Evocation" }, mask: "Celestial" } } };
+    assert.equal(cast(request).ok, true);
+    const campaignId = host.state.campaign.id;
+    const play = getCampaignPlay(campaignId);
+    const progress = play.progress!;
+    const [first] = progress.auraRenewals!;
+    saveCampaignPlay(campaignId, { ...play, progress: { ...progress, elapsedMinutes: 29 * 1440,
+      auraRenewals: [{ ...first, days: 29, lastDay: 28 }] } });
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const restored = copy.body as SessionResponse;
+    const restoredPlay = getCampaignPlay(restored.state.campaign.id);
+    assert.equal(restoredPlay.progress?.auraRenewals?.[0].casterId, restored.state.characters[0].id);
+    assert.notEqual(restored.state.characters[0].id, prepared.id);
+    assert.equal(cast(request).ok, true);
+    assert.equal((await table(host.token)).play.progress.explorationSpells?.find((entry) => entry.spell === spell)?.expiresMinute, null);
+    assert.deepEqual(getCampaignPlay(campaignId).progress?.auraRenewals, []);
+  });
+
+  it("moves the whole party on a successful Teleport and charges mishap damage without treating a similar area as the intended destination", async (t) => {
+    const { host, observer, prepared, cast } = await preparedExplorer(["teleport", "teleportation_circle", "plane_shift", "rope_trick"]);
+    const { getCampaignPlay } = await import("../src/db");
+    const { campaignProgress } = await import("@dnd/shared");
+    const created = await api("POST", "/api/table/characters", {
+      token: observer.token, body: { name: "Ada", className: "fighter", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const companion = created.body as Character;
+    const play = getCampaignPlay(host.state.campaign.id);
+    const origin = campaignProgress(play).currentAreaId;
+    const destination = play.plan?.areas.find(({ id }) => id !== origin);
+    assert.ok(origin && destination);
+    const first = { target: destination.name, sceneConfirmed: true as const, travel: {
+      spell: "teleport" as const, familiarity: "associated object" as const, companionIds: [companion.id], destinationAreaId: destination.id,
+    } };
+    assert.equal(cast({ spell: "teleport", explorationSpell: { ...first, travel: { ...first.travel, companionIds: ["unknown"] } } }).ok, false);
+    assert.equal(cast({ spell: "teleport", explorationSpell: first }).ok, true);
+    let snapshot = await table(host.token);
+    assert.equal(snapshot.play.progress.currentAreaId, destination.id);
+    assert.ok(snapshot.play.progress.areas.some(({ id }) => id === destination.id));
+    assert.ok(!snapshot.play.progress.paths.length);
+
+    const rolls = [0, 0, 0, 0, 0.5];
+    t.mock.method(Math, "random", () => rolls.shift() ?? 0.99);
+    const mishap = cast({ spell: "teleport", explorationSpell: { ...first, target: "a vanished tower",
+      travel: { ...first.travel, familiarity: "false destination", destinationAreaId: origin } } });
+    assert.ok(mishap.ok && /3 force damage/.test(mishap.summary));
+    snapshot = await table(host.token);
+    assert.equal(snapshot.play.progress.currentAreaId, destination.id);
+    assert.equal(snapshot.characters.find(({ id }) => id === prepared.id)?.hp, prepared.hp - 3);
+    assert.equal(snapshot.characters.find(({ id }) => id === companion.id)?.hp, companion.hp - 3);
+    assert.equal(snapshot.characters.find(({ id }) => id === prepared.id)?.slotsUsed[6], 2);
+
+    assert.equal(cast({ spell: "teleportation_circle", explorationSpell: { target: "the guild circle", sceneConfirmed: true, componentAvailable: true,
+      travel: { spell: "teleportation_circle", stayBehind: true } } }).ok, true);
+    assert.equal(cast({ spell: "plane_shift", slotLevel: 8, explorationSpell: { target: "the City of Brass", sceneConfirmed: true, componentAvailable: true,
+      travel: { spell: "plane_shift", plane: "Elemental Plane of Fire", companionIds: [companion.id] } } }).ok, true);
+    assert.equal(cast({ spell: "rope_trick", explorationSpell: { target: "the mooring rope", sceneConfirmed: true,
+      travel: { spell: "rope_trick", ropeFeet: 35 } } }).ok, true);
+    assert.equal((await table(host.token)).play.progress.explorationSpells?.find(({ spell }) => spell === "rope_trick")?.travel?.spell, "rope_trick");
+  });
+
+  it("saves a Word of Recall sanctuary through backup and returns to it without walking the route", async () => {
+    const { host, prepared, cast } = await preparedExplorer(["word_of_recall"], "cleric");
+    const { getCampaignPlay, saveCampaignPlay } = await import("../src/db");
+    const { campaignProgress } = await import("@dnd/shared");
+    const recall = { target: "the Dawn Shrine", sceneConfirmed: true as const, travel: { spell: "word_of_recall" as const, mode: "return" as const } };
+    const unprepared = cast({ spell: "word_of_recall", slotLevel: 7, explorationSpell: recall });
+    assert.ok(unprepared.ok && /has no designated sanctuary/.test(unprepared.summary));
+    assert.equal(cast({ spell: "word_of_recall", explorationSpell: { ...recall, travel: { ...recall.travel, mode: "designate" } } }).ok, true);
+    const play = getCampaignPlay(host.state.campaign.id);
+    const progress = campaignProgress(play);
+    const origin = progress.currentAreaId;
+    const destination = play.plan?.areas.find(({ id }) => id !== origin);
+    assert.ok(origin && destination);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const restored = (copy.body as SessionResponse).state;
+    assert.deepEqual(restored.play.progress.recallSanctuaries, [{ casterId: restored.characters[0].id, target: "the Dawn Shrine", areaId: origin }]);
+    assert.notEqual(restored.characters[0].id, prepared.id);
+
+    saveCampaignPlay(host.state.campaign.id, { ...play, progress: { ...progress, currentAreaId: destination.id,
+      visitedAreaIds: [...progress.visitedAreaIds, destination.id] } });
+    assert.equal(cast({ spell: "word_of_recall", explorationSpell: { ...recall, target: "my sanctuary" } }).ok, true);
+    assert.equal((await table(host.token)).play.progress.currentAreaId, origin);
+  });
+
+  it("switches Wind Walk forms, applies the Stealth ward to checks, and records Tree Stride crossings", async () => {
+    const { host, prepared, tools, cast } = await preparedExplorer(
+      ["wind_walk", "transport_via_plants", "pass_without_trace", "tree_stride", "jump"], "druid",
+    );
+    const { abilityModifier, skillCheckModifier } = await import("@dnd/rules-engine");
+    const scene = (target: string) => ({ target, sceneConfirmed: true as const });
+    assert.equal(cast({ spell: "wind_walk", explorationSpell: { ...scene("the ridge"), travel: { spell: "wind_walk" } } }).ok, true);
+    let progress = (await table(host.token)).play.progress;
+    const wind = progress.explorationSpells!.find(({ spell }) => spell === "wind_walk")!;
+    const jump = { ...scene("Ren"), wardTargetId: prepared.id };
+    assert.equal(cast({ spell: "jump", explorationSpell: jump }).ok, false);
+    const changeForm = { kind: "wind-walk-form" as const, effectId: wind.id, heroIds: [prepared.id],
+      form: "normal" as const, willingConfirmed: true as const };
+    assert.equal(tools.activate_travel_spell.resolve(changeForm).ok, true);
+    assert.equal(tools.activate_travel_spell.resolve(changeForm).ok, false);
+    progress = (await table(host.token)).play.progress;
+    assert.equal(progress.activityMinutes, 2);
+    const leap = cast({ spell: "jump", explorationSpell: jump });
+    assert.ok(leap.ok && "jump" in leap);
+    assert.deepEqual(leap.jump, { runningLongFeet: 3 * prepared.abilities.str,
+      runningHighFeet: 3 * Math.max(0, 3 + abilityModifier(prepared.abilities.str)) });
+    assert.equal(cast({ spell: "transport_via_plants", explorationSpell: { ...scene("the old oak at the mill"),
+      travel: { spell: "transport_via_plants", sourcePlant: "the courtyard willow" } } }).ok, true);
+    assert.equal(cast({ spell: "pass_without_trace", explorationSpell: { ...scene("cross the field quietly"),
+      travel: { spell: "pass_without_trace", recipientIds: [prepared.id] } } }).ok, true);
+    const check = await tools.ability_check.execute!({ skill: "stealth", dc: 12, reason: "Cross the field" }, {} as never);
+    assert.ok("ok" in check && check.ok && "modifier" in check && check.modifier === skillCheckModifier(prepared, "stealth") + 10);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const copyState = (copy.body as SessionResponse).state;
+    assert.deepEqual(copyState.play.progress.explorationSpells?.find(({ spell }) => spell === "wind_walk")?.normalFormIds,
+      [copyState.characters[0].id]);
+    assert.deepEqual(copyState.play.progress.explorationSpells?.find(({ spell }) => spell === "pass_without_trace")?.travel,
+      { spell: "pass_without_trace", recipientIds: [copyState.characters[0].id] });
+    assert.equal(cast({ spell: "tree_stride", explorationSpell: scene("the birch grove") }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    assert.ok(!progress.explorationSpells?.some(({ spell }) => spell === "pass_without_trace"));
+    const stride = progress.explorationSpells!.find(({ spell }) => spell === "tree_stride")!;
+    const step = { kind: "tree-stride-step", revision: progress.revision, effectId: stride.id,
+      fromTree: "the gate birch", toTree: "the riverside birch", distanceFeet: 400, treesConfirmed: true };
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: { ...step, distanceFeet: 501 } })).status, 400);
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: step })).status, 200);
+    const updated = (await table(host.token)).play.progress;
+    assert.equal(updated.explorationSpells?.find(({ id }) => id === stride.id)?.treeStrideUses, 1);
+  });
+
+  it("restores permanent objects, keeps ward instructions private, and temporarily suppresses Arcane Lock", async () => {
+    const { host, observer, tools, cast } = await preparedExplorer(["arcane_lock", "continual_flame", "magic_mouth", "knock", "dispel_magic"]);
+    const { playerToolEvent } = await import("@dnd/shared");
+    const lock = { target: "the vault door", sceneConfirmed: true as const, componentAvailable: true,
+      construction: { spell: "arcane_lock" as const, authorized: ["Ren"], password: "Copper morn" } };
+    assert.equal(cast({ spell: "arcane_lock", explorationSpell: { ...lock, componentAvailable: false } }).ok, false);
+    const locked = cast({ spell: "arcane_lock", explorationSpell: lock });
+    assert.equal(locked.ok, true);
+    const redacted = playerToolEvent({ name: "cast_spell", input: { explorationSpell: lock }, result: locked });
+    assert.ok(!JSON.stringify(redacted).includes("Copper morn"));
+    assert.equal(cast({ spell: "continual_flame", explorationSpell: {
+      target: "the brass lantern", sceneConfirmed: true, componentAvailable: true,
+    } }).ok, true);
+    const mouth = (target: string, repeat: boolean) => ({ target, sceneConfirmed: true as const, componentAvailable: true, ritual: true,
+      construction: { spell: "magic_mouth" as const, trigger: "A silver bell rings", message: "Meet under the stars.", repeat } });
+    assert.equal(cast({ spell: "magic_mouth", explorationSpell: mouth("the owl statue", false) }).ok, true);
+    assert.equal(cast({ spell: "magic_mouth", explorationSpell: mouth("the fountain", true) }).ok, true);
+    let progress = (await table(host.token)).play.progress;
+    assert.equal(progress.activityMinutes, 22);
+    const byTarget = (target: string) => progress.explorationSpells!.find((effect) => effect.target === target)!;
+    const lockId = byTarget("the vault door").id;
+    const statueId = byTarget("the owl statue").id;
+    const fountainId = byTarget("the fountain").id;
+    assert.ok(progress.explorationSpells?.every(({ expiresMinute }) => expiresMinute === null));
+    const playerView = (await table(observer.token)).play.progress.explorationSpells;
+    assert.ok(!JSON.stringify(playerView).includes("Copper morn"));
+    assert.ok(!JSON.stringify(playerView).includes("Meet under the stars."));
+
+    const password = { kind: "speak-arcane-lock-password" as const, effectId: lockId, withinFiveFeet: true as const };
+    assert.equal(tools.activate_scene_ward.resolve({ ...password, spokenPassword: "Wrong" }).ok, false);
+    assert.equal(tools.activate_scene_ward.resolve({ ...password, spokenPassword: "Copper Morn" }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    assert.equal(byTarget("the vault door").suppressedUntilMinute, 23);
+    assert.equal(cast({ spell: "knock", explorationSpell: { target: "the vault door", sceneConfirmed: true, effectId: fountainId } }).ok, false);
+    assert.equal(cast({ spell: "knock", explorationSpell: { target: "the vault door", sceneConfirmed: true, effectId: lockId } }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    assert.equal(byTarget("the vault door").suppressedUntilMinute, 32);
+    assert.equal(tools.activate_scene_ward.resolve({ ...password, spokenPassword: "Copper morn" }).ok, true);
+    progress = (await table(host.token)).play.progress;
+    assert.equal(byTarget("the vault door").suppressedUntilMinute, 32);
+
+    const exported = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: exported.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = restored.body as SessionResponse;
+    await startSession(copy.token);
+    const ribbon = await table(copy.token);
+    assert.equal(ribbon.play.progress.explorationSpells?.find(({ id }) => id === lockId)?.suppressedUntilMinute, 32);
+    assert.equal((await api("PATCH", "/api/table/progress", { token: copy.token, body: {
+      kind: "trigger-magic-mouth", effectId: statueId, triggerConfirmed: true, revision: ribbon.play.progress.revision,
+    } })).status, 200);
+    assert.equal(tools.activate_scene_ward.resolve({ kind: "trigger-magic-mouth", effectId: fountainId, triggerConfirmed: true }).ok, true);
+    assert.equal(tools.activate_scene_ward.resolve({ kind: "trigger-magic-mouth", effectId: fountainId, triggerConfirmed: true }).ok, true);
+    const snapshot = await table(copy.token);
+    assert.ok(!snapshot.play.progress.explorationSpells?.some(({ id }) => id === statueId));
+    assert.ok(snapshot.messages.some(({ content }) => /Meet under the stars/.test(content)));
+
+    assert.equal((await api("PATCH", "/api/table/progress", { token: copy.token, body: {
+      kind: "advance-time", minutes: 1440, revision: snapshot.play.progress.revision,
+    } })).status, 200);
+    const tomorrow = (await table(copy.token)).play.progress;
+    assert.ok(tomorrow.explorationSpells?.find(({ spell }) => spell === "continual_flame"));
+    assert.equal(cast({ spell: "dispel_magic", explorationSpell: { target: "the vault door", sceneConfirmed: true, effectId: lockId } }).ok, true);
+    assert.ok(!(await table(host.token)).play.progress.explorationSpells?.some(({ id }) => id === lockId));
+  });
+
+  it("tracks construction dimensions, material lifetimes, and a year of daily Sanctum renewals", async () => {
+    const { host, prepared, cast } = await preparedExplorer([
+      "creation", "fabricate", "hallucinatory_terrain", "magic_circle", "passwall", "private_sanctum", "stone_shape",
+    ]);
+    const { getCampaignPlay, saveCampaignPlay } = await import("../src/db");
+    const { campaignProgress } = await import("@dnd/shared");
+    const { SPELLS } = await import("@dnd/rules-engine");
+    const { resolveExplorationCast } = await import("../src/exploration-spells");
+    const scene = (target: string) => ({ target, sceneConfirmed: true as const });
+    const creation = ExplorationSpellCastSchema.parse({ ...scene("a jewel-studded wooden cage"), construction: {
+      spell: "creation", materials: ["plant matter", "gems"], cubeFeet: 10,
+    } });
+    assert.equal(cast({ spell: "creation", explorationSpell: creation }).ok, false);
+    assert.equal(cast({ spell: "creation", slotLevel: 6, explorationSpell: creation }).ok, true);
+    const mill = { ...scene("a stone mill"), construction: {
+      spell: "fabricate" as const, rawMaterials: "the quarry blocks", mineral: true, cubes: 2,
+    } };
+    assert.equal(cast({ spell: "fabricate", explorationSpell: mill }).ok, false);
+    assert.equal(cast({ spell: "fabricate", explorationSpell: { ...mill, construction: { ...mill.construction, cubes: 1 } } }).ok, true);
+    assert.equal(cast({ spell: "stone_shape", explorationSpell: { ...scene("the rubble"), construction: {
+      spell: "stone_shape", shape: "a bench", widthFeet: 5, hinges: 0,
+    } } }).ok, true);
+    assert.equal(cast({ spell: "creation", explorationSpell: { ...scene("a chair"), construction: {
+      spell: "creation", materials: ["gems", "adamantine or mithral"], cubeFeet: 4,
+    } } }).ok, true);
+    const afterCraft = (await table(host.token)).play.progress;
+    assert.equal(afterCraft.activityMinutes, 12);
+    assert.equal(afterCraft.explorationSpells?.length, 1);
+    assert.equal(afterCraft.explorationSpells?.[0].expiresMinute, 13);
+    assert.equal(cast({ spell: "hallucinatory_terrain", slotLevel: 7, explorationSpell: { ...scene("the orchard"), construction: {
+      spell: "hallucinatory_terrain", appearance: "a shallow pond",
+    } } }).ok, true);
+    assert.equal(cast({ spell: "magic_circle", slotLevel: 4, explorationSpell: { ...scene("the cellar floor"), componentAvailable: true, construction: {
+      spell: "magic_circle", creatureTypes: ["fey", "fiend"], reversed: true,
+    } } }).ok, true);
+    assert.equal(cast({ spell: "passwall", explorationSpell: { ...scene("the plaster wall"), construction: {
+      spell: "passwall", material: "plaster", widthFeet: 5, heightFeet: 8, depthFeet: 20,
+    } } }).ok, true);
+    const current = (await table(host.token)).play.progress;
+    const timed = (spell: string) => current.explorationSpells!.find((effect) => effect.spell === spell)!;
+    assert.equal(timed("magic_circle").expiresMinute! - current.activityMinutes!, 120);
+    assert.equal(timed("passwall").expiresMinute! - current.activityMinutes!, 60);
+    assert.ok(timed("hallucinatory_terrain").checkDc);
+
+    const sanctum = { ...scene("the map room"), construction: {
+      spell: "private_sanctum" as const, cubeFeet: 200, protections: ["teleportation" as const, "sensors" as const],
+    } };
+    assert.equal(cast({ spell: "private_sanctum", slotLevel: 5, explorationSpell: {
+      ...sanctum, construction: { ...sanctum.construction, cubeFeet: 201 },
+    } }).ok, false);
+    assert.equal(cast({ spell: "private_sanctum", explorationSpell: sanctum, slotLevel: 5 }).ok, true);
+    let play = getCampaignPlay(host.state.campaign.id);
+    function recast(day: number) {
+      const progress = { ...campaignProgress(play), elapsedMinutes: day * 1440 + 100, activityMinutes: 0 };
+      const result = resolveExplorationCast({ ...play, progress }, prepared, SPELLS.private_sanctum, sanctum, 5);
+      assert.ok(result.ok);
+      play = { ...play, progress: result.progress };
+      return result;
+    }
+    assert.equal(recast(0).sanctumDays, 1);
+    assert.equal(recast(1).sanctumDays, 2);
+    assert.equal(recast(3).sanctumDays, 1);
+    for (let day = 4; day < 367; day++) recast(day);
+    const permanent = recast(367);
+    assert.equal(permanent.sanctumDays, 365);
+    assert.equal(permanent.effect?.expiresMinute, null);
+    assert.deepEqual(permanent.progress.sanctumRenewals, []);
+    saveCampaignPlay(host.state.campaign.id, play);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(copy.status, 201, JSON.stringify(copy.body));
+    const restored = (copy.body as SessionResponse).state.play.progress.explorationSpells?.find(({ spell }) => spell === "private_sanctum");
+    assert.equal(restored?.expiresMinute, null);
+  });
+
+  it("enforces exploration spell options and preserves sensor moves, wards, and private divination outcomes", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A sealed observatory", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { updateCharacter } = await import("../src/db");
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const { playerToolEvent } = await import("@dnd/shared");
+    const { recoverLongRestSupplies } = await import("@dnd/rules-engine");
+    const addCaster = async (name: string, className: "cleric" | "wizard", spells: string[]) => {
+      const joined = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const result = await api("POST", "/api/table/characters", {
+        token: joined.token, body: { name, className, ancestry: "Human" },
+      });
+      assert.equal(result.status, 200);
+      const { character } = awardXp(result.body as Character, 100000);
+      updateCharacter(character);
+      assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+        token: joined.token, body: { spells },
+      })).status, 200);
+      const state = await table(joined.token);
+      const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, character.id));
+      return { character, tools, cast: tools.cast_spell.resolve };
+    };
+    const cleric = await addCaster("Ada", "cleric", [
+      "commune", "divination", "detect_evil_and_good", "create_or_destroy_water", "legend_lore",
+    ]);
+    const wizard = await addCaster("Ren", "wizard", ["sending", "arcane_eye", "detect_thoughts", "disguise_self", "true_seeing"]);
+    const scene = (target: string) => ({ target, sceneConfirmed: true as const });
+    const expectPrivate = (result: object, field: string, value: unknown) => {
+      assert.ok(field in result);
+      assert.deepEqual((result as Record<string, unknown>)[field], value);
+      assert.ok(!Object.hasOwn(playerToolEvent({ name: "cast_spell", input: {}, result }).result as object, field));
+    };
+    t.mock.method(Math, "random", () => 0);
+
+    const communion = { ...scene("the Watcher"), ritual: true, questions: ["Is the observatory occupied?"] };
+    assert.equal(cleric.cast({ spell: "commune", explorationSpell: { ...communion, questions: ["A?", "B?", "C?", "D?"] } }).ok, false);
+    assert.ok(!("communeSilent" in cleric.cast({ spell: "commune", explorationSpell: communion })));
+    expectPrivate(cleric.cast({ spell: "commune", explorationSpell: communion }), "communeSilent", true);
+    const omen = { ...scene("entering the observatory tomorrow"), ritual: true, componentAvailable: true, questions: ["What lies ahead?"] };
+    assert.ok(!("divinationReading" in cleric.cast({ spell: "divination", explorationSpell: omen })));
+    expectPrivate(cleric.cast({ spell: "divination", explorationSpell: omen }), "divinationReading", "A broken key.");
+    const rested = recoverLongRestSupplies((await table(host.token)).characters.find(({ name }) => name === "Ada")!);
+    assert.equal(rested.supplies?.communeCasts, undefined);
+    assert.equal(rested.supplies?.divinationCasts, undefined);
+
+    assert.equal(cleric.cast({ spell: "legend_lore", explorationSpell: scene("the bronze telescope") }).ok, false);
+    assert.equal(cleric.cast({ spell: "legend_lore", explorationSpell: { ...scene("the bronze telescope"), componentAvailable: true } }).ok, true);
+    const water = { ...scene("the open cistern"), water: { mode: "create" as const, gallons: 20 } };
+    assert.equal(cleric.cast({ spell: "create_or_destroy_water", explorationSpell: water }).ok, false);
+    const filled = cleric.cast({ spell: "create_or_destroy_water", slotLevel: 2, explorationSpell: water });
+    assert.ok(filled.ok && /20 gallons/.test(filled.summary));
+    assert.equal(cleric.cast({ spell: "detect_evil_and_good", explorationSpell: scene("the vault") }).ok, true);
+
+    const sending = { ...scene("the lighthouse keeper"), sending: { message: "Light the beacon at dusk.", otherPlane: true } };
+    assert.equal(ExplorationSpellCastSchema.safeParse({ ...sending,
+      sending: { ...sending.sending, message: Array(26).fill("word").join(" ") } }).success, false);
+    expectPrivate(wizard.cast({ spell: "sending", explorationSpell: sending }), "sendingDelivered", false);
+    expectPrivate(wizard.cast({ spell: "sending", explorationSpell: { ...sending, sending: { ...sending.sending, otherPlane: false } } }),
+      "sendingDelivered", true);
+
+    assert.equal(wizard.cast({ spell: "disguise_self", explorationSpell: scene("a courier in a green cloak") }).ok, true);
+    const reading = wizard.cast({ spell: "detect_thoughts", explorationSpell: { ...scene("the doorkeeper"), thoughtFocus: "surface" } });
+    assert.ok(reading.ok);
+    const detective = (await table(host.token)).play.progress.explorationSpells?.find(({ spell }) => spell === "detect_thoughts");
+    assert.ok(detective?.checkDc);
+    const probe = wizard.tools.probe_detect_thoughts.resolve;
+    const probing = { effectId: detective.id, sceneConfirmed: true as const };
+    const failedSave = probe({ ...probing, wisdomSaveModifier: 0 });
+    assert.ok(failedSave.ok && "ended" in failedSave && failedSave.ended === false);
+    assert.ok(!cleric.tools.probe_detect_thoughts.resolve({ ...probing, wisdomSaveModifier: 20 }).ok);
+    const successfulSave = probe({ ...probing, wisdomSaveModifier: 20 });
+    assert.ok(successfulSave.ok && "ended" in successfulSave && successfulSave.ended === true);
+    assert.equal(probe({ ...probing, wisdomSaveModifier: 20 }).ok, false);
+
+    const sight = { ...scene("Ren"), wardTargetId: wizard.character.id };
+    assert.equal(wizard.cast({ spell: "true_seeing", explorationSpell: sight }).ok, false);
+    assert.equal(wizard.cast({ spell: "true_seeing", explorationSpell: { ...sight, componentAvailable: true } }).ok, true);
+    assert.equal(wizard.cast({ spell: "arcane_eye", explorationSpell: scene("the lintel") }).ok, true);
+    const journal = (await table(host.token)).play.progress;
+    const eye = journal.explorationSpells?.find(({ spell }) => spell === "arcane_eye");
+    assert.ok(eye);
+    const move = { kind: "move-arcane-eye", revision: journal.revision, effectId: eye.id, destination: "the far window", pathConfirmed: true };
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: { ...move, feet: 31 } })).status, 400);
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: { ...move, feet: 15 } })).status, 200);
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: { ...move, feet: 15 } })).status, 409);
+    const follow = { effectId: eye.id, destination: "the window ledge", feet: 5, pathConfirmed: true as const };
+    assert.equal(cleric.tools.move_arcane_eye.resolve(follow).ok, false);
+    assert.equal(wizard.tools.move_arcane_eye.resolve(follow).ok, true);
+    const afterMove = await table(host.token);
+    assert.deepEqual(afterMove.characters.find(({ name }) => name === "Ren")?.slotsUsed, [1, 1, 2, 1, 0, 1]);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state;
+    const restoredEye = copy.play.progress.explorationSpells?.find(({ spell }) => spell === "arcane_eye");
+    assert.equal(restoredEye?.target, "the window ledge");
+    assert.equal(restoredEye?.expiresMinute, eye.expiresMinute);
+    assert.equal(copy.play.progress.explorationSpells?.find(({ spell }) => spell === "true_seeing")?.wardTargetId,
+      copy.characters.find(({ name }) => name === "Ren")?.id);
+  });
+
+  it("restores a hero ward and carries it into a structured encounter", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A watchtower", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const owner = (await api("POST", "/api/join", {
+      body: { code: host.state.campaign.joinCode, name: "Ada" },
+    })).body as SessionResponse;
+    const created = await api("POST", "/api/table/characters", {
+      token: owner.token, body: { name: "Ada", className: "wizard", ancestry: "Human" },
+    });
+    assert.equal(created.status, 200);
+    const { updateCharacter } = await import("../src/db");
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const { character } = awardXp(created.body as Character, 355000);
+    updateCharacter(character);
+    assert.equal((await api("POST", `/api/table/characters/${character.id}/prepared-spells`, {
+      token: owner.token, body: { spells: ["mind_blank", "foresight"] },
+    })).status, 200);
+    const state = await table(owner.token);
+    const cast = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, character.id)).cast_spell.resolve;
+    const explorationSpell = { target: "Ada", sceneConfirmed: true as const, wardTargetId: character.id };
+    assert.equal(cast({ spell: "mind_blank", explorationSpell: { ...explorationSpell, wardTargetId: "unknown" } }).ok, false);
+    assert.equal(cast({ spell: "mind_blank", explorationSpell }).ok, true);
+    assert.equal(cast({ spell: "foresight", explorationSpell }).ok, true);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = restored.body as SessionResponse;
+    const [hero] = copy.state.characters;
+    assert.notEqual(hero.id, character.id);
+    assert.deepEqual(copy.state.play.progress.explorationSpells?.map(({ wardTargetId }) => wardTargetId), [hero.id, hero.id]);
+    await startSession(copy.token);
+    const started = await api("POST", "/api/table/combat/start", { token: copy.token, body: {
+      monsters: [{ kind: "goblin", count: 1 }], surprise: { heroIds: [hero.id], monsterIndices: [] },
+    } });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    const fighter = (await table(copy.token)).combat?.combatants.find(({ id }) => id === hero.id);
+    assert.ok(fighter);
+    assert.equal(fighter.surprised, undefined);
+    assert.deepEqual(fighter.timedEffects?.map(({ spell }) => spell), ["mind_blank", "foresight"]);
+  });
+
+  it("tracks divinations and senses while keeping Augury's random reading private", async (t) => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A vault on a river island", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const { updateCharacter } = await import("../src/db");
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const { playerToolEvent } = await import("@dnd/shared");
+    const addCaster = async (name: string, className: "wizard" | "cleric", spells: string[]) => {
+      const { token } = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token, body: { name, className, ancestry: "Human" },
+      });
+      assert.equal(created.status, 200);
+      const { character } = awardXp(created.body as Character, 100000);
+      updateCharacter(character);
+      const prepared = await api("POST", `/api/table/characters/${character.id}/prepared-spells`, { token, body: { spells } });
+      assert.equal(prepared.status, 200);
+      const state = await table(token);
+      return buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, character.id)).cast_spell.resolve;
+    };
+    const cleric = await addCaster("Ada", "cleric", [
+      "augury", "find_traps", "locate_object", "clairvoyance", "tongues", "locate_creature", "find_the_path",
+    ]);
+    const wizard = await addCaster("Ren", "wizard", ["knock", "nondetection"]);
+    const augury = { spell: "augury" as const, explorationSpell: { target: "opening the vault now", ritual: true, componentAvailable: true } };
+    t.mock.method(Math, "random", () => 0);
+    const first = cleric(augury);
+    assert.ok(first.ok && !("auguryReading" in first));
+    const second = cleric(augury);
+    assert.ok(second.ok && "auguryReading" in second && second.auguryReading === "weal");
+    assert.ok(!Object.hasOwn(playerToolEvent({ name: "cast_spell", input: augury, result: second }).result as object, "auguryReading"));
+
+    const scene = (target: string) => ({ target, sceneConfirmed: true as const });
+    assert.equal(cleric({ spell: "find_traps", explorationSpell: scene("the vault entrance") }).ok, true);
+    assert.equal(wizard({ spell: "knock", explorationSpell: scene("the vault door") }).ok, true);
+    assert.equal(cleric({ spell: "locate_object", explorationSpell: scene("the vault key") }).ok, true);
+    const sensor = { spell: "clairvoyance" as const, explorationSpell: { ...scene("the far side of the door"), componentAvailable: true } };
+    assert.equal(cleric(sensor).ok, false);
+    assert.equal(cleric({ ...sensor, explorationSpell: { ...sensor.explorationSpell, sense: "seeing", ritual: true } }).ok, false);
+    assert.equal(cleric({ ...sensor, explorationSpell: { ...sensor.explorationSpell, sense: "seeing" } }).ok, true);
+    let snapshot = await table(host.token);
+    const progress = snapshot.play.progress;
+    assert.equal(progress.activityMinutes, 32);
+    assert.deepEqual(progress.explorationSpells?.map(({ spell, sense }) => [spell, sense]), [["clairvoyance", "seeing"]]);
+    const effectId = progress.explorationSpells![0].id;
+    assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: {
+      kind: "switch-clairvoyance-sense", revision: progress.revision, effectId, sense: "hearing",
+    } })).status, 200);
+    snapshot = await table(host.token);
+    assert.equal(snapshot.play.progress.explorationSpells?.[0].sense, "hearing");
+    assert.equal(snapshot.play.progress.explorationSpells?.[0].expiresMinute, progress.explorationSpells![0].expiresMinute);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    assert.equal((imported.body as SessionResponse).state.play.progress.explorationSpells?.[0].sense, "hearing");
+    assert.equal(cleric({ spell: "locate_creature", explorationSpell: scene("the ferryman") }).ok, true);
+    assert.equal(cleric({ spell: "find_the_path", explorationSpell: { ...scene("the island vault"), componentAvailable: true } }).ok, true);
+    assert.equal(cleric({ spell: "tongues", explorationSpell: scene("Ada") }).ok, true);
+    assert.equal(wizard({ spell: "nondetection", explorationSpell: scene("Ren") }).ok, false);
+    assert.equal(wizard({ spell: "nondetection", explorationSpell: { ...scene("Ren"), componentAvailable: true } }).ok, true);
+    snapshot = await table(host.token);
+    assert.deepEqual(snapshot.play.progress.explorationSpells?.map(({ spell }) => spell), ["find_the_path", "tongues", "nondetection"]);
+    assert.equal(snapshot.characters.find(({ name }) => name === "Ada")?.supplies?.auguryCasts, 2);
+  });
+
+  it("uses the Life Domain spells and scene magic through combat, exploration, and backups", async () => {
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A chapel at a ford", tone: "heroic" },
+    })).body as SessionResponse;
+    await startSession(host.token);
+    const join = async (name: string, className: "cleric" | "fighter") => {
+      const { token } = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
+      assert.equal(created.status, 200);
+      return { token, character: created.body as Character };
+    };
+    const priest = await join("Alba", "cleric");
+    const patient = await join("Mira", "fighter");
+    const { updateCharacter, saveCombat } = await import("../src/db");
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const { character } = awardXp(priest.character, 225000);
+    const corpse: Character = { ...patient.character, hp: 0, life: { status: "dead" } };
+    updateCharacter({ ...character, divineDomain: "life" });
+    updateCharacter(corpse);
+    const prepare = await api("POST", `/api/table/characters/${character.id}/prepared-spells`, { token: priest.token,
+      body: { spells: ["resurrection", "true_resurrection", "speak_with_dead", "remove_curse", "greater_restoration", "dispel_magic", "water_walk"] } });
+    assert.equal(prepare.status, 200);
+    const initial = await table(priest.token);
+    const initiative = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: initial.characters, monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift() ?? 0 });
+    saveCombat(host.state.campaign.id, combat);
+    const action = (body: object) => api("POST", "/api/table/combat/actions", {
+      token: priest.token, body: { ...body, turnId: combatTurn(combat).id },
+    });
+    const revivify = { kind: "revivify", targetId: corpse.id, revival: { minutesSinceDeath: 2, confirmed: true } };
+    assert.equal((await action(revivify)).status, 409);
+    assert.equal((await action({ ...revivify, revival: { minutesSinceDeath: 1, confirmed: true } })).status, 200);
+    assert.equal((await table(priest.token)).characters.find(({ id }) => id === corpse.id)?.hp, 1);
+
+    const currentCombat = (await table(priest.token)).combat!;
+    saveCombat(host.state.campaign.id, { ...currentCombat, turn: { ...combatTurn(currentCombat), action: null } });
+    assert.equal((await action({ kind: "spell", spell: "freedom_of_movement", targetId: corpse.id })).status, 200);
+    const afterFreedom = (await table(priest.token)).combat!;
+    assert.ok(afterFreedom.combatants.find(({ id }) => id === corpse.id)?.timedEffects?.some(({ spell }) => spell === "freedom_of_movement"));
+    saveCombat(host.state.campaign.id, { ...afterFreedom, turn: { ...combatTurn(afterFreedom), action: null } });
+    assert.equal((await action({ kind: "spiritual-weapon", moving: false })).status, 200);
+    const combatBackup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: combatBackup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    assert.ok((restored.body as SessionResponse).state.combat?.combatants.some(({ spiritualWeapon }) => spiritualWeapon));
+
+    saveCombat(host.state.campaign.id, null);
+    updateCharacter(corpse);
+    const state = await table(priest.token);
+    const ctx = createToolContext(state.campaign, state.players, state.characters, state.me, character.id);
+    const cast = buildTools(ctx).cast_spell.resolve;
+    const startMinute = state.play.progress.activityMinutes ?? 0;
+    assert.equal(cast({ spell: "raise_dead", targetId: corpse.id, revival: { minutesSinceDeath: 14401, confirmed: true } }).ok, false);
+    assert.equal(cast({ spell: "raise_dead", targetId: corpse.id, revival: { minutesSinceDeath: 14400, confirmed: true } }).ok, true);
+    let after = await table(priest.token);
+    assert.equal(after.play.progress.activityMinutes, startMinute + 60);
+    assert.equal(after.characters.find(({ id }) => id === corpse.id)?.supplies?.resurrectionPenalty, 4);
+    const repeatRevival = async (spell: "resurrection" | "true_resurrection") => {
+      updateCharacter(corpse);
+      const snapshot = await table(priest.token);
+      const context = createToolContext(snapshot.campaign, snapshot.players, snapshot.characters, snapshot.me, character.id);
+      assert.equal(buildTools(context).cast_spell.resolve({ spell, targetId: corpse.id,
+        revival: { minutesSinceDeath: 60000, confirmed: true } }).ok, true);
+      return (await table(priest.token)).characters.find(({ id }) => id === corpse.id);
+    };
+    assert.equal((await repeatRevival("resurrection"))?.hp, corpse.maxHp);
+    assert.equal((await repeatRevival("true_resurrection"))?.supplies?.resurrectionPenalty, undefined);
+
+    assert.equal(cast({ spell: "speak_with_dead", explorationSpell: { target: "a dead guard", sceneConfirmed: true } }).ok, false);
+    assert.equal(cast({ spell: "speak_with_dead", explorationSpell: {
+      target: "a dead guard", sceneConfirmed: true, questions: ["Who held the key?"],
+    } }).ok, true);
+    assert.equal(cast({ spell: "remove_curse", explorationSpell: { target: "a cursed book", sceneConfirmed: true } }).ok, true);
+    assert.equal(cast({ spell: "greater_restoration", explorationSpell: {
+      target: "Mira's curse", sceneConfirmed: true, componentAvailable: true,
+    } }).ok, true);
+    assert.equal(cast({ spell: "water_walk", explorationSpell: { target: "the ford", ritual: true, recipients: ["Alba"] } }).ok, true);
+    after = await table(priest.token);
+    const effect = after.play.progress.explorationSpells?.find(({ spell }) => spell === "water_walk")!;
+    const dispelled = cast({ spell: "dispel_magic", slotLevel: 4, explorationSpell: {
+      target: "the ford", effectId: effect.id, sceneConfirmed: true,
+    } });
+    assert.ok(dispelled.ok && /Water Walk ends/.test(dispelled.summary));
+    assert.equal((await table(priest.token)).play.progress.explorationSpells?.length, 0);
+  });
+
   it("records higher-level rituals, validates their targets, and restores their effects from a backup", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A flooded woodland", tone: "heroic" },

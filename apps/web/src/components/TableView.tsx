@@ -750,7 +750,8 @@ export default function TableView({ session, onLeave }: Props) {
   const resistanceAvailable = Boolean(combat && pendingReaction?.kind === "save" &&
     rollCantripSource(combat, pendingReaction.targetId, "resistance"));
   const ownsReaction = reactionTarget?.playerId === state.me.id;
-  const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
+   const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
+     : pendingReaction?.kind === "counterspell" ? "Counterspell"
     : pendingReaction?.kind === "opportunity" ? (pendingReaction.hit ? "Opportunity attack hits" : "Opportunity attack") : "Your reaction";
   const editingCharacter = editingCharacterId
     ? (state.characters.find(
@@ -1073,10 +1074,11 @@ export default function TableView({ session, onLeave }: Props) {
   const combatDialog = !paused && !resolving && combat && !damagePrompt && (pendingReaction && reactionTarget && ownsReaction ? (
     <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}
       onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
-      <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} difficulty={difficulty}
+      <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} combat={combat} difficulty={difficulty}
         auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
         resistanceAvailable={resistanceAvailable}
-         attackerName={currentLabel ?? "The monster"} isOwner disabled={combatInputDisabled}
+         attackerName={(("attackerId" in pendingReaction) && combat?.combatants.find(({ id }) => id === pendingReaction.attackerId)?.name) ||
+           currentLabel || "The monster"} isOwner disabled={combatInputDisabled}
         onRespond={(input) => void respondToReaction(input)} />
     </PromptDialog>
   ) : isMyTurn && pendingAttack && current?.inspiration ? (
@@ -1730,7 +1732,9 @@ export default function TableView({ session, onLeave }: Props) {
                 auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
                 resistanceAvailable={resistanceAvailable}
                 difficulty={difficulty}
-                 attackerName={currentLabel ?? "The monster"}
+                 combat={combat ?? undefined}
+                 attackerName={(("attackerId" in pendingReaction) && combat?.combatants.find(({ id }) => id === pendingReaction.attackerId)?.name) ||
+                    currentLabel || "The monster"}
                 isOwner={ownsReaction}
                 disabled={paused || resolving || busy}
                 onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))}
@@ -1876,6 +1880,7 @@ export default function TableView({ session, onLeave }: Props) {
                      <CombatActionsPanel
                        key={heroTurnKey}
                        character={myCharacter}
+                       party={state.characters}
                        combat={combat}
                        planning={!hasCombatTurn}
                        hasPlan={hasTurnPlan}

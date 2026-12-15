@@ -7,6 +7,7 @@ import {
   campaignProgress,
   characterSupplies,
   explorationSource,
+  isExplorationSpellActive,
   type CampaignPlay,
   type CampaignProgress,
   type CampaignProgressCommand,
@@ -17,6 +18,15 @@ import {
 import { SPELLS, damageHero, gearName, hasHalflingLuck, heroDifficultyClass, lifeAtZero, protectionAuraFor, rollDice, savingThrow, savingThrowModifier } from "@dnd/rules-engine";
 import { newId } from "./db";
 import { resolveExplorationConcentration } from "./exploration-spells";
+import { activateSceneWard } from "./construction-spells";
+import { activateTravelEffect } from "./travel-spells";
+import { resolveInfluenceAction } from "./influence-spells";
+import { keepsPhysicalResult, resolveEnvironmentAction } from "./environment-spells";
+import { resolvePlanarAction, secretChestLoss, settleSecretChests } from "./planar-spells";
+import { consumeEndurance, resolveRecoveryAction } from "./recovery-spells";
+import { resolveSceneMagicAction } from "./scene-magic";
+import { breakJournalFocus, resolveSummonJournal } from "./summon-journal";
+import { undeadSummon } from "@dnd/rules-engine";
 
 function changeInventory(party: Character[], input: { recipientId: string; item: string; quantity: number }, operation: "add" | "remove") {
   const recipient = party.find(({ id }) => id === input.recipientId);
@@ -62,10 +72,14 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
     return { ok: false, error: "Campaign progress changed. Try again with the latest journal." };
   }
   const progress = { ...current, revision: current.revision + 1 };
+  let chestLosses = "";
   const expireSpells = () => {
     const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
     if (!Number.isSafeInteger(now)) return false;
-    progress.explorationSpells = progress.explorationSpells?.filter(({ expiresMinute }) => expiresMinute > now);
+    progress.explorationSpells = progress.explorationSpells?.filter((effect) => isExplorationSpellActive(effect, now));
+    const chests = settleSecretChests(progress.explorationSpells, now);
+    progress.explorationSpells = chests.effects;
+    if (chests.lost.length) chestLosses = ` ${chests.lost.map(secretChestLoss).join(" ")}`;
     return true;
   };
   switch (command.kind) {
@@ -86,19 +100,88 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         progress.travelledPaths = [...current.travelledPaths, { from, to }];
       }
       const duration = command.minutes ? ` after ${command.minutes} min of travel` : "";
-      return { ok: true, progress, log: `**Travel.** The party arrives at ${area.name}${duration}.` };
+      return { ok: true, progress, log: `**Travel.** The party arrives at ${area.name}${duration}.${chestLosses}` };
     }
     case "advance-time": {
       progress.activityMinutes = (current.activityMinutes ?? 0) + command.minutes;
       if (!expireSpells()) return { ok: false, error: "Campaign time limit reached." };
-      return { ok: true, progress, log: `**Time passes.** ${command.minutes} ${command.minutes === 1 ? "minute" : "minutes"}.` };
+      return { ok: true, progress, log: `**Time passes.** ${command.minutes} ${command.minutes === 1 ? "minute" : "minutes"}.${chestLosses}` };
     }
     case "end-exploration-spell": {
       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
       if (!effect) return { ok: false, error: "Choose an active exploration spell." };
-      progress.explorationSpells = current.explorationSpells?.filter(({ id }) => id !== effect.id);
-      return { ok: true, progress, log: `**Spell ends.** ${SPELLS[effect.spell].name} (${effect.target}).` };
+      if (effect.spell === "secret_chest") return { ok: false as const, error: "End a Secret Chest using its linked replica controls." };
+       if (effect.spell === "heroes_feast") return { ok: false as const, error: "Heroes’ Feast benefits end when their duration expires." };
+       if (effect.memoryCommitted) return { ok: false as const, error: "Restore the true memory with Remove Curse or Greater Restoration." };
+       if (effect.summonsHostile || undeadSummon(effect.spell)) return { ok: false as const, error: "An uncontrolled creature or undead servant does not disappear on dismissal." };
+       const ended = breakJournalFocus(effect);
+      progress.explorationSpells = current.explorationSpells?.flatMap((entry) => entry.id === effect.id ? ended : [entry]);
+       if (ended.length) return { ok: true, progress, log: `**${SPELLS[effect.spell].name}.** Concentration ends and the creature becomes hostile.` };
+       const label = keepsPhysicalResult(effect.spell) ? "Result removed from journal" : "Spell ends";
+       return { ok: true, progress, log: `**${label}.** ${SPELLS[effect.spell].name} (${effect.target}).` };
     }
+    case "switch-clairvoyance-sense": {
+      const now = current.elapsedMinutes + (current.activityMinutes ?? 0);
+      const effect = current.explorationSpells?.find((entry) =>
+        entry.id === command.effectId && entry.spell === "clairvoyance" && isExplorationSpellActive(entry, now));
+      if (!effect?.sense || effect.sense === command.sense) {
+        return { ok: false, error: "Choose the other sense on an active Clairvoyance sensor." };
+      }
+      progress.explorationSpells = current.explorationSpells?.map((entry) => entry.id === effect.id
+        ? { ...entry, sense: command.sense } : entry);
+      return { ok: true, progress, log: `**Clairvoyance.** The sensor at ${effect.target} switches to ${command.sense}.` };
+    }
+    case "move-arcane-eye": {
+      const now = current.elapsedMinutes + (current.activityMinutes ?? 0);
+      const effect = current.explorationSpells?.find((entry) =>
+        entry.id === command.effectId && entry.spell === "arcane_eye" && isExplorationSpellActive(entry, now));
+      if (!effect || !party.some(({ id, hp }) => id === effect.casterId && hp > 0)) {
+        return { ok: false, error: "Choose an active Arcane Eye with a conscious caster." };
+      }
+      progress.explorationSpells = current.explorationSpells?.map((entry) =>
+        entry.id === effect.id ? { ...entry, target: command.destination } : entry);
+      return { ok: true, progress, log: `**Arcane Eye.** The eye moves ${command.feet} ft to ${command.destination}.` };
+    }
+    case "trigger-magic-mouth":
+    case "speak-arcane-lock-password":
+      return activateSceneWard(current, command);
+    case "tree-stride-step":
+    case "wind-walk-form":
+      return activateTravelEffect(current, command);
+     case "trigger-programmed-illusion":
+       return resolveInfluenceAction(current, command);
+     case "enchantment-event": {
+       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+       const caster = party.find(({ id, hp, supplies }) => id === effect?.casterId && hp > 0 && !supplies?.contactMadness);
+       return resolveInfluenceAction(current, command, caster?.id);
+     }
+     case "scene-magic-event": {
+       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+       const result = resolveSceneMagicAction(current, command, party.find(({ id }) => id === effect?.casterId));
+       return result.ok ? { ...result, toolEvent: {
+         name: "resolve_scene_magic", input: command, result: { sceneMagicOutcome: result.detail },
+       } } : result;
+     }
+     case "summon-journal": {
+       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+       return resolveSummonJournal(current, command, party.find(({ id }) => id === effect?.casterId));
+     }
+    case "toggle-mansion":
+    case "record-demiplane-contents": {
+      const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+      if (command.kind === "toggle-mansion" && !party.some(({ id, hp }) => id === effect?.casterId && hp > 0)) {
+        return { ok: false as const, error: "A conscious caster must operate the mansion's portal." };
+      }
+      return resolveEnvironmentAction(current, command, { host: true });
+    }
+    case "operate-secret-chest": {
+      const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+      const caster = party.find(({ id, hp, supplies }) => id === effect?.casterId && hp > 0 && !supplies?.contactMadness);
+      return resolvePlanarAction(current, command, caster?.id);
+    }
+    case "eat-goodberry":
+    case "change-companion":
+      return resolveRecoveryAction(current, command, party, { host: true });
     case "add-quest": {
       if (current.quests.length >= MAX_CAMPAIGN_QUESTS) {
         return { ok: false, error: "The journal has reached its quest limit." };
@@ -190,7 +273,11 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         const aura = target.hp > 0 ? protectionAuraFor(target)?.bonus ?? 0 : 0;
         const save = savingThrow({ modifier: savingThrowModifier(target, "dex") + aura, dc, lucky: hasHalflingLuck(target.lineage) });
         const damage = save.success ? null : rollDice(hazard.damageDice, 6);
-         if (damage) character = damageHero(target, damage.total);
+         if (damage) {
+           const protection = target.hp > 0 ? consumeEndurance(progress, target.id, damage.total) : { progress, absorbed: 0 };
+           progress.explorationSpells = protection.progress.explorationSpells;
+           character = damageHero(target, damage.total - protection.absorbed);
+         }
          const concentration = damage && character ? resolveExplorationConcentration(progress, character, damage.total) : undefined;
          if (concentration) progress.explorationSpells = concentration.progress.explorationSpells;
          detail = ` ${target.name} ${save.success ? "succeeds on" : "fails"} a DC ${save.dc} Dexterity save (${save.total})${damage ? ` and takes ${damage.total} damage` : ""}.`;

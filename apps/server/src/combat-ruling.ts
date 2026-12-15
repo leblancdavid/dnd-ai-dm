@@ -95,11 +95,12 @@ export function resolveCombatRuling(
     dc = heroDifficultyClass(input.dc, difficulty);
     if (input.kind === "check") {
       const modifier = skill ? skillCheckModifier(character, skill, actor)
-        : (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + jackOfAllTradesBonus(character);
+         : (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
+           jackOfAllTradesBonus(character) - (character.supplies?.resurrectionPenalty ?? 0);
       const minimumFace = skill ? reliableTalentMinimum(character, skill) : undefined;
       roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability), minimumFace, lucky: hasHalflingLuck(character.lineage) });
     } else if (!automaticallyFailsCombatSave(actor, ability)) {
-      roll = combatSavingThrow(combat, actor, { modifier: savingThrowModifier(character, ability, actor) + auraOfProtectionBonus(combat, actor),
+       roll = combatSavingThrow(combat, actor, { ability, modifier: savingThrowModifier(character, ability, actor) + auraOfProtectionBonus(combat, actor),
         dc, mode: combatSaveMode(actor, ability), lucky: hasHalflingLuck(character.lineage) });
     }
     success = roll?.success ?? false;

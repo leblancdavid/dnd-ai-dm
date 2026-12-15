@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLASS_NAMES, CharacterSuppliesSchema, type Character, type Combatant, type CombatState } from "@dnd/shared";
+import { CLASS_NAMES, CharacterSuppliesSchema, type Character, type Combatant, type CombatState, type SustainedSpellInput } from "@dnd/shared";
 import {
   ABILITY_SCORE_MAX,
   abilityCheck,
@@ -15,9 +15,14 @@ import {
   chooseMartialTraining,
   canEquipArmor,
   domainSpellsFor,
+  dispelCreature,
+  dispelArea,
+  escapeWithFreedom,
   healingRollAmount,
   lifeDivineStrikeDice,
   resolveAllocatedHealing,
+  resolveSpiritualWeapon,
+  resolveSustainedSpell,
   walkingSpeedFor,
   weaponCriticalThreshold,
   resolveRolledAttack,
@@ -82,11 +87,25 @@ import {
   removeCombatant,
   resolveAmbush,
   resolveMonsterTurn,
+  resolveCounterspellReaction,
+  resolveTeleport,
+  applyAreaHazards,
+  applyMovementHazards,
+  escapeIrresistibleDance,
+  moveMoonbeam,
+  canReact,
+  isCombatTarget,
+  huntersMarkTargets,
+  mirrorImageTarget,
+  resolveHarm,
+  spendBonusAction,
+  spendHasteAction,
   venomSleepTargets,
   wakeCreature,
   resolveManeuver,
   resolveShieldReaction,
   resolveSpellBurst,
+  windWallDeflects,
   resolveBattlefieldSpell,
   resolveConditionSpell,
   resolveEntangleEscape,
@@ -203,6 +222,126 @@ const character: Character = {
   backstory: "",
   createdAt: new Date(0).toISOString(),
 };
+
+describe("sustained combat spells", () => {
+  function encounter(className: Character["className"], spell: SustainedSpellInput["spell"], zoneId = "middle") {
+    const caster: Character = { ...character, className, level: 15, preparedSpells: [spell], hp: 30, maxHp: 80 };
+    const combat = startCombat({ characters: [caster], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0) });
+    const target = { ...combat.combatants.find(({ kind }) => kind === "monster")!, zoneId };
+    const state = { ...combat, combatants: combat.combatants.map((actor) => actor.id === target.id ? target : actor) };
+    const resolve = (input: Omit<SustainedSpellInput, "spell">, ready = state, rng: Rng = () => 0) =>
+      resolveSustainedSpell(ready, caster, { spell, ...input }, () => 0, rng);
+    const later = (ready: CombatState): CombatState => ({
+      ...ready, round: ready.round + 1, turn: { id: "later", action: null, bonusSpell: false },
+    });
+    return { caster, state, target, resolve, later };
+  }
+
+  it("evokes Flame Blade as a bonus action and re-evokes a released blade without a slot", () => {
+    const { target, resolve, later } = encounter("druid", "flame_blade");
+    const cast = resolve({ step: "cast", slotLevel: 4 });
+    if (!cast.ok) throw new Error(cast.error);
+    expect(cast.caster?.slotsUsed[3]).toBe(1);
+    expect(cast.state.turn?.bonusSpell).toBe(true);
+    const hit = resolve({ step: "use", targetId: target.id }, cast.state, seq(0.8, 0, 0, 0, 0));
+    if (!hit.ok) throw new Error(hit.error);
+    expect(hit.state.combatants.find(({ id }) => id === target.id)?.hp).toBe(target.hp - 4);
+    const released = resolve({ step: "release-blade" }, hit.state);
+    if (!released.ok) throw new Error(released.error);
+    expect(resolve({ step: "use", targetId: target.id }, later(released.state)).ok).toBe(false);
+    const evoked = resolve({ step: "evoke-blade" }, later(released.state));
+    expect(evoked.ok && evoked.caster).toBeUndefined();
+  });
+
+  it("heals through Vampiric Touch and repeats Arcane Sword from its own zone", () => {
+    const touch = encounter("wizard", "vampiric_touch");
+    const first = touch.resolve({ step: "cast", targetId: touch.target.id }, touch.state, seq(0.8, 0.5, 0.5, 0.5));
+    if (!first.ok) throw new Error(first.error);
+    expect(first.state.combatants.find(({ id }) => id === touch.caster.id)?.hp).toBe(36);
+    const repeat = touch.resolve({ step: "use", targetId: touch.target.id }, touch.later(first.state), seq(0.8, 0, 0, 0));
+    expect(repeat.ok && repeat.caster).toBeUndefined();
+    const sword = encounter("wizard", "arcane_sword", "enemy");
+    expect(sword.resolve({ step: "cast", zoneId: "middle" }).ok).toBe(false);
+    const cast = sword.resolve({ step: "cast", zoneId: "middle", componentConfirmed: true });
+    if (!cast.ok) throw new Error(cast.error);
+    const slash = sword.resolve({ step: "use", zoneId: "enemy", targetId: sword.target.id }, sword.later(cast.state), seq(0.8, 0, 0, 0));
+    if (!slash.ok) throw new Error(slash.error);
+    expect(slash.state.combatants.find(({ id }) => id === sword.target.id)?.hp).toBe(sword.target.hp - 3);
+    expect(slash.state.turn?.bonusActionUsed).toBe(true);
+  });
+
+  it("tracks a dropped Heat Metal object and prevents repeating damage on the casting turn", () => {
+    const { target, resolve, later } = encounter("druid", "heat_metal");
+    const cast = resolve({ step: "cast", targetId: target.id, metal: { name: "Sword", worn: false } });
+    if (!cast.ok) throw new Error(cast.error);
+    expect(cast.summary).toMatch(/dropped/);
+    expect(resolve({ step: "use" }, cast.state).ok).toBe(false);
+    const repeat = resolve({ step: "use" }, later(cast.state));
+    if (!repeat.ok) throw new Error(repeat.error);
+    expect(repeat.state.combatants.find(({ id }) => id === target.id)?.hp).toBe(target.hp - 2);
+    expect(repeat.caster).toBeUndefined();
+  });
+
+  it("repeats Call Lightning with its storm bonus and Sunbeam with a fresh line", () => {
+    const lightning = encounter("druid", "call_lightning");
+    expect(lightning.resolve({ step: "cast", zoneId: "enemy" }).ok).toBe(false);
+    const cast = lightning.resolve({ step: "cast", zoneId: "enemy", slotLevel: 4, skyConfirmed: true, stormy: true });
+    if (!cast.ok) throw new Error(cast.error);
+    expect(cast.state.combatants.find(({ id }) => id === lightning.target.id)?.hp).toBe(lightning.target.hp - 5);
+    const bolt = lightning.resolve({ step: "use", zoneId: "middle" }, lightning.later(cast.state));
+    if (!bolt.ok) throw new Error(bolt.error);
+    expect(bolt.state.combatants.find(({ id }) => id === lightning.target.id)?.hp).toBe(lightning.target.hp - 10);
+    expect(bolt.caster).toBeUndefined();
+
+    const beam = encounter("wizard", "sunbeam");
+    const flash = beam.resolve({ step: "cast", zoneId: "enemy" });
+    if (!flash.ok) throw new Error(flash.error);
+    const victim = flash.state.combatants.find(({ id }) => id === beam.target.id)!;
+    expect(victim.hp).toBe(beam.target.hp - 6);
+    expect(combatConditions(victim)).toContain("blinded");
+    const pass = advanceTurn(advanceTurn(flash.state, () => 0).state, () => 0).state;
+    expect(combatConditions(pass.combatants.find(({ id }) => id === beam.target.id)!)).not.toContain("blinded");
+    expect(beam.resolve({ step: "use", zoneId: "exit" }, pass).ok).toBe(true);
+  });
+
+  it("handles Flaming Sphere rams, Gust of Wind start-of-turn pushes, and Blink's return", () => {
+    const sphere = encounter("druid", "flaming_sphere", "enemy");
+    const cast = sphere.resolve({ step: "cast", zoneId: "middle" });
+    if (!cast.ok) throw new Error(cast.error);
+    const ram = sphere.resolve({ step: "use", zoneId: "enemy", targetId: sphere.target.id }, sphere.later(cast.state));
+    if (!ram.ok) throw new Error(ram.error);
+    const finish = advanceTurn(advanceTurn(ram.state, () => 0).state, () => 0).state;
+    expect(finish.combatants.find(({ id }) => id === sphere.target.id)?.hp).toBe(sphere.target.hp - 4);
+
+    const wind = encounter("druid", "gust_of_wind");
+    const line = wind.resolve({ step: "cast", zoneId: "enemy" });
+    if (!line.ok) throw new Error(line.error);
+    const gust = advanceTurn(line.state, () => 0);
+    expect(gust.state.combatants.find(({ id }) => id === wind.target.id)?.zoneId).toBe("enemy");
+    expect(gust.areaEvents?.[0]?.summary).toMatch(/pushed 5 ft/);
+
+    const blink = encounter("wizard", "blink");
+    const blinking = blink.resolve({ step: "cast" });
+    if (!blinking.ok) throw new Error(blinking.error);
+    const vanished = advanceTurn(blinking.state, () => 0.75);
+    expect(vanished.outcome).toBe("ongoing");
+    expect(isCombatTarget(vanished.state.combatants.find(({ id }) => id === blink.caster.id)!)).toBe(false);
+    const returned = advanceTurn(vanished.state, () => 0);
+    expect(isCombatTarget(returned.state.combatants.find(({ id }) => id === blink.caster.id)!)).toBe(true);
+  });
+
+  it("remembers Eyebite saves after the sickened effect ends", () => {
+    const { target, resolve } = encounter("wizard", "eyebite");
+    const cast = resolve({ step: "cast", targetId: target.id, eyebite: "sickened" });
+    if (!cast.ok) throw new Error(cast.error);
+    const victim = cast.state.combatants.find(({ id }) => id === target.id)!;
+    expect(combatAttackMode(victim, null)).toBe("disadvantage");
+    const later = advanceTurn(advanceTurn(cast.state, () => 0).state, () => 0.99).state;
+    expect(combatConditions(later.combatants.find(({ id }) => id === target.id)!)).not.toContain("sickened");
+    expect(resolve({ step: "use", targetId: target.id, eyebite: "asleep" }, later).ok).toBe(false);
+  });
+});
 
 describe("SRD character builds", () => {
   it("costs a point-buy spread before ancestry bonuses", () => {
@@ -347,6 +486,354 @@ describe("Spell pools, wards, and roll effects", () => {
   });
 });
 
+describe("combat spell effects", () => {
+  function combat() {
+    return startCombat({ characters: [character], monsters: [{ kind: "goblin", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0) });
+  }
+
+  it("spends Haste independently and enforces lethargy through the target's next turn", () => {
+    const state = combat();
+    const [hero, goblin] = state.combatants;
+    const effect = resolveConditionSpell(state, hero, SPELLS.haste, [hero], 15, () => 0, 0, seq(0))!;
+    const target = effect.state.combatants[0];
+    expect(combatArmorClass(effect.state, target)).toBe(hero.ac + 2);
+    expect(combatSaveMode(target, "dex")).toBe("advantage");
+    const action = spendHasteAction(combatTurn(effect.state));
+    expect(action.ok && action.turn.action).toBeNull();
+    expect(action.ok && spendHasteAction(action.turn).ok).toBe(false);
+    const stopped = reconcileSpellConditions({ ...effect.state, combatants: [{ ...target, concentration: undefined }, goblin] });
+    expect(remainingMovement(stopped, stopped.combatants[0])).toBe(0);
+    const next = advanceTurn(advanceTurn(stopped, seq(0)).state, seq(0)).state;
+    expect(canTakeCombatAction(next.combatants[0])).toBe(false);
+    const after = advanceTurn(next, seq(0)).state;
+    expect(canTakeCombatAction(after.combatants[0])).toBe(true);
+  });
+
+  it("applies Slow's defenses and reaction limits, then removes the effect on a successful repeat save", () => {
+    const state = combat();
+    const [hero, goblin] = state.combatants;
+    const effect = resolveConditionSpell(state, hero, SPELLS.slow, [goblin], 15, () => 0, 0, seq(0))!;
+    const slowed = effect.state.combatants[1];
+    expect(combatArmorClass(effect.state, slowed)).toBe(goblin.ac - 2);
+    expect(canReact(slowed)).toBe(false);
+    const acting = advanceTurn(effect.state, seq(0)).state;
+    expect(combatTurn(acting).slowed).toBe(true);
+    expect(spendBonusAction({ ...combatTurn(acting), action: "other" }).ok).toBe(false);
+    const recovered = advanceTurn(acting, seq(0.99));
+    expect(recovered.conditionSaves?.[0]?.save.success).toBe(true);
+    expect(canReact(recovered.state.combatants[1])).toBe(true);
+  });
+
+  it("redirects the attack before prompting for Shield and leaves spell damage unrelated to attacks unchanged", () => {
+    const state = combat();
+    const [hero, goblin] = state.combatants;
+    const target = { ...hero, mirrorImage: { duplicates: 3, armorClass: 10, expiresRound: 11 } };
+    const next = { ...state, turnIndex: 1, combatants: [target, goblin] };
+    expect(mirrorImageTarget(next, goblin, target, seq(0))).toBeUndefined();
+    const redirected = resolveMonsterTurn(next, seq(0.99), () => "shield")!;
+    expect(redirected.state.pendingShield).toBeUndefined();
+    expect(redirected.state.combatants[0].mirrorImage?.duplicates).toBe(2);
+    expect(redirected.state.combatants[0].hp).toBe(hero.hp);
+    expect(resolveCombatDamage(target, 1, false, seq(0), "fire", next).target.mirrorImage?.duplicates).toBe(3);
+  });
+
+  it("preserves banished creatures and caps Harm without removing temporary hit points twice", () => {
+    const state = combat();
+    const [hero, goblin] = state.combatants;
+    const effect = resolveConditionSpell(state, hero, SPELLS.banishment, [goblin], 15, () => 0, 0, seq(0))!;
+    expect(isCombatTarget(effect.state.combatants[1])).toBe(false);
+    expect(combatOutcome(effect.state)).toBe("ongoing");
+    const returned = reconcileSpellConditions({ ...effect.state, combatants: [hero, effect.state.combatants[1]] });
+    expect(isCombatTarget(returned.combatants[1])).toBe(true);
+    const hit = resolveHarm(state, { ...goblin, temporaryHp: { amount: 3 } }, 40, true, seq(0));
+    expect(hit.target).toMatchObject({ hp: 1, maxHp: 1 });
+    expect(hit.target.temporaryHp).toBeUndefined();
+    expect(reconcileSpellConditions({ ...state, round: 601, combatants: [hero, hit.target] }).combatants[1].maxHp).toBe(goblin.maxHp);
+  });
+
+  it("carries the journal wards into initiative and restricts moving a mark to a later turn", () => {
+    const state = startCombat({ characters: [character], monsters: [{ kind: "goblin", count: 2 }],
+      surprise: { heroIds: [character.id], monsterIndices: [] }, rng: seq(0, 0.99, 0, 0),
+      heroWards: [{ heroId: character.id, spell: "foresight", rounds: 40 }, { heroId: character.id, spell: "mind_blank", rounds: 40 }] });
+    const [hero, marked, enemy] = state.combatants;
+    expect(hero.surprised).toBeUndefined();
+    expect(combatSaveMode(hero, "wis")).toBe("advantage");
+    expect(resolveCombatDamage(hero, 20, false, seq(0), "psychic", state).target.hp).toBe(hero.hp);
+    const ranger = { ...hero, concentration: { id: "mark", spell: "hunters_mark" as const, targetId: marked.id,
+      expiresRound: 601, saveModifier: 0 }, huntersMarkTurnId: combatTurn(state).id };
+    expect(huntersMarkTargets({ ...state, combatants: [ranger, { ...marked, hp: 0 }, enemy] }, ranger)).toEqual([]);
+    expect(huntersMarkTargets({ ...state, turn: { ...combatTurn(state), id: "next" },
+      combatants: [ranger, { ...marked, hp: 0 }, enemy] }, ranger).map(({ id }) => id)).toEqual([enemy.id]);
+  });
+});
+
+describe("Teleport", () => {
+  it("automatically reaches a known permanent circle or the location of a recent associated object", () => {
+    for (const familiarity of ["permanent circle", "associated object"] as const) {
+      expect(resolveTeleport(familiarity, seq(0))).toMatchObject({ outcome: "on target", damageRolls: [] });
+    }
+  });
+
+  it("rerolls a mishap and calculates the off-target distance and bearing independently", () => {
+    const result = resolveTeleport("very familiar", seq(0, 0, 0.5, 0.99, 0.13, 0.4, 0.2, 0.25));
+    expect(result).toMatchObject({ outcome: "off target", rolls: [1, 14], percent: 15, direction: "east",
+      damageRolls: [{ expression: "3d10", total: 17 }] });
+    expect(resolveTeleport("false destination", seq(0.5))).toMatchObject({ outcome: "similar area", rolls: [51] });
+  });
+});
+
+describe("persistent battlefield spells", () => {
+  const caster: Character = { ...character, className: "wizard", level: 15, hp: 100, maxHp: 100,
+    abilities: { ...character.abilities, int: 20, wis: 20 } };
+  const layout = {
+    partyStart: "party", enemyStart: "crossing",
+    zones: [{ id: "party", name: "Party" }, { id: "crossing", name: "Crossing" },
+      { id: "bank", name: "Bank" }, { id: "far", name: "Far bank" }],
+    paths: [{ from: "party", to: "crossing", feet: 20 }, { from: "crossing", to: "bank", feet: 10 }, { from: "bank", to: "far", feet: 20 }],
+  };
+  function setup() {
+    const state = startCombat({ characters: [caster], monsters: [{ kind: "ogre", count: 1 }], layout, rng: seq(0.99, 0) });
+    const [hero, foe] = state.combatants;
+    return { ...state, combatants: [hero, { ...foe, hp: 220, maxHp: 220 }] };
+  }
+
+  it("restrains and damages with Black Tentacles, and checks Sleet Storm footing and concentration independently", () => {
+    const state = setup();
+    const foe = state.combatants[1];
+    const tentacles = resolveBattlefieldSpell(state, caster, SPELLS.black_tentacles, 4, "crossing", () => 0, seq(0))!;
+    const started = advanceTurn(tentacles.state, () => 0);
+    expect(started.areaEvents?.[0]).toMatchObject({ damage: 3, spell: "black_tentacles" });
+    const bound = started.state.combatants[1];
+    expect(combatConditions(bound)).toContain("restrained");
+    expect(applyAreaHazards(started.state, foe.id, "start", () => 0.99).events[0]).toMatchObject({ damage: 18, save: undefined });
+    expect(resolveEntangleEscape(started.state, bound, 2, seq(0.99), "black_tentacles", "dex")).toMatchObject({ ok: true, success: true });
+
+    const sleet = resolveBattlefieldSpell(state, caster, SPELLS.sleet_storm, 3, "bank", () => 20, seq(0.99))!;
+    expect(zoneObscured(sleet.state, "crossing")).toBe(true);
+    expect(sleet.targets.every(({ targetId }) => targetId !== foe.id)).toBe(true);
+    const concentrating = { ...sleet.state, combatants: [sleet.state.combatants[0], { ...foe, concentration: {
+      id: "foe-focus", targetId: foe.id, spell: "blur" as const, expiresRound: 10, saveModifier: 0,
+    } }] };
+    const hit = applyAreaHazards(concentrating, foe.id, "start", seq(0.99, 0));
+    expect(hit.events[0]?.summary).toContain("keeps their footing and loses concentration");
+    expect(hit.state.combatants[1].concentration).toBeUndefined();
+  });
+
+  it("validates a wall path and distinguishes its initial, hot-side, cover, and movement effects", () => {
+    const state = setup();
+    const [hero, foe] = state.combatants;
+    const place = (spell: typeof SPELLS[keyof typeof SPELLS], additionalZones: string[], hotZones?: string[]) =>
+      resolveBattlefieldSpell(state, caster, spell, spell.level, "crossing", () => 0, () => 0,
+        undefined, { additionalZones, hotZones });
+    expect(place(SPELLS.wall_of_fire, ["far"])).toBeNull();
+    expect(place(SPELLS.wall_of_fire, [], ["far"])).toBeNull();
+    const wall = place(SPELLS.wall_of_fire, [], ["bank"])!;
+    expect(wall.targets[0]).toMatchObject({ damage: 5 });
+    expect(canSeeCombatant(wall.state, hero, { ...foe, zoneId: "bank" })).toBe(false);
+    const onHotSide = { ...wall.state, combatants: [wall.state.combatants[0], { ...wall.state.combatants[1], zoneId: "bank" }] };
+    expect(applyAreaHazards(onHotSide, foe.id, "end", () => 0).events[0]).toMatchObject({ damage: 5, save: undefined });
+    expect(applyAreaHazards(onHotSide, foe.id, "start", seq(0)).events).toEqual([]);
+    const blades = place(SPELLS.blade_barrier, ["bank"])!;
+    expect(blades.targets).toEqual([]);
+    expect(encounterCoverBonus(blades.state, hero, { ...foe, zoneId: "far" })).toBe(5);
+    const thorns = place(SPELLS.wall_of_thorns, [])!;
+    expect(thorns.targets[0]?.summary).toContain("piercing");
+    expect(applyAreaHazards(thorns.state, foe.id, "end", seq(0)).events[0]?.summary).toContain("slashing");
+    expect(encounterDestinations(thorns.state, hero).find(({ zoneId }) => zoneId === "crossing")?.moveCost).toBe(80);
+    const wind = place(SPELLS.wind_wall, [])!;
+    expect(wind.targets[0]?.summary).toContain("bludgeoning");
+    expect(windWallDeflects(wind.state, hero, { ...foe, zoneId: "bank" }, "Shortbow")).toBe(true);
+    expect(windWallDeflects(wind.state, hero, { ...foe, zoneId: "bank" }, "Rock")).toBe(false);
+  });
+
+  it("spends a guardian's damage budget and resolves overlapping meteors only once", () => {
+    const state = setup();
+    const [hero, foe] = state.combatants;
+    expect(resolveBattlefieldSpell(state, caster, SPELLS.guardian_of_faith, 4, "crossing", () => 0, seq(0))).toBeNull();
+    const guardian = resolveBattlefieldSpell(state, caster, SPELLS.guardian_of_faith, 4, "bank", () => 0, seq(0))!;
+    expect(guardian.targets).toEqual([]);
+    const position = (combat: CombatState, zoneId: string) => ({
+      ...combat, combatants: combat.combatants.map((actor) => actor.id === foe.id ? { ...actor, zoneId } : actor),
+    });
+    let guarded = guardian.state;
+    for (let hit = 1; hit <= 3; hit++) {
+      const fresh = { ...guarded, turn: { ...combatTurn(guarded), hazardEntries: undefined } };
+      const entry = applyMovementHazards(fresh, position(fresh, hit % 2 ? "bank" : "crossing"), 10, false, seq(0));
+      expect(entry.events[0]?.damage).toBe(20);
+      if (hit < 3) expect(entry.state.spellAreas?.[0]?.guardianDamageDealt).toBe(hit * 20);
+      guarded = entry.state;
+    }
+    expect(guarded.spellAreas).toEqual([]);
+
+    expect(resolveSpellBurst(state, caster, SPELLS.fire_storm, "party", 7, () => 0, seq(0), undefined,
+      { additionalZones: ["far"] })).toBeNull();
+    const storm = resolveSpellBurst(state, caster, SPELLS.fire_storm, "crossing", 7, () => 0, () => 0, undefined,
+      { additionalZones: ["bank"] })!;
+    expect(storm.results.map(({ targetId, damage }) => [targetId, damage])).toEqual([[foe.id, 7]]);
+    const swarm = resolveSpellBurst(state, caster, SPELLS.meteor_swarm, "party", 9, () => 0, () => 0, undefined,
+      { additionalZones: ["crossing", "bank", "far"] })!;
+    expect(swarm.results.map(({ targetId, damage }) => [targetId, damage])).toEqual([[hero.id, 40], [foe.id, 40]]);
+    expect(swarm.damageParts.map(({ type }) => type)).toEqual(["fire", "bludgeoning"]);
+  });
+
+  it("halves the selected Fire Shield damage type and retaliates against a monster melee hit", () => {
+    const state = setup();
+    const [hero, foe] = state.combatants;
+    const shielded = { ...hero, timedEffects: [{ spell: "fire_shield" as const, shieldResistance: "cold" as const,
+      sourceId: hero.id, expiresRound: 101 }] };
+    const melee = { ...state, turnIndex: 1, turn: undefined, combatants: [shielded, { ...foe, zoneId: hero.zoneId }] };
+    expect(resolveCombatDamage(shielded, 12, false, seq(0), "cold", melee).damage).toBe(6);
+    expect(resolveCombatDamage(shielded, 12, false, seq(0), "fire", melee).damage).toBe(12);
+    const attack = resolveMonsterTurn(melee, () => 0.99)!;
+    expect(attack.log).toContain("Fire Shield deals 16 fire damage");
+    expect(attack.state.combatants.find(({ id }) => id === foe.id)?.hp).toBe(204);
+  });
+
+  it("does not deal Moonbeam damage on placement and applies first entry only once per turn", () => {
+    const state = setup();
+    const cast = resolveBattlefieldSpell(state, caster, SPELLS.moonbeam, 4, "crossing", () => 0, seq(0))!;
+    assertDamageFree(cast.state, state);
+    expect(encounterIllumination(cast.state, "crossing")).toBe("dim");
+    const [hero, foe] = cast.state.combatants;
+    expect(moveMoonbeam(cast.state, hero, "bank").ok).toBe(false);
+    const onStart = advanceTurn(cast.state, () => 0);
+    expect(onStart.areaEvents?.[0]).toMatchObject({ spell: "moonbeam", targetId: foe.id, damage: 4 });
+    const later = advanceTurn(onStart.state, seq(0)).state;
+    const moved = moveMoonbeam(later, later.combatants[0], "bank");
+    if (!moved.ok) throw new Error(moved.error);
+    assertDamageFree(moved.state, later);
+    const position = (combat: CombatState, zoneId: string) => ({
+      ...combat, combatants: combat.combatants.map((actor) => actor.id === foe.id ? { ...actor, zoneId } : actor),
+    });
+    const entered = applyMovementHazards(moved.state, position(moved.state, "bank"), 10, false, () => 0);
+    expect(entered.events[0]?.damage).toBe(4);
+    const left = applyMovementHazards(entered.state, position(entered.state, "crossing"), 10, false, seq(0));
+    const reentered = applyMovementHazards(left.state, position(left.state, "bank"), 10, false, seq(0));
+    expect(reentered.events).toEqual([]);
+  });
+
+  it("uses the area for Web restraint and releases it when the target escapes or leaves", () => {
+    const state = setup();
+    const cast = resolveBattlefieldSpell(state, caster, SPELLS.web, 2, "crossing", () => 0, seq(0))!;
+    expect(combatConditions(cast.state.combatants[1])).not.toContain("restrained");
+    const started = advanceTurn(cast.state, seq(0)).state;
+    const trapped = started.combatants[1];
+    expect(combatConditions(trapped)).toContain("restrained");
+    expect(remainingMovement(started, trapped)).toBe(0);
+    const escaped = resolveEntangleEscape(started, trapped, 5, seq(0.99), "web");
+    expect(escaped.ok && escaped.success).toBe(true);
+    expect(escaped.ok && escaped.state.spellAreas?.[0].spell).toBe("web");
+    const shoved = reconcileSpellConditions({ ...started, combatants: [started.combatants[0], { ...trapped, zoneId: "far" }] });
+    expect(combatConditions(shoved.combatants[1])).not.toContain("restrained");
+  });
+
+  it("distinguishes cloud timing, movement, and the damage caused by walking through spikes", () => {
+    const state = setup();
+    for (const spell of [SPELLS.insect_plague, SPELLS.incendiary_cloud]) {
+      const cast = resolveBattlefieldSpell(state, caster, spell, spell.level, "bank", () => 20, seq(0))!;
+      expect(cast.targets.some(({ targetId }) => targetId === state.combatants[1].id)).toBe(true);
+      const start = applyAreaHazards(cast.state, state.combatants[1].id, "start", seq(0));
+      expect(start.events).toEqual([]);
+      expect(applyAreaHazards(cast.state, state.combatants[1].id, "end", seq(0)).events[0]?.spell).toBe(spell.key);
+    }
+    const cloud = resolveBattlefieldSpell(state, caster, SPELLS.cloudkill, 5, "crossing", () => 0, seq(0))!;
+    assertDamageFree(cloud.state, state);
+    const onStart = advanceTurn(cloud.state, () => 0);
+    expect(onStart.areaEvents?.[0]).toMatchObject({ spell: "cloudkill", damage: 5 });
+    expect(advanceTurn(onStart.state, seq(0)).state.spellAreas?.[0].originId).toBe("bank");
+    const spikes = resolveBattlefieldSpell(state, caster, SPELLS.spike_growth, 2, "bank", () => 0, seq(0))!.state;
+    const [hero, foe] = spikes.combatants;
+    const moved = { ...spikes, combatants: [hero, { ...foe, zoneId: "bank" }] };
+    expect(applyMovementHazards(spikes, moved, 10, false, () => 0).events[0]).toMatchObject({ damage: 4 });
+    expect(applyMovementHazards(spikes, moved, 10, true, seq(0)).events).toEqual([]);
+  });
+
+  it("follows the Spirit Guardians caster and spends a Stinking Cloud victim's action", () => {
+    const state = setup();
+    const [hero, foe] = state.combatants;
+    const guardians = resolveBattlefieldSpell(state, caster, SPELLS.spirit_guardians, 3, "party", () => 0, seq(0),
+      { guardianDamageType: "necrotic" })!.state;
+    const moved = reconcileSpellConditions({ ...guardians, combatants: [{ ...guardians.combatants[0], zoneId: "bank" }, foe] });
+    expect(moved.spellAreas?.[0].originId).toBe("bank");
+    expect(remainingMovement(moved, moved.combatants[1])).toBe(Math.floor((foe.speed ?? 40) / 2));
+    const tick = applyAreaHazards(moved, foe.id, "start", seq(0));
+    expect(tick.events[0]).toMatchObject({ spell: "spirit_guardians", summary: expect.stringContaining("necrotic") });
+    const exempt = resolveBattlefieldSpell(state, caster, SPELLS.spirit_guardians, 3, "party", () => 0, seq(0),
+      { exemptIds: [foe.id] })!.state;
+    const near = reconcileSpellConditions({ ...exempt, combatants: [{ ...exempt.combatants[0], zoneId: "bank" }, foe] });
+    expect(applyAreaHazards(near, foe.id, "start", seq(0)).events).toEqual([]);
+    const cloud = resolveBattlefieldSpell(state, caster, SPELLS.stinking_cloud, 3, "crossing", () => 0, seq(0))!;
+    const start = advanceTurn(cloud.state, seq(0)).state;
+    expect(combatTurn(start)).toMatchObject({ action: "other", retching: true });
+    expect(resolveMonsterTurn(start, seq(0))?.action).toBeNull();
+    expect(hero.hp).toBe(caster.hp);
+  });
+
+  it("rolls the nightmare on the target's turn and only ends the dance when its action save succeeds", () => {
+    const state = setup();
+    const [hero, foe] = state.combatants;
+    const killer = resolveConditionSpell(state, hero, SPELLS.phantasmal_killer, [foe], 17, () => 0, 0, seq(0))!;
+    assertDamageFree(killer.state, state);
+    const start = advanceTurn(killer.state, () => 0);
+    expect(start.areaEvents?.[0]).toMatchObject({ spell: "phantasmal_killer", damage: 4 });
+    const dance = resolveConditionSpell(state, hero, SPELLS.irresistible_dance, [foe], 17, () => 0, 0, seq(0))!;
+    const dancing = advanceTurn(dance.state, seq(0)).state;
+    const affected = dancing.combatants[1];
+    expect(remainingMovement(dancing, affected)).toBe(0);
+    expect(combatSaveMode(affected, "dex")).toBe("disadvantage");
+    const escaped = escapeIrresistibleDance(dancing, affected, 0, seq(0.99));
+    expect(escaped.ok && escaped.success).toBe(true);
+    expect(escaped.ok && escaped.state.combatants[0].concentration).toBeUndefined();
+  });
+
+  function assertDamageFree(result: CombatState, initial: CombatState) {
+    expect(result.combatants.map(({ hp }) => hp)).toEqual(initial.combatants.map(({ hp }) => hp));
+  }
+});
+
+describe("Counterspell", () => {
+  const wizard: Character = { ...character, className: "wizard", level: 9, hp: 60, maxHp: 60, preparedSpells: ["counterspell"],
+    abilities: { ...character.abilities, int: 16 }, slotsUsed: [] };
+  const second = { ...wizard, id: "second-wizard", name: "Second wizard" };
+  const layout = encounterLayout("close-quarters");
+
+  it("lets the next eligible hero respond after a pass and spends both slots exactly once on success", () => {
+    const combat = startCombat({ characters: [wizard, second], monsters: [{ kind: "cult_fanatic", count: 1 }],
+      layout, rng: seq(0, 0, 0.99) });
+    const asked = resolveMonsterTurn(combat, seq(0), undefined, undefined, undefined, undefined, () => true)!;
+    const pending = asked.state.pendingReaction;
+    expect(pending).toMatchObject({ kind: "counterspell", targetId: wizard.id, spell: "hold_person", slotLevel: 2 });
+    expect(asked.state.combatants[0].monsterSlotsUsed).toBeUndefined();
+    const passed = resolveCounterspellReaction(asked.state, wizard, undefined, seq(0), () => true)!;
+    expect(passed.state.pendingReaction).toMatchObject({ kind: "counterspell", targetId: second.id, declined: [wizard.id] });
+    expect(passed.state.pendingReaction?.id).not.toBe(pending?.id);
+    expect(passed.state.combatants.find(({ id }) => id === wizard.id)?.reactionSpent).toBeUndefined();
+    const interrupted = resolveCounterspellReaction(passed.state, second, 3, seq(0))!;
+    expect(interrupted.counterspell).toMatchObject({ interrupted: true });
+    expect(interrupted.updatedCountercaster?.slotsUsed[2]).toBe(1);
+    expect(interrupted.state.combatants[0].monsterSlotsUsed).toEqual([0, 1]);
+    expect(interrupted.state.combatants[0].concentration).toBeUndefined();
+    expect(interrupted.state.combatants.find(({ id }) => id === second.id)?.reactionSpent).toBe(true);
+    expect(interrupted.state.combatants[interrupted.state.turnIndex].id).toBe(wizard.id);
+  });
+
+  it("uses DC 10 plus the incoming slot and resumes the same area spell on a failure", () => {
+    const combat = startCombat({ characters: [wizard], monsters: [{ kind: "mage", count: 1 }], layout, rng: seq(0, 0.99) });
+    const [mage, hero] = combat.combatants;
+    const state = { ...combat, combatants: [{ ...mage, monsterSlotsUsed: [3, 3, 3, 3] }, hero] };
+    const asked = resolveMonsterTurn(state, seq(0), undefined, undefined, undefined, undefined, () => true)!;
+    expect(asked.state.pendingReaction).toMatchObject({ kind: "counterspell", spell: "cone_of_cold", slotLevel: 5 });
+    const failed = resolveCounterspellReaction(asked.state, wizard, 3, seq(0))!;
+    expect(failed.counterspell).toMatchObject({ interrupted: false, check: { dc: 15, total: 4 } });
+    expect(failed.spell?.spell).toBe("cone_of_cold");
+    expect(failed.state.combatants[0].monsterSlotsUsed).toEqual([3, 3, 3, 3, 1]);
+    const matching = resolveCounterspellReaction(asked.state, wizard, 5, seq(0))!;
+    expect(matching.counterspell).toMatchObject({ interrupted: true });
+    expect(matching.counterspell?.check).toBeUndefined();
+  });
+});
+
 describe("Life Domain and restorative spells", () => {
   const cleric: Character = { ...character, className: "cleric", divineDomain: "life", level: 17,
     abilities: { ...character.abilities, wis: 16, dex: 8, str: 10 }, maxHp: 100, hp: 10 };
@@ -363,7 +850,10 @@ describe("Life Domain and restorative spells", () => {
       equipment: { items: ["chain_mail"], armor: "chain_mail", weapon: null } } };
     expect(walkingSpeedFor(armored)).toBe(20);
     expect(walkingSpeedFor({ ...armored, lineage: { key: "hill_dwarf" } })).toBe(25);
-    expect(domainSpellsFor(cleric).map(({ key }) => key)).toEqual(["bless", "cure_wounds", "lesser_restoration", "beacon_of_hope", "death_ward", "mass_cure_wounds"]);
+    expect(domainSpellsFor(cleric).map(({ key }) => key)).toEqual([
+      "bless", "cure_wounds", "lesser_restoration", "spiritual_weapon", "beacon_of_hope", "revivify",
+      "death_ward", "freedom_of_movement", "mass_cure_wounds", "raise_dead",
+    ]);
     const prepared = prepareSpells(cleric, ["bless", "guiding_bolt"]);
     if (!prepared.ok) throw new Error(prepared.error);
     expect(prepared.character.preparedSpells).toEqual(["guiding_bolt"]);
@@ -409,6 +899,82 @@ describe("Life Domain and restorative spells", () => {
     if (!mass.ok) throw new Error(mass.error);
     expect(mass.targets[0]).toMatchObject({ recovered: 26, cleared: ["blinded", "deafened"] });
     expect(mass.blessedHealer).toBe(11);
+  });
+
+  it("casts Spiritual Weapon once and spends only a bonus action on later strikes", () => {
+    const layout = encounterLayout("close-quarters");
+    const combat = { ...setup(), layout };
+    const [caster, , enemy] = combat.combatants;
+    combat.combatants = combat.combatants.map((actor) => ({ ...actor, zoneId: actor.kind === "pc" ? layout.partyStart : layout.enemyStart }));
+    const cast = resolveSpiritualWeapon(combat, cleric, {
+      moving: false, slotLevel: 4, zoneId: layout.enemyStart, targetId: enemy.id,
+    }, seq(0.99, 0, 0, 0, 0));
+    if (!cast.ok || !cast.caster) throw new Error("Spiritual Weapon cast failed");
+    expect(cast.caster.slotsUsed[3]).toBe(1);
+    expect(cast.damage?.count).toBe(4);
+    expect(cast.state.turn?.bonusSpell).toBe(true);
+    expect(resolveSpiritualWeapon(cast.state, cast.caster, { moving: true }).ok).toBe(false);
+    const second = { ...cast.state, round: 2, turn: { ...combatTurn(cast.state), action: "leveled-spell" as const, bonusSpell: false } };
+    const swung = resolveSpiritualWeapon(second, cast.caster, { moving: true, targetId: enemy.id }, seq(0.9, 0, 0));
+    if (!swung.ok) throw new Error(swung.error);
+    expect(swung.caster).toBeUndefined();
+    expect(swung.state.turn?.bonusActionUsed).toBe(true);
+    expect(swung.state.combatants.find(({ id }) => id === caster.id)?.spiritualWeapon?.expiresRound).toBe(11);
+  });
+
+  it("protects movement from spell conditions and lets a grappled hero spend five feet to escape", () => {
+    const combat = setup();
+    const [caster, , enemy] = combat.combatants;
+    const restrained = applySpellCondition(caster, { spell: "hold_person", sourceId: enemy.id, condition: "paralyzed" });
+    const protectedActor = applyTimedEffect(restrained, "freedom_of_movement", caster.id, 601);
+    expect(combatConditions(protectedActor)).not.toContain("paralyzed");
+    const grappled: Combatant = { ...protectedActor, conditions: ["grappled"],
+      grapple: { sourceId: enemy.id, escapeDc: 12, reach: 5, restrains: false, slowsMovement: true } };
+    const state = { ...combat, combatants: [grappled, ...combat.combatants.slice(1)] };
+    const escaped = escapeWithFreedom(state, grappled);
+    expect(escaped?.combatants[0].grapple).toBeUndefined();
+    expect(escaped?.turn?.movementSpent).toBe(5);
+    expect(escaped?.turn?.action).toBeNull();
+  });
+
+  it("checks against actual upcast levels and leaves the other recipients of a dispelled ward intact", () => {
+    const combat = setup();
+    const [caster, patient, enemy] = combat.combatants;
+    const concentration = { id: "bless", spell: "bless" as const, targetId: patient.id, expiresRound: 11, saveModifier: 2, slotLevel: 5 };
+    const blessed = (actor: Combatant) => applySpellCondition(actor, {
+      spell: "bless", sourceId: caster.id, concentrationId: concentration.id, slotLevel: 5, condition: "blessed",
+    });
+    const state = { ...combat, combatants: [{ ...blessed(caster), concentration }, blessed(patient), enemy] };
+    const failed = dispelCreature(state, cleric, patient.id, 3, seq(0));
+    expect(failed.outcomes[0]).toMatchObject({ ended: false, check: { dc: 15 } });
+    const success = dispelCreature(state, cleric, patient.id, 5, seq(0));
+    expect(success.outcomes[0]).toMatchObject({ ended: true });
+    expect(success.state.combatants[1].spellConditions).toBeUndefined();
+    expect(success.state.combatants[0].concentration?.targetId).toBe(caster.id);
+  });
+
+  it("ends concentration when a positioned area is dispelled", () => {
+    const layout = encounterLayout("close-quarters");
+    const combat = startCombat({ characters: [cleric], monsters: [{ kind: "ogre", count: 1 }], layout, rng: seq(0.99, 0) });
+    const resolved = resolveBattlefieldSpell(combat, cleric, SPELLS.fog_cloud, 4, layout.partyStart, () => 0)!;
+    const area = resolved.state.spellAreas![0];
+    const result = dispelArea(resolved.state, cleric, area, 4, seq(0));
+    if (!result.ok) throw new Error(result.error);
+    expect(result.outcome).toMatchObject({ ended: true, spell: "fog_cloud" });
+    expect(result.state.spellAreas?.length ?? 0).toBe(0);
+    expect(result.state.combatants[0].concentration).toBeUndefined();
+  });
+
+  it("applies resurrection recovery to checks, saves, and attack rolls and reduces it on a long rest", () => {
+    const recovering = { ...cleric, supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0, resurrectionPenalty: 4 } };
+    expect(skillCheckModifier(recovering, "perception")).toBe(skillCheckModifier(cleric, "perception") - 4);
+    expect(savingThrowModifier(recovering, "wis")).toBe(savingThrowModifier(cleric, "wis") - 4);
+    expect(characterWeapon(recovering).attackBonus).toBe(characterWeapon(cleric).attackBonus - 4);
+    expect(spellAttackBonus(recovering)).toBe(spellAttackBonus(cleric)! - 4);
+    expect(recoverLongRestSupplies(recovering).supplies?.resurrectionPenalty).toBe(3);
+    expect(rollDeathSave({ ...recovering, hp: 0 }, seq(0.55))).toMatchObject({
+      natural: 12, roll: { modifier: -4 }, target: { life: { status: "dying", failures: 1 } },
+    });
   });
 });
 
@@ -2541,6 +3107,19 @@ describe("supplies and tactical effects", () => {
     const hero = combat.combatants.find(({ kind }) => kind === "pc")!;
     expect(canSeeCombatant(combat, hero, stalker)).toBe(false);
     expect(canSeeCombatant(combat, sphinx, stalker)).toBe(true);
+  });
+
+  it("lets a journaled True Seeing ward bypass invisibility and Mirror Image", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "invisible_stalker", count: 1 }],
+      heroWards: [{ heroId: character.id, spell: "true_seeing", rounds: 600 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0) });
+    const [hero, stalker] = combat.combatants;
+    expect(hero.timedEffects).toMatchObject([{ spell: "true_seeing", expiresRound: 601 }]);
+    expect(canSeeCombatant(combat, hero, stalker)).toBe(true);
+    const image = { ...stalker, conditions: [], mirrorImage: { duplicates: 3, armorClass: 12, expiresRound: 11 } };
+    expect(mirrorImageTarget(combat, hero, image, seq(0.99))).toBeUndefined();
+    const unwarded = { ...hero, timedEffects: undefined };
+    expect(mirrorImageTarget(combat, unwarded, image, seq(0.99))).toBeDefined();
   });
 
   it("aims a storm giant’s Lightning Strike at a distant group and rolls separate saves", () => {
