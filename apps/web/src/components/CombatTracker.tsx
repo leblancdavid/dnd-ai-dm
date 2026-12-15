@@ -91,6 +91,7 @@ export default function CombatTracker({
           );
           const concentration = combatant.concentration;
           const conditions = combatConditions(combatant);
+          const vulnerabilities = new Set(combatant.vulnerabilities?.map(({ type }) => type));
           const position = combat.layout?.zones.find(({ id }) => id === combatant.zoneId)?.name;
           const ac = combatArmorClass(combat, combatant);
           const warded = ac > combatant.ac + (combatant.shielded ? SHIELD_AC_BONUS : 0);
@@ -124,6 +125,9 @@ export default function CombatTracker({
                   {combatant.shielded && <span className="conditions">Shield</span>}
                   {combatant.surprised && <span className="conditions">Surprised</span>}
                   {combatant.rage && <span className="conditions">Raging</span>}
+                  {vulnerabilities.size > 0 && <span className="conditions">
+                    Vulnerable to {vulnerabilities.has("all") ? "all damage types" : [...vulnerabilities].join(", ")}
+                  </span>}
                   {combatant.emptyBodyExpiresRound !== undefined && <span className="conditions">Empty Body</span>}
                   {combatant.wildShape && <span className="conditions">Wild Shape · {wildShapeStats(combatant)?.name}</span>}
                   {combatant.reckless && <span className="conditions">Reckless</span>}

@@ -25,6 +25,7 @@ import {
   CombatApproachesSchema,
   CombatTravelInputSchema,
   CombatRulingInputSchema,
+  CombatVulnerabilityInputSchema,
   DEFAULT_DECISION_SECONDS,
   DEFAULT_DECISION_LEADER_LIMIT,
   DecisionLeaderLimitSchema,
@@ -4349,6 +4350,48 @@ app.post("/api/table/combat/rulings", async (request, reply) => {
   broadcastState(campaignId);
   broadcastTurn(campaignId);
   return { ok: true, turn: computeTurn(campaignId) };
+});
+
+app.post("/api/table/combat/vulnerabilities", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth || auth.player.role !== "dm") return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  const input = CombatVulnerabilityInputSchema.parse(request.body);
+  const combat = getCombat(campaignId);
+  if (pendingCombatTravel(combat).length) return reply.code(409).send({ error: COMBAT_TRAVEL_PENDING });
+  if (!combat?.active || combatTurn(combat).id !== input.turnId || resolving.has(campaignId) ||
+      pendingCombatReaction(combat) || combat.turn?.pendingAttack) {
+    return reply.code(409).send({ error: "Wait for a current combat turn with no pending prompt." });
+  }
+  const target = combat.combatants.find(({ id, withdrawn }) => id === input.targetId && !withdrawn);
+  if (target?.kind !== "pc") return reply.code(409).send({ error: "Choose a hero in the encounter." });
+
+  const effects = target.vulnerabilities ?? [];
+  const remaining = effects.filter(({ type, source }) => type !== input.type || source !== input.source);
+  const exists = remaining.length < effects.length;
+  const adding = input.operation === "add";
+  if (adding === exists) return { ok: true };
+
+  const vulnerabilities = adding ? [...effects, { type: input.type, source: input.source }] : remaining;
+  const next = {
+    ...combat,
+    combatants: combat.combatants.map((candidate) => candidate.id === target.id
+      ? { ...candidate, vulnerabilities: vulnerabilities.length ? vulnerabilities : undefined }
+      : candidate),
+  };
+  const label = input.type === "all" ? "all damage" : `${input.type} damage`;
+  const message = dmMessage(campaignId, adding
+    ? `${target.name} gains vulnerability to ${label} (${input.source}).`
+    : `${input.source} no longer makes ${target.name} vulnerable to ${label}.`);
+  inTransaction(() => {
+    saveCombat(campaignId, next);
+    insertCombatMessage(message, combat, false);
+  });
+  broadcastMessage(message);
+  broadcastState(campaignId);
+  return { ok: true };
 });
 
 app.post("/api/table/combat/saves", async (request, reply) => {

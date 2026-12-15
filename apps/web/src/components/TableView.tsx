@@ -50,6 +50,7 @@ import AttackReactionPanel from "./AttackReactionPanel";
 import MessageCantripPanel from "./MessageCantripPanel";
 import PromptDialog from "./PromptDialog";
 import CombatRulingPanel from "./CombatRulingPanel";
+import CombatVulnerabilities from "./CombatVulnerabilities";
 import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
@@ -1952,6 +1953,13 @@ export default function TableView({ session, onLeave }: Props) {
                   targets={combat.combatants.filter(({ kind, playerId, hp, withdrawn }) => kind === "pc" && playerId && hp > 0 && !withdrawn)}
                   disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
                   onRequest={(input) => void runControl(() => api.requestCombatSave(session.token, input))} />
+              )}
+              {isDm && (
+                <CombatVulnerabilities
+                  turnId={combatTurn(combat).id}
+                  targets={combat.combatants.filter(({ kind, withdrawn }) => kind === "pc" && !withdrawn)}
+                  disabled={combatInputDisabled || travelPending || Boolean(pendingReaction || pendingAttack)}
+                  onUpdate={(input) => void runControl(() => api.updateCombatVulnerability(session.token, input))} />
               )}
             </aside>
           )}

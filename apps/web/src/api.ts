@@ -17,6 +17,7 @@ import type {
   CombatActionInput,
   CombatRulingDraft,
   CombatRulingInput,
+  CombatVulnerabilityInput,
   DecisionLeaderLimit,
   DisruptiveActions,
   EndConcentrationInput,
@@ -528,6 +529,9 @@ export const api = {
 
   requestCombatSave: (token: string, input: RequestCombatSaveInput) =>
     request<{ ok: boolean }>("/api/table/combat/saves", { method: "POST", body: JSON.stringify(input) }, token),
+
+  updateCombatVulnerability: (token: string, input: CombatVulnerabilityInput) =>
+    request<{ ok: boolean }>("/api/table/combat/vulnerabilities", { method: "POST", body: JSON.stringify(input) }, token),
 
   combatRuling: (token: string, input: CombatRulingInput) =>
     request<{ ok: boolean; turn: TurnInfo }>("/api/table/combat/rulings", { method: "POST", body: JSON.stringify(input) }, token),

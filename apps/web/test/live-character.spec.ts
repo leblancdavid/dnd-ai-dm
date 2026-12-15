@@ -399,6 +399,50 @@ test("player-name labels persist and appear in initiative and stream mode", asyn
   await expect(upcoming.getByText("Thorin", { exact: true })).toBeVisible();
 });
 
+test("the host can add and remove a hero's damage vulnerability during combat", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A quiet crossroads", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const playerHeaders = { authorization: `Bearer ${player.token}` };
+  await json(await request.post("/api/table/characters", {
+    headers: playerHeaders,
+    data: { name: "Thorin", className: "fighter", ancestry: "Human" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers,
+    data: { monsters: [{ kind: "goblin", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+  }));
+  await openTable(page, host);
+  const panel = page.locator("details").filter({ hasText: "Manage hero damage vulnerabilities" });
+  await panel.getByText("Manage hero damage vulnerabilities").click();
+  await panel.getByRole("combobox", { name: "Hero", exact: true }).selectOption({ label: "Thorin" });
+  await panel.getByRole("combobox", { name: "Damage type" }).selectOption("fire");
+  await panel.getByLabel("Source").fill("Cursed armor");
+  await panel.getByRole("button", { name: "Add vulnerability" }).click();
+  const turnOrder = page.getByRole("list", { name: "Turn order" });
+  await expect(turnOrder).toContainText("Vulnerable to fire");
+
+  const { combat } = await json<TableState>(await request.get("/api/table", { headers: playerHeaders }));
+  expect(combat?.combatants.find(({ name }) => name === "Thorin")?.vulnerabilities)
+    .toEqual([{ type: "fire", source: "Cursed armor" }]);
+  const forbidden = await request.post("/api/table/combat/vulnerabilities", {
+    headers: playerHeaders,
+    data: {
+      turnId: combat?.turn?.id, targetId: combat?.combatants.find(({ name }) => name === "Thorin")?.id,
+      type: "fire", source: "Cursed armor", operation: "remove",
+    },
+  });
+  expect(forbidden.status()).toBe(401);
+
+  await panel.getByRole("button", { name: "Remove vulnerability from Thorin: fire (Cursed armor)" }).click();
+  await expect(turnOrder).not.toContainText("Vulnerable to fire");
+});
+
 test("an unanswered party decision keeps a private receipt visible only to its author after reconnecting", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {

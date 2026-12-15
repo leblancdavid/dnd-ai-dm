@@ -1165,6 +1165,23 @@ describe("supplies and tactical effects", () => {
     expect(resolveCombatDamage(shrub, 5, false, seq(), "fire").damage).toBe(10);
   });
 
+  it("applies granted hero vulnerability once per damage type, after resistance", () => {
+    const tiefling: Character = { ...character, lineage: { key: "tiefling" }, hp: 20, maxHp: 20 };
+    const state = startCombat({ characters: [tiefling], monsters: [{ kind: "goblin", count: 1 }], rng: seq() });
+    const hero = state.combatants.find(({ kind }) => kind === "pc")!;
+    const vulnerable: typeof hero = { ...hero, vulnerabilities: [{ type: "fire", source: "Curse" }] };
+    const overlapping: typeof hero = { ...hero, vulnerabilities: [
+      { type: "fire", source: "Curse" }, { type: "all", source: "Flesh Rot" },
+    ] };
+
+    expect(resolveCombatDamage(hero, 5, false, seq(), "fire").damage).toBe(2);
+    expect(resolveCombatDamage(vulnerable, 5, false, seq(), "fire")).toMatchObject({ damage: 4, target: { hp: 16 } });
+    expect(resolveCombatDamage(vulnerable, 5, false, seq(), "cold").damage).toBe(5);
+    expect(resolveCombatDamage(overlapping, 5, false, seq(), "fire").damage).toBe(4);
+    expect(resolveCombatDamage(overlapping, 5, false, seq(), "cold").damage).toBe(10);
+    expect(resolveCombatDamage({ ...overlapping, purityOfBody: true }, 5, false, seq(), "poison").damage).toBe(0);
+  });
+
   it("gives a bystander a real target in initiative and lets them flee without attacking", () => {
     const state = startCombat({
       characters: [character],

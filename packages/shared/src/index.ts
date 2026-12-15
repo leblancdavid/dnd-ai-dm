@@ -65,6 +65,11 @@ export const DamageTypeSchema = z.enum([
 ]);
 export type DamageType = z.infer<typeof DamageTypeSchema>;
 
+export const CombatVulnerabilitySchema = z.object({
+  type: DamageTypeSchema.or(z.literal("all")),
+  source: z.string().trim().min(1).max(100),
+});
+
 export const SPELL_KEYS = [
   "fire_bolt",
   "ray_of_frost",
@@ -680,6 +685,8 @@ export interface Combatant {
   playerId?: string | null;
   /** Bestiary key for monsters. */
   monsterKind?: string;
+  /** Vulnerabilities granted by effects for this encounter. */
+  vulnerabilities?: z.infer<typeof CombatVulnerabilitySchema>[];
   breathSpent?: boolean;
   teleportSpent?: boolean;
   monsterSlotsUsed?: number[];
@@ -806,6 +813,13 @@ export interface CombatState {
 
 const combatActionKind = z.enum(["other", "cantrip", "leveled-spell"]);
 const combatTargetId = z.string().min(1).max(200);
+export const CombatVulnerabilityInputSchema = CombatVulnerabilitySchema.extend({
+  targetId: combatTargetId,
+  turnId: reactionId,
+  operation: z.enum(["add", "remove"]),
+});
+export type CombatVulnerabilityInput = z.infer<typeof CombatVulnerabilityInputSchema>;
+
 export const MAX_SPELL_TARGETS = 11;
 export const MAX_HEALING_TARGETS = 100;
 export const HealingAllocationsSchema = z.array(z.object({

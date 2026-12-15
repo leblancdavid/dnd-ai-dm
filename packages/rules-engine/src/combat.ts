@@ -1434,7 +1434,8 @@ function damageAfterResistance(target: Combatant, amount: number, damageType?: D
         (monster.nonmagicalResistanceTypes?.includes(damageType) ?? rageResistance.has(damageType)))) {
       damage = Math.floor(damage / 2);
     }
-    if (monster?.damageVulnerabilities?.includes(damageType)) damage *= 2;
+    if (monster?.damageVulnerabilities?.includes(damageType) ||
+        target.vulnerabilities?.some(({ type }) => type === damageType || type === "all")) damage *= 2;
   } else if (petrified || emptyBodyResistance) damage = Math.floor(damage / 2);
   return damage;
 }
