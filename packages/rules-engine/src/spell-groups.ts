@@ -33,10 +33,14 @@ export function spellChainSecondaryTargets(state: CombatState, spell: Spell, pri
     target.id !== primary.id && (encounterEffectDistance(state, primary, target) ?? Infinity) <= jumpFeet);
 }
 
+function spellGroupCaster(state: CombatState, casterId: string, readied?: boolean) {
+  return readied ? state.combatants.find(({ id }) => id === casterId) : currentCombatant(state);
+}
+
 export function validateSpellGroupTargets(
-  state: CombatState, caster: Character, spell: Spell, slotLevel: number, targetIds: string[], zoneId?: string,
+  state: CombatState, caster: Character, spell: Spell, slotLevel: number, targetIds: string[], zoneId?: string, readied?: boolean,
 ) {
-  const actor = currentCombatant(state);
+  const actor = spellGroupCaster(state, caster.id, readied);
   if (!actor || actor.id !== caster.id || !spell.group) return "Choose a spell that accepts a target group.";
   const max = spellTargetCount(spell, caster.level, slotLevel);
   const multipleHits = spell.group.kind === "rays" || spell.group.kind === "darts";
@@ -117,8 +121,8 @@ export function resolveSpellRays(
   let next = state;
   let reactionLog: string | undefined;
   for (const [index, id] of cast.targetIds.entries()) {
-    const source = currentCombatant(next);
-    if (!source || source.id !== caster.id || source.hp <= 0) break;
+    const source = spellGroupCaster(next, caster.id, cast.readied);
+    if (!source || source.id !== caster.id || source.hp <= 0 || source.withdrawn) break;
     const target = next.combatants.find((actor) => actor.id === id);
     if (!target) continue;
     const result = { targetId: id, name: target.name, hp: target.hp };
@@ -168,17 +172,18 @@ export function resolveSpellRays(
 export function resolveSpellGroup(
   state: CombatState, caster: Character, spell: Spell, slotLevel: number, targetIds: string[],
   saveModifier: (target: Combatant, ability: Ability) => number, advantage = false, rng: Rng = defaultRng, zoneId?: string,
-  condition?: "blinded" | "deafened", missileProtection?: SpellGroupProtection,
+  condition?: "blinded" | "deafened", missileProtection?: SpellGroupProtection, readied?: true,
 ) {
-  const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId);
+  const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId, readied);
   if (error) return { ok: false as const, error };
   if (condition && spell.key !== "blindness_deafness") return { ok: false as const, error: `${spell.name} does not choose a condition.` };
   if (spell.key === "eldritch_blast" || spell.key === "scorching_ray") return {
-    ok: true as const, ...resolveSpellRays(state, caster, { spell: spell.key, slotLevel, targetIds, ...(advantage && { advantage: true }) }, saveModifier, rng),
+    ok: true as const, ...resolveSpellRays(state, caster, { spell: spell.key, slotLevel, targetIds, readied,
+      ...(advantage && { advantage: true }) }, saveModifier, rng),
     damageRoll: null, healing: null,
   };
   const stopped: TargetResult[] = [];
-  const source = currentCombatant(state)!;
+  const source = spellGroupCaster(state, caster.id, readied)!;
   const protection = spell.group?.kind === "darts" ? missileProtection ?? magicMissileProtection(state, source, targetIds, saveModifier, rng) : undefined;
   if (protection) for (const { targetId, blockedBy } of protection) {
     const target = state.combatants.find(({ id }) => id === targetId)!;
@@ -313,7 +318,7 @@ export function resolveSpellGroup(
   let healedAnother = false;
   for (const id of targetIds) {
     const target = next.combatants.find((actor) => actor.id === id)!;
-    const source = currentCombatant(next)!;
+    const source = spellGroupCaster(next, caster.id, readied)!;
     const result = { targetId: id, name: target.name, hp: target.hp };
     let affected = target;
      if (damageRoll && spell.saveAbility && dc !== null) {
@@ -349,7 +354,7 @@ export function resolveSpellGroup(
   }
   const blessing = healedAnother ? blessedHealerBonus(caster, slotLevel) : 0;
   if (blessing) {
-    const source = currentCombatant(next)!;
+    const source = spellGroupCaster(next, caster.id, readied)!;
     const blessed = heal(source, blessing);
     next = { ...next, combatants: next.combatants.map((actor) => actor.id === caster.id ? blessed : actor) };
     return { ok: true as const, state: next, targets, damageRoll, healing, blessedHealer: blessed.hp - source.hp };

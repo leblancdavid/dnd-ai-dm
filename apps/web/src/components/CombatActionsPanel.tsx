@@ -110,7 +110,7 @@ import WishControl from "./WishControl";
 import { formSpells } from "@dnd/rules-engine";
 import { activeArcaneHand } from "@dnd/rules-engine";
 import { defensiveCastConfirmation } from "@dnd/rules-engine";
-import { SustainedSpellKeySchema } from "@dnd/shared";
+import { ReadiedSpellKeySchema, SustainedSpellKeySchema } from "@dnd/shared";
 
 const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
 const quickCategories = categories.slice(0, 3);
@@ -777,7 +777,7 @@ export default function CombatActionsPanel({
           {" "}Add Guidance (1d4) to my next ability check
         </label>
       )}
-       {category === "Attacks" && <details className="combat-action-fields">
+        {category === "Attacks" && <details className="combat-action-fields">
          <summary>Ready a weapon attack</summary>
          {actor?.readiedAttack && <p className="small">Waiting for: {actor.readiedAttack.trigger}</p>}
          <label className="field"><span>Perceivable trigger</span>
@@ -789,7 +789,24 @@ export default function CombatActionsPanel({
            onClick={() => void onAction({ kind: "ready-attack", turnId: turn.id, trigger: readyTrigger.trim() })}>
            Ready attack
          </button>
-       </details>}
+        </details>}
+        {!planning && category === "Spells" && spell && ReadiedSpellKeySchema.safeParse(spell.key).success &&
+          <details className="combat-action-fields">
+            <summary>Ready selected spell</summary>
+            <p className="small">Cast {spell.name} now and hold it with concentration. Choose {spell.group ? "targets" : "a target"} when you release it.</p>
+            <label className="field"><span>Perceivable trigger</span>
+              <input type="text" value={readyTrigger} maxLength={200} disabled={disabled || !actionAvailable || Boolean(combat.timeStop)}
+                onChange={(event) => setReadyTrigger(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+            </label>
+            <button type="button" className="ghost-button"
+              disabled={disabled || !actionAvailable || Boolean(combat.timeStop || actor?.rage) || !readyTrigger.trim() || (spell.level > 0 && !slotLevel)}
+              onClick={() => {
+                const key = ReadiedSpellKeySchema.parse(spell.key);
+                void onAction({ kind: "ready-spell", turnId: turn.id, trigger: readyTrigger.trim(), spell: key, slotLevel });
+              }}>
+              Ready {spell.name}
+            </button>
+          </details>}
        {category === "Support & items" && <DescribedAction disabled={disabled || !actionAvailable}
         description="Make a Wisdom (Perception) check to find hidden creatures."
         onClick={() => onAction({ kind: "search", turnId: turn.id, useGuidance })}>
@@ -1042,10 +1059,23 @@ export default function CombatActionsPanel({
         </div>
       )}
       </>}
-       {category === "Defense & movement" && (zone || prone) && (
+        {category === "Defense & movement" && (zone || prone) && (
          <div className="combat-movement">
            <h3>Movement</h3>
            <p className="muted small">{zone && `${zone.name} · `}{movement} ft left</p>
+           {!planning && zone && <details className="combat-action-fields">
+             <summary>Ready movement</summary>
+             {actor?.readiedMove && <p className="small">Waiting for: {actor.readiedMove.trigger}</p>}
+             <label className="field"><span>Perceivable trigger</span>
+               <input type="text" value={readyTrigger} maxLength={200} disabled={disabled || !actionAvailable || Boolean(combat.timeStop)}
+                 onChange={(event) => setReadyTrigger(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+             </label>
+             <button type="button" className="ghost-button"
+               disabled={disabled || !actionAvailable || Boolean(combat.timeStop) || !readyTrigger.trim()}
+               onClick={() => void onAction({ kind: "ready-move", turnId: turn.id, trigger: readyTrigger.trim() })}>
+               Ready movement
+             </button>
+           </details>}
           {moveBlockedBy && <p className="combat-condition-note small" id={movementHintId}>
             <strong className="condition-name">{moveBlockedBy}:</strong> You can’t move until this condition ends.
           </p>}

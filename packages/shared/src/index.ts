@@ -477,6 +477,13 @@ export const SustainedSpellInputSchema = z.object({
 });
 export type SustainedSpellInput = z.infer<typeof SustainedSpellInputSchema>;
 
+export const ReadyTriggerSchema = z.string().trim().min(1).max(200);
+export const ReadiedSpellKeySchema = z.enum([
+  "acid_arrow", "chill_touch", "fire_bolt", "guiding_bolt", "inflict_wounds", "ray_of_frost", "shocking_grasp",
+  "blight", "disintegrate", "harm", "poison_spray", "sacred_flame", "vicious_mockery",
+  "cure_wounds", "heal", "spare_the_dying",
+  "acid_splash", "eldritch_blast", "magic_missile", "scorching_ray",
+]);
 export const CombatConcentrationSchema = z.object({
   id: z.string().min(1).max(200),
   spell: z.enum(["shield_of_faith", "blur", "expeditious_retreat", "hold_person", "hold_monster", "protection_from_energy",
@@ -492,11 +499,12 @@ export const CombatConcentrationSchema = z.object({
          "wall_of_force", "wall_of_stone", "antilife_shell", "globe_of_invulnerability",
          "arcane_hand", "compulsion", "delayed_blast_fireball", "earthquake", "reverse_gravity", "storm_of_vengeance", "telekinesis", "wall_of_ice",
           "animal_shapes", "polymorph", "shapechange", "true_polymorph", "antimagic_field",
-       ...SUSTAINED_CONCENTRATION_KEYS]),
+        ...SUSTAINED_CONCENTRATION_KEYS, ...ReadiedSpellKeySchema.options]),
   targetId: z.string().min(1).max(200),
   expiresRound: z.number().int().positive().safe(),
   saveModifier: z.number().int(),
   slotLevel: z.number().int().min(1).max(9).optional(),
+  readiedTrigger: ReadyTriggerSchema.optional(),
   energyType: EnergyDamageTypeSchema.optional(),
   directionZoneId: lightZoneId.optional(),
   hand: z.object({
@@ -532,8 +540,11 @@ const AttackD20Schema = z.object({
 });
 
 const MonkStrikeSchema = z.enum(["unarmed", "martial-arts", "flurry-of-blows", "flurry-follow-up"]);
-export const ReadyTriggerSchema = z.string().trim().min(1).max(200);
 export const ReadiedAttackSchema = z.object({ trigger: ReadyTriggerSchema });
+export const ReadiedMoveSchema = z.object({ trigger: ReadyTriggerSchema });
+const MovementZoneSchema = z.string().min(1).max(80);
+export const MAX_READIED_PATHS = 20;
+const ReadiedRouteSchema = z.array(MovementZoneSchema).min(1).max(MAX_READIED_PATHS);
 const DepartureSchema = z.object({ kind: z.literal("departure"), destination: z.string().min(1).max(80).nullable() });
 const SpellRaysSchema = z.object({
   spell: z.enum(["eldritch_blast", "scorching_ray"]),
@@ -541,6 +552,7 @@ const SpellRaysSchema = z.object({
   targetIds: z.array(z.string().min(1).max(200)).min(1).max(20),
   advantage: z.literal(true).optional(),
   wish: z.literal(true).optional(),
+  readied: z.literal(true).optional(),
 });
 export type SpellRays = z.infer<typeof SpellRaysSchema>;
 const DamageReactionContinuationSchema = z.discriminatedUnion("kind", [
@@ -552,6 +564,12 @@ const DamageReactionContinuationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("after-end-hazards") }),
   z.object({ kind: z.literal("delayed-acid") }),
   z.object({ kind: z.literal("after-opening-hazards") }),
+  z.object({
+    kind: z.literal("readied-route"),
+    moverId: z.string().min(1).max(200),
+    zoneIds: ReadiedRouteSchema,
+    movementSpent: z.number().int().min(1).max(100000),
+  }),
 ]);
 export type DamageReactionContinuation = z.infer<typeof DamageReactionContinuationSchema>;
 export type TurnDamageContinuation = Exclude<DamageReactionContinuation, { kind: "departure" | "after-legendary-attack" | "spell-rays" }>;
@@ -574,8 +592,9 @@ export const PendingShieldReactionSchema = z.object({
     criticalThreshold: z.number().int().min(18).max(20),
     readied: z.literal(true).optional(),
   }).optional(),
-  heroSpell: z.object({
-    key: SpellKeySchema, slotLevel: z.number().int().min(0).max(9), wish: z.literal(true).optional(), interactive: z.boolean(),
+   heroSpell: z.object({
+     key: SpellKeySchema, slotLevel: z.number().int().min(0).max(9), wish: z.literal(true).optional(), interactive: z.boolean(),
+     readied: z.literal(true).optional(),
   }).optional(),
 });
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
@@ -602,6 +621,7 @@ const HeroCounterspellCastSchema = z.object({
   duplicate: SpellKeySchema.optional(),
   advantage: z.literal(true).optional(),
   interactive: z.literal(true).optional(),
+  readyTrigger: ReadyTriggerSchema.optional(),
 });
 export type HeroCounterspellCast = z.infer<typeof HeroCounterspellCastSchema>;
 export const FallingCreaturesSchema = z.array(z.object({
@@ -617,6 +637,7 @@ const HeroMissilesCastSchema = z.object({
   protection: SpellGroupProtectionSchema,
   declined: z.array(PendingShieldReactionSchema.shape.targetId).max(20),
   wish: z.literal(true).optional(),
+  readied: z.literal(true).optional(),
 });
 export type HeroMissilesCast = z.infer<typeof HeroMissilesCastSchema>;
 const HellishRebukePromptSchema = PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
@@ -672,7 +693,9 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingAttackReactionSchema,
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
-  PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({ kind: z.literal("ready-attack") }),
+   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({ kind: z.literal("ready-attack") }),
+   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({ kind: z.literal("ready-move") }),
+   PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({ kind: z.literal("ready-spell") }),
    HellishRebukePromptSchema,
    FeatherFallPromptSchema,
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
@@ -695,6 +718,14 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   .or(z.object({ response: z.literal("counterspell"), id: reactionId, slotLevel: z.number().int().min(3).max(9) }))
    .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
    .or(z.object({ response: z.literal("ready-attack"), id: reactionId, targetId: PendingShieldReactionSchema.shape.targetId }))
+   .or(z.object({ response: z.literal("ready-spell"), id: reactionId }).and(z.union([
+     z.object({ targetId: PendingShieldReactionSchema.shape.targetId, targetIds: z.never().optional() }),
+     z.object({ targetIds: z.array(PendingShieldReactionSchema.shape.targetId).min(1).max(20), targetId: z.never().optional() }),
+   ])))
+   .or(z.object({ response: z.literal("ready-move"), id: reactionId }).and(z.union([
+     z.object({ zoneIds: ReadiedRouteSchema, zoneId: z.never().optional() }),
+     z.object({ zoneId: MovementZoneSchema, zoneIds: z.never().optional() }),
+   ])))
   .or(z.object({ response: z.literal("roll-opportunity-damage"), id: reactionId,
     smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional() }));
 export type CombatReactionInput = z.infer<typeof CombatReactionInputSchema>;
@@ -1073,7 +1104,8 @@ export interface Combatant {
   withdrawn?: boolean;
   /** A reaction spent or unavailable until the combatant's next turn begins. */
    reactionSpent?: boolean;
-   readiedAttack?: z.infer<typeof ReadiedAttackSchema>;
+    readiedAttack?: z.infer<typeof ReadiedAttackSchema>;
+    readiedMove?: z.infer<typeof ReadiedMoveSchema>;
   shielded?: boolean;
   rage?: z.infer<typeof RageSchema>;
   tookDamage?: boolean;
@@ -1282,7 +1314,10 @@ export const CombatTurnSchema = z.object({
 export type CombatTurn = z.infer<typeof CombatTurnSchema>;
 
 export const CombatActionSchema = z.discriminatedUnion("kind", [
-   z.object({ kind: z.literal("ready-attack"), turnId: z.string().min(1), trigger: ReadyTriggerSchema }),
+    z.object({ kind: z.literal("ready-attack"), turnId: z.string().min(1), trigger: ReadyTriggerSchema }),
+    z.object({ kind: z.literal("ready-move"), turnId: z.string().min(1), trigger: ReadyTriggerSchema }),
+    z.object({ kind: z.literal("ready-spell"), turnId: z.string().min(1), trigger: ReadyTriggerSchema,
+      spell: ReadiedSpellKeySchema, slotLevel: z.number().int().min(1).max(9).optional() }),
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId,
     reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),

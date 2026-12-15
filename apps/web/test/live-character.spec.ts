@@ -1138,6 +1138,118 @@ test("a readied attack can be confirmed by the host and answered after reload", 
   expect(after.combat?.combatants.find(({ id }) => id === ogre.id)).toBeDefined();
 });
 
+test("a player can ready movement and build a route after reloading", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A ruined arena", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      layout: "open-approach", monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] },
+    },
+  }));
+  await openTable(page, player);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Defense & movement", exact: true }).click();
+  await actions.locator("summary").filter({ hasText: /^Ready movement$/ }).click();
+  await actions.getByLabel("Perceivable trigger").fill("The drawbridge falls");
+  const saved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/actions"));
+  await actions.getByRole("button", { name: "Ready movement", exact: true }).click();
+  expect((await saved).ok()).toBe(true);
+  await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
+  await page.reload();
+  const prompt = page.getByRole("region", { name: "Readied movement" });
+  await expect(prompt).toContainText("The drawbridge falls");
+  const destination = prompt.getByLabel("Destination for readied movement");
+  await destination.selectOption("exit");
+  await destination.selectOption("party");
+  await expect(destination.locator('option[value="middle"]')).toHaveCount(0);
+  await destination.selectOption("exit");
+  await expect(destination).toBeDisabled();
+  const moved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
+  await prompt.getByRole("button", { name: "Move as a reaction" }).click();
+  expect((await moved).ok()).toBe(true);
+  await expect(prompt).toHaveCount(0);
+  const after = await json<TableState>(await request.get("/api/table", { headers }));
+  const mover = after.combat?.combatants.find(({ id }) => id === hero.id);
+  expect(mover?.zoneId).toBe("exit");
+  expect(mover?.reactionSpent).toBe(true);
+  expect(after.combat?.turn?.movementSpent ?? 0).toBe(0);
+});
+
+for (const example of [
+  { spell: "acid_arrow", label: "Acid Arrow", className: "wizard", target: "ogre" },
+  { spell: "cure_wounds", label: "Cure Wounds", className: "cleric", target: "self" },
+  { spell: "magic_missile", label: "Magic Missile", className: "wizard", target: "darts" },
+]) test(`a player can hold and release readied ${example.label} after reloading`, async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A wizard's training ground", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  const hostHeaders = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers, data: { name: "Ada", className: example.className, ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers: hostHeaders, data: { status: "active" } }));
+  await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers: hostHeaders, data: { amount: 900 } }));
+  await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, { headers, data: { spells: [example.spell] } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers: hostHeaders, data: {
+      layout: "open-approach", monsters: [{ kind: "ogre", count: example.target === "darts" ? 2 : 1 }],
+      surprise: { heroIds: [], monsterIndices: example.target === "darts" ? [0, 1] : [0] },
+    },
+  }));
+  const table = async () => json<TableState>(await request.get("/api/table", { headers: hostHeaders }));
+  await openTable(page, player);
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Spells", exact: true }).click();
+  await actions.getByRole("combobox", { name: "Spell", exact: true }).selectOption(example.spell);
+  await actions.locator("summary").filter({ hasText: /^Ready selected spell$/ }).click();
+  await actions.getByLabel("Perceivable trigger").fill("The ogre approaches");
+  const saved = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/actions"));
+  await actions.getByRole("button", { name: `Ready ${example.label}`, exact: true }).click();
+  expect((await saved).ok()).toBe(true);
+  const before = await table();
+  const [ogre, secondOgre] = before.combat!.combatants.filter(({ kind }) => kind === "monster");
+  const expectedSlots = example.target === "ogre" ? [0, 1] : [1];
+  expect(before.characters.find(({ id }) => id === hero.id)?.slotsUsed).toEqual(expectedSlots);
+  await json(await request.post("/api/table/combat/ready-trigger", { headers: hostHeaders, data: { targetId: hero.id } }));
+  await page.reload();
+  const prompt = page.getByRole("region", { name: "Readied spell" });
+  await expect(prompt).toContainText("The ogre approaches");
+  const release = prompt.getByRole("button", { name: `Release ${example.label}` });
+  if (example.target === "darts") {
+    await prompt.getByRole("combobox", { name: "Dart 1" }).selectOption(ogre.id);
+    await expect(release).toBeDisabled();
+    await prompt.getByRole("combobox", { name: "Dart 2" }).selectOption(secondOgre.id);
+    await prompt.getByRole("combobox", { name: "Dart 3" }).selectOption(ogre.id);
+  } else {
+    await prompt.getByLabel("Target for readied spell").selectOption(example.target === "self" ? hero.id : ogre.id);
+  }
+  const released = page.waitForResponse((response) => response.url().endsWith("/api/table/combat/reactions"));
+  await release.click();
+  expect((await released).ok()).toBe(true);
+  await expect(prompt).toHaveCount(0);
+  const after = await table();
+  if (example.target !== "self") expect(after.combat?.combatants.find(({ id }) => id === ogre.id)?.hp).toBeLessThan(ogre.hp);
+  if (example.target === "darts") expect(after.combat?.combatants.find(({ id }) => id === secondOgre.id)?.hp).toBeLessThan(secondOgre.hp);
+  const caster = after.combat?.combatants.find(({ id }) => id === hero.id);
+  expect(caster?.reactionSpent).toBe(true);
+  expect(caster?.concentration).toBeUndefined();
+  expect(after.characters.find(({ id }) => id === hero.id)?.slotsUsed).toEqual(expectedSlots);
+});
+
 test("both players can answer a Counterspell chain after reloading", async ({ page, browser, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A wizard's training ground", tone: "heroic" },

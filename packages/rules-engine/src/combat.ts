@@ -275,14 +275,17 @@ export function combatTurn(state: CombatState): CombatTurn {
   return { ...budget, ...(hasted && { hasted: true }), ...(slowed && { slowed: true }) };
 }
 
-export function moveCombatant(state: CombatState, actor: Combatant, zoneId: string):
-  { ok: true; state: CombatState; feet: number; destination: string } |
+export function moveCombatant(state: CombatState, actor: Combatant, zoneId: string, readiedSpent?: number):
+  { ok: true; state: CombatState; feet: number; cost: number; destination: string } |
   { ok: false; error: string } {
-  const path = encounterDestinations(state, actor).find((option) => option.zoneId === zoneId);
+  const path = encounterDestinations(state, actor, readiedSpent !== undefined).find((option) => option.zoneId === zoneId);
   if (!path) return { ok: false, error: "Choose a destination on a path from your current position." };
-  if (path.moveCost > path.movement) {
+  if (path.moveCost + (readiedSpent ?? 0) > path.movement) {
     return { ok: false, error: "There is not enough movement left to take that path." };
   }
+  if (readiedSpent !== undefined) return {
+    ok: true, state: moveWithGrapple(state, actor, zoneId), feet: path.feet, cost: path.moveCost, destination: path.name,
+  };
   const turn = combatTurn(state);
   const charge = monsterStats(actor)?.charge;
   let chargeFrom: string | undefined;
@@ -309,6 +312,7 @@ export function moveCombatant(state: CombatState, actor: Combatant, zoneId: stri
       },
     },
     feet: path.feet,
+    cost: path.moveCost,
     destination: path.name,
   };
 }
@@ -1023,14 +1027,15 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
   const expiresRage = actor?.rage && actor.rage.expiresRound <= round;
   const expiresShillelagh = actor?.shillelagh && actor.shillelagh.expiresRound <= round;
   const compulsion = actor?.concentration?.spell === "compulsion" && actor.concentration.directionZoneId ? actor.concentration : undefined;
-  const refreshed = actor && (actor.reactionSpent || actor.readiedAttack || actor.shielded || actor.reckless || actor.legendaryActionsSpent || actor.conditions.includes("dodging") ||
+  const refreshed = actor && (actor.reactionSpent || actor.readiedAttack || actor.readiedMove || actor.shielded || actor.reckless || actor.legendaryActionsSpent || actor.conditions.includes("dodging") ||
     expires || expiresRage || expiresShillelagh || compulsion)
     ? state.combatants.map((candidate) =>
       candidate.id === actor.id
         ? {
           ...candidate,
            reactionSpent: false,
-           readiedAttack: undefined,
+            readiedAttack: undefined,
+            readiedMove: undefined,
           ...(candidate.legendaryActionsSpent && { legendaryActionsSpent: undefined }),
           ...(candidate.shielded && { shielded: undefined }),
           ...(candidate.reckless && { reckless: undefined }),
@@ -2863,7 +2868,7 @@ function applyMonsterAttack(
 /** This first reaction system covers automatic hostile monster attacks against voluntary PC movement. */
 export function opportunityAttackers(state: CombatState, actor: Combatant, destination: string | null) {
   if (state.timeStop || !state.layout || actor.kind !== "pc" || !canTakeTurn(actor) ||
-    combatTurn(state).disengaged) {
+    (currentCombatant(state)?.id === actor.id && combatTurn(state).disengaged)) {
     return [];
   }
   const next = destination ? { ...actor, zoneId: destination } : null;
@@ -2934,6 +2939,11 @@ function reactToDeparture(
   return { mover, reactions, state: next, log };
 }
 
+export function canReleaseReadiedSpell(state: CombatState, actor: Combatant): boolean {
+  return Boolean(actor.concentration?.readiedTrigger && canReact(actor) && !actor.rage &&
+    !state.timeStop && !antimagicAt(state, actor.zoneId));
+}
+
 function finishDepartureAttack(
   state: CombatState, enemy: Combatant, mover: Combatant, weapon: Monster | MonsterMeleeAttack, rolled: D20Result,
   departure: Extract<DamageReactionContinuation, { kind: "departure" }>, rng: Rng, difficulty?: CampaignDifficulty,
@@ -2959,6 +2969,27 @@ export type DepartureResult =
   | { ok: true; state: CombatState; outcome: CombatOutcome; reactions: OpportunityAttack[]; log: string; areaEvents?: AreaEvent[] }
   | { ok: false; error: string };
 
+type ReadiedRoute = Extract<DamageReactionContinuation, { kind: "readied-route" }>;
+type MovementResult =
+  | (Extract<DepartureResult, { ok: true }> & { pathCost?: number })
+  | Extract<DepartureResult, { ok: false }>;
+
+/** Preview a route without triggering hazards or spending the reaction. */
+export function readiedMovementPaths(state: CombatState, actor: Combatant, zoneIds: string[]) {
+  let preview = state;
+  let mover = actor;
+  let spent = 0;
+  for (const zoneId of zoneIds) {
+    const step = moveCombatant(preview, mover, zoneId, spent);
+    if (!step.ok) return null;
+    preview = step.state;
+    mover = preview.combatants.find(({ id }) => id === mover.id)!;
+    spent += step.cost;
+  }
+  return encounterDestinations(preview, mover, true)
+    .filter(({ moveCost, movement }) => moveCost + spent <= movement);
+}
+
 export function resolvePlayerMove(
   state: CombatState, actor: Combatant, destination: string, rng = defaultRng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
@@ -2967,25 +2998,91 @@ export function resolvePlayerMove(
   if (actor.kind !== "pc" || !canTakeCombatAction(actor) || currentCombatant(state)?.id !== actor.id) {
     return { ok: false, error: "Only the active hero can move." };
   }
-  const move = moveCombatant(state, actor, destination);
+  return resolveHeroMovement(state, actor, destination, undefined, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+}
+
+export function resolveReadiedMove(
+  state: CombatState, actor: Combatant, zoneIds: string[], rng = defaultRng, difficulty?: CampaignDifficulty,
+  heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): DepartureResult {
+  if (!actor.readiedMove || actor.kind !== "pc" || !canReact(actor) || state.timeStop) {
+    return { ok: false, error: "That movement reaction is no longer available." };
+  }
+  if (!zoneIds.length || !readiedMovementPaths(state, actor, zoneIds)) {
+    return { ok: false, error: "Choose a connected route within the hero's movement speed." };
+  }
+  const mover = { ...actor, reactionSpent: true, readiedMove: undefined };
+  const ready = { ...state, combatants: state.combatants.map((entry) => entry.id === actor.id ? mover : entry) };
+  return followReadiedRoute(ready, { kind: "readied-route", moverId: mover.id, zoneIds, movementSpent: 0 },
+    rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+}
+
+function followReadiedRoute(
+  state: CombatState, route: ReadiedRoute, rng: Rng, difficulty?: CampaignDifficulty,
+  heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): Extract<DepartureResult, { ok: true }> {
+  let next = state;
+  let outcome = combatOutcome(state);
+  let movementSpent = route.movementSpent;
+  const reactions: OpportunityAttack[] = [];
+  const areaEvents: AreaEvent[] = [];
+  const logs: string[] = [];
+  let lastStep: Extract<MovementResult, { ok: true }> | undefined;
+  for (const [index, zoneId] of route.zoneIds.entries()) {
+    const actor = next.combatants.find(({ id }) => id === route.moverId);
+    if (!actor || !canTakeCombatAction(actor) || outcome !== "ongoing") break;
+    const step = resolveHeroMovement(next, actor, zoneId, {
+      ...route, movementSpent, zoneIds: route.zoneIds.slice(index + 1),
+    }, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+    if (!step.ok) {
+      logs.push(`${actor.name}'s readied movement stops. ${step.error}`);
+      break;
+    }
+    next = step.state;
+    lastStep = step;
+    reactions.push(...step.reactions);
+    areaEvents.push(...(step.areaEvents ?? []));
+    logs.push(...step.reactions.map(({ log }) => log), step.log);
+    const waiting = pendingCombatReaction(next);
+    outcome = waiting ? "ongoing" : combatOutcome(next);
+    if (waiting || !step.pathCost || combatTurn(state).id !== combatTurn(next).id) break;
+    movementSpent += step.pathCost;
+  }
+  return { ...lastStep, ok: true, state: { ...next, active: outcome === "ongoing" }, outcome, reactions, areaEvents,
+    log: logs.filter(Boolean).join(" ") };
+}
+
+function resolveHeroMovement(
+  state: CombatState, actor: Combatant, destination: string, route: ReadiedRoute | undefined, rng: Rng, difficulty?: CampaignDifficulty,
+  heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): MovementResult {
+  const move = moveCombatant(state, actor, destination, route?.movementSpent);
   if (!move.ok) return move;
-  const reacted = reactToDeparture(state, actor, destination, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  // The mover has already used their reaction, so they cannot answer a departure hit.
+  const reacted = reactToDeparture(state, actor, destination, rng, difficulty, heroSaveModifier,
+    route ? undefined : offerReaction, route ? undefined : offerDamage);
   if (pendingCombatReaction(reacted.state)) return { ok: true, ...reacted, log: reacted.log ?? "", outcome: "ongoing" };
+  const active = currentCombatant(state);
   if (reacted.mover.hp <= 0) {
     return {
       ok: true,
-       ...advanceTurn(reacted.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage),
+      ...(active?.id === actor.id ? advanceTurn(reacted.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage)
+        : { state: reacted.state, outcome: combatOutcome(reacted.state) }),
       reactions: reacted.reactions,
       log: `${actor.name} falls before reaching ${move.destination}.`,
     };
   }
-  const completed = reacted.state !== state ? moveCombatant(reacted.state, reacted.mover, destination) : move;
-  const flying = encounterDestinations(reacted.state, reacted.mover).find(({ zoneId }) => zoneId === destination)?.flying ?? false;
+  const completed = reacted.state !== state ? moveCombatant(reacted.state, reacted.mover, destination, route?.movementSpent) : move;
+  const flying = encounterDestinations(reacted.state, reacted.mover, Boolean(route)).find(({ zoneId }) => zoneId === destination)?.flying ?? false;
   const crossing = completed.ok ? greaseOnEntry(completed.state, actor, flying, rng, heroSaveModifier) : null;
   const hazards = crossing ? applyMovementHazards(reacted.state, crossing.state, move.feet, flying, rng, heroSaveModifier) : null;
   const movedState = hazards ? updateHiding(hazards.state) : reacted.state;
-  const downed = (currentCombatant(movedState)?.hp ?? 1) === 0;
-  const offered = offerDamageEvents(movedState, hazards?.events ?? [], offerDamage, downed ? { kind: "advance" } : undefined);
+  const downed = Boolean(active && active.hp > 0 && currentCombatant(movedState)?.hp === 0);
+  const continuation = downed ? { kind: "advance" as const }
+    : completed.ok && route?.zoneIds.length ? { ...route, movementSpent: route.movementSpent + completed.cost }
+    : undefined;
+  const offered = offerDamageEvents(movedState, hazards?.events ?? [], offerDamage, continuation);
   const advanced = downed && !pendingCombatReaction(offered) ? advanceTurn(offered, rng, difficulty, heroSaveModifier, offerReaction, offerDamage)
     : { state: offered, outcome: "ongoing" as const, areaEvents: undefined };
   const areaEvents = [...(hazards?.events ?? []), ...(advanced.areaEvents ?? [])];
@@ -2994,6 +3091,7 @@ export function resolvePlayerMove(
     ...advanced,
     ...(areaEvents.length && { areaEvents }),
     reactions: reacted.reactions,
+    ...(completed.ok && { pathCost: completed.cost }),
     log: crossing ? `${actor.name} moves ${move.feet} ft to ${move.destination}.${crossing.summary}`
       : `${actor.name} no longer has enough movement to reach ${move.destination}.`,
   };
@@ -3733,8 +3831,8 @@ export function counterspellResponseSlots(character: Character, root: Pick<Count
   const shield = root.shieldCast;
   const pendingLevel = root.heroCast && root.attackerId === character.id ? root.slotLevel
     : shield?.attackerId !== character.id ? 0
-    : shield.kind === "magic-missile-shield" ? (shield.heroCast ? shield.slotLevel : 0)
-    : shield.heroSpell?.slotLevel ?? 0;
+    : shield.kind === "magic-missile-shield" ? (shield.heroCast && !shield.heroCast.readied ? shield.slotLevel : 0)
+    : shield.heroSpell?.readied ? 0 : shield.heroSpell?.slotLevel ?? 0;
   if (pendingLevel < 3) return counterspellSlots(character);
   const reserved = spendSpellSlot(character, pendingLevel);
   return reserved.ok ? counterspellSlots(reserved.character) : [];
@@ -4643,6 +4741,10 @@ export function resumeDamageStep(
     return { ...next, action: null, log: next.reactionLog ?? null };
   }
   if (continuation?.kind === "after-opening-hazards") return { ...finishOpeningTurn(state, rng), action: null, log: null };
+  if (continuation?.kind === "readied-route") {
+    const moved = followReadiedRoute(state, continuation, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+    return { ...moved, action: null, opportunityAttacks: moved.reactions, log: moved.log || null };
+  }
   if (!continuation) {
     const outcome = combatOutcome(state);
     return { state: { ...state, active: outcome === "ongoing" }, outcome, action: null, log: null };
@@ -4795,7 +4897,7 @@ export function withCombatantVitality(
   if (life) conditions.push(life.status === "dead" ? "dead" : "unconscious");
   return {
     ...combatant, hp: health.hp, life, conditions,
-     ...(life && { rage: undefined, reckless: undefined, hiding: undefined, shillelagh: undefined, readiedAttack: undefined }),
+     ...(life && { rage: undefined, reckless: undefined, hiding: undefined, shillelagh: undefined, readiedAttack: undefined, readiedMove: undefined }),
   };
 }
 
