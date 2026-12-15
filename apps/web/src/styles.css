@@ -3138,6 +3138,28 @@ button.encounter-token[aria-pressed="true"] {
   color: var(--text-soft);
 }
 
+.story-mention-hero {
+  color: var(--gold-bright);
+  font-weight: 700;
+}
+
+.story-mention-npc {
+  color: var(--blue);
+  font-style: italic;
+}
+
+.story-mention-enemy {
+  color: var(--blood);
+  font-weight: 600;
+}
+
+.story-mention-object {
+  color: var(--gold-bright);
+  background: var(--gold-dim);
+  border-radius: 0.18em;
+  box-decoration-break: clone;
+}
+
 .rich-text code {
   padding: 1px 5px;
   background: var(--panel-2);

@@ -59,6 +59,13 @@ export function storyParagraphs(text: string): string[] {
   return text.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
 }
 
+/** Match whole story names, preferring the longest name at a given position. */
+export function storyNamePattern(names: readonly string[]): RegExp {
+  const alternatives = [...names].sort((a, b) => b.length - a.length).map((name) =>
+    name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"));
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])(?:${alternatives.join("|")})(?![\\p{L}\\p{M}\\p{N}_])`, "giu");
+}
+
 export function fixSentenceSpacing(text: string): string {
   // Keep URLs, email addresses, and code intact. Only repair obvious prose
   // joins; periods inside numbers, abbreviations, and lowercase names are common.

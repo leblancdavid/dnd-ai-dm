@@ -1063,6 +1063,7 @@ export const CombatLogTurnSchema = z.object({
   actor: z.string().min(1),
   round: z.number().int().positive(),
   announcement: z.literal(true).optional(),
+  enemyNames: z.array(z.string()).optional(),
 });
 export type CombatLogTurn = z.infer<typeof CombatLogTurnSchema>;
 

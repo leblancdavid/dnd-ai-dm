@@ -177,6 +177,7 @@ export async function runDmTurn(args: SkillActions & {
     args.conclusion
       ? "This campaign has concluded. Treat the recorded result as final and any further requested scenes as epilogue. Do not reopen the main crisis."
       : "",
+    "In story prose, use inline **bold** sparingly when the party first learns the name of a significant NPC or object. Emphasize only the words actually revealed, and skip routine details and repeats.",
     args.onScene
       ? [
         "## Scene illustrations",

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { fixSentenceSpacing, storyNarrationParts, type ChatMessage, type NarrationClip, type ToolEvent } from "@dnd/shared";
 import { formatClock } from "../format";
 import { toolDice } from "../roll-results";
-import RichText from "./RichText";
+import type { StoryHighlighter, StoryHighlights } from "../story-highlights";
+import RichText, { highlightedText } from "./RichText";
 import RollResults from "./RollResults";
 import SceneIllustration, { IllustratePassage } from "./SceneIllustration";
 import ToolChip from "./ToolChip";
@@ -32,6 +33,7 @@ interface Props {
   visible: boolean;
   token: string;
   playback: StoryPlayback;
+  highlights?: StoryHighlights;
   narrationOnly?: boolean;
   canIllustrate?: boolean;
   showImages?: boolean;
@@ -48,10 +50,11 @@ function StoryWaiting({ label }: { label: string }) {
 
 const narrationLetters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-function NarratedPassage({ parts, clip, onReveal }: {
+function NarratedPassage({ parts, clip, onReveal, highlight }: {
   parts: string[];
   clip: TimedClip | null;
   onReveal?: (element: HTMLElement) => void;
+  highlight?: StoryHighlighter;
 }) {
   const passage = useRef<HTMLDivElement>(null);
   const [sample, setSample] = useState<{ clip: TimedClip; elapsed: number }>();
@@ -69,12 +72,21 @@ function NarratedPassage({ parts, clip, onReveal }: {
 
   const elapsed = clip ? (sample?.clip === clip ? sample.elapsed : clip.elapsedMs()) : 0;
   const activeText = clip ? parts[clip.part] : undefined;
-  const letters = useMemo(() =>
-    Array.from(narrationLetters.segment(activeText ?? ""), ({ segment }) => segment), [activeText]);
+  const { groups, letterCount } = useMemo(() => {
+    const text = activeText ?? "";
+    let letterCount = 0;
+    const groups = (highlight?.(text) ?? [{ text, index: 0 }]).map(({ text, index, kind }) => {
+      const letters = Array.from(narrationLetters.segment(text), ({ segment }) => segment);
+      const start = letterCount;
+      letterCount += letters.length;
+      return { index, kind, letters, start };
+    });
+    return { groups, letterCount };
+  }, [activeText, highlight]);
   // Spread letters across the clip so the reveal keeps moving between words.
   // Finish a little early so the last letters have time to fade in.
   const typingMs = clip ? Math.max(1, clip.durationMs - Math.min(240, clip.durationMs * 0.1)) : Infinity;
-  const revealed = Math.min(letters.length, 1 + Math.floor(elapsed * letters.length / typingMs));
+  const revealed = Math.min(letterCount, 1 + Math.floor(elapsed * letterCount / typingMs));
   const waiting = !clip || elapsed >= clip.durationMs;
   const completed = clip ? parts.slice(0, clip.part) : [];
   useLayoutEffect(() => {
@@ -84,12 +96,16 @@ function NarratedPassage({ parts, clip, onReveal }: {
   return (
     <div ref={passage}>
       <div className="rich-text">
-        {completed.map((text, part) => <p key={part}>{text}</p>)}
+        {completed.map((text, part) => <p key={part}>{highlightedText(text, highlight)}</p>)}
         {revealed > 0 && (
           <p key={clip?.part}>
-            {letters.slice(0, revealed).map((letter, index) => letter.trim()
-              ? <span key={index} className="narration-letter">{letter}</span>
-              : letter)}
+            {groups.filter(({ start }) => start < revealed).map(({ index, kind, letters, start }) => (
+              <span key={index} className={kind ? `story-mention-${kind}` : undefined}>
+                {letters.slice(0, revealed - start).map((letter, index) => letter.trim()
+                  ? <span key={index} className="narration-letter">{letter}</span>
+                  : letter)}
+              </span>
+            ))}
           </p>
         )}
       </div>
@@ -100,7 +116,7 @@ function NarratedPassage({ parts, clip, onReveal }: {
 
 export default function StoryStream({
   messages, draft, myPlayerId, visible, token, playback, narrationOnly, canIllustrate, showImages = true, pinSceneImage,
-  latestOnly = false,
+  latestOnly = false, highlights,
 }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -185,6 +201,7 @@ export default function StoryStream({
             return playerRoll ? <article key={message.id} data-message-id={message.id}>{playerRoll}</article> : null;
           }
           const combatTurn = message.combatTurn;
+          const highlight = highlights?.(combatTurn?.enemyNames);
           const continuesTurn = combatTurn && visibleMessages[index - 1]?.combatTurn?.id === combatTurn.id;
           const narrating = narration.length > 0 && (queued.has(message.id) || sharedMessageId === message.id);
           const illustrated = showImages && message.hasSceneImage && message.id !== pinnedImageId;
@@ -220,11 +237,14 @@ export default function StoryStream({
                   {!combatTurn?.announcement && (narrating ? (
                     <NarratedPassage
                       parts={narration} clip={part?.messageId === message.id ? part : null}
+                      highlight={highlight}
                       onReveal={!part || part.messageId === message.id ? followLatest : undefined}
                     />
                   ) : combatTurn && narration.length > 0 ? (
-                    <RichText text={narration.join("\n\n")} />
-                  ) : !showRules && message.content && <RichText text={message.content} />)}
+                    <RichText text={narration.join("\n\n")} highlight={highlight} />
+                  ) : !showRules && message.content && (
+                    <RichText text={message.content} highlight={narration.length ? highlight : undefined} />
+                  ))}
                   {showRules && (
                     <details className="combat-rules-log">
                       <summary>Rules log</summary>
@@ -279,10 +299,12 @@ export default function StoryStream({
                 <NarratedPassage
                   parts={draft.narration ?? []}
                   clip={part && part.messageId === draft.messageId ? part : null}
+                  highlight={highlights?.()}
                   onReveal={!part || part.messageId === draft.messageId ? followLatest : undefined}
                 />
               ) : draft.text ? (
-                <RichText text={narrationOnly ? storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n") : fixSentenceSpacing(draft.text)} />
+                <RichText highlight={highlights?.()}
+                  text={narrationOnly ? storyNarrationParts(draft.text).map(({ text }) => text).join("\n\n") : fixSentenceSpacing(draft.text)} />
               ) : (
                 <StoryWaiting label="The Dungeon Master is thinking…" />
               )}

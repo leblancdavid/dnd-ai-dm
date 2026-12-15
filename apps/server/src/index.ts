@@ -67,9 +67,11 @@ import {
   STORY_STAGE_PERCENT,
   characterSupplies,
   decisionPlayerIds,
+  explorationSource,
   fixSentenceSpacing,
   isNarratorVoice,
   messageSpellWindow,
+  storyNamePattern,
   type MessageSpellWindow,
   type Ability,
   type AnswerDecisionInput,
@@ -661,6 +663,18 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
   const canSeeQuestion = role === "dm" || playerIds.includes(viewerId) || rotation?.followerIds.includes(viewerId);
   const pendingCheck = canSeeQuestion ? decision?.skillCheck : undefined;
   const checkingHero = pendingCheck && getCharacterById(pendingCheck.characterId);
+  const storyNames: NonNullable<CampaignPlayView["progress"]["storyNames"]> = [];
+  if (!hideOpening) {
+    for (const { kind, index, text } of progress.exploration) {
+      if (kind !== "npc" && kind !== "puzzle" && kind !== "reward") continue;
+      const name = explorationSource(play.plan, kind, index)?.label;
+      // A public outcome can record a discovery without revealing its full name.
+      const revealedName = name ? storyNamePattern([name]).exec(text)?.[0] : undefined;
+      if (revealedName) {
+        storyNames.push({ name: revealedName, kind: kind === "npc" ? "npc" : "object" });
+      }
+    }
+  }
   return {
     ruleset: RULESET,
     length: play.plan?.length ?? null,
@@ -717,6 +731,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
       activityMinutes: progress.activityMinutes,
       explorationSpells: hideOpening ? undefined : progress.explorationSpells,
       exploration: progress.exploration,
+      ...(storyNames.length > 0 && { storyNames }),
       ...(role === "dm" && play.plan && { storyStages: campaignStoryStages(play.plan, progress) }),
     },
   };
@@ -1022,7 +1037,11 @@ function persistCombat(campaignId: string, combat: CombatState): void {
 
 function combatLogTurn(combat: CombatState): ChatMessage["combatTurn"] {
   const actor = currentCombatant(combat);
-  if (actor) return { id: combatTurn(combat).id, actor: actor.name, round: combat.round };
+  if (actor) return {
+    id: combatTurn(combat).id, actor: actor.name, round: combat.round,
+    enemyNames: combat.combatants.filter(({ kind, monsterKind }) => kind === "monster" && monsterKind !== "bystander")
+      .map(({ name }) => name),
+  };
 }
 
 function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate = true): void {

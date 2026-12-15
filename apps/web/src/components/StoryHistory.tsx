@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { StoryPage } from "@dnd/shared";
 import { api } from "../api";
+import type { StoryHighlights } from "../story-highlights";
 import StoryStream, { type StoryPlayback } from "./StoryStream";
 
 const archivePlayback: StoryPlayback = {
   part: null, queued: new Set(), paceDraft: false, resolving: false,
 };
 
-export default function StoryHistory({ token, playerId }: { token: string; playerId: string }) {
+export default function StoryHistory({ token, playerId, highlights }: {
+  token: string;
+  playerId: string;
+  highlights?: StoryHighlights;
+}) {
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [page, setPage] = useState<StoryPage | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +113,7 @@ export default function StoryHistory({ token, playerId }: { token: string; playe
         </ul>
       ) : (
         <div className="story-history-context" ref={context}><StoryStream messages={page.messages} token={token} myPlayerId={playerId}
-          draft={null} playback={archivePlayback} visible={false} showImages={false} /></div>
+          draft={null} playback={archivePlayback} visible={false} showImages={false} highlights={highlights} /></div>
       )}
     </div>
   );

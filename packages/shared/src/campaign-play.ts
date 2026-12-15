@@ -832,6 +832,8 @@ export type CampaignPlayView = {
     activityMinutes?: number;
     explorationSpells?: ExplorationSpellEffect[];
     exploration: ExplorationEntry[];
+    /** Names of journaled people and objects already quoted in public notes. */
+    storyNames?: { name: string; kind: "npc" | "object" }[];
     storyStages?: (StoryStage | null)[];
   };
 };

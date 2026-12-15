@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { combatantReadiness, playerToolEvent, type ChatMessage, type Combatant, type CombatState } from "@dnd/shared";
 import { combatConditions } from "@dnd/rules-engine";
+import type { StoryHighlights } from "../story-highlights";
 import { InitiativeHeading } from "./CombatTracker";
 import StoryStream, { type DraftTurn, type StoryPlayback } from "./StoryStream";
 
@@ -11,11 +12,12 @@ interface Props {
   token: string;
   playback: StoryPlayback;
   draft: DraftTurn | null;
+  highlights?: StoryHighlights;
   children: ReactNode;
   footer?: ReactNode;
 }
 
-export default function StreamStory({ messages, combat, characterLabel, token, playback, draft, children, footer }: Props) {
+export default function StreamStory({ messages, combat, characterLabel, token, playback, draft, highlights, children, footer }: Props) {
   // The shared screen uses saved read-aloud prose and public player rolls.
   const story = messages.flatMap((message) =>
     message.role === "assistant" && !message.privateTo && (message.narration?.length || message.playerRollBy)
@@ -33,7 +35,7 @@ export default function StreamStory({ messages, combat, characterLabel, token, p
         {children}
         {story.length > 0 || draft || playback.resolving
           ? <StoryStream messages={story} draft={draft ? { ...draft, tools: [] } : null}
-              myPlayerId="" visible token={token} playback={playback} narrationOnly pinSceneImage />
+              myPlayerId="" visible token={token} playback={playback} highlights={highlights} narrationOnly pinSceneImage />
           : <p className="empty">Story narration will appear here.</p>}
         {footer}
       </div>

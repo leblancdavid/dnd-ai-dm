@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CAMPAIGN_DIFFICULTIES,
   CampaignDifficultySchema,
@@ -33,6 +33,7 @@ import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { rollOutcome, toolDice, type DiceResult } from "../roll-results";
 import { removeSession, saveSession, type StoredSession } from "../session";
+import { createStoryHighlights } from "../story-highlights";
 import { narrationSupported, playNarration, prepareNarration, stopNarration } from "../voice";
 import AppearanceSettings from "./AppearanceSettings";
 import AwardXpPanel from "./AwardXpPanel";
@@ -663,6 +664,12 @@ export default function TableView({ session, onLeave }: Props) {
       if (kind === "link") window.prompt("Copy this player link:", value);
     }
   };
+
+  const characters = state?.characters;
+  const storyCombat = state?.combat;
+  const storyNames = state?.play.progress.storyNames;
+  const highlights = useMemo(() => createStoryHighlights(characters ?? [], storyCombat ?? null, storyNames),
+    [characters, storyCombat, storyNames]);
 
   if (!state) {
     return (
@@ -1453,6 +1460,7 @@ export default function TableView({ session, onLeave }: Props) {
       visible={tab === "Story"}
       token={session.token}
       playback={storyPlayback}
+      highlights={highlights}
       canIllustrate={state.sceneImagesEnabled && (isDm || transcriptExpanded)}
       pinSceneImage={isDm}
       showImages={isDm || transcriptExpanded || storyInFocus}
@@ -1509,7 +1517,7 @@ export default function TableView({ session, onLeave }: Props) {
           {inLobby ? inviteCard : (
             <StreamStory key={campaignSession.storyRun} messages={state.messages}
                combat={combat} characterLabel={characterLabel} draft={draft} playback={storyPlayback}
-               token={session.token} footer={campaignResult}>
+               token={session.token} highlights={highlights} footer={campaignResult}>
               {narrationControls}
             </StreamStory>
           )}
@@ -1910,7 +1918,7 @@ export default function TableView({ session, onLeave }: Props) {
               {narrationControls}
             </div>
             <div id="player-transcript" className={`player-transcript${archiveOpen ? " player-transcript-archive" : ""}`}>
-              {archiveOpen ? <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id} /> : storyLog}
+              {archiveOpen ? <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id} highlights={highlights} /> : storyLog}
             </div>
             </>}
           </div>
@@ -1950,7 +1958,7 @@ export default function TableView({ session, onLeave }: Props) {
         </section>}
 
         {!inLobby && <section id="view-History" role="tabpanel" aria-labelledby="tab-History" hidden={tab !== "History"} className="table-panels">
-          {tab === "History" && <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id} />}
+          {tab === "History" && <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id} highlights={highlights} />}
         </section>}
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">

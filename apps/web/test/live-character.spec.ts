@@ -1,6 +1,6 @@
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
-import { STORY_PAGE_SIZE } from "@dnd/shared";
-import type { Character, SessionResponse, TableState } from "@dnd/shared";
+import { STORY_PAGE_SIZE, campaignProgress } from "@dnd/shared";
+import type { CampaignPlay, Character, SessionResponse, TableState } from "@dnd/shared";
 
 test.use({
   baseURL: async ({}, use) => {
@@ -82,6 +82,59 @@ test("older story entries load on demand from the History tab", async ({ page, r
   await expect(history.getByText("Log entry 1", { exact: true })).toBeVisible();
   await history.getByRole("button", { name: "Back to results" }).click();
   await expect(history.getByRole("button", { name: /Log entry 0.*Open in story/ })).toBeVisible();
+});
+
+test("story emphasis survives a restore and appears in Story, History, and Stream mode", async ({ page, request }) => {
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A marsh inn", tone: "eerie", length: "short" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Player" },
+  }));
+  await json(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${player.token}` },
+    data: { name: "Ada Vale", className: "fighter", ancestry: "Human" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  const backup = await json<{ play: CampaignPlay }>(await request.get("/api/table/export", { headers }));
+  const plan = backup.play.plan!;
+  const npc = plan.npcs[0];
+  const reward = plan.preparation!.rewards[0];
+  npc.areaId = reward.areaId = plan.openingAreaId;
+  reward.title = "Silver Key";
+  backup.play.progress = {
+    ...campaignProgress(backup.play),
+    exploration: [
+      { kind: "npc", index: 0, areaId: npc.areaId, text: `You meet ${npc.name}.` },
+      { kind: "reward", index: 0, areaId: reward.areaId, text: "You recover the Silver Key." },
+    ],
+  };
+  const sentence = `Ada Vale and Ada pass through Adam's gate, where ${npc.name} holds the Silver Key beside a Goblin.`;
+  const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", {
+    data: { ...backup, messages: [{
+      id: "highlighted-passage", campaignId: host.state.campaign.id, role: "assistant",
+      authorId: null, authorName: "Dungeon Master", content: sentence, narration: [sentence],
+      combatTurn: { id: "old-encounter", actor: "Ada Vale", round: 1, enemyNames: ["Goblin"] },
+      toolEvents: [], createdAt: new Date().toISOString(),
+    }] },
+  }));
+  expect(restored.state.combat).toBeNull();
+  await openTable(page, restored);
+  const passage = page.locator(".message-dm .rich-text:visible").filter({ hasText: sentence });
+  async function expectHighlights() {
+    await expect(passage).toHaveText(sentence);
+    await expect(passage.locator(".story-mention-hero")).toHaveText(["Ada Vale", "Ada"]);
+    await expect(passage.locator(".story-mention-npc")).toHaveText(npc.name);
+    await expect(passage.locator(".story-mention-object")).toHaveText("Silver Key");
+    await expect(passage.locator(".story-mention-enemy")).toHaveText("Goblin");
+  }
+  await expectHighlights();
+  await page.getByRole("tab", { name: "History" }).click();
+  await expectHighlights();
+  await page.getByRole("button", { name: "Stream mode", exact: true }).click();
+  await expectHighlights();
 });
 
 test("story accordions explain saved checks and notes in table language", async ({ page, request }) => {
