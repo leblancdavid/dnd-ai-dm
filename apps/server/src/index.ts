@@ -1942,7 +1942,7 @@ async function createCampaign(
     name: input.name?.trim() || scenario.title,
     setting: scenario.setting || input.setting || "",
     tone: scenario.tone || input.tone || "",
-    premise: input.premise?.trim() || scenario.premise,
+    premise: scenario.premise,
     summary: `Quest: ${scenario.quest}`,
     joinCode: uniqueJoinCode(),
     createdAt: now,

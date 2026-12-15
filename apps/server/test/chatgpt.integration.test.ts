@@ -39,6 +39,7 @@ const combatAftermath = "The older woman lowers her basket. She looks from your 
 const bellEpilogue = "The next morning, Mara opens the inn and sets her lamp on the sill. For the first time in days, the ferrymen come in with dry boots.";
 const brief = {
   name: "First test", setting: "A flooded village", tone: "Hopeful",
+  premise: "Secret: the ferryman cut the rope to keep the bell submerged.",
   length: "one-off", oneOffHours: 3, partyRange: { min: 2, max: 2 },
   storyLanguage: "youth",
 } as const;
@@ -73,7 +74,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let challenge = "";
   let refreshes = 0;
   let draftRequests = 0;
-  let expectedBrief: { name: string; setting: string; tone: string } | { scenarioPrompt: string };
+  let expectedBrief: { name: string; setting: string; tone: string; premise: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
   let localIllustrations = 0;
   let narrationLanguage = /Write for younger readers/;
@@ -500,7 +501,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     payload: { clientId, model: "gpt-6.2-sol" },
   })).statusCode, 403);
 
-  expectedBrief = { name: brief.name, setting: brief.setting, tone: brief.tone };
+   expectedBrief = { name: brief.name, setting: brief.setting, tone: brief.tone, premise: brief.premise };
   const created = await app.inject({
     method: "POST", url: "/api/campaigns",
     headers: { ...local, accept: CAMPAIGN_CREATION_STREAM },
@@ -544,6 +545,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   });
   assert.equal(joined.statusCode, 200, joined.body);
   const player = joined.json<SessionResponse>();
+  assert.equal(player.state.campaign.premise, mockScenario(brief).premise);
   const hostHeaders = { authorization: `Bearer ${host.token}` };
   const started = await app.inject({
     method: "PATCH", url: "/api/table/session", headers: hostHeaders, payload: { status: "active" },

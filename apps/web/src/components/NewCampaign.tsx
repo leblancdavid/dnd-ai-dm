@@ -222,7 +222,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
           </label>
 
           <label className="field">
-            <span>{isCustom ? "Custom scenario prompt" : "Opening hook (optional)"}</span>
+            <span>{isCustom ? "Custom scenario prompt" : "Story brief (optional)"}</span>
             <textarea
               value={brief.premise}
               onChange={(event) => updateBrief("premise", event.target.value)}
@@ -231,7 +231,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
               required={isCustom}
               placeholder={isCustom
                 ? "Where does the party begin? What is changing, and what should the adventure feel like?"
-                : "A problem the party can see, a place to explore, or a choice they could make…"}
+                : "Private notes for the GM: where play begins, what's behind the trouble, and what choices might follow…"}
             />
           </label>
 

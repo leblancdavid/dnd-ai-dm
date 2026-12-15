@@ -476,7 +476,7 @@ export function buildTools(
   return {
     ...(options?.stageSkillCheck && {
       request_skill_check: tool({
-        description: "Pause a submitted exploration action and prompt its player to roll a skill check. Use before narrating the outcome of an uncertain, consequential action. Call this tool by itself and wait for the player's roll.",
+        description: "Pause a submitted exploration action and prompt its player to roll before narrating an uncertain, consequential outcome. The reason is player-facing: describe the attempted action based on what this hero knows, without naming what the roll could uncover. Call this tool by itself and wait for the roll.",
         inputSchema: SkillCheckSchema.extend({
           characterId: z.string().describe("The submitted action's acting character ID."),
           changedCircumstances: z.string().trim().min(1).max(300).optional()
@@ -499,7 +499,7 @@ export function buildTools(
       },
     }) }),
     ask_player: tool({
-      description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions the heroes have a reason to try now. Keep unrevealed clues and future needs out of the question, options, and check reasons. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
+      description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions. Ground the question, options, and check reasons in what the receiving heroes have learned; do not hint at hidden causes, motives, remedies, or what a check will reveal. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
       inputSchema: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
