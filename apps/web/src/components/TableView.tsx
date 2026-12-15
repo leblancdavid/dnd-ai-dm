@@ -56,6 +56,7 @@ import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
 import CombatActionsPanel, { type CombatTargetPreview } from "./CombatActionsPanel";
+import { canReact } from "@dnd/rules-engine";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
 import DecisionPrompt from "./DecisionPrompt";
@@ -1722,7 +1723,21 @@ export default function TableView({ session, onLeave }: Props) {
                </header>
              )}
              {narrationControls}
-            {campaignResult}
+             {campaignResult}
+             {combat?.combatants.some(({ readiedAttack, withdrawn }) => readiedAttack && !withdrawn) && (
+               <section className="combat-actions" aria-label="Readied attacks">
+                 <strong>Readied attacks</strong>
+                 {combat.combatants.filter(({ readiedAttack, withdrawn }) => readiedAttack && !withdrawn).map((actor) =>
+                   <div key={actor.id}>
+                     <p>{actor.name}: {actor.readiedAttack?.trigger}</p>
+                     <button type="button" className="ghost-button"
+                       disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack || combat.timeStop || proposal) || !canReact(actor)}
+                       onClick={() => void runControl(() => api.confirmReadyTrigger(session.token, actor.id))}>
+                       Confirm trigger for {actor.name}
+                     </button>
+                   </div>)}
+               </section>
+             )}
             {!resolving && pendingReaction && reactionTarget && isDm && !ownsReaction && (
               <AttackReactionPanel
                 key={pendingReaction.id}

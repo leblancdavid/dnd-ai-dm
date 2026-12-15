@@ -16,6 +16,8 @@ import {
   HeroismEffectSchema,
   TemporaryHitPointsSchema,
   TimedCombatEffectSchema,
+  ReadiedAttackSchema,
+  AcidArrowSchema,
   TurnedUndeadSchema,
   KiStunSchema,
   WildShapeSchema,
@@ -49,7 +51,12 @@ import {
   decisionPlayerIds,
   messageSpellWindow,
   type Campaign,
+  type Character,
+  type CounterspellPrompt,
+  type MagicReactionPrompt,
+  type ShieldCastPrompt,
   type Player,
+  type SpellRays,
   type ToolEvent,
 } from "@dnd/shared";
 import { EMPTY_BODY_KI_COST, FLEXIBLE_CASTING_COSTS, SPELLS, allowedFightingStyles, attackHits, canDualWield, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, combatClassFeatures, divineSmiteSlots, expertiseLimit, fightingStyleLimit, isChampion, kiRemaining, monsterStats, mysticArcanumSpells, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, sorceryPointLimit, spellAreaZoneIds, spellSlotCapacity, spendWeaponAttack, stunningStrikeDC, validCantripSelection, weaponForEquipment, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
@@ -89,10 +96,11 @@ import { planarStateError } from "./planar-spells";
 import { validRecoveryEffect } from "./recovery-spells";
 import { constructionError } from "./construction-spells";
 import { travelError, travelHeroIds } from "./travel-spells";
-import { canCounterMonsterCast, counterspellSlots, pendingMonsterSpellChoice } from "@dnd/rules-engine";
+import { applyAttackReaction, canCounterMonsterCast, counterspellResponseSlots, pendingMonsterSpellChoice, prepareMagicReaction } from "@dnd/rules-engine";
 import { canEquipArmor, hasLifeDomain, maxSpellLevelFor } from "@dnd/rules-engine";
-import { canReact, canReachReactionTarget, characterSpells, combatTurn, isCombatTarget, opportunityAttackers,
-  shieldSpellSlots, spendCombatAction, wishCanDuplicate } from "@dnd/rules-engine";
+import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells, combatSpellSlotLevels, combatTargetBlocker, combatTurn,
+  encounterEffectDistance, isCombatTarget, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
+  spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
 
 export const CAMPAIGN_ARCHIVE_LIMIT = 20 * 1024 * 1024;
@@ -176,6 +184,7 @@ const ArchiveSchema = z.object({
       kind: z.enum(["pc", "monster"]),
       strengthScore: z.number().int().min(1).max(30).optional(),
       playerId: id.nullable().optional(),
+      readiedAttack: ReadiedAttackSchema.optional(),
       monsterKind: z.string().optional(),
       vulnerabilities: z.array(CombatVulnerabilitySchema).optional(),
       breathSpent: z.boolean().optional(),
@@ -197,7 +206,7 @@ const ArchiveSchema = z.object({
         amount: z.number().int().min(5).max(40).multipleOf(5),
         expiresRound: z.number().int().positive().safe(),
       }).optional(),
-      acidArrows: z.array(z.number().int().min(2).max(9)).min(1).max(100).optional(),
+       acidArrows: z.array(AcidArrowSchema).min(1).max(100).optional(),
       venom: VenomEffectSchema.optional(),
       repeatingPoison: RepeatingPoisonSchema.optional(),
       persistentPoison: z.literal(true).optional(),
@@ -293,6 +302,19 @@ type Archive = z.output<typeof ArchiveSchema>;
 
 function validDeparture(combat: NonNullable<Archive["combat"]>, destination: string | null) {
   return Boolean(combat.layout && (destination === null || combat.layout.zones.some(({ id }) => id === destination)));
+}
+
+function validPendingRays(combat: NonNullable<Archive["combat"]>, cast: SpellRays, casterId: string, caster?: Character) {
+  const spell = SPELLS[cast.spell];
+  const action = spell.level === 0 ? "cantrip" : "leveled-spell";
+  if (!caster || combat.combatants[combat.turnIndex]?.id !== casterId ||
+    (combat.turn?.surgeAction ?? combat.turn?.action) !== action ||
+    !characterSpells(caster).some(({ key }) => key === (cast.wish ? "wish" : cast.spell))) return false;
+  if (cast.wish) {
+    if (!wishCanDuplicate(spell) || cast.slotLevel !== spell.level || !caster.slotsUsed[8]) return false;
+  } else if (spell.level === 0 ? cast.slotLevel !== 0 : cast.slotLevel < spell.level || !caster.slotsUsed[cast.slotLevel - 1]) return false;
+  return cast.targetIds.length <= spellTargetCount(spell, caster.level, cast.slotLevel) &&
+    cast.targetIds.every((id) => id !== casterId && combat.combatants.some((actor) => actor.id === id));
 }
 
 function uniqueIds(records: { id: string }[]): boolean {
@@ -744,8 +766,58 @@ function hasValidLinks(archive: Archive): boolean {
       shape.expiresRound < combat.round;
   })) return false;
 
-   const reaction = pendingCombatReaction(combat);
+   const outerReaction = pendingCombatReaction(combat);
    if (combat?.pendingShield && combat.pendingReaction) return false;
+   const counterspell = outerReaction?.kind === "counterspell" ? outerReaction : undefined;
+   const root = counterspell?.chain?.root ?? counterspell;
+   const magicCast = root?.magicCast;
+   const shieldCast = root?.shieldCast;
+   if (combat && counterspell && root) {
+     const challenged = combat.combatants.find(({ id }) => id === counterspell.attackerId);
+     const reactor = combat.combatants.find(({ id }) => id === counterspell.targetId);
+     const observer = charactersById.get(counterspell.targetId);
+     const declined = new Set(counterspell.declined);
+     const reserved = magicCast || shieldCast ? root.attackerId : undefined;
+     const heroIds = new Set(combat.combatants.filter(({ kind }) => kind === "pc").map(({ id }) => id));
+     if (!combat.active || !challenged || !reactor || !observer?.playerId || reactor.id === reserved ||
+       !counterspellResponseSlots(observer, root).length || !canCounterMonsterCast(combat, reactor, challenged) ||
+       declined.size !== (counterspell.declined?.length ?? 0) || declined.has(reactor.id) ||
+       [...declined].some((id) => !heroIds.has(id))) return false;
+     if (counterspell.chain) {
+       const attempts = counterspell.chain.attempts;
+       const top = attempts[attempts.length - 1];
+       const previous = attempts.at(-2)?.casterId ?? root.attackerId;
+       const owners = new Set(attempts.map(({ casterId }) => casterId));
+       const rootDeclined = new Set(root.declined);
+       if (counterspell.spell !== "counterspell" || counterspell.heroCast || counterspell.magicCast || counterspell.shieldCast || counterspell.originId ||
+         root.spell === "counterspell" || root.attackerId === root.targetId || !heroIds.has(root.targetId) ||
+         rootDeclined.size !== (root.declined?.length ?? 0) || [...rootDeclined].some((id) => !heroIds.has(id)) ||
+         top.casterId !== counterspell.attackerId || top.slotLevel !== counterspell.slotLevel || previous !== counterspell.spellTargetId ||
+         (top.declined ?? []).length !== declined.size || top.declined?.some((id) => !declined.has(id)) ||
+         owners.size !== attempts.length || (reserved && owners.has(reserved)) ||
+         attempts.some(({ casterId, slotLevel, declined: passed }) => {
+           const character = charactersById.get(casterId);
+           return !character?.playerId || !character.slotsUsed[slotLevel - 1] ||
+             !characterSpells(character).some(({ key }) => key === "counterspell") ||
+             !combat.combatants.some((actor) => actor.id === casterId && actor.reactionSpent) ||
+             new Set(passed).size !== (passed?.length ?? 0) || passed?.some((id) => !heroIds.has(id));
+         })) return false;
+     }
+   }
+   if (combat && root && (magicCast || shieldCast)) {
+     const caster = combat.combatants.find(({ id }) => id === root.attackerId);
+     const character = charactersById.get(root.attackerId);
+     const prompt = magicCast?.prompt ?? shieldCast!;
+     if (root.heroCast || (magicCast && shieldCast) || root.originId || !caster || !character?.playerId ||
+       caster.id !== prompt.targetId || root.spellTargetId !== prompt.targetId) return false;
+     if (magicCast) {
+       if (root.spell !== (magicCast.prompt.kind === "hellish-rebuke" ? "hellish_rebuke" : "feather_fall") ||
+         !prepareMagicReaction(combat, character, magicCast.prompt, { id: prompt.id, response: "cast",
+           slotLevel: root.slotLevel, protectedIds: magicCast.protectedIds }).ok) return false;
+     } else if (root.spell !== "shield" || !shieldSpellSlots(character).includes(root.slotLevel) ||
+       !applyAttackReaction({ ...combat, pendingReaction: shieldCast }, "shield")) return false;
+   }
+   const reaction = magicCast?.prompt ?? shieldCast ?? root ?? outerReaction;
    if (combat && (reaction?.kind === "feather-fall" || reaction?.kind === "hellish-rebuke")) {
      const actor = combat.combatants.find(({ id }) => id === reaction.targetId);
      const character = charactersById.get(reaction.targetId);
@@ -754,29 +826,53 @@ function hasValidLinks(archive: Archive): boolean {
       if (reaction.kind === "hellish-rebuke") {
         const source = combat.combatants.find(({ id }) => id === reaction.attackerId);
         const active = combat.combatants[combat.turnIndex];
-        const remaining = reaction.remainingTargets ?? [];
-        const continuation = reaction.continuation;
+         const remaining = reaction.remainingTargets ?? [];
+         const damage = reaction.remainingDamage ?? [];
+         const continuation = reaction.continuation;
         if (!source || source.id === actor.id || !isCombatTarget(source) ||
           !canSeeCombatant(combat, actor, source) || !canReachReactionTarget(combat, actor, source) ||
-          new Set(remaining).size !== remaining.length || remaining.some((id) => id === actor.id || id === source.id ||
-            !combat.combatants.some((entry) => entry.id === id && entry.kind === "pc")) ||
-          (continuation?.kind === "finish-monster-attack" && (active?.id !== source.id || source.kind !== "monster")) ||
+           new Set(remaining).size !== remaining.length || remaining.some((id) => id === actor.id || id === source.id ||
+             !combat.combatants.some((entry) => entry.id === id && entry.kind === "pc")) ||
+           (remaining.length > 0 && damage.length > 0) ||
+           new Set(damage.map(({ sourceId, targetId }) => JSON.stringify([sourceId, targetId]))).size !== damage.length ||
+           damage.some(({ sourceId, targetId }) => sourceId === targetId || (sourceId === source.id && targetId === actor.id) ||
+             !combat.combatants.some(({ id }) => id === sourceId) || !charactersById.has(targetId)) ||
+           (continuation?.kind === "delayed-acid" && active?.id !== actor.id) ||
+           (continuation?.kind === "finish-monster-attack" && (active?.id !== source.id || source.kind !== "monster")) ||
+           (continuation?.kind === "after-legendary-attack" && (active?.id !== actor.id || !monsterStats(source)?.legendaryAttack ||
+             !source.legendaryActionsSpent)) ||
+           (continuation?.kind === "spell-rays" && !validPendingRays(combat, continuation.cast, source.id, charactersById.get(source.id))) ||
           (continuation?.kind === "departure" && (active?.id !== actor.id || source.kind !== "monster" ||
             !validDeparture(combat, continuation.destination)))) return false;
      } else if (new Set(reaction.falling.map(({ targetId }) => targetId)).size !== reaction.falling.length ||
        reaction.falling.some(({ targetId }) => !combat.combatants.some(({ id, withdrawn }) => id === targetId && !withdrawn))) return false;
-   } else if (combat && reaction?.kind === "save") {
+    } else if (combat && reaction?.kind === "ready-attack") {
+     const actor = combat.combatants.find(({ id }) => id === reaction.targetId);
+     if (!combat.active || combat.timeStop || !actor?.readiedAttack || actor.kind !== "pc" || !actor.playerId || !canReact(actor)) return false;
+    } else if (combat && reaction?.kind === "save") {
     if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
       id === reaction.targetId && kind === "pc" && !withdrawn)) return false;
-  } else if (combat && reaction?.kind === "counterspell") {
-    const caster = combat.combatants[combat.turnIndex];
-    const reactor = combat.combatants.find(({ id }) => id === reaction.targetId);
-    const character = charactersById.get(reaction.targetId);
-    const declined = new Set(reaction.declined);
-    if (!combat.active || !caster || !reactor || !character?.playerId || !counterspellSlots(character).length ||
-      !canCounterMonsterCast(combat, reactor, caster) || !pendingMonsterSpellChoice(combat, reaction) ||
-      declined.size !== (reaction.declined?.length ?? 0) || declined.has(reactor.id) ||
-      [...declined].some((heroId) => !combat.combatants.some(({ kind, id }) => kind === "pc" && id === heroId))) return false;
+   } else if (combat && reaction?.kind === "counterspell") {
+     const caster = combat.combatants[combat.turnIndex];
+     if (!caster || caster.id !== reaction.attackerId) return false;
+     if (reaction.heroCast) {
+       const owner = charactersById.get(caster.id);
+       const { targetIds, grouped, duplicate } = reaction.heroCast;
+       const casting = SPELLS[reaction.spell];
+       const spell = duplicate ? SPELLS[duplicate] : casting;
+       const target = combat.combatants.find(({ id }) => id === targetIds[0]);
+       if (caster.kind !== "pc" || !canTakeCombatAction(caster) || !owner || !target || target.id !== reaction.spellTargetId || reaction.originId ||
+         !characterSpells(owner).some(({ key }) => key === casting.key) || !spendCombatAction(combatTurn(combat), casting).ok ||
+         (duplicate && (casting.key !== "wish" || reaction.slotLevel !== 9 || !wishCanDuplicate(spell))) ||
+         (casting.level ? !combatSpellSlotLevels(owner, casting).includes(reaction.slotLevel) : reaction.slotLevel !== 0)) return false;
+       if (grouped) {
+         if (!["eldritch_blast", "scorching_ray", "magic_missile"].includes(spell.key) ||
+           validateSpellGroupTargets(combat, owner, spell, duplicate ? spell.level : reaction.slotLevel, targetIds)) return false;
+       } else if (targetIds.length !== 1 || spell.group || spell.resolution !== "attack" ||
+         (spell.key === "produce_flame" && caster.produceFlameExpiresRound !== undefined) ||
+         combatTargetBlocker(combat, caster, target, spell) ||
+         (encounterEffectDistance(combat, caster, target) ?? 0) > (spellRangeFeet(spell) ?? 0)) return false;
+     } else if (!pendingMonsterSpellChoice(combat, reaction)) return false;
   } else if (combat && reaction?.kind === "opportunity") {
     const mover = combat.combatants[combat.turnIndex];
     const hero = combat.combatants.find(({ id }) => id === reaction.targetId);
@@ -793,35 +889,56 @@ function hasValidLinks(archive: Archive): boolean {
       if (!character || !hasChoice || characterWeapon(character, hero).range ||
         attack.total !== attack.natural + attack.modifier || !attackHits(attack, combatArmorClass(combat, mover, hero))) return false;
     }
-   } else if (combat && reaction?.kind === "magic-missile-shield") {
+    } else if (combat && reaction?.kind === "magic-missile-shield") {
      const attacker = combat.combatants[combat.turnIndex];
      const target = combat.combatants.find(({ id }) => id === reaction.targetId);
      const caster = attacker && monsterStats(attacker)?.spellcasting;
      const hero = charactersById.get(reaction.targetId);
-     if (!combat.active || attacker?.id !== reaction.attackerId || !caster?.prepared.includes("magic_missile") ||
-       (!caster.atWill?.includes("magic_missile") && !(attacker.monsterSlotsUsed?.[reaction.slotLevel - 1] ?? 0)) ||
-       target?.kind !== "pc" || !canReact(target) || target.shielded || !hero?.playerId || !shieldSpellSlots(hero).length) return false;
+      if (!combat.active || attacker?.id !== reaction.attackerId || target?.kind !== "pc" ||
+        !canReact(target) || target.shielded || !hero?.playerId || !shieldSpellSlots(hero).length) return false;
+      if (reaction.heroCast) {
+        const { targetIds, protection, declined, wish } = reaction.heroCast;
+        const character = charactersById.get(attacker.id);
+        const casting = wish ? SPELLS.wish : SPELLS.magic_missile;
+        const skipped = [...declined, ...protection.map(({ targetId }) => targetId)];
+        if (attacker.kind !== "pc" || !character || (wish && reaction.slotLevel !== 9) ||
+          !characterSpells(character).some(({ key }) => key === casting.key) ||
+          !combatSpellSlotLevels(character, casting).includes(reaction.slotLevel) ||
+          !spendCombatAction(combatTurn(combat), casting).ok ||
+          validateSpellGroupTargets(combat, character, SPELLS.magic_missile, wish ? 1 : reaction.slotLevel, targetIds) ||
+          !targetIds.includes(target.id) || skipped.includes(target.id) || new Set(skipped).size !== skipped.length ||
+          skipped.some((id) => !targetIds.includes(id))) return false;
+      } else if (!caster?.prepared.includes("magic_missile") ||
+        (!caster.atWill?.includes("magic_missile") && !(attacker.monsterSlotsUsed?.[reaction.slotLevel - 1] ?? 0))) return false;
    } else if (combat && (reaction?.kind === "shield" || reaction?.kind === "uncanny-dodge")) {
      const { attackerId, targetId, attack, targetAc, kind } = reaction;
      const active = combat.combatants[combat.turnIndex];
      const attacker = combat.combatants.find(({ id }) => id === attackerId);
      const target = combat.combatants.find(({ id }) => id === targetId);
-     const { departure, heroWeapon, heroSpell, summonedAttack } = reaction;
+      const { departure, heroWeapon, heroSpell, summonedAttack, legendaryAttack, heroRays } = reaction;
      const hero = charactersById.get(targetId);
      if (!combat.active || !attacker || attacker.hp <= 0 || attacker.withdrawn || attackerId === targetId ||
        target?.kind !== "pc" || !canReact(target) ||
        (kind === "shield" && (target.shielded || target.rage)) ||
-       Number(Boolean(departure)) + Number(Boolean(heroWeapon)) + Number(Boolean(heroSpell)) + Number(Boolean(summonedAttack)) > 1 ||
+        [departure, heroWeapon, heroSpell, summonedAttack, legendaryAttack, heroRays].filter(Boolean).length > 1 ||
        attack.total !== attack.natural + attack.modifier || !attackHits(attack, targetAc, heroWeapon?.criticalThreshold)) return false;
      if (departure) {
        if (active?.id !== targetId || attacker.kind !== "monster" || reaction.ranged || reaction.monsterSpell ||
          !validDeparture(combat, departure.destination) ||
          !opportunityAttackers(combat, target, departure.destination).some(({ enemy, weapon }) => enemy.id === attackerId && weapon)) return false;
-     } else if (heroWeapon || heroSpell) {
-       const character = charactersById.get(attackerId);
-       if (active?.id !== attackerId || attacker.kind !== "pc" || !character || !hero?.playerId || reaction.monsterSpell ||
-         reaction.ranged || reaction.meleeOption !== undefined) return false;
-       if (heroWeapon && !spendWeaponAttack(combatTurn(combat), character, heroWeapon.monkStrike, heroWeapon.offhand).ok) return false;
+      } else if (legendaryAttack) {
+        const legendary = monsterStats(attacker)?.legendaryAttack;
+        if (active?.id !== targetId || attacker.kind !== "monster" || !legendary || (attacker.legendaryActionsSpent ?? 0) >= legendary.uses ||
+          reaction.ranged || reaction.monsterSpell || reaction.meleeOption !== undefined) return false;
+      } else if (heroRays) {
+        if (reaction.ranged || reaction.monsterSpell || reaction.meleeOption !== undefined ||
+          heroRays.targetIds[0] !== targetId || !validPendingRays(combat, heroRays, attackerId, charactersById.get(attackerId))) return false;
+      } else if (heroWeapon || heroSpell) {
+        const character = charactersById.get(attackerId);
+        if ((!heroWeapon?.readied && active?.id !== attackerId) || attacker.kind !== "pc" || !character || !hero?.playerId || reaction.monsterSpell ||
+          reaction.ranged || reaction.meleeOption !== undefined) return false;
+        if (heroWeapon?.readied ? !canReact(attacker) || attacker.readiedAttack || heroWeapon.monkStrike || heroWeapon.offhand || heroWeapon.interactive
+          : heroWeapon && !spendWeaponAttack(combatTurn(combat), character, heroWeapon.monkStrike, heroWeapon.offhand).ok) return false;
        if (heroSpell) {
          const spell = SPELLS[heroSpell.key];
          const casting = heroSpell.wish ? SPELLS.wish : spell;
@@ -836,7 +953,7 @@ function hasValidLinks(archive: Archive): boolean {
      if (!departure && combat.turn?.monsterAttacks && (reaction.monsterSpell ||
       Boolean(reaction.ranged) !== Boolean(combat.turn.monsterRangedVolley))) return false;
     const sequence = monsterStats(attacker)?.meleeSequence;
-     if (sequence && !departure && !summonedAttack && !reaction.ranged && !reaction.monsterSpell) {
+      if (sequence && !departure && !legendaryAttack && !summonedAttack && !reaction.ranged && !reaction.monsterSpell) {
       const step = sequence[combat.turn?.monsterAttacks ?? 0];
       if (step === undefined || reaction.meleeOption !== (step < 0 ? undefined : step)) return false;
     }
@@ -921,7 +1038,8 @@ function hasValidLinks(archive: Archive): boolean {
   }
 
   return !combat || (
-    uniqueIds(combat.combatants) &&
+     uniqueIds(combat.combatants) &&
+     combat.combatants.every((actor) => !actor.readiedAttack || actor.kind === "pc" && Boolean(actor.playerId)) &&
     new Set(combat.combatants.flatMap(({ summoned }) => summoned ? [summoned.memberId] : [])).size ===
       combat.combatants.filter(({ summoned }) => summoned).length &&
     combat.combatants.every((actor) => {
@@ -1088,9 +1206,46 @@ export function importCampaign(input: unknown) {
     const characterIds = new Map(
       archive.characters.map((character) => [character.id, newId()]),
     );
-    const combatantIds = new Map(archive.combat?.combatants.map(({ id, kind }) =>
-      [id, (kind === "pc" ? characterIds.get(id) : undefined) ?? newId()],
-    ));
+     const combatantIds = new Map(archive.combat?.combatants.map(({ id, kind }) =>
+       [id, (kind === "pc" ? characterIds.get(id) : undefined) ?? newId()],
+     ));
+     const remapRays = (rays: SpellRays | undefined) => rays && {
+       ...rays, targetIds: rays.targetIds.map((id) => combatantIds.get(id)!),
+     };
+     const remapMagicPrompt = (prompt: MagicReactionPrompt): MagicReactionPrompt => prompt.kind === "feather-fall" ? {
+       ...prompt, id: newId(), targetId: combatantIds.get(prompt.targetId)!,
+       falling: prompt.falling.map(({ targetId, feet }) => ({ targetId: combatantIds.get(targetId)!, feet })),
+     } : {
+       ...prompt, id: newId(), attackerId: combatantIds.get(prompt.attackerId)!, targetId: combatantIds.get(prompt.targetId)!,
+       remainingTargets: prompt.remainingTargets?.map((id) => combatantIds.get(id)!),
+       remainingDamage: prompt.remainingDamage?.map(({ sourceId, targetId }) => ({
+         sourceId: combatantIds.get(sourceId)!, targetId: combatantIds.get(targetId)!,
+       })),
+       continuation: prompt.continuation?.kind === "spell-rays"
+         ? { kind: "spell-rays", cast: remapRays(prompt.continuation.cast)! } : prompt.continuation,
+     };
+     const remapShieldCast = (prompt: ShieldCastPrompt): ShieldCastPrompt => {
+       const ids = { id: newId(), attackerId: combatantIds.get(prompt.attackerId)!, targetId: combatantIds.get(prompt.targetId)! };
+       if (prompt.kind === "shield") return { ...prompt, ...ids, heroRays: remapRays(prompt.heroRays) };
+       const cast = prompt.heroCast;
+       return { ...prompt, ...ids, heroCast: cast && {
+         ...cast,
+         targetIds: cast.targetIds.map((id) => combatantIds.get(id)!),
+         declined: cast.declined.map((id) => combatantIds.get(id)!),
+         protection: cast.protection.map((entry) => ({ ...entry, targetId: combatantIds.get(entry.targetId)! })),
+       } };
+     };
+     const remapCombatantIds = (ids?: string[]) => ids?.map((id) => combatantIds.get(id)!);
+     const remapCounterspell = (prompt: CounterspellPrompt): CounterspellPrompt => ({
+       ...prompt, id: newId(), attackerId: combatantIds.get(prompt.attackerId)!,
+       targetId: combatantIds.get(prompt.targetId)!, spellTargetId: combatantIds.get(prompt.spellTargetId)!,
+       declined: remapCombatantIds(prompt.declined),
+       heroCast: prompt.heroCast && { ...prompt.heroCast, targetIds: remapCombatantIds(prompt.heroCast.targetIds)! },
+       magicCast: prompt.magicCast && {
+         prompt: remapMagicPrompt(prompt.magicCast.prompt), protectedIds: remapCombatantIds(prompt.magicCast.protectedIds),
+       },
+       shieldCast: prompt.shieldCast && remapShieldCast(prompt.shieldCast),
+     });
     const concentrationIds = new Map(archive.combat?.combatants.flatMap(({ concentration }) =>
       concentration ? [[concentration.id, newId()] as const] : []));
     const turnId = newId();
@@ -1134,36 +1289,45 @@ export function importCampaign(input: unknown) {
           ...archive.combat.pendingShield,
           id: newId(),
           attackerId: combatantIds.get(archive.combat.pendingShield.attackerId)!,
-          targetId: combatantIds.get(archive.combat.pendingShield.targetId)!,
+           targetId: combatantIds.get(archive.combat.pendingShield.targetId)!,
+           heroRays: remapRays(archive.combat.pendingShield.heroRays),
         },
       }),
       ...(archive.combat.pendingReaction && {
-         pendingReaction: archive.combat.pendingReaction.kind === "save" ? {
+          pendingReaction: archive.combat.pendingReaction.kind === "save" || archive.combat.pendingReaction.kind === "ready-attack" ? {
           ...archive.combat.pendingReaction,
           id: newId(),
           targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
-          } : archive.combat.pendingReaction.kind === "feather-fall" ? {
-            ...archive.combat.pendingReaction, id: newId(), targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
-            falling: archive.combat.pendingReaction.falling.map((entry) => ({ ...entry, targetId: combatantIds.get(entry.targetId)! })),
-          } : archive.combat.pendingReaction.kind === "counterspell" ? {
-           ...archive.combat.pendingReaction,
-           id: newId(),
-           attackerId: combatantIds.get(archive.combat.pendingReaction.attackerId)!,
-           targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
-           spellTargetId: combatantIds.get(archive.combat.pendingReaction.spellTargetId)!,
-           declined: archive.combat.pendingReaction.declined?.map((id) => combatantIds.get(id)!),
-          } : archive.combat.pendingReaction.kind === "hellish-rebuke" ? {
+           } : archive.combat.pendingReaction.kind === "feather-fall" || archive.combat.pendingReaction.kind === "hellish-rebuke"
+             ? remapMagicPrompt(archive.combat.pendingReaction)
+            : archive.combat.pendingReaction.kind === "counterspell" ? {
+             ...remapCounterspell(archive.combat.pendingReaction),
+             chain: archive.combat.pendingReaction.chain && {
+               root: remapCounterspell(archive.combat.pendingReaction.chain.root),
+               attempts: archive.combat.pendingReaction.chain.attempts.map((attempt) => ({
+                 ...attempt, casterId: combatantIds.get(attempt.casterId)!, declined: remapCombatantIds(attempt.declined),
+               })),
+             },
+          } : archive.combat.pendingReaction.kind === "magic-missile-shield" && archive.combat.pendingReaction.heroCast ? {
             ...archive.combat.pendingReaction,
             id: newId(),
-            attackerId: combatantIds.get(archive.combat.pendingReaction.attackerId)!,
-            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
-            remainingTargets: archive.combat.pendingReaction.remainingTargets?.map((id) => combatantIds.get(id)!),
+           attackerId: combatantIds.get(archive.combat.pendingReaction.attackerId)!,
+           targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
+             heroCast: {
+              ...archive.combat.pendingReaction.heroCast,
+              targetIds: archive.combat.pendingReaction.heroCast.targetIds.map((id) => combatantIds.get(id)!),
+              declined: archive.combat.pendingReaction.heroCast.declined.map((id) => combatantIds.get(id)!),
+              protection: archive.combat.pendingReaction.heroCast.protection.map((entry) => ({
+                ...entry, targetId: combatantIds.get(entry.targetId)!,
+              })),
+            },
           } : {
           ...archive.combat.pendingReaction,
           id: newId(),
           attackerId: combatantIds.get(archive.combat.pendingReaction.attackerId)!,
-          targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
-        },
+           targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
+           ...("heroRays" in archive.combat.pendingReaction && { heroRays: remapRays(archive.combat.pendingReaction.heroRays) }),
+         },
       }),
       difficultAreas: archive.combat.difficultAreas?.map((area) => ({ ...area, sourceId: combatantIds.get(area.sourceId)! })),
       spellAreas: archive.combat.spellAreas?.map((area) => ({ ...area,
@@ -1177,6 +1341,11 @@ export function importCampaign(input: unknown) {
        combatants: archive.combat.combatants.map((combatant) => ({
          ...combatant,
            id: combatantIds.get(combatant.id)!,
+           acidArrows: combatant.acidArrows?.map((arrow) => {
+             if (typeof arrow === "number") return arrow;
+             const sourceId = combatantIds.get(arrow.sourceId);
+             return sourceId ? { ...arrow, sourceId } : arrow.dice;
+           }),
            wildShape: combatant.wildShape ? { ...combatant.wildShape, magic: combatant.wildShape.magic && {
              ...combatant.wildShape.magic, sourceId: combatantIds.get(combatant.wildShape.magic.sourceId) ?? combatant.wildShape.magic.sourceId,
              concentrationId: combatant.wildShape.magic.concentrationId && concentrationIds.get(combatant.wildShape.magic.concentrationId),

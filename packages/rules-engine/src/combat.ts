@@ -1,6 +1,6 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type AreaPlacement, type CampaignDifficulty, type Character, type Combatant, type CombatConcentration, type CombatState, type CombatTurn, type DamageType, type EncounterLayout, type EncounterSurprise, type MonkStrike, type MonsterAilment, type PendingAttackReaction, type PendingCombatReaction, type PendingCounterspell, type SpellArea, type SpellCondition } from "@dnd/shared";
-import type { DamageReactionContinuation } from "@dnd/shared";
-import type { DamageReactionOffer } from "./spell-reactions";
+import type { CounterspellLayer, CounterspellPrompt, DamageReactionContinuation, HeroMissilesCast, TurnDamageContinuation } from "@dnd/shared";
+import { offerDamageEvents, type DamageReactionOffer } from "./spell-reactions";
 import {
   abilityModifier,
   attackHits,
@@ -968,7 +968,7 @@ export function stabilizationTargets(state: CombatState, actor: Combatant): Comb
   );
 }
 
-export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng) {
+export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng, advance = (next: CombatState) => advanceTurn(next, rng)) {
   const actor = currentCombatant(state);
   if (actor?.kind !== "pc" || actor.withdrawn) return null;
   const auraBonus = auraOfProtectionBonus(state, actor);
@@ -981,7 +981,7 @@ export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng
     ...state,
     combatants: state.combatants.map((candidate) => candidate.id === actor.id ? target : candidate),
   };
-  const advanced = target.hp > 0 ? { state: next, outcome: "ongoing" as const } : advanceTurn(next, rng);
+  const advanced: TurnAdvanceResult = target.hp > 0 ? { state: next, outcome: "ongoing" } : advance(next);
   return { ...advanced, natural: save.natural, ...(save.roll && { roll: save.roll }), target, auraBonus, spellBonus };
 }
 
@@ -1023,13 +1023,14 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
   const expiresRage = actor?.rage && actor.rage.expiresRound <= round;
   const expiresShillelagh = actor?.shillelagh && actor.shillelagh.expiresRound <= round;
   const compulsion = actor?.concentration?.spell === "compulsion" && actor.concentration.directionZoneId ? actor.concentration : undefined;
-  const refreshed = actor && (actor.reactionSpent || actor.shielded || actor.reckless || actor.legendaryActionsSpent || actor.conditions.includes("dodging") ||
+  const refreshed = actor && (actor.reactionSpent || actor.readiedAttack || actor.shielded || actor.reckless || actor.legendaryActionsSpent || actor.conditions.includes("dodging") ||
     expires || expiresRage || expiresShillelagh || compulsion)
     ? state.combatants.map((candidate) =>
       candidate.id === actor.id
         ? {
           ...candidate,
-          reactionSpent: false,
+           reactionSpent: false,
+           readiedAttack: undefined,
           ...(candidate.legendaryActionsSpent && { legendaryActionsSpent: undefined }),
           ...(candidate.shielded && { shielded: undefined }),
           ...(candidate.reckless && { reckless: undefined }),
@@ -1151,17 +1152,22 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
   }));
 }
 
-export function advanceTurn(
-  state: CombatState, rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
-  heroSaveModifier?: (target: Combatant, ability: Ability) => number,
-): {
+type TurnAdvanceResult = {
   state: CombatState;
   outcome: CombatOutcome;
   conditionSaves?: ConditionSave[];
   legendaryAttacks?: LegendaryAttackResult[];
   acidArrow?: AcidArrowAftermath;
   areaEvents?: AreaEvent[];
-} {
+  reactionLog?: string;
+};
+type AdvanceEncounterTurn = (state: CombatState) => TurnAdvanceResult;
+
+export function advanceTurn(
+  state: CombatState, rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
+  heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): TurnAdvanceResult {
   if (!state.active || pendingCombatReaction(state) || state.turn?.pendingAttack || state.combatants.length === 0) {
     return { state, outcome: "ongoing" };
   }
@@ -1185,32 +1191,71 @@ export function advanceTurn(
   const pulse = battlefieldTurnPulse(state, endingActor, "end", rng, heroSaveModifier);
   const closing = endingActor ? applyAreaHazards(pulse.state, endingActor.id, "end", rng, { heroSave: heroSaveModifier })
     : { state: pulse.state, events: [] };
-  closing.events.unshift(...pulse.events);
-  state = closing.state;
+  const events = [...pulse.events, ...closing.events];
+  state = offerDamageEvents(closing.state, events, offerDamage, { kind: "after-end-hazards" });
+  if (pendingCombatReaction(state)) return { state, outcome: "ongoing", areaEvents: events };
+  const end = finishEndHazards(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  const areaEvents = [...events, ...(end.areaEvents ?? [])];
+  return { ...end, ...(areaEvents.length && { areaEvents }) };
+}
+
+function finishEndHazards(
+  state: CombatState, rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): TurnAdvanceResult {
   const afterHazards = combatOutcome(state);
-  if (afterHazards !== "ongoing") return { state: { ...state, active: false }, outcome: afterHazards, areaEvents: closing.events };
+  if (afterHazards !== "ongoing") return { state: { ...state, active: false }, outcome: afterHazards };
+  const endingActor = currentCombatant(state);
   const grease = endingActor && resolveGreaseSave(state, endingActor, heroSaveModifier, rng);
   if (grease) state = { ...state, combatants: state.combatants.map((actor) => actor.id === grease.target.id ? grease.target : actor) };
   const end = resolveEndTurnConditionSaves(state, rng);
   if (grease?.save) end.saves.unshift({ spell: "grease", targetId: grease.target.id, name: grease.target.name,
     save: grease.save, legendaryResistance: grease.legendaryResistance });
-  state = end.state;
-  let index = state.turnIndex;
-  let round = state.round;
-  let combatants = state.combatants;
-  let difficultAreas = state.difficultAreas;
-  let legendaryAttacks: LegendaryAttackResult[] = [];
-  let actor = combatants[index];
+  return { ...resolveDelayedAcid(end.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage),
+    ...(end.saves.length && { conditionSaves: end.saves }) };
+}
+
+function resolveDelayedAcid(
+  state: CombatState, rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): TurnAdvanceResult {
+  const areaEvents: AreaEvent[] = [];
   let acidArrow: AcidArrowAftermath | undefined;
-  if (actor?.acidArrows?.length) {
-    const rolls = actor.acidArrows.map((dice) => rollDice(dice, 4, 0, rng));
-    const hit = resolveCombatDamage({ ...actor, acidArrows: undefined }, rolls.reduce((total, roll) => total + roll.total, 0),
-      false, rng, "acid", state);
-    const { target, ...effects } = hit;
-    acidArrow = { targetId: target.id, name: target.name, rolls, ...effects };
-    actor = target;
-    combatants = combatants.map((candidate) => candidate.id === target.id ? target : candidate);
+  let target = currentCombatant(state);
+  while (target?.acidArrows?.length) {
+    const [arrow, ...rest] = target.acidArrows;
+    // Legacy backups did not record the source; retain their combined damage roll.
+    const sourceId = typeof arrow === "number" ? undefined : arrow.sourceId;
+    const dice = typeof arrow === "number" ? target.acidArrows.filter((entry) => typeof entry === "number") : [arrow.dice];
+    const remaining = typeof arrow === "number" ? rest.filter((entry) => typeof entry !== "number") : rest;
+    const rolls = dice.map((count) => rollDice(count, 4, 0, rng));
+    const hit = resolveCombatDamage({ ...target, acidArrows: remaining.length ? remaining : undefined },
+      rolls.reduce((sum, roll) => sum + roll.total, 0), false, rng, "acid", state);
+    const { target: wounded, ...effects } = hit;
+    const impact = { targetId: target.id, name: target.name, rolls, ...effects };
+    state = reconcileSpellConditions({ ...state, combatants: state.combatants.map((actor) => actor.id === wounded.id ? wounded : actor) });
+    if (sourceId) {
+      areaEvents.push({ spell: "acid_arrow", sourceId, targetId: target.id, name: target.name, damageRoll: rolls[0], damage: hit.damage,
+        summary: describeAcidArrow(impact) });
+      state = offerDamage?.(state, sourceId, [impact], { kind: "delayed-acid" }) ?? state;
+      if (pendingCombatReaction(state)) return { state, outcome: "ongoing", acidArrow, areaEvents };
+    } else acidArrow = impact;
+    target = currentCombatant(state);
   }
+  const end = finishEndTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  areaEvents.push(...(end.areaEvents ?? []));
+  return { ...end, ...(acidArrow && { acidArrow }), ...(areaEvents.length && { areaEvents }) };
+}
+
+function finishEndTurn(
+  state: CombatState, rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): TurnAdvanceResult {
+  const index = state.turnIndex;
+  const round = state.round;
+  let combatants = state.combatants;
+  const actor = combatants[index];
+  const events: AreaEvent[] = [];
   if (actor?.hydra && actor.hp > 0 && (actor.hydra.lostHeads || actor.hydra.fireSinceTurn)) {
     const heads = actor.hydra.fireSinceTurn ? 0 : actor.hydra.lostHeads * 2;
     const regrown = {
@@ -1233,33 +1278,52 @@ export function advanceTurn(
       ...candidate, conditions: [...candidate.conditions, "blink ethereal"], hiding: undefined,
     } : candidate);
     combatants = updateGrapples({ ...state, combatants }).combatants;
-    closing.events.push({ spell: "blink", targetId: blink.id, name: blink.name, summary: `${blink.name} blinks into the Ethereal Plane.` });
+    events.push({ spell: "blink", targetId: blink.id, name: blink.name, summary: `${blink.name} blinks into the Ethereal Plane.` });
   }
-  for (let step = 0; step < state.combatants.length; step += 1) {
-    const source = combatants[index];
-    if (source) {
-      combatants = combatants.map((target) => expireTimedEffects(target, source.id, round, true));
+  const expired = expireEndingTurn({ ...state, combatants }, index, round);
+  const advanced = finishTurnHandoff(expired, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  return { ...advanced, ...(events.length && { areaEvents: [...events, ...(advanced.areaEvents ?? [])] }) };
+}
+
+function expireEndingTurn(state: CombatState, index: number, round: number): CombatState {
+  const source = state.combatants[index];
+  if (!source) return state;
+  const combatants = state.combatants.map((target) => {
+    let next = expireTimedEffects(target, source.id, round, true);
+    if (target.id === source.id) {
       if (source.concentration?.spell === "true_strike" && source.concentration.expiresRound <= round) {
-        combatants = combatants.map((target) => target.id === source.id ? { ...target, concentration: undefined } : target);
+        next = { ...next, concentration: undefined };
       }
+      if (source.mockeryExpiresRound !== undefined && source.mockeryExpiresRound <= round) next = clearMockery(next);
     }
-    if (difficultAreas?.some((area) => area.sourceId === source?.id && area.expiresRound <= round)) {
-      difficultAreas = difficultAreas.filter((area) => area.sourceId !== source?.id || area.expiresRound > round);
-    }
-    if (source?.mockeryExpiresRound !== undefined && source.mockeryExpiresRound <= round) {
-      combatants = combatants.map((candidate) => candidate.id === source.id ? clearMockery(candidate) : candidate);
-    }
-    if (source && combatants.some(({ guidingLight }) => guidingLight?.sourceId === source.id && guidingLight.expiresRound <= round)) {
-      combatants = combatants.map((target) =>
-        target.guidingLight?.sourceId === source.id && target.guidingLight.expiresRound <= round
-          ? clearGuidingLight(target) : target,
-      );
-    }
-    if (step === 0) {
-      const legendary = resolveLegendaryAttacks({ ...state, combatants, difficultAreas }, rng, difficulty, heroSaveModifier);
-      combatants = legendary.state.combatants;
-      legendaryAttacks = legendary.attacks;
-    }
+    const light = next.guidingLight;
+    return light?.sourceId === source.id && light.expiresRound <= round ? clearGuidingLight(next) : next;
+  });
+  const difficultAreas = state.difficultAreas?.filter((area) => area.sourceId !== source.id || area.expiresRound > round);
+  return { ...state, combatants, difficultAreas: difficultAreas?.length ? difficultAreas : undefined };
+}
+
+function finishTurnHandoff(
+  state: CombatState, rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer, afterAttackerId?: string,
+): TurnAdvanceResult {
+  const legendary = resolveLegendaryAttacks(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage, afterAttackerId);
+  const events = legendary.attacks.length ? { legendaryAttacks: legendary.attacks } : {};
+  if (pendingCombatReaction(legendary.state)) {
+    return { state: legendary.state, outcome: "ongoing", ...events, reactionLog: legendary.reactionLog };
+  }
+  return { ...startNextTurn(legendary.state, rng, heroSaveModifier, offerDamage), ...events };
+}
+
+function startNextTurn(
+  state: CombatState, rng: Rng, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerDamage?: DamageReactionOffer,
+): TurnAdvanceResult {
+  const outcome = combatOutcome(state);
+  if (outcome !== "ongoing") return { state: { ...state, active: false }, outcome };
+  let { turnIndex: index, round, combatants, difficultAreas } = state;
+  for (let step = 0; step < state.combatants.length; step += 1) {
+    if (step > 0) ({ combatants, difficultAreas } = expireEndingTurn({ ...state, combatants, difficultAreas }, index, round));
     index += 1;
     if (index >= state.combatants.length) {
       index = 0;
@@ -1277,7 +1341,8 @@ export function advanceTurn(
 
   const returning = combatants[index]?.conditions.includes("blink ethereal") ? combatants[index] : undefined;
   let next = beginTurn({ ...state, combatants, difficultAreas: difficultAreas?.length ? difficultAreas : undefined }, index, round, rng);
-  if (returning) closing.events.push({ spell: "blink", targetId: returning.id, name: returning.name, summary: `${returning.name} returns from the Ethereal Plane.` });
+  const returns: AreaEvent[] = returning ? [{ spell: "blink", targetId: returning.id, name: returning.name,
+    summary: `${returning.name} returns from the Ethereal Plane.` }] : [];
   const starter = currentCombatant(next);
   if (starter) next = driftSpellClouds(next, starter);
   const dawn = battlefieldTurnPulse(next, starter, "start", rng, heroSaveModifier);
@@ -1288,16 +1353,19 @@ export function advanceTurn(
   const nightmare = target ? resolvePhantasmalKiller(next, target, rng) : { state: next, events: [] };
   const weirdTarget = currentCombatant(nightmare.state);
   const weird = weirdTarget ? resolvePhantasmalKiller(nightmare.state, weirdTarget, rng, "weird") : { state: nightmare.state, events: [] };
-  const controlled = currentCombatant(weird.state);
-  next = updateHiding(controlled ? resolveControlTurn(weird.state, controlled, rng) : weird.state);
-  const areaEvents = [...closing.events, ...dawn.events, ...opening.events, ...nightmare.events, ...weird.events];
+   const areaEvents = [...returns, ...dawn.events, ...opening.events, ...nightmare.events, ...weird.events];
+   next = offerDamageEvents(weird.state, areaEvents, offerDamage, { kind: "after-opening-hazards" });
+   const opened = pendingCombatReaction(next) ? { state: next, outcome: "ongoing" as const } : finishOpeningTurn(next, rng);
+   return { ...opened, ...(areaEvents.length && { areaEvents }) };
+}
+
+function finishOpeningTurn(state: CombatState, rng: Rng): TurnAdvanceResult {
+  const controlled = currentCombatant(state);
+  const next = updateHiding(controlled ? resolveControlTurn(state, controlled, rng) : state);
   const nextOutcome = combatOutcome(next);
   return {
     state: nextOutcome === "ongoing" ? next : { ...next, active: false },
-    outcome: nextOutcome, ...(end.saves.length && { conditionSaves: end.saves }),
-    ...(acidArrow && { acidArrow }),
-    ...(areaEvents.length && { areaEvents }),
-    ...(legendaryAttacks.length && { legendaryAttacks }),
+    outcome: nextOutcome,
   };
 }
 
@@ -1513,12 +1581,15 @@ interface LegendaryAttackResult {
 function resolveLegendaryAttacks(
   state: CombatState, rng: Rng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer, afterAttackerId?: string,
 ) {
   const attacks: LegendaryAttackResult[] = [];
   const ending = currentCombatant(state);
   if (ending?.kind !== "pc" || !canTakeTurn(ending)) return { state, attacks };
   let next = state;
-  for (const monster of state.combatants) {
+  const first = afterAttackerId ? state.combatants.findIndex(({ id }) => id === afterAttackerId) + 1 : 0;
+  for (let index = first; index < next.combatants.length; index++) {
+    const monster = next.combatants[index];
     const target = currentCombatant(next);
     if (!target || !canTakeTurn(target)) break;
     const stats = monsterStats(monster);
@@ -1535,14 +1606,32 @@ function resolveLegendaryAttacks(
     }
     const weapon = legendary.weapon;
     const rolled = rollD20(weapon.attackBonus + spellRollModifier(next, monster, rng), monsterAttackMode(next, monster, stats, target), rng);
-    const { action, summary, wounded, attacker } = applyMonsterAttack(next, monster, weapon, target, rolled, rng, difficulty, false, heroSaveModifier);
-    next = { ...next, combatants: next.combatants.map((candidate) => candidate.id === target.id ? wounded
-      : candidate.id === monster.id ? clearMockery(revealCombatant({
-         ...attacker, legendaryActionsSpent: (candidate.legendaryActionsSpent ?? 0) + 1,
-      })) : candidate) };
-    attacks.push({ action, log: `${monster.name} uses its legendary ${weapon.meleeName} attack against ${target.name}: ${summary}` });
+    const image = mirrorImageTarget(next, monster, target, rng) ?? null;
+    const pending = !image && offerAttackReaction(next, monster, target, rolled, offerReaction, { legendaryAttack: true });
+    if (pending) return { state: pending.state, attacks, reactionLog: pending.log ?? undefined };
+    const hit = finishLegendaryAttack(next, monster, target, weapon, rolled, rng, difficulty, heroSaveModifier, offerDamage, false, image);
+    next = hit.state;
+    attacks.push(hit.result);
+    if (pendingCombatReaction(next)) break;
   }
-  return { state: attacks.length ? updateHiding(updateGrapples(next)) : next, attacks };
+  return { state: next, attacks };
+}
+
+function finishLegendaryAttack(
+  state: CombatState, monster: Combatant, target: Combatant, weapon: MonsterMeleeAttack, rolled: D20Result, rng: Rng,
+  difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerDamage?: DamageReactionOffer, uncannyDodge = false, image: Combatant["mirrorImage"] | null = null,
+) {
+  const { action, summary, wounded, attacker } = applyMonsterAttack(state, monster, weapon, target, rolled, rng,
+    difficulty, uncannyDodge, heroSaveModifier, image);
+  const next = updateHiding(updateGrapples({ ...state, combatants: state.combatants.map((candidate) => candidate.id === target.id ? wounded
+    : candidate.id === monster.id ? clearMockery(revealCombatant({
+       ...attacker, legendaryActionsSpent: (candidate.legendaryActionsSpent ?? 0) + 1,
+    })) : candidate) }));
+  return {
+    state: offerDamage?.(next, monster.id, [action], { kind: "after-legendary-attack" }) ?? next,
+    result: { action, log: `${monster.name} uses its legendary ${weapon.meleeName} attack against ${target.name}: ${summary}` },
+  };
 }
 
 const MELEE_REACH = 5;
@@ -1591,10 +1680,12 @@ export function canRageThroughSurprise(state: CombatState, actor: Combatant, cha
 export function resolveSurprisedTurn(
   state: CombatState, rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
 ): MonsterTurnResult | null {
   const current = currentCombatant(state);
   if (!current?.surprised || pendingCombatReaction(state) || state.turn?.pendingAttack || isDying(current)) return null;
-  return { ...advanceTurn(state, rng, difficulty, heroSaveModifier), action: null, log: `${current.name} is surprised and cannot act this turn.` };
+  const advanced = advanceTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  return { ...advanced, action: null, log: [`${current.name} is surprised and cannot act this turn.`, advanced.reactionLog].filter(Boolean).join(" ") };
 }
 
 export function isConcentratingOn(actor: Combatant, spell: CombatConcentration["spell"]): boolean {
@@ -2883,7 +2974,7 @@ export function resolvePlayerMove(
   if (reacted.mover.hp <= 0) {
     return {
       ok: true,
-      ...advanceTurn(reacted.state, rng, difficulty, heroSaveModifier),
+       ...advanceTurn(reacted.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage),
       reactions: reacted.reactions,
       log: `${actor.name} falls before reaching ${move.destination}.`,
     };
@@ -2894,8 +2985,9 @@ export function resolvePlayerMove(
   const hazards = crossing ? applyMovementHazards(reacted.state, crossing.state, move.feet, flying, rng, heroSaveModifier) : null;
   const movedState = hazards ? updateHiding(hazards.state) : reacted.state;
   const downed = (currentCombatant(movedState)?.hp ?? 1) === 0;
-  const advanced = downed ? advanceTurn(movedState, rng, difficulty, heroSaveModifier)
-    : { state: movedState, outcome: "ongoing" as const, areaEvents: undefined };
+  const offered = offerDamageEvents(movedState, hazards?.events ?? [], offerDamage, downed ? { kind: "advance" } : undefined);
+  const advanced = downed && !pendingCombatReaction(offered) ? advanceTurn(offered, rng, difficulty, heroSaveModifier, offerReaction, offerDamage)
+    : { state: offered, outcome: "ongoing" as const, areaEvents: undefined };
   const areaEvents = [...(hazards?.events ?? []), ...(advanced.areaEvents ?? [])];
   return {
     ok: true,
@@ -2937,7 +3029,7 @@ export function resolveRetreat(
   } : reacted.state;
   return {
     ok: true,
-    ...advanceTurn(updateGrapples(after)),
+     ...advanceTurn(updateGrapples(after), rng, difficulty, heroSaveModifier, offerReaction, offerDamage),
     reactions: reacted.reactions,
     log: escaped ? `${actor.name} retreats through the exit.` : `${actor.name} falls before escaping.`,
   };
@@ -3023,15 +3115,15 @@ function moveMonsterAlongPaths(
 }
 
 function resolveTurnedUndeadTurn(
-  state: CombatState, monster: Combatant, rng: Rng, offerOpportunity?: (hero: Combatant) => boolean,
+  state: CombatState, monster: Combatant, rng: Rng, advance: AdvanceEncounterTurn, offerOpportunity?: (hero: Combatant) => boolean,
   sourceId = monster.turnedUndead?.sourceId,
 ): MonsterTurnResult {
   const source = state.combatants.find((actor) => actor.id === sourceId && isCombatTarget(actor));
   if (state.turn?.turnedUndeadFlight && !source) {
-    return { ...advanceTurn(state, rng), action: null, log: `${monster.name} stops fleeing; its Dash is already spent.` };
+    return { ...advance(state), action: null, log: `${monster.name} stops fleeing; its Dash is already spent.` };
   }
   if (!state.layout || !source) {
-    return { ...advanceTurn(state, rng), action: null, log: `${monster.name} spends its turn trying to flee.` };
+    return { ...advance(state), action: null, log: `${monster.name} spends its turn trying to flee.` };
   }
 
   const continuing = Boolean(state.turn?.turnedUndeadFlight);
@@ -3049,13 +3141,13 @@ function resolveTurnedUndeadTurn(
       log: [...flight.hazardLog, `${monster.name} tries to flee from ${source.name}.`].join(" ") };
   }
   if (flight.moved || continuing) {
-    return { ...advanceTurn(flight.state, rng), action: null,
+    return { ...advance(flight.state), action: null,
       log: [flight.moved ? `${monster.name} flees ${flight.moved} ft from ${source.name}.` : `${monster.name} finishes fleeing.`,
         ...flight.hazardLog].join(" ") };
   }
   const dodging = { ...state, combatants: state.combatants.map((actor) =>
     actor.id === monster.id ? { ...actor, conditions: [...new Set([...actor.conditions, "dodging"])] } : actor) };
-  return { ...advanceTurn(dodging, rng), action: null, log: `${monster.name} cannot move farther away and Dodges.` };
+  return { ...advance(dodging), action: null, log: `${monster.name} cannot move farther away and Dodges.` };
 }
 
 function monsterKnowsTarget(state: CombatState, monster: Combatant, target: Combatant): boolean {
@@ -3344,7 +3436,7 @@ function engulfEscapeZone(state: CombatState, target: Combatant): string | undef
 
 function resolveEngulf(
   state: CombatState, monster: Combatant, target: Combatant, engulf: NonNullable<Monster["engulf"]>, rng: Rng,
-  difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerDamage?: DamageReactionOffer,
 ): MonsterTurnResult {
   const save = automaticallyFailsCombatSave(target, "dex") ? null : combatSavingThrow(state, target, {
     modifier: (heroSaveModifier?.(target, "dex") ?? 0) + auraOfProtectionBonus(state, target),
@@ -3368,7 +3460,8 @@ function resolveEngulf(
   const summary = save?.success ? `${target.name} avoids being engulfed.` :
     `${target.name} takes ${damage} acid damage${trapped ? " and is engulfed" : ""}.${impact ? describeDamageEffects(target.name, impact) : ""}`;
   return {
-    ...advanceTurn(next, rng), action: null, log: `${monster.name} uses Engulf (${check}). ${summary}`,
+    ...finishDamageStep(next, monster.id, [{ targetId: target.id, damage }], { kind: "advance" }, rng, difficulty, heroSaveModifier, offerDamage),
+    action: null, log: `${monster.name} uses Engulf (${check}). ${summary}`,
     breath: { monsterId: monster.id, ability: "Engulf", dc: engulf.dc, damageRoll,
       targets: [{ targetId: target.id, name: target.name, save, damage, hp: affected.hp,
         concentration: impact ? impact.concentration : undefined }] },
@@ -3377,6 +3470,7 @@ function resolveEngulf(
 
 function resolveDeathGlare(
   state: CombatState, monster: Combatant, target: Combatant, dc: number, rng: Rng,
+  advance: AdvanceEncounterTurn,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
 ): MonsterTurnResult {
   const save = combatSavingThrow(state, target, { modifier: (heroSaveModifier?.(target, "wis") ?? 0) + auraOfProtectionBonus(state, target),
@@ -3389,7 +3483,7 @@ function resolveDeathGlare(
       : actor.id === monster.id ? revealCombatant(actor) : actor),
   });
   return {
-    ...advanceTurn(next, rng), action: null,
+    ...advance(next), action: null,
     breath: { monsterId: monster.id, ability: "Death Glare", dc,
       targets: [{ targetId: target.id, name: target.name, save, damage: 0, hp: affected.hp }] },
     log: `${monster.name} uses Death Glare. ${target.name} ${save.success ? "resists" : "drops to 0 HP"} (Wisdom ${save.total} vs DC ${dc}).`,
@@ -3404,6 +3498,7 @@ function tentacleTarget(state: CombatState, chuul: Combatant): Combatant | undef
 
 function resolveTentacles(
   state: CombatState, chuul: Combatant, target: Combatant, dc: number, rng: Rng,
+  advance: AdvanceEncounterTurn,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
 ): MonsterTurnResult {
   const modifier = heroSaveModifier?.(target, "con") ?? 0;
@@ -3418,7 +3513,7 @@ function resolveTentacles(
   });
   const summary = save.success ? "resists the poison" : paralyzes ? "is poisoned and paralyzed" : "is poisoned";
   return {
-    ...advanceTurn(next, rng), action: null,
+    ...advance(next), action: null,
     breath: { monsterId: chuul.id, ability: "Tentacles", dc, targets: [{
       targetId: target.id, name: target.name, save, damage: 0, hp: target.hp,
       condition: !save.success && paralyzes ? "paralyzed" : undefined,
@@ -3573,72 +3668,185 @@ function monsterAfterSpellSlot(caster: Combatant, stats: Monster, cast: MonsterS
 }
 
 export function canCounterMonsterCast(state: CombatState, hero: Combatant, caster: Combatant): boolean {
-  return hero.kind === "pc" && canReact(hero) && !hero.rage &&
-    !hero.wildShape && (encounterEffectDistance(state, hero, caster) ?? 0) <= 60 && canSeeCombatant(state, hero, caster);
+  return hero.id !== caster.id && hero.kind === "pc" && canReact(hero) && !hero.rage &&
+    !hero.wildShape && !state.timeStop && !antimagicAt(state, hero.zoneId) && !combatConditions(hero).includes("feebleminded") &&
+    (encounterEffectDistance(state, hero, caster) ?? 0) <= 60 && canSeeCombatant(state, hero, caster);
 }
 
 function offerCounterspell(
   state: CombatState, caster: Combatant, cast: MonsterSpellChoice, offer?: CounterspellOffer, declined: string[] = [],
 ): MonsterTurnResult | null {
+  return offerCounterspellPrompt(state, caster, {
+    spell: cast.spell.key, slotLevel: cast.slotLevel, spellTargetId: cast.target.id, originId: cast.originId, declined,
+  }, offer);
+}
+
+export function offerCounterspellPrompt(
+  state: CombatState, caster: Combatant,
+  cast: Pick<PendingCounterspell, "spell" | "slotLevel" | "spellTargetId" | "originId" | "declined" | "heroCast" | "magicCast" | "shieldCast" | "chain">,
+  offer?: CounterspellOffer,
+): MonsterTurnResult | null {
   if (!offer) return null;
-  const hero = state.combatants.find((candidate) => !declined.includes(candidate.id) &&
+  const hero = state.combatants.find((candidate) => !cast.declined?.includes(candidate.id) &&
     canCounterMonsterCast(state, candidate, caster) && offer(candidate));
   if (!hero) return null;
   const pendingReaction: PendingCounterspell = {
-    kind: "counterspell", id: randomId(), attackerId: caster.id, targetId: hero.id, spellTargetId: cast.target.id,
-    spell: cast.spell.key, slotLevel: cast.slotLevel, originId: cast.originId, ...(declined.length && { declined }),
+    ...cast, kind: "counterspell", id: randomId(), attackerId: caster.id, targetId: hero.id,
   };
   return { state: { ...state, pendingReaction }, outcome: "ongoing", action: null,
-    log: `${caster.name} begins casting ${cast.spell.name}. ${hero.name} can respond with Counterspell.` };
+    log: `${caster.name} begins casting ${SPELLS[cast.spell].name}. ${hero.name} can respond with Counterspell.` };
 }
 
 export function pendingMonsterSpellChoice(state: CombatState, pending: PendingCounterspell): MonsterSpellChoice | undefined {
   const caster = currentCombatant(state);
   const stats = caster && monsterStats(caster);
   const target = state.combatants.find(({ id }) => id === pending.spellTargetId);
-  if (caster?.kind !== "monster" || caster.id !== pending.attackerId || !canConcentrate(caster) || !target || !stats) return;
+  if (pending.heroCast || pending.magicCast || pending.shieldCast || caster?.kind !== "monster" || caster.id !== pending.attackerId ||
+    !canConcentrate(caster) || !target || !stats) return;
   return monsterSpellOptions(state, caster, stats, [target]).find((choice) => choice.spell.key === pending.spell &&
     choice.slotLevel === pending.slotLevel && choice.target.id === target.id && choice.originId === pending.originId);
 }
 
-export function resolveCounterspellReaction(
-  state: CombatState, reactor: Character, slotLevel: number | undefined, rng: Rng = defaultRng, offer?: CounterspellOffer,
-   offerAttackReaction?: AttackReactionOffer, difficulty?: CampaignDifficulty,
-   heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerDamage?: DamageReactionOffer,
-): MonsterTurnResult | null {
+export function resolveCounterspellAttempt(state: CombatState, reactor: Character, slotLevel: number | undefined, rng: Rng = defaultRng) {
   const pending = state.pendingReaction;
-  const caster = currentCombatant(state);
+  const caster = pending?.kind === "counterspell" && state.combatants.find(({ id }) => id === pending.attackerId);
   const hero = state.combatants.find(({ id }) => id === reactor.id);
   if (!state.active || pending?.kind !== "counterspell" || !caster || hero?.id !== pending.targetId ||
     !canCounterMonsterCast(state, hero, caster)) return null;
-  const stats = monsterStats(caster);
-  const cast = pendingMonsterSpellChoice(state, pending);
-  if (!stats || !cast) return null;
   const pass = slotLevel === undefined;
   if (!pass && !counterspellSlots(reactor).includes(slotLevel)) return null;
   const spent = pass ? undefined : spendSpellSlot(reactor, slotLevel);
   if (spent && !spent.ok) return null;
-  const check = pass ? undefined : spellInterruptionCheck(reactor, slotLevel, cast.slotLevel, rng);
+  const check = pass ? undefined : spellInterruptionCheck(reactor, slotLevel, pending.slotLevel, rng);
   const interrupted = !pass && (check?.success ?? true);
   const updatedCountercaster = spent?.character;
   const ready = { ...state, pendingReaction: undefined,
     combatants: pass ? state.combatants : state.combatants.map((actor) => actor.id === hero.id
       ? { ...breakInvisibility(actor), reactionSpent: true } : actor) };
   const summary = pass ? `${hero.name} passes on Counterspell.` :
-    `${hero.name} casts Counterspell${check ? ` (${check.total} vs DC ${check.dc})` : ""} and ${interrupted ? `interrupts ${cast.spell.name}` : "fails to interrupt the spell"}.`;
+    `${hero.name} casts Counterspell${check ? ` (${check.total} vs DC ${check.dc})` : ""} and ${interrupted ? `interrupts ${SPELLS[pending.spell].name}` : "fails to interrupt the spell"}.`;
+  return { pending, caster, hero, ready, updatedCountercaster, summary, check, interrupted };
+}
+
+/** A suspended player cast still needs its slot when the reaction window closes. */
+export function counterspellResponseSlots(character: Character, root: Pick<CounterspellPrompt, "attackerId" | "slotLevel" | "heroCast" | "shieldCast">) {
+  const shield = root.shieldCast;
+  const pendingLevel = root.heroCast && root.attackerId === character.id ? root.slotLevel
+    : shield?.attackerId !== character.id ? 0
+    : shield.kind === "magic-missile-shield" ? (shield.heroCast ? shield.slotLevel : 0)
+    : shield.heroSpell?.slotLevel ?? 0;
+  if (pendingLevel < 3) return counterspellSlots(character);
+  const reserved = spendSpellSlot(character, pendingLevel);
+  return reserved.ok ? counterspellSlots(reserved.character) : [];
+}
+
+/** Declare reactions before rolling their checks, then unwind the newest spells first. */
+export function advanceCounterspellChain(
+  state: CombatState, responder: Character, slotLevel: number | undefined, findCharacter: (id: string) => Character | null | undefined,
+  offer: CounterspellOffer, rng: Rng = defaultRng,
+) {
+  const pending = state.pendingReaction;
+  if (!state.active || pending?.kind !== "counterspell" || pending.targetId !== responder.id) return null;
+  const hero = state.combatants.find(({ id }) => id === responder.id);
+  const challenged = state.combatants.find(({ id }) => id === pending.attackerId);
+  if (!hero || !challenged || !canCounterMonsterCast(state, hero, challenged)) return null;
+  const { chain, ...prompt } = pending;
+  const root = { ...(chain?.root ?? prompt) };
+  const attempts: CounterspellLayer[] = [...(chain?.attempts ?? [])];
+  const rootCaster = state.combatants.find(({ id }) => id === root.attackerId);
+  if (!rootCaster) return null;
+  const reserved = root.magicCast || root.shieldCast ? root.attackerId : undefined;
+  if (hero.id === reserved) return null;
+  const spent = slotLevel === undefined ? undefined
+    : counterspellResponseSlots(responder, root).includes(slotLevel) ? spendSpellSlot(responder, slotLevel) : null;
+  if (slotLevel !== undefined && !spent?.ok) return null;
+  const updatedCaster = spent?.ok ? spent.character : undefined;
+  const ready = { ...state, pendingReaction: undefined, combatants: updatedCaster ? state.combatants.map((actor) =>
+    actor.id === hero.id ? { ...breakInvisibility(actor), reactionSpent: true } : actor) : state.combatants };
+  const log: string[] = [];
+  const canRespond = (candidate: Combatant) => {
+    const character = findCharacter(candidate.id);
+    return candidate.id !== reserved && offer(candidate) && character && counterspellResponseSlots(character, root).length > 0;
+  };
+  if (slotLevel === undefined) {
+    const current = attempts.at(-1);
+    if (current) attempts[attempts.length - 1] = { ...current, declined: [...(current.declined ?? []), hero.id] };
+    else root.declined = [...(root.declined ?? []), hero.id];
+    log.push(`${hero.name} passes on Counterspell.`);
+  } else {
+    attempts.push({ casterId: hero.id, slotLevel });
+    log.push(`${hero.name} casts Counterspell.`);
+  }
+
+  let check: ReturnType<typeof spellInterruptionCheck> | undefined;
+  let interrupted = false;
+  while (attempts.length) {
+    const active = attempts[attempts.length - 1];
+    const caster = ready.combatants.find(({ id }) => id === active.casterId);
+    const character = active.casterId === responder.id ? responder : findCharacter(active.casterId);
+    if (!caster || !character) return null;
+    const next = offerCounterspellPrompt(ready, caster, {
+      spell: "counterspell", slotLevel: active.slotLevel, spellTargetId: attempts.at(-2)?.casterId ?? root.attackerId,
+      declined: active.declined, chain: { root, attempts },
+    }, (candidate) => Boolean(canRespond(candidate)) &&
+      (active.casterId !== hero.id || slotLevel === undefined || canSeeCombatant(state, candidate, hero)));
+    if (next) return { state: next.state, root, waiting: true as const, updatedCaster, log: [...log, next.log].filter(Boolean).join(" ") };
+    attempts.pop();
+    const underlying = attempts.at(-1);
+    const roll = spellInterruptionCheck(character, active.slotLevel, underlying?.slotLevel ?? root.slotLevel, rng);
+    if (!underlying) check = roll;
+    const success = roll?.success ?? true;
+    const spell = underlying ? "Counterspell" : SPELLS[root.spell].name;
+    log.push(`${caster.name}'s Counterspell${roll ? ` (${roll.total} vs DC ${roll.dc})` : ""} ${success
+      ? `interrupts ${underlying ? "the other " : ""}${spell}` : "fails to interrupt the spell"}.`);
+    if (success && underlying) attempts.pop();
+    else if (success) {
+      interrupted = true;
+      break;
+    }
+  }
+  const next = !interrupted && offerCounterspellPrompt(ready, rootCaster, root, (candidate) => Boolean(canRespond(candidate)));
+  if (next) return { state: next.state, root, waiting: true as const, updatedCaster, log: [...log, next.log].filter(Boolean).join(" ") };
+  return { state: ready, root, waiting: false as const, updatedCaster, log: log.join(" "), result: { check, interrupted } };
+}
+
+export function resolveCounterspellReaction(
+  state: CombatState, reactor: Character, slotLevel: number | undefined, rng: Rng = defaultRng, offer?: CounterspellOffer,
+  offerAttackReaction?: AttackReactionOffer, difficulty?: CampaignDifficulty,
+  heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerDamage?: DamageReactionOffer,
+): MonsterTurnResult | null {
+  const prompt = state.pendingReaction;
+  if (prompt?.kind !== "counterspell") return null;
+  const cast = pendingMonsterSpellChoice(state, prompt);
+  if (!cast) return null;
+  const attempt = resolveCounterspellAttempt(state, reactor, slotLevel, rng);
+  if (!attempt) return null;
+  const { pending, caster, hero, ready, updatedCountercaster, summary, check, interrupted } = attempt;
+  const result = (!interrupted && offerCounterspell(ready, caster, cast, offer, [...(pending.declined ?? []), hero.id])) ||
+    finishMonsterCounterspell(ready, prompt, interrupted, rng, offerAttackReaction, difficulty, heroSaveModifier, offerDamage);
+  return result && { ...result, log: `${summary} ${result.log ?? ""}`.trim(), updatedCountercaster, counterspell: { check, interrupted } };
+}
+
+export function finishMonsterCounterspell(
+  state: CombatState, prompt: CounterspellPrompt, interrupted: boolean, rng: Rng = defaultRng,
+  offerReaction?: AttackReactionOffer, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerDamage?: DamageReactionOffer,
+): MonsterTurnResult | null {
+  const cast = pendingMonsterSpellChoice(state, prompt);
+  const caster = currentCombatant(state);
+  const stats = caster && monsterStats(caster);
+  if (!cast || !caster || !stats) return null;
   if (interrupted) {
-    const budget = spendCombatAction(combatTurn(ready), cast.spell);
+    const budget = spendCombatAction(combatTurn(state), cast.spell);
     if (!budget.ok) return null;
     const source = monsterAfterSpellSlot(caster, stats, cast);
-    const used = { ...ready, turn: budget.turn,
-      combatants: ready.combatants.map((actor) => actor.id === caster.id ? source : actor) };
+    const used = { ...state, turn: budget.turn,
+      combatants: state.combatants.map((actor) => actor.id === caster.id ? source : actor) };
     const next = cast.spell.castingTime === "bonus action" ? { state: used, outcome: "ongoing" as const }
-      : advanceTurn(used, rng, difficulty, heroSaveModifier);
-    return { ...next, action: null, log: summary, updatedCountercaster, counterspell: { check, interrupted } };
+      : advanceTurn(used, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+    return { ...next, action: null, log: null };
   }
-  const result = offerCounterspell(ready, caster, cast, offer, [...(pending.declined ?? []), hero.id]) ??
-     resolveMonsterSpell(ready, caster, stats, cast, rng, difficulty, heroSaveModifier, offerAttackReaction, offerDamage);
-  return result && { ...result, log: `${summary} ${result.log ?? ""}`.trim(), updatedCountercaster, counterspell: { check, interrupted } };
+  return resolveMonsterSpell(state, caster, stats, cast, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
 }
 
 function resolveMonsterSpell(
@@ -3658,7 +3866,7 @@ function resolveMonsterSpell(
     const ward = !globe && harmful ? sanctuaryDefense(state, caster, target, rng) : undefined;
     if (globe || (ward && !ward.success)) return {
       ...advanceTurn({ ...state, turn: spent.turn,
-        combatants: state.combatants.map((actor) => actor.id === source.id ? source : actor) }, rng), action: null,
+       combatants: state.combatants.map((actor) => actor.id === source.id ? source : actor) }, rng, difficulty, heroSaveModifier, offerReaction, offerDamage), action: null,
       log: `${globe ? "Globe of Invulnerability" : "Sanctuary"} protects ${target.name} from ${caster.name}'s ${spell.name}.`,
     };
   }
@@ -3689,7 +3897,7 @@ function resolveMonsterSpell(
     if (!result) return null;
     const [affected] = result.targets;
     return {
-      ...advanceTurn(result.state, rng), action: null,
+      ...advanceTurn(result.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage), action: null,
       spell: { monsterId: caster.id, targetId: target.id, spell: spell.key, slotLevel,
         targetHp: target.hp, condition: affected.condition, save: affected.save },
       log: `${caster.name} casts ${spell.name} (level ${slotLevel}). ${affected.summary}`,
@@ -3708,11 +3916,8 @@ function resolveMonsterSpell(
    }
    if (spell.key === "magic_missile") {
      const ready = { ...state, turn: spent.turn, combatants: state.combatants.map((actor) => actor.id === source.id ? source : actor) };
-     if (shieldCanReact(ready, target, offerReaction)) return {
-       state: { ...ready, pendingReaction: { kind: "magic-missile-shield", id: randomId(), attackerId: source.id, targetId: target.id, slotLevel } },
-       outcome: "ongoing", action: null, log: `${caster.name} targets ${target.name} with Magic Missile. Waiting for Shield.`,
-     };
-     return finishMonsterMissiles(ready, source, target, slotLevel, rng, difficulty, heroSaveModifier, offerDamage);
+     return offerMissileShield(ready, source, target, slotLevel, offerReaction) ??
+       finishMonsterMissiles(ready, source, target, slotLevel, rng, difficulty, heroSaveModifier, offerDamage);
   }
   let recipient = target;
   const resolution: NonNullable<MonsterTurnResult["spell"]> = {
@@ -3833,6 +4038,15 @@ function shieldCanReact(state: CombatState, target: Combatant, offer?: AttackRea
     !combatConditions(target).includes("feebleminded");
 }
 
+export function offerMissileShield(
+  state: CombatState, caster: Combatant, target: Combatant, slotLevel: number, offer?: AttackReactionOffer, heroCast?: HeroMissilesCast,
+): MonsterTurnResult | null {
+  if (pendingCombatReaction(state) || !shieldCanReact(state, target, offer)) return null;
+  return { state: { ...state, pendingReaction: { kind: "magic-missile-shield", id: randomId(),
+    attackerId: caster.id, targetId: target.id, slotLevel, heroCast } },
+    outcome: "ongoing", action: null, log: `${caster.name} targets ${target.name} with Magic Missile. Waiting for Shield.` };
+}
+
 export function offerAttackReaction(
    state: CombatState, attacker: Combatant, target: Combatant, rolled: D20Result, offer?: AttackReactionOffer,
    details: Omit<Partial<PendingAttackReaction>, "id" | "kind" | "attackerId" | "targetId" | "attack" | "targetAc"> = {},
@@ -3847,8 +4061,9 @@ export function offerAttackReaction(
    const dodge = !shield && offer(target) === "uncanny-dodge" && canSeeCombatant(state, target, attacker);
   if (!shield && !dodge) return null;
   const pending = { ...details, id: randomId(), attackerId: attacker.id, targetId: target.id, attack: rolled, targetAc };
-   const spell = details.monsterSpell ?? details.heroSpell;
-   const attackName = spell ? SPELLS[spell.key].name : details.departure ? "opportunity attack" : "attack";
+   const spell = details.monsterSpell?.key ?? details.heroSpell?.key ?? details.heroRays?.spell;
+   const attackName = spell ? SPELLS[spell].name : details.departure ? "opportunity attack" :
+     details.legendaryAttack ? "legendary attack" : "attack";
   return {
     state: { ...state, ...(shield ? { pendingShield: pending } : { pendingReaction: { ...pending, kind: "uncanny-dodge" } }) },
     outcome: "ongoing", action: null,
@@ -3891,6 +4106,7 @@ export function resolveMonsterTurn(
   if (!state.active || pendingCombatReaction(state)) return null;
   const current = currentCombatant(state);
   if (!current || current.kind !== "monster") return null;
+  const advance = (next: CombatState) => advanceTurn(next, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
   const compelled = compulsionDirection(state, current);
   if (compelled && canTakeCombatAction(current) && encounterDestinations(state, current).some(({ movement, moveCost }) => moveCost <= movement)) {
     const moved = approachHero(state, current, [{ ...current, zoneId: compelled }], (_, actor) => actor.zoneId === compelled,
@@ -3898,20 +4114,20 @@ export function resolveMonsterTurn(
     if (moved.moved || pendingCombatReaction(moved.state)) return { state: moved.state, outcome: "ongoing", action: null,
       log: `${current.name} moves ${moved.moved} feet under Compulsion.${moved.hazardLog.length ? ` ${moved.hazardLog.join(" ")}` : ""}` };
   }
-  if (current.surprised) return resolveSurprisedTurn(state, rng);
+  if (current.surprised) return resolveSurprisedTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
   if (current.spellConditions?.some(({ spell }) => spell === "maze")) {
     const escape = escapeMaze(state, current, monsterStats(current)?.saves?.int ?? 0, rng);
-    if (escape.ok) return { ...advanceTurn(escape.state, rng, difficulty, heroSaveModifier), action: null,
+    if (escape.ok) return { ...advance(escape.state), action: null,
       log: `${current.name} ${escape.success ? "escapes the maze" : "fails to escape the maze"}.` };
   }
 
   if (!canConcentrate(current) || hasTimedCombatEffect(current, "haste") || state.turn?.retching) {
-    const advanced = advanceTurn(state, rng, difficulty, heroSaveModifier);
+    const advanced = advance(state);
     return { ...advanced, action: null, log: null };
   }
   const fear = combatConditions(current).includes("frightened") && current.spellConditions?.find(({ spell, condition }) =>
     spell === "fear" || (spell === "eyebite" && condition === "frightened"));
-  if (state.turn?.turnedUndeadFlight && !current.turnedUndead && !fear) return resolveTurnedUndeadTurn(state, current, rng);
+  if (state.turn?.turnedUndeadFlight && !current.turnedUndead && !fear) return resolveTurnedUndeadTurn(state, current, rng, advance);
 
    const restriction = state.turn?.control;
    const upright = restriction?.kind === "command" && restriction.word !== "approach" && restriction.word !== "flee" ||
@@ -3922,7 +4138,7 @@ export function resolveMonsterTurn(
   }
 
   if (!current.monsterKind || !isMonsterKey(current.monsterKind)) {
-    const advanced = advanceTurn(state, rng);
+    const advanced = advance(state);
     return {
       ...advanced,
       action: null,
@@ -3946,13 +4162,13 @@ export function resolveMonsterTurn(
     const movement = moveMonsterAlongPaths(state, current, (_position, _actor, paths) => paths[0], () => false, offerOpportunity, rng);
     const log = `${current.name} ${label}${movement.moved ? ` and moves ${movement.moved} ft` : ""}.`;
     if (movement.state.pendingReaction) return { state: movement.state, outcome: "ongoing", action: null, log };
-    return { ...advanceTurn(movement.state, rng, difficulty, heroSaveModifier), action: null,
+    return { ...advance(movement.state), action: null,
       log: [log, ...movement.hazardLog].join(" ") };
   }
-   if (current.wildShape?.magic) return resolveSummonedTurn(state, current, rng, heroSaveModifier, offerReaction, difficulty, offerDamage);
+   if (current.wildShape?.magic) return resolveSummonedTurn(state, current, rng, advance, heroSaveModifier, offerReaction, difficulty, offerDamage);
   if (current.summoned && !current.summoned.hostile && (!state.turn?.control ||
     (state.turn.control.kind === "confusion" && state.turn.control.roll >= 9))) {
-     return resolveSummonedTurn(state, current, rng, heroSaveModifier, offerReaction, difficulty, offerDamage);
+     return resolveSummonedTurn(state, current, rng, advance, heroSaveModifier, offerReaction, difficulty, offerDamage);
   }
   if (control?.kind === "curse") {
     const targets = state.combatants.filter((target) => target.kind !== current.kind && isCombatTarget(target));
@@ -3960,12 +4176,12 @@ export function resolveMonsterTurn(
       targets.some((target) => (encounterEffectDistance(position, actor, target) ?? 0) <= (stats.meleeReach ?? 5)), offerOpportunity, rng);
     const log = `${current.name} loses its action to Bestow Curse.`;
     if (movement.state.pendingReaction) return { state: movement.state, outcome: "ongoing", action: null, log };
-    return { ...advanceTurn(movement.state, rng, difficulty, heroSaveModifier), action: null, log };
+    return { ...advance(movement.state), action: null, log };
   }
-  if (fear) return resolveTurnedUndeadTurn(state, current, rng, offerOpportunity, fear.sourceId);
+  if (fear) return resolveTurnedUndeadTurn(state, current, rng, advance, offerOpportunity, fear.sourceId);
   if (combatConditions(current).includes("dancing")) {
     const escape = escapeIrresistibleDance(state, current, stats.saves?.wis ?? 0, rng);
-    if (escape.ok) return { ...advanceTurn(escape.state, rng, difficulty, heroSaveModifier), action: null,
+    if (escape.ok) return { ...advance(escape.state), action: null,
       log: `${current.name} ${escape.success ? "stops dancing" : "fails to stop dancing"}.` };
   }
   const binding = current.spellConditions?.find(({ spell }) => spell === "entangle" || spell === "web" || spell === "black_tentacles")?.spell;
@@ -3973,7 +4189,7 @@ export function resolveMonsterTurn(
   const escape = (binding === "entangle" || binding === "web" || binding === "black_tentacles") && !hasFreedomOfMovement(current) &&
     resolveEntangleEscape(state, current, abilityModifier(escapeAbility === "str" ? stats.strength : stats.dex ?? 10), rng, binding, escapeAbility);
   if (escape && escape.ok) {
-    return { ...advanceTurn(escape.state, rng, difficulty, heroSaveModifier), action: null,
+    return { ...advance(escape.state), action: null,
        log: `${current.name} rolls ${escapeAbility === "str" ? "Strength" : "Dexterity"} ${escape.check.total} vs DC ${escape.dc} — ${escape.success ? "breaks free" : "remains restrained"}.` };
   }
   if (!current.turnedUndead && stats.healingTouch && (current.healingTouchSpent ?? 0) < stats.healingTouch.uses) {
@@ -3987,14 +4203,14 @@ export function resolveMonsterTurn(
       const next = { ...state, combatants: state.combatants.map((target) => target.id === patient.id ? restored
         : target.id === current.id ? { ...target, healingTouchSpent: (target.healingTouchSpent ?? 0) + 1 } : target) };
       const removed = cleared.length ? ` and removes ${cleared.join(", ")}` : "";
-      return { ...advanceTurn(next, rng), action: null,
+      return { ...advance(next), action: null,
         log: `${current.name} uses Healing Touch on ${patient.name}, restoring ${restored.hp - patient.hp} HP${removed}.` };
     }
   }
   if (!current.turnedUndead && stats.tentacleVenomDc && (state.turn?.monsterAttacks ?? 0) >= (stats.meleeAttacks ?? 1)) {
     const target = tentacleTarget(state, current);
-    return target ? resolveTentacles(state, current, target, stats.tentacleVenomDc, rng, heroSaveModifier)
-      : { ...advanceTurn(state, rng), action: null, log: null };
+    return target ? resolveTentacles(state, current, target, stats.tentacleVenomDc, rng, advance, heroSaveModifier)
+      : { ...advance(state), action: null, log: null };
   }
   const ability = stats.breath?.recharge && current.breathSpent
     ? { name: stats.alternateBreath ? "Breath Weapons" : stats.breath.name, minimum: stats.breath.recharge, spent: "breathSpent" as const }
@@ -4025,20 +4241,20 @@ export function resolveMonsterTurn(
     const success = check.total > opposition.total;
     const escaped = success ? releaseGrapple(state, holder, current.id) ?? state : state;
     return {
-      ...advanceTurn(escaped, rng),
+      ...advance(escaped),
       action: null,
       escape: { monsterId: current.id, check, opposition, success },
       log: `${current.name} ${success ? "escapes" : "fails to escape"} ${holder.name}’s grapple (${check.total} vs Athletics ${opposition.total}).`,
     };
   }
-  if (current.turnedUndead) return resolveTurnedUndeadTurn(state, current, rng, offerOpportunity);
+  if (current.turnedUndead) return resolveTurnedUndeadTurn(state, current, rng, advance, offerOpportunity);
 
   if (state.turn?.pounceTargetId && (state.turn.monsterAttacks ?? 0) >= meleeAttackCount(stats)) {
     const target = state.combatants.find(({ id }) => id === state.turn?.pounceTargetId);
     const followUp = stats.alternateMelee?.[0];
     const reach = followUp?.meleeReach ?? stats.meleeReach ?? MELEE_REACH;
     if (!stats.pounce || !target || !canTakeTurn(target) || !combatConditions(target).includes("prone")) {
-      return { ...advanceTurn(state, rng), action: null, log: null };
+      return { ...advance(state), action: null, log: null };
     }
     const inReach = (position: CombatState, monster: Combatant) => (encounterEffectDistance(position, monster, target) ?? 0) <= reach;
     const approach = inReach(state, current) ? { state, monster: current, moved: 0, hazardLog: [] } :
@@ -4047,7 +4263,7 @@ export function resolveMonsterTurn(
       return { state: approach.state, outcome: "ongoing", action: null, log: [...approach.hazardLog, `${current.name} moves to follow up its charge.`].join(" ") };
     }
     if (approach.monster.hp <= 0 || !inReach(approach.state, approach.monster)) {
-      return { ...advanceTurn(approach.state, rng, difficulty, heroSaveModifier), action: null, log: approach.hazardLog.join(" ") || null };
+      return { ...advance(approach.state), action: null, log: approach.hazardLog.join(" ") || null };
     }
     const ready = { ...approach.state, turn: { ...combatTurn(approach.state), pounceTargetId: undefined, bonusActionUsed: true } };
     const rolled = rollMonsterAttack(ready, approach.monster, current.monsterKind, target, rng, undefined, followUp);
@@ -4058,7 +4274,7 @@ export function resolveMonsterTurn(
     return approach.moved ? { ...result, log: [`${current.name} moves ${approach.moved} ft.`, ...approach.hazardLog, result.log].filter(Boolean).join(" ") } : result;
   }
 
-  if (stats.shrieker) return resolveShriek(state, current, rng);
+  if (stats.shrieker) return resolveShriek(state, current, rng, advance);
   if (stats.ignitedIllumination && !current.ignited && !state.turn?.bonusActionUsed && !state.turn?.bonusSpell) {
     const ignited: CombatState = {
       ...state, turn: { ...combatTurn(state), bonusActionUsed: true },
@@ -4077,7 +4293,8 @@ export function resolveMonsterTurn(
       const combatants = state.combatants.map((actor) => actor.id === target.id ? aftermath.target
         : actor.id === current.id ? { ...actor, bloodDrain: detached ? undefined : { targetId: target.id, drained } } : actor);
       return {
-        ...advanceTurn(updateGrapples({ ...state, combatants }), rng), action: null,
+        ...finishDamageStep(updateGrapples({ ...state, combatants }), current.id, [{ targetId: target.id, damage: aftermath.damage }],
+          { kind: "advance" }, rng, difficulty, heroSaveModifier, offerDamage), action: null,
         log: `${current.name} drains ${aftermath.damage} HP from ${target.name}${detached ? " and detaches" : ""}.` +
           describeDamageEffects(target.name, aftermath),
       };
@@ -4086,7 +4303,7 @@ export function resolveMonsterTurn(
   if (current.monsterKind === "bystander" || stats.harmless) {
     const combatants = state.combatants.map((combatant) =>
       combatant.id === current.id ? { ...combatant, withdrawn: true } : combatant);
-    return { ...advanceTurn({ ...state, combatants }, rng), action: null, log: `${current.name} flees the confrontation.` };
+    return { ...advance({ ...state, combatants }), action: null, log: `${current.name} flees the confrontation.` };
   }
 
   const consumeLifeDc = stats.consumeLifeDc;
@@ -4119,7 +4336,7 @@ export function resolveMonsterTurn(
     (combatant) => partySide(combatant) && canTakeTurn(combatant),
   );
   if (targets.length === 0) {
-    const advanced = advanceTurn(state, rng);
+    const advanced = advance(state);
     return { ...advanced, action: null, log: null };
   }
 
@@ -4142,14 +4359,14 @@ export function resolveMonsterTurn(
     if (sound) {
       const result = inspectMinorIllusion(state, current, sound.illusion.id, "investigate", stats.saves?.int ?? 0, rng);
       if (result.ok) return {
-        ...advanceTurn(result.state, rng), action: null, log: result.summary,
+        ...advance(result.state), action: null, log: result.summary,
         illusionInspection: { illusionId: sound.illusion.id, check: result.check, dc: result.dc, success: result.success },
       };
     }
     const search = searchForHidden(state, current, rng);
     const result = search.found.length ? `finds ${search.found.map(({ name }) => name).join(", ")}` : "finds no one";
     return {
-      ...advanceTurn(search.state, rng),
+      ...advance(search.state),
       action: null,
       search: { observerId: current.id, roll: search.roll, foundIds: search.found.map(({ id }) => id) },
       log: `${current.name} Searches (${search.roll.total}) and ${result}.`,
@@ -4192,7 +4409,7 @@ export function resolveMonsterTurn(
     return { state: approach.state, outcome: "ongoing", action: null,
       log: [...approach.hazardLog, `${current.name} is about to leave ${hero?.name ?? "a hero"}'s reach.`].join(" ") };
   }
-  if (approach.monster.hp <= 0) return { ...advanceTurn(approach.state, rng, difficulty, heroSaveModifier),
+  if (approach.monster.hp <= 0) return { ...advance(approach.state),
     action: null, log: [blink?.log, ...approach.hazardLog].filter(Boolean).join(" ") };
   const choice = approach.state === state ? initial : selectAction(approach.state, approach.monster);
   const disengaged = approach.state.turn?.disengaged && !state.turn?.disengaged;
@@ -4200,7 +4417,7 @@ export function resolveMonsterTurn(
   const moved = `${blink ? `${blink.log} ` : ""}${aggressed}${disengaged ? `${current.name} uses ${stats.cunningAction ? "Cunning Action" : "Nimble Escape"} to Disengage. ` : ""}${approach.moved ? `${current.name} moves ${approach.moved} ft. ` : ""}${approach.hazardLog.length ? `${approach.hazardLog.join(" ")} ` : ""}`;
   if (!choice) {
     return {
-      ...advanceTurn(approach.state, rng),
+      ...advance(approach.state),
       action: null,
       teleport: blink?.teleport,
       log: `${moved}${current.name} has no target in reach.`,
@@ -4208,18 +4425,18 @@ export function resolveMonsterTurn(
   }
   const { target, ranged, meleeOption, breath, breathAimZone, cast, engulf, deathGlareDc } = choice;
   if (engulf) {
-    const result = resolveEngulf(approach.state, approach.monster, target, engulf, rng, difficulty, heroSaveModifier);
+    const result = resolveEngulf(approach.state, approach.monster, target, engulf, rng, difficulty, heroSaveModifier, offerDamage);
     return { ...result, log: `${moved}${result.log}` };
   }
   if (deathGlareDc) {
-    const result = resolveDeathGlare(approach.state, approach.monster, target, deathGlareDc, rng, heroSaveModifier);
+    const result = resolveDeathGlare(approach.state, approach.monster, target, deathGlareDc, rng, advance, heroSaveModifier);
     return { ...result, log: `${moved}${result.log}` };
   }
   if (cast) {
      const result = offerCounterspell(approach.state, approach.monster, cast, offerSpellReaction) ??
         resolveMonsterSpell(approach.state, approach.monster, stats, cast, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
     if (result) return { ...result, log: `${moved}${result.log}` };
-    return { ...advanceTurn(approach.state, rng), action: null, log: `${moved}${current.name} cannot cast ${cast.spell.name}.` };
+    return { ...advance(approach.state), action: null, log: `${moved}${current.name} cannot cast ${cast.spell.name}.` };
   }
   if (breath) {
      const result = resolveMonsterBreath(approach.state, approach.monster, target, breath, rng, difficulty, heroSaveModifier, breathAimZone, offerDamage);
@@ -4233,8 +4450,8 @@ export function resolveMonsterTurn(
   const melee = meleeOption === undefined ? undefined : stats.alternateMelee?.[meleeOption];
   const ward = sanctuaryDefense(attackState, attacker, target, rng);
   if (ward && !ward.success) {
-    return { ...advanceTurn({ ...attackState, combatants: attackState.combatants.map((actor) =>
-      actor.id === attacker.id ? breakSanctuary(actor) : actor) }, rng), action: null,
+    return { ...advance({ ...attackState, combatants: attackState.combatants.map((actor) =>
+      actor.id === attacker.id ? breakSanctuary(actor) : actor) }), action: null,
       log: `${moved}Sanctuary protects ${target.name} from ${attacker.name}'s attack.` };
   }
   const rolled = rollMonsterAttack(attackState, attacker, current.monsterKind, target, rng, ranged, melee);
@@ -4246,7 +4463,7 @@ export function resolveMonsterTurn(
   return { ...result, teleport: blink?.teleport ?? result.teleport, log: `${moved}${reckless ? `${current.name} attacks recklessly. ` : ""}${result.log}` };
 }
 
-function resolveSummonedTurn(state: CombatState, actor: Combatant, rng: Rng,
+function resolveSummonedTurn(state: CombatState, actor: Combatant, rng: Rng, advance: AdvanceEncounterTurn,
    heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerReaction?: AttackReactionOffer,
    difficulty?: CampaignDifficulty, offerDamage?: DamageReactionOffer): MonsterTurnResult {
   const stats = monsterStats(actor);
@@ -4272,7 +4489,7 @@ function resolveSummonedTurn(state: CombatState, actor: Combatant, rng: Rng,
   }
   const next = { ...reach.state, combatants: reach.state.combatants.map((entry) => entry.id === actor.id && entry.hp > 0
     ? { ...entry, conditions: [...new Set([...entry.conditions, "dodging"])] } : entry) };
-  return { ...advanceTurn(next, rng, undefined, heroSaveModifier), action: null,
+  return { ...advance(next), action: null,
     log: `${moved}${actor.name} defends itself.${reach.hazardLog.length ? ` ${reach.hazardLog.join(" ")}` : ""}` };
 }
 
@@ -4332,7 +4549,7 @@ function reelTargets(state: CombatState, actor: Combatant, held: Combatant[], li
     log: moved.length ? `${actor.name} reels in ${moved.join(", ")}.` : `${actor.name} tightens its hold.` };
 }
 
-function resolveShriek(state: CombatState, actor: Combatant, rng: Rng): MonsterTurnResult {
+function resolveShriek(state: CombatState, actor: Combatant, rng: Rng, advance: AdvanceEncounterTurn): MonsterTurnResult {
   const creatureNearby = state.combatants.some((target) => target.id !== actor.id && isCombatTarget(target) &&
     (encounterEffectDistance(state, actor, target) ?? MELEE_REACH) <= 30);
   const layout = state.layout;
@@ -4344,7 +4561,7 @@ function resolveShriek(state: CombatState, actor: Combatant, rng: Rng): MonsterT
   const log = shriek && !actor.shriek ? `${actor.name} begins shrieking, audible up to 300 feet away.`
     : !shriek && actor.shriek ? `${actor.name} stops shrieking.` : null;
   const combatants = state.combatants.map((candidate) => candidate.id === actor.id ? { ...candidate, shriek } : candidate);
-  return { ...advanceTurn({ ...state, combatants }, rng), action: null, log };
+  return { ...advance({ ...state, combatants }), action: null, log };
 }
 
 function finishMonsterAttack(
@@ -4404,18 +4621,28 @@ function finishMonsterAttack(
 
 function finishDamageStep(
   state: CombatState, sourceId: string, hits: Parameters<DamageReactionOffer>[2],
-  continuation: Exclude<DamageReactionContinuation, { kind: "departure" }> | undefined,
+   continuation: TurnDamageContinuation | undefined,
   rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerDamage?: DamageReactionOffer,
 ): MonsterTurnResult {
   const offered = offerDamage?.(state, sourceId, hits, continuation) ?? state;
   if (pendingCombatReaction(offered) || !continuation) return { state: offered, outcome: "ongoing", action: null, log: null };
-  return resumeDamageStep(offered, continuation, rng, difficulty, heroSaveModifier);
+  return resumeDamageStep(offered, continuation, rng, difficulty, heroSaveModifier, undefined, offerDamage);
 }
 
 export function resumeDamageStep(
-  state: CombatState, continuation: Exclude<DamageReactionContinuation, { kind: "departure" }> | undefined, rng: Rng = defaultRng,
+  state: CombatState, continuation: TurnDamageContinuation | undefined, rng: Rng = defaultRng,
   difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
 ): MonsterTurnResult {
+  if (continuation?.kind === "after-end-hazards") {
+    const next = finishEndHazards(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+    return { ...next, action: null, log: next.reactionLog ?? null };
+  }
+  if (continuation?.kind === "delayed-acid") {
+    const next = resolveDelayedAcid(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+    return { ...next, action: null, log: next.reactionLog ?? null };
+  }
+  if (continuation?.kind === "after-opening-hazards") return { ...finishOpeningTurn(state, rng), action: null, log: null };
   if (!continuation) {
     const outcome = combatOutcome(state);
     return { state: { ...state, active: outcome === "ongoing" }, outcome, action: null, log: null };
@@ -4424,7 +4651,8 @@ export function resumeDamageStep(
   const stats = monster && monsterStats(monster);
   if (continuation.kind === "advance" || !continuation.bonus || !monster || !stats ||
     !canTakeTurn(monster) || combatOutcome(state) !== "ongoing") {
-    return { ...advanceTurn(state, rng, difficulty, heroSaveModifier), action: null, log: null };
+     const advanced = advanceTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+     return { ...advanced, action: null, log: advanced.reactionLog ?? null };
   }
   const retreat = stats.teleport && !monster.teleportSpent && monster.hp <= monster.maxHp / 2
     ? teleportDestinations(state, monster, stats.teleport.range, true).find((zone) =>
@@ -4439,8 +4667,17 @@ export function resumeDamageStep(
   } : state);
   const hide = concealed ? { monsterId: monster.id, roll: concealed.roll, hiddenFrom: concealed.actor.hiding?.from ?? [] } : undefined;
   const hideLog = hide ? `${monster.name} uses ${stats.cunningAction ? "Cunning Action" : stats.nimbleEscape ? "Nimble Escape" : "Shadow Stealth"} to Hide (${hide.roll.total})${hide.hiddenFrom.length ? "." : " but is spotted."}` : "";
-  return { ...advanceTurn(endState, rng, difficulty, heroSaveModifier), action: null, hide, teleport: blink?.teleport,
-    log: [hideLog, blink?.log, ...(blink?.hazardLog ?? [])].filter(Boolean).join(" ") || null };
+   const advanced = advanceTurn(endState, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+   return { ...advanced, action: null, hide, teleport: blink?.teleport,
+     log: [hideLog, blink?.log, ...(blink?.hazardLog ?? []), advanced.reactionLog].filter(Boolean).join(" ") || null };
+}
+
+export function resumeLegendaryTurn(
+  state: CombatState, attackerId: string, rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
+  heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): MonsterTurnResult {
+  const advanced = finishTurnHandoff(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage, attackerId);
+  return { ...advanced, action: null, log: advanced.reactionLog ?? null };
 }
 
 function meleeAttackCount(stats: Monster, actor?: Combatant): number {
@@ -4451,7 +4688,7 @@ function canUseAttackReaction(actor: Combatant): boolean {
   return actor.kind === "pc" && canReact(actor);
 }
 
-export function applyAttackReaction(state: CombatState, response: "shield" | "uncanny-dodge" | "pass") {
+export function applyAttackReaction(state: CombatState, response: "shield" | "uncanny-dodge" | "pass", interrupted = false) {
   const pending = pendingCombatReaction(state);
   if (!state.active || !pending || (pending.kind !== "shield" && pending.kind !== "uncanny-dodge" && pending.kind !== "magic-missile-shield")) return null;
   const attacker = state.combatants.find(({ id }) => id === pending.attackerId);
@@ -4462,10 +4699,11 @@ export function applyAttackReaction(state: CombatState, response: "shield" | "un
   if (response === "uncanny-dodge" && !canSeeCombatant(state, target, attacker)) return null;
   const protectedTarget = response === "pass" ? target : {
     ...(response === "shield" ? breakInvisibility(revealCombatant(target)) : target), reactionSpent: true,
-    ...(response === "shield" && { shielded: true }),
+    ...(response === "shield" && !interrupted && { shielded: true }),
   };
   const label = kind === "shield" ? "Shield" : "Uncanny Dodge";
-  const action = response === "pass" ? `passes on ${label}` : response === "shield" ? "casts Shield" : "uses Uncanny Dodge";
+  const action = response === "pass" ? `passes on ${label}` : response === "shield"
+    ? `casts Shield${interrupted ? ", but Counterspell stops it" : ""}` : "uses Uncanny Dodge";
   return { pending, attacker, target: protectedTarget, log: `${target.name} ${action}.`,
     state: { ...state, pendingShield: undefined, pendingReaction: undefined,
       combatants: state.combatants.map((entry) => entry.id === target.id ? protectedTarget : entry) } };
@@ -4489,14 +4727,15 @@ export function resumePlayerDeparture(
 export function resolveAttackReaction(
   state: CombatState, response: "shield" | "uncanny-dodge" | "pass", rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+  interrupted = false,
 ): MonsterTurnResult | null {
-  const applied = applyAttackReaction(state, response);
+  const applied = applyAttackReaction(state, response, interrupted);
   if (!applied) return null;
   const { pending, attacker, target, state: ready, log } = applied;
   const stats = monsterStats(attacker);
   if (!stats) return null;
   if (pending.kind === "magic-missile-shield") {
-    if (currentCombatant(state)?.id !== attacker.id || !stats.spellcasting?.prepared.includes("magic_missile")) return null;
+    if (pending.heroCast || currentCombatant(state)?.id !== attacker.id || !stats.spellcasting?.prepared.includes("magic_missile")) return null;
     const result = finishMonsterMissiles(ready, attacker, target, pending.slotLevel, rng, difficulty, heroSaveModifier, offerDamage);
     return { ...result, log: `${log} ${result.log}` };
   }
@@ -4510,6 +4749,16 @@ export function resolveAttackReaction(
       : resumePlayerDeparture(hit.state, pending.departure.destination, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
     return { ...resumed, opportunityAttacks: [hit, ...(resumed.opportunityAttacks ?? [])],
       log: [log, hit.log, resumed.log].filter(Boolean).join(" ") };
+  }
+  if (pending.legendaryAttack) {
+    const legendary = stats.legendaryAttack;
+    if (!legendary || currentCombatant(state)?.id !== target.id || (attacker.legendaryActionsSpent ?? 0) >= legendary.uses) return null;
+    const hit = finishLegendaryAttack(ready, attacker, target, legendary.weapon, pending.attack, rng, difficulty, heroSaveModifier,
+      offerDamage, response === "uncanny-dodge");
+    const advanced = pendingCombatReaction(hit.state) ? { state: hit.state, outcome: "ongoing" as const, action: null, log: null }
+      : resumeLegendaryTurn(hit.state, attacker.id, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+    return { ...advanced, legendaryAttacks: [hit.result, ...(advanced.legendaryAttacks ?? [])],
+      log: [log, advanced.log].filter(Boolean).join(" ") };
   }
   if (currentCombatant(state)?.id !== attacker.id || pending.heroSpell || pending.heroWeapon) return null;
   const ranged = pending.ranged ? stats.rangedAttack : undefined;
@@ -4546,7 +4795,7 @@ export function withCombatantVitality(
   if (life) conditions.push(life.status === "dead" ? "dead" : "unconscious");
   return {
     ...combatant, hp: health.hp, life, conditions,
-    ...(life && { rage: undefined, reckless: undefined, hiding: undefined, shillelagh: undefined }),
+     ...(life && { rage: undefined, reckless: undefined, hiding: undefined, shillelagh: undefined, readiedAttack: undefined }),
   };
 }
 

@@ -239,6 +239,7 @@ export default function CombatActionsPanel({
   const [category, setCategory] = useState<typeof categories[number]>("Attacks");
   const [allActions, setAllActions] = useState(false);
   const [selectionId, setSelectionId] = useState("");
+  const [readyTrigger, setReadyTrigger] = useState("");
   const [groupSelections, setGroupSelections] = useState<string[]>([]);
   const [splitTargets, setSplitTargets] = useState(false);
   const [chosenSlot, setChosenSlot] = useState(0);
@@ -776,7 +777,20 @@ export default function CombatActionsPanel({
           {" "}Add Guidance (1d4) to my next ability check
         </label>
       )}
-      {category === "Support & items" && <DescribedAction disabled={disabled || !actionAvailable}
+       {category === "Attacks" && <details className="combat-action-fields">
+         <summary>Ready a weapon attack</summary>
+         {actor?.readiedAttack && <p className="small">Waiting for: {actor.readiedAttack.trigger}</p>}
+         <label className="field"><span>Perceivable trigger</span>
+           <input type="text" value={readyTrigger} maxLength={200} disabled={disabled || !actionAvailable || Boolean(combat.timeStop)}
+             onChange={(event) => setReadyTrigger(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
+         </label>
+         <button type="button" className="ghost-button"
+           disabled={disabled || !actionAvailable || Boolean(combat.timeStop) || !readyTrigger.trim()}
+           onClick={() => void onAction({ kind: "ready-attack", turnId: turn.id, trigger: readyTrigger.trim() })}>
+           Ready attack
+         </button>
+       </details>}
+       {category === "Support & items" && <DescribedAction disabled={disabled || !actionAvailable}
         description="Make a Wisdom (Perception) check to find hidden creatures."
         onClick={() => onAction({ kind: "search", turnId: turn.id, useGuidance })}>
         Search (action)

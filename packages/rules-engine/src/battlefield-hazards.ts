@@ -45,7 +45,8 @@ const gasHazards = new Set<SpellArea["spell"]>(["cloudkill", "incendiary_cloud",
 
 export type HeroAreaSave = (target: Combatant, ability: Ability) => number;
 export type AreaEvent = {
-  spell: SpellArea["spell"] | "phantasmal_killer" | "weird" | "blink" | "prismatic_spray";
+  spell: SpellArea["spell"] | "phantasmal_killer" | "weird" | "blink" | "prismatic_spray" | "acid_arrow";
+  sourceId?: string;
   targetId: string;
   name: string;
   summary: string;
@@ -264,7 +265,7 @@ function specialBattlefieldPulse(state: CombatState, area: SpellArea, trigger: T
     if (!areaContains(area, target) || sphereAround(state, target) || !isCombatTarget(target) ||
       globeBlocks(state, area.castZoneId, target.zoneId, SPELLS[area.spell].level)) return target;
     const impact = specialHazard(state, target, area, trigger, rng, heroSave);
-    if (impact) events.push(impact.event);
+    if (impact) events.push({ ...impact.event, sourceId: area.sourceId });
     return impact?.updated ?? target;
   });
   return { state: { ...state, combatants }, events };
@@ -289,7 +290,7 @@ export function detonateBead(state: CombatState, area: SpellArea, zoneId = area.
     const check = saveAgainstArea(next, target, "dex", area.dc!, rng, heroSave);
     const hit = resolveCombatDamage(check.target, damageForSavingThrow(check.target, "dex", total, check.success, true), false, rng, "fire", next);
     next = replaceActor(next, hit.target);
-    events.push({ spell: area.spell, targetId: target.id, name: target.name, save: check.save, damage: hit.damage,
+    events.push({ spell: area.spell, sourceId: area.sourceId, targetId: target.id, name: target.name, save: check.save, damage: hit.damage,
       summary: `Delayed Blast Fireball explodes: ${target.name} takes ${hit.damage} fire damage.` });
   }
   return { state: next, events };
@@ -350,7 +351,7 @@ export function battlefieldTurnPulse(state: CombatState, actor: Combatant | null
     (area.spell === "storm_of_vengeance" && phase === "start" && stormPhase(next, area) > 1)) {
     const result = specialBattlefieldPulse(next, area, phase, rng, heroSave);
     next = reconcileSpellConditions(result.state);
-    events.push(...result.events);
+        events.push(...result.events.map((event) => ({ ...event, sourceId: area.sourceId })));
   }
   return { state: next, events };
 }
@@ -477,7 +478,7 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
       const damageRoll = rollDice(2 * increments, 4, 0, rng);
       const hit = resolveCombatDamage(target, damageRoll.total, false, rng, "piercing", state);
       state = saveAreaTarget(state, hit.target);
-      events.push({ spell: area.spell, targetId, name: target.name, damageRoll, damage: hit.damage,
+      events.push({ spell: area.spell, sourceId: area.sourceId, targetId, name: target.name, damageRoll, damage: hit.damage,
         summary: `Spike Growth: ${target.name} takes ${hit.damage} piercing damage.` });
       continue;
     }
@@ -505,7 +506,7 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
         : dealt >= 60 ? [] : [{ ...entry, guardianDamageDealt: dealt }]) };
       if (dealt >= 60) impact.event.summary += " The guardian vanishes.";
     }
-    events.push(impact.event);
+    events.push({ ...impact.event, sourceId: area.sourceId });
     if ("pushedFeet" in impact && impact.pushedFeet) {
       const crossed = applyAreaHazards(state, target.id, "entry", rng, {
         previousZone: target.zoneId, feet: impact.pushedFeet, heroSave: options.heroSave,
@@ -613,7 +614,7 @@ export function resolvePhantasmalKiller(state: CombatState, target: Combatant, r
   }
   const damageRoll = spellDamageRoll(spell, 1, effect.slotLevel ?? spell.level, rng)!;
   const hit = resolveCombatDamage(result.target, damageRoll.total, false, rng, "psychic", state);
-  const event: AreaEvent = { spell: key, targetId: target.id, name: target.name, save: result.save,
+  const event: AreaEvent = { spell: key, sourceId: effect.sourceId, targetId: target.id, name: target.name, save: result.save,
     damageRoll, damage: hit.damage, summary: `${spell.name}: ${target.name} takes ${hit.damage} psychic damage.` };
   return { state: saveAreaTarget(state, hit.target), events: [event] };
 }
