@@ -483,19 +483,21 @@ export const ReadyPreparationSchema = z.object({
   trigger: ReadyTriggerSchema, enemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
   enemyEntersWithinFeet: ReadyEnemyDistanceSchema.optional(),
   enemyCastsWithinFeet: ReadyEnemyDistanceSchema.optional(),
+  enemyAttacksWithinFeet: ReadyEnemyDistanceSchema.optional(),
 });
 export type ReadyPreparation = z.infer<typeof ReadyPreparationSchema>;
-export function automaticReadyDistance({ enemyTurnWithinFeet, enemyEntersWithinFeet, enemyCastsWithinFeet }: ReadyPreparation) {
-  return enemyTurnWithinFeet ?? enemyEntersWithinFeet ?? enemyCastsWithinFeet;
+export function automaticReadyDistance({ enemyTurnWithinFeet, enemyEntersWithinFeet, enemyCastsWithinFeet, enemyAttacksWithinFeet }: ReadyPreparation) {
+  return enemyTurnWithinFeet ?? enemyEntersWithinFeet ?? enemyCastsWithinFeet ?? enemyAttacksWithinFeet;
 }
 export function hasMultipleAutomaticReadyTriggers(preparation: ReadyPreparation) {
-  return [preparation.enemyTurnWithinFeet, preparation.enemyEntersWithinFeet, preparation.enemyCastsWithinFeet]
+  return [preparation.enemyTurnWithinFeet, preparation.enemyEntersWithinFeet, preparation.enemyCastsWithinFeet, preparation.enemyAttacksWithinFeet]
     .filter((distance) => distance !== undefined).length > 1;
 }
 export function readyEnemyTurnDescription(feet: number) {
   return `A visible enemy starts its turn within ${feet} feet`;
 }
-export function readyTriggerDescription({ trigger, enemyTurnWithinFeet, enemyEntersWithinFeet, enemyCastsWithinFeet }: ReadyPreparation) {
+export function readyTriggerDescription({ trigger, enemyTurnWithinFeet, enemyEntersWithinFeet, enemyCastsWithinFeet, enemyAttacksWithinFeet }: ReadyPreparation) {
+  if (enemyAttacksWithinFeet) return `A visible enemy finishes a weapon attack within ${enemyAttacksWithinFeet} feet`;
   if (enemyCastsWithinFeet) return `A visible enemy finishes casting a spell within ${enemyCastsWithinFeet} feet`;
   if (enemyEntersWithinFeet) return `A visible enemy moves within ${enemyEntersWithinFeet} feet`;
   return enemyTurnWithinFeet ? readyEnemyTurnDescription(enemyTurnWithinFeet) : trigger;
@@ -530,6 +532,7 @@ export const CombatConcentrationSchema = z.object({
   readiedEnemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
   readiedEnemyEntersWithinFeet: ReadyEnemyDistanceSchema.optional(),
   readiedEnemyCastsWithinFeet: ReadyEnemyDistanceSchema.optional(),
+  readiedEnemyAttacksWithinFeet: ReadyEnemyDistanceSchema.optional(),
   energyType: EnergyDamageTypeSchema.optional(),
   directionZoneId: lightZoneId.optional(),
   hand: z.object({
@@ -590,6 +593,7 @@ const DamageReactionContinuationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("delayed-acid") }),
   z.object({ kind: z.literal("after-opening-hazards") }),
   z.object({ kind: z.literal("after-monster-spell"), endTurn: z.boolean() }),
+  z.object({ kind: z.literal("after-monster-attack"), next: z.enum(["continue", "finish", "advance"]) }),
   z.object({
     kind: z.literal("readied-route"),
     moverId: z.string().min(1).max(200),
@@ -651,6 +655,7 @@ const HeroCounterspellCastSchema = z.object({
   readyEnemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
   readyEnemyEntersWithinFeet: ReadyEnemyDistanceSchema.optional(),
   readyEnemyCastsWithinFeet: ReadyEnemyDistanceSchema.optional(),
+  readyEnemyAttacksWithinFeet: ReadyEnemyDistanceSchema.optional(),
 });
 export type HeroCounterspellCast = z.infer<typeof HeroCounterspellCastSchema>;
 export const FallingCreaturesSchema = z.array(z.object({
@@ -717,11 +722,13 @@ export const PendingCounterspellSchema = CounterspellPromptSchema.extend({
 });
 export type PendingCounterspell = z.infer<typeof PendingCounterspellSchema>;
 
-const AutomaticReadySchema = z.union([z.literal(true), z.literal("enemy-entered-range"), z.literal("enemy-finished-spell")]);
+const AutomaticReadySchema = z.union([z.literal(true), z.literal("enemy-entered-range"),
+  z.literal("enemy-finished-spell"), z.literal("enemy-finished-attack")]);
 export type AutomaticReadyTrigger = z.infer<typeof AutomaticReadySchema>;
 export function automaticReadyTrigger(preparation: ReadyPreparation): AutomaticReadyTrigger | undefined {
   if (preparation.enemyEntersWithinFeet) return "enemy-entered-range";
   if (preparation.enemyCastsWithinFeet) return "enemy-finished-spell";
+  if (preparation.enemyAttacksWithinFeet) return "enemy-finished-attack";
   if (preparation.enemyTurnWithinFeet) return true;
 }
 const ReadyReactionPromptSchema = PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
@@ -1313,9 +1320,11 @@ export const CombatTurnSchema = z.object({
   readyQueue: z.array(combatTargetId).min(1).max(100).optional(),
   readyQueueFromMovement: z.literal(true).optional(),
   readyQueueFromSpell: z.literal(true).optional(),
+  readyQueueFromAttack: z.literal(true).optional(),
   readyQueueSourceId: combatTargetId.optional(),
   finishAfterTeleport: z.literal(true).optional(),
   finishAfterSpellReady: z.literal(true).optional(),
+  finishAfterAttackReady: z.enum(["finish", "advance"]).optional(),
   turnedUndeadFlight: z.literal(true).optional(),
   monsterAttacks: z.number().int().positive().optional(),
   monsterAttackLimit: z.number().int().min(1).max(4).optional(),

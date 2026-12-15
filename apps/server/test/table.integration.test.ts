@@ -7021,6 +7021,57 @@ describe("structured combat", () => {
     assert.equal(dice.length, 0);
   });
 
+  it("restores Ready after a scout's first and last shots without repeating either attack", async (t) => {
+    const { host, join, restore, react } = await reactionTable();
+    const watcher = await join("Ada", "warlock", ["hellish_rebuke"], 6500);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [watcher.hero], monsters: [{ kind: "scout", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [0.8, 0];
+    t.mock.method(Math, "random", () => {
+      assert.ok(dice.length, "Resolved shots must not roll again");
+      return dice.shift()!;
+    });
+    const act = (input: object) => api("POST", "/api/table/combat/actions", {
+      token: watcher.token, body: { turnId: combatTurn(combat).id, ...input },
+    });
+    assert.equal((await act({ kind: "ready-attack", enemyAttacksWithinFeet: 60, trigger: "The scout shoots" })).status, 200);
+    assert.equal((await act({ kind: "end-turn" })).status, 200);
+    const damage = (await settled(host.token)).combat!;
+    assert.equal(damage.pendingReaction?.kind, "hellish-rebuke");
+    assert.equal(damage.pendingReaction.continuation?.kind, "after-monster-attack");
+    assert.equal(damage.turn?.monsterAttacks, 1);
+    const afterFirstHit = damage.combatants[0].hp;
+    assert.ok(afterFirstHit < watcher.hero.hp);
+    assert.equal((await react(host.token, damage.pendingReaction.id, { response: "pass" })).status, 200);
+    const firstShot = (await settled(host.token)).combat!;
+    assert.equal(firstShot.pendingReaction?.kind, "ready-attack");
+    assert.equal(firstShot.pendingReaction.automatic, "enemy-finished-attack");
+    assert.equal(firstShot.turn?.finishAfterAttackReady, undefined);
+    const copy = await restore();
+    await startSession(copy.token);
+    dice.push(0); // The second shot misses and still triggers Ready.
+    assert.equal((await react(copy.token, copy.state.combat!.pendingReaction!.id, { response: "pass" })).status, 200);
+    const secondShot = (await settled(copy.token)).combat!;
+    assert.equal(secondShot.pendingReaction?.kind, "ready-attack");
+    assert.equal(secondShot.pendingReaction.automatic, "enemy-finished-attack");
+    assert.equal(secondShot.turn?.finishAfterAttackReady, "finish");
+    assert.equal(secondShot.turn?.id, copy.state.combat?.turn?.id);
+    const backup = await api("GET", "/api/table/export", { token: copy.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const restored = imported.body as SessionResponse;
+    await startSession(restored.token);
+    assert.equal((await react(restored.token, restored.state.combat!.pendingReaction!.id, { response: "pass" })).status, 200);
+    const after = (await settled(restored.token)).combat!;
+    assert.equal(after.turnIndex, 0);
+    assert.equal(after.pendingReaction, undefined);
+    assert.equal(after.combatants[0].hp, afterFirstHit);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores a readied route and provokes a single hit without using the active hero's movement", async (t) => {
     const { host, join, restore, react, reclaim } = await reactionTable();
     const mover = await join("Ren", "warlock", ["hellish_rebuke"]);

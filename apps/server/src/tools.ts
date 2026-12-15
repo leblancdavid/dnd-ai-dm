@@ -1616,6 +1616,7 @@ export function buildTools(
             const readyDistance = options?.readySpell?.enemyTurnWithinFeet;
             const readyEntryDistance = options?.readySpell?.enemyEntersWithinFeet;
             const readyCastDistance = options?.readySpell?.enemyCastsWithinFeet;
+            const readyAttackDistance = options?.readySpell?.enemyAttacksWithinFeet;
             const released = options?.releasedSpell;
             const castVerb = released ? "releases" : "casts";
             if ((readyTrigger || released) && (wishDuplicate || !ReadiedSpellKeySchema.safeParse(spellKey).success)) {
@@ -1679,7 +1680,7 @@ export function buildTools(
            if ((readyTrigger || released) && (!combat || !spellcaster || !character.playerId || combat.timeStop)) {
              return fail("Readied spells require an eligible player hero in combat outside stopped time.");
            }
-           if ((readyDistance || readyEntryDistance || readyCastDistance) && (!combat?.layout || !spellcaster?.zoneId)) {
+           if ((readyDistance || readyEntryDistance || readyCastDistance || readyAttackDistance) && (!combat?.layout || !spellcaster?.zoneId)) {
              return fail("Automatic Ready triggers require a position on the encounter map.");
            }
            if (dispelAreaInput && ((spell.key !== "dispel_magic" && spell.key !== "disintegrate") || !combat || targetId || targetIds || zoneId)) {
@@ -1914,7 +1915,8 @@ export function buildTools(
            const offered = !options?.counteredCast && offerCounterspellPrompt(combat, spellcaster, {
              spell: spellKey, slotLevel: slotUsed, spellTargetId: character.id,
              heroCast: { targetIds: [character.id], readyTrigger, readyEnemyTurnWithinFeet: readyDistance,
-               readyEnemyEntersWithinFeet: readyEntryDistance, readyEnemyCastsWithinFeet: readyCastDistance },
+               readyEnemyEntersWithinFeet: readyEntryDistance, readyEnemyCastsWithinFeet: readyCastDistance,
+               readyEnemyAttacksWithinFeet: readyAttackDistance },
            }, (candidate) => {
              const observer = findCharacter(candidate.id);
              return Boolean(observer?.playerId && counterspellSlots(observer).length);
@@ -1930,6 +1932,7 @@ export function buildTools(
              slotLevel: slotUsed || undefined, readiedTrigger: readyTrigger, readiedEnemyTurnWithinFeet: readyDistance,
              readiedEnemyEntersWithinFeet: readyEntryDistance,
              readiedEnemyCastsWithinFeet: readyCastDistance,
+             readiedEnemyAttacksWithinFeet: readyAttackDistance,
            };
            const actor = revealCombatant(breakInvisibility({ ...spellcaster, concentration }));
            ctx.saveCombat(reconcileSpellConditions({ ...combat, turn: spentTurn, combatants: combat.combatants.map((entry) =>

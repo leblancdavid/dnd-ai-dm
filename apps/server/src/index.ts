@@ -4916,7 +4916,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
           counteredCast: counterspell.interrupted ? "interrupted" : "continue",
           spellAttack: { interactive: Boolean(cast.interactive) },
           readySpell: cast.readyTrigger ? { trigger: cast.readyTrigger, enemyTurnWithinFeet: cast.readyEnemyTurnWithinFeet,
-            enemyEntersWithinFeet: cast.readyEnemyEntersWithinFeet, enemyCastsWithinFeet: cast.readyEnemyCastsWithinFeet } : undefined,
+            enemyEntersWithinFeet: cast.readyEnemyEntersWithinFeet, enemyCastsWithinFeet: cast.readyEnemyCastsWithinFeet,
+            enemyAttacksWithinFeet: cast.readyEnemyAttacksWithinFeet } : undefined,
         });
         const castInput = {
           spell: root.spell, wishDuplicate: cast.duplicate, advantage: cast.advantage,
@@ -5268,7 +5269,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
          const cast = { spell: input.spell, slotLevel: input.slotLevel };
          if (hasMultipleAutomaticReadyTriggers(input)) return { error: "Choose one automatic trigger." };
          const readySpell = { trigger: readyTriggerDescription(input), enemyTurnWithinFeet: input.enemyTurnWithinFeet,
-           enemyEntersWithinFeet: input.enemyEntersWithinFeet, enemyCastsWithinFeet: input.enemyCastsWithinFeet };
+           enemyEntersWithinFeet: input.enemyEntersWithinFeet, enemyCastsWithinFeet: input.enemyCastsWithinFeet,
+           enemyAttacksWithinFeet: input.enemyAttacksWithinFeet };
          const result = buildTools(context, undefined, false, { readySpell }).cast_spell.resolve(cast);
          if (!result.ok) return { error: result.error };
          outcomeState = context.combat!;
@@ -5277,14 +5279,15 @@ app.post("/api/table/combat/actions", async (request, reply) => {
        } else if (input.kind === "ready-attack" || input.kind === "ready-move") {
          if (!character.playerId || combat.timeStop) return { error: "Only a player hero can use Ready outside stopped time." };
          const moving = input.kind === "ready-move";
-         const { enemyTurnWithinFeet, enemyEntersWithinFeet, enemyCastsWithinFeet } = input;
+         const { enemyTurnWithinFeet, enemyEntersWithinFeet, enemyCastsWithinFeet, enemyAttacksWithinFeet } = input;
          if (hasMultipleAutomaticReadyTriggers(input)) return { error: "Choose one automatic trigger." };
          if ((moving || automaticReadyDistance(input)) && (!combat.layout || !actor.zoneId)) {
            return { error: "This Ready action requires a position on the encounter map." };
          }
          const spent = spendCombatAction(combatTurn(combat));
          if (!spent.ok) return { error: spent.error };
-         const readied = { trigger: readyTriggerDescription(input), enemyTurnWithinFeet, enemyEntersWithinFeet, enemyCastsWithinFeet };
+         const readied = { trigger: readyTriggerDescription(input), enemyTurnWithinFeet, enemyEntersWithinFeet,
+           enemyCastsWithinFeet, enemyAttacksWithinFeet };
          outcomeState = { ...combat, turn: spent.turn, combatants: combat.combatants.map((entry) => entry.id === actor.id
            ? { ...entry, readiedAttack: moving ? undefined : readied, readiedMove: moving ? readied : undefined,
              ...(entry.concentration?.readiedTrigger && { concentration: undefined }) } : entry) };

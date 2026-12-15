@@ -376,12 +376,14 @@ export default function CombatActionsPanel({
   const readyDisabled = disabled || !actionAvailable || Boolean(combat.timeStop);
    const readyOnEntry = readyTiming.startsWith("enter:");
   const readyOnSpell = readyTiming.startsWith("spell:");
+  const readyOnAttack = readyTiming.startsWith("attack:");
   const automaticReadyDistance = combat.layout && actor?.zoneId ? Number(readyTiming.split(":").at(-1)) || undefined : undefined;
   const readyTriggerSelection = {
     trigger: readyTrigger.trim(),
-    enemyTurnWithinFeet: readyOnEntry || readyOnSpell ? undefined : automaticReadyDistance,
+    enemyTurnWithinFeet: readyOnEntry || readyOnSpell || readyOnAttack ? undefined : automaticReadyDistance,
     enemyEntersWithinFeet: readyOnEntry ? automaticReadyDistance : undefined,
     enemyCastsWithinFeet: readyOnSpell ? automaticReadyDistance : undefined,
+    enemyAttacksWithinFeet: readyOnAttack ? automaticReadyDistance : undefined,
   };
   const readyPreparation = { ...readyTriggerSelection, trigger: readyTriggerDescription(readyTriggerSelection) };
   const readyTriggerField = <>
@@ -399,6 +401,10 @@ export default function CombatActionsPanel({
         <optgroup label="Enemy finishes casting a spell">
           {[5, 10, 30, 60, 120].map((feet) =>
             <option key={feet} value={`spell:${feet}`}>Visible enemy finishes casting within {feet} ft</option>)}
+        </optgroup>
+        <optgroup label="Enemy finishes a weapon attack">
+          {[5, 10, 30, 60, 120].map((feet) =>
+            <option key={feet} value={`attack:${feet}`}>Visible enemy finishes a weapon attack within {feet} ft</option>)}
         </optgroup>
       </select>
     </label>}

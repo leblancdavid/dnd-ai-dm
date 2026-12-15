@@ -1393,6 +1393,7 @@ export function readiedAction(actor: Combatant) {
     enemyTurnWithinFeet: actor.concentration.readiedEnemyTurnWithinFeet,
     enemyEntersWithinFeet: actor.concentration.readiedEnemyEntersWithinFeet,
     enemyCastsWithinFeet: actor.concentration.readiedEnemyCastsWithinFeet,
+    enemyAttacksWithinFeet: actor.concentration.readiedEnemyAttacksWithinFeet,
   };
 }
 
@@ -1409,7 +1410,7 @@ export function canTriggerAutomaticReady(state: CombatState, actor: Combatant, e
   return (separation ?? Infinity) <= distance && canSeeCombatant(state, actor, enemy);
 }
 
-/** The queue belongs to one movement, turn opening, or spell completion. */
+/** The queue belongs to a single combat event. */
 export function offerQueuedReady(state: CombatState): CombatState {
   const turn = state.turn;
   if (!turn?.readyQueue || !state.active || pendingCombatReaction(state) || turn.pendingAttack) return state;
@@ -1420,6 +1421,7 @@ export function offerQueuedReady(state: CombatState): CombatState {
     if (!actor || !ready) continue;
     const automatic = automaticReadyTrigger(ready);
     if (!automatic || Boolean(turn.readyQueueFromSpell) !== (automatic === "enemy-finished-spell") ||
+      Boolean(turn.readyQueueFromAttack) !== (automatic === "enemy-finished-attack") ||
       (turn.readyQueueFromMovement && automatic !== "enemy-entered-range") ||
       !canTriggerAutomaticReady(state, actor, automatic, triggerSourceId)) continue;
     const remaining = turn.readyQueue.slice(index + 1);
@@ -1427,12 +1429,13 @@ export function offerQueuedReady(state: CombatState): CombatState {
       ...state, turn: { ...turn, readyQueue: remaining.length ? remaining : undefined,
         readyQueueFromMovement: remaining.length ? turn.readyQueueFromMovement : undefined,
         readyQueueFromSpell: remaining.length ? turn.readyQueueFromSpell : undefined,
+        readyQueueFromAttack: remaining.length ? turn.readyQueueFromAttack : undefined,
         readyQueueSourceId: remaining.length ? triggerSourceId : undefined },
       pendingReaction: { id: randomId(), kind: ready.kind, targetId: id, automatic, triggerSourceId },
     };
   }
   return { ...state, turn: { ...turn, readyQueue: undefined, readyQueueFromMovement: undefined,
-    readyQueueFromSpell: undefined, readyQueueSourceId: undefined } };
+    readyQueueFromSpell: undefined, readyQueueFromAttack: undefined, readyQueueSourceId: undefined } };
 }
 
 function readyMovementCandidates(before: CombatState, state: CombatState, previousEnemy: Combatant): string[] {
@@ -1544,6 +1547,7 @@ export function removeCombatant(
     next.turn = { ...next.turn, readyQueue: readyQueue.length ? readyQueue : undefined,
       readyQueueFromMovement: readyQueue.length ? next.turn.readyQueueFromMovement : undefined,
       readyQueueFromSpell: readyQueue.length ? next.turn.readyQueueFromSpell : undefined,
+      readyQueueFromAttack: readyQueue.length ? next.turn.readyQueueFromAttack : undefined,
       readyQueueSourceId: readyQueue.length ? next.turn.readyQueueSourceId : undefined };
   }
   if (next.turn?.pounceTargetId === combatantId) {
@@ -4300,6 +4304,11 @@ export function resolveMonsterTurn(
   const current = currentCombatant(state);
   if (!current || current.kind !== "monster") return null;
   const advance = (next: CombatState) => advanceTurn(next, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  if (state.turn?.finishAfterAttackReady) {
+    const bonus = state.turn.finishAfterAttackReady === "finish";
+    const finished = { ...state, turn: { ...state.turn, finishAfterAttackReady: undefined } };
+    return resumeDamageStep(finished, { kind: "finish-monster-attack", bonus }, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  }
   if (state.turn?.finishAfterTeleport || state.turn?.finishAfterSpellReady) {
     const finished = { ...state, turn: { ...state.turn, finishAfterTeleport: undefined, finishAfterSpellReady: undefined } };
     const advanced = advance(finished);
@@ -4812,7 +4821,7 @@ function finishMonsterAttack(
        ...(pounced && { pounceTargetId: target.id }), ...(followUp && { monsterFollowUpTargetId: target.id }),
        ...(stats.distinctMeleeTargets && { monsterPreviousTargetId: target.id }),
        ...(ranged && { monsterRangedVolley: true as const }) } } : next;
-   const continuation = continues ? undefined : { kind: "finish-monster-attack", bonus: attacks >= total } as const;
+   const continuation = { kind: "after-monster-attack", next: continues ? "continue" : attacks >= total ? "finish" : "advance" } as const;
    const advanced = finishDamageStep(completed, monster.id, [action], continuation, rng, difficulty, heroSaveModifier, offerDamage);
   const weaponName = ranged?.name ?? melee?.meleeName ?? stats.meleeName;
   const label = `${weaponName ? ` with ${weaponName}` : ""}${bonusPounce ? " (bonus action)" : total > 1 ? ` (${attacks}/${total})` : ""}`;
@@ -4847,22 +4856,31 @@ export function resumeDamageStep(
     return { ...next, action: null, log: next.reactionLog ?? null };
   }
   if (continuation?.kind === "after-opening-hazards") return { ...finishOpeningTurn(state, rng), action: null, log: null };
-  if (continuation?.kind === "after-monster-spell") {
+  if (continuation?.kind === "after-monster-spell" || continuation?.kind === "after-monster-attack") {
+    const spell = continuation.kind === "after-monster-spell";
+    const endAfterSpell = continuation.kind === "after-monster-spell" && continuation.endTurn;
+    const attackEnd = continuation.kind === "after-monster-attack" && continuation.next !== "continue" ? continuation.next : undefined;
+    const event = spell ? "enemy-finished-spell" : "enemy-finished-attack";
     const outcome = combatOutcome(state);
     if (outcome === "ongoing" && state.turn) {
-      const readyQueue = state.combatants.filter((actor) =>
-        canTriggerAutomaticReady(state, actor, "enemy-finished-spell")).map(({ id }) => id);
+      const readyQueue = state.combatants.filter((actor) => canTriggerAutomaticReady(state, actor, event)).map(({ id }) => id);
       if (readyQueue.length) {
-        const offered = offerQueuedReady({ ...state, turn: { ...state.turn, readyQueue, readyQueueFromSpell: true,
-          finishAfterSpellReady: continuation.endTurn ? true : undefined } });
+        const offered = offerQueuedReady({ ...state, turn: { ...state.turn, readyQueue,
+          readyQueueFromSpell: spell ? true : undefined,
+          readyQueueFromAttack: spell ? undefined : true,
+          finishAfterSpellReady: endAfterSpell ? true : undefined,
+          finishAfterAttackReady: attackEnd } });
         return { state: offered, outcome, action: null, log: null };
       }
     }
-    if (continuation.endTurn) {
+    if (attackEnd) {
+      continuation = { kind: "finish-monster-attack", bonus: attackEnd === "finish" };
+    } else if (endAfterSpell) {
       const advanced = advanceTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
       return { ...advanced, action: null, log: advanced.reactionLog ?? null };
+    } else {
+      return { state: outcome === "ongoing" ? state : { ...state, active: false }, outcome, action: null, log: null };
     }
-    return { state: { ...state, active: outcome === "ongoing" }, outcome, action: null, log: null };
   }
   if (continuation?.kind === "readied-route") {
     const moved = followReadiedRoute(state, continuation, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
