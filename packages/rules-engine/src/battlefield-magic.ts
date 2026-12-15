@@ -1,7 +1,7 @@
 import type { Ability, BattlefieldMagic, Character, Combatant, CombatConcentration, CombatState } from "@dnd/shared";
 import {
   applySpellCondition, canTakeCombatAction, canTargetCombatant, combatArmorClass, combatAttackMode, combatCheckMode, combatTurn,
-  currentCombatant, pendingCombatReaction, randomId, resolveCombatDamage, spellRollModifier, spendBonusAction, spendCombatAction,
+  currentCombatant, offerReadyAfterMovement, pendingCombatReaction, randomId, resolveCombatDamage, spellRollModifier, spendBonusAction, spendCombatAction,
   spendWeaponAttack, updateGrapples,
 } from "./combat";
 import {
@@ -218,6 +218,8 @@ export function resolveBattlefieldMagic(state: CombatState, character: Character
   const concentration = position ? { ...focus, hand: { zoneId: position, hp: hand?.hp ?? actor.maxHp,
     ...(command === "cover" ? { mode: "cover" as const, targetId: target?.id } : held ? { mode: "grip" as const, targetId: held } : {}) } } : focus;
   const updated = { ...casterAfter, concentration };
-  return finish(replace(next, isCast || target ? revealCombatant(breakInvisibility(target ? breakSanctuary(updated) : updated)) : updated),
+  const result = finish(replace(next, isCast || target ? revealCombatant(breakInvisibility(target ? breakSanctuary(updated) : updated)) : updated),
     `${actor.name} ${isCast ? "casts" : "uses"} ${spell.name}.${detail}`, slotSpent?.character);
+  return forced && target && use.destinationId
+    ? { ...result, state: offerReadyAfterMovement(state, result.state, target) } : result;
 }

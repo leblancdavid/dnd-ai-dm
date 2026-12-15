@@ -6838,6 +6838,115 @@ describe("structured combat", () => {
     assert.equal(dice.length, 0);
   });
 
+  for (const spell of ["telekinesis", "arcane_hand"] as const) it(`restores a Ready trigger after displacement by ${spell}`, async (t) => {
+    const { host, join, restore, react, reclaim } = await reactionTable();
+    const watcher = await join("Ada", "wizard", ["magic_missile"]);
+    const caster = await join("Bri", "wizard", [spell], 48000);
+    const initiative = [0.99, 0.7, 0];
+    const layout = encounterLayout("close-quarters");
+    layout.zones.push({ id: "alcove", name: "Alcove" }, { id: "flank", name: "Flank" });
+    layout.paths.push({ from: "enemy", to: "alcove", feet: 5 }, { from: "middle", to: "flank", feet: 5 });
+    const combat = startCombat({ characters: [watcher.hero, caster.hero], monsters: [{ kind: "wolf", count: 1 }],
+      layout, rng: () => initiative.shift() ?? 0 });
+    combat.combatants[0].zoneId = "alcove";
+    combat.combatants[2].zoneId = "middle";
+    const targetId = combat.combatants[2].id;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = spell === "arcane_hand" ? [0, 0.99, 0] : [0, 0.99];
+    t.mock.method(Math, "random", () => {
+      assert.ok(dice.length, "The forced-movement contest must resolve once");
+      return dice.shift()!;
+    });
+    const act = (token: string, turnId: string, input: object) =>
+      api("POST", "/api/table/combat/actions", { token, body: { turnId, ...input } });
+    const first = combatTurn(combat).id;
+    assert.equal((await act(watcher.token, first, { kind: "ready-move", enemyEntersWithinFeet: 5, trigger: "A foe reaches the alcove" })).status, 200);
+    assert.equal((await act(watcher.token, first, { kind: "end-turn" })).status, 200);
+    const before = (await table(host.token)).combat!;
+    const placement = spell === "arcane_hand" ? { kind: "arcane-hand", command: "push", zoneId: "flank" } : { kind: "telekinesis" };
+    const cast = await act(caster.token, combatTurn(before).id, {
+      kind: "battlefield-magic", use: { ...placement, cast: true, slotLevel: 5, targetId, destinationId: "enemy" },
+    });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const waiting = (await table(host.token)).combat!;
+    assert.equal(waiting.combatants[2].zoneId, "enemy");
+    assert.equal(waiting.pendingReaction?.kind, "ready-move");
+    assert.equal(waiting.pendingReaction.triggerSourceId, targetId);
+    const copy = await restore();
+    const saved = copy.state.combat?.pendingReaction;
+    assert.equal(saved?.kind, "ready-move");
+    assert.equal(saved.triggerSourceId, copy.state.combat?.combatants[2].id);
+    await startSession(copy.token);
+    const owner = await reclaim(copy, "Ada");
+    assert.equal((await react(owner, saved.id, { response: "ready-move", zoneId: "enemy" })).status, 200);
+    assert.equal((await react(owner, saved.id, { response: "ready-move", zoneId: "enemy" })).status, 409);
+    const after = await table(copy.token);
+    assert.equal(after.combat?.turn?.id, copy.state.combat?.turn?.id);
+    assert.equal(after.combat?.turn?.action, "leveled-spell");
+    assert.equal(after.combat?.combatants[0].zoneId, "enemy");
+    assert.equal(after.combat?.combatants[1].concentration?.spell, spell);
+    assert.equal(after.combat?.combatants[2].zoneId, "enemy");
+    assert.deepEqual(after.characters.find(({ name }) => name === "Bri")?.slotsUsed, [0, 0, 0, 0, 1]);
+    assert.equal(dice.length, 0);
+  });
+
+  it("queues both Ready trigger types after Gust of Wind pushes an enemy at turn start", async (t) => {
+    const { host, join, restore, react } = await reactionTable();
+    const wind = await join("Ada", "druid", ["gust_of_wind"], 900);
+    const mover = await join("Bri", "wizard", ["shield"]);
+    const guard = await join("Ren", "warlock", ["hellish_rebuke"]);
+    const initiative = [0.99, 0.8, 0.6, 0];
+    const layout = encounterLayout("close-quarters");
+    layout.zones.push({ id: "alcove", name: "Alcove" });
+    layout.paths.push({ from: "enemy", to: "alcove", feet: 5 }, { from: "party", to: "alcove", feet: 10 });
+    const combat = startCombat({ characters: [wind.hero, mover.hero, guard.hero], monsters: [{ kind: "wolf", count: 1 }],
+      layout, rng: () => initiative.shift() ?? 0 });
+    combat.combatants[1].zoneId = "alcove";
+    combat.combatants[2].zoneId = "alcove";
+    combat.combatants[3].zoneId = "middle";
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice: number[] = [];
+    t.mock.method(Math, "random", () => {
+      assert.ok(dice.length, "Only one wind save may roll before the Ready queue finishes");
+      return dice.shift()!;
+    });
+    const act = (token: string, turnId: string, input: object) =>
+      api("POST", "/api/table/combat/actions", { token, body: { turnId, ...input } });
+    const first = combatTurn(combat).id;
+    const gust = await act(wind.token, first, { kind: "sustained-spell", spell: "gust_of_wind", step: "cast", zoneId: "enemy" });
+    assert.equal(gust.status, 200, JSON.stringify(gust.body));
+    assert.equal((await act(wind.token, first, { kind: "end-turn" })).status, 200);
+    for (const { token, ...input } of [
+      { token: mover.token, kind: "ready-move", enemyEntersWithinFeet: 5 },
+      { token: guard.token, kind: "ready-attack", enemyTurnWithinFeet: 5 },
+    ]) {
+      const before = (await table(host.token)).combat!;
+      const turnId = combatTurn(before).id;
+      assert.equal((await act(token, turnId, { ...input, trigger: "The wolf comes near" })).status, 200);
+      if (token === guard.token) dice.push(0);
+      assert.equal((await act(token, turnId, { kind: "end-turn" })).status, 200);
+    }
+    const opening = (await settled(host.token)).combat!;
+    assert.equal(opening.combatants[3].zoneId, "enemy");
+    assert.equal(opening.pendingReaction?.kind, "ready-move");
+    assert.equal(opening.pendingReaction.automatic, "enemy-entered-range");
+    assert.deepEqual(opening.turn?.readyQueue, [guard.hero.id]);
+    const copy = await restore();
+    const saved = copy.state.combat?.pendingReaction;
+    assert.equal(saved?.kind, "ready-move");
+    await startSession(copy.token);
+    assert.equal((await react(copy.token, saved.id, { response: "pass" })).status, 200);
+    const after = (await settled(copy.token)).combat!;
+    assert.equal(after.pendingReaction?.kind, "ready-attack");
+    assert.equal(after.pendingReaction.automatic, true);
+    assert.equal(after.combatants[3].zoneId, "enemy");
+    assert.equal(after.turn?.monsterAttacks, undefined);
+    assert.equal(after.turn?.readyQueue, undefined);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores a readied route and provokes a single hit without using the active hero's movement", async (t) => {
     const { host, join, restore, react, reclaim } = await reactionTable();
     const mover = await join("Ren", "warlock", ["hellish_rebuke"]);

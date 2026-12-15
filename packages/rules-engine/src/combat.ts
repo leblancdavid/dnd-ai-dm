@@ -1357,10 +1357,15 @@ function startNextTurn(
   next = opening.state;
   const target = currentCombatant(next);
   const nightmare = target ? resolvePhantasmalKiller(next, target, rng) : { state: next, events: [] };
-  const weirdTarget = currentCombatant(nightmare.state);
-  const weird = weirdTarget ? resolvePhantasmalKiller(nightmare.state, weirdTarget, rng, "weird") : { state: nightmare.state, events: [] };
+   const weirdTarget = currentCombatant(nightmare.state);
+   const weird = weirdTarget ? resolvePhantasmalKiller(nightmare.state, weirdTarget, rng, "weird") : { state: nightmare.state, events: [] };
    const areaEvents = [...returns, ...dawn.events, ...opening.events, ...nightmare.events, ...weird.events];
-   next = offerDamageEvents(weird.state, areaEvents, offerDamage, { kind: "after-opening-hazards" });
+   const beforeGust = currentCombatant(dawn.state);
+   const readyQueue = beforeGust && opening.events.some(({ spell }) => spell === "gust_of_wind")
+     ? readyMovementCandidates(dawn.state, weird.state, beforeGust) : [];
+   const ready = readyQueue.length && weird.state.turn
+     ? { ...weird.state, turn: { ...weird.state.turn, readyQueue } } : weird.state;
+   next = offerDamageEvents(ready, areaEvents, offerDamage, { kind: "after-opening-hazards" });
    const opened = pendingCombatReaction(next) ? { state: next, outcome: "ongoing" as const } : finishOpeningTurn(next, rng);
    return { ...opened, ...(areaEvents.length && { areaEvents }) };
 }
@@ -1369,8 +1374,9 @@ function finishOpeningTurn(state: CombatState, rng: Rng): TurnAdvanceResult {
   const controlled = currentCombatant(state);
   const next = updateHiding(controlled ? resolveControlTurn(state, controlled, rng) : state);
   const nextOutcome = combatOutcome(next);
+  const displaced = new Set(next.turn?.readyQueue);
   const readyQueue = nextOutcome === "ongoing" && next.turn
-    ? next.combatants.filter((actor) => canTriggerAutomaticReady(next, actor)).map(({ id }) => id) : [];
+    ? next.combatants.filter((actor) => displaced.has(actor.id) || canTriggerAutomaticReady(next, actor)).map(({ id }) => id) : [];
   return {
     state: nextOutcome !== "ongoing" ? { ...next, active: false }
       : next.turn && readyQueue.length ? offerQueuedReady({ ...next, turn: { ...next.turn, readyQueue } }) : next,
@@ -1405,16 +1411,17 @@ export function canTriggerAutomaticReady(state: CombatState, actor: Combatant, f
 export function offerQueuedReady(state: CombatState): CombatState {
   const turn = state.turn;
   if (!turn?.readyQueue || !state.active || pendingCombatReaction(state) || turn.pendingAttack) return state;
-  const fromMovement = turn.readyQueueFromMovement;
   const triggerSourceId = turn.readyQueueSourceId;
   for (const [index, id] of turn.readyQueue.entries()) {
     const actor = state.combatants.find((entry) => entry.id === id);
     const ready = actor && readiedAction(actor);
+    const fromMovement = Boolean(ready?.enemyEntersWithinFeet);
+    if (turn.readyQueueFromMovement && !fromMovement) continue;
     if (!actor || !ready || !canTriggerAutomaticReady(state, actor, fromMovement, triggerSourceId)) continue;
     const remaining = turn.readyQueue.slice(index + 1);
     return {
       ...state, turn: { ...turn, readyQueue: remaining.length ? remaining : undefined,
-        readyQueueFromMovement: remaining.length ? fromMovement : undefined,
+        readyQueueFromMovement: remaining.length ? turn.readyQueueFromMovement : undefined,
         readyQueueSourceId: remaining.length ? triggerSourceId : undefined },
       pendingReaction: { id: randomId(), kind: ready.kind, targetId: id,
         automatic: fromMovement ? "enemy-entered-range" : true, triggerSourceId },
@@ -1423,17 +1430,21 @@ export function offerQueuedReady(state: CombatState): CombatState {
   return { ...state, turn: { ...turn, readyQueue: undefined, readyQueueFromMovement: undefined, readyQueueSourceId: undefined } };
 }
 
-function offerReadyAfterMovement(before: CombatState, state: CombatState, previousEnemy: Combatant): CombatState {
+function readyMovementCandidates(before: CombatState, state: CombatState, previousEnemy: Combatant): string[] {
   const movedEnemy = state.combatants.find(({ id }) => id === previousEnemy.id);
-  if (!state.turn || !movedEnemy?.zoneId || previousEnemy.zoneId === movedEnemy.zoneId || partySide(movedEnemy)) return state;
-  const readyQueue = state.combatants.filter((actor) => {
+  if (!movedEnemy?.zoneId || previousEnemy.zoneId === movedEnemy.zoneId || partySide(movedEnemy)) return [];
+  return state.combatants.filter((actor) => {
     const distance = readiedAction(actor)?.enemyEntersWithinFeet;
     const previousObserver = distance && before.combatants.find(({ id }) => id === actor.id);
     return previousObserver && distance && (encounterDistance(before, previousObserver, previousEnemy) ?? 0) > distance &&
       canTriggerAutomaticReady(state, actor, true, movedEnemy.id);
   }).map(({ id }) => id);
-  return readyQueue.length ? offerQueuedReady({
-    ...state, turn: { ...state.turn, readyQueue, readyQueueFromMovement: true, readyQueueSourceId: movedEnemy.id },
+}
+
+export function offerReadyAfterMovement(before: CombatState, state: CombatState, previousEnemy: Combatant): CombatState {
+  const readyQueue = state.turn ? readyMovementCandidates(before, state, previousEnemy) : [];
+  return state.turn && readyQueue.length ? offerQueuedReady({
+    ...state, turn: { ...state.turn, readyQueue, readyQueueFromMovement: true, readyQueueSourceId: previousEnemy.id },
   }) : state;
 }
 

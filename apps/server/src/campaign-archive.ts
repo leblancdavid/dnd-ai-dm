@@ -1038,7 +1038,7 @@ function hasValidLinks(archive: Archive): boolean {
       !combat.combatants.some((entry) => entry.id === id && entry.kind === "pc" && entry.playerId)) ||
     (outerReaction && "automatic" in outerReaction && outerReaction.automatic &&
        (turn.readyQueue.includes(outerReaction.targetId) || turn.readyQueueSourceId !== outerReaction.triggerSourceId ||
-         Boolean(turn.readyQueueFromMovement) !== (outerReaction.automatic === "enemy-entered-range"))))) return false;
+         (turn.readyQueueFromMovement && outerReaction.automatic !== "enemy-entered-range"))))) return false;
    if (turn?.readyQueueFromMovement && (!turn.readyQueue || readySource?.kind !== "monster")) return false;
    if (turn?.readyQueueSourceId && !turn.readyQueueFromMovement) return false;
    if (turn?.finishAfterTeleport && (!combat?.active || current?.kind !== "monster" || !current.teleportSpent ||
