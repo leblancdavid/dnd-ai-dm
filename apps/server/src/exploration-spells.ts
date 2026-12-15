@@ -9,6 +9,8 @@ import { environmentCastingMinutes, environmentDuration, keepsPhysicalResult, pr
 import { hasPlanarStatus, planarDuration, preparePlanar, secretChestLoss, settleSecretChests } from "./planar-spells";
 import { reincarnateHero, spellAttackBonus, type startCombat } from "@dnd/rules-engine";
 import { prepareRecovery } from "./recovery-spells";
+import { enchantmentDuration, enchantmentError, enduringEnchantment, isSceneEnchantment } from "./scene-enchantments";
+import { prepareSceneMagic, sceneMagicNeedsConfirmation, sceneMagicRecordsDc } from "./scene-magic";
 
 export function explorationTargetError(spell: Spell, input: Pick<ExplorationSpellCast, "recipients" | "messenger" | "sense" | "wardTargetId" | "thoughtFocus">) {
   if (Boolean(input.wardTargetId) !== (spell.key === "foresight" || spell.key === "mind_blank" || spell.key === "true_seeing" ||
@@ -40,13 +42,15 @@ export function explorationDurationMinutes(spell: Spell, slotLevel = spell.level
   planar?: ExplorationSpellCast["planar"],
 ): number {
   if (spell.key === "mass_suggestion") return ([1, 10, 30, 366][slotLevel - 6] ?? 1) * 1440;
+  const duration = enchantmentDuration(spell.key, slotLevel);
+  if (duration !== undefined) return duration;
   const effect = spell.ritual ?? spell.exploration;
   return planarDuration(spell.key, slotLevel, planar) ?? environmentDuration(environment) ?? creationDuration(details) ??
     ((effect?.durationMinutes ?? 0) + (effect?.extraMinutesPerSlot ?? 0) * (slotLevel - spell.level));
 }
 
 export function recordsExplorationDc(spell: Spell): boolean {
-  return ["detect_thoughts", "disguise_self", "magic_circle", "hallucinatory_terrain", "silent_image", "major_image",
+  return sceneMagicRecordsDc(spell.key) || isSceneEnchantment(spell.key) || ["detect_thoughts", "disguise_self", "magic_circle", "hallucinatory_terrain", "silent_image", "major_image",
     "programmed_illusion", "project_image", "seeming", "suggestion", "mass_suggestion", "zone_of_truth", "dream"].includes(spell.key);
 }
 
@@ -66,7 +70,7 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   if (cast.ritual && (!canCastAsRitual(caster, spell) || requestedSlot !== undefined)) {
     return { ok: false as const, error: "Ritual casting requires a class with Ritual Casting, and does not use a spell slot." };
   }
-  if ((sceneRemedy || spell.exploration || spell.key === "commune" || spell.key === "divination" || spell.key === "magic_mouth" ||
+  if ((sceneRemedy || spell.exploration || sceneMagicNeedsConfirmation(spell.key) || spell.key === "commune" || spell.key === "divination" || spell.key === "magic_mouth" ||
     spell.key === "contact_other_plane" || spell.key === "instant_summons" || spell.key === "find_familiar") &&
     !cast.sceneConfirmed) {
     return { ok: false as const, error: "Confirm the eligible scene target and intended effect." };
@@ -84,8 +88,9 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   if (Boolean(cast.water) !== (spell.key === "create_or_destroy_water")) {
     return { ok: false as const, error: "Choose a water effect only when casting Create or Destroy Water." };
   }
-  if ((spell.key === "dispel_magic" && !cast.effectId) || (cast.effectId && spell.key !== "dispel_magic" && spell.key !== "knock")) {
-    return { ok: false as const, error: "Select an active effect for Dispel Magic or a recorded Arcane Lock for Knock." };
+  const restoration = spell.key === "remove_curse" || spell.key === "greater_restoration";
+  if ((spell.key === "dispel_magic" && !cast.effectId) || (cast.effectId && !restoration && spell.key !== "dispel_magic" && spell.key !== "knock")) {
+    return { ok: false as const, error: "Select a journal effect only for Dispel Magic, Knock, or an applicable restoration spell." };
   }
   if (cast.wardPart && spell.key !== "dispel_magic") return { ok: false as const, error: "Only Dispel Magic chooses a ward component." };
   if (cast.cureContactMadnessId && spell.key !== "greater_restoration") {
@@ -119,6 +124,8 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   }
 
   const upcast = (slotLevel ?? spell.level) - spell.level;
+  const invalidEnchantment = enchantmentError(cast.influence, slotLevel ?? spell.level);
+  if (invalidEnchantment) return { ok: false as const, error: invalidEnchantment };
   const construction = cast.construction;
   const invalidConstruction = constructionError(spell, construction, slotLevel);
   if (invalidConstruction) return { ok: false as const, error: invalidConstruction };
@@ -163,12 +170,19 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   const environment = prepareEnvironment(current, spell.key, cast.environment, caster.id, cast.target, completedMinute, newId, rng);
   if (!environment.ok) return environment;
   const { setup } = environment;
+  const checkDc = recordsExplorationDc(spell) ? spellSaveDC(caster, spell) ?? undefined : undefined;
+  const scene = prepareSceneMagic(current, character, spell.key, cast.target, cast.sceneMagic, slotLevel ?? spell.level, completedMinute, checkDc, rng);
+  if (!scene.ok) return scene;
+  const sceneSetup = scene.setup;
+  character = sceneSetup.character;
   const permanentImage = permanentMajorImage(spell, slotLevel);
   const concentration = permanentImage ? undefined : exploration?.concentration;
   const replacesConcentration = Boolean(castingMinutes || concentration);
   const chests = settleSecretChests(current.explorationSpells, completedMinute, rng);
   const active = (chests.effects ?? []).filter((effect) => isExplorationSpellActive(effect, completedMinute) &&
-    !(replacesConcentration && effect.casterId === caster.id && effect.concentration));
+    !(replacesConcentration && effect.casterId === caster.id && effect.concentration))
+    .map((effect) => effect.casterId === caster.id && effect.sceneMagicState?.kind === "mislead" && effect.sceneMagicState.invisible
+      ? { ...effect, sceneMagicState: { ...effect.sceneMagicState, invisible: false } } : effect);
   const planar = preparePlanar({ ...current, explorationSpells: active }, character, spell.key, cast, slotLevel ?? spell.level, completedMinute,
     spellSaveDC(caster, spell) ?? undefined, party, play.session.partyScenes, rng);
   if (!planar.ok) return planar;
@@ -180,6 +194,11 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   const recoverySetup = recovery.setup;
   const journalTarget = active.find(({ id }) => id === cast.effectId);
   if (cast.effectId && !journalTarget) return { ok: false as const, error: "Choose an active journal spell." };
+  const restored = restoration && journalTarget;
+  if (restored && ((restored.spell !== "geas" && !restored.memoryCommitted) ||
+    !restored.affectedNames?.some((name) => name.toLowerCase() === cast.target.toLowerCase()) || cast.cureContactMadnessId)) {
+    return { ok: false as const, error: "Choose the affected creature's Geas or completed Modify Memory." };
+  }
   const lock = spell.key === "knock" ? journalTarget : undefined;
   if (lock && (lock.spell !== "arcane_lock" || (lock.areaId !== null && lock.areaId !== current.currentAreaId))) {
     return { ok: false as const, error: "Choose an Arcane Lock in this area for Knock." };
@@ -187,8 +206,15 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   const suppressedLock = lock && lockSuppression(lock, completedMinute, 10);
   if (lock && !suppressedLock) return { ok: false as const, error: "Campaign time limit reached." };
   const dispelTarget = spell.key === "dispel_magic" ? journalTarget : undefined;
+  if (dispelTarget?.sceneMagic?.spell === "imprisonment" && (slotLevel !== 9 ||
+    ![dispelTarget.sceneMagic.component, "prison"].some((name) => name.toLowerCase() === cast.target.toLowerCase()))) {
+    return { ok: false as const, error: "Use ninth-level Dispel Magic and target the prison or its named special component." };
+  }
+  if (dispelTarget?.spell === "geas" && dispelTarget.slotLevel === 9) {
+    return { ok: false as const, error: "A ninth-level Geas requires Remove Curse, Greater Restoration, or Wish." };
+  }
   if (dispelTarget && (keepsPhysicalResult(dispelTarget.spell) || dispelTarget.spell === "secret_chest" ||
-    dispelTarget.spell === "planar_ally" || dispelTarget.spell === "heroes_feast")) {
+    dispelTarget.spell === "planar_ally" || dispelTarget.spell === "heroes_feast" || dispelTarget.spell === "clone" || dispelTarget.memoryCommitted)) {
     return { ok: false as const, error: "The casting has ended; this result cannot be dispelled." };
   }
   if (Boolean(cast.wardPart) !== (dispelTarget?.spell === "guards_and_wards") ||
@@ -202,7 +228,6 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   const dispelled = dispelTarget && (check?.success ?? true);
   const dispelledPart = dispelled && cast.wardPart && dispelTarget
     ? { ...dispelTarget, dispelledWardParts: [...(dispelTarget.dispelledWardParts ?? []), cast.wardPart] } : undefined;
-  const checkDc = recordsExplorationDc(spell) ? spellSaveDC(caster, spell) ?? undefined : undefined;
   const influenceResults = influenceTargets(cast.influence, checkDc, rng);
   const affectedNames = influenceResults?.filter(({ affected }) => affected).map(({ name }) => name);
   const jumper = spell.key === "jump" ? party.find(({ id }) => id === cast.wardTargetId) : undefined;
@@ -220,11 +245,13 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   const aura = cast.influence?.spell === "arcanists_magic_aura"
     ? renewMagicAura(current, caster.id, cast.target, completedMinute, cast.influence) : undefined;
   if (aura && aura.renewals.length > 100) return { ok: false as const, error: "The journal has reached its active aura renewal limit." };
-  const indefinite = Boolean(exploration?.untilDispelled || renewal?.days === 365 || permanentImage || aura?.days === 30 || setup.indefinite);
+  const indefinite = Boolean(exploration?.untilDispelled || renewal?.days === 365 || permanentImage || aura?.days === 30 ||
+    setup.indefinite || sceneSetup.indefinite || enduringEnchantment(spell.key, slotLevel));
   const effect: ExplorationSpellEffect | undefined = exploration && (durationMinutes || indefinite) && !permanentSanctum &&
-    !aura?.priorPermanent && !planarSetup.blocked && (affectedNames === undefined || affectedNames.length > 0) ? {
+    !aura?.priorPermanent && !planarSetup.blocked && !sceneSetup.resisted && (affectedNames === undefined || affectedNames.length > 0) ? {
     id: newId(), casterId: caster.id, spell: exploration.spell, target: cast.target,
-    areaId: exploration.anchored ? current.currentAreaId : null,
+    areaId: exploration.anchored && (cast.influence?.spell !== "antipathy_sympathy" || cast.influence.focus.kind === "area")
+      ? current.currentAreaId : null,
     concentration, expiresMinute: indefinite ? null : durationEnd, alarm: cast.alarm,
     loadPounds: cast.loadPounds, sense: cast.sense, recipients: cast.recipients, messenger: cast.messenger,
     wardTargetId: cast.wardTargetId, thoughtFocus: cast.thoughtFocus, checkDc, construction, travel: cast.travel,
@@ -232,6 +259,7 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
     ...setup.effect,
     ...planarSetup.effect,
     ...recoverySetup.effect,
+    ...sceneSetup.effect,
     slotLevel: slotLevel !== undefined && slotLevel > spell.level ? slotLevel : undefined,
   } : undefined;
   const replacesPrevious = spell.key === "foresight" || spell.key === "disguise_self" || spell.key === "wind_walk" || spell.key === "glibness";
@@ -241,6 +269,7 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
     !setup.replaces?.(entry) &&
     !planarSetup.replaces?.(entry) &&
     !recoverySetup.replaces?.(entry) &&
+    !sceneSetup.replaces?.(entry) &&
     !(aura?.matches(entry) && entry.spell === spell.key && entry.expiresMinute !== null) &&
     !(sameWard(entry) && entry.expiresMinute !== null && entry.expiresMinute <= durationEnd) &&
     !(entry.casterId === caster.id && matchesSanctum(entry)));
@@ -248,6 +277,7 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   if (effect && !alreadyWarded && remaining.length >= 100) return { ok: false as const, error: "The journal has reached its active spell limit." };
   const progress: CampaignProgress = { ...current, revision: current.revision + 1, activityMinutes,
     ...setup.progress,
+    ...sceneSetup.progress,
     ...(renewal && { sanctumRenewals: renewal.renewals }),
     ...(aura && { auraRenewals: aura.renewals }),
     ...(journey.recallSanctuaries && { recallSanctuaries: journey.recallSanctuaries }),
@@ -258,8 +288,9 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
     }),
     explorationSpells: effect && !alreadyWarded ? [...remaining, effect]
        : dispelledPart ? active.map((entry) => entry.id === dispelledPart.id ? dispelledPart : entry)
-       : dispelled ? active.filter(({ id }) => id !== cast.effectId)
-        : suppressedLock ? active.map((entry) => entry.id === suppressedLock.id ? suppressedLock : entry) : active };
+        : dispelled || restored ? active.filter(({ id }) => id !== cast.effectId)
+        : suppressedLock ? active.map((entry) => entry.id === suppressedLock.id ? suppressedLock : entry)
+        : sceneSetup.replaces ? active.filter((entry) => !sceneSetup.replaces?.(entry)) : active };
   return { ok: true as const, character, progress, castingMinutes, completedMinute, slotLevel, effect: alreadyWarded ? undefined : effect,
     auguryReading, divinationReading, communeSilent, sendingDelivered, waterEffect, checkDc,
     constructionEffect: constructionSummary(cast.target, construction), sanctumDays: renewal?.days,
@@ -267,7 +298,8 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
      planarSummary: planarSetup.summary, planarDetail: planarSetup.detail, chestLosses: chests.lost.map(secretChestLoss),
      recoverySummary: recoverySetup.summary, recoveredHeroes: recoverySetup.updates,
     suppressedLock: suppressedLock && { target: suppressedLock.target, until: suppressedLock.suppressedUntilMinute },
-     dispel: dispelTarget && { spell: dispelTarget.spell, ended: Boolean(dispelled), check, wardPart: cast.wardPart } };
+     dispel: dispelTarget && { spell: dispelTarget.spell, ended: Boolean(dispelled), check, wardPart: cast.wardPart },
+     restoredEnchantment: restored ? restored.spell : undefined, sceneMagicOutcome: sceneSetup.outcome };
 }
 
 export function resolveExplorationConcentration(progress: CampaignProgress, caster: Character, damage: number, rng?: Rng) {

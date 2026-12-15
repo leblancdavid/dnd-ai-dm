@@ -12,6 +12,8 @@ import {
   SustainedSpellKeySchema,
   EnvironmentActionSchema,
   type EnvironmentAction,
+  SceneMagicActionSchema,
+  type SceneMagicAction,
   PlanarActionSchema,
   type PlanarAction,
   RecoveryActionSchema,
@@ -242,6 +244,7 @@ import type { activateSceneWard, SceneWardCommand } from "./construction-spells"
 import type { activateTravelEffect, TravelEffectCommand } from "./travel-spells";
 import type { InfluenceAction, resolveInfluenceAction } from "./influence-spells";
 import type { resolveEnvironmentAction } from "./environment-spells";
+import type { resolveSceneMagicAction } from "./scene-magic";
 import type { resolvePlanarAction } from "./planar-spells";
 import type { resolveRecoveryAction } from "./recovery-spells";
 
@@ -263,6 +266,7 @@ export interface ToolContext {
   glibness?(hero: Character): boolean;
   influenceAction?(action: InfluenceAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveInfluenceAction>;
   environmentAction?(action: EnvironmentAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveEnvironmentAction>;
+  sceneMagicAction?(action: SceneMagicAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveSceneMagicAction>;
   planarAction?(action: PlanarAction, caster?: Character, rng?: Rng): ReturnType<typeof resolvePlanarAction>;
   activeNightmares?(): { id: string; heroId: string }[];
   recoveryAction?(action: RecoveryAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveRecoveryAction>;
@@ -1258,7 +1262,7 @@ export function buildTools(
       },
     }),
     resolve_influence_spell: combatTool({
-      description: "Resolve a journal illusion or influence spell: inspect an illusion, trigger a programmed performance, roll a Zone of Truth entry/start save, end an affected creature's suggestion, or update an image. Confirm the scene event and applicable range before calling.",
+      description: "Resolve a journal illusion or influence spell, including a scene enchantment's follow-up. Confirm the event and applicable range before calling.",
       inputSchema: z.object({ action: InfluenceActionSchema, casterId: z.string().optional() }),
       resolve: ({ action, casterId }) => {
         if (!ctx.influenceAction || ctx.combat?.active) return fail("Resolve this journal spell during exploration.");
@@ -1278,6 +1282,16 @@ export function buildTools(
         const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
         const result = ctx.environmentAction(action, caster?.hp ? caster : undefined, ctx.rng);
         return result.ok ? ok(result.log, { environmentOutcome: "detail" in result ? result.detail : undefined }) : fail(result.error);
+      },
+    }),
+    resolve_scene_magic: combatTool({
+      description: "Resolve a recorded inscription, ward, prison, duplicate, or exploration form. Confirm the scene event, range, and spell-specific timing.",
+      inputSchema: z.object({ action: SceneMagicActionSchema, casterId: z.string().optional() }),
+      resolve: ({ action, casterId }) => {
+        if (!ctx.sceneMagicAction || ctx.combat?.active) return fail("Resolve this scene spell during exploration.");
+        const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
+        const result = ctx.sceneMagicAction(action, caster ?? undefined, ctx.rng);
+        return result.ok ? ok(result.log, { sceneMagicOutcome: result.detail }) : fail(result.error);
       },
     }),
     resolve_planar_spell: combatTool({
@@ -1473,7 +1487,8 @@ export function buildTools(
            const details = [dispel?.trim(), cast.waterEffect, cast.constructionEffect,
               cast.journey.summary, cast.environmentSummary,
               cast.planarSummary, cast.recoverySummary, ...cast.chestLosses,
-              explorationSpell.cureContactMadnessId && "The target recovers from Contact Other Plane.",
+               explorationSpell.cureContactMadnessId && "The target recovers from Contact Other Plane.",
+               cast.restoredEnchantment && `${SPELLS[cast.restoredEnchantment].name} is reversed on the target.`,
               cast.journey.travelResult?.teleport?.damageRolls.length &&
                `Mishaps deal ${cast.journey.travelResult.teleport.damageRolls.map(({ total }) => total).join(" + ")} force damage to each traveler or the object.`,
              cast.suppressedLock && `Arcane Lock on ${cast.suppressedLock.target} is suppressed for 10 minutes.`,
@@ -1492,7 +1507,8 @@ export function buildTools(
              ...(cast.sanctumDays && { sanctumDays: cast.sanctumDays }),
              ...(cast.journey.travelResult && { journey: cast.journey.travelResult }),
               ...(cast.jump && { jump: cast.jump }),
-              ...(cast.influenceResults && { influenceOutcome: cast.influenceResults }),
+               ...(cast.influenceResults && { influenceOutcome: cast.influenceResults }),
+               ...(cast.sceneMagicOutcome !== undefined && { sceneMagicOutcome: cast.sceneMagicOutcome }),
               ...(cast.planarDetail !== undefined && { planarOutcome: cast.planarDetail }),
               ...(cast.auraDays && { auraDays: cast.auraDays }),
           });

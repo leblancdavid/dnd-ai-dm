@@ -7,6 +7,7 @@ import { activateSceneWard } from "./construction-spells";
 import { activateTravelEffect, isWindWalkCloud, passWithoutTraceBonus } from "./travel-spells";
 import { hasGlibness, resolveInfluenceAction } from "./influence-spells";
 import { resolveEnvironmentAction } from "./environment-spells";
+import { resolveSceneMagicAction } from "./scene-magic";
 import { resolvePlanarAction } from "./planar-spells";
 import { activeEnhancement, consumeEndurance, resolveRecoveryAction } from "./recovery-spells";
 import type { ToolContext } from "./tools";
@@ -90,7 +91,19 @@ export function createToolContext(
       return inTransaction(() => {
         const play = getCampaignPlay(campaign.id);
         const current = campaignProgress(play);
-        const result = resolveInfluenceAction(current, action, caster?.id, rng);
+        const live = caster && getCharacterById(caster.id);
+        const result = resolveInfluenceAction(current, action,
+          live?.campaignId === campaign.id && live.hp > 0 && !live.supplies?.contactMadness ? live.id : undefined, rng);
+        if (result.ok && result.progress !== current) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
+        return result;
+      });
+    },
+    sceneMagicAction(action, caster, rng) {
+      return inTransaction(() => {
+        const play = getCampaignPlay(campaign.id);
+        const current = campaignProgress(play);
+        const live = caster && getCharacterById(caster.id);
+        const result = resolveSceneMagicAction(current, action, live?.campaignId === campaign.id ? live : undefined, rng);
         if (result.ok && result.progress !== current) saveCampaignPlay(campaign.id, { ...play, progress: result.progress });
         return result;
       });

@@ -29,7 +29,8 @@ export function playerCombat(combat: CombatState | null): CombatState | null {
 const isEnemyId = (value: unknown) => typeof value === "string" && value.startsWith("monster_");
 const privateFields = new Set(["combat", "encounter", "added", "monsterKind", "targetAc", "defeatedXp", "defenders",
   "auguryReading", "divinationReading", "communeSilent", "sendingDelivered", "influenceOutcome", "influence", "affectedNames", "truthBoundNames",
-  "environmentOutcome", "demiplaneId", "planarOutcome", "planar", "chestState", "dreamStatus", "recoveryOutcome"]);
+   "environmentOutcome", "demiplaneId", "planarOutcome", "planar", "chestState", "dreamStatus", "recoveryOutcome",
+   "auraSubjects", "geasViolationDay", "memoryCommitted", "sceneMagic", "sceneMagicState", "sceneMagicOutcome"]);
 const targetStats = new Set(["hp", "maxHp", "targetHp", "targetMaxHp", "save", "opposition", "fortitude", "concentration", "absorbed"]);
 
 function privateConstruction(value: unknown): boolean {
@@ -43,6 +44,7 @@ function privateRecovery(value: unknown): boolean {
 
 export function playerExplorationSpell(effect: ExplorationSpellEffect): ExplorationSpellEffect {
   return { ...effect, influence: undefined, affectedNames: undefined, truthBoundNames: undefined,
+    auraSubjects: undefined, geasViolationDay: undefined, memoryCommitted: undefined, sceneMagic: undefined, sceneMagicState: undefined,
     environment: privateEnvironment(effect.environment) ? undefined : effect.environment, demiplaneId: undefined,
     planar: undefined, chestState: undefined, dreamStatus: undefined,
     recovery: privateRecovery(effect.recovery) ? undefined : effect.recovery,
@@ -70,8 +72,11 @@ export function playerToolEvent(event: ToolEvent): ToolEvent {
   const input = event.input as Record<string, unknown> | undefined;
   const rulingDamage = input?.damage as { targetId?: unknown } | undefined;
   const enemyTarget = isEnemyId(input?.targetId ?? rulingDamage?.targetId);
+  const influenceAction = input?.action as { kind?: unknown } | undefined;
+  const enchantmentEvent = event.name === "resolve_influence_spell" && influenceAction?.kind === "enchantment-event";
+  const sceneEvent = event.name === "resolve_scene_magic";
   const exploration = input?.explorationSpell as Record<string, unknown> | undefined;
-  const safeInput = exploration ? { ...input, explorationSpell: { ...exploration, influence: undefined,
+  const safeInput = exploration ? { ...input, explorationSpell: { ...exploration, influence: undefined, sceneMagic: undefined,
     planar: undefined,
     recovery: privateRecovery(exploration.recovery) ? undefined : exploration.recovery,
     environment: privateEnvironment(exploration.environment) ? undefined : exploration.environment,
@@ -80,8 +85,9 @@ export function playerToolEvent(event: ToolEvent): ToolEvent {
     ...event,
     input: event.name === "start_combat" || event.name === "spawn_monster" || event.name === "activate_scene_ward" ||
       event.name === "resolve_influence_spell" || event.name === "resolve_environment_spell" || event.name === "resolve_planar_spell" ||
-      event.name === "resolve_recovery_spell" ? {} : safeInput,
-    result: publicResult(event.result, enemyTarget),
+      event.name === "resolve_recovery_spell" || sceneEvent ? {} : safeInput,
+    result: sceneEvent ? { summary: "Scene spell resolved." } :
+      enchantmentEvent ? { summary: "Scene enchantment resolved." } : publicResult(event.result, enemyTarget),
   };
 }
 

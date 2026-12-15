@@ -49,7 +49,7 @@ export type ExplorationCantripEffect = keyof typeof EXPLORATION_CANTRIP_EFFECTS;
 
 interface ExplorationMagic {
   spell: import("@dnd/shared").ExplorationSpellKey;
-  castingMinutes: 0 | 1 | 10 | 60 | 70 | 480;
+  castingMinutes: 0 | 1 | 10 | 60 | 70 | 480 | 720 | 1440;
   durationMinutes: number;
   untilDispelled?: true;
   extraMinutesPerSlot?: number;
@@ -67,7 +67,7 @@ export interface Spell {
   level: number;
   school: string;
   classes: ClassName[];
-  castingTime: "action" | "bonus action" | "reaction" | "1 minute" | "10 minutes" | "1 hour" | "8 hours";
+  castingTime: "action" | "bonus action" | "reaction" | "1 minute" | "10 minutes" | "1 hour" | "8 hours" | "12 hours" | "24 hours";
   range: string;
   duration: string;
   requiresSight?: boolean;
@@ -133,7 +133,7 @@ export function spellUsesZones(spell?: Spell): boolean {
     spell?.key === "dancing_lights" || spell?.key === "minor_illusion");
 }
 
-const silentSpells = new Set<SpellKey>(["hypnotic_pattern", "minor_illusion", "true_strike", "counterspell"]);
+const silentSpells = new Set<SpellKey>(["hypnotic_pattern", "minor_illusion", "true_strike", "counterspell", "mislead"]);
 
 export function hasVerbalComponent(spell: Spell): boolean {
   return !silentSpells.has(spell.key) && spell.key !== "illusory_script";
@@ -403,6 +403,73 @@ export const SPELLS: Record<SpellKey, Spell> = {
     exploration: { spell: "demiplane", castingMinutes: 0, durationMinutes: 60, anchored: true, targetLabel: "Visible flat, solid surface for the shadow door" },
     description: "Open a door to a 30-foot room of wood or stone. Create a room, reopen your own, or connect to one whose nature and contents you know. When the door disappears, whatever remains inside stays there.",
   },
+  forbiddance: {
+    key: "forbiddance", name: "Forbiddance", level: 6, school: "abjuration", classes: ["cleric"],
+    castingTime: "10 minutes", range: "touch", duration: "1 day", resolution: "utility",
+    ritual: { spell: "forbiddance", castingMinutes: 10, durationMinutes: 1440, anchored: true,
+      targetLabel: "Site and exact warded footprint", component: "holy water, rare incense, and powdered ruby worth at least 1,000 gp" },
+    description: "Wards a site against magical entry and deals 5d10 radiant or necrotic damage to designated creature types.",
+  },
+  hallow: {
+    key: "hallow", name: "Hallow", level: 5, school: "evocation", classes: ["cleric"],
+    castingTime: "24 hours", range: "touch", duration: "Until dispelled", resolution: "utility",
+    exploration: { spell: "hallow", castingMinutes: 1440, durationMinutes: 0, untilDispelled: true, anchored: true,
+      targetLabel: "Center of the hallowed site", component: "herbs, oils, and incense worth at least 1,000 gp, consumed" },
+    description: "Hallow an area against designated outsiders and optionally bind a secondary effect.",
+  },
+  glyph_of_warding: {
+    key: "glyph_of_warding", name: "Glyph of Warding", level: 3, school: "abjuration", classes: ["bard", "cleric", "wizard"],
+    castingTime: "1 hour", range: "touch", duration: "Until dispelled or triggered", resolution: "utility",
+    exploration: { spell: "glyph_of_warding", castingMinutes: 60, durationMinutes: 0, untilDispelled: true, anchored: true,
+      targetLabel: "Surface or closable object", component: "incense and powdered diamond worth at least 200 gp, consumed" },
+    description: "Place a hidden glyph that explodes or releases a prepared spell when triggered.",
+  },
+  symbol: {
+    key: "symbol", name: "Symbol", level: 7, school: "abjuration", classes: ["bard", "cleric", "wizard"],
+    castingTime: "1 minute", range: "touch", duration: "Until dispelled or triggered", resolution: "utility",
+    exploration: { spell: "symbol", castingMinutes: 1, durationMinutes: 0, untilDispelled: true, anchored: true,
+      targetLabel: "Surface or closable object", component: "mercury, phosphorus, and powdered diamond and opal worth at least 1,000 gp, consumed" },
+    description: "Place a hidden glyph that creates a harmful 60-foot sphere for ten minutes after activation.",
+  },
+  imprisonment: {
+    key: "imprisonment", name: "Imprisonment", level: 9, school: "abjuration", classes: ["warlock", "wizard"],
+    castingTime: "1 minute", range: "30 feet", duration: "Until dispelled", resolution: "utility", saveAbility: "wis",
+    exploration: { spell: "imprisonment", castingMinutes: 1, durationMinutes: 0, untilDispelled: true, targetLabel: "Visible creature to imprison",
+      component: "a likeness of the target and the form's special component worth at least 500 gp per target Hit Die" },
+    description: "Bind a creature on a failed Wisdom save in one of five prisons, optionally with a release condition.",
+  },
+  mislead: {
+    key: "mislead", name: "Mislead", level: 5, school: "illusion", classes: ["bard", "wizard"],
+    castingTime: "action", range: "self", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "mislead", castingMinutes: 0, durationMinutes: 60, concentration: true, targetLabel: "Starting location of your double" },
+    description: "Become invisible and move a speaking illusory double whose senses you can borrow.",
+  },
+  gaseous_form: {
+    key: "gaseous_form", name: "Gaseous Form", level: 3, school: "transmutation", classes: ["sorcerer", "warlock", "wizard"],
+    castingTime: "action", range: "touch", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "gaseous_form", castingMinutes: 0, durationMinutes: 60, concentration: true, targetLabel: "Willing, corporeal creature" },
+    description: "Transform a willing creature into mist with a 10-foot flying speed until concentration ends or it falls to 0 HP.",
+  },
+  levitate: {
+    key: "levitate", name: "Levitate", level: 2, school: "transmutation", classes: ["sorcerer", "wizard"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 10 minutes", resolution: "utility", saveAbility: "con",
+    exploration: { spell: "levitate", castingMinutes: 0, durationMinutes: 10, concentration: true, targetLabel: "Visible creature or object" },
+    description: "Suspend up to 500 pounds and adjust altitude up to 20 feet at a time. An unwilling creature can resist.",
+  },
+  clone: {
+    key: "clone", name: "Clone", level: 8, school: "necromancy", classes: ["wizard"],
+    castingTime: "1 hour", range: "touch", duration: "Instantaneous", resolution: "utility",
+    exploration: { spell: "clone", castingMinutes: 60, durationMinutes: 0, anchored: true, targetLabel: "Living creature to clone",
+      component: "a 1,000 gp diamond and a cubic inch of flesh, consumed, and a sealable vessel worth at least 2,000 gp" },
+    description: "Grow an inert clone over 120 days. A free and willing soul can transfer to it after death.",
+  },
+  simulacrum: {
+    key: "simulacrum", name: "Simulacrum", level: 7, school: "illusion", classes: ["wizard"],
+    castingTime: "12 hours", range: "touch", duration: "Until dispelled", resolution: "utility",
+    exploration: { spell: "simulacrum", castingMinutes: 720, durationMinutes: 0, untilDispelled: true, targetLabel: "Beast or humanoid to duplicate",
+      component: "snow or ice, a piece of the subject, and powdered ruby worth 1,500 gp, consumed" },
+    description: "Make one obedient duplicate with half the original's maximum HP. Laboratory repairs cost 100 gp per HP.",
+  },
   guards_and_wards: {
     key: "guards_and_wards", name: "Guards and Wards", level: 6, school: "abjuration", classes: ["bard", "wizard"],
     castingTime: "10 minutes", range: "touch", duration: "24 hours", resolution: "utility",
@@ -519,6 +586,66 @@ export const SPELLS: Record<SpellKey, Spell> = {
     castingTime: "action", range: "30 feet", duration: "Concentration, up to 8 hours", resolution: "utility",
     exploration: { spell: "suggestion", castingMinutes: 0, durationMinutes: 480, concentration: true, targetLabel: "Creature that can hear and understand you" },
     description: "Suggest a reasonable, non-harmful course of action to one visible creature. On a failed Wisdom save it follows the instruction until completed, hurt by your group, or the spell ends. Charm immunity prevents the effect.",
+  },
+  animal_friendship: {
+    key: "animal_friendship", name: "Animal Friendship", level: 1, school: "enchantment", classes: ["bard", "druid", "ranger"],
+    castingTime: "action", range: "30 feet", duration: "24 hours", resolution: "utility",
+    exploration: { spell: "animal_friendship", castingMinutes: 0, durationMinutes: 1440, targetLabel: "Visible beasts that can see and hear you" },
+    description: "A beast with Intelligence 3 or lower makes a Wisdom save or is charmed. Harm from your group breaks the charm. Affect one beast per slot level.",
+  },
+  charm_person: {
+    key: "charm_person", name: "Charm Person", level: 1, school: "enchantment", classes: ["bard", "druid", "sorcerer", "warlock", "wizard"],
+    castingTime: "action", range: "30 feet", duration: "1 hour", resolution: "utility",
+    exploration: { spell: "charm_person", castingMinutes: 0, durationMinutes: 60, targetLabel: "Visible humanoids within 30 feet of one another" },
+    description: "A humanoid makes a Wisdom save with advantage if fighting your group. On failure you are a friendly acquaintance until the spell ends or your group harms it; afterward it knows it was charmed. Affect one humanoid per slot level.",
+  },
+  geas: {
+    key: "geas", name: "Geas", level: 5, school: "enchantment", classes: ["bard", "cleric", "druid", "paladin", "wizard"],
+    castingTime: "1 minute", range: "60 feet", duration: "30 days", resolution: "utility",
+    exploration: { spell: "geas", castingMinutes: 1, durationMinutes: 43_200, targetLabel: "Visible creature that understands your command" },
+    description: "A creature that fails its Wisdom save is charmed and takes 5d10 psychic damage the first time each day it defies your command. A suicidal order ends the spell. Slots 7–8 last a year, and slot 9 lasts until ended.",
+  },
+  modify_memory: {
+    key: "modify_memory", name: "Modify Memory", level: 5, school: "enchantment", classes: ["bard", "wizard"],
+    castingTime: "action", range: "30 feet", duration: "Concentration, up to 1 minute", resolution: "utility",
+    exploration: { spell: "modify_memory", castingMinutes: 0, durationMinutes: 1, concentration: true, targetLabel: "Visible creature that can understand your description" },
+    description: "On a failed Wisdom save, charm and incapacitate a creature while describing changes to a memory of an event lasting up to 10 minutes. Damage or another spell interrupts the edit. Complete the description before concentration ends; Remove Curse or Greater Restoration restores the memory.",
+  },
+  enthrall: {
+    key: "enthrall", name: "Enthrall", level: 2, school: "enchantment", classes: ["bard", "warlock"],
+    castingTime: "action", range: "60 feet", duration: "1 minute", resolution: "utility",
+    exploration: { spell: "enthrall", castingMinutes: 0, durationMinutes: 1, targetLabel: "Visible creatures that can hear you" },
+    description: "Creatures that fail a Wisdom save have disadvantage on Perception checks to notice anyone other than you. Fighting targets save with advantage; charm immunity prevents the effect. It ends for listeners who can no longer hear you or for everyone if you cannot speak.",
+  },
+  calm_emotions: {
+    key: "calm_emotions", name: "Calm Emotions", level: 2, school: "enchantment", classes: ["bard", "cleric"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 minute", resolution: "utility",
+    exploration: { spell: "calm_emotions", castingMinutes: 0, durationMinutes: 1, concentration: true, targetLabel: "Humanoids in a 20-foot-radius sphere" },
+    description: "Humanoids in the sphere make Charisma saves, which they can choose to fail. Suppress charm and fear or make each failed target indifferent toward named creatures. Harm or witnessing friends be harmed can end indifference.",
+  },
+  dominate_beast: {
+    key: "dominate_beast", name: "Dominate Beast", level: 4, school: "enchantment", classes: ["druid", "sorcerer"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 minute", resolution: "utility",
+    exploration: { spell: "dominate_beast", castingMinutes: 0, durationMinutes: 1, concentration: true, targetLabel: "Visible beast" },
+    description: "Charm a beast on a failed Wisdom save. Issue orders telepathically while conscious and on the same plane. Fighting targets save with advantage at casting; the beast saves again each time damaged.",
+  },
+  dominate_person: {
+    key: "dominate_person", name: "Dominate Person", level: 5, school: "enchantment", classes: ["bard", "sorcerer", "wizard"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 minute", resolution: "utility",
+    exploration: { spell: "dominate_person", castingMinutes: 0, durationMinutes: 1, concentration: true, targetLabel: "Visible humanoid" },
+    description: "Charm a humanoid on a failed Wisdom save and issue telepathic orders while conscious and on the same plane. Fighting targets save with advantage at casting; the target saves again each time damaged. Higher slots extend the duration.",
+  },
+  dominate_monster: {
+    key: "dominate_monster", name: "Dominate Monster", level: 8, school: "enchantment", classes: ["bard", "sorcerer", "warlock", "wizard"],
+    castingTime: "action", range: "60 feet", duration: "Concentration, up to 1 hour", resolution: "utility",
+    exploration: { spell: "dominate_monster", castingMinutes: 0, durationMinutes: 60, concentration: true, targetLabel: "Visible creature" },
+    description: "Charm a creature on a failed Wisdom save and issue telepathic orders while conscious and on the same plane. Fighting targets save with advantage at casting; the target saves again each time damaged. Slot 9 lasts up to 8 hours.",
+  },
+  antipathy_sympathy: {
+    key: "antipathy_sympathy", name: "Antipathy/Sympathy", level: 8, school: "enchantment", classes: ["druid", "wizard"],
+    castingTime: "1 hour", range: "60 feet", duration: "10 days", resolution: "utility",
+    exploration: { spell: "antipathy_sympathy", castingMinutes: 60, durationMinutes: 14_400, anchored: true, targetLabel: "Creature, object, or area to enchant" },
+    description: "Enchant a focus to repel or attract a specified kind of intelligent creature. Exposure within 60 feet or sight calls for a Wisdom save. Saves can recur after leaving its influence, daily, or after harm from a sympathetic focus. Success grants 1 minute of immunity.",
   },
   mass_suggestion: {
     key: "mass_suggestion", name: "Mass Suggestion", level: 6, school: "enchantment", classes: ["bard", "sorcerer", "warlock", "wizard"],

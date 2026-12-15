@@ -72,6 +72,8 @@ import {
 import { usesSupportedMonsters } from "./scenario";
 import { explorationDurationMinutes, explorationTargetError, permanentMajorImage, recordsExplorationDc } from "./exploration-spells";
 import { influenceError, validInfluenceState } from "./influence-spells";
+import { enduringEnchantment } from "./scene-enchantments";
+import { validSceneMagic } from "./scene-magic";
 import { keepsPhysicalResult, validEnvironmentEffect } from "./environment-spells";
 import { planarStateError } from "./planar-spells";
 import { validRecoveryEffect } from "./recovery-spells";
@@ -316,22 +318,25 @@ function hasValidLinks(archive: Archive): boolean {
       const exploration = spell.ritual ?? spell.exploration;
       const permanent = effect.expiresMinute === null;
       const permanentImage = permanentMajorImage(spell, effect.slotLevel);
-       const indefinite = Boolean(exploration?.untilDispelled || permanentImage || effect.dreamStatus === "nightmare" ||
+         const triggeredSymbol = effect.sceneMagicState?.kind === "symbol";
+         const indefinite = Boolean((exploration?.untilDispelled && !triggeredSymbol) || permanentImage || spell.key === "clone" || effect.dreamStatus === "nightmare" ||
+          enduringEnchantment(spell.key, effect.slotLevel, effect.memoryCommitted) ||
          (effect.environment?.spell === "plant_growth" && effect.environment.mode === "overgrow"));
-       const duration = explorationDurationMinutes(spell, effect.slotLevel, effect.construction, effect.environment, effect.planar);
+        const duration = triggeredSymbol ? 10 : explorationDurationMinutes(spell, effect.slotLevel, effect.construction, effect.environment, effect.planar);
        return !exploration || (!caster && !permanent && !keepsPhysicalResult(effect.spell) &&
          effect.spell !== "goodberry" && effect.spell !== "heroes_feast" && effect.spell !== "regenerate") ||
          (caster && !spell.classes.includes(caster.className)) ||
         (effect.expiresMinute === null
-            ? !indefinite && spell.key !== "private_sanctum" && spell.key !== "arcanists_magic_aura" && spell.key !== "guards_and_wards"
+             ? !indefinite && spell.key !== "private_sanctum" && spell.key !== "arcanists_magic_aura" && spell.key !== "guards_and_wards" && spell.key !== "forbiddance"
            : indefinite || !duration || effect.expiresMinute - now > duration) ||
         (effect.slotLevel !== undefined && (effect.slotLevel <= spell.level ||
            (caster && effect.slotLevel > maxSpellLevelFor(caster.className, caster.level)))) ||
-         Boolean(effect.concentration) !== Boolean(exploration.concentration && !permanentImage) ||
+          Boolean(effect.concentration) !== Boolean(exploration.concentration && !permanentImage && !effect.memoryCommitted) ||
         Boolean(effect.alarm) !== (spell.key === "alarm") || (effect.loadPounds !== undefined && spell.key !== "floating_disk") ||
         Boolean(explorationTargetError(spell, effect) || constructionError(spell, effect.construction, effect.slotLevel)) ||
          Boolean(travelError(spell, effect.travel)) || travelHeroIds(effect.travel).some((id) => !charactersById.has(id)) ||
-          !validInfluenceState(effect, now) ||
+           !validInfluenceState(effect, now) ||
+           !validSceneMagic(effect, now) ||
           !validEnvironmentEffect(effect, progress, now) ||
           planarStateError(effect, charactersById, now) ||
           !validRecoveryEffect(effect, charactersById, now) ||
@@ -377,12 +382,20 @@ function hasValidLinks(archive: Archive): boolean {
        return feast && (hero.maxHp <= feast.extraHp || feast.untilMinute <= now || feast.untilMinute - now > 1440);
      })) return false;
      const strongholds = progress.strongholdRenewals ?? [];
-     if (new Set(strongholds.map(({ casterId, areaId, target }) => JSON.stringify([casterId, areaId, target.toLowerCase()]))).size !== strongholds.length ||
-       strongholds.some(({ casterId, areaId, lastDay, days }) => {
-         const caster = charactersById.get(casterId);
-         return !caster || !SPELLS.guards_and_wards.classes.includes(caster.className) || lastDay > Math.floor(now / 1440) ||
-           days > lastDay + 1 || (areaId !== null && !archive.play?.plan?.areas.some(({ id }) => id === areaId));
-       })) return false;
+      if (new Set(strongholds.map(({ casterId, areaId, target, forbiddance }) =>
+        JSON.stringify([casterId, areaId, target.toLowerCase(), Boolean(forbiddance)]))).size !== strongholds.length ||
+        strongholds.some(({ casterId, areaId, lastDay, days, forbiddance }) => {
+          const caster = charactersById.get(casterId);
+          return !caster || !SPELLS[forbiddance ? "forbiddance" : "guards_and_wards"].classes.includes(caster.className) ||
+            (forbiddance && days >= 30) || lastDay > Math.floor(now / 1440) ||
+            days > lastDay + 1 || (areaId !== null && !archive.play?.plan?.areas.some(({ id }) => id === areaId));
+        })) return false;
+      const resists = progress.imprisonmentResists ?? [];
+      if (new Set(resists.map(({ casterId, target }) => JSON.stringify([casterId, target.toLowerCase()]))).size !== resists.length ||
+        resists.some(({ casterId }) => {
+          const caster = charactersById.get(casterId);
+          return !caster || !SPELLS.imprisonment.classes.includes(caster.className);
+        })) return false;
   }
   if (characters.some((character) => character.cantrips && !validCantripSelection(character, character.cantrips))) return false;
   if (characters.some((character) => {
@@ -1038,9 +1051,12 @@ export function importCampaign(input: unknown) {
            demiplanes: archive.play.progress.demiplanes?.map((entry) => ({
              ...entry, creatorId: entry.creatorId ? characterIds.get(entry.creatorId)! : null,
            })),
-           strongholdRenewals: archive.play.progress.strongholdRenewals?.map((entry) => ({
-             ...entry, casterId: characterIds.get(entry.casterId)!,
-           })),
+            strongholdRenewals: archive.play.progress.strongholdRenewals?.map((entry) => ({
+              ...entry, casterId: characterIds.get(entry.casterId)!,
+            })),
+            imprisonmentResists: archive.play.progress.imprisonmentResists?.map((entry) => ({
+              ...entry, casterId: characterIds.get(entry.casterId)!,
+            })),
            scryingBlocks: archive.play.progress.scryingBlocks?.map((entry) => ({
              ...entry, casterId: characterIds.get(entry.casterId)!,
            })),

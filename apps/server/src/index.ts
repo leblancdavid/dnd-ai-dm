@@ -2352,6 +2352,7 @@ app.patch("/api/table/progress", async (request, reply) => {
   }
   const arrival = command.kind === "travel" ? result.log.replace(/^\*\*Travel\.\*\* /, "") : "";
   const message = dmMessage(campaignId, result.log, arrival ? [arrival] : []);
+  if (command.kind === "enchantment-event" || command.kind === "scene-magic-event") message.privateTo = [auth.player.id];
   if (result.toolEvent) message.toolEvents = [result.toolEvent];
   commitPlayUpdate(campaignId, play, message, result.character);
   if (arrival) illustrateAutomatically(campaignId, message.id, arrival);
@@ -3195,21 +3196,23 @@ app.delete("/api/table/characters/:id", async (request, reply) => {
       const sanctumRenewals = progress.sanctumRenewals?.filter(({ casterId }) => casterId !== character.id);
       const auraRenewals = progress.auraRenewals?.filter(({ casterId }) => casterId !== character.id);
        const recallSanctuaries = progress.recallSanctuaries?.filter(({ casterId }) => casterId !== character.id);
-       const strongholdRenewals = progress.strongholdRenewals?.filter(({ casterId }) => casterId !== character.id);
+        const strongholdRenewals = progress.strongholdRenewals?.filter(({ casterId }) => casterId !== character.id);
+        const imprisonmentResists = progress.imprisonmentResists?.filter(({ casterId }) => casterId !== character.id);
        const scryingBlocks = progress.scryingBlocks?.filter(({ casterId }) => casterId !== character.id);
        const spellCompanions = progress.spellCompanions?.flatMap((entry) => entry.casterId !== character.id ? [entry]
          : entry.kind === "awakened" ? [{ ...entry, casterId: null }] : []);
        const demiplanes = progress.demiplanes?.map((room) => room.creatorId === character.id ? { ...room, creatorId: null } : room);
       if (remaining?.length !== progress.explorationSpells?.length || remaining?.some((effect, index) => effect !== progress.explorationSpells?.[index]) ||
         sanctumRenewals?.length !== progress.sanctumRenewals?.length || auraRenewals?.length !== progress.auraRenewals?.length ||
-         recallSanctuaries?.length !== progress.recallSanctuaries?.length || strongholdRenewals?.length !== progress.strongholdRenewals?.length ||
+          recallSanctuaries?.length !== progress.recallSanctuaries?.length || strongholdRenewals?.length !== progress.strongholdRenewals?.length ||
+          imprisonmentResists?.length !== progress.imprisonmentResists?.length ||
          scryingBlocks?.length !== progress.scryingBlocks?.length ||
          demiplanes?.some((room, index) => room !== progress.demiplanes?.[index]) ||
          spellCompanions?.length !== progress.spellCompanions?.length ||
          spellCompanions?.some((entry, index) => entry !== progress.spellCompanions?.[index])) {
         saveCampaignPlay(auth.campaign.id, { ...play,
            progress: { ...progress, revision: progress.revision + 1, explorationSpells: remaining, sanctumRenewals, auraRenewals,
-             recallSanctuaries, strongholdRenewals, demiplanes, scryingBlocks, spellCompanions } });
+              recallSanctuaries, strongholdRenewals, imprisonmentResists, demiplanes, scryingBlocks, spellCompanions } });
      }
      deleteCharacter(character.id);
    });

@@ -104,8 +104,8 @@ export function prepareEnvironment(current: CampaignProgress, spell: string, det
     case "guards_and_wards": {
       const site = { areaId: current.currentAreaId, target };
       const day = Math.floor(now / dayMinutes);
-      const streaks = (current.strongholdRenewals ?? []).filter(({ lastDay }) => lastDay >= day - 1);
-      const previous = streaks.find((entry) => entry.casterId === casterId && sameStronghold(entry, site));
+      const streaks = (current.strongholdRenewals ?? []).filter(({ lastDay, forbiddance }) => forbiddance || lastDay >= day - 1);
+      const previous = streaks.find((entry) => !entry.forbiddance && entry.casterId === casterId && sameStronghold(entry, site));
       const replaces = (entry: ExplorationSpellEffect) => entry.spell === details.spell && sameStronghold(entry, site);
       const alreadyPermanent = current.explorationSpells?.some((entry) => entry.expiresMinute === null && replaces(entry));
       const days = alreadyPermanent ? 365 : (previous?.days ?? 0) + Number(previous?.lastDay !== day);

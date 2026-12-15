@@ -2,6 +2,7 @@ import { campaignProgress, InfluenceSpellSchema, isExplorationSpellActive, type 
   type ExplorationSpellEffect, type InfluenceActionSchema, type InfluenceSpell } from "@dnd/shared";
 import { abilityCheck, savingThrow, SPELLS, type Rng } from "@dnd/rules-engine";
 import type { z } from "zod";
+import { resolveEnchantmentEvent, validEnchantmentState } from "./scene-enchantments";
 
 export type InfluenceAction = z.infer<typeof InfluenceActionSchema>;
 const influenceKeys = new Set<string>(InfluenceSpellSchema.options.map(({ shape }) => shape.spell.value));
@@ -23,15 +24,17 @@ export function influenceError(spell: string, details?: InfluenceSpell) {
 export function influenceTargets(details: InfluenceSpell | undefined, dc: number | undefined, rng?: Rng) {
   if (!details || !("targets" in details) || dc === undefined) return;
   return details.targets.map((target) => {
-    const immune = "immuneToCharm" in target && Boolean(target.immuneToCharm);
+    const immune = ("immuneToCharm" in target && Boolean(target.immuneToCharm)) ||
+      ("intelligence" in target && target.intelligence >= 4);
     const willing = "willing" in target && target.willing;
-    const save = immune || willing ? undefined : savingThrow({ dc, modifier: target.saveModifier, rng });
+    const mode = "fighting" in target && target.fighting ? "advantage" : "normal";
+    const save = immune || willing ? undefined : savingThrow({ dc, modifier: target.saveModifier, rng, mode });
     return { name: target.name, affected: !immune && !save?.success, immune, save };
   });
 }
 
 export function validInfluenceState(effect: ExplorationSpellEffect, now: number) {
-  if (influenceError(effect.spell, effect.influence)) return false;
+  if (influenceError(effect.spell, effect.influence) || !validEnchantmentState(effect, now)) return false;
   const targets = effect.influence && "targets" in effect.influence ? effect.influence.targets : undefined;
   const affected = effect.affectedNames;
   if (Boolean(targets) !== Boolean(affected) || (affected && (!uniqueNames(affected) ||
@@ -88,6 +91,10 @@ export function resolveInfluenceAction(current: CampaignProgress, action: Influe
       explorationSpells: effects.flatMap((entry) => entry.id !== effect.id ? [entry] : replacement ? [replacement] : []) },
   });
   switch (action.kind) {
+    case "enchantment-event": {
+      const event = resolveEnchantmentEvent(effect, action.event, now, casterId, rng);
+      return event.ok ? update(event.log, event.replacement, event.detail) : event;
+    }
     case "trigger-programmed-illusion": {
       if (effect.influence?.spell !== "programmed_illusion" || !action.triggerConfirmed) return fail("Confirm the programmed illusion's trigger.");
       if (effect.performanceUntilMinute !== undefined && now < effect.performanceUntilMinute + 10) {

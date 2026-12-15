@@ -24,6 +24,7 @@ import { resolveInfluenceAction } from "./influence-spells";
 import { keepsPhysicalResult, resolveEnvironmentAction } from "./environment-spells";
 import { resolvePlanarAction, secretChestLoss, settleSecretChests } from "./planar-spells";
 import { consumeEndurance, resolveRecoveryAction } from "./recovery-spells";
+import { resolveSceneMagicAction } from "./scene-magic";
 
 function changeInventory(party: Character[], input: { recipientId: string; item: string; quantity: number }, operation: "add" | "remove") {
   const recipient = party.find(({ id }) => id === input.recipientId);
@@ -108,7 +109,8 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
       if (!effect) return { ok: false, error: "Choose an active exploration spell." };
       if (effect.spell === "secret_chest") return { ok: false as const, error: "End a Secret Chest using its linked replica controls." };
-      if (effect.spell === "heroes_feast") return { ok: false as const, error: "Heroes’ Feast benefits end when their duration expires." };
+       if (effect.spell === "heroes_feast") return { ok: false as const, error: "Heroes’ Feast benefits end when their duration expires." };
+       if (effect.memoryCommitted) return { ok: false as const, error: "Restore the true memory with Remove Curse or Greater Restoration." };
       progress.explorationSpells = current.explorationSpells?.filter(({ id }) => id !== effect.id);
        const label = keepsPhysicalResult(effect.spell) ? "Result removed from journal" : "Spell ends";
        return { ok: true, progress, log: `**${label}.** ${SPELLS[effect.spell].name} (${effect.target}).` };
@@ -141,8 +143,20 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
     case "tree-stride-step":
     case "wind-walk-form":
       return activateTravelEffect(current, command);
-    case "trigger-programmed-illusion":
-      return resolveInfluenceAction(current, command);
+     case "trigger-programmed-illusion":
+       return resolveInfluenceAction(current, command);
+     case "enchantment-event": {
+       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+       const caster = party.find(({ id, hp, supplies }) => id === effect?.casterId && hp > 0 && !supplies?.contactMadness);
+       return resolveInfluenceAction(current, command, caster?.id);
+     }
+     case "scene-magic-event": {
+       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
+       const result = resolveSceneMagicAction(current, command, party.find(({ id }) => id === effect?.casterId));
+       return result.ok ? { ...result, toolEvent: {
+         name: "resolve_scene_magic", input: command, result: { sceneMagicOutcome: result.detail },
+       } } : result;
+     }
     case "toggle-mansion":
     case "record-demiplane-contents": {
       const effect = current.explorationSpells?.find(({ id }) => id === command.effectId);
