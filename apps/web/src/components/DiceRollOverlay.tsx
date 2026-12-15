@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { DiceResult } from "../roll-results";
 import DieIcon from "./DieIcon";
 
 const tumbleMs = 780;
 const resultMs = 3600;
 const tumbleFaces = [0.55, 0.08, 0.7, 0.24, 0.9, 0.42, 0.15, 0.78, 0.32];
+const overlayTiming = {
+  "--dice-tumble-duration": `${tumbleMs}ms`,
+  "--dice-result-duration": `${resultMs}ms`,
+} as CSSProperties;
 
 function RollEquation({ roll }: { roll: DiceResult }) {
   const { faces, modifier, total, discarded, effectiveFace, mode } = roll;
@@ -51,13 +55,16 @@ export default function DiceRollOverlay({ id, rolls, characterName, inline, onSe
 
   const title = rolls.length === 1 ? rolls[0].label : `${rolls.length} rolls`;
   return (
-    <div className={`dice-overlay${inline ? " dice-inline" : ""}${settled ? " dice-overlay-settled" : ""}`}>
+    <div className={`dice-overlay${inline ? " dice-inline" : ""}${settled ? " dice-overlay-settled" : ""}`} style={overlayTiming}>
       <div className="dice-overlay-title">{characterName ? `${characterName} · ${title}` : title}</div>
       <div className="dice-overlay-result" role="status" aria-atomic="true">
         {rolls.map((roll, index) => {
           const faces = roll.discarded === undefined ? roll.faces : [...roll.faces, roll.discarded];
           return (
             <div className="dice-group" key={index}>
+              <div className="dice-group-heading" aria-hidden="true">
+                <span className="dice-type">d{roll.sides}</span>
+              </div>
               <div className="dice-stage" aria-hidden="true">
                 {faces.map((face, die) => (
                   <DieIcon key={die} sides={roll.sides}

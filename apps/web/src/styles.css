@@ -3417,11 +3417,12 @@ button.encounter-token[aria-pressed="true"] {
 
 .dice-overlay-title {
   color: var(--gold-bright);
-  font: 600 1rem var(--ui-font);
+  font: 700 1rem var(--ui-font);
+  margin-bottom: 10px;
 }
 
 .dice-overlay:not(.dice-inline) {
-  width: min(32rem, calc(100% - 24px));
+  width: min(34rem, calc(100% - 24px));
   max-height: 80dvh;
   overflow-y: auto;
   pointer-events: auto;
@@ -3440,45 +3441,145 @@ button.encounter-token[aria-pressed="true"] {
   justify-content: center;
   align-items: center;
   gap: 4px;
-  min-height: 60px;
-  background: radial-gradient(ellipse at 50% 84%, var(--gold-dim), transparent 55%);
-  perspective: 320px;
+  min-height: 79px;
+  padding-block: 5px 8px;
+  background: radial-gradient(ellipse at 50% 80%, var(--gold-dim), transparent 65%);
+  perspective: 420px;
+}
+
+.dice-piece,
+.roll-die-icon {
+  --die-light: #f0deb1;
+  --die-dark: #b88848;
+  --die-spin: -300deg;
+  --die-flip: 240deg;
+  --die-tilt: 50deg;
+  --die-entry-x: -26px;
+  --die-lift: -15px;
+}
+
+[data-die="2"] {
+  --die-light: #f9d993;
+  --die-dark: #b98242;
+  --die-spin: 25deg;
+  --die-flip: 770deg;
+  --die-tilt: 0deg;
+  --die-entry-x: 0px;
+  --die-lift: -30px;
+}
+
+[data-die="4"] {
+  --die-light: #ffc2b3;
+  --die-dark: #cf6255;
+  --die-spin: -135deg;
+  --die-flip: 190deg;
+  --die-tilt: 85deg;
+  --die-lift: -9px;
+}
+
+[data-die="6"] {
+  --die-light: #b4ebc6;
+  --die-dark: #4f9b79;
+  --die-spin: -175deg;
+  --die-flip: 360deg;
+  --die-tilt: 45deg;
+  --die-entry-x: -34px;
+}
+
+[data-die="8"] {
+  --die-light: #b4eafa;
+  --die-dark: #468eaf;
+  --die-spin: 235deg;
+  --die-flip: 125deg;
+  --die-tilt: -100deg;
+  --die-entry-x: 24px;
+  --die-lift: -23px;
+}
+
+[data-die="10"] {
+  --die-light: #decafa;
+  --die-dark: #9270c8;
+  --die-spin: -330deg;
+  --die-flip: 55deg;
+  --die-tilt: 240deg;
+  --die-entry-x: -16px;
+}
+
+[data-die="12"] {
+  --die-light: #fbbfdf;
+  --die-dark: #ba6297;
+  --die-spin: 320deg;
+  --die-flip: -250deg;
+  --die-tilt: -40deg;
+  --die-entry-x: 32px;
+}
+
+[data-die="20"] {
+  --die-light: #ffe0a2;
+  --die-dark: #c48a45;
+  --die-spin: -420deg;
+  --die-flip: 280deg;
+  --die-tilt: 100deg;
+  --die-lift: -24px;
+}
+
+[data-die="100"] {
+  --die-light: #c3e7f0;
+  --die-dark: #6787af;
+  --die-spin: 48deg;
+  --die-flip: -45deg;
+  --die-tilt: 790deg;
+  --die-entry-x: 22px;
+  --die-lift: -22px;
 }
 
 .dice-piece {
-  width: 58px;
+  --die-delay: 0ms;
+  width: 64px;
   overflow: visible;
-  filter: drop-shadow(0 6px 6px #0005);
+  filter: drop-shadow(0 5px 4px #0006);
 }
 
-.dice-piece-discarded { opacity: 0.5; }
+.dice-piece:nth-child(3n + 2) { --die-delay: 45ms; }
+.dice-piece:nth-child(3n) { --die-delay: 90ms; }
+.dice-piece-discarded { opacity: 0.55; }
 
-.dice-shell { fill: var(--gold); }
-.dice-facet-light { fill: #fff3; }
-.dice-facet-dark { fill: #0004; }
-.dice-facet-front { fill: var(--gold-bright); }
-.dice-edges { fill: none; stroke: #0005; }
+.dice-gradient-light { stop-color: var(--die-light); }
+.dice-gradient-dark { stop-color: var(--die-dark); }
+.dice-facet-light { fill: #fff5; }
+.dice-facet-dark { fill: #14122440; }
+.dice-facet-front { fill: #fff4; }
+.dice-rim,
+.dice-seams {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.dice-rim { stroke: #fff9; stroke-width: 1.8; }
+.dice-seams { stroke: #251e3859; stroke-width: 1.5; }
 
 .roll-die-icon {
-  width: 1.65em;
-  height: 1.65em;
+  width: 1.8em;
+  height: 1.8em;
   vertical-align: middle;
   margin-inline-end: .35em;
 }
 
-.roll-die-icon text {
-  fill: #171124;
-  font: 700 30px system-ui, sans-serif;
-}
-
+.roll-die-icon text,
 .dice-piece text {
-  fill: light-dark(#281b0e, #24180d);
-  font: 700 26px var(--mono);
+  fill: #211926;
+  stroke: #fff8;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  font-family: system-ui, sans-serif;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 .dice-overlay-result {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.25rem), 1fr));
   gap: 8px;
   min-height: 2.8rem;
   color: var(--text);
@@ -3486,8 +3587,33 @@ button.encounter-token[aria-pressed="true"] {
 
 .dice-group {
   min-width: 0;
-  padding: 4px;
+  padding: 6px 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) / 2);
+  background: var(--recess);
   overflow-wrap: anywhere;
+}
+
+.dice-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 4px;
+}
+
+.dice-group-heading::before,
+.dice-group-heading::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--gold-line);
+}
+
+.dice-type {
+  padding: 2px 7px;
+  border: 1px solid var(--gold-line);
+  border-radius: 1rem;
+  color: var(--gold-bright);
+  font: 700 0.75rem var(--mono);
 }
 
 .dice-result-label,
@@ -3508,7 +3634,7 @@ button.encounter-token[aria-pressed="true"] {
 
 @media (prefers-reduced-motion: no-preference) {
   .dice-piece {
-    animation: dice-tumble 780ms ease-out both;
+    animation: dice-tumble calc(var(--dice-tumble-duration) - var(--die-delay)) linear var(--die-delay) both;
   }
 
   .dice-overlay-settled .dice-piece {
@@ -3516,15 +3642,27 @@ button.encounter-token[aria-pressed="true"] {
   }
 
   .dice-overlay-settled {
-    animation: dice-overlay-out 220ms ease-in 3380ms forwards;
+    animation: dice-overlay-out 220ms ease-in calc(var(--dice-result-duration) - 220ms) forwards;
   }
 }
 
 @keyframes dice-tumble {
-  0% { transform: translate(-70px, -14px) rotateZ(-310deg) rotateX(290deg) scale(0.68); }
-  33% { transform: translate(-26px, 12px) rotateZ(-176deg) rotateX(180deg) scale(0.9); }
-  59% { transform: translate(20px, -13px) rotateZ(-72deg) rotateX(75deg); }
-  81% { transform: translate(12px, 6px) rotateZ(19deg) rotateX(-14deg); }
+  0% {
+    opacity: 0;
+    transform: translate(var(--die-entry-x), var(--die-lift)) rotateZ(var(--die-spin)) rotateX(var(--die-flip)) rotateY(var(--die-tilt)) scale(0.64);
+  }
+  12% { opacity: 1; }
+  36% {
+    transform: translate(calc(var(--die-entry-x) * 0.35), 8px) rotateZ(calc(var(--die-spin) * 0.63))
+      rotateX(calc(var(--die-flip) * 0.63)) rotateY(calc(var(--die-tilt) * 0.63)) scale(0.94);
+  }
+  60% {
+    transform: translate(calc(var(--die-entry-x) * -0.25), calc(var(--die-lift) * 0.56)) rotateZ(calc(var(--die-spin) * 0.23))
+      rotateX(calc(var(--die-flip) * 0.23)) rotateY(calc(var(--die-tilt) * 0.23));
+  }
+  81% {
+    transform: translateY(3px) rotateZ(calc(var(--die-spin) * -0.045)) rotateX(-12deg) rotateY(8deg);
+  }
   100% { transform: none; }
 }
 
