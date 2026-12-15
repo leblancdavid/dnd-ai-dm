@@ -304,6 +304,48 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   await page.goto("/#/table");
 }
 
+test("player-name labels persist and appear in initiative and stream mode", async ({ page, request }) => {
+  await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A quiet crossroads", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  await json(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${player.token}` },
+    data: { name: "Thorin", className: "fighter", ancestry: "Human" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers,
+    data: { monsters: [{ kind: "goblin", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+  }));
+  await openTable(page, host);
+  const upcoming = page.getByRole("list", { name: "Upcoming turns" });
+  await expect(upcoming.getByText("Thorin", { exact: true })).toBeVisible();
+
+  const names = page.getByLabel("Show player names beside character names");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(names).toHaveValue("off");
+  await names.selectOption("on");
+  await page.reload();
+  await expect(upcoming.getByText("Thorin (Ada)", { exact: true })).toBeVisible();
+  await expect(upcoming.getByText("Goblin", { exact: true })).toBeVisible();
+
+  await page.getByRole("tab", { name: "Character", exact: true }).click();
+  await expect(page.locator(".party-list").getByText("Thorin (Ada)", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Stream mode", exact: true }).click();
+  const sharedTurnOrder = page.getByRole("list", { name: "Turn order" });
+  await expect(sharedTurnOrder.getByText("Thorin (Ada)", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Exit stream mode" }).click();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await names.selectOption("off");
+  await page.getByRole("tab", { name: "Story", exact: true }).click();
+  await expect(upcoming.getByText("Thorin", { exact: true })).toBeVisible();
+});
+
 test("an unanswered party decision keeps a private receipt visible only to its author after reconnecting", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {

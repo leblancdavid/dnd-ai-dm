@@ -1,4 +1,4 @@
-import { combatantReadiness, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
+import { combatantReadiness, type Combatant, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
 import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, hasConcentrationWard, hasInitiative, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 import CombatantToken from "./CombatantToken";
@@ -6,6 +6,7 @@ import CombatantToken from "./CombatantToken";
 interface Props {
   combat: CombatState;
   players: Player[];
+  characterLabel?: (combatant: Combatant) => string;
   isDm: boolean;
   viewerId: string;
   busy?: boolean;
@@ -14,14 +15,14 @@ interface Props {
   onEndConcentration: (input: EndConcentrationInput) => void;
 }
 
-export function InitiativeHeading({ combat }: { combat: CombatState }) {
+export function InitiativeHeading({ combat, characterLabel = ({ name }) => name }: Pick<Props, "combat" | "characterLabel">) {
   const current = combat.combatants[combat.turnIndex];
 
   return (
     <header className="initiative-heading">
       <div>
         <h2>Initiative</h2>
-        <p className="combat-current">{current ? `${current.name}’s turn` : "No active turn"}</p>
+        <p className="combat-current">{current ? `${characterLabel(current)}’s turn` : "No active turn"}</p>
       </div>
       <span className="combat-round">Round <strong>{combat.round}</strong></span>
     </header>
@@ -31,6 +32,7 @@ export function InitiativeHeading({ combat }: { combat: CombatState }) {
 export default function CombatTracker({
   combat,
   players,
+  characterLabel,
   isDm,
   viewerId,
   busy = false,
@@ -45,7 +47,7 @@ export default function CombatTracker({
 
   return (
     <div className="combat">
-      <InitiativeHeading combat={combat} />
+      <InitiativeHeading combat={combat} characterLabel={characterLabel} />
       <ol className="initiative-tokens" aria-label="Upcoming turns" role="list" tabIndex={0}>
         {order.map((combatant, index) => {
           const mine = combatant.playerId === viewerId;
@@ -54,7 +56,7 @@ export default function CombatTracker({
           return (
             <li key={combatant.id} aria-current={index === 0 || undefined}>
               <CombatantToken combatant={combatant} />
-              <strong>{combatant.name}</strong>
+              <strong>{characterLabel?.(combatant) ?? combatant.name}</strong>
               {status && <span className="turn-tag">{status}</span>}
               {!mine && combatant.kind === "monster" && <span className="initiative-conditions">{combatantReadiness(combatant)}</span>}
               {conditions.length > 0 && <span className="initiative-conditions">{conditions.join(", ")}</span>}
@@ -69,7 +71,7 @@ export default function CombatTracker({
           const isCurrent = current?.id === combatant.id;
           const showStats = isDm || combatant.kind === "pc";
           const owner =
-            combatant.kind === "pc" && combatant.playerId
+            !characterLabel && combatant.kind === "pc" && combatant.playerId
               ? players.find((player) => player.id === combatant.playerId)?.name
               : null;
           const monster =
@@ -104,7 +106,7 @@ export default function CombatTracker({
               </span>
               <div className="combatant-main">
                 <div className="combatant-line">
-                  <strong>{combatant.name}</strong>
+                  <strong>{characterLabel?.(combatant) ?? combatant.name}</strong>
                   {owner && <span className="combatant-owner">{owner}</span>}
                 </div>
                 {showStats && <div className="hp-track" aria-hidden="true">

@@ -92,6 +92,7 @@ type PlayerRoll = { id: string; characterName: string; dice: DiceResult[] };
 const tableTabs = ["Story", "History", "Character", "Journal", "Host", "Settings"] as const;
 const narratorVoiceKey = "lorekeeper.narratorVoice";
 const readAloudKey = "lorekeeper.readAloud";
+const showPlayerNamesKey = "lorekeeper.showPlayerNames";
 
 function loadReadAloud(): boolean {
   if (!narrationSupported()) return false;
@@ -173,6 +174,13 @@ export default function TableView({ session, onLeave }: Props) {
     context: string;
   } | null>(null);
   const [readAloud, setReadAloud] = useState(loadReadAloud);
+  const [showPlayerNames, setShowPlayerNames] = useState(() => {
+    try {
+      return localStorage.getItem(showPlayerNamesKey) === "on";
+    } catch {
+      return false;
+    }
+  });
   const [waitingForAudio, setWaitingForAudio] = useState(false);
   const [narrationError, setNarrationError] = useState<string | null>(null);
   const [preparingNarration, setPreparingNarration] = useState(false);
@@ -753,6 +761,16 @@ export default function TableView({ session, onLeave }: Props) {
   const inLobby = campaignSession.status === "lobby";
   const paused = campaignSession.status !== "active";
   const tablePlayers = state.players.filter(({ role }) => role === "player");
+  const characterLabel = ({ name, playerId }: { name: string; playerId?: string | null }) => {
+    const owner = showPlayerNames && playerId ? tablePlayers.find(({ id }) => id === playerId) : undefined;
+    return owner ? `${name} (${owner.name})` : name;
+  };
+  const currentLabel = current && characterLabel(current);
+  const reactionTargetLabel = reactionTarget && characterLabel(reactionTarget);
+  const heroLabelForSeat = (id: string) => {
+    const hero = state.characters.find(({ playerId }) => playerId === id);
+    return hero ? characterLabel(hero) : tablePlayers.find((player) => player.id === id)?.name ?? "Player";
+  };
   const connectedPlayers = tablePlayers.filter(({ id }) => state.onlinePlayerIds.includes(id)).length;
   const resolving = state.turn.mode === "resolving";
   const narrating = Boolean(state.turn.narrationMessageId);
@@ -793,7 +811,7 @@ export default function TableView({ session, onLeave }: Props) {
   const decisionStatus = decision ? [
     decision.scene,
     ...tablePlayers.filter(({ id }) => decision.playerIds.includes(id))
-      .map(({ id, name }) => `${name}: ${decision.waitingPlayerIds.includes(id) ? "waiting" : "answered"}`),
+      .map(({ id, name }) => `${showPlayerNames ? heroLabelForSeat(id) : name}: ${decision.waitingPlayerIds.includes(id) ? "waiting" : "answered"}`),
     groupStatus,
   ].filter(Boolean).join(" · ") : "";
 
@@ -824,7 +842,7 @@ export default function TableView({ session, onLeave }: Props) {
       turnText = decisionStatus;
     } else {
       const responderNames = tablePlayers.filter(({ id }) => decision.waitingPlayerIds.includes(id))
-        .map(({ name }) => name);
+        .map(({ id, name }) => showPlayerNames ? heroLabelForSeat(id) : name);
       const responders = new Intl.ListFormat("en").format(responderNames) || "the other players";
       const waiting = decision.waitingPlayerIds.length
         ? `Waiting for ${responders} to respond. No action needed from you.`
@@ -839,25 +857,25 @@ export default function TableView({ session, onLeave }: Props) {
     turnClass = ownsReaction ? "turn-your" : "turn-wait";
     turnKicker = ownsReaction ? reactionTitle : "Combat prompt";
     turnText = ownsReaction ? pendingReaction.kind === "save" ? "Roll your saving throw." : "Choose whether to use your reaction."
-      : `Waiting for ${reactionTarget?.name ?? "the targeted hero"} to respond.`;
+      : `Waiting for ${reactionTargetLabel ?? "the targeted hero"} to respond.`;
   } else if (pendingAttack) {
     turnClass = isMyTurn ? "turn-your" : "turn-wait";
     turnKicker = pendingAttack.damage ? "Damage roll" : "Bardic Inspiration";
-    turnText = pendingAttack.damage ? (isMyTurn ? "Your attack hit. Roll for damage." : `Waiting for ${current?.name ?? "the attacker"} to roll damage.`)
-      : isMyTurn ? "Spend or keep your die to finish the attack." : `Waiting for ${current?.name ?? "the attacker"} to choose.`;
+    turnText = pendingAttack.damage ? (isMyTurn ? "Your attack hit. Roll for damage." : `Waiting for ${currentLabel ?? "the attacker"} to roll damage.`)
+      : isMyTurn ? "Spend or keep your die to finish the attack." : `Waiting for ${currentLabel ?? "the attacker"} to choose.`;
   } else if (proposal && (isDm || isMyTurn)) {
     turnClass = isDm ? "turn-dm" : "turn-wait";
     turnKicker = "Ruling pending";
-    turnText = isDm ? `Review ${current?.name ?? "the active hero"}’s proposal.` : "Waiting for the host to rule on your proposal.";
+    turnText = isDm ? `Review ${currentLabel ?? "the active hero"}’s proposal.` : "Waiting for the host to rule on your proposal.";
   } else if (combat && current) {
     if (needsDeathSave) {
       turnClass = isMyTurn ? "turn-your" : "turn-wait";
       turnKicker = "Death saving throw";
-      turnText = isMyTurn ? "Roll a death save to resolve your turn." : `${current.name} needs to roll a death save.`;
+      turnText = isMyTurn ? "Roll a death save to resolve your turn." : `${currentLabel} needs to roll a death save.`;
     } else if (isDm) {
       turnClass = "turn-dm";
       turnKicker = `Round ${combat.round}`;
-      turnText = `${current.name} acts. Advance the turn when the scene is resolved.`;
+      turnText = `${currentLabel} acts. Advance the turn when the scene is resolved.`;
     } else if (isMyTurn) {
       turnClass = "turn-your";
       turnKicker = "Your turn";
@@ -866,8 +884,8 @@ export default function TableView({ session, onLeave }: Props) {
       turnClass = "turn-wait";
       turnKicker = withdrew ? "You retreated" : "Combat";
       turnText = activePlayer
-        ? `Waiting on ${activePlayer.name}…`
-        : `${current.name} is acting…`;
+        ? `Waiting on ${showPlayerNames ? currentLabel : activePlayer.name}…`
+        : `${currentLabel} is acting…`;
     }
   }
 
@@ -993,7 +1011,7 @@ export default function TableView({ session, onLeave }: Props) {
       <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} difficulty={difficulty}
         auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
         resistanceAvailable={resistanceAvailable}
-        attackerName={current?.name ?? "The monster"} isOwner disabled={combatInputDisabled}
+         attackerName={currentLabel ?? "The monster"} isOwner disabled={combatInputDisabled}
         onRespond={(input) => void respondToReaction(input)} />
     </PromptDialog>
   ) : isMyTurn && pendingAttack && current?.inspiration ? (
@@ -1013,7 +1031,7 @@ export default function TableView({ session, onLeave }: Props) {
   ) : isMyTurn && needsDeathSave && current && !pendingReaction ? (
     <PromptDialog key={combatTurn(combat).id} title="Death saving throw" error={error}
       onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
-      <p>{current.name} · {lifeLabel(lifeAtZero(current))} · d20{formatModifier(auraOfProtectionBonus(combat, current))}</p>
+      <p>{currentLabel} · {lifeLabel(lifeAtZero(current))} · d20{formatModifier(auraOfProtectionBonus(combat, current))}</p>
       <button className="primary-button" type="button" disabled={combatInputDisabled}
         onClick={() => void takeCombatAction({
           kind: "death-save", turnId: combatTurn(combat).id,
@@ -1391,10 +1409,10 @@ export default function TableView({ session, onLeave }: Props) {
     />
   );
   const hostCombatAttention = pendingReaction
-    ? `${reactionTarget?.name ?? "A combatant"} · ${pendingReaction.kind === "save" ? "saving throw pending" : "reaction pending"}`
-    : pendingAttack ? `${current?.name ?? "The attacker"} · ${pendingAttack.damage ? "damage roll pending" : "Bardic Inspiration choice pending"}`
-    : proposal ? `${current?.name ?? "A player"} · ruling needed`
-    : current ? `${current.name} is acting in round ${combat?.round}.` : null;
+    ? `${reactionTargetLabel ?? "A combatant"} · ${pendingReaction.kind === "save" ? "saving throw pending" : "reaction pending"}`
+    : pendingAttack ? `${currentLabel ?? "The attacker"} · ${pendingAttack.damage ? "damage roll pending" : "Bardic Inspiration choice pending"}`
+    : proposal ? `${currentLabel ?? "A player"} · ruling needed`
+    : current ? `${currentLabel} is acting in round ${combat?.round}.` : null;
 
   if (streamMode) {
     return (
@@ -1437,7 +1455,8 @@ export default function TableView({ session, onLeave }: Props) {
           )}
           {inLobby ? inviteCard : (
             <StreamStory key={campaignSession.storyRun} messages={state.messages}
-              combat={combat} draft={draft} playback={storyPlayback} token={session.token} footer={campaignResult}>
+               combat={combat} characterLabel={characterLabel} draft={draft} playback={storyPlayback}
+               token={session.token} footer={campaignResult}>
               {narrationControls}
             </StreamStory>
           )}
@@ -1554,9 +1573,10 @@ export default function TableView({ session, onLeave }: Props) {
         {combat && initiativePending && !paused && !resolving && (
           <section className="panel initiative-panel" aria-label="Roll initiative">
             <header className="panel-head"><h2>Roll initiative</h2></header>
-            <p role="status">Waiting for {new Intl.ListFormat().format(waitingForInitiative.map(({ name }) => name))}.</p>
+            <p role="status">Waiting for {new Intl.ListFormat().format(waitingForInitiative.map(characterLabel))}.</p>
             <div className="decision-actions">
-              {waitingForInitiative.map(({ id, name, playerId }) => {
+              {waitingForInitiative.map((hero) => {
+                const { id, playerId } = hero;
                 const own = playerId === state.me.id;
                 if (!own && (!isDm || !playerId || state.onlinePlayerIds.includes(playerId))) return null;
                 return <button key={id} type="button" className="primary-button" disabled={combatInputDisabled}
@@ -1565,7 +1585,7 @@ export default function TableView({ session, onLeave }: Props) {
                    if (own) presentRoll(rollMessage);
                  })}>
                   <DieIcon sides={20} className="roll-die-icon" />
-                   {own ? "Roll initiative" : `Roll for ${name} (offline)`}
+                   {own ? "Roll initiative" : `Roll for ${characterLabel(hero)} (offline)`}
                 </button>;
               })}
               {isDm && <button type="button" className="ghost-button" disabled={combatInputDisabled}
@@ -1636,7 +1656,7 @@ export default function TableView({ session, onLeave }: Props) {
                 auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
                 resistanceAvailable={resistanceAvailable}
                 difficulty={difficulty}
-                attackerName={current?.name ?? "The monster"}
+                 attackerName={currentLabel ?? "The monster"}
                 isOwner={ownsReaction}
                 disabled={paused || resolving || busy}
                 onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))}
@@ -1644,7 +1664,7 @@ export default function TableView({ session, onLeave }: Props) {
             )}
             {!narrating && combat && isDm && pendingAttack && !pendingAttack.damage && (
               <div className="combat-actions">
-                <p>{current?.name} rolled {pendingAttack.attack.total} and can spend Bardic Inspiration.</p>
+                 <p>{currentLabel} rolled {pendingAttack.attack.total} and can spend Bardic Inspiration.</p>
                 <button className="ghost-button" type="button" disabled={paused || resolving || busy}
                   onClick={() => void runControl(() => api.combatAction(session.token, {
                     kind: "finish-inspired-attack", turnId: combatTurn(combat).id, id: pendingAttack.id, spend: false,
@@ -1658,7 +1678,7 @@ export default function TableView({ session, onLeave }: Props) {
               <CombatRulingPanel
                 key={proposal.id}
                 proposal={proposal}
-                actorName={current.name}
+                 actorName={characterLabel(current)}
                 targets={combat.combatants.filter(({ hp, withdrawn }) => hp > 0 && !withdrawn)}
                 disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
                 onResolve={(input) => void runControl(() => api.combatRuling(session.token, input))}
@@ -1823,6 +1843,7 @@ export default function TableView({ session, onLeave }: Props) {
                 <CombatTracker
                   combat={combat}
                   players={state.players}
+                  characterLabel={showPlayerNames ? characterLabel : undefined}
                   isDm={isDm}
                   viewerId={state.me.id}
                   busy={busy || paused || resolving}
@@ -1847,6 +1868,28 @@ export default function TableView({ session, onLeave }: Props) {
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
           <AppearanceSettings canStream={isDm} />
+          <section className="panel">
+            <header className="panel-head"><h2>Character names</h2></header>
+            <label className="field">
+              <span>Show player names beside character names</span>
+              <select value={showPlayerNames ? "on" : "off"} aria-describedby="character-names-help"
+                onChange={(event) => {
+                  const enabled = event.target.value === "on";
+                  setShowPlayerNames(enabled);
+                  try {
+                    localStorage.setItem(showPlayerNamesKey, enabled ? "on" : "off");
+                  } catch {
+                    // The setting still applies for this visit.
+                  }
+                }}>
+                <option value="off">Character name</option>
+                <option value="on">Character name (Player name)</option>
+              </select>
+            </label>
+            <p id="character-names-help" className="muted small">
+              Adds the player’s table name to party and turn labels in this browser. Narration is unchanged.
+            </p>
+          </section>
           {isDm && (
             <section className="panel">
               <header className="panel-head"><h2>Campaign difficulty</h2></header>
@@ -2292,6 +2335,7 @@ export default function TableView({ session, onLeave }: Props) {
             <PartyPanel
               characters={state.characters}
               players={state.players}
+              characterLabel={showPlayerNames ? characterLabel : undefined}
               activeCombatantId={current?.id ?? null}
               waitingPlayerIds={decision?.waitingPlayerIds}
               myPlayerId={state.me.id}

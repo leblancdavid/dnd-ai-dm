@@ -4,6 +4,7 @@ import { CharacterProfileDetails } from "./CharacterProfile";
 interface Props {
   characters: Character[];
   players: Player[];
+  characterLabel?: (character: Character) => string;
   activeCombatantId?: string | null;
   waitingPlayerIds?: string[];
   myPlayerId?: string;
@@ -23,6 +24,7 @@ function ownerOf(character: Character, players: Player[]): Player | null {
 export default function PartyPanel({
   characters,
   players,
+  characterLabel,
   activeCombatantId,
   waitingPlayerIds,
   myPlayerId,
@@ -47,6 +49,12 @@ export default function PartyPanel({
       {characters.map((character) => {
         const owner = ownerOf(character, players);
         const active = activeCombatantId === character.id;
+        const status = [
+          owner ? (characterLabel ? null : owner.name) : "Unclaimed",
+          active ? "acting now" : null,
+          character.hp === 0 ? "down" : null,
+        ].filter(Boolean).join(" · ");
+        const awaitingResponse = owner && waitingPlayerIds?.includes(owner.id);
         const canClaim = !character.playerId && Boolean(onClaim);
         const canEdit = isDm && Boolean(onEdit);
         const canRemove =
@@ -64,7 +72,7 @@ export default function PartyPanel({
             }${owner?.id === myPlayerId ? " party-mine" : ""}`}
           >
             <div className="party-line">
-              <strong>{character.name}</strong>
+              <strong>{characterLabel?.(character) ?? character.name}</strong>
               <span className="party-hp">
                 {character.hp}/{character.maxHp}
               </span>
@@ -72,14 +80,12 @@ export default function PartyPanel({
             <div className="hp-track" aria-hidden="true">
               <span style={{ width: `${hpPercent}%` }} />
             </div>
-            <p className="party-meta">
-              {owner ? owner.name : "Unclaimed"}
-              {active ? " · acting now" : ""}
-              {character.hp === 0 ? " · down" : ""}
-              {owner && waitingPlayerIds?.includes(owner.id) && (
-                <> · <span className="party-response-pending">Awaiting response</span></>
-              )}
-            </p>
+            {(status || awaitingResponse) && (
+              <p className="party-meta">
+                {status}
+                {awaitingResponse && <>{status && " · "}<span className="party-response-pending">Awaiting response</span></>}
+              </p>
+            )}
             <CharacterProfileDetails profile={character.profile} />
             {(canClaim || canEdit || canRemove) && (
               <div className="party-actions">
