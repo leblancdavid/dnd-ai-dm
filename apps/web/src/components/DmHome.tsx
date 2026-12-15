@@ -206,18 +206,23 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
             {sessions.map((session) => (
               <li key={session.campaignId} className="campaign-card">
                 <div className="campaign-card-head">
-                  <span className="eyebrow">Hosted by {session.playerName}</span>
-                  <button
-                    type="button"
-                    className="code-pill"
-                    onClick={() => void copyCode(session)}
-                    title="Copy the join code"
-                  >
-                    {session.joinCode}
-                    <span>{copiedId === session.campaignId ? "copied" : "copy"}</span>
-                  </button>
+                  <div className="campaign-card-title">
+                    <p className="eyebrow">Hosted by {session.playerName}</p>
+                    <h2>{session.campaignName}</h2>
+                  </div>
+                  <div className="campaign-card-code">
+                    <span className="eyebrow">Table code</span>
+                    <button
+                      type="button"
+                      className="code-pill"
+                      onClick={() => void copyCode(session)}
+                      aria-label={`Copy table code ${session.joinCode}`}
+                    >
+                      {session.joinCode}
+                      <span role="status">{copiedId === session.campaignId ? "Copied" : "Copy"}</span>
+                    </button>
+                  </div>
                 </div>
-                <h2>{session.campaignName}</h2>
                 <p className="campaign-card-meta">
                   Last opened {timeAgo(session.updatedAt)}
                 </p>
@@ -240,7 +245,7 @@ export default function DmHome({ onNew, onOpen, onBack }: Props) {
                   </button>
                   <button
                     type="button"
-                    className="ghost-button"
+                    className="ghost-button campaign-card-forget"
                     onClick={() => forget(session.token)}
                   >
                     Forget on this device

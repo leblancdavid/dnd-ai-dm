@@ -218,7 +218,7 @@ export default function StoryStream({
                 </header>
               ) : (
                 <header className="message-meta story-byline">
-                  <span className="dm-sigil" aria-hidden="true">20</span>
+                  <span className="dm-sigil" aria-hidden="true" />
                   <span className="message-author">Dungeon Master</span>
                   {message.privateTo && <span>Secret</span>}
                   <time>{formatClock(message.createdAt)}</time>
@@ -280,9 +280,7 @@ export default function StoryStream({
       {draft && hasDraftContent && (
         <article className="message message-dm message-draft" data-message-id={draft.messageId}>
           <header className="message-meta story-byline">
-            <span className="dm-sigil" aria-hidden="true">
-              20
-            </span>
+            <span className="dm-sigil" aria-hidden="true" />
             <span className="message-author">Dungeon Master</span>
             <span className="writing">writing…</span>
           </header>

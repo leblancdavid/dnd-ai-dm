@@ -37,9 +37,12 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
   };
 
   return (
-    <section className="panel" aria-labelledby="decision-question" hidden={hidden}>
+    <section className="panel decision-card" aria-labelledby="decision-question" hidden={hidden}>
       <div className="decision-question-row">
-        <h2 id="decision-question" className="decision-question" tabIndex={-1}>{decision.question}</h2>
+        <div>
+          <p className="eyebrow">Your decision</p>
+          <h2 id="decision-question" className="decision-question" tabIndex={-1}>{decision.question}</h2>
+        </div>
         <button type="button" className={`ghost-button icon-toggle${secret ? " active" : ""}`}
           aria-label="Send action privately to the DM" aria-pressed={secret}
           disabled={sending || !canAnswer} onClick={() => setSecret(!secret)}>
@@ -54,24 +57,23 @@ export default function DecisionPrompt({ decision, character, hidden, secondsLef
         </button>
       </div>
       {secondsLeft != null && (
-        <p><DecisionCountdown seconds={secondsLeft} paused={Boolean(decision.timer && "remainingMs" in decision.timer)} /></p>
+        <p className="decision-timer"><DecisionCountdown seconds={secondsLeft} paused={Boolean(decision.timer && "remainingMs" in decision.timer)} /></p>
       )}
       {secret && <p className="muted small">Your action will go privately to the DM.</p>}
-      <div className="decision-options">
+      {decision.suggestions.length > 0 && <div className="decision-options">
         {decision.suggestions.map((suggestion, index) => (
           <button key={index} type="button" className="ghost-button" disabled={sending || !canAnswer}
             onClick={() => void submit({ kind: "suggestion", index })}>
-            {suggestion}
+            <span>{suggestion}</span><span className="decision-option-arrow" aria-hidden="true">→</span>
           </button>
         ))}
-      </div>
-      <div className="decision-actions">
-        {!draft && (
-          <button type="button" className="ghost-button" disabled={sending || !canAnswer} onClick={() => startDraft("")}>
-            Choose my own action
-          </button>
-        )}
-      </div>
+      </div>}
+      {!draft && (
+        <div className="decision-actions">
+          <button type="button" className="ghost-button decision-custom" disabled={sending || !canAnswer}
+            onClick={() => startDraft("")}>Choose my own action</button>
+        </div>
+      )}
       {character && character.hp > 0 && (
         <CharacterActionMenu key={character.id} character={character} disabled={sending || !canAnswer} onChoose={startDraft} />
       )}

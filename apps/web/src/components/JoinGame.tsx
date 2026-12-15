@@ -107,23 +107,6 @@ export default function JoinGame({ onJoined, onBack }: Props) {
           </label>
 
           <label className="field">
-            <span>Seat recovery (optional)</span>
-            <p className="muted small">
-              Use your 6-character recovery code to reclaim an existing seat if
-              you can’t resume it from your saved seats.
-            </p>
-            <input
-              className="code-input"
-              placeholder="ABCDEF"
-              maxLength={16}
-              autoCapitalize="characters"
-              autoComplete="off"
-              value={seatCode}
-              onChange={(event) => setSeatCode(event.target.value.toUpperCase())}
-            />
-          </label>
-
-          <label className="field">
             <span>Your name</span>
             <input
               value={name}
@@ -133,6 +116,26 @@ export default function JoinGame({ onJoined, onBack }: Props) {
               required
             />
           </label>
+
+          <details className="seat-recovery">
+            <summary>{seatCode.trim() ? "Recovery code entered" : "Recover an existing seat"}</summary>
+            <p className="muted small" id="seat-recovery-help">
+              If you can’t resume from Saved seats, use your 6-character recovery code to reclaim your seat.
+            </p>
+            <label className="field">
+              <span>Seat recovery code</span>
+              <input
+                className="code-input"
+                placeholder="ABCDEF"
+                maxLength={16}
+                autoCapitalize="characters"
+                autoComplete="off"
+                aria-describedby="seat-recovery-help"
+                value={seatCode}
+                onChange={(event) => setSeatCode(event.target.value.toUpperCase())}
+              />
+            </label>
+          </details>
 
           {error && <p className="form-error">{error}</p>}
 
@@ -146,8 +149,10 @@ export default function JoinGame({ onJoined, onBack }: Props) {
         </form>
 
         <section className="form-card resume-card">
-          <p className="eyebrow">On this device</p>
-          <h2>Saved seats</h2>
+          <div className="resume-card-heading">
+            <p className="eyebrow">On this device</p>
+            <h2>Saved seats</h2>
+          </div>
           {sessions.length === 0 ? (
             <p className="muted">
               No saved seats yet. After joining, you can resume your seat here
