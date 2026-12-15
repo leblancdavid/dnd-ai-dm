@@ -1614,6 +1614,7 @@ export function buildTools(
             const castSpell = SPELLS[castKey];
             const readyTrigger = options?.readySpell?.trigger;
             const readyDistance = options?.readySpell?.enemyTurnWithinFeet;
+            const readyEntryDistance = options?.readySpell?.enemyEntersWithinFeet;
             const released = options?.releasedSpell;
             const castVerb = released ? "releases" : "casts";
             if ((readyTrigger || released) && (wishDuplicate || !ReadiedSpellKeySchema.safeParse(spellKey).success)) {
@@ -1677,7 +1678,7 @@ export function buildTools(
            if ((readyTrigger || released) && (!combat || !spellcaster || !character.playerId || combat.timeStop)) {
              return fail("Readied spells require an eligible player hero in combat outside stopped time.");
            }
-           if (readyDistance && (!combat?.layout || !spellcaster?.zoneId)) {
+           if ((readyDistance || readyEntryDistance) && (!combat?.layout || !spellcaster?.zoneId)) {
              return fail("Automatic Ready triggers require a position on the encounter map.");
            }
            if (dispelAreaInput && ((spell.key !== "dispel_magic" && spell.key !== "disintegrate") || !combat || targetId || targetIds || zoneId)) {
@@ -1911,7 +1912,8 @@ export function buildTools(
          if (readyTrigger && combat && spellcaster && spentTurn) {
            const offered = !options?.counteredCast && offerCounterspellPrompt(combat, spellcaster, {
              spell: spellKey, slotLevel: slotUsed, spellTargetId: character.id,
-             heroCast: { targetIds: [character.id], readyTrigger, readyEnemyTurnWithinFeet: readyDistance },
+             heroCast: { targetIds: [character.id], readyTrigger, readyEnemyTurnWithinFeet: readyDistance,
+               readyEnemyEntersWithinFeet: readyEntryDistance },
            }, (candidate) => {
              const observer = findCharacter(candidate.id);
              return Boolean(observer?.playerId && counterspellSlots(observer).length);
@@ -1925,6 +1927,7 @@ export function buildTools(
              id: randomId(), spell: ReadiedSpellKeySchema.parse(spellKey), targetId: character.id,
              expiresRound: combat.round + 1, saveModifier: savingThrowModifier(character, "con", spellcaster),
              slotLevel: slotUsed || undefined, readiedTrigger: readyTrigger, readiedEnemyTurnWithinFeet: readyDistance,
+             readiedEnemyEntersWithinFeet: readyEntryDistance,
            };
            const actor = revealCombatant(breakInvisibility({ ...spellcaster, concentration }));
            ctx.saveCombat(reconcileSpellConditions({ ...combat, turn: spentTurn, combatants: combat.combatants.map((entry) =>

@@ -1736,7 +1736,7 @@ export default function TableView({ session, onLeave }: Props) {
                     const action = held ? `holds ${SPELLS[held.spell].name}` : actor.readiedMove ? "readies movement" : "readies an attack";
                     return <div key={actor.id}>
                       <p>{actor.name} {action}: {ready.trigger}</p>
-                      {ready.enemyTurnWithinFeet ? <p className="small">Automatic trigger</p> : <button type="button" className="ghost-button"
+                      {ready.enemyTurnWithinFeet || ready.enemyEntersWithinFeet ? <p className="small">Automatic trigger</p> : <button type="button" className="ghost-button"
                         disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack || combat.timeStop || proposal) ||
                           !(held ? canReleaseReadiedSpell(combat, actor) : canReact(actor))}
                        onClick={() => void runControl(() => api.confirmReadyTrigger(session.token, actor.id))}>

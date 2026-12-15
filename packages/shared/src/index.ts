@@ -481,10 +481,15 @@ export const ReadyTriggerSchema = z.string().trim().min(1).max(200);
 export const ReadyEnemyDistanceSchema = z.number().int().min(5).max(120);
 export const ReadyPreparationSchema = z.object({
   trigger: ReadyTriggerSchema, enemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
+  enemyEntersWithinFeet: ReadyEnemyDistanceSchema.optional(),
 });
 export type ReadyPreparation = z.infer<typeof ReadyPreparationSchema>;
 export function readyEnemyTurnDescription(feet: number) {
   return `A visible enemy starts its turn within ${feet} feet`;
+}
+export function readyTriggerDescription({ trigger, enemyTurnWithinFeet, enemyEntersWithinFeet }: ReadyPreparation) {
+  if (enemyEntersWithinFeet) return `A visible enemy moves within ${enemyEntersWithinFeet} feet`;
+  return enemyTurnWithinFeet ? readyEnemyTurnDescription(enemyTurnWithinFeet) : trigger;
 }
 export const ReadiedSpellKeySchema = z.enum([
   "acid_arrow", "chill_touch", "fire_bolt", "guiding_bolt", "inflict_wounds", "ray_of_frost", "shocking_grasp",
@@ -514,6 +519,7 @@ export const CombatConcentrationSchema = z.object({
   slotLevel: z.number().int().min(1).max(9).optional(),
   readiedTrigger: ReadyTriggerSchema.optional(),
   readiedEnemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
+  readiedEnemyEntersWithinFeet: ReadyEnemyDistanceSchema.optional(),
   energyType: EnergyDamageTypeSchema.optional(),
   directionZoneId: lightZoneId.optional(),
   hand: z.object({
@@ -632,6 +638,7 @@ const HeroCounterspellCastSchema = z.object({
   interactive: z.literal(true).optional(),
   readyTrigger: ReadyTriggerSchema.optional(),
   readyEnemyTurnWithinFeet: ReadyEnemyDistanceSchema.optional(),
+  readyEnemyEntersWithinFeet: ReadyEnemyDistanceSchema.optional(),
 });
 export type HeroCounterspellCast = z.infer<typeof HeroCounterspellCastSchema>;
 export const FallingCreaturesSchema = z.array(z.object({
@@ -698,19 +705,20 @@ export const PendingCounterspellSchema = CounterspellPromptSchema.extend({
 });
 export type PendingCounterspell = z.infer<typeof PendingCounterspellSchema>;
 
+const AutomaticReadySchema = z.union([z.literal(true), z.literal("enemy-entered-range")]);
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
    PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
-     kind: z.literal("ready-attack"), automatic: z.literal(true).optional(),
+     kind: z.literal("ready-attack"), automatic: AutomaticReadySchema.optional(),
    }),
    PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
-     kind: z.literal("ready-move"), automatic: z.literal(true).optional(),
+     kind: z.literal("ready-move"), automatic: AutomaticReadySchema.optional(),
    }),
    PendingShieldReactionSchema.pick({ id: true, targetId: true }).extend({
-     kind: z.literal("ready-spell"), automatic: z.literal(true).optional(),
+     kind: z.literal("ready-spell"), automatic: AutomaticReadySchema.optional(),
    }),
    HellishRebukePromptSchema,
    FeatherFallPromptSchema,
@@ -1287,6 +1295,7 @@ export const CombatTurnSchema = z.object({
   opportunityDestination: z.string().min(1).max(80).optional(),
   opportunityPassed: z.array(z.string().min(1).max(200)).optional(),
   readyQueue: z.array(combatTargetId).min(1).max(100).optional(),
+  readyQueueFromMovement: z.literal(true).optional(),
   turnedUndeadFlight: z.literal(true).optional(),
   monsterAttacks: z.number().int().positive().optional(),
   monsterAttackLimit: z.number().int().min(1).max(4).optional(),

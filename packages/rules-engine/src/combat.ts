@@ -1369,7 +1369,7 @@ function finishOpeningTurn(state: CombatState, rng: Rng): TurnAdvanceResult {
   const next = updateHiding(controlled ? resolveControlTurn(state, controlled, rng) : state);
   const nextOutcome = combatOutcome(next);
   const readyQueue = nextOutcome === "ongoing" && next.turn
-    ? next.combatants.filter((actor) => canTriggerReadyOnEnemyTurn(next, actor)).map(({ id }) => id) : [];
+    ? next.combatants.filter((actor) => canTriggerAutomaticReady(next, actor)).map(({ id }) => id) : [];
   return {
     state: nextOutcome !== "ongoing" ? { ...next, active: false }
       : next.turn && readyQueue.length ? offerQueuedReady({ ...next, turn: { ...next.turn, readyQueue } }) : next,
@@ -1383,34 +1383,51 @@ export function readiedAction(actor: Combatant) {
   if (actor.concentration?.readiedTrigger) return {
     kind: "ready-spell" as const, trigger: actor.concentration.readiedTrigger,
     enemyTurnWithinFeet: actor.concentration.readiedEnemyTurnWithinFeet,
+    enemyEntersWithinFeet: actor.concentration.readiedEnemyEntersWithinFeet,
   };
 }
 
-export function canTriggerReadyOnEnemyTurn(state: CombatState, actor: Combatant): boolean {
+export function canTriggerAutomaticReady(state: CombatState, actor: Combatant, fromMovement = false): boolean {
   const ready = readiedAction(actor);
+  const distance = fromMovement ? ready?.enemyEntersWithinFeet : ready?.enemyTurnWithinFeet;
   const enemy = currentCombatant(state);
-  if (!ready?.enemyTurnWithinFeet || !state.active || state.timeStop || !state.layout ||
+  if (!distance || !state.active || state.timeStop || !state.layout ||
     actor.kind !== "pc" || !actor.playerId || !canReact(actor) ||
-    (ready.kind === "ready-spell" && !canReleaseReadiedSpell(state, actor)) ||
-    !enemy || enemy.monsterKind === "bystander" || !canTakeCombatAction(enemy) || partySide(enemy) === partySide(actor)) return false;
-  return (encounterEffectDistance(state, actor, enemy) ?? Infinity) <= ready.enemyTurnWithinFeet && canSeeCombatant(state, actor, enemy);
+    (ready?.kind === "ready-spell" && !canReleaseReadiedSpell(state, actor)) ||
+    !enemy || enemy.monsterKind === "bystander" || partySide(enemy) === partySide(actor) ||
+    !(fromMovement ? canTakeTurn(enemy) : canTakeCombatAction(enemy))) return false;
+  const separation = fromMovement ? encounterDistance(state, actor, enemy) : encounterEffectDistance(state, actor, enemy);
+  return (separation ?? Infinity) <= distance && canSeeCombatant(state, actor, enemy);
 }
 
-/** The queue only contains reactions offered by the current initiative handoff. */
+/** The queue belongs to one turn-opening or movement event. */
 export function offerQueuedReady(state: CombatState): CombatState {
   const turn = state.turn;
   if (!turn?.readyQueue || !state.active || pendingCombatReaction(state) || turn.pendingAttack) return state;
+  const fromMovement = turn.readyQueueFromMovement;
   for (const [index, id] of turn.readyQueue.entries()) {
     const actor = state.combatants.find((entry) => entry.id === id);
     const ready = actor && readiedAction(actor);
-    if (!actor || !ready || !canTriggerReadyOnEnemyTurn(state, actor)) continue;
+    if (!actor || !ready || !canTriggerAutomaticReady(state, actor, fromMovement)) continue;
     const remaining = turn.readyQueue.slice(index + 1);
     return {
-      ...state, turn: { ...turn, readyQueue: remaining.length ? remaining : undefined },
-      pendingReaction: { id: randomId(), kind: ready.kind, targetId: id, automatic: true },
+      ...state, turn: { ...turn, readyQueue: remaining.length ? remaining : undefined,
+        readyQueueFromMovement: remaining.length ? fromMovement : undefined },
+      pendingReaction: { id: randomId(), kind: ready.kind, targetId: id, automatic: fromMovement ? "enemy-entered-range" : true },
     };
   }
-  return { ...state, turn: { ...turn, readyQueue: undefined } };
+  return { ...state, turn: { ...turn, readyQueue: undefined, readyQueueFromMovement: undefined } };
+}
+
+function offerReadyAfterMovement(before: CombatState, state: CombatState, previousEnemy: Combatant): CombatState {
+  if (!state.turn || partySide(previousEnemy)) return state;
+  const readyQueue = state.combatants.filter((actor) => {
+    const distance = readiedAction(actor)?.enemyEntersWithinFeet;
+    const previousObserver = distance && before.combatants.find(({ id }) => id === actor.id);
+    return previousObserver && distance && (encounterDistance(before, previousObserver, previousEnemy) ?? 0) > distance &&
+      canTriggerAutomaticReady(state, actor, true);
+  }).map(({ id }) => id);
+  return readyQueue.length ? offerQueuedReady({ ...state, turn: { ...state.turn, readyQueue, readyQueueFromMovement: true } }) : state;
 }
 
 function firstEligibleIndex(combatants: Combatant[], start: number): number {
@@ -1500,7 +1517,8 @@ export function removeCombatant(
   }
   if (next.turn?.readyQueue?.includes(combatantId)) {
     const readyQueue = next.turn.readyQueue.filter((id) => id !== combatantId);
-    next.turn = { ...next.turn, readyQueue: readyQueue.length ? readyQueue : undefined };
+    next.turn = { ...next.turn, readyQueue: readyQueue.length ? readyQueue : undefined,
+      readyQueueFromMovement: readyQueue.length ? next.turn.readyQueueFromMovement : undefined };
   }
   if (next.turn?.pounceTargetId === combatantId) {
     next.turn = { ...next.turn, pounceTargetId: undefined };
@@ -3247,11 +3265,11 @@ function moveMonsterAlongPaths(
     const move = moveCombatant(nextState, actor, path.zoneId);
     if (!move.ok) break;
     const crossed = applyMovementHazards(nextState, greaseOnEntry(move.state, actor, path.flying, rng).state, move.feet, path.flying, rng);
-    nextState = updateHiding(crossed.state);
+     nextState = offerReadyAfterMovement(nextState, updateHiding(crossed.state), actor);
     hazardLog.push(...crossed.events.map(({ summary }) => summary));
     actor = nextState.combatants[nextState.turnIndex];
     moved += move.feet;
-    if (actor.hp <= 0 || done(nextState, actor)) break;
+     if (pendingCombatReaction(nextState) || actor.hp <= 0 || done(nextState, actor)) break;
   }
   return { state: nextState, monster: actor, moved, hazardLog };
 }
@@ -4401,7 +4419,7 @@ export function resolveMonsterTurn(
     const inReach = (position: CombatState, monster: Combatant) => (encounterEffectDistance(position, monster, target) ?? 0) <= reach;
     const approach = inReach(state, current) ? { state, monster: current, moved: 0, hazardLog: [] } :
        approachHero(state, current, [target], inReach, offerOpportunity, rng);
-    if (approach.state.pendingReaction?.kind === "opportunity") {
+     if (pendingCombatReaction(approach.state)) {
       return { state: approach.state, outcome: "ongoing", action: null, log: [...approach.hazardLog, `${current.name} moves to follow up its charge.`].join(" ") };
     }
     if (approach.monster.hp <= 0 || !inReach(approach.state, approach.monster)) {
@@ -4556,7 +4574,10 @@ export function resolveMonsterTurn(
   const choice = approach.state === state ? initial : selectAction(approach.state, approach.monster);
   const disengaged = approach.state.turn?.disengaged && !state.turn?.disengaged;
   const aggressed = pursuit?.spent ? `${current.name} uses Aggressive. ` : "";
-  const moved = `${blink ? `${blink.log} ` : ""}${aggressed}${disengaged ? `${current.name} uses ${stats.cunningAction ? "Cunning Action" : "Nimble Escape"} to Disengage. ` : ""}${approach.moved ? `${current.name} moves ${approach.moved} ft. ` : ""}${approach.hazardLog.length ? `${approach.hazardLog.join(" ")} ` : ""}`;
+   const moved = `${blink ? `${blink.log} ` : ""}${aggressed}${disengaged ? `${current.name} uses ${stats.cunningAction ? "Cunning Action" : "Nimble Escape"} to Disengage. ` : ""}${approach.moved ? `${current.name} moves ${approach.moved} ft. ` : ""}${approach.hazardLog.length ? `${approach.hazardLog.join(" ")} ` : ""}`;
+   if (pendingCombatReaction(approach.state)) {
+     return { state: approach.state, outcome: "ongoing", action: null, log: moved.trim() || null };
+   }
   if (!choice) {
     return {
       ...advance(approach.state),
@@ -4620,7 +4641,10 @@ function resolveSummonedTurn(state: CombatState, actor: Combatant, rng: Rng, adv
     : order?.kind === "move" ? approachHero(state, actor,
       [{ ...actor, zoneId: order.zoneId }], (_, mover) => mover.zoneId === order.zoneId, undefined, rng)
     : { state, monster: actor, moved: 0, hazardLog: [] };
-  const moved = reach.moved ? `${actor.name} moves ${reach.moved} ft. ` : "";
+   const moved = reach.moved ? `${actor.name} moves ${reach.moved} ft. ` : "";
+   if (pendingCombatReaction(reach.state)) {
+     return { state: reach.state, outcome: "ongoing", action: null, log: [moved.trim(), ...reach.hazardLog].filter(Boolean).join(" ") || null };
+   }
   if (target && stats && reach.monster.hp > 0 && canStrike(reach.state, reach.monster)) {
     const strike = rollD20(stats.attackBonus + spellRollModifier(reach.state, reach.monster, rng),
       monsterAttackMode(reach.state, reach.monster, stats, target), rng);

@@ -110,7 +110,7 @@ import WishControl from "./WishControl";
 import { formSpells } from "@dnd/rules-engine";
 import { activeArcaneHand } from "@dnd/rules-engine";
 import { defensiveCastConfirmation } from "@dnd/rules-engine";
-import { ReadiedSpellKeySchema, readyEnemyTurnDescription, SustainedSpellKeySchema } from "@dnd/shared";
+import { ReadiedSpellKeySchema, readyTriggerDescription, SustainedSpellKeySchema } from "@dnd/shared";
 
 const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
 const quickCategories = categories.slice(0, 3);
@@ -240,7 +240,7 @@ export default function CombatActionsPanel({
   const [allActions, setAllActions] = useState(false);
   const [selectionId, setSelectionId] = useState("");
   const [readyTrigger, setReadyTrigger] = useState("");
-  const [readyDistance, setReadyDistance] = useState(0);
+  const [readyTiming, setReadyTiming] = useState("0");
   const [groupSelections, setGroupSelections] = useState<string[]>([]);
   const [splitTargets, setSplitTargets] = useState(false);
   const [chosenSlot, setChosenSlot] = useState(0);
@@ -374,17 +374,26 @@ export default function CombatActionsPanel({
      ? spendWeaponAttack(shove || grapple ? { ...turn, hasted: undefined } : turn, character, monkStrike, offhand) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok && turn.control?.kind !== "curse";
   const readyDisabled = disabled || !actionAvailable || Boolean(combat.timeStop);
-  const automaticReadyDistance = combat.layout && actor?.zoneId && readyDistance ? readyDistance : undefined;
-  const readyPreparation = {
-    trigger: automaticReadyDistance ? readyEnemyTurnDescription(automaticReadyDistance) : readyTrigger.trim(),
-    enemyTurnWithinFeet: automaticReadyDistance,
+  const readyOnEntry = readyTiming.startsWith("enter:");
+  const automaticReadyDistance = combat.layout && actor?.zoneId ? Number(readyOnEntry ? readyTiming.slice(6) : readyTiming) || undefined : undefined;
+  const readyTriggerSelection = {
+    trigger: readyTrigger.trim(),
+    enemyTurnWithinFeet: readyOnEntry ? undefined : automaticReadyDistance,
+    enemyEntersWithinFeet: readyOnEntry ? automaticReadyDistance : undefined,
   };
+  const readyPreparation = { ...readyTriggerSelection, trigger: readyTriggerDescription(readyTriggerSelection) };
   const readyTriggerField = <>
     {combat.layout && actor?.zoneId && <label className="field"><span>Ready trigger timing</span>
-      <select value={readyDistance} disabled={readyDisabled} onChange={(event) => setReadyDistance(Number(event.target.value))}>
+      <select value={readyTiming} disabled={readyDisabled} onChange={(event) => setReadyTiming(event.target.value)}>
         <option value={0}>Host confirms a custom trigger</option>
-        {[5, 10, 30, 60, 120].map((feet) =>
-          <option key={feet} value={feet}>Visible enemy starts its turn within {feet} ft</option>)}
+        <optgroup label="Enemy starts its turn">
+          {[5, 10, 30, 60, 120].map((feet) =>
+            <option key={feet} value={feet}>Visible enemy starts its turn within {feet} ft</option>)}
+        </optgroup>
+        <optgroup label="Enemy moves into range">
+          {[5, 10, 30, 60, 120].map((feet) =>
+            <option key={feet} value={`enter:${feet}`}>Visible enemy moves within {feet} ft</option>)}
+        </optgroup>
       </select>
     </label>}
     {!automaticReadyDistance && <label className="field"><span>Perceivable trigger</span>
