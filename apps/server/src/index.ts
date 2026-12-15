@@ -1512,6 +1512,10 @@ function offerHeroCounterspell(target: CombatState["combatants"][number]) {
 }
 
 function resolveAutomaticTurn(campaignId: string, combat: CombatState) {
+  if (combat.turn?.legendaryReadyResumeIndex !== undefined) {
+    const resumed = advanceTableTurn(campaignId, combat);
+    return { ...resumed, action: null, log: resumed.reactionLog ?? null };
+  }
   const difficulty = getCampaignPlay(campaignId).session.difficulty;
   const skipped = resolveSurprisedTurn(combat, undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
   if (skipped) return skipped;
@@ -1531,6 +1535,7 @@ async function runAutomaticTurns(campaignId: string, previousTurn?: string | nul
   const actor = initial && currentCombatant(initial);
   const handoff = initial?.active && previousTurn !== undefined && combatTurn(initial).id !== previousTurn;
   if (!opening && !pendingCombatAftermath.has(campaignId) && !handoff && !initial?.turn?.readyQueue &&
+    initial?.turn?.legendaryReadyResumeIndex === undefined &&
     actor?.kind !== "monster" && !actor?.surprised) return;
 
   const ownsTurn = !resolving.has(campaignId);
@@ -1570,8 +1575,8 @@ async function runAutomaticTurns(campaignId: string, previousTurn?: string | nul
         const playback = publishCombatAnnouncement(announcement);
         if (playback) await playback;
       }
-      if (current.kind !== "monster" && !current.surprised) return;
-      if (current.kind === "pc" && current.surprised) {
+      if (current.kind !== "monster" && !current.surprised && combat.turn?.legendaryReadyResumeIndex === undefined) return;
+      if (current.kind === "pc" && current.surprised && combat.turn?.legendaryReadyResumeIndex === undefined) {
         const character = getCharacterById(current.id);
         if (character?.playerId && canRageThroughSurprise(combat, current, character)) return;
       }
@@ -1626,6 +1631,7 @@ function removeCombatantById(
   if (!result.removed) return;
   persistCombat(campaignId, result.state);
   broadcastState(campaignId);
+  if (result.state.turn?.legendaryReadyResumeIndex !== undefined) void runAutomaticTurns(campaignId, combatTurn(combat).id);
   broadcastTurn(campaignId);
 }
 
@@ -2810,6 +2816,12 @@ function openSession(campaignId: string, play: CampaignPlay, pendingOpening: str
     resolving.delete(campaignId);
     broadcastTurn(campaignId);
   }).catch((error) => app.log.error(error, "Could not open the first decision"));
+  const restored = getCombat(campaignId);
+  if (restored?.turn?.legendaryReadyResumeIndex !== undefined && !pendingCombatReaction(restored)) {
+    const resume = () => runAutomaticTurns(campaignId, combatTurn(restored).id);
+    if (playback) void playback.then(resume).catch((error) => app.log.error(error, "Could not resume the combat handoff"));
+    else void resume();
+  }
   const [backdrop, hook] = pendingOpening.split(openingHookSeparator, 2);
   const setting = backdrop.split("**Opening scene**\n\n").at(-1);
   illustrateAutomatically(campaignId, opening.id, [setting, hook].filter(Boolean).join("\n\n"));
@@ -2897,8 +2909,8 @@ app.patch("/api/table/session", async (request, reply) => {
   if (play.session.status === "lobby") {
     if (status === "active") {
       const { pendingOpening } = play;
-      if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
-      openSession(campaignId, play, pendingOpening);
+       if (!pendingOpening) return reply.code(409).send({ error: "The opening scene is missing." });
+       openSession(campaignId, play, pendingOpening);
     }
     return playView(getCampaignPlay(campaignId), auth.player.id, auth.player.role);
   }
@@ -2939,7 +2951,8 @@ app.patch("/api/table/session", async (request, reply) => {
           decision.timer = { endsAt: Date.now() + decision.timer.remainingMs };
         }
         commitPlayUpdate(campaignId, updated, dmMessage(campaignId, `**Session ${number + 1} resumed.**\n\n${summary}`));
-         if (activeCombat?.turn?.readyQueue || activeCombat?.combatants[activeCombat.turnIndex]?.surprised) {
+         if (activeCombat?.turn?.readyQueue || activeCombat?.turn?.legendaryReadyResumeIndex !== undefined ||
+           activeCombat?.combatants[activeCombat.turnIndex]?.surprised) {
            await runAutomaticTurns(campaignId);
          }
         return playView(updated, auth.player.id, auth.player.role);
@@ -5147,6 +5160,10 @@ app.post("/api/table/combat/actions", async (request, reply) => {
   const combat = getCombat(campaignId);
   if (pendingCombatTravel(combat).length) return reply.code(409).send({ error: COMBAT_TRAVEL_PENDING });
   if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
+  if (combat?.turn?.legendaryReadyResumeIndex !== undefined) {
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    return reply.code(409).send({ error: "The turn is still resolving." });
+  }
   const actor = combat ? currentCombatant(combat) : null;
   if (!combat?.active || !actor) return reply.code(409).send({ error: "There is no active combat turn." });
   const character = getCharacterById(actor.id);
@@ -6036,7 +6053,7 @@ app.post("/api/table/advance", async (request, reply) => {
   if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (combat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const current = currentCombatant(combat);
-  if (current?.kind === "monster" || (current?.surprised && !isDying(current))) {
+  if (combat.turn?.legendaryReadyResumeIndex !== undefined || current?.kind === "monster" || (current?.surprised && !isDying(current))) {
     const result = resolveAutomaticTurn(auth.campaign.id, combat);
     if (result) persistMonsterTurn(auth.campaign.id, combat, result);
   } else if (current && isDying(current)) {

@@ -6052,6 +6052,70 @@ describe("structured combat", () => {
     assert.equal(rolls.length, 0);
   });
 
+  it("restores Ready between legendary attacks without replaying the hero's turn ending", async (t) => {
+    const { host, join, restore, react, reclaim } = await reactionTable();
+    const watcher = await join("Bri", "wizard", ["magic_missile"]);
+    const ending = await join("Ada", "wizard", ["shield"]);
+    const next = await join("Ren", "warlock", ["hellish_rebuke"]);
+    const initiative = [0.99, 0.85, 0.6, 0, 0];
+    const layout = encounterLayout("close-quarters");
+    layout.zones.push({ id: "gallery", name: "Gallery" });
+    layout.paths.push({ from: "gallery", to: "enemy", feet: 20 });
+    const combat = startCombat({ characters: [watcher.hero, ending.hero, next.hero],
+      monsters: [{ kind: "adult_black_dragon", count: 2 }], layout, rng: () => initiative.shift() ?? 0 });
+    combat.combatants[0].zoneId = "gallery";
+    combat.combatants[1].acidArrows = [1];
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const rolls: number[] = [];
+    t.mock.method(Math, "random", () => {
+      assert.ok(rolls.length, "The handoff must only roll once for each Tail and the end-of-turn damage");
+      return rolls.shift()!;
+    });
+    const act = (token: string, turnId: string, input: object) =>
+      api("POST", "/api/table/combat/actions", { token, body: { turnId, ...input } });
+    const first = combatTurn(combat).id;
+    assert.equal((await act(watcher.token, first, { kind: "ready-move", enemyAttacksWithinFeet: 30,
+      trigger: "A dragon attacks" })).status, 200);
+    assert.equal((await act(watcher.token, first, { kind: "end-turn" })).status, 200);
+    const defender = (await table(host.token)).combat!;
+    const hit = (Math.max(2, ending.hero.ac - 11) - 0.5) / 20;
+    rolls.push(0, hit);
+    assert.equal((await act(ending.token, combatTurn(defender).id, { kind: "end-turn" })).status, 200);
+    const shield = (await settled(host.token)).combat?.pendingShield;
+    assert.ok(shield?.legendaryAttack);
+    assert.equal((await react(ending.token, shield.id, { response: "cast", slotLevel: 1 })).status, 200);
+    const firstTail = (await settled(host.token)).combat!;
+    assert.equal(firstTail.pendingReaction?.kind, "ready-move");
+    assert.equal(firstTail.pendingReaction.automatic, "enemy-finished-attack");
+    assert.equal(firstTail.pendingReaction.triggerSourceId, firstTail.combatants[3].id);
+    assert.equal(firstTail.turn?.legendaryReadyResumeIndex, 4);
+    assert.equal(firstTail.combatants[1].hp, ending.hero.hp - 1);
+    const copy = await restore();
+    const saved = copy.state.combat?.pendingReaction;
+    assert.equal(saved?.kind, "ready-move");
+    assert.equal(saved.triggerSourceId, copy.state.combat?.combatants[3].id);
+    assert.notEqual(saved.triggerSourceId, firstTail.pendingReaction.triggerSourceId);
+    await startSession(copy.token);
+    rolls.push(0);
+    assert.equal((await react(copy.token, saved.id, { response: "pass" })).status, 200);
+    const secondTail = (await settled(copy.token)).combat!;
+    assert.equal(secondTail.pendingReaction?.kind, "ready-move");
+    assert.equal(secondTail.pendingReaction.triggerSourceId, secondTail.combatants[4].id);
+    assert.equal(secondTail.turn?.id, copy.state.combat?.turn?.id);
+    const moved = await react(await reclaim(copy, "Bri"), secondTail.pendingReaction.id, { response: "ready-move", zoneId: "enemy" });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    const after = (await settled(copy.token)).combat!;
+    assert.equal(after.turnIndex, 2);
+    assert.equal(after.combatants[0].zoneId, "enemy");
+    assert.equal(after.combatants[0].reactionSpent, true);
+    assert.equal(after.combatants[1].hp, ending.hero.hp - 1);
+    assert.deepEqual(after.combatants.slice(3).map(({ legendaryActionsSpent }) => legendaryActionsSpent), [1, 1]);
+    assert.equal(after.pendingReaction, undefined);
+    assert.equal(after.turn?.legendaryReadyResumeIndex, undefined);
+    assert.equal(rolls.length, 0);
+  });
+
   it("queues Shield in initiative order for split player Magic Missile and restores the allocations", async (t) => {
     const { host, join, restore, react } = await reactionTable();
     const caster = await join("Ada", "wizard", ["magic_missile"]);

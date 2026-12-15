@@ -775,10 +775,15 @@ function hasValidLinks(archive: Archive): boolean {
       shape.expiresRound < combat.round;
   })) return false;
 
-   const spellCaster = combat?.combatants[combat.turnIndex];
+   const activeCombatant = combat?.combatants[combat.turnIndex];
    const spellBudget = combat?.turn;
-   const spentMonsterSpell = spellCaster?.kind === "monster" && Boolean(monsterStats(spellCaster)?.spellcasting) &&
+   const spentMonsterSpell = activeCombatant?.kind === "monster" && Boolean(monsterStats(activeCombatant)?.spellcasting) &&
      (spellBudget?.action === "cantrip" || spellBudget?.action === "leveled-spell" || spellBudget?.bonusSpell === true);
+   const legendaryResumeIndex = combat?.turn?.legendaryReadyResumeIndex;
+   const lastLegendaryAttacker = legendaryResumeIndex !== undefined ? combat?.combatants[legendaryResumeIndex - 1] : undefined;
+   const legendaryReadySourceId = lastLegendaryAttacker?.legendaryActionsSpent && monsterStats(lastLegendaryAttacker)?.legendaryAttack
+     ? lastLegendaryAttacker.id : undefined;
+   const normalAttackReady = activeCombatant?.kind === "monster" && (combat?.turn?.monsterAttacks || combat?.turn?.finishAfterAttackReady);
    const outerReaction = pendingCombatReaction(combat);
    if (combat?.pendingShield && combat.pendingReaction) return false;
    const counterspell = outerReaction?.kind === "counterspell" ? outerReaction : undefined;
@@ -869,15 +874,16 @@ function hasValidLinks(archive: Archive): boolean {
        reaction.falling.some(({ targetId }) => !combat.combatants.some(({ id, withdrawn }) => id === targetId && !withdrawn))) return false;
      } else if (combat && (reaction?.kind === "ready-attack" || reaction?.kind === "ready-move" || reaction?.kind === "ready-spell")) {
       const actor = combat.combatants.find(({ id }) => id === reaction.targetId);
-      const ready = actor && readiedAction(actor);
-      const fromMovement = reaction.automatic === "enemy-entered-range";
+       const ready = actor && readiedAction(actor);
+       const fromMovement = reaction.automatic === "enemy-entered-range";
+       const fromLegendary = reaction.automatic === "enemy-finished-attack" && reaction.triggerSourceId &&
+         reaction.triggerSourceId === legendaryReadySourceId;
       if (!combat.active || combat.timeStop || actor?.kind !== "pc" || !actor.playerId || !canReact(actor) ||
         ready?.kind !== reaction.kind || (reaction.kind === "ready-spell" && !canReleaseReadiedSpell(combat, actor)) ||
         reaction.automatic !== automaticReadyTrigger(ready) ||
-        (reaction.triggerSourceId && !fromMovement) ||
+        (reaction.triggerSourceId && !fromMovement && !fromLegendary) ||
         (reaction.automatic === "enemy-finished-spell" && !spentMonsterSpell) ||
-        (reaction.automatic === "enemy-finished-attack" && (spellCaster?.kind !== "monster" ||
-          (!combat.turn?.monsterAttacks && !combat.turn?.finishAfterAttackReady))) ||
+        (reaction.automatic === "enemy-finished-attack" && !fromLegendary && !normalAttackReady) ||
         (reaction.automatic && !canTriggerAutomaticReady(combat, actor, reaction.automatic, reaction.triggerSourceId))) return false;
     } else if (combat && reaction?.kind === "save") {
     if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
@@ -1061,11 +1067,14 @@ function hasValidLinks(archive: Archive): boolean {
      (Boolean(turn.readyQueueFromSpell) !== (outerReaction.automatic === "enemy-finished-spell") ||
        Boolean(turn.readyQueueFromAttack) !== (outerReaction.automatic === "enemy-finished-attack"))) return false;
    if (turn?.readyQueueFromMovement && (!turn.readyQueue || readySource?.kind !== "monster")) return false;
-   if (turn?.readyQueueSourceId && !turn.readyQueueFromMovement) return false;
+   const legendaryReadyQueue = turn?.readyQueueFromAttack && turn.readyQueueSourceId && turn.readyQueueSourceId === legendaryReadySourceId;
+   if (turn?.readyQueueSourceId && !turn.readyQueueFromMovement && !legendaryReadyQueue) return false;
    if (turn?.readyQueueFromSpell && (!turn.readyQueue || turn.readyQueueFromMovement || !spentMonsterSpell)) return false;
    if (turn?.finishAfterSpellReady && (!combat?.active || turn.finishAfterTeleport || !spentMonsterSpell)) return false;
    if (turn?.readyQueueFromAttack && (!turn.readyQueue || turn.readyQueueFromMovement || turn.readyQueueFromSpell ||
-     current?.kind !== "monster" || (!turn.monsterAttacks && !turn.finishAfterAttackReady))) return false;
+     (!normalAttackReady && !legendaryReadyQueue))) return false;
+   if (legendaryResumeIndex !== undefined && (!combat?.active || !combat.layout || current?.kind !== "pc" ||
+     legendaryResumeIndex > combat.combatants.length || turn?.readyQueueFromMovement || turn?.readyQueueFromSpell)) return false;
    if (turn?.finishAfterAttackReady && (!combat?.active || current?.kind !== "monster" ||
      turn.finishAfterTeleport || turn.finishAfterSpellReady)) return false;
    if (turn?.finishAfterTeleport && (!combat?.active || current?.kind !== "monster" || !current.teleportSpent ||

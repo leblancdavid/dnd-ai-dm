@@ -243,7 +243,7 @@ export function currentCombatant(state: CombatState): Combatant | null {
 
 export function pendingCombatTravel(state: CombatState | null | undefined) {
   if (!state?.active || !state.travel || awaitingInitiative(state) || pendingCombatReaction(state) ||
-    state.turn?.pendingAttack) return [];
+    state.turn?.pendingAttack || state.turn?.legendaryReadyResumeIndex !== undefined) return [];
   return state.travel.filter(({ aware, actedRound }) => aware && actedRound < state.round);
 }
 
@@ -251,8 +251,14 @@ export function joinCombat(state: CombatState, character: Character, rng: Rng = 
   const actor = heroCombatant(character, rollHeroInitiative(character, rng).total, state.layout);
   const combatants = sortByInitiative([...state.combatants, actor]);
   const current = currentCombatant(state);
+  const turn = state.turn;
+  const resumeIndex = turn?.legendaryReadyResumeIndex;
+  const insertion = combatants.indexOf(actor);
   // Preserve the current turn. If the arrival's initiative has passed, they act next round.
-  return { ...state, combatants, turnIndex: combatants.findIndex(({ id }) => id === current?.id) };
+  return { ...state, combatants, turnIndex: combatants.findIndex(({ id }) => id === current?.id),
+    ...(turn && resumeIndex !== undefined && insertion < resumeIndex && {
+      turn: { ...turn, legendaryReadyResumeIndex: resumeIndex + 1 },
+    }) };
 }
 
 export type CombatOutcome = "victory" | "defeat" | "retreat" | "ongoing";
@@ -1179,6 +1185,13 @@ export function advanceTurn(
     return { state, outcome: "ongoing" };
   }
 
+  if (state.turn?.legendaryReadyResumeIndex !== undefined) {
+    const queued = offerQueuedReady(state);
+    if (pendingCombatReaction(queued)) return { state: queued, outcome: "ongoing" };
+    const resumed = { ...queued, turn: { ...queued.turn!, legendaryReadyResumeIndex: undefined } };
+    return finishTurnHandoff(resumed, rng, difficulty, heroSaveModifier, offerReaction, offerDamage, state.turn.legendaryReadyResumeIndex);
+  }
+
   state = reconcileDefensiveMagic(state, rng);
   const outcome = combatOutcome(state);
   if (outcome !== "ongoing") return { state: { ...state, active: false }, outcome };
@@ -1312,9 +1325,11 @@ function expireEndingTurn(state: CombatState, index: number, round: number): Com
 
 function finishTurnHandoff(
   state: CombatState, rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
-  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer, afterAttackerId?: string,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer, resumeIndex = 0,
 ): TurnAdvanceResult {
-  const legendary = resolveLegendaryAttacks(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage, afterAttackerId);
+  const outcome = combatOutcome(state);
+  if (outcome !== "ongoing") return { state: { ...state, active: false }, outcome };
+  const legendary = resolveLegendaryAttacks(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage, resumeIndex);
   const events = legendary.attacks.length ? { legendaryAttacks: legendary.attacks } : {};
   if (pendingCombatReaction(legendary.state)) {
     return { state: legendary.state, outcome: "ongoing", ...events, reactionLog: legendary.reactionLog };
@@ -1550,6 +1565,9 @@ export function removeCombatant(
       readyQueueFromAttack: readyQueue.length ? next.turn.readyQueueFromAttack : undefined,
       readyQueueSourceId: readyQueue.length ? next.turn.readyQueueSourceId : undefined };
   }
+  if (next.turn?.legendaryReadyResumeIndex !== undefined && index < next.turn.legendaryReadyResumeIndex) {
+    next.turn = { ...next.turn, legendaryReadyResumeIndex: next.turn.legendaryReadyResumeIndex - 1 };
+  }
   if (next.turn?.pounceTargetId === combatantId) {
     next.turn = { ...next.turn, pounceTargetId: undefined };
   }
@@ -1678,14 +1696,13 @@ interface LegendaryAttackResult {
 function resolveLegendaryAttacks(
   state: CombatState, rng: Rng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
-  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer, afterAttackerId?: string,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer, resumeIndex = 0,
 ) {
   const attacks: LegendaryAttackResult[] = [];
   const ending = currentCombatant(state);
   if (ending?.kind !== "pc" || !canTakeTurn(ending)) return { state, attacks };
   let next = state;
-  const first = afterAttackerId ? state.combatants.findIndex(({ id }) => id === afterAttackerId) + 1 : 0;
-  for (let index = first; index < next.combatants.length; index++) {
+  for (let index = resumeIndex; index < next.combatants.length; index++) {
     const monster = next.combatants[index];
     const target = currentCombatant(next);
     if (!target || !canTakeTurn(target)) break;
@@ -1707,11 +1724,20 @@ function resolveLegendaryAttacks(
     const pending = !image && offerAttackReaction(next, monster, target, rolled, offerReaction, { legendaryAttack: true });
     if (pending) return { state: pending.state, attacks, reactionLog: pending.log ?? undefined };
     const hit = finishLegendaryAttack(next, monster, target, weapon, rolled, rng, difficulty, heroSaveModifier, offerDamage, false, image);
-    next = hit.state;
+    next = offerReadyAfterLegendaryAttack(hit.state, monster.id, index + 1);
     attacks.push(hit.result);
     if (pendingCombatReaction(next)) break;
   }
   return { state: next, attacks };
+}
+
+function offerReadyAfterLegendaryAttack(state: CombatState, attackerId: string, resumeIndex: number): CombatState {
+  if (!state.turn || pendingCombatReaction(state) || combatOutcome(state) !== "ongoing") return state;
+  const readyQueue = state.combatants.filter((actor) =>
+    canTriggerAutomaticReady(state, actor, "enemy-finished-attack", attackerId)).map(({ id }) => id);
+  if (!readyQueue.length) return state;
+  return offerQueuedReady({ ...state, turn: { ...state.turn, readyQueue, readyQueueFromAttack: true,
+    readyQueueSourceId: attackerId, legendaryReadyResumeIndex: resumeIndex } });
 }
 
 function finishLegendaryAttack(
@@ -4923,7 +4949,10 @@ export function resumeLegendaryTurn(
   state: CombatState, attackerId: string, rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
 ): MonsterTurnResult {
-  const advanced = finishTurnHandoff(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage, attackerId);
+  const resumeIndex = state.combatants.findIndex(({ id }) => id === attackerId) + 1;
+  const ready = resumeIndex ? offerReadyAfterLegendaryAttack(state, attackerId, resumeIndex) : state;
+  if (pendingCombatReaction(ready)) return { state: ready, outcome: "ongoing", action: null, log: null };
+  const advanced = finishTurnHandoff(ready, rng, difficulty, heroSaveModifier, offerReaction, offerDamage, resumeIndex);
   return { ...advanced, action: null, log: advanced.reactionLog ?? null };
 }
 

@@ -1322,6 +1322,7 @@ export const CombatTurnSchema = z.object({
   readyQueueFromSpell: z.literal(true).optional(),
   readyQueueFromAttack: z.literal(true).optional(),
   readyQueueSourceId: combatTargetId.optional(),
+  legendaryReadyResumeIndex: z.number().int().nonnegative().optional(),
   finishAfterTeleport: z.literal(true).optional(),
   finishAfterSpellReady: z.literal(true).optional(),
   finishAfterAttackReady: z.enum(["finish", "advance"]).optional(),
