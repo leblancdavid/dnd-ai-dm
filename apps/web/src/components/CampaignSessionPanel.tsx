@@ -5,6 +5,7 @@ import type { CampaignPlayView, DecisionLeaderLimit, PartyScenes, Player, Reques
 interface Props {
   session: CampaignPlayView["session"];
   players: Player[];
+  playerLabel?: (id: string) => string;
   onlinePlayerIds: string[];
   busy: boolean;
   canPrompt: boolean;
@@ -19,7 +20,7 @@ interface Props {
 
 export default function CampaignSessionPanel({
   session, players, onlinePlayerIds, busy, canPrompt, onPause, onPrompt, onWithdraw, onPass, onSetScenes, onSetDecisionTime,
-  onSetDecisionLeaderLimit,
+  onSetDecisionLeaderLimit, playerLabel = (id) => players.find((player) => player.id === id)?.name ?? "Player",
 }: Props) {
   const [playerId, setPlayerId] = useState("");
   const [question, setQuestion] = useState("");
@@ -109,7 +110,7 @@ export default function CampaignSessionPanel({
           {prompt.rotation && <p className="muted small">The seats at the front of this scene’s queue lead. After the prompt, they move to the back. The others can follow a leader or stay put.</p>}
           <ul className="roster">
             {prompt.playerIds.map((id) => {
-              const name = players.find((player) => player.id === id)?.name ?? "Player";
+              const name = playerLabel(id);
                const needsAnswer = prompt.waitingPlayerIds.includes(id);
               return (
                 <li key={id} className="roster-item">
@@ -123,7 +124,7 @@ export default function CampaignSessionPanel({
               );
             })}
             {prompt.rotation?.followerIds.map((id) => {
-              const name = players.find((player) => player.id === id)?.name ?? "Player";
+              const name = playerLabel(id);
               const needsChoice = prompt.rotation?.waitingFollowerIds.includes(id);
               return (
                 <li key={id} className="roster-item">
@@ -187,17 +188,17 @@ export default function CampaignSessionPanel({
                 {scenes.length ? scenes.map(({ location }) => (
                   <option key={location} value={`scene:${location}`}>Group at {location}</option>
                 )) : <option value="party">Whole party</option>}
-                {players.map((player) => <option key={player.id} value={player.id}>{player.name}</option>)}
+                {players.map(({ id }) => <option key={id} value={id}>{playerLabel(id)}</option>)}
               </select>
             </label>
             {selectedScene && selectedScene.playerIds.length > 1 && (
               <fieldset>
                 <legend>Limit to selected players (optional)</legend>
-                {players.filter(({ id }) => selectedScene.playerIds.includes(id)).map(({ id, name }) => (
+                {players.filter(({ id }) => selectedScene.playerIds.includes(id)).map(({ id }) => (
                   <label key={id} className="small">
                     <input type="checkbox" checked={responders.includes(id)} onChange={(event) => {
                       setResponders(event.target.checked ? [...responders, id] : responders.filter((seat) => seat !== id));
-                    }} /> {name}{" "}
+                    }} /> {playerLabel(id)}{" "}
                   </label>
                 ))}
               </fieldset>
@@ -233,9 +234,9 @@ export default function CampaignSessionPanel({
           {scenes.length > 0 && <p>Current scene: {scenes[0].location}</p>}
           <form onSubmit={(event) => void saveScenes(event)}>
             <p className="muted small">Give players the same location to group them together.</p>
-            {heroes.map(({ id, name }) => (
+            {heroes.map(({ id }) => (
               <label className="field" key={id}>
-                <span>{name}</span>
+                <span>{playerLabel(id)}</span>
                 <input value={locationFor(id)} required maxLength={120} disabled={busy || !canPrompt}
                   onChange={(event) => setLocations((previous) => ({ ...previous, [id]: event.target.value }))} />
               </label>

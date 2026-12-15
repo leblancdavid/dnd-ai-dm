@@ -357,7 +357,7 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   await page.goto("/#/table");
 }
 
-test("player-name labels persist and appear in initiative and stream mode", async ({ page, request }) => {
+test("player-name labels persist across DM controls, story, initiative, and stream mode", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A quiet crossroads", tone: "heroic" },
@@ -365,27 +365,39 @@ test("player-name labels persist and appear in initiative and stream mode", asyn
   const player = await json<SessionResponse>(await request.post("/api/join", {
     data: { code: host.state.campaign.joinCode, name: "Ada" },
   }));
+  const playerHeaders = { authorization: `Bearer ${player.token}` };
   await json(await request.post("/api/table/characters", {
-    headers: { authorization: `Bearer ${player.token}` },
+    headers: playerHeaders,
     data: { name: "Thorin", className: "fighter", ancestry: "Human" },
   }));
   const headers = { authorization: `Bearer ${host.token}` };
   await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
-  await json(await request.post("/api/table/combat/start", {
-    headers,
-    data: { monsters: [{ kind: "goblin", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
-  }));
   await openTable(page, host);
-  const upcoming = page.getByRole("list", { name: "Upcoming turns" });
-  await expect(upcoming.getByText("Thorin", { exact: true })).toBeVisible();
-
   const names = page.getByLabel("Show player names beside character names");
   await page.getByRole("tab", { name: "Settings" }).click();
   await expect(names).toHaveValue("off");
   await names.selectOption("on");
+  await page.getByRole("tab", { name: "Host" }).click();
+  await page.getByText("Ask for a decision", { exact: true }).click();
+  await expect(page.getByLabel("Who should answer?").getByRole("option", { name: "Thorin (Ada)", exact: true })).toBeAttached();
+
+  await json(await request.post("/api/table/combat/start", {
+    headers,
+    data: { layout: "close-quarters", monsters: [{ kind: "goblin", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+  }));
+  await expect.poll(async () => {
+    const { turn } = await json<TableState>(await request.get("/api/table", { headers }));
+    return turn.mode === "combat" && turn.activePlayerId === player.state.me.id;
+  }).toBe(true);
+  const content = "I knock on my shield to distract the goblin.";
+  await json(await request.post("/api/table/actions", { headers: playerHeaders, data: { content } }));
   await page.reload();
+  const upcoming = page.getByRole("list", { name: "Upcoming turns" });
+  const playerMessage = page.locator(".message-user").filter({ hasText: content });
+  await expect(playerMessage.locator(".message-author")).toHaveText("Thorin (Ada)");
   await expect(upcoming.getByText("Thorin (Ada)", { exact: true })).toBeVisible();
   await expect(upcoming.getByText("Goblin", { exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Encounter map" }).getByText("Thorin (Ada)", { exact: true })).toBeVisible();
 
   await page.getByRole("tab", { name: "Character", exact: true }).click();
   await expect(page.locator(".party-list").getByText("Thorin (Ada)", { exact: true })).toBeVisible();
@@ -397,6 +409,7 @@ test("player-name labels persist and appear in initiative and stream mode", asyn
   await names.selectOption("off");
   await page.getByRole("tab", { name: "Story", exact: true }).click();
   await expect(upcoming.getByText("Thorin", { exact: true })).toBeVisible();
+  await expect(playerMessage.locator(".message-author")).toHaveText("Ada");
 });
 
 test("the host can add and remove a hero's damage vulnerability during combat", async ({ page, request }) => {

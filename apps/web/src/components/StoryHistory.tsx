@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { StoryPage } from "@dnd/shared";
+import type { ChatMessage, StoryPage } from "@dnd/shared";
 import { api } from "../api";
 import type { StoryHighlights } from "../story-highlights";
 import StoryStream, { type StoryPlayback } from "./StoryStream";
@@ -8,10 +8,11 @@ const archivePlayback: StoryPlayback = {
   part: null, queued: new Set(), paceDraft: false, resolving: false,
 };
 
-export default function StoryHistory({ token, playerId, highlights }: {
+export default function StoryHistory({ token, playerId, highlights, authorLabel }: {
   token: string;
   playerId: string;
   highlights?: StoryHighlights;
+  authorLabel?: (message: ChatMessage) => string | undefined;
 }) {
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const [page, setPage] = useState<StoryPage | null>(null);
@@ -104,7 +105,7 @@ export default function StoryHistory({ token, playerId, highlights }: {
             const start = Math.max(0, text.toLowerCase().indexOf(lower) - 60);
             return <li key={message.id}>
               <button className="ghost-button" type="button" onClick={() => { setPage(null); setAround(message.id); }}>
-                <strong>{message.authorName ?? "Dungeon Master"}</strong>
+                <strong>{authorLabel?.(message) ?? message.authorName ?? "Dungeon Master"}</strong>
                 <span>{start > 0 && "…"}{text.slice(start, start + 210)}{text.length > start + 210 && "…"}</span>
                 <span className="small muted">Open in story</span>
               </button>
@@ -113,7 +114,8 @@ export default function StoryHistory({ token, playerId, highlights }: {
         </ul>
       ) : (
         <div className="story-history-context" ref={context}><StoryStream messages={page.messages} token={token} myPlayerId={playerId}
-          draft={null} playback={archivePlayback} visible={false} showImages={false} highlights={highlights} /></div>
+          draft={null} playback={archivePlayback} visible={false} showImages={false} highlights={highlights}
+          authorLabel={authorLabel} /></div>
       )}
     </div>
   );

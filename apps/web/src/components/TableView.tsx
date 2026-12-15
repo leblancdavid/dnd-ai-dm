@@ -788,6 +788,11 @@ export default function TableView({ session, onLeave }: Props) {
     const hero = state.characters.find(({ playerId }) => playerId === id);
     return hero ? characterLabel(hero) : tablePlayers.find((player) => player.id === id)?.name ?? "Player";
   };
+  const storyAuthorLabel = showPlayerNames ? ({ role, authorId }: ChatMessage) => {
+    if (role !== "user" || !authorId) return;
+    const hero = state.characters.find(({ playerId }) => playerId === authorId);
+    if (hero) return characterLabel(hero);
+  } : undefined;
   const connectedPlayers = tablePlayers.filter(({ id }) => state.onlinePlayerIds.includes(id)).length;
   const resolving = state.turn.mode === "resolving";
   const narrating = Boolean(state.turn.narrationMessageId);
@@ -1456,6 +1461,7 @@ export default function TableView({ session, onLeave }: Props) {
     <StoryStream
       key={campaignSession.storyRun}
       messages={state.messages}
+      authorLabel={storyAuthorLabel}
       draft={draft}
       myPlayerId={state.me.id}
       visible={tab === "Story"}
@@ -1919,7 +1925,8 @@ export default function TableView({ session, onLeave }: Props) {
               {narrationControls}
             </div>
             <div id="player-transcript" className={`player-transcript${archiveOpen ? " player-transcript-archive" : ""}`}>
-              {archiveOpen ? <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id} highlights={highlights} /> : storyLog}
+              {archiveOpen ? <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id}
+                highlights={highlights} authorLabel={storyAuthorLabel} /> : storyLog}
             </div>
             </>}
           </div>
@@ -1931,6 +1938,7 @@ export default function TableView({ session, onLeave }: Props) {
               </button>
               {combat.layout && (
                 <EncounterLayoutPanel combat={combat} viewerId={myCombatant?.id}
+                  characterLabel={characterLabel}
                   showMovement={showCombatControls}
                    targetPreview={(showCombatControls || showTurnPlan) && targetPreview?.combat === combat ? targetPreview : undefined}
                   onChoose={() => { if (encounterReturn.current) returnFromEncounter(true); }} />
@@ -1966,7 +1974,8 @@ export default function TableView({ session, onLeave }: Props) {
         </section>}
 
         {!inLobby && <section id="view-History" role="tabpanel" aria-labelledby="tab-History" hidden={tab !== "History"} className="table-panels">
-          {tab === "History" && <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id} highlights={highlights} />}
+          {tab === "History" && <StoryHistory key={campaignSession.storyRun} token={session.token} playerId={state.me.id}
+            highlights={highlights} authorLabel={storyAuthorLabel} />}
         </section>}
 
         <section id="view-Settings" role="tabpanel" aria-labelledby="tab-Settings" hidden={tab !== "Settings"} className="table-panels">
@@ -1990,7 +1999,7 @@ export default function TableView({ session, onLeave }: Props) {
               </select>
             </label>
             <p id="character-names-help" className="muted small">
-              Adds the player’s table name to party and turn labels in this browser. Narration is unchanged.
+              Adds the player’s table name to party, encounter, and story labels in this browser. Narration is unchanged.
             </p>
           </section>
           {isDm && (
@@ -2197,6 +2206,7 @@ export default function TableView({ session, onLeave }: Props) {
             <CampaignSessionPanel
               session={campaignSession}
               players={tablePlayers}
+              playerLabel={showPlayerNames ? heroLabelForSeat : undefined}
               onlinePlayerIds={state.onlinePlayerIds}
               busy={busy || resolving}
               canPrompt={!paused && !combat && !decisionBlocksHost}
@@ -2216,6 +2226,7 @@ export default function TableView({ session, onLeave }: Props) {
                   disabled={resolving || paused || decisionBlocksHost}
                   plan={state.plan}
                   party={encounterSceneParty(campaignSession.partyScenes, state.characters)}
+                  characterLabel={characterLabel}
                    scenes={campaignSession.partyScenes}
                   difficulty={campaignSession.difficulty}
                   onStarted={() => setError(null)}

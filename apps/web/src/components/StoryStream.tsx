@@ -28,6 +28,7 @@ export interface StoryPlayback {
 
 interface Props {
   messages: ChatMessage[];
+  authorLabel?: (message: ChatMessage) => string | undefined;
   draft: DraftTurn | null;
   myPlayerId: string;
   visible: boolean;
@@ -116,7 +117,7 @@ function NarratedPassage({ parts, clip, onReveal, highlight }: {
 
 export default function StoryStream({
   messages, draft, myPlayerId, visible, token, playback, narrationOnly, canIllustrate, showImages = true, pinSceneImage,
-  latestOnly = false, highlights,
+  latestOnly = false, highlights, authorLabel,
 }: Props) {
   const feed = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -266,7 +267,7 @@ export default function StoryStream({
           <article key={message.id} className={`message message-user${mine ? " message-mine" : ""}`} data-message-id={message.id}>
             <header className="message-meta">
               <span className="message-author">
-                {mine ? "You" : message.authorName ?? "Player"}
+                {mine ? "You" : authorLabel?.(message) ?? message.authorName ?? "Player"}
               </span>
                {message.privateTo && <span>{message.toolEvents.some(({ name }) =>
                  name === "message_spell" || name === "message_spell_reply") ? "Message · private" : "Secret"}</span>}

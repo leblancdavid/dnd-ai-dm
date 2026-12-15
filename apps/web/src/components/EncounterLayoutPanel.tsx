@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import type { CombatState } from "@dnd/shared";
+import type { Combatant, CombatState } from "@dnd/shared";
 import { SPELLS, encounterDestinations, encounterIllumination, isDifficultArea, zoneDarkness, zoneObscured } from "@dnd/rules-engine";
 import type { CombatTargetPreview } from "./CombatActionsPanel";
 import CombatantToken from "./CombatantToken";
@@ -7,6 +7,7 @@ import FieldMark from "./FieldMark";
 
 type Layout = NonNullable<CombatState["layout"]>;
 type Zone = Layout["zones"][number];
+type CharacterLabel = (combatant: Combatant) => string;
 
 // A short, unbranched route can be drawn without crossing paths in the sidebar.
 function sketchRoute({ zones, paths }: Layout) {
@@ -34,7 +35,9 @@ function coverLabel(zone: Zone) {
   return zone.threeQuartersCover ? "Three-quarters cover" : zone.halfCover ? "Half cover" : "";
 }
 
-function ZoneNotes({ combat, zone, targets }: { combat: CombatState; zone: Zone; targets?: CombatTargetPreview }) {
+function ZoneNotes({ combat, zone, targets, characterLabel }: {
+  combat: CombatState; zone: Zone; targets?: CombatTargetPreview; characterLabel: CharacterLabel;
+}) {
   const occupants = combat.combatants.filter(({ zoneId, withdrawn }) => zoneId === zone.id && !withdrawn);
   const darkness = zoneDarkness(combat, zone.id);
   const illumination = encounterIllumination(combat, zone.id);
@@ -55,9 +58,9 @@ function ZoneNotes({ combat, zone, targets }: { combat: CombatState; zone: Zone;
     <>
       <strong><FieldMark kind={zoneMark(combat, zone)} />{zone.name}</strong>
       {terrain.length > 0 && <p className="muted small">{terrain.join(" · ")}</p>}
-      {targets?.kind === "creature" ? <ZoneTokens occupants={occupants} targets={targets} /> : occupants.length ? (
+      {targets?.kind === "creature" ? <ZoneTokens occupants={occupants} targets={targets} characterLabel={characterLabel} /> : occupants.length ? (
         <ul className="zone-occupant-list" role="list">{occupants.map((combatant) => (
-          <li key={combatant.id}><CombatantToken combatant={combatant} />{combatant.name}{combatant.hp <= 0 && " (down)"}</li>
+          <li key={combatant.id}><CombatantToken combatant={combatant} />{characterLabel(combatant)}{combatant.hp <= 0 && " (down)"}</li>
         ))}</ul>
       ) : <p className="small">Empty</p>}
     </>
@@ -69,27 +72,32 @@ function zoneMark(combat: CombatState, zone: Zone) {
     : zone.rocky || isDifficultArea(combat, zone.id) ? "rough" : "place";
 }
 
-function ZoneTokens({ occupants, targets }: { occupants: CombatState["combatants"]; targets?: CombatTargetPreview }) {
+function ZoneTokens({ occupants, targets, characterLabel }: {
+  occupants: Combatant[]; targets?: CombatTargetPreview; characterLabel: CharacterLabel;
+}) {
   if (!occupants.length) return <span className="small muted">Empty</span>;
   return <ul className="encounter-tokens" role="list">{occupants.map((occupant) => (
     <li key={occupant.id}>
       {targets?.targetIds?.includes(occupant.id) ? (
         <button type="button" className="encounter-token" aria-pressed={targets.selectedId === occupant.id}
-          aria-label={`Target ${occupant.name}`} onClick={() => targets.choose(occupant.id)}>
-          <CombatantToken combatant={occupant} />{occupant.name}
+          aria-label={`Target ${characterLabel(occupant)}`} onClick={() => targets.choose(occupant.id)}>
+          <CombatantToken combatant={occupant} />{characterLabel(occupant)}
         </button>
-      ) : <span className="encounter-token"><CombatantToken combatant={occupant} />{occupant.name}</span>}
+      ) : <span className="encounter-token"><CombatantToken combatant={occupant} />{characterLabel(occupant)}</span>}
     </li>
   ))}</ul>;
 }
 
-export default function EncounterLayoutPanel({ combat, viewerId, showMovement = false, targetPreview, onChoose, setupPreview = false }: {
+export default function EncounterLayoutPanel({
+  combat, viewerId, showMovement = false, targetPreview, onChoose, setupPreview = false, characterLabel = ({ name }) => name,
+}: {
   combat: CombatState;
   viewerId?: string;
   showMovement?: boolean;
   targetPreview?: CombatTargetPreview;
   onChoose?: () => void;
   setupPreview?: boolean;
+  characterLabel?: CharacterLabel;
 }) {
   const [listView, setListView] = useState(false);
   const [selectedZoneId, setSelectedZoneId] = useState<string>();
@@ -187,7 +195,7 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
                      {targetable.has(zone.id) && <span className="encounter-zone-target">{targetLabel}</span>}
                      {canChooseZone(zone.id) && <span className="encounter-zone-action">{zoneAction}</span>}
                    </button>
-                   {occupants.length > 0 && <ZoneTokens occupants={occupants} targets={preview} />}
+                    {occupants.length > 0 && <ZoneTokens occupants={occupants} targets={preview} characterLabel={characterLabel} />}
                   </div>
                 </Fragment>
               );
@@ -195,14 +203,14 @@ export default function EncounterLayoutPanel({ combat, viewerId, showMovement = 
           </div>
           {selected && (
             <div className="encounter-zone-notes" id="encounter-zone-notes" aria-live="polite">
-              <ZoneNotes combat={combat} zone={selected} />
+              <ZoneNotes combat={combat} zone={selected} characterLabel={characterLabel} />
             </div>
           )}
         </>
       ) : (
         <ul className="encounter-zone-list" aria-label="Zones">
           {layout.zones.map((zone) => <li key={zone.id}>
-            <ZoneNotes combat={combat} zone={zone} targets={preview} />
+            <ZoneNotes combat={combat} zone={zone} targets={preview} characterLabel={characterLabel} />
             {viewer?.zoneId === zone.id && <p className="encounter-zone-you">You are here</p>}
             {reachable.has(zone.id) && <p className="small encounter-zone-move">Reachable · {reachable.get(zone.id)} ft movement</p>}
             {targetable.has(zone.id) && <p className="encounter-zone-target">{targetLabel}</p>}

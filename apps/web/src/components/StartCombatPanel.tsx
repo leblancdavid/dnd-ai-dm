@@ -37,6 +37,7 @@ interface Props {
   disabled?: boolean;
   plan?: CampaignPlan;
   party: Character[];
+  characterLabel?: (character: { name: string; playerId?: string | null }) => string;
   scenes?: PartyScenes;
   difficulty?: CampaignDifficulty;
   onStarted: () => void;
@@ -57,6 +58,7 @@ export default function StartCombatPanel({
   disabled = false,
   plan,
   party,
+  characterLabel = ({ name }) => name,
   scenes,
   difficulty,
   onStarted,
@@ -107,8 +109,8 @@ export default function StartCombatPanel({
   const previewLayout = previewOpen && layout ? encounterLayout(layout) : undefined;
   const previewCombat: CombatState | undefined = previewLayout && {
     active: false, layout: previewLayout, round: 1, turnIndex: 0,
-    combatants: party.map(({ id, name, hp, maxHp, ac }) => ({
-      id, name, hp, maxHp, ac, kind: "pc", conditions: [], initiative: 0, zoneId: previewLayout.partyStart,
+    combatants: party.map(({ id, name, playerId, hp, maxHp, ac }) => ({
+      id, name, playerId, hp, maxHp, ac, kind: "pc", conditions: [], initiative: 0, zoneId: previewLayout.partyStart,
     })),
   };
 
@@ -332,7 +334,7 @@ export default function StartCombatPanel({
             <p className="muted small">Mark the creatures that did not notice a threat. They cannot move or act on their first turn, or react before it ends.</p>
             <fieldset>
               <legend>Surprised heroes</legend>
-              {consciousHeroes.map(({ id, name, feats }) => surpriseChoice(`hero:${id}`, name, feats.includes("alert")))}
+              {consciousHeroes.map((hero) => surpriseChoice(`hero:${hero.id}`, characterLabel(hero), hero.feats.includes("alert")))}
             </fieldset>
             <fieldset>
               <legend>Surprised enemies</legend>
@@ -389,10 +391,10 @@ export default function StartCombatPanel({
           <section className="encounter-preview-opening" aria-label="Public opening narration">
             <p className="eyebrow">Public opening</p>
             <p>{encounterOpeningLine(reason)}</p>
-            {party.length > 0 && <p className="small"><strong>In this scene:</strong> {party.map(({ name }) => name).join(", ")}</p>}
+            {party.length > 0 && <p className="small"><strong>In this scene:</strong> {party.map(characterLabel).join(", ")}</p>}
             <p className="small muted">Enemy details and rolled initiative aren’t part of the preview.</p>
           </section>
-          {previewCombat ? <EncounterLayoutPanel key={layout} combat={previewCombat} setupPreview />
+          {previewCombat ? <EncounterLayoutPanel key={layout} combat={previewCombat} characterLabel={characterLabel} setupPreview />
             : <p className="small muted">Theater of the mind · no map or measured starting positions.</p>}
         </div>}
       </div>
