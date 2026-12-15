@@ -1,5 +1,5 @@
 import { characterSupplies, type Character, type Combatant, type LifeState, type Lineage } from "@dnd/shared";
-import { defaultRng, rollD20, rollDie, type Rng } from "./dice";
+import { defaultRng, rollD20, rollDie, type Rng, type RollMode } from "./dice";
 import { monsterStats } from "./bestiary";
 import { reliableTalentMinimum, skillCheckModifier, type SkilledCharacter } from "./skills";
 import { hasHalflingLuck } from "./lineages";
@@ -124,10 +124,11 @@ export function tryStabilize<T extends Vitality>(
   medic: SkilledCharacter,
   target: T,
   rng: Rng = defaultRng,
+  mode: RollMode = "normal",
 ) {
   if (!isDying(target)) return null;
   const modifier = skillCheckModifier(medic, "medicine");
-  const roll = rollD20(modifier, "normal", rng, reliableTalentMinimum(medic, "medicine"), hasHalflingLuck(medic.lineage));
+  const roll = rollD20(modifier, mode, rng, reliableTalentMinimum(medic, "medicine"), hasHalflingLuck(medic.lineage));
   const dc = 10;
   const success = roll.total >= dc;
   const next = success ? stabilizeHero(target) ?? target : target;

@@ -7957,6 +7957,7 @@ describe("dying heroes", () => {
     });
     const { saveCombat, updateCharacter } = await import("../src/db");
     updateCharacter(wounded);
+    combat.combatants.find(({ id }) => id === medic.character.id)!.conditions.push("poisoned");
     saveCombat(host.state.campaign.id, combat);
     t.mock.method(Math, "random", () => 0.6);
 
@@ -7978,6 +7979,8 @@ describe("dying heroes", () => {
     assert.equal((await act(medic.token, nextId, { kind: "stabilize", targetId: wounded.id })).status, 200);
     const stable = await table(host.token);
     assert.equal(stable.combat?.turn?.action, "other");
+    const medicine = stable.messages.flatMap(({ toolEvents }) => toolEvents).find(({ name }) => name === "stabilize");
+    assert.equal((medicine?.result as { roll: { mode: string } } | undefined)?.roll.mode, "disadvantage");
     assert.deepEqual(stable.characters.find(({ id }) => id === wounded.id)?.life, { status: "stable" });
     assert.deepEqual(stable.combat?.combatants.find(({ id }) => id === wounded.id)?.life, { status: "stable" });
 

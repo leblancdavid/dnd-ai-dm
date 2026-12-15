@@ -215,11 +215,11 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           }
           if (draftRequests === 5) {
             assert.match(body.input[0].content, /2 level-3 heroes: 78% wins/);
-            assert.match(body.input[0].content, /pass for this field: \["homunculus","homunculus"\]/);
+            assert.match(body.input[0].content, /pass for this field: \["homunculus","homunculus","homunculus"\]/);
             assert.match(body.input[0].content, /Keep the existing route, objectives, and required battle/);
             const repairDraft = JSON.parse(body.input[0].content.split("\nDraft to correct:\n")[1]);
             const finale = repairDraft.blueprint.encounters[repairDraft.blueprint.mainStory.climax.encounterIndex];
-            assert.deepEqual(finale.monsterKeys, ["homunculus", "homunculus"]);
+            assert.deepEqual(finale.monsterKeys, ["homunculus", "homunculus", "homunculus"]);
             assert.equal(finale.setup, "The armor shudders as the heroes reach for the bell seal.");
             // The first repair ignores the tested roster. It must get another chance to fix the plan.
             draft.blueprint.encounters[draft.blueprint.mainStory.climax.encounterIndex]!.monsterKeys = ["animated_armor"];
@@ -228,7 +228,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             assert.match(body.input[0].content, /Keep the tested replacement roster already applied to the draft/);
             const { climax } = draft.blueprint.mainStory;
             const finale = draft.blueprint.encounters[climax.encounterIndex]!;
-            finale.monsterKeys = ["homunculus", "homunculus"];
+            finale.monsterKeys = ["homunculus", "homunculus", "homunculus"];
             finale.setup = "The homunculi stir beside the bell seal.";
             climax.requiredBattle!.opposition = "The homunculi attack anyone reaching for the seal.";
           }
@@ -239,8 +239,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, /## Story framework\n/);
          assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
          if (body.instructions.includes("Bring the two groups back together.")) {
-           const knowledge = body.instructions.split("## Discoveries and who learned them\n")[1].split("\n")[1];
            assert.match(body.instructions, /A shared question must use only what its recipients know in common/);
+           const knowledge = body.instructions.split("## Discoveries and who learned them\n")[1].split("\n")[1];
             const discoveries = JSON.parse(knowledge);
             assert.deepEqual(discoveries[0], {
               fact: scarfDiscovery,
@@ -621,7 +621,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.deepEqual(customPlan.oneOffRoute, originalBlueprint.oneOffRoute);
   assert.equal(customClimax.encounterIndex, originalBlueprint.mainStory.climax.encounterIndex);
   assert.equal(customClimax.requiredBattle?.leverage, originalBlueprint.mainStory.climax.requiredBattle?.leverage);
-  assert.deepEqual(customPlan.encounters[customClimax.encounterIndex]!.monsterKeys, ["homunculus", "homunculus"]);
+  assert.deepEqual(customPlan.encounters[customClimax.encounterIndex]!.monsterKeys, ["homunculus", "homunculus", "homunculus"]);
   assert.equal(customPlan.encounters[customClimax.encounterIndex]!.setup, "The homunculi stir beside the bell seal.");
   assert.equal(customClimax.requiredBattle?.opposition, "The homunculi attack anyone reaching for the seal.");
   assert.equal(draftRequests, 6);

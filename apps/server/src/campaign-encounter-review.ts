@@ -53,19 +53,21 @@ export function reviewEncounterRoster(
     if (result.winRate >= target.win && result.deathRate <= target.death &&
       severeBattles <= maximumSevereRate[difficulty] && result.ratings.unresolved === 0) {
       if (oneOffClimax) {
+        // Keep unusual low-XP rosters that still play well, but require more consistent pressure from them.
+        const easyLimit = result.xpBand === "trivial" ? 1 / 3 : maximumEasyRate;
         // Safety uses ordinary play; the fresh one-off party can spend its strongest resources up front.
-        const firstRoundWinRate = result.firstRoundWinRate > maximumFirstRoundWinRate || result.ratings.easy > maximumEasyRate
+        const firstRoundWinRate = result.firstRoundWinRate > maximumFirstRoundWinRate || result.ratings.easy > easyLimit
           ? result.firstRoundWinRate
           : Math.max(result.firstRoundWinRate, simulateMatchup({
             ...scenario, party, monsters, spendResourcesEarly: true,
           }, "smart", TRIALS, SEED).firstRoundWinRate);
-        if (firstRoundWinRate > maximumFirstRoundWinRate || result.ratings.easy > maximumEasyRate) {
+        if (firstRoundWinRate > maximumFirstRoundWinRate || result.ratings.easy > easyLimit) {
           return {
             monsters: null,
             issue: "too-easy",
             reason: `${result.encounterAdjustedXp} adjusted XP (${result.xpBand}); ` +
               `${percent(firstRoundWinRate)} first-round wins (max ${percent(maximumFirstRoundWinRate)}), ` +
-              `${percent(result.ratings.easy)} easy fights (max ${percent(maximumEasyRate)})`,
+              `${percent(result.ratings.easy)} easy fights (max ${percent(easyLimit)})`,
           };
         }
       }

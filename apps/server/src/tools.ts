@@ -407,6 +407,7 @@ export function buildTools(
     partyScenes?: () => PartyScenes | undefined;
     manualInitiative?: boolean;
     preparedRosters?: readonly (readonly string[])[];
+    climaxRosters?: readonly (readonly string[])[];
     redirectDisruptiveActions?: boolean;
     freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
@@ -418,6 +419,7 @@ export function buildTools(
   },
 ) {
   const preparedRosters = new Set(options?.preparedRosters?.map((keys) => [...keys].sort().join(",")));
+  const climaxRosters = new Set(options?.climaxRosters?.map((keys) => [...keys].sort().join(",")));
   const findCombatant = (id: string) =>
     ctx.combat?.combatants.find((combatant) => combatant.id === id && !combatant.withdrawn) ?? null;
 
@@ -756,6 +758,7 @@ export function buildTools(
           .describe("Public name or familiar description of one reachable noncombatant; capitalize the first letter. Omit monsters and layout."),
         fixedRoster: z.boolean().optional().describe("Keep the supplied combatants exactly, even if the encounter is Deadly. Use for established opposition."),
         preparedRoster: z.boolean().optional().describe("Review the campaign blueprint roster against the actual party, trimming unnamed copies if needed. Never use with fixedRoster or a bystander."),
+        oneOffClimax: z.boolean().optional().describe("True for the unrevealed final battle of a one-off, including revised rosters. False for an earlier fight that uses the same roster. Omit for fixed rosters and bystanders."),
          layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
         approaches: CombatApproachesSchema.optional().describe(
           "For a split party, use exact scene names and estimate distance in feet along each usable route to the fight, including detours. Set aware true only if the heroes there could reasonably hear or see the fight or have already received a warning. Consider doors, walls, terrain, and the actual sound. Only alerted heroes get a travel choice each round.",
@@ -766,11 +769,11 @@ export function buildTools(
         ambushBy: AmbushSideSchema.optional()
           .describe("Roll Stealth against passive Perception when this whole side is attempting an ambush. Omit manual surprise."),
       }),
-      execute: async ({ reason, leadIn, monsters, bystander, layout, fixedRoster, preparedRoster, surprise, ambushBy, approaches }) => {
+      execute: async ({ reason, leadIn, monsters, bystander, layout, fixedRoster, preparedRoster, oneOffClimax, surprise, ambushBy, approaches }) => {
         if (bystander ? monsters || layout : !monsters) {
           return fail("Choose either a single bystander without a layout or a monster roster.");
         }
-        if (preparedRoster && (fixedRoster || bystander)) return fail("A prepared roster cannot also be fixed or contain a bystander.");
+        if ((preparedRoster || oneOffClimax) && (fixedRoster || bystander)) return fail("A reviewed roster cannot also be fixed or contain a bystander.");
         if (bystander && options?.redirectDisruptiveActions) {
           return fail("The host has chosen to redirect attacks on bystanders. Leave the attempt unperformed and offer alternatives.");
         }
@@ -806,15 +809,20 @@ export function buildTools(
         const budget = encounterBudget(combatParty, ctx.difficulty);
         const position = layout ? encounterLayout(layout) : undefined;
         const rosterKey = roster.flatMap(({ kind, count }) => Array<string>(count).fill(kind)).sort().join(",");
-        const checkPrepared = !fixedRoster && !bystander && (preparedRoster || preparedRosters.has(rosterKey));
+        const checkClimax = oneOffClimax ?? climaxRosters.has(rosterKey);
+        const checkPrepared = !fixedRoster && !bystander && (checkClimax || preparedRoster || preparedRosters.has(rosterKey));
         const reviewed = checkPrepared
-          ? (await import("./campaign-encounter-review")).reviewEncounterRoster({ party: combatParty, difficulty: ctx.difficulty, layout: position }, roster)
+          ? (await import("./campaign-encounter-review")).reviewEncounterRoster(
+              { party: combatParty, difficulty: ctx.difficulty, layout: position }, roster, { oneOffClimax: checkClimax },
+            )
           : null;
         if (reviewed && ctx.combat?.active) return fail("Combat is already active.");
         if (reviewed && !reviewed.monsters) {
           return {
-            ...fail(`This prepared roster is too risky or could not be verified for the current party (${reviewed.reason}). ` +
-              "Keep the established threat in the story. For still-unseen opposition, choose weaker foes consistent with the scene or let the heroes earn an advantage before combat. Do not use fixedRoster to bypass this check."),
+            ...fail(reviewed.issue === "too-easy"
+              ? `This finale is too easy for the current party (${reviewed.reason}). Choose a sturdier foe or modest supporting enemy that fits the scene, preserve any leverage the heroes earned, and retry with oneOffClimax: true.`
+              : `This prepared roster is too risky or could not be verified for the current party (${reviewed.reason}). ` +
+                "Keep the established threat in the story. For still-unseen opposition, choose weaker foes consistent with the scene or let the heroes earn an advantage before combat. Do not use fixedRoster to bypass this check."),
             code: "encounter_replan",
           };
         }

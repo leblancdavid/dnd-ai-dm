@@ -77,11 +77,11 @@ it("requires a level-three one-off finale to hold up for each party size but all
   await assert.rejects(reviewCampaignEncounters(plan), ({ message }: Error) => {
     const [finaleIssue, earlierIssue] = message.split("\n");
     assert.match(earlierIssue!, /78% wins, 16% with a hero death.*pass for this field: \["flying_sword"\]/);
-    assert.match(finaleIssue!, /78% wins, 16% with a hero death.*pass for this field: \["homunculus","homunculus"\]/);
+    assert.match(finaleIssue!, /78% wins, 16% with a hero death.*pass for this field: \["homunculus","homunculus","homunculus"\]/);
     return true;
   });
   earlierFight.monsterKeys = ["flying_sword"];
-  finale.monsterKeys = ["homunculus", "homunculus"];
+  finale.monsterKeys = ["homunculus", "homunculus", "homunculus"];
   assert.deepEqual((await reviewCampaignEncounters(plan)).encounters, plan.encounters);
 
   earlierFight.monsterKeys = ["rat"];

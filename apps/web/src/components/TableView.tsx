@@ -56,6 +56,7 @@ import CharacterCreator from "./CharacterCreator";
 import CharacterEditor from "./CharacterEditor";
 import CharacterSheet from "./CharacterSheet";
 import CombatActionsPanel, { type CombatTargetPreview } from "./CombatActionsPanel";
+import CombatPartyStatus from "./CombatPartyStatus";
 import CombatTracker from "./CombatTracker";
 import Composer from "./Composer";
 import DecisionPrompt from "./DecisionPrompt";
@@ -1875,13 +1876,17 @@ export default function TableView({ session, onLeave }: Props) {
                      )}
                    </section>
                  )}
-                 {combat && myCharacter && (hasCombatTurn || canPlanTurn || hasTurnPlan) && (
+                  {combat && myCombatant && !showCombatControls && !showTurnPlan && (
+                    <CombatPartyStatus combat={combat} hero={myCombatant} characterLabel={showPlayerNames ? characterLabel : undefined} />
+                  )}
+                  {combat && myCharacter && (hasCombatTurn || canPlanTurn || hasTurnPlan) && (
                     <div id="player-turn-picker" hidden={!showCombatControls && !showTurnPlan} tabIndex={-1}>
                      <CombatActionsPanel
                        key={heroTurnKey}
                        character={myCharacter}
                        party={state.characters}
                        combat={combat}
+                       characterLabel={showPlayerNames ? characterLabel : undefined}
                        planning={!hasCombatTurn}
                        hasPlan={hasTurnPlan}
                        shortcut={actionShortcut?.key === heroTurnKey ? actionShortcut : undefined}

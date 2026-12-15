@@ -427,6 +427,9 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
     plan.length === "one-off"
       ? "Once the pivotal reveal gives the heroes a concrete choice about their final approach, show the observable trade-offs in climax.decision. If their choice is still open and the foe isn't actively attacking, use ask_player and end the turn before starting the final battle. If their actions already commit them to an approach or trigger immediate resistance, honor that and carry its consequences into combat. When the party solves or bypasses a main-route beat quickly, look for the optional scene identified in detourGuidance. If it still fits before the climax, bring its hook to the heroes, offer its choice once, and let them continue immediately if they decline. Skip it when the current choices already have momentum, the opportunity has passed, or the fight has begun."
       : "",
+    plan.length === "one-off" && plan.mainStory.climax
+      ? "For the unrevealed final battle, pass oneOffClimax: true to start_combat, including on retries with changed opposition. If the roster is too easy, choose a sturdier foe or modest supporting enemy consistent with the scene before revealing exact numbers. Preserve the players' earned advantages. Use oneOffClimax: false for an earlier fight only if it uses the same roster as the finale."
+      : "",
     plan.length === "one-off"
       ? "Once the main hook is established in a fast-moving one-off, use purely low-stakes flavor suggestions sparingly and offer them alongside a clear action that can advance the story. Phrase them without implying a hidden clue or reward and set their suggestionChecks entries to null. If chosen, give a brief in-world response and a next decision that reflects what just happened. Resolve other heroes' substantive actions in the same turn."
       : "",

@@ -1,7 +1,7 @@
 import { combatantReadiness, type Combatant, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
-import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, hasConcentrationWard, hasInitiative, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, pendingCombatTravel, wildShapeStats } from "@dnd/rules-engine";
-import { lifeLabel } from "../format";
+import { BESTIARY, combatArmorClass, combatConditions, formatMonsterSaves, hasInitiative, isDying, isMonsterKey, pendingCombatReaction, pendingCombatTravel } from "@dnd/rules-engine";
 import CombatantToken from "./CombatantToken";
+import { combatEffectLabels } from "./CombatPartyStatus";
 
 interface Props {
   combat: CombatState;
@@ -90,11 +90,9 @@ export default function CombatTracker({
             ),
           );
           const concentration = combatant.concentration;
-          const conditions = combatConditions(combatant);
-          const vulnerabilities = new Set(combatant.vulnerabilities?.map(({ type }) => type));
+           const effects = combatEffectLabels(combat, combatant);
           const position = combat.layout?.zones.find(({ id }) => id === combatant.zoneId)?.name;
           const ac = combatArmorClass(combat, combatant);
-          const warded = ac > combatant.ac + (combatant.shielded ? SHIELD_AC_BONUS : 0);
 
           return (
             <li
@@ -121,56 +119,11 @@ export default function CombatTracker({
                   </span>}
                   {combatant.kind === "monster" && <span>{combatantReadiness(combatant)}</span>}
                   {position && <span>{position}</span>}
-                  {showStats && <span>AC {ac}{warded ? " (Shield of Faith)" : ""}</span>}
-                  {combatant.shielded && <span className="conditions">Shield</span>}
-                  {combatant.surprised && <span className="conditions">Surprised</span>}
-                  {combatant.rage && <span className="conditions">Raging</span>}
-                  {vulnerabilities.size > 0 && <span className="conditions">
-                    Vulnerable to {vulnerabilities.has("all") ? "all damage types" : [...vulnerabilities].join(", ")}
-                  </span>}
-                  {combatant.emptyBodyExpiresRound !== undefined && <span className="conditions">Empty Body</span>}
-                   {combatant.wildShape && <span className="conditions">
-                     {combatant.wildShape.magic ? SPELLS[combatant.wildShape.magic.spell].name : "Wild Shape"} · {wildShapeStats(combatant)?.name}
-                   </span>}
-                  {combatant.reckless && <span className="conditions">Reckless</span>}
-                  {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}
-                  {combatant.mockeryExpiresRound !== undefined && <span className="conditions">Vicious Mockery: next attack disadvantaged</span>}
-                  {combatant.inspiration && <span className="conditions">Inspiration d{combatant.inspiration.sides}</span>}
+                   {showStats && <span>AC {ac}</span>}
+                   {effects.map((effect) => <span key={effect} className="conditions">{effect}</span>)}
                    {isCurrent && Boolean(combat.turn?.survivorRestored) && (
                      <span className="conditions">Survivor: +{combat.turn?.survivorRestored} HP</span>
                    )}
-                   {conditions.length > 0 && (
-                    <span className="conditions">
-                      {conditions.join(", ")}
-                    </span>
-                  )}
-                  {combatant.kind === "pc" && combatant.hp === 0 && (
-                    <span className="downed">{lifeLabel(lifeAtZero(combatant))}</span>
-                  )}
-                  {combatant.kind === "pc" && combatant.withdrawn && <span className="conditions">retreated</span>}
-                    {showStats && combatant.temporaryHp && <span className="conditions">{combatant.temporaryHp.amount} temporary HP</span>}
-                   {combatant.heroism?.length ? <span className="conditions">Heroism</span> : null}
-                   {combatant.poisonProtectionExpiresRound !== undefined && <span className="conditions">Protected from poison</span>}
-                   {combatant.deathWardExpiresRound !== undefined && <span className="conditions">Death Ward</span>}
-                   {combatant.shillelagh && <span className="conditions">Shillelagh</span>}
-                   {concentration && <span className="conditions">Concentrating: {SPELLS[concentration.spell].name}
-                     {concentration.energyType ? ` (${concentration.energyType})` : ""}</span>}
-                   {combatant.timedEffects?.some(({ spell }) => spell === "ray_of_frost") && (
-                     <span className="conditions">Ray of Frost: −10 ft speed</span>
-                   )}
-                   {combatant.timedEffects?.some(({ spell }) => spell === "mage_armor") && <span className="conditions">Mage Armor</span>}
-                   {combatant.timedEffects?.some(({ spell }) => spell === "longstrider") && <span className="conditions">Longstrider: +10 ft speed</span>}
-                    {combatant.timedEffects?.some(({ spell }) => spell === "darkvision") && <span className="conditions">Darkvision spell</span>}
-                    {combatant.timedEffects?.some(({ spell }) => spell === "true_seeing") && <span className="conditions">Truesight</span>}
-                   {combatant.timedEffects?.some(({ spell }) => spell === "see_invisibility") && <span className="conditions">See Invisibility</span>}
-                   {combatant.aid && <span className="conditions">Aid: +{combatant.aid.amount} max HP</span>}
-                   {combatant.acidArrows?.length ? <span className="conditions">Acid Arrow: lingering damage</span> : null}
-                   {hasConcentrationWard(combat, combatant, "stoneskin") && <span className="conditions">Stoneskin</span>}
-                   {hasConcentrationWard(combat, combatant, "barkskin") && <span className="conditions">Barkskin</span>}
-                   {hasConcentrationWard(combat, combatant, "protection_from_evil_and_good") && (
-                     <span className="conditions">Protection from Evil and Good</span>
-                   )}
-                  {healingBlocked(combatant) && <span className="conditions">Chill Touch: cannot heal</span>}
                 </div>
                 {concentration && (isDm || combatant.playerId === viewerId) && (
                   <button

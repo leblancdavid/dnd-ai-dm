@@ -111,6 +111,7 @@ import { formSpells } from "@dnd/rules-engine";
 import { activeArcaneHand } from "@dnd/rules-engine";
 import { defensiveCastConfirmation } from "@dnd/rules-engine";
 import { SustainedSpellKeySchema } from "@dnd/shared";
+import CombatPartyStatus from "./CombatPartyStatus";
 
 const categories = ["Attacks", "Spells", "Defense & movement", "Bonus actions", "Class abilities", "Support & items"] as const;
 const quickCategories = categories.slice(0, 3);
@@ -206,6 +207,7 @@ interface Props {
   character: Character;
   party: Character[];
   combat: CombatState;
+  characterLabel?: (actor: Combatant) => string;
   disabled: boolean;
   planning: boolean;
   hasPlan: boolean;
@@ -217,7 +219,7 @@ interface Props {
 }
 
 export default function CombatActionsPanel({
-  character, party, combat: liveCombat, disabled: locked, planning, hasPlan, shortcut,
+  character, party, combat: liveCombat, characterLabel, disabled: locked, planning, hasPlan, shortcut,
   onAction: performAction, onTargetPreview, onViewEncounter, rollResult,
 }: Props) {
   const combat = useMemo(() => planning ? {
@@ -631,9 +633,12 @@ export default function CombatActionsPanel({
          offhand: offhand ? true : undefined, reckless: reckless && canBeReckless && !turn.weaponAttacks });
   };
 
+  const partyStatus = actor && <CombatPartyStatus combat={liveCombat} hero={actor} characterLabel={characterLabel} />;
+
   if (incapacitatingCondition) {
     return (
       <div className="combat-actions">
+         {partyStatus}
          <p className="small">{actor?.spellConditions?.some(({ spell }) => spell === "maze") ?
            "You are trapped in Maze. Spend your action to make a DC 20 Intelligence check." : `You are ${incapacitatingCondition} and cannot act.`}</p>
          {rollResult}
@@ -669,6 +674,7 @@ export default function CombatActionsPanel({
   if (rageThroughSurprise) {
     return (
       <div className="combat-actions">
+        {partyStatus}
         <p className="small">You are surprised. Use your bonus action to Rage and take the rest of your turn, or skip it.</p>
         {rollResult}
         <div className="combat-action-buttons">
@@ -698,6 +704,7 @@ export default function CombatActionsPanel({
           {character.className === "monk" && character.level >= 2 && <p className="muted small">Ki {ki}/{character.level}</p>}
         </div>
       </header>
+      {partyStatus}
       {turn.control?.kind === "curse" && <p className="small">Bestow Curse: you lose your action this turn. You can still move.</p>}
       <SummonCombatPanel character={character} combat={combat} disabled={disabled || Boolean(turn.control?.kind === "curse")} onAction={onAction} />
       <dl className="combat-turn-budget" aria-label="Turn budget" aria-live="polite" aria-atomic="true">
@@ -1179,9 +1186,6 @@ export default function CombatActionsPanel({
         {actor?.wildShape ? "Revert from Wild Shape before casting a spell." : "No prepared combat spells."}
       </p>}
        {(showTargetPicker || (category === "Spells" && blockedSpells.length > 0)) && <section className="combat-action-setup" aria-label="Action setup">
-         {category === "Attacks" && conditions.includes("poisoned") && <p className="combat-condition-note small">
-           <strong>Poisoned:</strong> You have disadvantage on attack rolls and ability checks.
-         </p>}
         <div className="combat-action-fields combat-action-picker">
         <label className="field">
           <span>{bonusCategory ? "Bonus spell or strike" : category === "Spells" ? "Spell" : "Action"}</span>

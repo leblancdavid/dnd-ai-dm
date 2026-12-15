@@ -1714,6 +1714,13 @@ test("open character sheets follow live progression, spell slots, and temporary 
   expect(state.turn.activeCombatantId).toBe(priest.hero.id);
   await priestPage.getByRole("tab", { name: "Story", exact: true }).click();
   const actions = priestPage.getByRole("form", { name: "Combat actions" });
+  const partyStatus = actions.getByRole("region", { name: "Party status" });
+  const priestStatus = partyStatus.getByRole("listitem").filter({ hasText: `${priest.hero.name} (you)` });
+  const guardStatus = partyStatus.getByRole("listitem").filter({ hasText: guard.hero.name });
+  for (const [status, hero] of [[priestStatus, priest.hero], [guardStatus, guard.hero]] as const) {
+    const fighter = state.combat!.combatants.find(({ id }) => id === hero.id)!;
+    await expect(status).toContainText(`${fighter.hp}/${fighter.maxHp} HP`);
+  }
   const budget = actions.locator(".combat-turn-budget");
   await expect(budget).toContainText(/Bonus action\s*Available/);
   await actions.getByRole("button", { name: "All actions", exact: true }).click();
@@ -1723,6 +1730,8 @@ test("open character sheets follow live progression, spell slots, and temporary 
   await bonusPick.selectOption("shield_of_faith");
   await actions.getByRole("combobox", { name: "Target", exact: true }).selectOption(guard.hero.id);
   await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
+  await expect(guardStatus).toContainText("Shield of Faith");
+  await expect(priestStatus).toContainText("Concentrating: Shield of Faith");
   await expect(budget).toContainText(/Bonus action\s*Spent/);
   await expect(budget.locator("div").filter({ has: priestPage.getByText("Action", { exact: true }) })).toContainText("Available");
   await expect(actions.getByRole("button", { name: "Cast spell", exact: true })).toBeDisabled();

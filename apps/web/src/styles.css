@@ -2236,6 +2236,56 @@ button:disabled {
   margin: 0;
 }
 
+.combat-party-status {
+  margin-bottom: 10px;
+}
+
+.combat-party-status ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.combat-party-status li {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--recess);
+}
+
+.combat-party-status li:first-child {
+  border-color: var(--gold-line);
+}
+
+.combat-party-vitals,
+.combat-party-effects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+}
+
+.combat-party-vitals {
+  justify-content: space-between;
+}
+
+.combat-party-vitals strong:last-child {
+  color: var(--gold-bright);
+  white-space: nowrap;
+}
+
+.combat-party-effects {
+  margin-top: 3px;
+}
+
+.combat-party-status p {
+  margin: 3px 0 0;
+}
+
 .combat-turn-budget {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

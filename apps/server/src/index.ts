@@ -153,6 +153,7 @@ import {
   characterSpells,
   combatActionTargets,
   combatConditions,
+  combatCheckMode,
   combatOutcome,
   combatSaveMode,
   describeConditionSave,
@@ -1722,6 +1723,8 @@ async function runTurnChain(
       return knownBy;
     };
     const progress = campaignProgress(play);
+    const climax = play.plan?.length === "one-off" && play.plan.mainStory.climax
+      ? play.plan.encounters[play.plan.mainStory.climax.encounterIndex] : undefined;
     const conclusion = campaignConclusion(play, progress);
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     let updatedProgress: CampaignProgress | undefined;
@@ -1828,6 +1831,8 @@ async function runTurnChain(
         manualInitiative: play.session.manualInitiative,
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
+        climaxRosters: climax?.kind === "combat"
+          ? [climax.monsterKeys, ...(climax.prep?.partyVariants ?? []).map(({ monsterKeys }) => monsterKeys)] : undefined,
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
         ...(decisionScope === "party" && { freePlayCasterIds: skillActions?.map(({ characterId }) => characterId) ?? [] }),
         ...(skillRound && !before?.active && {
@@ -4902,7 +4907,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (!target) return { error: "Choose a dying ally within 5 feet." };
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      const aid = tryStabilize(character, target);
+      const aid = tryStabilize(character, target, undefined, combatCheckMode(actor, "wis"));
       if (!aid) return { error: "That ally no longer needs stabilization." };
       persistCombat(campaignId, {
         ...combat,

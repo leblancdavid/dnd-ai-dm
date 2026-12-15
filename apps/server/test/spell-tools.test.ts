@@ -147,6 +147,7 @@ function harness(
     difficulty?: ToolContext["difficulty"];
     redirectDisruptiveActions?: boolean;
     preparedRosters?: string[][];
+    climaxRosters?: string[][];
     freePlayCasterIds?: string[];
   } = {},
 ): Harness {
@@ -185,6 +186,7 @@ function harness(
     tools: buildTools(context, undefined, false, {
       redirectDisruptiveActions: options.redirectDisruptiveActions,
       preparedRosters: options.preparedRosters,
+      climaxRosters: options.climaxRosters,
       freePlayCasterIds: options.freePlayCasterIds,
     }),
     party: () => currentParty,
@@ -219,6 +221,26 @@ it("checks the real party before starting a prepared fight, without changing an 
   });
   assert.equal(rejected.code, "encounter_replan");
   assert.equal(lone.combat(), null);
+});
+
+it("replans a fragile one-off finale for two level-three heroes and reviews the revised roster", async () => {
+  const party = benchmarkParty(2, 3, BENCHMARK_PARTY);
+  const { tools, combat } = harness(party, { climaxRosters: [["stirge", "stirge"]] });
+  const proposal = { reason: "The guardians attack", layout: "close-quarters", monsters: [{ kind: "stirge", count: 2 }] };
+
+  const rejected = await run(tools, "start_combat", proposal);
+  assert.equal(rejected.code, "encounter_replan");
+  assert.match(rejected.error ?? "", /finale is too easy.*100 adjusted XP \(trivial\)/);
+  assert.equal(combat(), null);
+
+  const revised = await run(tools, "start_combat", {
+    ...proposal, oneOffClimax: true, monsters: [{ kind: "gray_ooze", count: 2 }],
+  });
+  assert.equal(revised.ok, true);
+  assert.deepEqual(combat()?.combatants.flatMap(({ monsterKind }) => monsterKind ? [monsterKind] : []), ["gray_ooze", "gray_ooze"]);
+
+  const earlyFight = harness(party, { climaxRosters: [["stirge", "stirge"]] });
+  assert.equal((await run(earlyFight.tools, "start_combat", { ...proposal, preparedRoster: true, oneOffClimax: false })).ok, true);
 });
 
 it("starts a deadly established fight with the exact roster even when a foe exceeds the single-monster budget", async () => {
