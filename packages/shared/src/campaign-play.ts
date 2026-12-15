@@ -315,7 +315,9 @@ export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
 
 export const MIN_SPLIT_SCENE_ROUNDS = 2;
 export const MAX_SPLIT_SCENE_ROUNDS = 4;
+export const DEFAULT_DECISION_LEADER_LIMIT = 3;
 export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().safe(), z.literal("all")]);
+export type DecisionLeaderLimit = z.infer<typeof DecisionLeaderLimitSchema>;
 
 const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true });
 
@@ -354,6 +356,11 @@ const DecisionTimerSchema = z.union([
   z.object({ remainingMs: z.number().int().min(0).max(MAX_DECISION_SECONDS * 1000) }),
 ]);
 
+const DecisionFollowSchema = z.object({
+  playerId: key,
+  leaderId: key.nullable(),
+});
+
 const SkillCheckRoundSchema = z.object({
   actions: z.array(z.object({
     playerId: key,
@@ -363,6 +370,7 @@ const SkillCheckRoundSchema = z.object({
   results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string() })),
   party: z.boolean(),
   rotateScene: z.boolean(),
+  followers: z.array(DecisionFollowSchema).optional(),
 });
 export type SkillCheckRound = z.infer<typeof SkillCheckRoundSchema>;
 
@@ -377,6 +385,10 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
     round: SkillCheckRoundSchema,
   }).optional(),
   partyPlayerIds: z.array(key).default([]),
+  rotation: z.object({
+    followerIds: z.array(key).min(1),
+    choices: z.array(DecisionFollowSchema),
+  }).optional(),
   answers: z.array(z.object({
     playerId: key,
     input: AnswerDecisionSchema,
@@ -385,8 +397,16 @@ const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: tru
 }).refine((decision) => {
   const playerIds = decisionPlayerIds(decision);
   const eligible = new Set(playerIds);
+  const rotation = decision.rotation;
+  const followers = new Set(rotation?.followerIds);
   return (!decision.suggestionChecks?.length || decision.suggestionChecks.length === decision.suggestions.length)
-    && eligible.size === playerIds.length && eligible.size > decision.answers.length
+    && eligible.size === playerIds.length && eligible.size > 0
+    && (eligible.size > decision.answers.length || followers.size > (rotation?.choices.length ?? 0))
+    && (!rotation || (decision.playerId === null && !decision.targeted &&
+      followers.size === rotation.followerIds.length && rotation.followerIds.every((id) => !eligible.has(id)) &&
+      new Set(rotation.choices.map(({ playerId }) => playerId)).size === rotation.choices.length &&
+      rotation.choices.every(({ playerId, leaderId }) => followers.has(playerId) &&
+        (leaderId === null || eligible.has(leaderId)))))
     && (!decision.skillCheck || Boolean(decision.playerId && !decision.timer && !decision.automatic &&
       !decision.suggestions.length && decision.skillCheck.round.actions.some(({ playerId }) => playerId === decision.playerId)))
     && (decision.playerId === null || decision.partyPlayerIds.length === 0)
@@ -408,6 +428,12 @@ export type PlayerDecisionView = {
   playerId: string | null;
   playerIds: string[];
   waitingPlayerIds: string[];
+  rotation?: {
+    followerIds: string[];
+    waitingFollowerIds: string[];
+    ownChoice?: { leaderId: string | null };
+    publicAnswers: { playerId: string; text: string }[];
+  };
   question: string | null;
   suggestions: string[];
   ownAnswer?: { text: string; private: boolean; passedByHost: boolean };
@@ -485,6 +511,12 @@ export const CampaignSessionSchema = z.object({
   storyLanguage: StoryLanguageSchema.optional(),
   disruptiveActions: DisruptiveActionsSchema.optional(),
   manualInitiative: z.boolean().optional(),
+  /** Player seats in order from next to most recently served. */
+  decisionLeaderQueue: z.array(key).optional(),
+  /** Independent decision queues while the party occupies separate scenes. */
+  sceneDecisionQueues: PartyScenesSchema.optional(),
+  /** Legacy batch rotation, retained for existing saves. */
+  decisionLeadersServed: z.array(key).optional(),
   /** Split scenes in spotlight order, with the current scene first. */
   partyScenes: PartyScenesSchema.optional(),
   spotlightRounds: z.number().int().min(0).max(MAX_SPLIT_SCENE_ROUNDS).optional(),
@@ -788,7 +820,7 @@ export type CampaignPlayView = {
   levelRange?: CampaignLevelRange;
   entryLevel?: number;
   openingArea: { name: string; description: string } | null;
-  session: Omit<CampaignSession, "decision" | "spotlightTarget"> & { decision: PlayerDecisionView | null };
+  session: Omit<CampaignSession, "decision" | "spotlightTarget" | "decisionLeaderQueue" | "sceneDecisionQueues" | "decisionLeadersServed"> & { decision: PlayerDecisionView | null };
   progress: {
     revision: number;
     currentAreaId: string | null;

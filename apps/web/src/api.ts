@@ -17,6 +17,7 @@ import type {
   CombatActionInput,
   CombatRulingDraft,
   CombatRulingInput,
+  DecisionLeaderLimit,
   DisruptiveActions,
   EndConcentrationInput,
   JoinGameInput,
@@ -321,6 +322,13 @@ export const api = {
       "/api/table/difficulty", { method: "PATCH", body: JSON.stringify({ difficulty }) }, token,
     ),
 
+  setDecisionLeaderLimit: (token: string, limit: DecisionLeaderLimit) =>
+    request<CampaignPlayView>(
+      "/api/table/decision-leader-limit",
+      { method: "PATCH", body: JSON.stringify({ limit }) },
+      token,
+    ),
+
   requestDecision: (token: string, input: RequestDecisionInput) =>
     request<CampaignPlayView>(
       "/api/table/decisions",
@@ -339,6 +347,13 @@ export const api = {
     request<CampaignPlayView>(
       `/api/table/decisions/${encodeURIComponent(id)}/pass`,
       { method: "POST", body: JSON.stringify({ playerId }) },
+      token,
+    ),
+
+  followDecision: (token: string, id: string, leaderId: string | null) =>
+    request<CampaignPlayView>(
+      `/api/table/decisions/${encodeURIComponent(id)}/follow`,
+      { method: "POST", body: JSON.stringify({ leaderId }) },
       token,
     ),
 

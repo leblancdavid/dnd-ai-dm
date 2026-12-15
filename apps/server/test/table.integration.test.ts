@@ -21,6 +21,7 @@ import {
   CampaignPlanSchema,
   characterSupplies,
   DEFAULT_ONE_OFF_HOURS,
+  DEFAULT_DECISION_LEADER_LIMIT,
   DEFAULT_PARTY_RANGE,
   ExplorationSpellCastSchema,
   ONE_OFF_HOURS,
@@ -1086,6 +1087,153 @@ describe("multiplayer turn loop", () => {
 });
 
 describe("campaign plans and session decisions", () => {
+  it("keeps independent decision queues for two five-player scenes and applies the host's leader limit", async () => {
+    const created = await api("POST", "/api/campaigns", {
+      body: { setting: "A town divided by a river", tone: "tense", decisionLeaderLimit: 2 },
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const host = created.body as SessionResponse;
+    const players: SessionResponse[] = [];
+    for (const name of ["Ada", "Bri", "Cal", "Dee", "Eli", "Fay", "Gil", "Hal", "Ira", "Jay"]) {
+      const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
+      assert.equal(joined.status, 200);
+      const player = joined.body as SessionResponse;
+      players.push(player);
+      assert.equal((await api("POST", "/api/table/characters", {
+        token: player.token, body: { name: `${name} Reed`, className: "fighter", ancestry: "Human" },
+      })).status, 200);
+    }
+    const ids = players.map(({ state }) => state.me.id);
+    const scenes = [
+      { location: "the market", playerIds: ids.slice(0, 5) },
+      { location: "the wharf", playerIds: ids.slice(5) },
+    ];
+    await startSession(host.token);
+    assert.deepEqual((await settled(host.token)).play.session.decision?.playerIds, ids.slice(0, 2));
+    assert.equal((await api("PATCH", "/api/table/party-scenes", { token: host.token, body: scenes })).status, 200);
+
+    const promptScene = async (scene: string, leaders: string[]) => {
+      const opened = await api("POST", "/api/table/decisions", {
+        token: host.token, body: { playerId: null, scene, question: `What happens at ${scene}?`, suggestions: [] },
+      });
+      assert.equal(opened.status, 201, JSON.stringify(opened.body));
+      const prompt = (opened.body as CampaignPlayView).session.decision!;
+      assert.deepEqual(prompt.playerIds, leaders);
+      return prompt;
+    };
+    const finish = async (prompt: NonNullable<CampaignPlayView["session"]["decision"]>) => {
+      const outsider = players.find(({ state: { me } }) =>
+        !prompt.playerIds.includes(me.id) && !prompt.rotation?.followerIds.includes(me.id));
+      assert.ok(outsider);
+      assert.equal((await table(outsider.token)).play.session.decision?.question, null);
+      for (const { token, state: { me } } of players) {
+        if (prompt.playerIds.includes(me.id)) {
+          assert.equal((await api("POST", `/api/table/decisions/${prompt.id}/answer`, { token, body: { kind: "nothing" } })).status, 202);
+        } else if (prompt.rotation?.followerIds.includes(me.id)) {
+          assert.equal((await api("POST", `/api/table/decisions/${prompt.id}/follow`, { token, body: { leaderId: prompt.playerIds[0] } })).status, 202);
+        }
+      }
+      await settled(host.token);
+    };
+    await finish(await promptScene("the market", ids.slice(0, 2)));
+    await finish(await promptScene("the wharf", ids.slice(5, 7)));
+    await finish(await promptScene("the market", ids.slice(2, 4)));
+    assert.deepEqual((await table(host.token)).play.session.decision?.playerIds, [ids[4], ids[0]]);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const restoredState = (restored.body as SessionResponse).state;
+    const restoredIds = restoredState.players.filter(({ role }) => role === "player").map(({ id }) => id);
+    assert.deepEqual(restoredState.play.session.decision?.playerIds, [restoredIds[4], restoredIds[0]]);
+
+    const setLimit = (token: string, limit: number | "all") =>
+      api("PATCH", "/api/table/decision-leader-limit", { token, body: { limit } });
+    assert.equal((await setLimit(players[0].token, "all")).status, 403);
+    assert.equal((await setLimit(host.token, 0)).status, 400);
+    assert.equal((await setLimit(host.token, "all")).status, 200);
+    const everyone = await promptScene("the wharf", [...ids.slice(7), ...ids.slice(5, 7)]);
+    assert.equal(everyone.rotation, undefined);
+  });
+
+  it("rotates eight seats through shared prompts and saves follow choices independently of leader answers", async () => {
+    const { getCampaignPlay } = await import("../src/db");
+    const created = await api("POST", "/api/campaigns", { body: { setting: "A fork in the road", tone: "tense" } });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const host = created.body as SessionResponse;
+    const players: SessionResponse[] = [];
+    for (const name of ["Ada", "Bri", "Cal", "Dee", "Eli", "Fay", "Gil", "Hal"]) {
+      const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
+      assert.equal(joined.status, 200);
+      const player = joined.body as SessionResponse;
+      players.push(player);
+      assert.equal((await api("POST", "/api/table/characters", {
+        token: player.token, body: { name: `${name} Reed`, className: "fighter", ancestry: "Human" },
+      })).status, 200);
+    }
+    const ids = players.map(({ state }) => state.me.id);
+    const answer = (token: string, id: string, body: unknown = { kind: "nothing" }) =>
+      api("POST", `/api/table/decisions/${id}/answer`, { token, body });
+    const follow = (token: string, id: string, leaderId: string | null) =>
+      api("POST", `/api/table/decisions/${id}/follow`, { token, body: { leaderId } });
+
+    await startSession(host.token);
+    const first = (await settled(host.token)).play.session.decision!;
+    assert.deepEqual(first.playerIds, ids.slice(0, 3));
+    assert.deepEqual(first.rotation?.waitingFollowerIds, ids.slice(3));
+    assert.equal((await answer(players[3].token, first.id)).status, 403);
+    assert.equal((await follow(players[3].token, first.id, ids[4])).status, 400);
+    assert.equal((await follow(players[0].token, first.id, ids[1])).status, 403);
+    assert.equal((await answer(players[0].token, first.id, { kind: "custom", content: "I climb the steep wall." })).status, 202);
+    assert.equal((await answer(players[1].token, first.id, { kind: "custom", secret: true, content: "I hide the map." })).status, 202);
+    assert.equal((await answer(players[2].token, first.id)).status, 202);
+    const waiting = (await table(players[3].token)).play.session.decision!;
+    assert.deepEqual(waiting.waitingPlayerIds, []);
+    assert.deepEqual(waiting.rotation?.publicAnswers.map(({ playerId }) => playerId), [ids[0], ids[2]]);
+    assert.equal((await follow(players[3].token, first.id, ids[0])).status, 202);
+    assert.equal((await follow(players[3].token, first.id, null)).status, 409);
+    assert.equal((await table(players[3].token)).play.session.decision?.rotation?.ownChoice?.leaderId, ids[0]);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(restored.status, 201, JSON.stringify(restored.body));
+    const copy = (restored.body as SessionResponse).state;
+    const copiedIds = copy.players.filter(({ role }) => role === "player").map(({ id }) => id);
+    assert.deepEqual(copy.play.session.decision?.playerIds, copiedIds.slice(0, 3));
+    assert.deepEqual(copy.play.session.decision?.rotation?.waitingFollowerIds, copiedIds.slice(4));
+
+    assert.equal((await api("POST", `/api/table/decisions/${first.id}/pass`, {
+      token: host.token, body: { playerId: ids[4] },
+    })).status, 202);
+    for (const index of [5, 6, 7]) {
+      assert.equal((await follow(players[index].token, first.id, null)).status, 202);
+    }
+    const check = (await settled(players[0].token)).play.session.decision!;
+    assert.equal(check.skillCheck?.skill, "athletics");
+    const checkBackup = await api("GET", "/api/table/export", { token: host.token });
+    const restoredCheck = await api("POST", "/api/campaigns/import", { body: checkBackup.body });
+    assert.equal(restoredCheck.status, 201, JSON.stringify(restoredCheck.body));
+    const checkCopy = (restoredCheck.body as SessionResponse).state;
+    assert.equal(checkCopy.play.session.decision?.skillCheck?.skill, "athletics");
+    const checkCopyIds = checkCopy.players.filter(({ role }) => role === "player").map(({ id }) => id);
+    assert.deepEqual(getCampaignPlay(checkCopy.campaign.id).session.decisionLeaderQueue,
+      [...checkCopyIds.slice(3), ...checkCopyIds.slice(0, 3)]);
+    assert.equal((await answer(players[0].token, check.id, { kind: "roll" })).status, 202);
+
+    for (const [round, leaders] of [[3, 4, 5], [6, 7, 0], [1, 2, 3]].entries()) {
+      const state = await settled(host.token);
+      const prompt = state.play.session.decision!;
+      assert.deepEqual(prompt.playerIds, leaders.map((index) => ids[index]));
+      if (round === 2) break;
+      for (const { token, state: { me } } of players) {
+        const response = prompt.playerIds.includes(me.id)
+          ? await answer(token, prompt.id)
+          : await follow(token, prompt.id, prompt.playerIds[0]);
+        assert.equal(response.status, 202);
+      }
+    }
+  });
+
   it("waits for each acting player to roll a skill check before resolving the round", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "a river outpost", tone: "tense", difficulty: "challenging" },
@@ -1306,7 +1454,9 @@ describe("campaign plans and session decisions", () => {
       restored.state.players.find(({ name }) => name === "Cal")?.id,
     ]);
     assert.equal((await api("PATCH", "/api/table/party-scenes", { token: host.token, body: [] })).status, 200);
-    assert.equal((await prompt(ada)).playerIds.length, 4);
+    const reunited = await prompt(ada);
+    assert.equal(reunited.playerIds.length, 3);
+    assert.equal(reunited.rotation?.followerIds.length, 1);
   });
   it("gives only alerted split-party heroes travel turns and adds them to combat on arrival", async (t) => {
     t.mock.method(Math, "random", () => 0);
@@ -1648,6 +1798,7 @@ describe("campaign plans and session decisions", () => {
       status: "active",
       number: 2,
       storyLanguage: "adult",
+      decisionLeaderLimit: DEFAULT_DECISION_LEADER_LIMIT,
       decision,
     });
     assert.equal(recaps?.length, 1);

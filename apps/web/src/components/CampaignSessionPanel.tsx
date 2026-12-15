@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { DEFAULT_DECISION_SECONDS, MAX_DECISION_SECONDS, MIN_DECISION_SECONDS } from "@dnd/shared";
-import type { CampaignPlayView, PartyScenes, Player, RequestDecisionInput } from "@dnd/shared";
+import { DEFAULT_DECISION_LEADER_LIMIT, DEFAULT_DECISION_SECONDS, MAX_DECISION_SECONDS, MIN_DECISION_SECONDS } from "@dnd/shared";
+import type { CampaignPlayView, DecisionLeaderLimit, PartyScenes, Player, RequestDecisionInput } from "@dnd/shared";
 
 interface Props {
   session: CampaignPlayView["session"];
@@ -14,10 +14,12 @@ interface Props {
   onPass: (id: string, playerId: string) => void;
   onSetScenes: (scenes: PartyScenes) => Promise<boolean>;
   onSetDecisionTime: (seconds: number) => Promise<boolean>;
+  onSetDecisionLeaderLimit: (limit: DecisionLeaderLimit) => Promise<boolean>;
 }
 
 export default function CampaignSessionPanel({
   session, players, onlinePlayerIds, busy, canPrompt, onPause, onPrompt, onWithdraw, onPass, onSetScenes, onSetDecisionTime,
+  onSetDecisionLeaderLimit,
 }: Props) {
   const [playerId, setPlayerId] = useState("");
   const [question, setQuestion] = useState("");
@@ -27,7 +29,9 @@ export default function CampaignSessionPanel({
   const [timed, setTimed] = useState(false);
   const [seconds, setSeconds] = useState<string | null>(null);
   const [defaultSecondsDraft, setDefaultSecondsDraft] = useState<string | null>(null);
+  const [leaderLimitDraft, setLeaderLimitDraft] = useState<string | null>(null);
   const defaultSeconds = session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS;
+  const leaderLimit = session.decisionLeaderLimit ?? DEFAULT_DECISION_LEADER_LIMIT;
   const waiting = session.status !== "active";
   const prompt = session.decision;
   const scenes = session.partyScenes ?? [];
@@ -59,6 +63,12 @@ export default function CampaignSessionPanel({
     event.preventDefault();
     if (busy || defaultSecondsDraft === null) return;
     if (await onSetDecisionTime(Number(defaultSecondsDraft))) setDefaultSecondsDraft(null);
+  };
+
+  const saveDecisionLeaderLimit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || leaderLimitDraft === null) return;
+    if (await onSetDecisionLeaderLimit(leaderLimitDraft === "" ? "all" : Number(leaderLimitDraft))) setLeaderLimitDraft(null);
   };
 
   const saveScenes = async (event: FormEvent) => {
@@ -96,6 +106,7 @@ export default function CampaignSessionPanel({
         <div className="decision-progress">
           <h3>{prompt.scene ?? (prompt.skillCheck ? "Skill check" : prompt.playerId === null ? "Party decision" : "Individual decision")}</h3>
           <p>{prompt.question}</p>
+          {prompt.rotation && <p className="muted small">The seats at the front of this scene’s queue lead. After the prompt, they move to the back. The others can follow a leader or stay put.</p>}
           <ul className="roster">
             {prompt.playerIds.map((id) => {
               const name = players.find((player) => player.id === id)?.name ?? "Player";
@@ -111,6 +122,20 @@ export default function CampaignSessionPanel({
                 </li>
               );
             })}
+            {prompt.rotation?.followerIds.map((id) => {
+              const name = players.find((player) => player.id === id)?.name ?? "Player";
+              const needsChoice = prompt.rotation?.waitingFollowerIds.includes(id);
+              return (
+                <li key={id} className="roster-item">
+                  <span className="roster-main"><strong>{name}</strong> · {needsChoice ? "Choosing whom to follow" : "Follow choice submitted"}</span>
+                  {needsChoice && (
+                    <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onPass(prompt.id, id)}>
+                      Stay put for {name}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
           {(!prompt.automatic || !canPrompt) && (
             <button className="ghost-button" type="button" disabled={busy || waiting} onClick={() => onWithdraw(prompt.id)}>
@@ -119,6 +144,19 @@ export default function CampaignSessionPanel({
           )}
         </div>
       )}
+      <details className="campaign-plan">
+        <summary>Shared prompt leaders ({leaderLimit === "all" ? "everyone" : leaderLimit})</summary>
+        <form onSubmit={(event) => void saveDecisionLeaderLimit(event)}>
+          <label className="field">
+            <span>Players who can answer each shared prompt</span>
+            <input type="number" min={1} step={1} placeholder="All players" disabled={busy}
+              value={leaderLimitDraft ?? (leaderLimit === "all" ? "" : String(leaderLimit))}
+              onChange={(event) => setLeaderLimitDraft(event.target.value)} />
+          </label>
+          <p className="muted small">Leave blank to let everyone in the scene answer. Changes apply to upcoming shared prompts.</p>
+          <button className="primary-button" type="submit" disabled={busy || leaderLimitDraft === null}>Save leader limit</button>
+        </form>
+      </details>
       <details className="campaign-plan">
         <summary>Response timer ({defaultSeconds}s)</summary>
         <form onSubmit={(event) => void saveDecisionTime(event)}>

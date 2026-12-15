@@ -4,6 +4,7 @@ import {
   CAMPAIGN_LENGTH_LABELS,
   CampaignLengthSchema,
   DEFAULT_CAMPAIGN_LEVEL_RANGE,
+  DEFAULT_DECISION_LEADER_LIMIT,
   DEFAULT_ONE_OFF_HOURS,
   DEFAULT_PARTY_RANGE,
   DEFAULT_STORY_LANGUAGE,
@@ -113,6 +114,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
   const [storyLanguage, setStoryLanguage] = useState(DEFAULT_STORY_LANGUAGE);
   const [minPlayers, setMinPlayers] = useState(String(DEFAULT_PARTY_RANGE.min));
   const [maxPlayers, setMaxPlayers] = useState(String(DEFAULT_PARTY_RANGE.max));
+  const [decisionLeaderLimit, setDecisionLeaderLimit] = useState(String(DEFAULT_DECISION_LEADER_LIMIT));
   const [stage, setStage] = useState<CampaignCreationStage | "starting" | null>(null);
   const [draftTime, setDraftTime] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -191,6 +193,7 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
         length,
         oneOffHours: length === "one-off" ? oneOffHours : undefined,
         storyLanguage,
+        decisionLeaderLimit: decisionLeaderLimit === "" ? "all" : Number(decisionLeaderLimit),
         partyRange,
         levelRange,
       }, setStage);
@@ -362,6 +365,12 @@ export default function NewCampaign({ onCreated, onCancel }: Props) {
             </label>
           </div>
           <p className="muted small">Use the same number for a fixed-size party. The host is excluded.</p>
+          <label className="field">
+            <span>Players who can answer each shared prompt</span>
+            <input type="number" min={1} step={1} placeholder="All players" value={decisionLeaderLimit}
+              onChange={(event) => setDecisionLeaderLimit(event.target.value)} />
+            <small>Leave blank to let everyone in the scene answer.</small>
+          </label>
 
           <label className="field">
             <span>Campaign name (optional)</span>

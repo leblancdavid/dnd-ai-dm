@@ -6,6 +6,8 @@ import {
   DEFAULT_CAMPAIGN_LEVEL_RANGE,
   DEFAULT_PARTY_RANGE,
   DEFAULT_STORY_LANGUAGE,
+  DEFAULT_DECISION_LEADER_LIMIT,
+  DecisionLeaderLimitSchema,
   EXPLORATION_SPELL_KEYS,
   GeneratedBlueprintSchema,
   OneOffHoursSchema,
@@ -1187,6 +1189,7 @@ export const NewCampaignSchema = z.object({
   length: CampaignLengthSchema.default("one-off"),
   oneOffHours: OneOffHoursSchema.optional(),
   storyLanguage: StoryLanguageSchema.default(DEFAULT_STORY_LANGUAGE),
+  decisionLeaderLimit: DecisionLeaderLimitSchema.default(DEFAULT_DECISION_LEADER_LIMIT),
   partyRange: PartyRangeSchema.default(DEFAULT_PARTY_RANGE),
   levelRange: CampaignLevelRangeSchema.default(DEFAULT_CAMPAIGN_LEVEL_RANGE),
 }).superRefine(({ scenarioPrompt, setting, tone, length, levelRange, oneOffHours }, ctx) => {

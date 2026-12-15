@@ -428,7 +428,7 @@ export function getPlayers(campaignId: string): Player[] {
   const rows = db
     .prepare(
       `SELECT * FROM players WHERE campaign_id = ?
-       ORDER BY CASE role WHEN 'dm' THEN 0 ELSE 1 END, created_at ASC`,
+       ORDER BY CASE role WHEN 'dm' THEN 0 ELSE 1 END, created_at ASC, rowid ASC`,
     )
     .all(campaignId) as unknown as Row[];
   return rows.map(rowToPlayer);

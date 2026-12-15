@@ -18,9 +18,13 @@ invent a roll or quietly heal a character.
 - **Session continuity** — new campaigns wait for the host to start. The host
   can also pause or resume a session, and connected players are notified when play begins. Directed
   free-play decisions stay pending while paused. The host or AI can ask one
-  player or the whole party; a party decision resolves after every eligible
-  player answers. Players can choose a suggestion, type or dictate their own
-  answer, pass, or do nothing.
+  player or the whole party. Each split-party scene has its own queue. Shared
+  prompts take the next three seats by default, starting in join order. The
+  host can set a different limit or let everyone answer. Others in that scene can
+  follow a leader or stay put. Once the prompt resolves, its leaders go to the
+  back of the queue, so a four-player scene goes 1–2–3, then 4–1–2, then 3–4–1.
+  Leaders can choose a
+  suggestion, type or dictate an action, pass, or do nothing.
 - **Campaign journal** — the host records travel and travel time, public quests,
   discovered clues, puzzle and trap outcomes, milestones, NPC updates, and claimed rewards.
   A triggered trap can call for a server-rolled Dexterity save and apply damage.
@@ -533,6 +537,7 @@ will play. Mock campaign drafts use their scripted rosters.
   current journal revision.
 - `POST /api/table/decisions` — host requests a directed free-play decision.
 - `POST /api/table/decisions/:id/answer` — the requested player answers or passes.
+- `POST /api/table/decisions/:id/follow` — a waiting player selects a leader or stays put.
 - `DELETE /api/table/decisions/:id` — host withdraws a pending decision.
 - `GET /api/table/export` — host-only JSON backup of the current campaign,
   without session tokens, join codes or seat recovery codes.

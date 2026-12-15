@@ -284,13 +284,21 @@ function hasValidLinks(archive: Archive): boolean {
       })) return false;
   }
   const decision = archive.play?.session.decision;
+  const isPlayer = (id: string) => playersById.get(id)?.role === "player";
   if (decision && (combat?.active
-    || decisionPlayerIds(decision).some((id) => playersById.get(id)?.role !== "player"))) {
+    || [...decisionPlayerIds(decision), ...(decision.rotation?.followerIds ?? [])].some((id) => !isPlayer(id)))) {
     return false;
   }
+  if (archive.play?.session.decisionLeaderQueue?.some((id) => !isPlayer(id)) ||
+    archive.play?.session.decisionLeadersServed?.some((id) => !isPlayer(id))) return false;
+  if (archive.play?.session.sceneDecisionQueues?.some(({ location, playerIds }) => {
+    const scene = archive.play?.session.partyScenes?.find((entry) => entry.location === location);
+    return !scene || playerIds.some((id) => !isPlayer(id) || !scene.playerIds.includes(id));
+  })) return false;
   const check = decision?.skillCheck;
   if (check && (charactersById.get(check.characterId)?.playerId !== decision.playerId ||
     check.round.actions.some(({ playerId }) => playersById.get(playerId)?.role !== "player") ||
+    check.round.followers?.some(({ playerId, leaderId }) => !isPlayer(playerId) || (leaderId !== null && !isPlayer(leaderId))) ||
     check.round.results.some(({ playerId }) => !check.round.actions.some((action) => action.playerId === playerId)))) return false;
   if (archive.play?.session.partyScenes?.some(({ playerIds }) =>
     playerIds.some((id) => playersById.get(id)?.role !== "player"))) return false;
@@ -860,6 +868,10 @@ export function importCampaign(input: unknown) {
     if (archive.play) {
       const decision = archive.play.session.decision;
       const timer = decision?.timer;
+      const remapFollower = ({ playerId, leaderId }: { playerId: string; leaderId: string | null }) => ({
+        playerId: playerIds.get(playerId)!,
+        leaderId: leaderId === null ? null : playerIds.get(leaderId)!,
+      });
       const remainingMs = timer && ("remainingMs" in timer ? timer.remainingMs :
         Math.min(MAX_DECISION_SECONDS * 1000, Math.max(0, timer.endsAt - (archive.exportedAt ?? Date.now()))));
       saveCampaignPlay(campaignId, {
@@ -874,6 +886,12 @@ export function importCampaign(input: unknown) {
             : []),
         session: {
           ...archive.play.session,
+          decisionLeaderQueue: archive.play.session.decisionLeaderQueue?.map((id) => playerIds.get(id)!),
+          decisionLeadersServed: archive.play.session.decisionLeadersServed?.map((id) => playerIds.get(id)!),
+          sceneDecisionQueues: archive.play.session.sceneDecisionQueues?.map((scene) => ({
+            ...scene,
+            playerIds: scene.playerIds.map((id) => playerIds.get(id)!),
+          })),
           partyScenes: archive.play.session.partyScenes?.map((scene) => ({
             ...scene,
             playerIds: scene.playerIds.map((id) => playerIds.get(id)!),
@@ -885,6 +903,10 @@ export function importCampaign(input: unknown) {
                 playerId: decision.playerId === null ? null : playerIds.get(decision.playerId)!,
                 partyPlayerIds: decision.partyPlayerIds.map((id) => playerIds.get(id)!),
                 answers: decision.answers.map((answer) => ({ ...answer, playerId: playerIds.get(answer.playerId)! })),
+                rotation: decision.rotation && {
+                  followerIds: decision.rotation.followerIds.map((id) => playerIds.get(id)!),
+                  choices: decision.rotation.choices.map(remapFollower),
+                },
                 ...(decision.skillCheck && {
                   skillCheck: {
                     ...decision.skillCheck,
@@ -892,7 +914,8 @@ export function importCampaign(input: unknown) {
                     round: {
                       ...decision.skillCheck.round,
                       actions: decision.skillCheck.round.actions.map((action) => ({ ...action, playerId: playerIds.get(action.playerId)! })),
-                      results: decision.skillCheck.round.results.map((result) => ({ ...result, playerId: playerIds.get(result.playerId)! })),
+                       results: decision.skillCheck.round.results.map((result) => ({ ...result, playerId: playerIds.get(result.playerId)! })),
+                       followers: decision.skillCheck.round.followers?.map(remapFollower),
                     },
                   },
                 }),

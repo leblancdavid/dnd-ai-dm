@@ -757,10 +757,13 @@ export default function TableView({ session, onLeave }: Props) {
   const { heroDcModifier, monsterDamagePercent, monsterTactics } = CAMPAIGN_DIFFICULTIES[difficulty];
   const streamMode = isDm && Boolean(campaignSession.streamMode);
   const decision = campaignSession.decision;
+  const rotation = decision?.rotation;
+  const isWaitingToFollow = rotation?.waitingFollowerIds.includes(state.me.id);
+  const pendingDecisionIds = [...(decision?.waitingPlayerIds ?? []), ...(rotation?.waitingFollowerIds ?? [])];
   const countdown = secondsLeft === null ? null :
     <DecisionCountdown seconds={secondsLeft} paused={campaignSession.status === "paused"} />;
   const decisionBlocksHost = Boolean(decision &&
-    (!decision.automatic || decision.waitingPlayerIds.length !== decision.playerIds.length));
+    (!decision.automatic || pendingDecisionIds.length !== decision.playerIds.length + (rotation?.followerIds.length ?? 0)));
   const isMyDecision = decision?.waitingPlayerIds.includes(state.me.id);
   const answeredDecision = decision?.playerIds.includes(state.me.id) && !isMyDecision;
   const inLobby = campaignSession.status === "lobby";
@@ -772,6 +775,7 @@ export default function TableView({ session, onLeave }: Props) {
   };
   const currentLabel = current && characterLabel(current);
   const reactionTargetLabel = reactionTarget && characterLabel(reactionTarget);
+  const chosenLeaderId = rotation?.ownChoice?.leaderId;
   const heroLabelForSeat = (id: string) => {
     const hero = state.characters.find(({ playerId }) => playerId === id);
     return hero ? characterLabel(hero) : tablePlayers.find((player) => player.id === id)?.name ?? "Player";
@@ -817,6 +821,7 @@ export default function TableView({ session, onLeave }: Props) {
     decision.scene,
     ...tablePlayers.filter(({ id }) => decision.playerIds.includes(id))
       .map(({ id, name }) => `${showPlayerNames ? heroLabelForSeat(id) : name}: ${decision.waitingPlayerIds.includes(id) ? "waiting" : "answered"}`),
+    rotation?.waitingFollowerIds.length ? `${rotation.waitingFollowerIds.length} choosing whom to follow` : null,
     groupStatus,
   ].filter(Boolean).join(" · ") : "";
 
@@ -841,15 +846,18 @@ export default function TableView({ session, onLeave }: Props) {
     turnKicker = "Initiative";
     turnText = myCombatant?.awaitingInitiative ? "Roll initiative for your hero." : "Waiting for the remaining initiative rolls.";
   } else if (decision) {
-    turnClass = isMyDecision ? "turn-your" : "turn-wait";
-    turnKicker = isDm ? "Player decisions" : isMyDecision ? "Your decision" : answeredDecision ? "Answer submitted" : "Decision pending";
-    if (isDm || isMyDecision) {
+    turnClass = isMyDecision || isWaitingToFollow ? "turn-your" : "turn-wait";
+    turnKicker = isDm ? "Player decisions" : isMyDecision ? "Your decision"
+      : isWaitingToFollow ? "Choose whom to follow" : answeredDecision || rotation?.ownChoice ? "Answer submitted" : "Decision pending";
+    if (isWaitingToFollow) {
+      turnText = "Other heroes lead this prompt. Follow one of them or stay put.";
+    } else if (isDm || isMyDecision) {
       turnText = decisionStatus;
     } else {
-      const responderNames = tablePlayers.filter(({ id }) => decision.waitingPlayerIds.includes(id))
+      const responderNames = tablePlayers.filter(({ id }) => pendingDecisionIds.includes(id))
         .map(({ id, name }) => showPlayerNames ? heroLabelForSeat(id) : name);
       const responders = new Intl.ListFormat("en").format(responderNames) || "the other players";
-      const waiting = decision.waitingPlayerIds.length
+      const waiting = pendingDecisionIds.length
         ? `Waiting for ${responders} to respond. No action needed from you.`
         : "The DM is preparing the next prompt.";
       turnText = groupStatus ? `${waiting} · ${groupStatus}` : waiting;
@@ -1589,6 +1597,10 @@ export default function TableView({ session, onLeave }: Props) {
             <button type="button" className="primary-button turn-shortcut" onClick={() => jumpToStoryControl("decision-question")}>
               Answer the decision
             </button>
+          ) : tab !== "Story" && isWaitingToFollow && !paused && !resolving ? (
+            <button type="button" className="primary-button turn-shortcut" onClick={() => jumpToStoryControl("follow-question")}>
+              Choose whom to follow
+            </button>
           ) : tab !== "Story" && hasDecisionReceipt ? (
             <button type="button" className="ghost-button turn-shortcut" onClick={() => jumpToStoryControl("decision-receipt")}>
               View your submitted answer
@@ -1813,6 +1825,35 @@ export default function TableView({ session, onLeave }: Props) {
                        {showTurnPlan ? "Hide turn plan" : hasTurnPlan ? "Review turn plan" : "Plan your turn"}
                      </button>
                    </div>
+                 )}
+                 {decision && rotation && (isWaitingToFollow || rotation.ownChoice) && !combat && (
+                   <section className="panel" aria-labelledby="follow-question">
+                     <h2 id="follow-question" tabIndex={-1}>Choose whom to follow</h2>
+                     {rotation.ownChoice ? (
+                        <p role="status">{chosenLeaderId ? `You chose to follow ${heroLabelForSeat(chosenLeaderId)}.` : "You chose to stay put."}</p>
+                     ) : (
+                       <>
+                         <p>{decision.question}</p>
+                         <p className="muted small">These heroes lead this prompt. You can wait to see their public choices before choosing.</p>
+                         <ul className="roster">
+                           {decision.playerIds.map((id) => {
+                              const name = heroLabelForSeat(id);
+                             const answer = rotation.publicAnswers.find(({ playerId }) => playerId === id);
+                             return (
+                               <li key={id} className="roster-item">
+                                 <span className="roster-main"><strong>{name}</strong> · {answer?.text ??
+                                   (decision.waitingPlayerIds.includes(id) ? "Still deciding" : "No public choice")}</span>
+                                 <button type="button" className="ghost-button" disabled={busy || paused || resolving || secondsLeft === 0}
+                                   onClick={() => void runControl(() => api.followDecision(session.token, decision.id, id))}>Follow {name}</button>
+                               </li>
+                             );
+                           })}
+                         </ul>
+                         <button type="button" className="ghost-button" disabled={busy || paused || resolving || secondsLeft === 0}
+                           onClick={() => void runControl(() => api.followDecision(session.token, decision.id, null))}>Stay put</button>
+                       </>
+                     )}
+                   </section>
                  )}
                  {combat && myCharacter && (hasCombatTurn || canPlanTurn || hasTurnPlan) && (
                     <div id="player-turn-picker" hidden={!showCombatControls && !showTurnPlan} tabIndex={-1}>
@@ -2132,10 +2173,10 @@ export default function TableView({ session, onLeave }: Props) {
                   )}
                 </div>
               )}
-              {decision && decision.waitingPlayerIds.length > 0 && (
-                <p>{decision.waitingPlayerIds.length} {decision.waitingPlayerIds.length === 1 ? "player response" : "player responses"} pending. Review them under Session {campaignSession.number}.</p>
-              )}
-              {!hostCombatAttention && !decision?.waitingPlayerIds.length && <p className="muted">No rulings, saves, or turns to review.</p>}
+               {pendingDecisionIds.length > 0 && (
+                 <p>{pendingDecisionIds.length} {pendingDecisionIds.length === 1 ? "player response" : "player responses"} pending. Review them under Session {campaignSession.number}.</p>
+               )}
+               {!hostCombatAttention && !pendingDecisionIds.length && <p className="muted">No rulings, saves, or turns to review.</p>}
             </section>
             <CampaignSessionPanel
               session={campaignSession}
@@ -2148,7 +2189,8 @@ export default function TableView({ session, onLeave }: Props) {
               onWithdraw={(id) => void runControl(() => api.withdrawDecision(session.token, id))}
               onPass={(id, playerId) => void runControl(() => api.passDecision(session.token, id, playerId))}
               onSetScenes={(scenes) => runControl(() => api.setPartyScenes(session.token, scenes))}
-              onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
+               onSetDecisionTime={(seconds) => runControl(() => api.setDecisionTime(session.token, seconds))}
+               onSetDecisionLeaderLimit={(limit) => runControl(() => api.setDecisionLeaderLimit(session.token, limit))}
             />
             {!combat && (
               <section className="panel">
