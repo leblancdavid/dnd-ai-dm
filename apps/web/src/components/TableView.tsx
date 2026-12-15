@@ -20,6 +20,7 @@ import type {
   ChatMessage,
   CombatActionInput,
   CombatReactionInput,
+  CombatTravelInput,
   NarrationClip,
   NarrationSource,
   NarratorVoice,
@@ -27,7 +28,7 @@ import type {
   TableState,
   ToolEvent,
 } from "@dnd/shared";
-import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, currentCombatant, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, isSilenced, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene, SPELLS } from "@dnd/rules-engine";
+import { auraOfProtectionBonus, brutalCriticalDice, characterWeapon, combatArmorClass, combatConditions, combatTurn, currentCombatant, encounterSceneParty, formatModifier, hasImprovedDivineSmite, isDying, isSilenced, lifeAtZero, parseDice, pendingAbilityIncreases, pendingCombatReaction, pendingCombatTravel, pendingExpertise, prepareCapFor, rollCantripSource, samePartyScene, SPELLS, walkingSpeedFor } from "@dnd/rules-engine";
 import { api } from "../api";
 import { lifeLabel, signed } from "../format";
 import { rollOutcome, toolDice, type DiceResult } from "../roll-results";
@@ -728,6 +729,10 @@ export default function TableView({ session, onLeave }: Props) {
     state.characters.find((character) => character.playerId === state.me.id) ??
     null;
   const myCombatant = combat?.combatants.find(({ id }) => id === myCharacter?.id);
+  const travelChoices = pendingCombatTravel(combat);
+  const travelPending = travelChoices.length > 0;
+  const myTravel = combat?.travel?.find(({ characterId }) => characterId === myCharacter?.id);
+  const canChooseTravel = myTravel && travelChoices.includes(myTravel);
   const pendingReaction = pendingCombatReaction(combat);
   const pendingAttack = combat?.turn?.pendingAttack;
   const proposal = combat?.turn?.proposal;
@@ -744,7 +749,7 @@ export default function TableView({ session, onLeave }: Props) {
       ) ?? null)
     : null;
   const isMyTurn =
-    !isDm && state.turn.activePlayerId !== null && state.turn.activePlayerId === state.me.id;
+    !isDm && !travelPending && state.turn.activePlayerId !== null && state.turn.activePlayerId === state.me.id;
   const needsDeathSave = current?.kind === "pc" && isDying(current);
   const withdrew = combat?.combatants.some(({ id, withdrawn }) => id === myCharacter?.id && withdrawn);
   const { session: campaignSession, openingArea } = state.play;
@@ -792,7 +797,7 @@ export default function TableView({ session, onLeave }: Props) {
   const visibleTabs = tableTabs.filter((name) =>
     (isDm || name !== "Host") && (!inLobby || (name !== "History" && name !== "Journal")));
   const canAct =
-    !paused && !resolving && !pendingReaction && !pendingAttack &&
+    !paused && !resolving && !pendingReaction && !pendingAttack && !travelPending &&
     (isDm ? !decisionBlocksHost : Boolean(combat && isMyTurn && !current?.surprised && !needsDeathSave && !proposal));
   const inviteAddresses = inviteNetwork?.addresses ?? [];
   const selectedOrigin =
@@ -863,6 +868,10 @@ export default function TableView({ session, onLeave }: Props) {
     turnKicker = pendingAttack.damage ? "Damage roll" : "Bardic Inspiration";
     turnText = pendingAttack.damage ? (isMyTurn ? "Your attack hit. Roll for damage." : `Waiting for ${currentLabel ?? "the attacker"} to roll damage.`)
       : isMyTurn ? "Spend or keep your die to finish the attack." : `Waiting for ${currentLabel ?? "the attacker"} to choose.`;
+  } else if (travelPending) {
+    turnClass = canChooseTravel ? "turn-your" : "turn-wait";
+    turnKicker = canChooseTravel ? "Your travel turn" : `Round ${combat?.round}`;
+    turnText = canChooseTravel ? "Decide whether to head back toward the party." : "Waiting for the separated heroes’ travel choices.";
   } else if (proposal && (isDm || isMyTurn)) {
     turnClass = isDm ? "turn-dm" : "turn-wait";
     turnKicker = "Ruling pending";
@@ -960,6 +969,40 @@ export default function TableView({ session, onLeave }: Props) {
   };
 
   const combatInputDisabled = paused || resolving || busy || connection !== "live";
+  const travelPanel = combat && !paused && !resolving && !initiativePending && (isDm ? Boolean(combat.travel?.length) : myTravel) && (
+    <section className="panel initiative-panel" aria-label="Split-party travel">
+      <header className="panel-head"><h2>{isDm ? "Separated heroes" : `Travel turn · Round ${combat.round}`}</h2></header>
+      {(isDm ? combat.travel ?? [] : myTravel ? [myTravel] : []).map((entry) => {
+        const hero = state.characters.find(({ id }) => id === entry.characterId);
+        if (!hero) return null;
+        const canChoose = travelChoices.includes(entry);
+        const choose = (choice: CombatTravelInput["choice"]) => void runControl(() => api.combatTravel(session.token, {
+          turnId: combatTurn(combat).id, characterId: hero.id, choice,
+        }));
+        const walkFeet = walkingSpeedFor(hero);
+        const dashFeet = 2 * walkFeet;
+        const rounds = Math.ceil(entry.remainingFeet / dashFeet);
+        return <div key={hero.id}>
+          <p><strong>{characterLabel(hero)}</strong> · About {entry.remainingFeet.toLocaleString()} ft to the party
+            {dashFeet > 0 && ` · ${rounds} ${rounds === 1 ? "Dash" : "Dashes"} to arrive`}</p>
+          {!entry.aware ? <div className="decision-actions">
+            <p className="muted small">Unaware of the fight.</p>
+            <button type="button" className="ghost-button" disabled={combatInputDisabled}
+              onClick={() => choose("notify")}>Record warning for {hero.name}</button>
+          </div> : canChoose ? <div className="decision-actions">
+            {!isDm && <>
+              <button type="button" className="primary-button" disabled={combatInputDisabled || hero.hp <= 0 || !walkFeet}
+                onClick={() => choose("walk")}>Head back ({walkFeet} ft)</button>
+              <button type="button" className="ghost-button" disabled={combatInputDisabled || hero.hp <= 0 || !dashFeet}
+                onClick={() => choose("dash")}>Dash back ({dashFeet} ft)</button>
+            </>}
+            <button type="button" className="ghost-button" disabled={combatInputDisabled}
+              onClick={() => choose("hold")}>{isDm ? `Hold for ${hero.name}` : "Hold position"}</button>
+          </div> : <p className="muted small">{entry.actedRound === combat.round ? "Next travel choice opens next round." : "Travel choice opens after the combat prompt."}</p>}
+        </div>;
+      })}
+    </section>
+  );
   const pendingDamage = pendingAttack?.damage;
   const damageDice = pendingDamage && parseDice(pendingDamage.expression);
   const multiplier = pendingDamage?.critical ? 2 : 1;
@@ -1412,6 +1455,7 @@ export default function TableView({ session, onLeave }: Props) {
     ? `${reactionTargetLabel ?? "A combatant"} · ${pendingReaction.kind === "save" ? "saving throw pending" : "reaction pending"}`
     : pendingAttack ? `${currentLabel ?? "The attacker"} · ${pendingAttack.damage ? "damage roll pending" : "Bardic Inspiration choice pending"}`
     : proposal ? `${currentLabel ?? "A player"} · ruling needed`
+    : travelPending ? "Waiting for separated heroes to choose whether to travel."
     : current ? `${currentLabel} is acting in round ${combat?.round}.` : null;
 
   if (streamMode) {
@@ -1441,12 +1485,13 @@ export default function TableView({ session, onLeave }: Props) {
               </button>
             )}
             {combat && !paused && (
-                <button type="button" className="ghost-button" disabled={busy || resolving || Boolean(pendingReaction || pendingAttack) || connection !== "live"}
+                 <button type="button" className="ghost-button" disabled={busy || resolving || travelPending || Boolean(pendingReaction || pendingAttack) || connection !== "live"}
                 onClick={() => void runControl(() => api.advanceTurn(session.token))}>
                 Advance turn
               </button>
             )}
           </div>}
+          {travelPanel}
           {(streamError || error) && (
             <div className="banner banner-error" role="alert">
               <span>{streamError ? "Couldn’t exit Stream mode. Try again." : "That table action couldn’t be completed."}</span>
@@ -1594,6 +1639,7 @@ export default function TableView({ session, onLeave }: Props) {
           </section>
         )}
 
+        {travelPanel}
         {isDm && recapPreview && !paused && (
           <PromptDialog title="Review the session recap" error={error} onDismiss={() => !busy && setRecapPreview(null)}>
             <p className="muted small">This recap will appear in the party’s journal when you pause.</p>
@@ -1680,7 +1726,7 @@ export default function TableView({ session, onLeave }: Props) {
                 proposal={proposal}
                  actorName={characterLabel(current)}
                 targets={combat.combatants.filter(({ hp, withdrawn }) => hp > 0 && !withdrawn)}
-                disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
+                   disabled={combatInputDisabled || travelPending || Boolean(pendingReaction || pendingAttack)}
                 onResolve={(input) => void runControl(() => api.combatRuling(session.token, input))}
                 onSuggest={state.combatRulingSuggestionsEnabled ? () => api.suggestCombatRuling(session.token, proposal.id) : undefined}
               />
@@ -2080,7 +2126,7 @@ export default function TableView({ session, onLeave }: Props) {
                     document.getElementById("tab-Story")?.focus();
                     window.requestAnimationFrame(() => document.getElementById("host-story-attention")?.focus());
                   }}>{pendingReaction || pendingAttack || proposal ? "Review in Story" : "View encounter"}</button>
-                  {current && !state.turn.activePlayerId && !pendingReaction && !pendingAttack && !proposal && (
+                   {current && !travelPending && !state.turn.activePlayerId && !pendingReaction && !pendingAttack && !proposal && (
                     <button type="button" className="primary-button" disabled={combatInputDisabled || narrating}
                       onClick={() => void runControl(() => api.advanceTurn(session.token))}>Advance turn</button>
                   )}
@@ -2112,6 +2158,7 @@ export default function TableView({ session, onLeave }: Props) {
                   disabled={resolving || paused || decisionBlocksHost}
                   plan={state.plan}
                   party={encounterSceneParty(campaignSession.partyScenes, state.characters)}
+                   scenes={campaignSession.partyScenes}
                   difficulty={campaignSession.difficulty}
                   onStarted={() => setError(null)}
                   onError={setError}

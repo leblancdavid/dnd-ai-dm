@@ -5,6 +5,7 @@ export function playerCombat(combat: CombatState | null): CombatState | null {
   if (!combat) return null;
   return {
     ...combat,
+    travel: combat.travel?.filter(({ aware }) => aware),
     combatants: combat.combatants.map((fighter) => {
       if (fighter.kind !== "monster") {
         const grapple = fighter.grapple;

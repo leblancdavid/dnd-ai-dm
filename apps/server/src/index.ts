@@ -22,6 +22,8 @@ import {
   CHARACTER_GENDERS,
   CastMessageSpellSchema,
   CombatActionSchema,
+  CombatApproachesSchema,
+  CombatTravelInputSchema,
   CombatRulingInputSchema,
   DEFAULT_DECISION_SECONDS,
   DecisionTimeSecondsSchema,
@@ -210,6 +212,9 @@ import {
   spendSpellSlot,
   shieldSpellSlots,
   startCombat,
+  joinCombat,
+  pendingCombatTravel,
+  walkingSpeedFor,
   submitInitiative,
   supportsCombatSpell,
   spellUsesZones,
@@ -276,6 +281,7 @@ import {
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
 import { combatFalls, combatScene, narrateCombat } from "./combat-narration";
 import { playerCombat, playerMessage } from "./combat-view";
+import { prepareCombatTravel } from "./combat-travel";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { env } from "./env";
@@ -380,6 +386,7 @@ const StartCombatSchema = z.object({
   layout: EncounterPresetSchema.optional(),
   surprise: EncounterSurpriseSchema.optional(),
   ambushBy: AmbushSideSchema.optional(),
+  approaches: CombatApproachesSchema.optional(),
 });
 
 /* ------------------------------------------------------------------ */
@@ -574,6 +581,9 @@ function computeTurn(campaignId: string): TurnInfo {
   if (!combat?.active) {
     return { mode: "exploration", activePlayerId: null, activeCombatantId: null };
   }
+  if (pendingCombatTravel(combat).length) {
+    return { mode: "combat", activePlayerId: null, activeCombatantId: null };
+  }
   const current = currentCombatant(combat);
   let activePlayerId: string | null = null;
   if (current?.kind === "pc") {
@@ -712,6 +722,8 @@ function playBlocked(campaignId: string, allowEmptyAutomatic = false, allowIniti
   }
   return null;
 }
+
+const COMBAT_TRAVEL_PENDING = "Wait for the separated heroes to choose whether to move toward the party.";
 
 function syncPartyHp(campaignId: string, combat: CombatState): void {
   for (const combatant of combat.combatants) {
@@ -1252,6 +1264,7 @@ async function runAutomaticTurns(campaignId: string, previousTurn?: string | nul
     for (let step = 0; step < limit; step += 1) {
       const combat = getCombat(campaignId);
       if (!combat?.active || pendingCombatReaction(combat)) return;
+      if (pendingCombatTravel(combat).length) return;
       const current = currentCombatant(combat);
       if (!current) return;
       const turnId = combatTurn(combat).id;
@@ -1306,6 +1319,15 @@ function removeCombatantById(
 ): void {
   const combat = getCombat(campaignId);
   if (!combat?.active) return;
+  if (combat.travel?.some(({ characterId }) => characterId === combatantId)) {
+    const travel = combat.travel.filter(({ characterId }) => characterId !== combatantId);
+    const next = { ...combat, travel: travel.length ? travel : undefined };
+    persistCombat(campaignId, next);
+    broadcastState(campaignId);
+    if (pendingCombatTravel(combat).length && !pendingCombatTravel(next).length) void runAutomaticTurns(campaignId, null);
+    broadcastTurn(campaignId);
+    return;
+  }
   const result = removeCombatant(combat, combatantId);
   if (!result.removed) return;
   persistCombat(campaignId, result.state);
@@ -1600,6 +1622,7 @@ async function runTurnChain(
         return null;
       }, decisionScope === "party", {
         combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
+         partyScenes: () => stagedScenes ?? play.session.partyScenes,
         manualInitiative: play.session.manualInitiative,
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
@@ -3632,7 +3655,10 @@ app.post("/api/table/combat/start", async (request, reply) => {
 
   const input = StartCombatSchema.parse(request.body);
   const session = getCampaignPlay(auth.campaign.id).session;
-  const party = encounterSceneParty(session.partyScenes, getCharacters(auth.campaign.id));
+  const allHeroes = getCharacters(auth.campaign.id);
+  const party = encounterSceneParty(session.partyScenes, allHeroes);
+  const travel = prepareCombatTravel(session.partyScenes, allHeroes, input.approaches);
+  if (travel.error) return reply.code(400).send({ error: travel.error });
   if (party.length === 0) {
     return reply.code(400).send({ error: "No player characters exist yet." });
   }
@@ -3658,7 +3684,7 @@ app.post("/api/table/combat/start", async (request, reply) => {
     manualInitiative: session.manualInitiative,
   });
   const ambush = input.ambushBy ? resolveAmbush(initiative, party, input.ambushBy) : null;
-  const combat = ambush?.state ?? initiative;
+  const combat = { ...(ambush?.state ?? initiative), ...travel };
   const recovery = party.map(recoverOnInitiative).filter((entry) => entry !== null);
   const order = combat.combatants
     .map((combatant) => `${combatant.name}${combatant.surprised ? " (surprised)" : ""}`)
@@ -3726,6 +3752,105 @@ app.post("/api/table/combat/initiative", async (request, reply) => {
   return { ok: true, turn: computeTurn(campaign.id), rollMessage: { id: message.id, toolEvents: message.toolEvents } };
 });
 
+app.post("/api/table/combat/travel", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  if (resolving.has(campaignId)) return reply.code(409).send({ error: "Wait for the current turn to finish." });
+
+  const { characterId, turnId, choice } = CombatTravelInputSchema.parse(request.body);
+  const combat = getCombat(campaignId);
+  const traveler = combat?.travel?.find((entry) => entry.characterId === characterId);
+  if (!combat?.active || !traveler || turnId !== combatTurn(combat).id) {
+    return reply.code(409).send({ error: "That hero has no travel choice pending for this round." });
+  }
+  const hero = getCharacterById(characterId);
+  if (hero?.campaignId !== campaignId || !hero.playerId) {
+    return reply.code(409).send({ error: "That hero is no longer at the table." });
+  }
+  const pending = pendingCombatTravel(combat);
+  if (choice === "notify") {
+    if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the host can record that a warning reached a hero." });
+    if (traveler.aware) return reply.code(409).send({ error: "This hero is already aware of the fight." });
+    const message = {
+      ...dmMessage(campaignId, `${hero.name} learns that the others are in a fight.`),
+      privateTo: [hero.playerId],
+    };
+    // An alert can join a travel phase already in progress. Otherwise the hero
+    // gets their first choice next round, without interrupting a tactical turn.
+    inTransaction(() => {
+      saveCombat(campaignId, {
+        ...combat,
+        travel: combat.travel?.map((entry) => entry === traveler
+          ? { ...entry, aware: true, actedRound: pending.length ? combat.round - 1 : combat.round } : entry),
+      });
+      insertMessage(message);
+      touchCampaign(campaignId);
+    });
+    broadcastMessage(message);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true };
+  }
+  if (!pending.includes(traveler)) return reply.code(409).send({ error: "That hero has no travel choice pending for this round." });
+  if (hero.playerId !== auth.player.id && !(auth.player.role === "dm" && choice === "hold")) {
+    return reply.code(403).send({ error: "Only the hero’s player can choose to travel." });
+  }
+  if (choice !== "hold" && hero.hp <= 0) return reply.code(409).send({ error: "This hero cannot travel." });
+
+  const distance = choice === "hold" ? 0 : walkingSpeedFor(hero) * (choice === "dash" ? 2 : 1);
+  const remainingFeet = Math.max(0, traveler.remainingFeet - distance);
+  const travel = combat.travel!.flatMap((entry) => entry !== traveler ? [entry] : remainingFeet > 0
+    ? [{ ...entry, remainingFeet, actedRound: combat.round }] : []);
+  let next: CombatState = { ...combat, travel: travel.length ? travel : undefined };
+  const play = getCampaignPlay(campaignId);
+  let arrival: ChatMessage | undefined;
+  const recovery = remainingFeet === 0 ? recoverOnInitiative(hero) : null;
+  if (remainingFeet === 0) {
+    next = joinCombat(next, recovery?.character ?? hero);
+    const actor = next.combatants.find(({ id }) => id === hero.id)!;
+    arrival = dmMessage(campaignId, [
+      `${hero.name} reaches the fight and joins initiative (${actor.initiative}).`,
+      recovery?.summary,
+    ].filter(Boolean).join(" "));
+    const scenes = play.session.partyScenes;
+    if (scenes?.length) {
+      const regrouped = scenes.map((scene, index) => ({
+        ...scene,
+        playerIds: index === 0 ? [...new Set([...scene.playerIds, hero.playerId!])]
+          : scene.playerIds.filter((id) => id !== hero.playerId),
+      })).filter(({ playerIds }) => playerIds.length);
+      play.session.partyScenes = regrouped.length > 1 ? regrouped : undefined;
+      delete play.session.spotlightRounds;
+      delete play.session.spotlightTarget;
+    }
+    const progress = campaignProgress(play);
+    const effects = progress.explorationSpells?.filter((effect) => !effect.concentration || effect.casterId !== hero.id);
+    if (effects?.length !== progress.explorationSpells?.length) {
+      play.progress = { ...progress, explorationSpells: effects, revision: progress.revision + 1 };
+    }
+  }
+  inTransaction(() => {
+    if (recovery) updateCharacter(recovery.character);
+    persistCombat(campaignId, next);
+    if (arrival) {
+      saveCampaignPlay(campaignId, play);
+      insertMessage(arrival);
+    }
+    touchCampaign(campaignId);
+  });
+  if (arrival) {
+    broadcast(campaignId, ({ playerId, role }) => ({ type: "campaign-play", play: playView(play, playerId, role) }));
+    broadcastMessage(arrival);
+  }
+  broadcastState(campaignId);
+  if (!pendingCombatTravel(next).length) void runAutomaticTurns(campaignId, null);
+  broadcastTurn(campaignId);
+  return { ok: true };
+});
+
 app.post("/api/table/spells/message", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -3749,6 +3874,7 @@ app.post("/api/table/spells/message", async (request, reply) => {
   let next: CombatState | undefined;
   let window: MessageSpellWindow;
   if (combat?.active) {
+    if (pendingCombatTravel(combat).length) return reply.code(409).send({ error: COMBAT_TRAVEL_PENDING });
     const actor = currentCombatant(combat);
     const recipient = combat.combatants.find(({ id }) => id === target.id);
     const turn = combatTurn(combat);
@@ -3844,6 +3970,7 @@ app.post("/api/table/actions", async (request, reply) => {
   }
 
   const pendingCombat = getCombat(campaignId);
+  if (pendingCombatTravel(pendingCombat).length) return reply.code(409).send({ error: COMBAT_TRAVEL_PENDING });
   if (pendingCombatReaction(pendingCombat)) return reply.code(409).send({ error: REACTION_PENDING });
   if (pendingCombat?.active && pendingCombat.turn?.pendingAttack) return reply.code(409).send({ error: ATTACK_PENDING });
   const turn = computeTurn(campaignId);
@@ -4021,6 +4148,7 @@ app.post("/api/table/combat/saves", async (request, reply) => {
   const blocked = playBlocked(campaignId);
   if (blocked) return reply.code(409).send({ error: blocked });
   const combat = getCombat(campaignId);
+  if (pendingCombatTravel(combat).length) return reply.code(409).send({ error: COMBAT_TRAVEL_PENDING });
   if (!combat?.active || resolving.has(campaignId) || pendingCombatReaction(combat) || combat.turn?.pendingAttack) {
     return reply.code(409).send({ error: "Wait for a combat turn with no pending prompt." });
   }
@@ -4215,6 +4343,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     return reply.code(409).send({ error: "The turn is still resolving." });
   }
   const combat = getCombat(campaignId);
+  if (pendingCombatTravel(combat).length) return reply.code(409).send({ error: COMBAT_TRAVEL_PENDING });
   if (pendingCombatReaction(combat)) return reply.code(409).send({ error: REACTION_PENDING });
   const actor = combat ? currentCombatant(combat) : null;
   if (!combat?.active || !actor) return reply.code(409).send({ error: "There is no active combat turn." });
@@ -4924,6 +5053,7 @@ app.post("/api/table/advance", async (request, reply) => {
     return reply.code(409).send({ error: "The turn is still resolving." });
   }
   const combat = getCombat(auth.campaign.id);
+  if (pendingCombatTravel(combat).length) return reply.code(409).send({ error: COMBAT_TRAVEL_PENDING });
   if (!combat?.active) {
     return reply.code(409).send({ error: "There is no active combat." });
   }

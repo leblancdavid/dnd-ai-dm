@@ -8,6 +8,7 @@ import {
   CombatConcentrationSchema,
   CombatLogTurnSchema,
   CombatTurnSchema,
+  CombatTravelSchema,
   DifficultAreaSchema,
   GrappleSchema,
   HeroismEffectSchema,
@@ -137,6 +138,7 @@ const ArchiveSchema = z.object({
     round: nonnegative,
     turnIndex: nonnegative,
     turn: CombatTurnSchema.optional(),
+    travel: CombatTravelSchema.optional(),
     layout: EncounterLayoutSchema.optional(),
     difficultAreas: z.array(DifficultAreaSchema).max(100).optional(),
     spellAreas: z.array(SpellAreaSchema).max(100).optional(),
@@ -271,6 +273,16 @@ function hasValidLinks(archive: Archive): boolean {
     (!combat.active || combat.round !== 1 || !combat.turn || combat.turn.pendingAttack ||
       combat.pendingReaction || combat.pendingShield || fighter.kind !== "pc" || fighter.withdrawn ||
       !fighter.playerId || fighter.playerId !== charactersById.get(fighter.id)?.playerId))) return false;
+  if (combat?.travel) {
+    const scenes = archive.play?.session.partyScenes?.slice(1);
+    if (!combat.active || !combat.turn || new Set(combat.travel.map(({ characterId }) => characterId)).size !== combat.travel.length ||
+      combat.travel.some(({ characterId, actedRound }) => {
+        const traveler = charactersById.get(characterId);
+        return !traveler?.playerId || actedRound > combat.round ||
+          combat.combatants.some(({ id }) => id === characterId) ||
+          !scenes?.some(({ playerIds }) => playerIds.includes(traveler.playerId!));
+      })) return false;
+  }
   const decision = archive.play?.session.decision;
   if (decision && (combat?.active
     || decisionPlayerIds(decision).some((id) => playersById.get(id)?.role !== "player"))) {
@@ -740,6 +752,7 @@ export function importCampaign(input: unknown) {
     const turnId = newId();
     const combat = archive.combat && {
       ...archive.combat,
+      travel: archive.combat.travel?.map((entry) => ({ ...entry, characterId: characterIds.get(entry.characterId)! })),
       ...(archive.combat.turn && {
         turn: {
           ...archive.combat.turn,

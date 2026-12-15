@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import {
+  DEFAULT_COMBAT_APPROACH_FEET,
   EncounterPresetSchema,
   encounterOpeningLine,
   encounterMonsters,
@@ -10,6 +11,7 @@ import {
   type CombatState,
   type EncounterPreset,
   type AmbushSide,
+  type PartyScenes,
 } from "@dnd/shared";
 import {
   BESTIARY,
@@ -35,6 +37,7 @@ interface Props {
   disabled?: boolean;
   plan?: CampaignPlan;
   party: Character[];
+  scenes?: PartyScenes;
   difficulty?: CampaignDifficulty;
   onStarted: () => void;
   onError: (message: string) => void;
@@ -54,6 +57,7 @@ export default function StartCombatPanel({
   disabled = false,
   plan,
   party,
+  scenes,
   difficulty,
   onStarted,
   onError,
@@ -61,6 +65,8 @@ export default function StartCombatPanel({
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [names, setNames] = useState<Record<string, string>>({});
   const [reason, setReason] = useState("");
+  const [approachFeet, setApproachFeet] = useState<Record<string, string>>({});
+  const [awareScenes, setAwareScenes] = useState<Record<string, boolean>>({});
   const [layout, setLayout] = useState<EncounterPreset | "">("close-quarters");
   const [starting, setStarting] = useState(false);
   const [selectedEncounter, setSelectedEncounter] = useState("");
@@ -85,8 +91,15 @@ export default function StartCombatPanel({
       key: `monster:${kind}:${name ?? ""}:${index}`, name: `${name ?? BESTIARY[kind].name}${count > 1 ? ` ${index + 1}` : ""}`,
     })));
   const consciousHeroes = party.filter(({ hp }) => hp > 0);
+  const distantScenes = scenes?.slice(1) ?? [];
+  const approaches = distantScenes.map(({ location }) => ({
+    location,
+    distanceFeet: Number(approachFeet[location] || DEFAULT_COMBAT_APPROACH_FEET),
+    aware: awareScenes[location] ?? false,
+  }));
   const canStart = !starting && !disabled && allowedRoster && budget.heroes > 0 &&
-    proposed.count > 0 && (!balance || balanced !== null);
+    proposed.count > 0 && (!balance || balanced !== null) &&
+    approaches.every(({ distanceFeet }) => Number.isInteger(distanceFeet) && distanceFeet > 0 && distanceFeet <= 1_000_000);
   const partySize = party.length;
   const range = plan?.partyRange;
   const rosterSize = range ? plannedPartySize(range, partySize) : partySize;
@@ -136,11 +149,14 @@ export default function StartCombatPanel({
         balance,
         reason: reason.trim() || undefined,
         layout: layout || undefined,
+        ...(approaches.length && { approaches }),
         ...(ambushBy ? { ambushBy } : heroIds.length || monsterIndices.length ? { surprise: { heroIds, monsterIndices } } : {}),
       });
       setCounts({});
       setNames({});
       setReason("");
+      setApproachFeet({});
+      setAwareScenes({});
       setSurprised([]);
       setAmbushBy("");
       onStarted();
@@ -279,6 +295,25 @@ export default function StartCombatPanel({
           <option value="">Theater of the mind · no measured positions</option>
         </select>
       </label>
+      {distantScenes.length > 0 && <fieldset>
+        <legend>Travel to {scenes?.[0]?.location}</legend>
+        <p className="muted small">Estimate the route in feet. Give heroes a travel choice only if they can see or hear the fight, or have received a warning.</p>
+        {distantScenes.map(({ location }) => (
+          <div key={location}>
+            <label className="field">
+              <span>Distance from {location} (ft)</span>
+              <input type="number" min={1} max={1_000_000} step={1} placeholder={String(DEFAULT_COMBAT_APPROACH_FEET)}
+                value={approachFeet[location] ?? ""} onChange={(event) =>
+                  setApproachFeet({ ...approachFeet, [location]: event.target.value })} />
+            </label>
+            <label>
+              <input type="checkbox" checked={awareScenes[location] ?? false} onChange={(event) =>
+                setAwareScenes({ ...awareScenes, [location]: event.target.checked })} />
+              Heroes at {location} are aware of the fight
+            </label>
+          </div>
+        ))}
+      </fieldset>}
       <details>
         <summary>Ambush and surprise (optional)</summary>
         <label className="field">

@@ -764,11 +764,35 @@ export function combatantReadiness({ hp, maxHp, withdrawn }: Pick<Combatant, "hp
   return "Wounded";
 }
 
+export const DEFAULT_COMBAT_APPROACH_FEET = 120;
+const combatApproachFeet = z.number().int().positive().max(1_000_000);
+export const CombatApproachesSchema = z.array(z.object({
+  location: z.string().trim().min(1).max(120),
+  distanceFeet: combatApproachFeet,
+  aware: z.boolean().optional(),
+})).refine((approaches) => new Set(approaches.map(({ location }) => location)).size === approaches.length,
+  "Provide one distance per location.");
+export type CombatApproaches = z.infer<typeof CombatApproachesSchema>;
+
+export const CombatTravelSchema = z.array(z.object({
+  characterId: z.string().min(1).max(200),
+  remainingFeet: combatApproachFeet,
+  aware: z.boolean(),
+  actedRound: z.number().int().nonnegative().safe(),
+}));
+export const CombatTravelInputSchema = z.object({
+  characterId: z.string().min(1).max(200),
+  turnId: reactionId,
+  choice: z.enum(["walk", "dash", "hold", "notify"]),
+});
+export type CombatTravelInput = z.infer<typeof CombatTravelInputSchema>;
+
 export interface CombatState {
   active: boolean;
   round: number;
   turnIndex: number;
   combatants: Combatant[];
+  travel?: z.infer<typeof CombatTravelSchema>;
   /** Missing on encounters saved before action tracking was added. */
   turn?: CombatTurn;
   layout?: EncounterLayout;
@@ -1208,6 +1232,7 @@ export const AmbushSideSchema = z.enum(["heroes", "monsters"]);
 export type AmbushSide = z.infer<typeof AmbushSideSchema>;
 
 export interface StartCombatInput {
+  approaches?: CombatApproaches;
   surprise?: EncounterSurprise;
   ambushBy?: AmbushSide;
   monsters: { kind: string; count: number; name?: string }[];

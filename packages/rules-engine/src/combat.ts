@@ -116,6 +116,31 @@ export function awaitingInitiative(state: CombatState): boolean {
   return state.active && state.combatants.some((fighter) => fighter.awaitingInitiative);
 }
 
+function heroCombatant(character: Character, initiative: number, layout?: EncounterLayout): Combatant {
+  return withCombatantVitality({
+    id: character.id,
+    name: character.name,
+    kind: "pc",
+    playerId: character.playerId,
+    speed: walkingSpeedFor(character),
+    passivePerception: passiveSkillScore(character, "perception"),
+    ...combatClassFeatures(character),
+    lineage: character.lineage ?? null,
+    relentlessEnduranceSpent: character.supplies?.relentlessEnduranceSpent,
+    size: character.lineage ? LINEAGES[character.lineage.key].size : "Medium",
+    darkvision: character.lineage ? LINEAGES[character.lineage.key].darkvision : undefined,
+    ...(character.lineage?.key === "high_elf" || (!character.lineage && /^(?:(?:high|wood) )?elf$/i.test(character.ancestry.trim()))
+      ? { elf: true as const } : {}),
+    hp: character.hp,
+    maxHp: character.maxHp,
+    ac: character.ac,
+    initiative,
+    conditions: [],
+    ...(character.feats?.includes("alert") && { alert: true }),
+    ...(layout && { zoneId: layout.partyStart }),
+  }, character);
+}
+
 export function startCombat(args: {
   characters: Character[];
   monsters: { kind: MonsterKey; count: number; name?: string }[];
@@ -125,33 +150,15 @@ export function startCombat(args: {
   manualInitiative?: boolean;
 }): CombatState {
   const { characters, monsters, rng = defaultRng, layout, surprise, manualInitiative } = args;
-
-  const combatants: Combatant[] = characters.map((character) => {
+  const combatants = characters.map((character): Combatant => {
     const playerRoll = manualInitiative && character.playerId && (character.hp > 0 || isDying(character));
-    return withCombatantVitality({
-      id: character.id,
-      name: character.name,
-      kind: "pc" as const,
-      playerId: character.playerId,
-      speed: walkingSpeedFor(character),
-      passivePerception: passiveSkillScore(character, "perception"),
-      ...combatClassFeatures(character),
-      lineage: character.lineage ?? null,
-      relentlessEnduranceSpent: character.supplies?.relentlessEnduranceSpent,
-      size: character.lineage ? LINEAGES[character.lineage.key].size : "Medium",
-      darkvision: character.lineage ? LINEAGES[character.lineage.key].darkvision : undefined,
-      ...(character.lineage?.key === "high_elf" || (!character.lineage && /^(?:(?:high|wood) )?elf$/i.test(character.ancestry.trim()))
-        ? { elf: true as const } : {}),
-      hp: character.hp,
-      maxHp: character.maxHp,
-      ac: character.ac,
-      initiative: playerRoll ? 0 : rollHeroInitiative(character, rng).total,
-      ...(playerRoll && { awaitingInitiative: true as const }),
-      conditions: [],
-      ...(character.feats?.includes("alert") ? { alert: true }
-        : character.hp > 0 && surprise?.heroIds.includes(character.id) ? { surprised: true, surprisedAtStart: true as const } : {}),
-      ...(layout && { zoneId: layout.partyStart }),
-    }, character);
+    const actor = heroCombatant(character, playerRoll ? 0 : rollHeroInitiative(character, rng).total, layout);
+    return {
+      ...actor,
+      ...(playerRoll && { awaitingInitiative: true }),
+      ...(!actor.alert && character.hp > 0 && surprise?.heroIds.includes(character.id) &&
+        { surprised: true, surprisedAtStart: true }),
+    };
   });
 
   for (const group of monsters) {
@@ -206,6 +213,20 @@ export function validateEncounterSurprise(
 export function currentCombatant(state: CombatState): Combatant | null {
   if (!state.active || awaitingInitiative(state)) return null;
   return state.combatants[state.turnIndex] ?? null;
+}
+
+export function pendingCombatTravel(state: CombatState | null | undefined) {
+  if (!state?.active || !state.travel || awaitingInitiative(state) || pendingCombatReaction(state) ||
+    state.turn?.pendingAttack) return [];
+  return state.travel.filter(({ aware, actedRound }) => aware && actedRound < state.round);
+}
+
+export function joinCombat(state: CombatState, character: Character, rng: Rng = defaultRng): CombatState {
+  const actor = heroCombatant(character, rollHeroInitiative(character, rng).total, state.layout);
+  const combatants = sortByInitiative([...state.combatants, actor]);
+  const current = currentCombatant(state);
+  // Preserve the current turn. If the arrival's initiative has passed, they act next round.
+  return { ...state, combatants, turnIndex: combatants.findIndex(({ id }) => id === current?.id) };
 }
 
 export type CombatOutcome = "victory" | "defeat" | "retreat" | "ongoing";

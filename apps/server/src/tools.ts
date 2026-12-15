@@ -14,6 +14,7 @@ import {
   type ExplorationSpellCast,
   EncounterPresetSchema,
   EncounterSurpriseSchema,
+  CombatApproachesSchema,
   MAX_HEALING_TARGETS,
   HealingAllocationsSchema,
   AmbushSideSchema,
@@ -208,6 +209,7 @@ import {
 /* ------------------------------------------------------------------ */
 
 import type { resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer } from "./exploration-spells";
+import { prepareCombatTravel } from "./combat-travel";
 
 type ExplorationConcentration = NonNullable<ReturnType<typeof resolveExplorationConcentration>>["result"];
 
@@ -318,6 +320,7 @@ export function buildTools(
   resolvingPartyDecision = false,
   options?: {
     combatParty?: () => Character[];
+    partyScenes?: () => PartyScenes | undefined;
     manualInitiative?: boolean;
     preparedRosters?: readonly (readonly string[])[];
     redirectDisruptiveActions?: boolean;
@@ -649,14 +652,17 @@ export function buildTools(
           .describe("Public name or familiar description of one reachable noncombatant; capitalize the first letter. Omit monsters and layout."),
         fixedRoster: z.boolean().optional().describe("Keep the supplied combatants exactly, even if the encounter is Deadly. Use for established opposition."),
         preparedRoster: z.boolean().optional().describe("Review the campaign blueprint roster against the actual party, trimming unnamed copies if needed. Never use with fixedRoster or a bystander."),
-        layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
+         layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
+        approaches: CombatApproachesSchema.optional().describe(
+          "For a split party, use exact scene names and estimate distance in feet along each usable route to the fight, including detours. Set aware true only if the heroes there could reasonably hear or see the fight or have already received a warning. Consider doors, walls, terrain, and the actual sound. Only alerted heroes get a travel choice each round.",
+        ),
         surprise: EncounterSurpriseSchema.optional().describe(
           "Only for an established ambush: list surprised conscious hero IDs and zero-based surprised monster indices in the expanded fixed roster.",
         ),
         ambushBy: AmbushSideSchema.optional()
           .describe("Roll Stealth against passive Perception when this whole side is attempting an ambush. Omit manual surprise."),
       }),
-      execute: async ({ reason, leadIn, monsters, bystander, layout, fixedRoster, preparedRoster, surprise, ambushBy }) => {
+      execute: async ({ reason, leadIn, monsters, bystander, layout, fixedRoster, preparedRoster, surprise, ambushBy, approaches }) => {
         if (bystander ? monsters || layout : !monsters) {
           return fail("Choose either a single bystander without a layout or a monster roster.");
         }
@@ -724,6 +730,8 @@ export function buildTools(
         if (surprise && ambushBy) return fail("Choose either an ambush roll or manual surprise.");
         const surpriseError = validateEncounterSurprise(surprise, combatParty, encounter.score.count);
         if (surpriseError) return fail(surpriseError);
+        const travel = prepareCombatTravel(options?.partyScenes?.(), ctx.party, approaches);
+        if (travel.error) return fail(travel.error);
         const initiative = startCombat({
           characters: combatParty,
           monsters: encounter.monsters,
@@ -732,7 +740,7 @@ export function buildTools(
           manualInitiative: options?.manualInitiative,
         });
         const ambush = ambushBy ? resolveAmbush(initiative, combatParty, ambushBy) : null;
-        const combat = ambush?.state ?? initiative;
+        const combat = { ...(ambush?.state ?? initiative), ...travel };
         const recovery = combatParty.map(recoverOnInitiative).filter((entry) => entry !== null);
         ctx.saveCombat(combat, recovery.map(({ character }) => character));
 

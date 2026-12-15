@@ -1,5 +1,5 @@
 import { combatantReadiness, type Combatant, type CombatState, type EndConcentrationInput, type Player } from "@dnd/shared";
-import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, hasConcentrationWard, hasInitiative, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, wildShapeStats } from "@dnd/rules-engine";
+import { BESTIARY, SHIELD_AC_BONUS, SPELLS, combatArmorClass, combatConditions, formatMonsterSaves, hasConcentrationWard, hasInitiative, healingBlocked, isDying, isMonsterKey, lifeAtZero, pendingCombatReaction, pendingCombatTravel, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 import CombatantToken from "./CombatantToken";
 
@@ -22,7 +22,8 @@ export function InitiativeHeading({ combat, characterLabel = ({ name }) => name 
     <header className="initiative-heading">
       <div>
         <h2>Initiative</h2>
-        <p className="combat-current">{current ? `${characterLabel(current)}’s turn` : "No active turn"}</p>
+        <p className="combat-current">{pendingCombatTravel(combat).length ? "Separated heroes’ travel turns"
+          : current ? `${characterLabel(current)}’s turn` : "No active turn"}</p>
       </div>
       <span className="combat-round">Round <strong>{combat.round}</strong></span>
     </header>
@@ -41,6 +42,7 @@ export default function CombatTracker({
   onEndConcentration,
 }: Props) {
   const current = combat.combatants[combat.turnIndex] ?? null;
+  const traveling = pendingCombatTravel(combat).length > 0;
   const waiting = Boolean(pendingCombatReaction(combat) || combat.turn?.pendingAttack);
   const order = [...combat.combatants.slice(combat.turnIndex), ...combat.combatants.slice(0, combat.turnIndex)]
     .filter((combatant) => combatant.id === current?.id || hasInitiative(combatant));
@@ -51,10 +53,10 @@ export default function CombatTracker({
       <ol className="initiative-tokens" aria-label="Upcoming turns" role="list" tabIndex={0}>
         {order.map((combatant, index) => {
           const mine = combatant.playerId === viewerId;
-          const status = index === 0 ? mine ? "Your turn" : "Acting now" : index === 1 ? mine ? "You’re next" : "Up next" : "";
+          const status = traveling ? "" : index === 0 ? mine ? "Your turn" : "Acting now" : index === 1 ? mine ? "You’re next" : "Up next" : "";
           const conditions = combatConditions(combatant);
           return (
-            <li key={combatant.id} aria-current={index === 0 || undefined}>
+            <li key={combatant.id} aria-current={(!traveling && index === 0) || undefined}>
               <CombatantToken combatant={combatant} />
               <strong>{characterLabel?.(combatant) ?? combatant.name}</strong>
               {status && <span className="turn-tag">{status}</span>}
@@ -68,7 +70,7 @@ export default function CombatTracker({
         <summary>Combatant details</summary>
       <ol className="combat-list" role="list" aria-label="Turn order">
         {combat.combatants.map((combatant) => {
-          const isCurrent = current?.id === combatant.id;
+          const isCurrent = !traveling && current?.id === combatant.id;
           const showStats = isDm || combatant.kind === "pc";
           const owner =
             !characterLabel && combatant.kind === "pc" && combatant.playerId
@@ -199,7 +201,7 @@ export default function CombatTracker({
             type="button"
             className="ghost-button"
             onClick={onAdvance}
-            disabled={busy || waiting}
+            disabled={busy || waiting || traveling}
           >
             {current?.kind === "pc" && isDying(current) ? "Roll death save" : "Advance turn"}
           </button>

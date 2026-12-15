@@ -36,6 +36,7 @@ import type {
   CombatReactionInput,
   RequestCombatSaveInput,
   StartCombatInput,
+  CombatTravelInput,
   StoryDetail,
   StoryLanguage,
   StoryPage,
@@ -399,6 +400,11 @@ export const api = {
   rollInitiative: (token: string, encounterId: string, characterId: string) =>
     request<{ ok: boolean; turn: TurnInfo; rollMessage: Pick<ChatMessage, "id" | "toolEvents"> }>(
       "/api/table/combat/initiative", { method: "POST", body: JSON.stringify({ encounterId, characterId }) }, token,
+    ),
+
+  combatTravel: (token: string, input: CombatTravelInput) =>
+    request<{ ok: boolean }>(
+      "/api/table/combat/travel", { method: "POST", body: JSON.stringify(input) }, token,
     ),
 
   updateCharacter: (

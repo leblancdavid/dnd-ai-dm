@@ -1308,6 +1308,88 @@ describe("campaign plans and session decisions", () => {
     assert.equal((await api("PATCH", "/api/table/party-scenes", { token: host.token, body: [] })).status, 200);
     assert.equal((await prompt(ada)).playerIds.length, 4);
   });
+  it("gives only alerted split-party heroes travel turns and adds them to combat on arrival", async (t) => {
+    t.mock.method(Math, "random", () => 0);
+    const host = (await api("POST", "/api/campaigns", {
+      body: { setting: "A riverside market", tone: "mysterious" },
+    })).body as SessionResponse;
+    const [market, wharf, road] = await Promise.all(["Ada", "Bri", "Cal"].map(async (name) => {
+      const player = (await api("POST", "/api/join", {
+        body: { code: host.state.campaign.joinCode, name },
+      })).body as SessionResponse;
+      const created = await api("POST", "/api/table/characters", {
+        token: player.token, body: { name, className: "fighter", ancestry: "Human" },
+      });
+      assert.equal(created.status, 200);
+      return { token: player.token, seat: player.state.me.id, id: (created.body as Character).id };
+    }));
+    await startSession(host.token);
+    assert.equal((await api("PATCH", "/api/table/party-scenes", { token: host.token, body: [
+      { location: "the market", playerIds: [market.seat] },
+      { location: "the wharf", playerIds: [wharf.seat] },
+      { location: "the road", playerIds: [road.seat] },
+    ] })).status, 200);
+    assert.equal((await api("POST", "/api/table/combat/start", { token: host.token, body: {
+      monsters: [{ kind: "goblin", count: 1 }],
+      layout: "close-quarters",
+      approaches: [
+        { location: "the wharf", distanceFeet: 65, aware: true },
+        { location: "the road", distanceFeet: 600, aware: false },
+      ],
+    } })).status, 200);
+    const choose = (token: string, turnId: string, characterId: string, choice: string) =>
+      api("POST", "/api/table/combat/travel", { token, body: { turnId, characterId, choice } });
+
+    const first = await settled(host.token);
+    assert.ok(first.combat);
+    const firstTurn = combatTurn(first.combat).id;
+    assert.deepEqual(first.combat.combatants.filter(({ kind }) => kind === "pc").map(({ id }) => id), [market.id]);
+    assert.equal(first.turn.activePlayerId, null);
+    assert.ok(!(await table(road.token)).combat?.travel?.some(({ characterId }) => characterId === road.id));
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 409);
+    assert.equal((await choose(road.token, firstTurn, road.id, "dash")).status, 409);
+    assert.equal((await choose(road.token, firstTurn, road.id, "notify")).status, 403);
+    assert.equal((await choose(market.token, firstTurn, wharf.id, "walk")).status, 403);
+    assert.equal((await choose(wharf.token, firstTurn, wharf.id, "walk")).status, 200);
+
+    const fighting = await settled(host.token);
+    assert.ok(fighting.combat);
+    assert.equal(fighting.combat.travel?.find(({ characterId }) => characterId === wharf.id)?.remainingFeet, 35);
+    assert.equal(fighting.turn.activePlayerId, market.seat);
+    assert.equal((await choose(wharf.token, firstTurn, wharf.id, "dash")).status, 409);
+    const tacticalTurn = combatTurn(fighting.combat).id;
+    assert.equal((await choose(host.token, tacticalTurn, road.id, "notify")).status, 200);
+    assert.equal((await choose(road.token, tacticalTurn, road.id, "walk")).status, 409);
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+
+    const next = await settled(host.token);
+    assert.ok(next.combat);
+    assert.equal(next.combat.round, 2);
+    const nextTurn = combatTurn(next.combat).id;
+    assert.equal((await choose(wharf.token, nextTurn, wharf.id, "dash")).status, 200);
+    const arrived = await table(host.token);
+    assert.equal(arrived.combat?.combatants.find(({ id }) => id === wharf.id)?.zoneId, arrived.combat?.layout?.partyStart);
+    assert.deepEqual(arrived.play.session.partyScenes?.[0]?.playerIds, [market.seat, wharf.seat]);
+    assert.equal(arrived.turn.activePlayerId, null);
+
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const copy = (imported.body as SessionResponse).state;
+    assert.deepEqual(copy.combat?.travel, [{
+      characterId: copy.characters.find(({ name }) => name === "Cal")?.id,
+      remainingFeet: 600, aware: true, actedRound: 1,
+    }]);
+
+    assert.equal((await choose(road.token, nextTurn, road.id, "hold")).status, 200);
+    const stillFar = await settled(host.token);
+    assert.equal(stillFar.combat?.travel?.[0]?.remainingFeet, 600);
+    assert.ok(!stillFar.combat?.combatants.some(({ id }) => id === road.id));
+    assert.equal((await api("POST", "/api/table/end-combat", { token: host.token })).status, 200);
+    const ended = await settled(host.token);
+    assert.equal(ended.combat, null);
+    assert.deepEqual(ended.play.session.partyScenes?.[1]?.playerIds, [road.seat]);
+  });
   it("creates valid, length-specific mock plans", async () => {
     const counts: number[] = [];
     for (const length of CAMPAIGN_LENGTHS) {

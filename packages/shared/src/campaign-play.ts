@@ -315,6 +315,7 @@ export const DEFAULT_DISRUPTIVE_ACTIONS: DisruptiveActions = "consequences";
 
 export const MIN_SPLIT_SCENE_ROUNDS = 2;
 export const MAX_SPLIT_SCENE_ROUNDS = 4;
+export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().safe(), z.literal("all")]);
 
 const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true });
 
@@ -479,6 +480,7 @@ export const CampaignSessionSchema = z.object({
   dmOnlyNarration: z.boolean().optional(),
   difficulty: CampaignDifficultySchema.optional(),
   decisionTimeSeconds: DecisionTimeSecondsSchema.optional(),
+  decisionLeaderLimit: DecisionLeaderLimitSchema.optional(),
   storyDetail: StoryDetailSchema.optional(),
   storyLanguage: StoryLanguageSchema.optional(),
   disruptiveActions: DisruptiveActionsSchema.optional(),
