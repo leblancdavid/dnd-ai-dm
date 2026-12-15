@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { classAbilityHelp } from "../class-ability-help";
 import RuleHelp, { SpellHelp } from "./RuleHelp";
-import { ABILITY_LABELS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type PendingCombatReaction } from "@dnd/shared";
-import { SHIELD_AC_BONUS, SPELLS, characterWeapon, counterspellSlots, formatModifier, hasImprovedDivineSmite, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+import { ABILITY_LABELS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
+import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, combatSpellSlotLevels, counterspellSlots, formatModifier,
+  hasImprovedDivineSmite, heroDifficultyClass, remainingSlots, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
 
@@ -10,6 +11,7 @@ interface Props {
   reaction: PendingCombatReaction;
   target: Character;
   combatant?: Combatant;
+  combat?: CombatState;
   auraBonus?: number;
   resistanceAvailable?: boolean;
   attackerName: string;
@@ -20,9 +22,40 @@ interface Props {
 }
 
 export default function AttackReactionPanel({
-  reaction, target, combatant, auraBonus = 0, resistanceAvailable, attackerName, difficulty, isOwner, disabled, onRespond,
+  reaction, target, combatant, combat, auraBonus = 0, resistanceAvailable, attackerName, difficulty, isOwner, disabled, onRespond,
 }: Props) {
   const [chosenSlot, setChosenSlot] = useState(0);
+  const [protectedChoice, setProtected] = useState<string[]>();
+  if (reaction.kind === "feather-fall" || reaction.kind === "hellish-rebuke") {
+    const feather = reaction.kind === "feather-fall";
+    const spell = SPELLS[feather ? "feather_fall" : "hellish_rebuke"];
+    const slots = isOwner ? combatSpellSlotLevels(target, spell) : [];
+    const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];
+    const falling = feather ? reaction.falling.flatMap(({ targetId, feet }) => {
+      const creature = combat?.combatants.find(({ id }) => id === targetId);
+      return combat && combatant && creature && canReachReactionTarget(combat, combatant, creature) ? [{ creature, feet }] : [];
+    }) : [];
+    const selected = protectedChoice ?? falling.slice(0, 5).map(({ creature }) => creature.id);
+    return <section className="combat-actions" aria-label={`${spell.name} reaction`}>
+      <div className="rule-help-row"><strong>{spell.name}</strong> <SpellHelp spell={spell} /></div>
+      <p>{feather ? "Choose up to five falling creatures in reach." : `${attackerName} just dealt damage to ${target.name}.`}</p>
+      {isOwner && <>
+        {falling.map(({ creature, feet }) => <label key={creature.id}>
+          <input type="checkbox" checked={selected.includes(creature.id)} disabled={disabled || selected.length >= 5 && !selected.includes(creature.id)}
+            onChange={(event) => setProtected(event.target.checked ? [...selected, creature.id] : selected.filter((id) => id !== creature.id))} />
+          {creature.name} ({feet} ft)
+        </label>)}
+        <label className="field"><span>Spell slot</span><select value={slot ?? ""} disabled={disabled} onChange={(event) => setChosenSlot(Number(event.target.value))}>
+          {slots.length === 0 && <option value="">No slots available</option>}
+          {slots.map((level) => <option key={level} value={level}>Level {level}</option>)}
+        </select></label>
+        <button type="button" className="primary-button" disabled={disabled || !slot || feather && !selected.length}
+          onClick={() => slot && onRespond({ id: reaction.id, response: "cast", slotLevel: slot, protectedIds: feather ? selected : undefined })}>Cast {spell.name}</button>
+      </>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Pass</button>
+    </section>;
+  }
   if (reaction.kind === "counterspell") {
     const slots = isOwner ? counterspellSlots(target) : [];
     const slot = slots.includes(chosenSlot) ? chosenSlot : slots[0];

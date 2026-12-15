@@ -1,6 +1,7 @@
 import { characterSupplies, isExplorationSpellActive, PlanarSpellSchema, type CampaignProgress, type Character,
   type ExplorationSpellCast, type ExplorationSpellEffect, type PlanarAction, type PlanarSpell, type PartyScenes } from "@dnd/shared";
-import { damageHero, hasHalflingLuck, rollDice, rollDie, samePartyScene, savingThrow, savingThrowModifier, type Rng } from "@dnd/rules-engine";
+import { characterSpells, damageHero, hasHalflingLuck, rollDice, rollDie, samePartyScene, savingThrow, savingThrowModifier,
+  SPELLS, spendSpellSlot, type Rng } from "@dnd/rules-engine";
 
 const planarKeys = new Set<string>(PlanarSpellSchema.options.map(({ shape }) => shape.spell.value));
 const knowledge = { secondhand: 5, firsthand: 0, familiar: -5 };
@@ -12,7 +13,8 @@ const fail = (error: string) => ({ ok: false as const, error });
 
 export function planarError(spell: string, details?: PlanarSpell) {
   if (planarKeys.has(spell) !== Boolean(details) || (details && details.spell !== spell)) return "Provide matching planar spell options.";
-  if (details?.spell === "etherealness" && new Set(details.companionIds).size !== (details.companionIds?.length ?? 0)) {
+  if ((details?.spell === "etherealness" || details?.spell === "astral_projection") &&
+    new Set(details.companionIds).size !== (details.companionIds?.length ?? 0)) {
     return "List each companion once.";
   }
 }
@@ -26,19 +28,26 @@ export function planarDuration(spell: string, slot: number, details?: PlanarSpel
 }
 
 export function planarStateError(effect: ExplorationSpellEffect, party: ReadonlyMap<string, Character>, now: number) {
-  const { spell, planar, etherealHeroIds, chestState, dreamStatus } = effect;
+  const { spell, planar, etherealHeroIds, astralHeroIds, jarState, chestState, dreamStatus } = effect;
   if (planarError(spell, planar) || Boolean(etherealHeroIds) !== (spell === "etherealness") ||
+    Boolean(astralHeroIds) !== (spell === "astral_projection") || Boolean(jarState) !== (spell === "magic_jar") ||
     Boolean(chestState) !== (spell === "secret_chest") || (dreamStatus && spell !== "dream")) return true;
+  if (planar?.spell === "contingency" && planar.slotLevel < SPELLS[planar.companion].level) return true;
+  if (jarState && (!party.has(effect.casterId) || !effect.checkDc ||
+    new Set(jarState.resisted?.map(({ host }) => host.toLowerCase())).size !== (jarState.resisted?.length ?? 0) ||
+    jarState.resisted?.some(({ untilMinute }) => untilMinute - now > 1440))) return true;
   if (planar?.spell === "planar_ally" && !planar.agreement) return true;
   if (planar?.spell === "dream" && planar.targetHeroId && !party.has(planar.targetHeroId)) return true;
   if (dreamStatus === "nightmare" && (planar?.spell !== "dream" || planar.approach.kind !== "nightmare" || effect.expiresMinute !== null)) return true;
   if (dreamStatus === "delivered" && effect.expiresMinute === null) return true;
   if (chestState && (chestState.castMinute > now || chestState.checkedDay > Math.max(60, Math.floor((now - chestState.castMinute) / 1440)))) return true;
-  if (planar?.spell === "etherealness") {
+  if (planar?.spell === "etherealness" || planar?.spell === "astral_projection") {
     const original = [effect.casterId, ...(planar.companionIds ?? [])];
-    return original.length > etherealLimit(effect.slotLevel ?? 7) || new Set(original).size !== original.length ||
-      original.some((id) => !party.has(id)) || new Set(etherealHeroIds).size !== etherealHeroIds?.length ||
-      etherealHeroIds?.some((id) => !original.includes(id));
+    const remaining = planar.spell === "astral_projection" ? astralHeroIds : etherealHeroIds;
+    const limit = planar.spell === "astral_projection" ? 9 : etherealLimit(effect.slotLevel ?? 7);
+    return original.length > limit || new Set(original).size !== original.length ||
+      original.some((id) => !party.has(id)) || new Set(remaining).size !== remaining?.length ||
+      remaining?.some((id) => !original.includes(id));
   }
   return false;
 }
@@ -49,7 +58,7 @@ function etherealLimit(slot: number) {
 
 type Setup = {
   character: Character;
-  effect?: Pick<ExplorationSpellEffect, "planar" | "chestState" | "etherealHeroIds">;
+  effect?: Pick<ExplorationSpellEffect, "planar" | "chestState" | "etherealHeroIds" | "astralHeroIds" | "jarState">;
   blocked?: boolean;
   summary?: string;
   detail?: unknown;
@@ -62,6 +71,11 @@ export function hasPlanarStatus(current: CampaignProgress, hero: Character, kind
   return current.explorationSpells?.some((effect) => isExplorationSpellActive(effect, now) &&
     (kind === "sequester" ? effect.planar?.spell === kind && effect.planar.targetKind === "creature" && nameIs(effect.target, hero.name)
       : effect.etherealHeroIds?.includes(hero.id)));
+}
+
+export function magicJarEffect(current: CampaignProgress, heroId: string) {
+  const now = current.elapsedMinutes + (current.activityMinutes ?? 0);
+  return current.explorationSpells?.find((effect) => effect.casterId === heroId && effect.jarState && isExplorationSpellActive(effect, now));
 }
 
 export function preparePlanar(current: CampaignProgress, character: Character, spell: string, cast: ExplorationSpellCast, slot: number,
@@ -84,6 +98,39 @@ export function preparePlanar(current: CampaignProgress, character: Character, s
     }
   }
   switch (planar?.spell) {
+    case "astral_projection": {
+      const ids = [character.id, ...(planar.companionIds ?? [])];
+      if (new Set(ids).size !== ids.length || ids.some((id) => {
+        const hero = party.find((entry) => entry.id === id);
+        return !hero || hero.hp <= 0 || !samePartyScene(character, hero, scenes) ||
+          hasPlanarStatus(current, hero, "etherealness") || hasPlanarStatus(current, hero, "sequester") ||
+          current.explorationSpells?.some((effect) => isExplorationSpellActive(effect, now) &&
+            (effect.astralHeroIds?.includes(id) || (effect.jarState && effect.casterId === id)));
+      })) return fail("Choose up to eight other willing, living heroes in the caster’s scene on a plane other than the Astral Plane.");
+      setup.effect = { planar, astralHeroIds: ids };
+      setup.summary = "The travelers project into the Astral Plane and leave their bodies in suspended animation.";
+      break;
+    }
+    case "magic_jar":
+      if (current.explorationSpells?.some((effect) => isExplorationSpellActive(effect, now) &&
+        (effect.astralHeroIds?.includes(character.id) || (effect.jarState && effect.casterId === character.id)))) {
+        return fail("The caster’s soul is already separated from its body.");
+      }
+      setup.effect = { planar, jarState: {} };
+      setup.summary = "The caster’s soul enters the container and their body becomes catatonic.";
+      break;
+    case "contingency": {
+      const companion = SPELLS[planar.companion];
+      if (planar.slotLevel < companion.level || !characterSpells(character).some(({ key }) => key === companion.key)) {
+        return fail("Choose a prepared companion spell and an eligible slot of fifth level or lower.");
+      }
+      const spent = spendSpellSlot(character, planar.slotLevel);
+      if (!spent.ok) return spent;
+      setup.character = spent.character;
+      setup.replaces = (effect) => effect.spell === "contingency" && effect.casterId === character.id;
+      setup.summary = `${companion.name} is held for the first occurrence of: ${planar.trigger}`;
+      break;
+    }
     case "scrying": {
       if (current.explorationSpells?.some((effect) => effect.spell === "sequester" && nameIs(effect.target, target))) {
         setup.blocked = true;
@@ -190,11 +237,61 @@ export function resolvePlanarAction(current: CampaignProgress, action: PlanarAct
   const effect = entries.find((entry) => entry.id === action.effectId && isExplorationSpellActive(entry, now));
   if (!effect?.planar) return fail("Choose an active planar effect.");
   const details = effect.planar;
-  const update = (log: string, replacement?: ExplorationSpellEffect, detail?: unknown, damage?: { heroId: string; amount: number }) => ({
-    ok: true as const, log, detail, damage, progress: { ...current, revision: current.revision + 1,
+  const update = (log: string, replacement?: ExplorationSpellEffect, detail?: unknown, damage?: { heroId: string; amount: number },
+    deathId?: string) => ({
+    ok: true as const, log, detail, damage, deathId, progress: { ...current, revision: current.revision + 1,
       explorationSpells: entries.flatMap((entry) => entry.id !== effect.id ? [entry] : replacement ? [replacement] : []) },
   });
   switch (action.kind) {
+    case "end-astral-projection": {
+      if (details.spell !== "astral_projection" || !effect.astralHeroIds) return fail("Choose an active Astral Projection.");
+      if (action.outcome.kind === "dismiss") {
+        if (casterId !== effect.casterId || !effect.astralHeroIds.includes(casterId)) return fail("Only the projecting caster can dismiss the spell for everyone.");
+        return update("The caster dismisses the spell; the travelers return to their bodies.");
+      }
+      const { heroId, kind } = action.outcome;
+      if (!effect.astralHeroIds.includes(heroId)) return fail("Choose a traveler whose projection is still active.");
+      const remaining = effect.astralHeroIds.filter((id) => id !== heroId);
+      const death = kind === "cord-severed" || kind === "body-destroyed";
+      return update(death ? "The traveler dies as their connection to their body is lost."
+        : kind === "cross-plane" ? "The traveler’s body and possessions join them on the destination plane."
+        : "The traveler’s projection ends and their soul returns to their body.",
+        remaining.length ? { ...effect, astralHeroIds: remaining } : undefined, undefined, undefined, death ? heroId : undefined);
+    }
+    case "possess-humanoid": {
+      if (details.spell !== "magic_jar" || !effect.jarState || effect.jarState.host || casterId !== effect.casterId || !effect.checkDc) {
+        return fail("Use the caster’s active Magic Jar with no current host.");
+      }
+      const resisted = effect.jarState.resisted?.filter(({ untilMinute }) => untilMinute > now) ?? [];
+      if (resisted.some(({ host }) => nameIs(host, action.host))) return fail("That humanoid is immune to this caster’s possession for 24 hours.");
+      if (resisted.length >= 100 || !Number.isSafeInteger(now + 1440)) return fail("The journal cannot record another possession attempt.");
+      const save = savingThrow({ dc: effect.checkDc, modifier: action.charismaSaveModifier, rng });
+      return save.success ? update(`${action.host} resists and cannot be targeted again for 24 hours.`,
+        { ...effect, jarState: { resisted: [...resisted, { host: action.host, untilMinute: now + 1440 }] } }, { save })
+        : update(`The caster possesses ${action.host}; the host’s soul is trapped in the jar.`,
+          { ...effect, jarState: { ...effect.jarState, host: action.host } }, { save });
+    }
+    case "leave-possessed-body": {
+      if (details.spell !== "magic_jar" || !effect.jarState?.host || (!action.hostDied && casterId !== effect.casterId)) {
+        return fail("Choose a possessed body. Only its possessor can leave it voluntarily.");
+      }
+      if (!action.hostDied && !action.jarInRange) return fail("The container must be within 100 feet to leave the host voluntarily.");
+      const save = action.hostDied ? savingThrow({ dc: 15, modifier: action.charismaSaveModifier ?? 0, rng }) : undefined;
+      if (save && (!save.success || !action.jarInRange)) {
+        return update("The caster dies with the host.", undefined, { save }, undefined, effect.casterId);
+      }
+      const { host, ...jarState } = effect.jarState;
+      return update(`The caster leaves ${host} and returns to the container.`, { ...effect, jarState }, save && { save });
+    }
+    case "end-magic-jar": {
+      if (details.spell !== "magic_jar" || !effect.jarState) return fail("Choose an active Magic Jar.");
+      const survives = action.bodyInRange && action.bodyAlive;
+      return update(survives ? "The caster returns to their body and the container is destroyed."
+        : "The container is destroyed and the caster cannot return to their body.", undefined, undefined, undefined, survives ? undefined : effect.casterId);
+    }
+    case "release-contingency":
+      return details.spell === "contingency" ? update(action.reason === "trigger" ? `${SPELLS[details.companion].name} is released.`
+        : "Contingency ends when the caster loses the statuette.") : fail("Choose an active Contingency.");
     case "deliver-dream": {
       if (details.spell !== "dream" || effect.dreamStatus) return fail("Choose a dream that has not yet reached its sleeping target.");
       if (details.approach.kind === "conversation") return update("The messenger enters the dream.", { ...effect, dreamStatus: "delivered" });

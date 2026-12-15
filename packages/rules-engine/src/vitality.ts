@@ -61,16 +61,21 @@ export function damageHero<T extends Vitality>(target: T, amount: number, critic
 }
 
 export function syncHeroVitality(character: Character, actor: Combatant): Character {
+  const supplies = characterSupplies(character);
+  const magic = actor.wildShape?.magic;
+  const permanentForm = actor.wildShape && magic?.spell === "true_polymorph" && !magic.concentrationId && actor.hp > 0
+    ? { form: actor.wildShape.form, hp: actor.hp } : undefined;
+  const formChanged = permanentForm?.form !== supplies.permanentForm?.form || permanentForm?.hp !== supplies.permanentForm?.hp;
+  const withForm = formChanged ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm } } : character;
   if (actor.wildShape) {
     const hp = Math.min(character.maxHp, actor.wildShape.normalHp);
-    return hp === character.hp ? character : { ...character, hp, life: lifeAtZero({ hp, maxHp: character.maxHp }) };
+    return hp === character.hp ? withForm : { ...withForm, hp, life: lifeAtZero({ hp, maxHp: character.maxHp }) };
   }
   const enduranceSpent = actor.relentlessEnduranceSpent && !character.supplies?.relentlessEnduranceSpent;
   const hp = actor.aid ? Math.min(character.maxHp, actor.hp) : actor.hp;
-  if (!enduranceSpent && character.hp === hp && equalLife(character, actor)) return character;
-  const supplies = characterSupplies(character);
-  return { ...character, hp, life: actor.life,
-    ...(enduranceSpent && { supplies: { ...supplies, revision: supplies.revision + 1, relentlessEnduranceSpent: true } }) };
+  if (!enduranceSpent && character.hp === hp && equalLife(character, actor)) return withForm;
+  return { ...withForm, hp, life: actor.life,
+    ...(enduranceSpent && { supplies: { ...characterSupplies(withForm), revision: supplies.revision + 1, relentlessEnduranceSpent: true } }) };
 }
 
 export function healingBlocked(target: Pick<Vitality, "timedEffects" | "repeatingPoison" | "kind" | "monsterKind">): boolean {

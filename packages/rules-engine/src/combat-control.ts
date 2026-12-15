@@ -210,12 +210,14 @@ export function validControlCondition(state: CombatState, target: Combatant, eff
 }
 
 export function countedControlSave(effect: SpellCondition, success: boolean): SpellCondition | null | undefined {
-  if ((!counted.has(effect.spell) && effect.spell !== "prismatic_spray") || !effect.progress || effect.progress.failures === 3) return undefined;
+  if ((!counted.has(effect.spell) && effect.spell !== "prismatic_spray" && effect.spell !== "prismatic_wall") ||
+    !effect.progress || effect.progress.failures === 3) return undefined;
   const failures = effect.progress.failures + Number(!success);
   const successes = effect.progress.successes + Number(success);
   if (successes === 3) return null;
   return { ...effect, progress: { failures, successes },
-     ...(failures === 3 && (effect.spell === "flesh_to_stone" || effect.spell === "prismatic_spray") && { condition: "petrified" as const }) };
+     ...(failures === 3 && (effect.spell === "flesh_to_stone" || effect.spell === "prismatic_spray" || effect.spell === "prismatic_wall") &&
+       { condition: "petrified" as const }) };
 }
 
 export function resolveControlTurn(state: CombatState, actor: Combatant, rng: Rng = defaultRng) {

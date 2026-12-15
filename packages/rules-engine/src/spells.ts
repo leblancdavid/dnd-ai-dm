@@ -157,6 +157,33 @@ export function spellRangeFeet(spell: Spell): number | null {
 }
 
 export const SPELLS: Record<SpellKey, Spell> = {
+  antimagic_field: {
+    key: "antimagic_field", name: "Antimagic Field", level: 8, school: "abjuration", classes: ["cleric", "wizard"],
+    castingTime: "action", range: "self", duration: "Concentration, up to 1 hour", resolution: "ward", areaRadiusFeet: 10,
+    concentration: { spell: "antimagic_field", rounds: 600 }, areaEffect: { spell: "antimagic_field", rounds: 600 },
+    description: "A movable 10-foot sphere suppresses spells and magical effects without ending their durations.",
+  },
+  astral_projection: {
+    key: "astral_projection", name: "Astral Projection", level: 9, school: "necromancy", classes: ["cleric", "warlock", "wizard"],
+    castingTime: "1 hour", range: "10 feet", duration: "Until dispelled", resolution: "utility",
+    exploration: { spell: "astral_projection", castingMinutes: 60, durationMinutes: 0, untilDispelled: true,
+      targetLabel: "Projection departure point", component: "a 1,000 gp jacinth and a 100 gp ornate silver bar per traveler, consumed" },
+    description: "Project yourself and up to eight willing creatures onto the Astral Plane, leaving bodies behind in suspended animation.",
+  },
+  contingency: {
+    key: "contingency", name: "Contingency", level: 6, school: "evocation", classes: ["wizard"],
+    castingTime: "10 minutes", range: "self", duration: "10 days", resolution: "utility",
+    exploration: { spell: "contingency", castingMinutes: 10, durationMinutes: 14400,
+      targetLabel: "Caster", component: "a 1,500 gp ivory statuette of the caster decorated with gems" },
+    description: "Spend both slots to set a qualifying spell that takes effect on you the first time its stated circumstance occurs within 10 days.",
+  },
+  magic_jar: {
+    key: "magic_jar", name: "Magic Jar", level: 6, school: "necromancy", classes: ["wizard"],
+    castingTime: "1 minute", range: "self", duration: "Until dispelled", resolution: "utility",
+    exploration: { spell: "magic_jar", castingMinutes: 1, durationMinutes: 0, untilDispelled: true,
+      targetLabel: "Caster's body", component: "a gem, crystal, reliquary, or ornamental container worth at least 500 gp" },
+    description: "Leave your body and use a container to attempt to possess a humanoid. Your original body remains catatonic.",
+  },
   flame_blade: {
     key: "flame_blade", name: "Flame Blade", level: 2, school: "evocation", classes: ["druid"],
     castingTime: "bonus action", range: "self", duration: "Concentration, up to 10 minutes", resolution: "attack", attackType: "melee",
@@ -1532,6 +1559,51 @@ export const SPELLS: Record<SpellKey, Spell> = {
     concentration: { spell: "barkskin", rounds: 600 },
     description: "The willing creature's AC cannot be lower than 16 until the spell ends.",
   },
+  animal_shapes: {
+    key: "animal_shapes", name: "Animal Shapes", level: 8, school: "transmutation", classes: ["druid"], range: "30 feet",
+    duration: "Concentration, up to 24 hours", castingTime: "action", resolution: "utility",
+    concentration: { spell: "animal_shapes", rounds: 14400 },
+    description: "Transform willing creatures into Large or smaller beasts of CR 4 or less. Spend another action to change their forms.",
+  },
+  polymorph: {
+    key: "polymorph", name: "Polymorph", level: 4, school: "transmutation", classes: ["bard", "druid", "sorcerer", "wizard"],
+    range: "60 feet", requiresSight: true, duration: "Concentration, up to 1 hour", castingTime: "action",
+    resolution: "utility", saveAbility: "wis", concentration: { spell: "polymorph", rounds: 600 },
+    description: "Change a creature into a beast of no higher challenge than its challenge rating or level. Unwilling creatures make a Wisdom save.",
+  },
+  shapechange: {
+    key: "shapechange", name: "Shapechange", level: 9, school: "transmutation", classes: ["druid", "wizard"], range: "self",
+    duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "utility", concentration: { spell: "shapechange", rounds: 600 },
+    description: "Assume a familiar creature form of CR no higher than your level. Change form again as an action without gaining current HP.",
+  },
+  true_polymorph: {
+    key: "true_polymorph", name: "True Polymorph", level: 9, school: "transmutation", classes: ["bard", "warlock", "wizard"],
+    range: "30 feet", requiresSight: true, duration: "Concentration, up to 1 hour", castingTime: "action", resolution: "utility",
+    saveAbility: "wis", concentration: { spell: "true_polymorph", rounds: 600 },
+    description: "Transform a creature into another creature of no higher challenge. If you maintain concentration for the full hour, it can be dispelled but no longer needs concentration.",
+  },
+  prismatic_wall: {
+    key: "prismatic_wall", name: "Prismatic Wall", level: 9, school: "abjuration", classes: ["wizard"], range: "60 feet",
+    duration: "10 minutes", castingTime: "action", resolution: "ward", requiresSight: true, saveAbility: "dex",
+    areaShape: { kind: "wall", length: 90 }, areaEffect: { spell: "prismatic_wall", rounds: 100 },
+    description: "Place a seven-layer wall of light. Designated creatures cross safely. Others risk blindness nearby and a save against each intact layer when they cross.",
+  },
+  wish: {
+    key: "wish", name: "Wish", level: 9, school: "conjuration", classes: ["sorcerer", "wizard"], range: "self",
+    duration: "Instantaneous", castingTime: "action", resolution: "utility",
+    description: "Duplicate another spell of 8th level or lower without preparation or components. Other wishes are resolved by the DM.",
+  },
+  feather_fall: {
+    key: "feather_fall", name: "Feather Fall", level: 1, school: "transmutation", classes: ["bard", "sorcerer", "wizard"], range: "60 feet",
+    duration: "1 minute", castingTime: "reaction", resolution: "ward",
+    description: "React when creatures fall. Up to five falling creatures in range descend slowly and take no falling damage if they land before the spell ends.",
+  },
+  hellish_rebuke: {
+    key: "hellish_rebuke", name: "Hellish Rebuke", level: 1, school: "evocation", classes: ["warlock"], range: "60 feet",
+    duration: "Instantaneous", castingTime: "reaction", resolution: "save", saveAbility: "dex", requiresSight: true,
+    damage: "2d10", damageType: "fire", upcastDice: 1, halfOnSave: true,
+    description: "React when a creature you can see damages you, dealing fire damage with a Dexterity save for half.",
+  },
   arcane_hand: {
     key: "arcane_hand", name: "Arcane Hand", level: 5, school: "evocation", classes: ["wizard"],
     range: "120 feet", duration: "Concentration, up to 1 minute", castingTime: "action", resolution: "utility",
@@ -2720,6 +2792,13 @@ export function shieldSpellSlots(character: SpellCaster & SpellPreparer): number
   return spellSlotCapacity(character)
     .map((_, index) => index + 1)
     .filter((level) => remainingSlots(character, level) > 0);
+}
+
+/** Duplications that can be expressed with the combat target, group, or zone picker. */
+export function wishCanDuplicate(spell: Spell): boolean {
+  return spell.level >= 1 && spell.level <= 8 && supportsCombatSpell(spell) &&
+    !["command", "bestow_curse", "contagion", "flesh_to_stone", "enlarge_reduce", "protection_from_energy", "fire_shield",
+      "greater_restoration", "minor_illusion", "spiritual_weapon", "hunters_mark"].includes(spell.key);
 }
 
 export function counterspellSlots(character: SpellCaster & SpellPreparer): number[] {

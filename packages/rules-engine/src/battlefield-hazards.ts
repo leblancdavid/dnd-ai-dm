@@ -6,12 +6,13 @@ import {
   spendCombatAction, useLegendaryResistance,
 } from "./combat";
 import { abilityModifier, defaultRng, rollDice, type Rng, type Roll } from "./dice";
-import { clearPathsFrom, directionalAreaZoneIds, spellAreaAt, windWallBetween, zoneDistance } from "./encounter-layout";
+import { antimagicAt, canSeeCombatant, clearPathsFrom, directionalAreaZoneIds, spellAreaAt, windWallBetween, zoneDistance } from "./encounter-layout";
 import { hasHalflingLuck } from "./lineages";
 import { combatConditions, hasFreedomOfMovement, hasPoisonImmunity, reconcileSpellConditions } from "./spell-conditions";
 import { SPELLS, spellDamageRoll } from "./spells";
 import { revertWildShape } from "./wild-shape";
 import { globeBlocks, reconcileDefensiveMagic, sphereAround } from "./defensive-magic";
+import { landCreature } from "./spell-reactions";
 
 type Trigger = "cast" | "entry" | "start" | "end";
 export function stormPhase(state: CombatState, area: SpellArea) {
@@ -54,7 +55,7 @@ export type AreaEvent = {
 };
 
 export function spellAreaNeedsDc(spell: SpellArea["spell"]): boolean {
-  return spell === "grease" || spell === "forcecage" || spell === "delayed_blast_fireball" || Object.hasOwn(triggers, spell);
+  return spell === "grease" || spell === "forcecage" || spell === "delayed_blast_fireball" || spell === "prismatic_wall" || Object.hasOwn(triggers, spell);
 }
 
 export function areaContains(area: SpellArea, target: Combatant): boolean {
@@ -311,10 +312,7 @@ export function resolveEndingBattlefields(state: CombatState, concentrating: (ac
       const lifted = target.spellConditions?.find(({ spell, concentrationId }) => spell === "reverse_gravity" && concentrationId === ended.concentrationId);
       if (!lifted) continue;
       const landed = { ...target, spellConditions: target.spellConditions?.filter((effect) => effect !== lifted) };
-      const dice = Math.floor((ended.ceilingFeet ?? 100) / 10);
-      const hit = isCombatTarget(landed) && dice ?
-        resolveCombatDamage(landed, rollDice(dice, 6, 0, rng).total, false, rng, "bludgeoning", next).target : landed;
-      next = replaceActor(next, hit.hp > 0 && dice ? { ...hit, conditions: [...new Set([...hit.conditions, "prone"])] } : hit);
+      next = replaceActor(next, isCombatTarget(landed) ? landCreature(next, landed, ended.ceilingFeet ?? 100, rng).target : landed);
     }
     next = reconcileDefensiveMagic(next, rng);
   }
@@ -332,14 +330,15 @@ export function battlefieldTurnPulse(state: CombatState, actor: Combatant | null
   }
   if (phase === "start" && actor) {
     for (const target of next.combatants) {
-      const violet = target.spellConditions?.find(({ spell, condition, sourceId }) => spell === "prismatic_spray" &&
+      const violet = target.spellConditions?.find(({ spell, condition, sourceId, dc }) =>
+        (spell === "prismatic_spray" || spell === "prismatic_wall") && dc !== undefined &&
         condition === "blinded" && (sourceId === actor.id || !next.combatants.some((entry) => entry.id === sourceId && entry.hp > 0 && !entry.withdrawn)));
       if (violet?.dc === undefined || (violet.expiresRound ?? Infinity) > state.round) continue;
       const resisted = saveAgainstArea(next, target, "wis", violet.dc, rng, heroSave);
       next = replaceActor(next, { ...resisted.target, spellConditions: resisted.target.spellConditions?.filter((effect) => effect !== violet),
         ...(resisted.success ? {} : { withdrawn: true, concentration: undefined }) });
-      events.push({ spell: "prismatic_spray", targetId: target.id, name: target.name, save: resisted.save,
-        summary: `Prismatic Spray: ${target.name} ${resisted.success ? "regains their sight" : "is transported to another plane"}.` });
+      events.push({ spell: violet.spell === "prismatic_wall" ? "prismatic_wall" : "prismatic_spray", targetId: target.id, name: target.name,
+        save: resisted.save, summary: `${SPELLS[violet.spell].name}: ${target.name} ${resisted.success ? "regains their sight" : "is transported to another plane"}.` });
     }
   }
   const area = next.spellAreas?.find(({ concentrationId }) => concentrationId && concentrationId === actor?.concentration?.id);
@@ -395,16 +394,75 @@ export function prismaticSpray(state: CombatState, caster: Combatant, originId: 
   return { state: reconcileSpellConditions(state), targets };
 }
 
+function prismaticWallImpact(state: CombatState, target: Combatant, area: SpellArea, trigger: Trigger, rng: Rng,
+  options: { heroSave?: HeroAreaSave; previousZone?: string },
+) {
+  const layout = state.layout;
+  const dc = area.dc;
+  const events: AreaEvent[] = [];
+  if (!layout || !dc || !target.zoneId || target.id === area.sourceId || area.exemptIds?.includes(target.id) ||
+    (trigger !== "entry" && trigger !== "start")) return { state, events };
+  let updated = target;
+  const near = (zoneId: string) => area.zoneIds.some((id) => zoneDistance(layout, zoneId, id, true) <= 20);
+  const visible = near(target.zoneId) && area.zoneIds.some((zoneId) => canSeeCombatant(state, target,
+    { ...target, id: "prismatic-wall", zoneId, conditions: [], spellConditions: undefined, hiding: undefined }));
+  if (visible && (trigger === "start" || !options.previousZone || !near(options.previousZone)) &&
+    !combatConditions(target).includes("blinded") && !monsterStats(target)?.conditionImmunities?.includes("blinded")) {
+    const check = saveAgainstArea(state, updated, "con", dc, rng, options.heroSave);
+    updated = check.success ? check.target : applySpellCondition(check.target, { spell: "prismatic_wall", condition: "blinded",
+      sourceId: area.sourceId, expiresRound: state.round + 10 });
+    events.push({ spell: "prismatic_wall", targetId: target.id, name: target.name, save: check.save,
+      summary: `Prismatic Wall: ${target.name} ${check.success ? "withstands the light" : "is blinded by the light"}.` });
+  }
+  if (trigger !== "entry" || !area.zoneIds.includes(target.zoneId) || options.previousZone && area.zoneIds.includes(options.previousZone)) {
+    return { state: updated === target ? state : saveAreaTarget(state, updated), events };
+  }
+  const types = ["fire", "acid", "lightning", "poison", "cold"] as const;
+  const colors = ["Red", "Orange", "Yellow", "Green", "Blue", "Indigo", "Violet"];
+  for (let i = area.layersRemoved ?? 0; i < colors.length && isCombatTarget(updated); i++) {
+    const check = saveAgainstArea(state, updated, "dex", dc, rng, options.heroSave);
+    updated = check.target;
+    let damage: number | undefined;
+    let result = "resists the layer";
+    const type = types[i];
+    if (type) {
+      const hit = resolveCombatDamage(updated, damageForSavingThrow(updated, "dex", rollDice(10, 6, 0, rng).total, check.success, true),
+        false, rng, type, state);
+      updated = hit.target;
+      damage = hit.damage;
+      result = `takes ${damage} ${type} damage`;
+    } else if (!check.success && updated.hp > 0) {
+      const condition = i === 5 ? "restrained" : "blinded";
+      if (!monsterStats(updated)?.conditionImmunities?.includes(condition)) {
+        updated = applySpellCondition(updated, { spell: "prismatic_wall", condition, sourceId: area.sourceId, dc,
+          ...(i === 5 ? { saveModifier: options.heroSave?.(target, "con") ?? monsterStats(target)?.saves?.con ?? target.battlefieldSaves?.con ?? 0,
+            progress: { successes: 0, failures: 0 } } : { expiresRound: state.round + 1 }) });
+        result = `is ${condition}`;
+      }
+    }
+    events.push({ spell: "prismatic_wall", targetId: target.id, name: target.name, save: check.save, damage,
+      summary: `${colors[i]} layer: ${target.name} ${result}.` });
+  }
+  return { state: saveAreaTarget(state, updated), events };
+}
+
 export function applyAreaHazards(state: CombatState, targetId: string, trigger: Trigger, rng: Rng,
   options: { heroSave?: HeroAreaSave; previousZone?: string; feet?: number; flying?: boolean; only?: SpellArea } = {},
 ) {
   const events: AreaEvent[] = [];
   const areas = options.only ? [options.only] : state.spellAreas ?? [];
   for (const area of areas) {
-     const target = state.combatants.find(({ id }) => id === targetId);
-     if (!target || !isCombatTarget(target) || area.expiresRound <= state.round || !state.spellAreas?.includes(area)) continue;
+      const target = state.combatants.find(({ id }) => id === targetId);
+      if (!target || !isCombatTarget(target) || area.expiresRound <= state.round || !state.spellAreas?.includes(area)) continue;
+      if (area.spell !== "prismatic_wall" && antimagicAt(state, target.zoneId)) continue;
     const source = state.combatants.find(({ id }) => id === area.sourceId);
-    if (sphereAround(state, target) || globeBlocks(state, area.castZoneId ?? source?.zoneId, target.zoneId, SPELLS[area.spell].level)) continue;
+     if (sphereAround(state, target) || globeBlocks(state, area.castZoneId ?? source?.zoneId, target.zoneId, SPELLS[area.spell].level)) continue;
+     if (area.spell === "prismatic_wall") {
+       const result = prismaticWallImpact(state, target, area, trigger, rng, options);
+       state = result.state;
+       events.push(...result.events);
+       continue;
+     }
     if (target.zoneId && gasHazards.has(area.spell) && state.spellAreas?.some((storm) =>
       stormPhase(state, storm) >= 5 && storm.zoneIds.includes(target.zoneId!))) continue;
     if (target.zoneId && gasHazards.has(area.spell) &&
@@ -477,7 +535,7 @@ function saveAreaTarget(state: CombatState, target: Combatant) {
 }
 
 export function followHazardSource(state: CombatState, area: SpellArea): SpellArea {
-  if (area.spell !== "spirit_guardians" && area.spell !== "gust_of_wind") return area;
+  if (area.spell !== "spirit_guardians" && area.spell !== "gust_of_wind" && area.spell !== "antimagic_field") return area;
   const source = state.combatants.find(({ id }) => id === area.sourceId);
   if (area.spell === "gust_of_wind" && state.layout && source?.zoneId && source.zoneId !== area.originId) {
     const aim = source.concentration?.sustained?.zoneId ?? source.zoneId;

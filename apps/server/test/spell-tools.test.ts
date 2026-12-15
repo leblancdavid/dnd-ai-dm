@@ -15,6 +15,7 @@ import { advanceTurn, BESTIARY, canReact, combatAttackMode, combatConditions, co
   encounterLayout, escapeMaze, partySide, remainingMovement, resolveCombatDamage, resolveMonsterTurn, rollEncounterLoot, spellAreaZoneIds, SPELLS } from "@dnd/rules-engine";
 import { canTargetCombatant, combatArmorClass, combatSavingThrow, encounterDestinations, globeBlocks, placeCombatant,
   reconcileSpellConditions, resolveSpellTeleport, activeArcaneHand, applyMovementHazards, combatTurn, isDifficultArea, settleStoppedTime } from "@dnd/rules-engine";
+import { antimagicAt, offerHellishRebuke, resolveMagicReaction, startCombat, syncHeroVitality, wildShapeStats } from "@dnd/rules-engine";
 
 // Tools open the same SQLite module as the server, so point it at a throwaway
 // database before importing them. No listener or real narration is involved.
@@ -280,6 +281,156 @@ describe("cast_spell tool", () => {
     state.combatants[1] = { ...state.combatants[1], zoneId: "far", hp: 100, maxHp: 100 };
     return state;
   };
+
+  it("replaces Polymorph statistics, preserves allegiance, and carries excess damage into the original form", async (t) => {
+    t.mock.method(Math, "random", () => 0);
+    const wizard = makeCharacter("wizard", "wizard", { level: 17, preparedSpells: ["polymorph"] });
+    const arena = battlefield(wizard);
+    const battle = harness([wizard], { actingId: wizard.id, combat: arena });
+    const use = (form: string) => run(battle.tools, "use_form_spell", { use: { spell: "polymorph", targets: [{ targetId: "mon-1", form }] } });
+    assert.equal((await use("brown_bear")).ok, false);
+    assert.ok((await use("rat")).ok);
+    const state = battle.combat()!;
+    const transformed = state.combatants[1];
+    assert.equal(wildShapeStats(transformed)?.key, "rat");
+    assert.equal(partySide(transformed), false);
+    const excess = resolveCombatDamage(transformed, transformed.hp + 3, false, () => 0, "fire", state);
+    assert.equal(excess.target.wildShape, undefined);
+    assert.equal(excess.target.hp, 97);
+    const restored = reconcileSpellConditions({ ...state, combatants: [state.combatants[0], excess.target] });
+    assert.equal(restored.combatants[0].concentration, undefined);
+  });
+
+  it("changes multiple Animal Shapes and preserves current HP when switching Shapechange forms", async () => {
+    const druid = makeCharacter("druid", "druid", { level: 17, preparedSpells: ["animal_shapes", "shapechange"] });
+    const bear = makeCharacter("fighter", "bear");
+    const wolf = makeCharacter("fighter", "wolf");
+    const fight = battlefield(druid);
+    fight.combatants.push({ ...combatWith(bear).combatants[0], zoneId: "near" }, { ...combatWith(wolf).combatants[0], zoneId: "near" });
+    const party = [druid, bear, wolf];
+    const animals = harness(party, { actingId: druid.id, combat: fight });
+    const cast = await run(animals.tools, "use_form_spell", { use: {
+      spell: "animal_shapes", targets: [{ targetId: bear.id, form: "brown_bear", willing: true }, { targetId: wolf.id, form: "wolf", willing: true }],
+    } });
+    assert.ok(cast.ok, cast.error);
+    assert.deepEqual(animals.combat()!.combatants.slice(2).map((actor) => wildShapeStats(actor)?.key), ["brown_bear", "wolf"]);
+    const reshaped = harness(animals.party(), { actingId: druid.id, combat: { ...animals.combat()!, turn: undefined } });
+    assert.ok((await run(reshaped.tools, "use_form_spell", { use: {
+      spell: "animal_shapes", reuse: true, targets: [{ targetId: wolf.id, form: "giant_eagle" }],
+    } })).ok);
+    assert.deepEqual(reshaped.party()[0].slotsUsed, animals.party()[0].slotsUsed);
+    const change = harness(party, { actingId: druid.id, combat: fight });
+    assert.ok((await run(change.tools, "use_form_spell", { use: {
+      spell: "shapechange", sceneConfirmed: true, targets: [{ targetId: druid.id, form: "wolf" }],
+    } })).ok);
+    const wolfHp = change.combat()!.combatants[0].hp;
+    const reuse = harness(change.party(), { actingId: druid.id, combat: { ...change.combat()!, turn: undefined } });
+    assert.ok((await run(reuse.tools, "use_form_spell", { use: {
+      spell: "shapechange", reuse: true, sceneConfirmed: true, targets: [{ targetId: druid.id, form: "brown_bear" }],
+    } })).ok);
+    assert.equal(reuse.combat()!.combatants[0].hp, wolfHp);
+    assert.equal(reuse.combat()!.combatants[0].maxHp, BESTIARY.brown_bear.hp);
+  });
+
+  it("keeps a mature True Polymorph on the character and reapplies it in the next encounter", async () => {
+    const wizard = makeCharacter("wizard", "wizard", { level: 17, preparedSpells: ["true_polymorph"] });
+    const battle = harness([wizard], { actingId: wizard.id, combat: battlefield(wizard) });
+    assert.ok((await run(battle.tools, "use_form_spell", { use: { spell: "true_polymorph", targets: [{ targetId: wizard.id, form: "brown_bear" }] } })).ok);
+    const shifted = battle.combat()!;
+    const mature = reconcileSpellConditions({ ...shifted, round: shifted.combatants[0].concentration!.expiresRound });
+    assert.equal(mature.combatants[0].concentration, undefined);
+    assert.equal(mature.combatants[0].wildShape?.magic?.concentrationId, undefined);
+    const hero = syncHeroVitality(wizard, mature.combatants[0]);
+    assert.equal(hero.supplies?.permanentForm?.form, "brown_bear");
+    const next = startCombat({ characters: [hero], monsters: [{ kind: "goblin", count: 1 }] });
+    assert.equal(next.combatants.find(({ id }) => id === hero.id)?.maxHp, BESTIARY.brown_bear.hp);
+  });
+
+  it("duplicates an unprepared spell at base strength through Wish and spends only a ninth-level slot", async (t) => {
+    t.mock.method(Math, "random", () => 0);
+    const wizard = makeCharacter("wizard", "wizard", { level: 17, preparedSpells: ["wish"] });
+    const battle = harness([wizard], { actingId: wizard.id, combat: battlefield(wizard) });
+    assert.equal((await run(battle.tools, "cast_spell", { spell: "wish", wishDuplicate: "time_stop" })).ok, false);
+    assert.ok((await run(battle.tools, "cast_spell", { spell: "wish", wishDuplicate: "magic_missile", targetId: "mon-1" })).ok);
+    assert.equal(battle.party()[0].slotsUsed[8], 1);
+    assert.equal(battle.party()[0].slotsUsed[0] ?? 0, 0);
+    assert.equal(battle.combat()!.combatants[1].hp, 94);
+  });
+
+  it("spares designated creatures and removes Prismatic Wall layers in order", async (t) => {
+    t.mock.method(Math, "random", () => 0);
+    const wizard = makeCharacter("wizard", "wizard", { level: 17, preparedSpells: ["prismatic_wall"] });
+    const fight = battlefield(wizard);
+    const wall = harness([wizard], { actingId: wizard.id, combat: fight });
+    assert.ok((await run(wall.tools, "cast_spell", { spell: "prismatic_wall", zoneId: "middle", exemptIds: [wizard.id] })).ok);
+    const divider = wall.combat()!;
+    const near = (target: Combatant) => placeCombatant(divider, target, "middle");
+    assert.equal(applyMovementHazards(divider, near(divider.combatants[0]), 5, false, () => 0).events.length, 0);
+    const crossed = applyMovementHazards(divider, near(divider.combatants[1]), 20, false, () => 0);
+    assert.equal(crossed.state.combatants[1].hp, 50);
+    assert.ok(combatConditions(crossed.state.combatants[1]).includes("restrained"));
+    const strip = (evidence: object) => run(wall.tools, "record_prismatic_layer", { sourceId: wizard.id, originId: "middle", evidence });
+    assert.equal((await strip({ kind: "strong-wind" })).ok, false);
+    assert.ok((await strip({ kind: "damage", damageType: "cold", amount: 25 })).ok);
+    assert.ok((await strip({ kind: "strong-wind" })).ok);
+    assert.equal(wall.combat()!.spellAreas?.[0].layersRemoved, 2);
+  });
+
+  it("only offers Hellish Rebuke to a caster who knows it, then spends a Pact Magic slot", () => {
+    const caster = makeCharacter("warlock", "witch", { level: 5, preparedSpells: ["hellish_rebuke"] });
+    const fight = battlefield(caster);
+    const after = { ...fight, combatants: [{ ...fight.combatants[0], hp: 2 }, fight.combatants[1]] };
+    assert.equal(offerHellishRebuke(fight, after, "mon-1", caster.id, { ...caster, preparedSpells: [] }).pendingReaction, undefined);
+    const offered = offerHellishRebuke(fight, after, "mon-1", caster.id, caster);
+    const prompt = offered.pendingReaction;
+    assert.equal(prompt?.kind, "hellish-rebuke");
+    if (prompt?.kind !== "hellish-rebuke") return;
+    const result = resolveMagicReaction(offered, caster, prompt, { id: prompt.id, response: "cast", slotLevel: 3 }, () => 0, () => 0);
+    assert.ok(result.ok);
+    assert.equal(result.state.combatants[1].hp, 96);
+    assert.equal(result.state.combatants[0].reactionSpent, true);
+    assert.equal(result.caster?.slotsUsed[2], 1);
+  });
+
+  it("lets Feather Fall protect selected creatures without preventing the rest from taking falling damage", async () => {
+    const wizard = makeCharacter("wizard", "wizard", { level: 17, preparedSpells: ["feather_fall"] });
+    const fight = battlefield(wizard);
+    const table = harness([wizard], { actingId: wizard.id, combat: fight });
+    assert.ok((await run(table.tools, "request_feather_fall", { casterId: wizard.id,
+      falling: [{ targetId: wizard.id, feet: 40 }, { targetId: "mon-1", feet: 40 }],
+    })).ok);
+    const pending = table.combat()!.pendingReaction;
+    assert.equal(pending?.kind, "feather-fall");
+    if (pending?.kind !== "feather-fall") return;
+    const saved = resolveMagicReaction(table.combat()!, wizard, pending, { id: pending.id, response: "cast", slotLevel: 1,
+      protectedIds: [wizard.id] }, () => 0, () => 0);
+    assert.ok(saved.ok);
+    assert.equal(saved.state.combatants[0].hp, wizard.hp);
+    assert.equal(saved.state.combatants[1].hp, 96);
+    assert.ok(combatConditions(saved.state.combatants[1]).includes("prone"));
+  });
+
+  it("moves Antimagic Field with the caster, suppresses ongoing spell effects, and restores them when it ends", async () => {
+    const wizard = makeCharacter("wizard", "wizard", { level: 17, preparedSpells: ["antimagic_field", "magic_missile"] });
+    const fight = battlefield(wizard);
+    fight.combatants[0].timedEffects = [{ spell: "mage_armor", sourceId: wizard.id, expiresRound: 50, armorClass: 16 }];
+    const battle = harness([wizard], { actingId: wizard.id, combat: fight });
+    const cast = await run(battle.tools, "cast_spell", { spell: "antimagic_field", zoneId: "near" });
+    assert.ok(cast.ok, cast.error);
+    const field = battle.combat()!;
+    assert.equal(antimagicAt(field, "near"), true);
+    assert.equal(combatArmorClass(field, field.combatants[0]), fight.combatants[0].ac);
+    const moved = reconcileSpellConditions(placeCombatant(field, field.combatants[0], "far"));
+    assert.equal(antimagicAt(moved, "near"), false);
+    assert.equal(antimagicAt(moved, "far"), true);
+    assert.equal(moved.spellAreas?.[0].originId, "far");
+    const again = harness(battle.party(), { actingId: wizard.id, combat: { ...moved, turn: undefined } });
+    assert.match((await run(again.tools, "cast_spell", { spell: "magic_missile", targetId: "mon-1" })).error ?? "", /Antimagic Field/);
+    const ended = reconcileSpellConditions({ ...moved, combatants: moved.combatants.map((actor) => ({ ...actor, concentration: undefined })) });
+    assert.equal(antimagicAt(ended, "far"), false);
+    assert.equal(combatArmorClass(ended, ended.combatants[0]), 16);
+    assert.equal(ended.combatants[0].timedEffects?.[0].expiresRound, 50);
+  });
 
   it("charges Delayed Blast Fireball, detonates once, and lands suspended creatures when focus ends", async (t) => {
     t.mock.method(Math, "random", () => 0);

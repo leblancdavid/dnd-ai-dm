@@ -159,7 +159,7 @@ export function canUseMartialArts(character: Pick<Character, "className" | "supp
 
 export function characterWeapon(
   character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage" | "martialTraining">,
-  actor?: Pick<Combatant, "shillelagh" | "wildShape" | "spellConditions">,
+  actor?: Pick<Combatant, "shillelagh" | "wildShape" | "spellConditions" | "antimagicSuppressed">,
   unarmed = false,
   offhand = false,
 ) {
@@ -188,8 +188,10 @@ export function characterWeapon(
   );
   const isProficient = unarmed || !proficiency || proficiency.includes(className) || ancestryProficient;
   const baseAbility = weapon.finesse || martialArts ? (abilities.str > abilities.dex ? "str" : "dex") : weapon.ability;
-  const shillelagh = !unarmed && !offhand && Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
-  const weaponBonus = unarmed || offhand ? 0 : Math.max(0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
+  const shillelagh = !unarmed && !offhand && !actor?.antimagicSuppressed &&
+    Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
+  const weaponBonus = unarmed || offhand || actor?.antimagicSuppressed ? 0 :
+    Math.max(0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
   const magical = shillelagh || weaponBonus > 0 || (unarmed && character.className === "monk" && character.level >= 6);
   const castingAbility = shillelagh ? castingAbilityFor(className) : null;
   const ability = castingAbility && abilities[castingAbility] >= abilities[baseAbility] ? castingAbility : baseAbility;

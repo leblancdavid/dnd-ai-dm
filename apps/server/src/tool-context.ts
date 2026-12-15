@@ -10,7 +10,9 @@ import { resolveEnvironmentAction } from "./environment-spells";
 import { resolveSceneMagicAction } from "./scene-magic";
 import { resolveSummonJournal, syncSummonJournal } from "./summon-journal";
 import { deployJournalSummons, settleStoppedTime } from "@dnd/rules-engine";
-import { resolvePlanarAction } from "./planar-spells";
+import { magicJarEffect, resolvePlanarAction } from "./planar-spells";
+import { abilityModifier, antimagicAt, applyTimedEffect, CLASS_PRESETS, grantTemporaryHp, healHero, pendingCombatReaction,
+  rollExpression, SPELLS, spellcastingModifier, spellHealingRoll, spellTemporaryHpExpression } from "@dnd/rules-engine";
 import { activeEnhancement, consumeEndurance, resolveRecoveryAction } from "./recovery-spells";
 import type { ToolContext } from "./tools";
 
@@ -59,6 +61,7 @@ export function createToolContext(
       return currentCombat;
     },
     heroWards: () => encounterHeroWards(getCampaignPlay(campaign.id)),
+    unavailableForInitiative: (heroId) => Boolean(magicJarEffect(campaignProgress(getCampaignPlay(campaign.id)), heroId)),
     deploySummons(combat) {
       const progress = campaignProgress(getCampaignPlay(campaign.id));
       return deployJournalSummons(combat, progress.explorationSpells ?? [], progress.elapsedMinutes + (progress.activityMinutes ?? 0));
@@ -139,20 +142,71 @@ export function createToolContext(
     },
     planarAction(action, caster, rng) {
       return inTransaction(() => {
-        if (getCombat(campaign.id)?.active) return { ok: false as const, error: "Use planar journal effects during exploration." };
+        const combat = getCombat(campaign.id);
+        if (combat?.active && action.kind !== "release-contingency") {
+          return { ok: false as const, error: "Use planar journal effects during exploration." };
+        }
         const play = getCampaignPlay(campaign.id);
         const current = campaignProgress(play);
+        const effect = current.explorationSpells?.find(({ id }) => id === action.effectId);
         if (action.kind === "deliver-dream") {
-          const effect = current.explorationSpells?.find(({ id }) => id === action.effectId);
           const id = effect?.planar?.spell === "dream" ? effect.planar.targetHeroId : undefined;
           const target = id && getCharacterById(id);
           if (target && target.campaignId === campaign.id) action = { ...action, wisdomSaveModifier: savingThrowModifier(target, "wis") };
+        }
+        const subject = effect && getCharacterById(effect.casterId);
+        if (action.kind === "leave-possessed-body" && subject && action.hostDied) {
+          action = { ...action, charismaSaveModifier: savingThrowModifier(subject, "cha") };
         }
         const live = caster && getCharacterById(caster.id);
         const casterId = live && live.campaignId === campaign.id && live.hp > 0 && !live.supplies?.contactMadness ? live.id : undefined;
         const result = resolvePlanarAction(current, action, casterId, rng);
         if (!result.ok) return result;
         let progress = result.progress;
+        if (action.kind === "release-contingency" && action.reason === "trigger" && effect?.planar?.spell === "contingency" && subject) {
+          const spell = SPELLS[effect.planar.companion];
+          const actor = combat?.active ? combat.combatants.find(({ id, withdrawn }) => id === subject.id && !withdrawn) : undefined;
+          if (combat?.active && (!actor || pendingCombatReaction(combat) || combat.turn?.pendingAttack || antimagicAt(combat, actor.zoneId))) {
+            return { ok: false as const, error: "Wait for the caster to be outside antimagic in the encounter, with no pending roll." };
+          }
+          if (spell.key === "cure_wounds") {
+            const roll = spellHealingRoll(spell, effect.planar.slotLevel, spellcastingModifier(subject, spell) ?? 0, rng)!;
+            if (actor && combat) {
+              currentCombat = { ...combat, combatants: combat.combatants.map((entry) => entry.id === actor.id ? healHero(actor, roll.total) : entry) };
+              dbSaveCombat(campaign.id, currentCombat);
+              syncPartyFromCombat(currentCombat);
+            } else {
+              const healed = healHero(subject, roll.total);
+              updateCharacter(healed);
+              currentParty = currentParty.map((entry) => entry.id === healed.id ? healed : entry);
+            }
+          } else {
+            if (!actor || !combat) return { ok: false as const, error: "Use this companion spell in a tracked encounter." };
+            const rounds = combat.round;
+            const dex = abilityModifier(subject.abilities.dex);
+            let affected = actor;
+            if (spell.key === "false_life") {
+              const roll = rollExpression(spellTemporaryHpExpression(spell, effect.planar.slotLevel)!, rng);
+              affected = grantTemporaryHp(actor, { amount: roll.total, expiresRound: rounds + spell.temporaryHp!.rounds });
+            } else if (spell.key === "mirror_image") {
+              affected = { ...actor, mirrorImage: { duplicates: 3, armorClass: 10 + dex, expiresRound: rounds + 10 } };
+            } else if (spell.key === "mage_armor") {
+              const equipment = subject.supplies?.equipment;
+              if (!actor.wildShape && !equipment?.armor && (equipment?.startingKit || CLASS_PRESETS[subject.className].armor.base <= 10)) {
+                affected = applyTimedEffect(actor, "mage_armor", actor.id, rounds + 4800, undefined, 13 + dex + (equipment?.shield ? 2 : 0));
+              }
+            }
+            currentCombat = { ...combat, combatants: combat.combatants.map((entry) => entry.id === actor.id ? affected : entry) };
+            dbSaveCombat(campaign.id, currentCombat);
+          }
+        }
+        if ("deathId" in result && result.deathId) {
+          const hero = getCharacterById(result.deathId);
+          if (!hero || hero.campaignId !== campaign.id) return { ok: false as const, error: "Choose a traveler from this campaign." };
+          const dead: Character = { ...hero, hp: 0, life: { status: "dead" } };
+          updateCharacter(dead);
+          currentParty = currentParty.map((entry) => entry.id === dead.id ? dead : entry);
+        }
         if ("damage" in result && result.damage?.amount) {
           const { heroId, amount } = result.damage;
           const hero = getCharacterById(heroId);

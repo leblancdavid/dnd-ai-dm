@@ -256,6 +256,8 @@ import { combatSummon, orderCombatSummons, partySide } from "@dnd/rules-engine";
 import { breakSanctuary, defensiveCastConfirmation, globeBlocks, lifeShellBlocks, resolveDefensiveMagicUse, sanctuaryDefense, sphereAround, wildShapeStats } from "@dnd/rules-engine";
 import { DefensiveMagicUseSchema } from "@dnd/shared";
 import { BattlefieldMagicSchema } from "@dnd/shared";
+import { FallingCreaturesSchema, FormSpellInputSchema, PrismaticLayerEvidenceSchema } from "@dnd/shared";
+import { antimagicAt, formSpells, offerFeatherFall, prismaticBarrier, removePrismaticLayer, resolveFormSpell, wishCanDuplicate } from "@dnd/rules-engine";
 import { defaultRng, prismaticSpray, resolveBattlefieldMagic, rollDie, settleStoppedTime, startTimeStop } from "@dnd/rules-engine";
 import type { resolveSummonJournal } from "./summon-journal";
 import type { resolvePlanarAction } from "./planar-spells";
@@ -282,6 +284,7 @@ export interface ToolContext {
   sceneMagicAction?(action: SceneMagicAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveSceneMagicAction>;
   summonJournalAction?(action: SummonJournalAction, caster?: Character): ReturnType<typeof resolveSummonJournal>;
   deploySummons?(combat: CombatState): CombatState;
+  unavailableForInitiative?(heroId: string): boolean;
   planarAction?(action: PlanarAction, caster?: Character, rng?: Rng): ReturnType<typeof resolvePlanarAction>;
   activeNightmares?(): { id: string; heroId: string }[];
   recoveryAction?(action: RecoveryAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveRecoveryAction>;
@@ -763,7 +766,7 @@ export function buildTools(
         if (bystander && options?.redirectDisruptiveActions) {
           return fail("The host has chosen to redirect attacks on bystanders. Leave the attempt unperformed and offer alternatives.");
         }
-        const combatParty = sceneHeroes();
+         const combatParty = sceneHeroes().filter(({ id }) => !ctx.unavailableForInitiative?.(id));
         if (combatParty.length === 0) {
           return fail(
             "No player characters exist yet. Ask the players to create their characters first.",
@@ -1036,11 +1039,12 @@ export function buildTools(
 
          const rolled = opportunityHit?.attack ?? pending?.attack ??
             rollD20(weapon.attackBonus + spellRollModifier(combat, attacker, ctx.rng), mode, ctx.rng, undefined, hasHalflingLuck(character.lineage));
-         if (weapon.range && windWallDeflects(combat, attacker, target, weapon.name)) {
+          if (weapon.range && (windWallDeflects(combat, attacker, target, weapon.name) ||
+            prismaticBarrier(combat, attacker.zoneId, target.zoneId, weapon.magical ? 2 : 1))) {
            ctx.saveCombat({ ...combat, turn: { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
              combatants: combat.combatants.map((candidate) => candidate.id === attacker.id
                 ? breakSanctuary(breakInvisibility(clearMockery(revealCombatant(attacking)))) : candidate) });
-           return ok(`Wind Wall deflects ${attacker.name}'s ${weapon.name} attack.`);
+           return ok(`The barrier deflects ${attacker.name}'s ${weapon.name} attack.`);
          }
         if (!opportunity && !pending && attacking.inspiration) {
           ctx.saveCombat({
@@ -1350,6 +1354,44 @@ export function buildTools(
         return result.ok ? ok(result.log) : fail(result.error);
       },
     }),
+    request_feather_fall: combatTool({
+      description: "Offer Feather Fall before resolving a confirmed fall. Supply the eligible reactor and real falling creatures with distance to landing.",
+      inputSchema: z.object({ casterId: z.string().min(1), falling: FallingCreaturesSchema }),
+      resolve: ({ casterId, falling }) => {
+        const caster = findCharacter(casterId);
+        if (!ctx.combat?.active || !caster) return fail("Choose a caster in an active encounter.");
+        const result = offerFeatherFall(ctx.combat, caster, falling);
+        if (!result.ok) return fail(result.error);
+        ctx.saveCombat(result.state);
+        return ok(`${caster.name} can cast Feather Fall or pass.`);
+      },
+    }),
+    record_prismatic_layer: combatTool({
+      description: "Record an adjudicated effect that has reached a Prismatic Wall. Only the outermost intact layer is checked in the order red through violet.",
+      inputSchema: z.object({ sourceId: z.string().min(1), originId: z.string().min(1), evidence: PrismaticLayerEvidenceSchema }),
+      resolve: ({ sourceId, originId, evidence }) => {
+        if (!ctx.combat?.active || pendingCombatReaction(ctx.combat) || ctx.combat.turn?.pendingAttack) {
+          return fail("Wait for an active encounter without a pending prompt.");
+        }
+        const result = removePrismaticLayer(ctx.combat, sourceId, originId, evidence);
+        if (!result.ok) return fail(result.error);
+        ctx.saveCombat(result.state);
+        return ok(result.summary);
+      },
+    }),
+    use_form_spell: combatTool({
+      description: "Cast Animal Shapes, Polymorph, Shapechange, or creature-to-creature True Polymorph. Confirm willing targets as appropriate, and the jade circlet and seen form for Shapechange.",
+      inputSchema: z.object({ use: FormSpellInputSchema }),
+      resolve: ({ use }) => {
+        const { combat, actingCharacter } = ctx;
+        if (!combat || !actingCharacter) return fail("Choose an eligible combat turn.");
+        const result = resolveFormSpell(combat, actingCharacter, use, findCharacter, saveModifierFor, ctx.rng);
+        if (!result.ok) return fail(result.error);
+        if (result.caster) ctx.saveCharacter(result.caster);
+        ctx.saveCombat(result.state);
+        return ok(result.summary);
+      },
+    }),
     use_battlefield_magic: combatTool({
       description: "Cast or reuse Arcane Hand or Telekinesis, attack or escape a hand, direct Compulsion, or touch and throw a Delayed Blast Fireball bead.",
       inputSchema: z.object({ use: BattlefieldMagicSchema }),
@@ -1409,10 +1451,10 @@ export function buildTools(
       },
     }),
     resolve_planar_spell: combatTool({
-      description: "Act on a recorded Dream, Etherealness, Gate, Sequester, Secret Chest, Instant Summons or Planar Ally. Confirm the scene event and supply the effect ID.",
+      description: "Resolve a journal spell event, including Astral Projection return or severance, Magic Jar possession or return, or a Contingency trigger or statuette loss. Confirm the scene event and supply the effect ID.",
       inputSchema: z.object({ action: PlanarActionSchema, casterId: z.string().optional() }),
       resolve: ({ action, casterId }) => {
-        if (!ctx.planarAction || ctx.combat?.active) return fail("Use planar journal effects in exploration.");
+        if (!ctx.planarAction || (ctx.combat?.active && action.kind !== "release-contingency")) return fail("Use planar journal effects in exploration.");
         const caster = casterId === ctx.actingCharacter?.id ? ctx.actingCharacter : checkCharacter(casterId);
         const result = ctx.planarAction(action, caster ?? undefined, ctx.rng);
         return result.ok ? ok(result.log, { planarOutcome: "detail" in result ? result.detail : undefined }) : fail(result.error);
@@ -1445,7 +1487,8 @@ export function buildTools(
       description:
         "Resolve a known spell, spending its slot and applying its effects. Area spells use zoneId. Group spells use targetIds; Mass Cure Wounds uses both zoneId and targetIds. Magic Missile can also use targetId to focus all darts on one creature.",
       inputSchema: z.object({
-        spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
+         spell: SpellKeySchema.describe("Spell key from the caster's known spell list."),
+         wishDuplicate: SpellKeySchema.optional().describe("For Wish only: a supported combat spell of level 1–8 to duplicate."),
         casterId: z.string().optional().describe("Character id of the hero who declared the spell. Required for shared free-play decisions; omit otherwise."),
         targetId: z
           .string()
@@ -1496,7 +1539,7 @@ export function buildTools(
           .optional()
           .describe("True to roll a spell attack with advantage."),
       }),
-         resolve: ({ spell: spellKey, casterId, targetId, targetIds, healingAllocations, zoneId, additionalLightZones, minorIllusion, exemptIds,
+          resolve: ({ spell: castKey, wishDuplicate, casterId, targetId, targetIds, healingAllocations, zoneId, additionalLightZones, minorIllusion, exemptIds,
            guardianDamageType, areaPlacement, explorationCantrip, explorationSpell,
            companionId, slotLevel, upcastDamageType, condition, control, restoreCondition, energyType, revival, greaterRestoration,
           componentsConfirmed, sizeChange, moveSpiritualWeapon, dispelArea: dispelAreaInput, advantage }) => {
@@ -1507,20 +1550,27 @@ export function buildTools(
         if (!casterIds && casterId && casterId !== ctx.actingCharacter?.id) {
           return fail("Only the acting character can cast this spell.");
         }
-        const character = casterIds && casterId ? findCharacter(casterId) : ctx.actingCharacter;
+         const character = casterIds && casterId ? findCharacter(casterId) : ctx.actingCharacter;
         if (!character || character.hp <= 0) {
           return fail(
             "No conscious player character is taking this turn, so no spell can be cast.",
           );
         }
          if (character.supplies?.contactMadness) return fail("The caster cannot act until Contact Other Plane's madness ends.");
-          const spell = SPELLS[spellKey];
+           if (castKey === "wish" ? (!wishDuplicate || !ctx.combat?.active || !wishCanDuplicate(SPELLS[wishDuplicate]) ||
+             slotLevel !== undefined || explorationSpell || explorationCantrip) : wishDuplicate !== undefined) {
+             return fail("Wish duplicates a supported combat spell of 8th level or lower using a ninth-level slot.");
+           }
+           const spellKey = wishDuplicate ?? castKey;
+           const spell = SPELLS[spellKey];
+           const castSpell = SPELLS[castKey];
+           if (formSpells.some((key) => key === spellKey)) return fail(`Use the form spell action for ${spell.name}.`);
           if ((!control && needsControlChoice(spell.key)) || (control && control.kind !== spell.key)) {
             return fail("Supply matching control options for Command, Bestow Curse, Contagion, or Flesh to Stone.");
           }
          if (SustainedSpellKeySchema.safeParse(spell.key).success) return fail(`Use the dedicated sustained-spell action for ${spell.name}.`);
-          if ((exemptIds !== undefined || guardianDamageType !== undefined) && spell.key !== "spirit_guardians") {
-            return fail("Only Spirit Guardians takes exemptions or a guardian damage type.");
+           if ((exemptIds !== undefined && spell.key !== "prismatic_wall" || guardianDamageType !== undefined) && spell.key !== "spirit_guardians") {
+             return fail("Only Spirit Guardians and Prismatic Wall take exemptions. Only Spirit Guardians takes a damage type.");
           }
            if (areaPlacement && !spell.areaShape && !["forcecage", "reverse_gravity", "storm_of_vengeance"].includes(spell.key)) {
              return fail(`${spell.name} does not take area options.`);
@@ -1539,10 +1589,10 @@ export function buildTools(
            if (componentsConfirmed && !needsConfirmation && spell.key !== "greater_restoration" && spell.key !== "true_seeing") {
              return fail("This spell does not take a component confirmation here.");
            }
-           if (needsConfirmation && !componentsConfirmed) return fail(`Confirm with the DM: ${needsConfirmation}`);
+            if (needsConfirmation && !componentsConfirmed && !wishDuplicate) return fail(`Confirm with the DM: ${needsConfirmation}`);
            if (!ctx.combat?.active && (needsConfirmation || ["sanctuary", "resilient_sphere", "antilife_shell", "dispel_evil_and_good",
              "wall_of_force", "globe_of_invulnerability", "compulsion", "delayed_blast_fireball", "earthquake",
-             "prismatic_spray", "reverse_gravity", "storm_of_vengeance", "time_stop", "wall_of_ice"].includes(spell.key))) {
+              "prismatic_spray", "reverse_gravity", "storm_of_vengeance", "time_stop", "wall_of_ice", "prismatic_wall"].includes(spell.key))) {
              return fail(`${spell.name} uses structured combat.`);
            }
            if (spell.key === "arcane_hand" || spell.key === "telekinesis") return fail(`Use the battlefield magic action for ${spell.name}.`);
@@ -1559,7 +1609,7 @@ export function buildTools(
         }
         if (spell.castingTime === "reaction") return fail(`${spell.name} must be cast through its reaction prompt.`);
         const known = characterSpells(character);
-        if (!known.some((candidate) => candidate.key === spellKey)) {
+         if (!known.some((candidate) => candidate.key === castKey)) {
           return fail(
             known.length
               ? `${character.name} does not have ${spell.name} prepared. Available spells: ${known.map((knownSpell) => knownSpell.name).join(", ")}.`
@@ -1700,11 +1750,12 @@ export function buildTools(
             );
           }
             if (!current || !canTakeCombatAction(current)) return fail("The caster cannot act on this turn.");
-            if (!controlAllows(combat, spell.castingTime === "bonus action" ? "bonus-action" : "spell")) {
+             if (!controlAllows(combat, castSpell.castingTime === "bonus action" ? "bonus-action" : "spell")) {
               return fail("The spell controlling this turn prevents spellcasting.");
             }
             if (combatConditions(current).includes("feebleminded")) return fail("Feeblemind prevents spellcasting.");
-           if (isSilenced(combat, current) && hasVerbalComponent(spell)) {
+            if (antimagicAt(combat, current.zoneId)) return fail("Antimagic Field prevents spellcasting here.");
+            if (isSilenced(combat, current) && hasVerbalComponent(castSpell)) {
              return fail(`${spell.name} has a verbal component and cannot be cast inside Silence.`);
            }
           if (current.rage) return fail("A raging character cannot cast spells.");
@@ -1716,7 +1767,7 @@ export function buildTools(
             pending.spell?.key !== spellKey || pending.spell.slotLevel !== slotLevel)) {
             return fail("That spell is no longer waiting for damage.");
           }
-          const spent = spendCombatAction(damageId ? { ...turn, pendingAttack: undefined } : turn, spell);
+           const spent = spendCombatAction(damageId ? { ...turn, pendingAttack: undefined } : turn, castSpell);
           if (!spent.ok) return fail(spent.error);
           spentTurn = spent.turn;
         }
@@ -1771,19 +1822,19 @@ export function buildTools(
          let slotUsed = 0;
          let slotsRemaining: number | null = null;
          let spentCaster: Character | undefined;
-         const arcanum = mysticArcanumStatus(character, spell);
+          const arcanum = mysticArcanumStatus(character, castSpell);
         if (spell.level === 0 && slotLevel !== undefined) {
           return fail("Cantrips do not use a spell slot.");
         }
         if (spell.level > 0) {
-           const level = slotLevel ?? (character.className === "warlock" && !arcanum
+            const level = wishDuplicate ? 9 : slotLevel ?? (character.className === "warlock" && !arcanum
              ? maxSpellLevelFor("warlock", character.level) : spell.level);
           if (level < spell.level) {
             return fail(
               `${spell.name} is a level ${spell.level} spell; it cannot be cast with a level ${level} slot.`,
             );
           }
-           const spent = arcanum ? spendMysticArcanum(character, spell, level) : spendSpellSlot(character, level);
+            const spent = arcanum ? spendMysticArcanum(character, castSpell, level) : spendSpellSlot(character, level);
            if (!spent.ok) return fail(spent.error);
            spentCaster = spent.character;
           slotUsed = level;
@@ -1796,7 +1847,7 @@ export function buildTools(
                ...updatedCombat, turn: spell.key === "time_stop" ? updatedCombat.turn :
                  { ...spentTurn, ...(updatedCombat.turn?.hazardEntries && { hazardEntries: updatedCombat.turn.hazardEntries }) },
                combatants: updatedCombat.combatants.map((actor) => {
-                 if (slotUsed > spell.level) {
+                  if (!wishDuplicate && slotUsed > spell.level) {
                    const before = combat?.combatants.find(({ id }) => id === actor.id);
                    const stamp = <T extends { spell: string; slotLevel?: number }>(after: T, previous?: readonly T[]) =>
                      after.spell === spell.key && !previous?.includes(after) ? { ...after, slotLevel: slotUsed } : after;
@@ -1829,10 +1880,10 @@ export function buildTools(
              ctx.saveCharacter({ ...current, slotsUsed: spentCaster.slotsUsed,
                ...(arcanum && { supplies: { ...supplies, revision: supplies.revision + 1, arcanumSpent: spentCaster.supplies?.arcanumSpent } }) });
            }
-          return ok(summary, extra);
+           return wishDuplicate ? ok(`${character.name} uses Wish to duplicate ${spell.name}. ${summary}`, { ...extra, wishDuplicate }) : ok(summary, extra);
         };
         const caster = character;
-         const castLevel = spell.level === 0 ? 0 : slotUsed;
+         const castLevel = wishDuplicate ? spell.level : spell.level === 0 ? 0 : slotUsed;
         if (upcastDamageType && !areaUpcastDamageTypes(spell, castLevel).includes(upcastDamageType)) {
           return fail(`${spell.name} cannot add upcast dice to ${upcastDamageType} damage at that slot level.`);
         }
@@ -1847,6 +1898,7 @@ export function buildTools(
            return finish(`${caster.name} stops time and takes ${turns} extra turns.${slotNote}`,
              { spell: spell.key, numTurns: turns, slotLevel: slotUsed }, startTimeStop(combat, currentCombatant(combat)!, turns));
          }
+         if (!ctx.combat?.active && character.supplies?.permanentForm) return fail("The current form cannot cast from the hero's spell list.");
          if (combat && spell.key === "prismatic_spray" && zoneId) {
            const source = currentCombatant(combat)!;
            const dc = spellSaveDC(caster, spell);
@@ -2075,7 +2127,7 @@ export function buildTools(
              { spell: spell.key, slotLevel: slotUsed, hpPool: pool.roll, targets: pool.targets }, pool.state);
          }
          if (combat && zoneId && (spell.areaEffect || spell.resolution === "condition")) {
-            const guardians = spell.key === "spirit_guardians" ? { exemptIds, guardianDamageType } : undefined;
+             const guardians = spell.key === "spirit_guardians" || spell.key === "prismatic_wall" ? { exemptIds, guardianDamageType } : undefined;
              const effect = resolveBattlefieldSpell(combat, caster, spell, castLevel, zoneId, saveModifierFor, ctx.rng, guardians, areaPlacement);
            if (!effect) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
            const zone = combat.layout?.zones.find(({ id }) => id === zoneId);
@@ -2193,7 +2245,7 @@ export function buildTools(
 
            if ((spell.key === "darkvision" || spell.key === "see_invisibility" || spell.key === "freedom_of_movement" ||
              spell.key === "true_seeing") && combat && target) {
-            if (spell.key === "true_seeing" && (!componentsConfirmed || explorationSpell || findCombatant(target)!.hp <= 0)) {
+             if (spell.key === "true_seeing" && ((!componentsConfirmed && !wishDuplicate) || explorationSpell || findCombatant(target)!.hp <= 0)) {
               return fail("Confirm the 25 gp eye ointment and choose a willing, conscious recipient.");
             }
            const warded = findCombatant(target)!;
@@ -2388,7 +2440,7 @@ export function buildTools(
           }
           if (!damageExpression) return fail(`Could not resolve the spell damage from ${spell.name}.`);
            const criticalOnHit = conditionCriticalOnHit(defender, distance ?? spellRangeFeet(spell) ?? Infinity);
-           if (combat && defender && options?.spellAttack?.interactive && !finishing && attackHits(rolled, ac)) {
+             if (combat && defender && options?.spellAttack?.interactive && !wishDuplicate && !finishing && attackHits(rolled, ac)) {
              ctx.saveCombat({ ...combat, turn: { ...combatTurn(combat), pendingAttack: {
                id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel },
                damage: { expression: damageExpression, critical: rolled.natural === 20 || criticalOnHit },

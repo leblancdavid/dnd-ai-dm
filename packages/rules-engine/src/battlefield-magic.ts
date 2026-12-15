@@ -5,7 +5,7 @@ import {
   spendWeaponAttack, updateGrapples,
 } from "./combat";
 import {
-  canSeeCombatant, encounterDistance, encounterEffectDistance, isSilenced, placeCombatant, zoneDistance,
+  antimagicAt, canSeeCombatant, encounterDistance, encounterEffectDistance, isSilenced, placeCombatant, zoneDistance,
 } from "./encounter-layout";
 import { abilityModifier, defaultRng, rollAttack, rollD20, rollDice, type Rng } from "./dice";
 import { characterWeapon } from "./character";
@@ -144,7 +144,7 @@ export function resolveBattlefieldMagic(state: CombatState, character: Character
       `${actor.name} attacks the hand. ${!attack.hit ? "Miss." : hp > 0 ? `${hp} HP remain.` : "The hand is destroyed."}`);
   }
   if (sphereAround(state, actor)) return fail("The sphere blocks your reach.");
-  if (isCast && (actor.rage || actor.wildShape || isSilenced(state, actor) ||
+  if (isCast && (actor.rage || actor.wildShape || isSilenced(state, actor) || antimagicAt(state, actor.zoneId) ||
     !characterSpells(character).some(({ key: known }) => known === key))) return fail("You cannot cast that spell now.");
   if (!isCast && (use.slotLevel || actor.concentration?.spell !== key)) return fail("You are not concentrating on that spell.");
   const slot = isCast ? use.slotLevel ?? 5 : actor.concentration?.slotLevel ?? 5;

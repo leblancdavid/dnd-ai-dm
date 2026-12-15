@@ -19,7 +19,8 @@ export function playerCombat(combat: CombatState | null): CombatState | null {
         breathSpent: undefined, teleportSpent: undefined, temporaryHp: undefined, heroism: undefined,
         spellConditions: fighter.spellConditions?.map((effect) => ({ ...effect, saveModifier: 0 })),
         hiding: fighter.hiding && { ...fighter.hiding, stealth: 0 },
-        size: stats?.size, shedsLight: stats?.illumination,
+         size: stats?.size, shedsLight: stats?.illumination,
+         formLimitXp: monsterStats({ ...fighter, wildShape: undefined })?.xp,
         meleeReaches: stats && !stats.harmless ? [stats.meleeReach ?? 5, ...(stats.alternateMelee ?? []).map(({ meleeReach }) => meleeReach)] : [],
       };
     }),

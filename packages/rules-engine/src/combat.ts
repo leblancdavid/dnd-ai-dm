@@ -62,6 +62,8 @@ import {
   retreatMovementCost,
   zoneDistance,
   windWallDeflects,
+  prismaticBarrier,
+  antimagicAt,
 } from "./encounter-layout";
 import { SPELLS, areaUpcastDamageTypes, counterspellSlots, spellAreaDamageExpressions, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll, spellInterruptionCheck, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesZones, spendSpellSlot, type Spell } from "./spells";
 import { monsterSpellOptions, monsterSlotsAfterCast, type MonsterSpellChoice } from "./monster-spells";
@@ -72,6 +74,7 @@ import { applyAreaHazards, applyMovementHazards, areaContains, battlefieldTurnPu
 import { validAreaPlacement } from "./area-placement";
 import { activeWard, breakSanctuary, creatureType, forcecageEscape, globeBlocks, holyAuraFlare, lifeShellBlocks, reconcileDefensiveMagic, sanctuaryDefense, sphereAround } from "./defensive-magic";
 import { compulsionDirection, handCover } from "./battlefield-magic";
+import { enterPermanentForm } from "./form-spells";
 
 export function randomId(): string {
   const cryptoObj = globalThis.crypto as Crypto | undefined;
@@ -160,7 +163,7 @@ export function startCombat(args: {
     ...(layout && { zoneId: layout.partyStart }),
     }, character);
     return wards.reduce((target, { spell, rounds }) => applyTimedEffect(target, spell, target.id,
-      Math.max(1 + rounds, target.timedEffects?.find((entry) => entry.spell === spell)?.expiresRound ?? 0)), actor);
+       Math.max(1 + rounds, target.timedEffects?.find((entry) => entry.spell === spell)?.expiresRound ?? 0)), enterPermanentForm(character, actor));
   });
 
   for (const group of monsters) {
@@ -461,7 +464,9 @@ function targetingBlocker(state: CombatState, source: Combatant, target: Combata
   if (combatConditions(target).includes("banished")) return "The target is banished.";
   if (source.id !== target.id && (sphereAround(state, source) ||
     (sphereAround(state, target) && spell?.key !== "disintegrate" && spell?.key !== "dispel_magic"))) return "Blocked by Resilient Sphere.";
-  if (spell?.range === "self") return source.id === target.id ? null : "This spell targets only the caster.";
+   if (spell && antimagicAt(state, target.zoneId)) return "Antimagic Field suppresses spells on this target.";
+   if (spell?.range === "self") return source.id === target.id ? null : "This spell targets only the caster.";
+   if (spell && prismaticBarrier(state, source.zoneId, target.zoneId, 6)) return "The indigo layer blocks this spell.";
   if ((spell?.key === "protection_from_energy" || spell?.key === "heroism" || spell?.key === "guidance" || spell?.key === "resistance" ||
     spell?.key === "mage_armor" || spell?.key === "barkskin" || spell?.key === "protection_from_evil_and_good" ||
     spell?.key === "aid" || spell?.key === "darkvision" || spell?.key === "fly" || spell?.key === "spider_climb" ||
@@ -732,7 +737,7 @@ export function rangedAttackThreatened(state: CombatState, attacker: Combatant):
 
 export function spellAreaOrigins(state: CombatState, caster: Combatant, spell: Spell) {
   const { layout } = state;
-  if (!layout || !caster.zoneId) return [];
+  if (!layout || !caster.zoneId || antimagicAt(state, caster.zoneId)) return [];
   if (spell.teleport) {
     const { feet, requiresSight } = spell.teleport;
     return teleportDestinations(state, caster, feet, requiresSight);
@@ -744,7 +749,7 @@ export function spellAreaOrigins(state: CombatState, caster: Combatant, spell: S
   if ((!spell.areaRadiusFeet && !spell.areaShape && spell.key !== "dancing_lights" && spell.key !== "minor_illusion") || range === null) return [];
   const start = caster.zoneId;
   return layout.zones.map((zone) => ({ ...zone, distance: encounterEffectDistance(state, caster, { ...caster, zoneId: zone.id }) ?? Infinity }))
-    .filter(({ id, distance }) => Number.isFinite(distance) && distance <= range &&
+     .filter(({ id, distance }) => Number.isFinite(distance) && distance <= range && !prismaticBarrier(state, start, id, 6) &&
       (!spell.requiresSight || canSeeCombatant(state, caster, { ...caster, id: "", zoneId: id, conditions: [], spellConditions: undefined, hiding: undefined })) &&
       (spell.key !== "guardian_of_faith" || (!state.combatants.some((actor) => actor.zoneId === id && isCombatTarget(actor)) &&
         !state.spellAreas?.some((area) => area.spell === spell.key && area.originId === id && area.expiresRound > state.round))));
@@ -833,8 +838,8 @@ export function moveDancingLights(state: CombatState, actor: Combatant, zoneIds:
 
 function teleportDestinations(state: CombatState, caster: Combatant, range: number, requiresSight = false) {
   const { layout } = state;
-  if (!layout || !caster.zoneId) return [];
-  return layout.zones.filter(({ id }) => id !== caster.zoneId).flatMap((zone) => {
+  if (!layout || !caster.zoneId || antimagicAt(state, caster.zoneId)) return [];
+  return layout.zones.filter(({ id }) => id !== caster.zoneId && !antimagicAt(state, id)).flatMap((zone) => {
     const landing = { ...caster, id: "", zoneId: zone.id, conditions: [], spellConditions: undefined, hiding: undefined };
      const distance = (requiresSight ? encounterSightDistance(state, caster, landing) : encounterDistance(state, caster, landing)) ?? Infinity;
     return distance <= range && (!requiresSight || canSeeCombatant(state, caster, landing)) ? [{ ...zone, distance }] : [];
@@ -870,7 +875,8 @@ export function resolveSpellTeleport(state: CombatState, actor: Combatant, spell
   const companion = companionId ? spellTeleportCompanions(state, actor, spell).find(({ id }) => id === companionId) : undefined;
   if (companionId && !companion) return null;
   const travelers = new Set(companion ? [actor.id, companion.id] : [actor.id]);
-  if ([actor, ...(companion ? [companion] : [])].some((entry) => !forcecageEscape(state, entry, zoneId, heroSave?.(entry, "cha") ?? 0, rng))) {
+  if (antimagicAt(state, zoneId) || [actor, ...(companion ? [companion] : [])].some((entry) =>
+    antimagicAt(state, entry.zoneId) || !forcecageEscape(state, entry, zoneId, heroSave?.(entry, "cha") ?? 0, rng))) {
     return { state, areaEvents: [], destination, companion, blocked: true };
   }
   // Teleportation uses no movement, and never drags someone or provokes an opportunity attack.
@@ -885,7 +891,8 @@ export function spellAreaTargets(state: CombatState, originId: string, spell: Sp
   const casterId = spell.directionalArea ? currentCombatant(state)?.id : undefined;
   const source = currentCombatant(state);
   return state.combatants.filter((target) => target.id !== casterId && isCombatTarget(target) && target.zoneId &&
-    zonesInArea.has(target.zoneId) && !sphereAround(state, target) && !globeBlocks(state, source?.zoneId, target.zoneId, spell.level));
+     zonesInArea.has(target.zoneId) && !antimagicAt(state, target.zoneId) &&
+     !sphereAround(state, target) && !globeBlocks(state, source?.zoneId, target.zoneId, spell.level));
 }
 
 export function spellAreaZoneIds(state: CombatState, originId: string, spell: Spell, slotLevel = spell.level): string[] {
@@ -959,7 +966,7 @@ function expireTimedEffects(target: Combatant, sourceId: string, round: number, 
 
 function beginTurn(state: CombatState, turnIndex: number, round = state.round, rng: Rng = defaultRng): CombatState {
   const actor = state.combatants[turnIndex];
-  const expires = actor?.concentration && (actor.concentration.spell === "true_strike"
+  const expires = actor?.concentration && actor.concentration.spell !== "true_polymorph" && (actor.concentration.spell === "true_strike"
     ? actor.concentration.expiresRound < round : actor.concentration.expiresRound <= round);
   if (expires && actor.concentration?.spell === "wall_of_stone" && canConcentrate(actor)) {
     state = { ...state, spellAreas: state.spellAreas?.map((area) => area.concentrationId === actor.concentration?.id
@@ -987,7 +994,7 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
         : candidate)
     : state.combatants;
   const combatants = refreshed.map((entry) => {
-    const candidate = entry.id === actor?.id && entry.wildShape && entry.wildShape.expiresRound <= round ? revertWildShape(entry) : entry;
+     const candidate = entry.id === actor?.id && entry.wildShape && !entry.wildShape.magic && entry.wildShape.expiresRound <= round ? revertWildShape(entry) : entry;
     const inspiration = candidate.inspiration && candidate.inspiration.expiresRound > round ? candidate.inspiration : undefined;
     const helpedBy = candidate.helpedBy?.filter((id) => id !== actor?.id);
     const poisonProtectionExpired = candidate.poisonProtectionExpiresRound !== undefined && candidate.poisonProtectionExpiresRound <= round;
@@ -1467,7 +1474,7 @@ function resolveLegendaryAttacks(
     if (!target || !canTakeTurn(target)) break;
     const stats = monsterStats(monster);
     const legendary = stats?.legendaryAttack;
-    if (!stats || !legendary || !canTakeCombatAction(monster) || monster.surprised ||
+     if (!stats || !legendary || monster.wildShape?.magic || !canTakeCombatAction(monster) || monster.surprised ||
       (monster.legendaryActionsSpent ?? 0) >= legendary.uses ||
       (encounterEffectDistance(next, monster, target) ?? MELEE_REACH) > legendary.weapon.meleeReach ||
       !monsterKnowsTarget(next, monster, target) || !canUseMonsterAttack(next, monster, target, legendary.weapon)) continue;
@@ -1547,7 +1554,7 @@ export function isConcentratingOn(actor: Combatant, spell: CombatConcentration["
 
 export function spellRollModifier(state: CombatState | null | undefined, actor: Combatant | null, rng: Rng = defaultRng): number {
   const effects = actor?.spellConditions;
-  if (!state?.active || !effects?.length) return 0;
+  if (!state?.active || !effects?.length || antimagicAt(state, actor?.zoneId)) return 0;
   const affected = (spell: "bless" | "bane") => effects.some((effect) => effect.spell === spell &&
     state.combatants.some((source) => source.id === effect.sourceId && source.concentration?.id === effect.concentrationId &&
       isConcentratingOn(source, spell)));
@@ -1565,17 +1572,19 @@ export function combatSavingThrow(
 }
 
 export function hasConcentrationWard(state: CombatState, target: Combatant, spell: CombatConcentration["spell"]): boolean {
-  return state.active && state.combatants.some((source) => source.concentration?.targetId === target.id && isConcentratingOn(source, spell));
+  return state.active && !antimagicAt(state, target.zoneId) &&
+    state.combatants.some((source) => source.concentration?.targetId === target.id && isConcentratingOn(source, spell));
 }
 
 export function combatArmorClass(state: CombatState, target: Combatant, attacker?: Combatant): number {
   const warded = hasConcentrationWard(state, target, "shield_of_faith");
   const barkskin = hasConcentrationWard(state, target, "barkskin");
-  const armor = target.timedEffects?.find(({ spell }) => spell === "mage_armor")?.armorClass ?? 0;
+  const suppressed = antimagicAt(state, target.zoneId);
+  const armor = suppressed ? 0 : target.timedEffects?.find(({ spell }) => spell === "mage_armor")?.armorClass ?? 0;
   const base = target.conditions.includes("prone") ? monsterStats(target)?.proneAc ?? target.ac : target.ac;
   const cover = attacker ? Math.max(encounterCoverBonus(state, attacker, target), handCover(state, target, attacker) ? 2 : 0) : 0;
   const conditions = combatConditions(target);
-  const ac = Math.max(base, armor) + (warded ? 2 : 0) + (target.shielded ? SHIELD_AC_BONUS : 0) + cover +
+  const ac = Math.max(base, armor) + (warded ? 2 : 0) + (target.shielded && !suppressed ? SHIELD_AC_BONUS : 0) + cover +
      (conditions.includes("hasted") ? 2 : 0) - (conditions.includes("slowed") ? 2 : 0) + Number(Boolean(activeWard(state, target, "warding_bond")));
   return Math.max(ac, barkskin ? 16 : 0);
 }
@@ -1591,6 +1600,7 @@ const rageResistance: ReadonlySet<DamageType> = new Set(["bludgeoning", "piercin
 function damageAfterResistance(target: Combatant, amount: number, damageType?: DamageType, state?: CombatState, nonmagicalWeapon = false) {
   if (state && sphereAround(state, target)) return 0;
   const bound = state && activeWard(state, target, "warding_bond");
+  const suppressed = antimagicAt(state, target.zoneId);
   const monster = monsterStats(target);
   const petrified = combatConditions(target).includes("petrified");
   const emptyBodyResistance = target.emptyBodyExpiresRound !== undefined && damageType !== "force";
@@ -1600,12 +1610,12 @@ function damageAfterResistance(target: Combatant, amount: number, damageType?: D
     if (damageType === "thunder" && isSilenced(state, target)) return 0;
     if (monster?.damageImmunities?.includes(damageType) || (damageType === "poison" && (petrified || hasPoisonImmunity(target))) ||
       (nonmagicalWeapon && monster?.nonmagicalWeaponImmunity && rageResistance.has(damageType))) return 0;
-    const protectedFromPoison = damageType === "poison" && target.poisonProtectionExpiresRound !== undefined &&
+    const protectedFromPoison = !suppressed && damageType === "poison" && target.poisonProtectionExpiresRound !== undefined &&
       target.poisonProtectionExpiresRound > (state?.round ?? 0);
-    const protectedFromEnergy = state?.combatants.some((caster) =>
+    const protectedFromEnergy = !suppressed && state?.combatants.some((caster) =>
       caster.concentration?.targetId === target.id && caster.concentration.energyType === damageType &&
       isConcentratingOn(caster, "protection_from_energy"));
-    const fireShield = target.timedEffects?.some((effect) => effect.spell === "fire_shield" &&
+    const fireShield = !suppressed && target.timedEffects?.some((effect) => effect.spell === "fire_shield" &&
       effect.shieldResistance === damageType && effect.expiresRound >= (state?.round ?? 0));
     if (bound || petrified || emptyBodyResistance || protectedFromPoison || protectedFromEnergy || fireShield || (target.rage && rageResistance.has(damageType)) ||
         monster?.damageResistances?.includes(damageType) || (!target.wildShape && lineageResists(target.lineage, damageType)) ||
@@ -1919,8 +1929,9 @@ export function resolveBattlefieldSpell(
   if (!source || source.id !== caster.id || dc === null || (!spell.areaEffect && !spell.condition)) return null;
   const origins = spellAreaOrigins(state, source, spell).map(({ id }) => id);
   if (!origins.includes(originId) || !validAreaPlacement(state, spell, originId, placement, origins)) return null;
-  if (spell.key === "globe_of_invulnerability" && originId !== source.zoneId) return null;
-  if (guardians && (spell.key !== "spirit_guardians" || new Set(guardians.exemptIds).size !== (guardians.exemptIds?.length ?? 0) ||
+  if ((spell.key === "globe_of_invulnerability" || spell.key === "antimagic_field") && originId !== source.zoneId) return null;
+   if (guardians && ((spell.key !== "spirit_guardians" && spell.key !== "prismatic_wall") ||
+     new Set(guardians.exemptIds).size !== (guardians.exemptIds?.length ?? 0) ||
     guardians.exemptIds?.some((id) => !state.combatants.some((target) =>
       target.id === id && isCombatTarget(target) && canSeeCombatant(state, source, target))))) return null;
   if (spell.condition) {
@@ -1937,7 +1948,7 @@ export function resolveBattlefieldSpell(
   } : undefined;
   let ready = concentration ? reconcileSpellConditions({ ...state, combatants: state.combatants.map((actor) =>
     actor.id === source.id ? { ...actor, concentration } : actor) }) : state;
-  if (spell.key === "forcecage") {
+   if (spell.key === "forcecage") {
     const zones = spellAreaZoneIds(ready, originId, spell);
     const maxSize = placement?.cageForm === "bars" ? "Huge" : "Large";
     for (const actor of ready.combatants) {
@@ -1945,10 +1956,16 @@ export function resolveBattlefieldSpell(
         combatantSize(actor) <= creatureSizes.indexOf(maxSize)) continue;
       const outside = clearPathsFrom(ready, actor.zoneId).filter(({ zoneId }) => !zones.includes(zoneId)).sort((a, b) => a.feet - b.feet)[0];
       if (!outside) return null;
-      ready = placeCombatant(ready, actor, outside.zoneId);
+       ready = placeCombatant(ready, actor, outside.zoneId);
     }
-  }
-  let next = addSpellArea(ready, source, spell, slotLevel, originId, concentration?.id, dc, guardians, placement);
+   }
+    if (spell.key === "prismatic_wall") {
+     const panels = [originId, ...(placement?.additionalZones ?? [])];
+     const occupied = state.combatants.find((target) => target.zoneId && panels.includes(target.zoneId) && isCombatTarget(target));
+     if (occupied) return { state, targets: [{ name: occupied.name, targetId: occupied.id,
+       summary: "The wall intersects a creature’s space, so the spell fails." }] };
+   }
+   let next = addSpellArea(ready, source, spell, slotLevel, originId, concentration?.id, dc, guardians, placement);
   const area = next.spellAreas?.at(-1);
   const areaEvents: AreaEvent[] = [];
   if (area) {
@@ -2170,7 +2187,8 @@ export function damageSaveMode(target: Combatant | null, ability: Ability, type:
 export function applySpellCondition(target: Combatant, effect: SpellCondition): Combatant {
   if (effect.condition === "invisible" && combatConditions(target).includes("branded")) return target;
   const existing = target.spellConditions?.filter((entry) => entry.sourceId !== effect.sourceId || entry.spell !== effect.spell ||
-    ((effect.spell === "divine_word" || effect.spell === "prismatic_spray") && entry.condition !== effect.condition)) ?? [];
+     ((effect.spell === "divine_word" || effect.spell === "prismatic_spray" || effect.spell === "prismatic_wall") &&
+       entry.condition !== effect.condition)) ?? [];
   return {
     ...target, spellConditions: [...existing, effect],
     ...(incapacitatingConditions.has(effect.condition) && effect.spell !== "maze" && { concentration: undefined }),
@@ -2439,6 +2457,7 @@ function chargeOnHit(state: CombatState, monster: Combatant, weapon: MonsterAtta
 }
 
 export function mirrorImageTarget(state: CombatState, attacker: Combatant, target: Combatant, rng: Rng = defaultRng) {
+  if (antimagicAt(state, target.zoneId)) return undefined;
   const image = target.mirrorImage;
   if (!image || image.expiresRound <= state.round || !canSeeCombatant(state, attacker, target, false) ||
     canUseBlindsight(state, attacker, target) || canUseTruesight(state, attacker, target)) return undefined;
@@ -2464,13 +2483,14 @@ function applyMonsterAttack(
 ) {
   const stats = monsterStats(monster);
   const ranged = stats?.rangedAttack === weapon ? stats.rangedAttack : undefined;
-  if (ranged && windWallDeflects(state, monster, target, ranged.name)) {
+  if (ranged && (windWallDeflects(state, monster, target, ranged.name) ||
+    prismaticBarrier(state, monster.zoneId, target.zoneId, ranged.magicalWeapon ? 2 : 1))) {
     const action: MonsterTurnAction = {
       monsterId: monster.id, monsterName: monster.name, targetId: target.id, targetName: target.name,
       attack: { attack: rolled, targetAc: combatArmorClass(state, target, monster), hit: false, critical: false, criticalMiss: false, damage: null },
       damage: 0, targetHp: target.hp, targetMaxHp: target.maxHp, downed: target.hp === 0,
     };
-    return { action, summary: "Wind Wall deflects the projectile.", wounded: target, attacker: monster };
+     return { action, summary: "The barrier deflects the projectile.", wounded: target, attacker: monster };
   }
   if (image) {
     const { wounded, summary } = hitMirrorImage(target, rolled, image);
@@ -3136,7 +3156,7 @@ function chooseMonsterAction(
   if (attacksUsed) return best;
 
   const casting = stats.spellcasting;
-   if (casting && !combatConditions(monster).includes("feebleminded")) {
+   if (casting && !antimagicAt(state, monster.zoneId) && !combatConditions(monster).includes("feebleminded")) {
     const options = monsterSpellOptions(state, monster, stats, targets);
     const control = targets.length > 1 && options.find(({ spell, target }) =>
       spell.condition && !combatTargetBlocker(state, monster, target, spell) &&
@@ -3533,7 +3553,7 @@ function resolveMonsterSpell(
   offerReaction?: MonsterReactionOffer,
 ): MonsterTurnResult | null {
   const casting = stats.spellcasting;
-  if (!casting) return null;
+  if (!casting || antimagicAt(state, caster.zoneId)) return null;
   const { spell, target, slotLevel } = choice;
   const spent = spendCombatAction(combatTurn(state), spell);
   if (!spent.ok) return null;
@@ -3805,6 +3825,7 @@ export function resolveMonsterTurn(
     return { ...advanceTurn(movement.state, rng, difficulty, heroSaveModifier), action: null,
       log: [log, ...movement.hazardLog].join(" ") };
   }
+  if (current.wildShape?.magic) return resolveSummonedTurn(state, current, rng, heroSaveModifier);
   if (current.summoned && !current.summoned.hostile && (!state.turn?.control ||
     (state.turn.control.kind === "confusion" && state.turn.control.roll >= 9))) {
     return resolveSummonedTurn(state, current, rng, heroSaveModifier);
@@ -4105,8 +4126,10 @@ function resolveSummonedTurn(state: CombatState, actor: Combatant, rng: Rng,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number): MonsterTurnResult {
   const stats = monsterStats(actor);
   const order = actor.summoned?.order;
-  const target = order?.kind === "attack" ? state.combatants.find((entry) =>
-    entry.id === order.targetId && !partySide(entry) && entry.hp > 0 && isCombatTarget(entry)) : undefined;
+   const target = order?.kind === "attack" ? state.combatants.find((entry) =>
+     entry.id === order.targetId && partySide(entry) !== partySide(actor) && entry.hp > 0 && isCombatTarget(entry)) :
+     actor.wildShape?.magic && !order ? state.combatants.find((entry) =>
+       partySide(entry) !== partySide(actor) && entry.hp > 0 && isCombatTarget(entry)) : undefined;
   const canStrike = (position: CombatState, source: Combatant) => Boolean(stats && target && canUseMonsterAttack(position, source, target, stats) &&
     (encounterEffectDistance(position, source, target) ?? 0) <= (stats.meleeReach ?? MELEE_REACH) && monsterKnowsTarget(position, source, target));
   const reach = target && !canStrike(state, actor) ? approachHero(state, actor, [target], canStrike, undefined, rng)
@@ -4341,7 +4364,7 @@ export function applyDamage(combatant: Combatant, amount: number, critical = fal
     // A creature already at zero HP still takes damage for death saving throws.
     if (combatant.hp > 0) amount -= absorbed;
   }
-  if (combatant.deathWardExpiresRound !== undefined && combatant.hp > 0 && Math.floor(amount) >= combatant.hp) {
+  if (!combatant.antimagicSuppressed && combatant.deathWardExpiresRound !== undefined && combatant.hp > 0 && Math.floor(amount) >= combatant.hp) {
     return { ...combatant, hp: 1, deathWardExpiresRound: undefined };
   }
   if (combatant.wildShape && Math.floor(amount) >= combatant.hp) {

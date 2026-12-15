@@ -556,7 +556,7 @@ export const EXPLORATION_SPELL_KEYS = [
   "dominate_person", "dominate_monster", "antipathy_sympathy",
   "create_food_and_water", "plant_growth", "speak_with_plants", "control_water", "control_weather",
   "move_earth", "mirage_arcane", "magnificent_mansion", "demiplane", "guards_and_wards",
-  "contact_other_plane", "scrying", "dream", "etherealness", "sequester",
+  "contact_other_plane", "scrying", "dream", "etherealness", "sequester", "astral_projection", "contingency", "magic_jar",
   "planar_binding", "gate", "secret_chest", "instant_summons", "planar_ally",
   "goodberry", "heroes_feast", "regenerate", "enhance_ability", "alter_self",
   "find_familiar", "find_steed", "awaken", "faithful_hound",
@@ -768,6 +768,10 @@ const chestContents = z.object({
   cubicFeet: z.number().min(0).max(12),
 });
 export const PlanarSpellSchema = z.discriminatedUnion("spell", [
+  z.object({ spell: z.literal("astral_projection"), companionIds: z.array(key).max(8).optional() }),
+  z.object({ spell: z.literal("contingency"), companion: z.enum(["cure_wounds", "false_life", "mage_armor", "mirror_image"]),
+    slotLevel: z.number().int().min(1).max(5), trigger: sceneDescription, statuette: spellTarget }),
+  z.object({ spell: z.literal("magic_jar"), container: spellTarget }),
   z.object({ spell: z.literal("scrying"), subject: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("location") }),
     z.object({ kind: z.literal("creature"), knowledge: ScryingKnowledgeSchema, connection: ScryingConnectionSchema,
@@ -796,6 +800,16 @@ const crossingAction = { effectId: key, sceneConfirmed: z.literal(true) };
 const operateSecretChest = z.object({ kind: z.literal("operate-secret-chest"), ...crossingAction,
   operation: z.enum(["recall", "send", "end"]), contents: chestContents.optional() });
 export const PlanarActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("end-astral-projection"), ...crossingAction,
+    outcome: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("dismiss") }),
+      z.object({ kind: z.enum(["return", "astral-body-destroyed", "cord-severed", "body-destroyed", "cross-plane"]), heroId: key }),
+    ]) }),
+  z.object({ kind: z.literal("release-contingency"), ...crossingAction, reason: z.enum(["trigger", "statuette-lost"]) }),
+  z.object({ kind: z.literal("possess-humanoid"), ...crossingAction, host: spellTarget, charismaSaveModifier: sceneModifier }),
+  z.object({ kind: z.literal("leave-possessed-body"), ...crossingAction, hostDied: z.boolean(), jarInRange: z.boolean(),
+    charismaSaveModifier: sceneModifier.optional() }),
+  z.object({ kind: z.literal("end-magic-jar"), ...crossingAction, bodyInRange: z.boolean(), bodyAlive: z.boolean() }),
   z.object({ kind: z.literal("deliver-dream"), ...crossingAction, wisdomSaveModifier: sceneModifier.optional() }),
   z.object({ kind: z.literal("wake-from-dream"), ...crossingAction }),
   z.object({ kind: z.literal("leave-ethereal"), ...crossingAction, heroId: key,
@@ -981,6 +995,10 @@ const ExplorationSpellEffectSchema = z.object({
   dispelledWardParts: z.array(GuardWardPartSchema).min(1).max(4).optional(),
   planar: PlanarSpellSchema.optional(),
   etherealHeroIds: z.array(key).min(1).max(6).optional(),
+  astralHeroIds: z.array(key).min(1).max(9).optional(),
+  jarState: z.object({ host: spellTarget.optional(), resisted: z.array(z.object({
+    host: spellTarget, untilMinute: z.number().int().positive().safe(),
+  })).max(100).optional() }).optional(),
   dreamStatus: z.enum(["delivered", "nightmare"]).optional(),
   chestState: z.object({ onEthereal: z.boolean(), castMinute: z.number().int().nonnegative().safe(),
     checkedDay: z.number().int().min(60).max(79) }).optional(),

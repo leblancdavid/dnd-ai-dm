@@ -4,7 +4,7 @@ import {
   combatArmorClass, combatAttackMode, combatSavingThrow, combatSaveMode, combatTurn, currentCombatant, isCombatTarget,
   isConcentratingOn, resolveCombatDamage, spellRollModifier, spendCombatAction, spendWeaponAttack, useLegendaryResistance,
 } from "./combat";
-import { encounterDistance, encounterEffectDistance, encounterSpeed, placeCombatant, solidBarrierBlocks, wallPanelMax, zoneDistance } from "./encounter-layout";
+import { antimagicAt, encounterDistance, encounterEffectDistance, encounterSpeed, placeCombatant, solidBarrierBlocks, wallPanelMax, zoneDistance } from "./encounter-layout";
 import { monsterStats } from "./bestiary";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
 import { attackHits, defaultRng, rollAttack, rollD20, type Rng } from "./dice";
@@ -32,6 +32,7 @@ export function creatureType(actor: Combatant) {
 }
 
 export function activeWard(state: CombatState, target: Combatant, spell: "warding_bond" | "sanctuary" | "holy_aura") {
+  if (antimagicAt(state, target.zoneId)) return undefined;
   return target.timedEffects?.find((effect) => {
     if (effect.spell !== spell || effect.expiresRound <= state.round || target.withdrawn || !state.active) return false;
     const source = state.combatants.find(({ id }) => id === effect.sourceId);
@@ -60,7 +61,7 @@ export function sanctuaryDefense(state: CombatState, attacker: Combatant, target
 }
 
 export function sphereAround(state: CombatState, actor: Combatant) {
-  return state.active && state.combatants.some((source) =>
+  return state.active && !antimagicAt(state, actor.zoneId) && state.combatants.some((source) =>
     source.concentration?.targetId === actor.id && isConcentratingOn(source, "resilient_sphere"));
 }
 

@@ -6,7 +6,7 @@ import { constructionError, constructionSummary, creationDuration, lockSuppressi
 import { resolveTravelSpell } from "./travel-spells";
 import { hasGlibness, influenceError, influenceTargets, renewMagicAura } from "./influence-spells";
 import { environmentCastingMinutes, environmentDuration, keepsPhysicalResult, prepareEnvironment } from "./environment-spells";
-import { hasPlanarStatus, planarDuration, preparePlanar, secretChestLoss, settleSecretChests } from "./planar-spells";
+import { hasPlanarStatus, magicJarEffect, planarDuration, preparePlanar, secretChestLoss, settleSecretChests } from "./planar-spells";
 import { reincarnateHero, spellAttackBonus, type startCombat } from "@dnd/rules-engine";
 import { prepareRecovery } from "./recovery-spells";
 import { enchantmentDuration, enchantmentError, enduringEnchantment, isSceneEnchantment } from "./scene-enchantments";
@@ -53,7 +53,7 @@ export function explorationDurationMinutes(spell: Spell, slotLevel = spell.level
 
 export function recordsExplorationDc(spell: Spell): boolean {
   return sceneMagicRecordsDc(spell.key) || isSceneEnchantment(spell.key) || ["detect_thoughts", "disguise_self", "magic_circle", "hallucinatory_terrain", "silent_image", "major_image",
-    "programmed_illusion", "project_image", "seeming", "suggestion", "mass_suggestion", "zone_of_truth", "dream"].includes(spell.key);
+    "programmed_illusion", "project_image", "seeming", "suggestion", "mass_suggestion", "zone_of_truth", "dream", "magic_jar"].includes(spell.key);
 }
 
 export function permanentMajorImage(spell: Spell, slotLevel = spell.level) {
@@ -162,6 +162,8 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   const communeSilent = unreliableReading && spell.key === "commune";
   const sendingDelivered = cast.sending && (!cast.sending.otherPlane || rollDie(100, rng) > 5);
   const current = campaignProgress(play);
+  const jar = magicJarEffect(current, caster.id);
+  if (jar && !jar.jarState?.host) return { ok: false as const, error: "A soul inside a Magic Jar cannot cast spells." };
   if (hasPlanarStatus(current, caster, "sequester")) return { ok: false as const, error: "A sequestered caster is in suspended animation." };
   const castingMinutes = (environmentCastingMinutes(cast.environment) ?? exploration?.castingMinutes ?? 0) + (cast.ritual ? 10 : 0);
   const activityMinutes = (current.activityMinutes ?? 0) + castingMinutes;
@@ -211,6 +213,9 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   const suppressedLock = lock && lockSuppression(lock, completedMinute, 10);
   if (lock && !suppressedLock) return { ok: false as const, error: "Campaign time limit reached." };
   const dispelTarget = spell.key === "dispel_magic" ? journalTarget : undefined;
+  if (dispelTarget?.spell === "magic_jar" || dispelTarget?.spell === "astral_projection") {
+    return { ok: false as const, error: "Resolve the dispel and its affected traveler or vessel through the planar spell tool." };
+  }
   if (dispelTarget?.sceneMagic?.spell === "imprisonment" && (slotLevel !== 9 ||
     ![dispelTarget.sceneMagic.component, "prison"].some((name) => name.toLowerCase() === cast.target.toLowerCase()))) {
     return { ok: false as const, error: "Use ninth-level Dispel Magic and target the prison or its named special component." };

@@ -11,6 +11,11 @@ export function planarDraft(spell: SpellKey, form: FormData) {
       ? `Nightmare message: “${value("dream-message")}”${form.has("dream-connection") ? " I have a body part from the target." : ""}`
       : "Speak with the target in their dream."}`;
     case "etherealness": return value("ethereal-companions") && `Willing companions within 10 feet: ${value("ethereal-companions")}.`;
+    case "astral_projection": return `Project from this plane${value("astral-companions") ?
+      ` with these willing companions within 10 feet: ${value("astral-companions")}` : " alone"}.`;
+    case "contingency": return `Store ${value("contingent-spell")} using a level ${value("contingent-slot")} slot.
+      Statuette: ${value("contingent-statuette")}. First triggering circumstance: ${value("contingent-trigger")}.`;
+    case "magic_jar": return `Transfer my soul to this container: ${value("magic-jar-container")}.`;
     case "sequester": return `Hide this ${value("sequester-kind")}.${value("sequester-trigger") ? ` Release condition: ${value("sequester-trigger")}.` : ""}`;
     case "planar_binding": return `Bind this ${value("binding-kind")}. Instructions: ${value("binding-orders")}.`;
     case "gate": return `Open a ${value("gate-width")}-foot portal facing ${value("gate-facing")} to ${value("gate-destination")} on ${value("gate-plane")}.` +
@@ -51,6 +56,14 @@ export default function PlanarSpellFields({ spell, disabled }: { spell: SpellKey
       </>}
     </>;
     case "etherealness": return field("Willing companions (slots 8–9 only, exclude yourself)", "ethereal-companions", false, 500);
+    case "astral_projection": return field("Willing companions within 10 feet (up to eight)", "astral-companions", false, 500);
+    case "magic_jar": return field("Container worth at least 500 gp", "magic-jar-container");
+    case "contingency": return <>
+      {select("Companion spell", "contingent-spell", ["False Life", "Mage Armor", "Mirror Image", "Cure Wounds"])}
+      {select("Companion spell slot", "contingent-slot", ["1", "2", "3", "4", "5"])}
+      {field("Ivory statuette", "contingent-statuette")}
+      {field("First triggering circumstance", "contingent-trigger", true, 500)}
+    </>;
     case "sequester": return <>
       {select("Target", "sequester-kind", ["creature", "object"])}
       {field("Release condition within one mile (optional)", "sequester-trigger", false)}

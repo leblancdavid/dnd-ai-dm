@@ -5,6 +5,7 @@ import { zoneDistance } from "./encounter-layout";
 import { applyHasteLethargy, reconcileSpellConditions } from "./spell-conditions";
 import { SPELLS, spellInterruptionCheck } from "./spells";
 import { sphereAround } from "./defensive-magic";
+import { revertWildShape } from "./wild-shape";
 
 const wards = new Set<SpellKey>(["shield_of_faith", "blur", "expeditious_retreat", "protection_from_energy", "true_strike",
   "guidance", "resistance", "barkskin", "protection_from_evil_and_good", "divine_favor", "stoneskin", "hunters_mark",
@@ -26,7 +27,12 @@ export function dispelCreature(state: CombatState, caster: Character, targetId: 
     const concentration = actor.concentration;
     let next = concentration?.targetId === targetId && wards.has(concentration.spell) && (!enclosed || concentration.spell === "resilient_sphere") &&
       attempt(concentration.id, concentration.spell, concentration.slotLevel) ? { ...actor, concentration: undefined } : actor;
-    if (actor.id === targetId && !enclosed) {
+     if (actor.id === targetId && !enclosed) {
+       const form = actor.wildShape?.magic;
+       if (form && attempt(form.concentrationId ?? `form:${actor.id}`, form.spell,
+         state.combatants.find(({ concentration }) => concentration?.id === form.concentrationId)?.concentration?.slotLevel)) {
+         next = revertWildShape(next);
+       }
       const effects = actor.spellConditions?.filter((effect) => !attempt(
         effect.concentrationId ?? `${effect.spell}:${effect.sourceId}`, effect.spell, effect.slotLevel,
       ));
@@ -57,7 +63,8 @@ export function dispelAreaTargets(state: CombatState, casterId: string, disinteg
   const layout = state.layout;
   const from = state.combatants.find(({ id }) => id === casterId)?.zoneId;
   return layout && from ? (state.spellAreas ?? []).filter((area) => !area.permanent && area.expiresRound > state.round &&
-    (disintegrate ? area.spell === "wall_of_force" : area.spell !== "wall_of_force" && area.spell !== "forcecage") &&
+      (disintegrate ? area.spell === "wall_of_force" : area.spell !== "antimagic_field" && area.spell !== "wall_of_force" && area.spell !== "forcecage" &&
+       (area.spell !== "prismatic_wall" || area.layersRemoved === 6)) &&
     zoneDistance(layout, from, area.originId, true) <= (disintegrate ? 60 : 120)) : [];
 }
 
@@ -67,7 +74,7 @@ export function dispelArea(state: CombatState, caster: Character, target: Pick<S
   const area = dispelAreaTargets(state, caster.id, disintegrate).find(({ spell, sourceId, originId }) =>
     spell === target.spell && sourceId === target.sourceId && originId === target.originId);
   if (!area) return { ok: false as const, error: "Choose an active area spell within 120 feet and a clear path." };
-  const check = disintegrate ? null : spellInterruptionCheck(caster, slotLevel, area.slotLevel, rng);
+  const check = disintegrate || area.spell === "prismatic_wall" ? null : spellInterruptionCheck(caster, slotLevel, area.slotLevel, rng);
   const ended = check?.success ?? true;
   const next = ended ? reconcileSpellConditions({
     ...state,

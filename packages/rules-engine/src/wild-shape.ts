@@ -17,7 +17,7 @@ export function wildShapeForms(level: number): WildShapeForm[] {
 }
 
 export function assumeWildShape(character: Character, actor: Combatant, form: WildShapeForm, round: number) {
-  if (actor.id !== character.id || actor.kind !== "pc" || actor.hp <= 0 || actor.moonbeamSuppressed ||
+  if (actor.id !== character.id || actor.kind !== "pc" || actor.hp <= 0 || actor.moonbeamSuppressed || actor.wildShape?.magic ||
     !wildShapeRemaining(character) || !wildShapeForms(character.level).includes(form)) return null;
   const stats = BESTIARY[form];
   const normal = revertWildShape(actor);
@@ -48,6 +48,8 @@ export function revertWildShape(actor: Combatant): Combatant {
     ? { ...actor.concentration, saveModifier: shape.concentrationSaveModifier } : actor.concentration;
   return { ...actor, hp: shape.normalHp, maxHp: shape.normalMaxHp, ac: shape.normalAc, battlefieldSaves: shape.normalBattlefieldSaves,
     concentration: shape.normalHp > 0 ? concentration : undefined, wildShape: undefined,
+    ...(shape.normalMonsterUses && { monsterSlotsUsed: shape.normalMonsterUses.slots, legendaryResistanceSpent: shape.normalMonsterUses.legendaryResistance,
+      legendaryActionsSpent: shape.normalMonsterUses.legendaryActions, healingTouchSpent: shape.normalMonsterUses.healingTouch }),
     ...(shape.normalHp === 0 && { life: { status: "dying" as const, successes: 0, failures: 0 },
       conditions: [...new Set([...actor.conditions, "unconscious"])] }) };
 }

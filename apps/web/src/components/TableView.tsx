@@ -964,10 +964,11 @@ export default function TableView({ session, onLeave }: Props) {
   );
   const combatDialog = !paused && !resolving && combat && !damagePrompt && (pendingReaction && reactionTarget && ownsReaction ? (
     <PromptDialog key={pendingReaction.id} title={reactionTitle} error={error}>
-      <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} difficulty={difficulty}
+       <AttackReactionPanel reaction={pendingReaction} target={reactionTarget} combatant={reactingCombatant} combat={combat ?? undefined} difficulty={difficulty}
         auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
         resistanceAvailable={resistanceAvailable}
-        attackerName={current?.name ?? "The monster"} isOwner disabled={combatInputDisabled}
+         attackerName={(("attackerId" in pendingReaction) && combat?.combatants.find(({ id }) => id === pendingReaction.attackerId)?.name) ||
+           current?.name || "The monster"} isOwner disabled={combatInputDisabled}
         onRespond={(input) => void respondToReaction(input)} />
     </PromptDialog>
   ) : isMyTurn && pendingAttack && current?.inspiration ? (
@@ -1525,7 +1526,9 @@ export default function TableView({ session, onLeave }: Props) {
                 auraBonus={auraOfProtectionBonus(combat, reactingCombatant ?? null)}
                 resistanceAvailable={resistanceAvailable}
                 difficulty={difficulty}
-                attackerName={current?.name ?? "The monster"}
+                 combat={combat ?? undefined}
+                 attackerName={(("attackerId" in pendingReaction) && combat?.combatants.find(({ id }) => id === pendingReaction.attackerId)?.name) ||
+                   current?.name || "The monster"}
                 isOwner={ownsReaction}
                 disabled={paused || resolving || busy}
                 onRespond={(input) => void runControl(() => api.combatReaction(session.token, input))}
@@ -1589,7 +1592,8 @@ export default function TableView({ session, onLeave }: Props) {
                   <div hidden={!showCombatControls}>
                     <CombatActionsPanel
                       key={combatTurn(combat).id}
-                      character={myCharacter}
+                       character={myCharacter}
+                       party={state.characters}
                       combat={combat}
                       disabled={combatInputDisabled || sending || Boolean(pendingReaction || pendingAttack)}
                       onTargetPreview={setTargetPreview}

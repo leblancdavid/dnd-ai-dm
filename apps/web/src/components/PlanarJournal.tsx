@@ -11,6 +11,11 @@ export default function PlanarJournal({ effect, revision, characters, disabled, 
   if (effect.etherealHeroIds) return <p className="small">Travelers: {effect.etherealHeroIds
     .map((id) => characters.find((hero) => hero.id === id)?.name).filter(Boolean).join(", ")}</p>;
   switch (planar?.spell) {
+    case "astral_projection": return <p className="small">Projected travelers: {effect.astralHeroIds
+      ?.map((id) => characters.find((hero) => hero.id === id)?.name).filter(Boolean).join(", ")}</p>;
+    case "magic_jar": return <p className="small">Container: {planar.container} · {effect.jarState?.host
+      ? `Possessing ${effect.jarState.host}` : "Caster’s soul in the container"}</p>;
+    case "contingency": return <p className="small">Holding {planar.companion.replaceAll("_", " ")} (level {planar.slotLevel}) · Trigger: {planar.trigger}</p>;
     case "scrying": return <p className="small">{planar.subject.kind === "location" ? "Fixed sensor" : "Sensor follows the creature"}</p>;
     case "dream": return <p className="small">Messenger: {planar.messenger} · {effect.dreamStatus === "nightmare" ? "Nightmare until waking"
       : effect.dreamStatus === "delivered" ? "Conversation in progress" : "Awaiting sleep"}</p>;

@@ -121,7 +121,9 @@ export default function CombatTracker({
                   {combatant.surprised && <span className="conditions">Surprised</span>}
                   {combatant.rage && <span className="conditions">Raging</span>}
                   {combatant.emptyBodyExpiresRound !== undefined && <span className="conditions">Empty Body</span>}
-                  {combatant.wildShape && <span className="conditions">Wild Shape · {wildShapeStats(combatant)?.name}</span>}
+                   {combatant.wildShape && <span className="conditions">
+                     {combatant.wildShape.magic ? SPELLS[combatant.wildShape.magic.spell].name : "Wild Shape"} · {wildShapeStats(combatant)?.name}
+                   </span>}
                   {combatant.reckless && <span className="conditions">Reckless</span>}
                   {combatant.hiding && <span className="conditions">Hidden from {combatant.hiding.from.length}</span>}
                   {combatant.mockeryExpiresRound !== undefined && <span className="conditions">Vicious Mockery: next attack disadvantaged</span>}
