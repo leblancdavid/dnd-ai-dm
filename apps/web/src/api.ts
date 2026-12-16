@@ -215,8 +215,14 @@ export const api = {
   },
 
   narration: async (token: string, voice: NarratorVoice, source: NarrationSource, signal: AbortSignal) => {
+    const start = performance.now();
     const response = await requestNarration(token, voice, source, { signal });
-    return response.arrayBuffer();
+    const audio = await response.arrayBuffer();
+    if ("messageId" in source && source.part === 0) {
+      performance.clearMeasures("story:audio-ready");
+      performance.measure("story:audio-ready", { start });
+    }
+    return audio;
   },
 
   finishNarration: async (token: string, messageId: string) => {

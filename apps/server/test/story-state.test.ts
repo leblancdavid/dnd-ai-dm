@@ -3,12 +3,13 @@ import test from "node:test";
 import { CampaignPlanSchema, CampaignPlaySchema, campaignConclusion, RULESET, type CampaignPlay, type SkillCheckRound } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 import { checkStoryUpdate, decisionStorySchema, expandEvidence, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
-import { achieved, branchEffects, combatChallenge, directorBrief, preparedObservation } from "../src/story-director";
+import { achieved, applyFollowUps, branchEffects, combatChallenge, directorBrief, preparedObservation } from "../src/story-director";
+import { sceneBlueprint } from "../src/turn-brief";
 import { followThrough } from "../src/story-intent";
 import { superseded } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, unverifiedEnding,
-  storyReminder, trackActions } from "../src/story-state";
+  storyReminder, trackActions, withdrawIntent } from "../src/story-state";
 import { spokenNames } from "../src/story-narration";
 import { preparedMove, puzzlePlanError } from "../src/story-puzzles";
 
@@ -20,6 +21,84 @@ function fixture() {
   return { play, plan, progress: play.progress!, memory: play.narrative! };
 }
 
+test("a mention, jam, denial or unfulfilled action cannot earn a route or trigger an affirmative branch", () => {
+  const { plan, memory } = fixture();
+  const view = { areaId: "bell", location: "Bell Chamber", witnesses: ["a"] };
+  const party = [{ name: "Ada", playerId: "a" }] as Character[];
+  const round = { actions: [{ text: "Pull the emergency lever", playerId: "a" }], party: true, results: [] };
+  const result = plan.mainStory.climax!.routes![1].objective!.result;
+  for (const quote of ["Ada studies the emergency lever.", "Ada pulls the emergency lever, but it jams.",
+    `Ada says, “${result}”`, `Ada pulls the emergency lever but nothing happens. ${result}`]) {
+    const outcomes = [{ action: 0, quote, status: "resolved" as const }];
+    assert.equal(achieved(plan, view, round, outcomes, undefined, true), undefined, quote);
+    assert.ok(checkStoryUpdate({ outcomes }, quote, plan, memory, view, [], party, [round.actions[0].text]), quote);
+  }
+  const quote = "Rain falls across the stairs.";
+  assert.deepEqual(uncoveredActions(round.actions, party, quote, { outcomes: [{ action: 0, quote, status: "resolved" }] }), ["Ada"]);
+  const action = { action: 0, status: "resolved" as const, quote: `Ada pulls the emergency lever. ${result}` };
+  assert.equal(achieved(plan, view, round, [action], undefined, true)?.condition, "channel-open");
+  const extended = { ...action, quote: "Ada frees the clapper. The bell rings, and the seal holds." };
+  assert.match(checkStoryUpdate({ outcomes: [extended] }, extended.quote, plan, memory, view, [], party,
+    ["Free the clapper over the flooded stair"])!, /not confirmed/);
+  for (const status of ["partial","denied","attempted","pending-effect","abandoned"] as const)
+    assert.equal(achieved(plan, view, round, [{ ...action, status }], undefined, true), undefined);
+  round.actions[0].text = "Ask the ferryman to warn the mill";
+  const marsh = { ...view, areaId: "marsh" };
+  branchEffects(plan, memory, marsh, round, [{ ...action, quote: "The ferryman refuses to warn the mill." }]);
+  assert.equal(memory.world, undefined);
+  branchEffects(plan, memory, marsh, round, [{ ...action, quote: "The ferryman carries the warning to the mill." }]);
+  applyFollowUps(plan, memory, "inn");
+  applyFollowUps(plan, memory, "inn");
+  assert.equal(memory.ledger?.filter(e => e.subject === "Warning received").length, 1);
+});
+
+test("world changes require a cause, and only the submitting seat can withdraw an unresolved action", () => {
+  const { plan, memory } = fixture();
+  const view = { areaId: "inn", location: "Drowned Lantern", witnesses: ["a"] };
+  const party = [{ name: "Ada", playerId: "a" }] as Character[];
+  currentFact(memory, "Door", "The door is locked.", ["a"]);
+  currentFact(memory, "Vase", "The vase is broken.", ["a"]);
+  for (const [subject, quote] of [["Door","The door is open."], ["Vase","The vase is intact."], ["Ring","Ada pockets the ring."]])
+    assert.ok(checkStoryUpdate({ world: [{ subject, quote }] }, quote, plan, memory, view, [], party, [`Inspect the ${subject}`]));
+  const quote = "Ada waits to cut the line.";
+  const round = { party: true, actions: [{ actionId: "rope", playerId: "a", text: "Cut the line" }], results: [] };
+  trackActions(memory, view.location, round, [{ action: 0, status: "deferred", quote }]);
+  assert.equal(withdrawIntent(memory, "b", "Cancel cut the line"), undefined);
+  assert.equal(withdrawIntent(memory, "a", "Cancel cut the line?"), undefined);
+  assert.equal(withdrawIntent(memory, "a", "Cancel cut the line"), "rope");
+  assert.equal(memory.actions?.[0].status, "abandoned");
+  const handoff = "Ada pockets the ring.";
+  const note = { world: [{ subject: "Ring", quote: handoff }] };
+  assert.match(checkStoryUpdate(note, handoff, plan, memory, view, [], party,
+    ["Take the ring"], ["b"])!, /authorized/);
+  memory.relationships = [{ npc: 0, facet: "availability", quote: "Mara is absent.", witnesses: ["a"] }];
+  const offer = "Mara offers Ada the ring.";
+  assert.match(checkStoryUpdate({ npcs: [{ npc: 0, facet: "promise", quote: offer }] },
+    offer, plan, memory, view, [], party)!, /unavailable/);
+});
+
+test("paragraph references survive audio splitting and cannot cite an absent paragraph", () => {
+  const first = "Ada follows the brass pipe from the wheel to the emergency lever beside the landing. The surge floods the mill yard instead.";
+  const second = "Mara pulls a wet ledger out of the water.";
+  const note = decisionStorySchema.parse({ world: [{ subject: "Mill", quote: 0 }], fact: 1,
+    npcs: [{ npc: 0, facet: "knowledge", quote: 1 }], knowledge: [{ fact: 1, characterIds: ["a"] }],
+    milestone: { index: 0, stage: "discovery", quote: 0 } });
+  const expanded = expandEvidence(note, `${first}\n\n${second}`);
+  assert.equal(expanded?.world?.[0].quote, first);
+  assert.equal(expanded?.knowledge?.[0].fact, second);
+  assert.equal(expanded?.npcs?.[0].quote, second);
+  assert.equal(expanded?.milestone?.quote, first);
+  assert.equal(expandEvidence(note, first), undefined);
+});
+
+test("settled puzzles leave no playable move table in the private blueprint", () => {
+  const { plan, memory } = fixture();
+  memory.mechanisms = [{ index: 0, progress: "The wheel stays unprimed.", outcome: "bypassed" }];
+  const packet = sceneBlueprint(plan, { currentAreaId: "bell", revision: 0, elapsedMinutes: 0, quests: [], areas: [], paths: [],
+    exploration: [] }, undefined, "", plan.encounters, memory);
+  assert.deepEqual(packet.preparation?.puzzles[0], { areaId: "bell", settled: true });
+});
+
 test("short evidence references bind to the current spoken passage without bypassing attribution", () => {
   const party = [{ name: "Ada", playerId: "a" }, { name: "Ben", playerId: "b" }] as Character[];
   const actions = [{ playerId: "a", text: "Inspect door" }, { playerId: "b", text: "Inspect rope" }];
@@ -30,6 +109,15 @@ test("short evidence references bind to the current spoken passage without bypas
   assert.deepEqual(uncoveredActions(actions, party, text, expanded), []);
   assert.equal(expandEvidence(note, "Ada finds the door barred."), undefined);
   const actors = actions.map((a, i) => ({ text: a.text, name: party[i].name }));
+  const passage = "Ada checks the door. It is barred.\n\nBen checks the rope. It is frayed.";
+  const excerpts = expandEvidence({ outcomes: [
+    { action: 0, status: "resolved", quote: "It is barred." },
+    { action: 1, status: "resolved", quote: "It is frayed." },
+  ] }, passage, actors);
+  assert.deepEqual(uncoveredActions(actions, party, passage, excerpts), []);
+  assert.deepEqual(uncoveredActions(actions, party, passage, expandEvidence({ outcomes: [
+    { action: 0, status: "resolved", quote: "It is frayed." },
+  ] }, passage, actors)), ["Ada", "Ben"]);
   const oneBased = decisionStorySchema.parse({ outcomes: actions.map((_, action) => ({ action, quote: action + 1, status: "resolved" })) });
   assert.deepEqual(expandEvidence(oneBased, text, actors), expanded);
   assert.equal(expandEvidence({ outcomes: [{ action: 0, quote: "0", status: "resolved" }] },
@@ -48,6 +136,9 @@ test("a prepared observation is local, single use and invalidated by a change to
   assert.match(first.text, /grooves/);
   assert.equal(checkStoryUpdate(first.prompt.story, first.text, plan, memory, view, [], [], [inspect]), null);
   const seen = rememberScene(memory, view, first.text, first.prompt.story);
+  assert.ok(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a"]));
+  assert.equal(preparedObservation(plan, "inn", seen, "Recall the lamp", "Ada", undefined, ["a","b"]), undefined);
+  assert.ok(preparedObservation(plan, "inn", memory, "Read the landing sign", "Ada"));
   assert.equal(preparedObservation(plan, "inn", seen, "Study the lamp", "Ada"), undefined);
   assert.equal(preparedObservation(plan, "marsh", memory, inspect, "Ada"), undefined);
   for (const ambiguous of ["If safe, inspect the lamp", "Don't check the lamp", "Inspect the lamp and take it", "Examine lamp?"])
@@ -120,7 +211,7 @@ test("only a confirmed direct command after victory in the final area earns a ro
   const { plan, play, progress } = fixture();
   const view = { location: "Bell", areaId: "bell", witnesses: ["a"] };
   const round = { party: true, results: [], actions: [{ playerId: "a", text: "Free the bell" }] };
-  const result = [{ action: 0, status: "success" as const, quote: "Ada frees the bell." }];
+  const result = [{ action: 0, status: "success" as const, quote: "Ada frees the bell. The bell rings." }];
   assert.equal(achieved(plan, view, round, result, undefined, false), undefined);
   assert.equal(achieved(plan, { ...view, areaId: "inn" }, round, result, undefined, true), undefined);
   assert.equal(achieved(plan, view, round, [{ ...result[0], status: "failure" }], undefined, true), undefined);

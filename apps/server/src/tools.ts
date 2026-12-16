@@ -660,8 +660,10 @@ export function buildTools(
         }
         if (!input.suggestions.length) return fail("Offer at least one concrete action grounded in what these heroes know and can do now.");
         if (input.suggestionChecks.length !== input.suggestions.length) return fail("Provide one suggestionChecks entry per suggestion.");
-        const note = options?.storyMemory && story ? expandEvidence(story, options.outgoingProse?.() ?? "", options.evidenceActors) : undefined;
-        if (options?.storyMemory && story && !note) return fail("Use an existing spoken paragraph of at most 400 characters or quote a shorter excerpt.");
+        let citationError: string | undefined;
+        const note = options?.storyMemory && story ? expandEvidence(story, options.outgoingProse?.() ?? "", options.evidenceActors,
+          reason => { citationError = reason; }) : undefined;
+        if (options?.storyMemory && story && !note) return fail(citationError ?? "Use verbatim evidence.");
         const error = stageDecision(input, sceneHandoff, note);
         return error ? fail(error) : ok("The table will wait for the requested answers.");
       },

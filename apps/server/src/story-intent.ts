@@ -27,7 +27,7 @@ export function followThrough(text: string) {
   const action = interpret(request);
   if (action.clarify) return;
   if (/^(check|inspect|investigate|examine|search|watch|look|study|listen|read)$/.test(action.verb))
-    return "Observe now. Include safe approach and one concrete finding, its significance and a remaining uncertainty. Don't stop at setting out or ask how to look. If access is actually blocked, show the obstruction and what is observable from here.";
+    return "Investigate now. Reveal a clue, rule out a possibility or open a usable approach. Explain why it matters. If blocked, show what can still be learned. Don't invent a mystery or ask how to look.";
   if (/^(help|assist|aid|rescue|comfort|warn)$/.test(action.verb))
     return "Give immediate, ordinary aid within reach. Show the recipient's response and what improves. For real danger, reveal the specific risk first and stop before committing to it. Do not ask for a method when simple help suffices.";
   if (/^(collect|take|retrieve|pick|accept|return|deliver|bring)$/.test(action.verb))
@@ -36,13 +36,32 @@ export function followThrough(text: string) {
     return "Let the other person answer in their own voice. Give a useful answer or a specific reason to withhold it, grounded in their knowledge and obligations.";
 }
 
-export function subjectMatch(intent: string, quote: string) {
+export function subjectMatch(intent: string, quote: string, status?: string) {
   const stems = (s: string) => words(s).filter(w => w.length > 2 &&
     !/^(the|with|for|into|that|this|and|from|our|their|his|her|try|use|look|inspect|check|search|ask|under|same)$/.test(w))
     .map(w => w.replace(/(?:es|s|ing|ed)$/, ""));
-  const objects = stems(interpret(intent).object);
+  const parsed = interpret(intent);
+  const objects = stems([parsed.object, parsed.destination, parsed.from].filter(Boolean).join(" "));
   const result = stems(quote);
-  return !objects.length || objects.some(w => result.includes(w));
+  if (!objects.length) return !parsed.verb || result.includes(stems(parsed.verb)[0]) ||
+    /^(?:wait|stay|pass|watch|listen|look|search|inspect|help)$/.test(parsed.verb);
+  return objects.some(w => result.includes(w)) ||
+    (["blocked","deferred","denied"].includes(status ?? "") && thwarted(quote) && result.includes(stems(parsed.verb)[0]));
+}
+
+/** A finished turn isn't evidence that its intended result happened. */
+export const thwarted = (line: string) =>
+  /\b(?:not|never|cannot|fails?|failed|unable|tries|attempts|blocked|still closed|remains? (?:trapped|shut|closed|locked)|doesn['’]t|won['’]t|can['’]t|didn['’]t|refus\w*|declin\w*|jam(?:s|med)?|stuck|resists?|won't budge|no effect|unless|might|would|could|if|plans? to|intends? to)\b/i.test(line);
+
+export function witnessedResult(quote: string, result: string) {
+  if (!result || thwarted(quote) || /\b(?:nothing happens|nothing changes|in vain|to no avail)\b/i.test(quote)) return false;
+  return quote.split(/(?<=[.!?])\s+|\n+/).some(sentence => sentence.trim() === result.trim());
+}
+
+export function confirmsVerb(intent: string, quote: string) {
+  const { verb } = interpret(intent);
+  if (!verb || thwarted(quote) || !subjectMatch(intent, quote)) return false;
+  return words(quote).some(w => [verb, verb + "s", verb + "es", verb + "d", verb + "ed"].includes(w));
 }
 
 export function completed(round: SkillCheckRound, index: number, status: string) {

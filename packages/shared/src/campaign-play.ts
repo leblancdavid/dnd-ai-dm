@@ -78,7 +78,8 @@ const climax = z.object({
   // Any one route suffices. Empty requirements allow a direct approach.
   routes: z.array(z.object({
     approach: detail, consequence: detail,
-    objective: z.object({ condition: key, commands: z.array(key).min(1).max(6), result: z.string().trim().min(4).max(200) }).optional(),
+    objective: z.object({ condition: key, commands: z.array(key).min(1).max(6), result: z.string().trim().min(4).max(200),
+      explanation: z.string().max(240).optional(), aftermath: z.string().max(300).optional() }).optional(),
     discovery: z.number().int().min(0).max(11).optional(),
     puzzle: z.number().int().min(0).max(7).optional(),
     blockedByEvent: z.number().int().min(0).max(7).optional(),
@@ -140,6 +141,8 @@ const preparation = z.object({
   branches: z.array(z.object({
     areaId: key, subject: key, commands: z.array(key).min(1).max(6),
     success: detail, failure: detail, delay: detail, negotiation: detail, detour: detail,
+    followUps: z.array(z.object({ outcome: z.enum(["success","failure","delay","negotiation","detour"]),
+      areaId: key, subject: key, change: z.string().trim().min(4).max(400), condition: key.optional() })).max(10).optional(),
     affects: key, minutes: z.number().int().positive(), npc: z.number().int().nonnegative().optional(),
   })).max(16).optional(),
   mysteries: z.array(z.object({
@@ -172,7 +175,11 @@ export const CampaignBlueprintSchema = z.object({
     id: key,
     name: detail,
     description: detail,
+    arrivals: z.object({ first: detail, peaceful: detail, urgent: detail, setback: detail, changed: detail }).optional(),
     observations: z.array(z.object({
+      kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
+      commands: z.array(key).min(1).max(5).optional(),
+      requires: z.string().max(300).optional(),
       subjects: z.array(key).min(1).max(4),
       finding: z.string().trim().min(10).max(300),
       question: z.string().trim().min(8).max(160),
@@ -204,7 +211,8 @@ export const CampaignBlueprintSchema = z.object({
     name: detail,
     role: detail,
     motive: detail,
-    conversation: z.object({ knows: detail, suspects: detail, mistaken: detail, conceals: detail, trade: detail, initiates: detail }).optional(),
+    conversation: z.object({ knows: detail, suspects: detail, mistaken: detail, conceals: detail, trade: detail, initiates: detail,
+      voice: detail.optional(), reaction: detail.optional(), changesMind: detail.optional(), routine: detail.optional() }).optional(),
     agenda: z.object({ fear: detail, belief: detail, offstage: detail, leverage: detail }).optional(),
     areaId: key,
     portrayal: z.string().trim().min(1).max(300).optional().describe("Voice, habit, limits of firsthand knowledge and what could change their attitude."),
@@ -1369,15 +1377,16 @@ export function explorationSource(plan: CampaignPlan | null | undefined, kind: E
 
 // Server-only notes. Quotes are scoped to the seats that witnessed them.
 const memoryLine = z.string().trim().min(1).max(400);
-export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "attempted", "deferred", "interrupted"]);
+export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "attempted", "deferred", "interrupted", "partial", "denied", "pending-effect", "abandoned"]);
 export const NpcFacetSchema = z.enum(["attitude", "promise", "knowledge", "grievance", "favor", "location", "objective", "availability", "suspects", "mistaken", "conceals", "disclosed", "trade", "fulfilled", "broken"]);
 const narrativeMemory = z.object({
+  branchResults: z.array(z.object({ subject: key, outcome: z.enum(["success","failure","delay","negotiation","detour"]) })).optional(),
   finale: z.object({ route: entryIndex, condition: key }).optional(),
   ledger: z.array(z.object({ subject: key, quote: memoryLine, witnesses: z.array(key), areaId: key.optional(),
     kind: z.enum(["branch", "combat", "choice", "discovery", "deduction", "personal", "obligation", "objective"]) })).optional(),
   pace: z.array(z.object({ witnesses: z.array(key), beat: key, streak: z.number().int().positive() })).optional(),
   actions: z.array(z.object({
-    actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine,
+    actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine, witnesses: z.array(key).optional(),
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
   })).optional(),
   world: z.array(z.object({

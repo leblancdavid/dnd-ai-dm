@@ -1,8 +1,8 @@
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { subjectMatch } from "./story-intent";
-import { branchEffects } from "./story-director";
+import { command, subjectMatch, thwarted, witnessedResult } from "./story-intent";
+import { applyFollowUps, branchEffects } from "./story-director";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
 export function unverifiedEnding(text: string) {
@@ -27,6 +27,8 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
     const action = round.actions[entry.action];
     if (!action) return "Use submitted action indices.";
     const roll = round.results.find((item) => item.playerId === action.playerId);
+    if (entry.status === "success" && thwarted(entry.quote))
+      return "The quoted result describes a setback. Cite the actual success or correct the outcome.";
     if (!roll && action.plannedCheck && entry.status !== "blocked") return "Request the planned skill check first.";
     if (roll?.success !== undefined && entry.status !== (roll.success ? "success" : "failure"))
       return "The outcome contradicts the recorded check. Use its exact success or failure status.";
@@ -93,7 +95,7 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
     if (!evidence || !meaningfulOutcome(evidence) || /\b(?:fails?|failed|trapped|not|never|cannot|unable|remains? (?:closed|shut|locked))\b/i.test(evidence)) return "Quote the observable result of the chosen route.";
     if (selected.objective) {
       if (play.narrative?.finale?.route !== route || play.narrative?.finale?.condition !== selected.objective.condition ||
-          !evidence.includes(selected.objective.result)) return "Resolve the chosen approach in play first, then quote its exact recorded result.";
+          !witnessedResult(evidence, selected.objective.result)) return "Resolve the chosen approach in play first, then quote its exact recorded result.";
       return null;
     }
     const words = (line: string) => keyOf(line).match(/[\p{L}\p{N}]{4,}/gu)?.filter((word) =>
@@ -122,6 +124,7 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
   if (play.plan.preparation?.branches?.length && before.currentAreaId)
     branchEffects(play.plan, play.narrative ??= emptyMemory(), { areaId: before.currentAreaId, location: before.currentAreaId, witnesses: [] },
       undefined, undefined, { minute, departed: moved });
+  if (play.narrative) applyFollowUps(play.plan, play.narrative, progress.currentAreaId);
   if (!events?.length) return;
   const puzzles = settledPuzzles(play.narrative, progress);
   events.forEach(({ trigger, areaId, minutes, puzzle, preventedByPuzzle, subject, change }, index) => {
@@ -142,9 +145,25 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
 }
 
 type Action = NonNullable<NarrativeMemory["actions"]>[number];
+/** Only the originating seat may explicitly cancel its own unfinished action.
+ * A departure leaves all other commitments open for the return visit. */
+export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: string) {
+  const target = text.trim().match(/^(?:I )?(?:withdraw|cancel|abandon) (?:my action: )?([^?;"“”]+)$/i)?.[1];
+  if (!target) return;
+  const matches = memory.actions?.filter(a => a.playerId === playerId && openAction(a) &&
+    a.status !== "awaiting-roll" && command(a.intent) === command(target));
+  if (matches?.length !== 1) return;
+  const entry = matches[0];
+  for (const scene of memory.scenes)
+    if (scene.location === entry.location && scene.witnesses.includes(playerId))
+      scene.deferred = scene.deferred?.filter(line => line !== entry.evidence && line !== entry.intent);
+  entry.status = "abandoned";
+  return entry.actionId;
+}
 export function trackActions(memory: NarrativeMemory, location: string, round: SkillCheckRound,
-  outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false) {
+  outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[]) {
   const records = memory.actions ?? [];
+  for (const a of round.actions) if (!records.some(r => r.actionId === a.actionId)) withdrawIntent(memory, a.playerId, a.text);
   const current = round.actions.flatMap<Action>(({ playerId, text, actionId }, i) => {
     if (!actionId) return [];
     const previous = records.find((entry) => entry.actionId === actionId);
@@ -153,12 +172,13 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     const roll = round.results.find((entry) => entry.playerId === playerId);
     const status = result?.status ?? (combat ? "interrupted" : awaiting === playerId && !roll ? "awaiting-roll"
       : simulated && !awaiting ? "resolved" : previous?.status === "deferred" ? "deferred" : "pending");
-    return [{ actionId, playerId, location, intent: text, status, evidence: result?.quote ?? previous?.evidence, check: roll?.summary.slice(0, 400) ?? previous?.check }];
+    return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
+      evidence: result?.quote ?? previous?.evidence, check: roll?.summary.slice(0, 400) ?? previous?.check }];
   });
   memory.actions = [...current, ...records.filter((entry) => !current.some((item) => entry.actionId === item.actionId))]
     .sort((a, b) => Number(openAction(b)) - Number(openAction(a)));
 }
-export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted"].includes(entry.status);
+export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted", "pending-effect"].includes(entry.status);
 
 export function withdrawCheck(play: CampaignPlay) {
   const check = play.session.decision?.skillCheck;

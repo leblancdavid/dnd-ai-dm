@@ -357,6 +357,57 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   await page.goto("/#/table");
 }
 
+test("story timing from submitting an answer through the next playable decision", async ({ page, request }) => {
+  const audio = process.env.STORY_AUDIO_TEST === "1";
+  if (!audio) await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
+  else test.setTimeout(120_000);
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A riverside village", tone: "hopeful" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Scout" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  await json(await request.post("/api/table/characters", {
+    headers, data: { name: "Scout", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", {
+    headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" },
+  }));
+  await openTable(page, player);
+  const prompt = page.getByRole("region", { name: "What do you do first?" });
+  await prompt.getByRole("button", { name: "Choose my own action" }).click();
+  await prompt.getByRole("textbox").fill("I greet the innkeeper");
+  const submit = prompt.getByRole("button", { name: "Submit answer" });
+  await submit.evaluate(button => button.addEventListener("click", () => {
+    const start = performance.now();
+    const existing = new Set([...document.querySelectorAll(".message-dm")].map(el => el.getAttribute("data-message-id")));
+    const measureFrame = () => {
+      const visible = [...document.querySelectorAll<HTMLElement>(".message-dm .rich-text")].some(el => {
+        const id = el.closest(".message-dm")!.getAttribute("data-message-id");
+        return (!id || !existing.has(id)) && el.getClientRects().length && el.innerText.trim();
+      });
+      if (visible) performance.measure("story:first-render", { start });
+      else requestAnimationFrame(measureFrame);
+    };
+    requestAnimationFrame(measureFrame);
+  }, { once: true, capture: true }));
+  await submit.click();
+  const timings = () => page.evaluate(() => Object.fromEntries(performance.getEntriesByType("measure")
+    .filter(entry => entry.name.startsWith("story:")).map(entry => [entry.name, Math.round(entry.duration)])));
+  await expect.poll(timings).toHaveProperty("story:decision");
+  await expect.poll(timings, { timeout: audio ? 100_000 : 5000 }).toHaveProperty("story:first-render");
+  if (audio) {
+    await expect.poll(timings, { timeout: 100_000 }).toHaveProperty("story:first-audio");
+    expect(await timings()).toHaveProperty("story:audio-ready");
+  }
+  const measured = await timings();
+  console.log("Story browser timings (mock, ms)", measured);
+  expect(measured["story:submission"]).toBeGreaterThanOrEqual(0);
+  expect(measured["story:turn"]).toBeGreaterThanOrEqual(measured["story:first-text"]);
+  expect(measured["story:decision"]).toBeGreaterThanOrEqual(measured["story:turn"]);
+});
+
 test("player-name labels persist across DM controls, story, initiative, and stream mode", async ({ page, request }) => {
   await page.addInitScript(() => localStorage.setItem("lorekeeper.readAloud", "off"));
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {

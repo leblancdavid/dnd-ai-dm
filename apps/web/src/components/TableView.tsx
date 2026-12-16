@@ -220,6 +220,24 @@ export default function TableView({ session, onLeave }: Props) {
   const spokenRef = useRef<Set<string>>(new Set());
   const storyRunRef = useRef<number>();
   const sessionRef = useRef(session);
+  const submittedAt = useRef<number | undefined>(undefined);
+  const pendingDecision = useRef<{ start: number; id?: string } | undefined>(undefined);
+  const startStory = () => {
+    submittedAt.current = performance.now();
+    pendingDecision.current = { start: submittedAt.current, id: state?.play.session.decision?.id };
+    for (const key of ["submission","first-text","first-audio","audio-ready","turn","decision"])
+      performance.clearMeasures(`story:${key}`);
+  };
+  useEffect(() => {
+    const pending = pendingDecision.current;
+    const decision = state?.play.session.decision;
+    if (!pending || !decision || pending.id === decision.id || state?.turn.mode === "resolving") return;
+    const frame = requestAnimationFrame(() => {
+      performance.measure("story:decision", { start: pending.start });
+      pendingDecision.current = undefined;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [state?.play.session.decision?.id, state?.turn.mode]);
   const storyLayoutRef = useRef<HTMLElement>(null);
   const encounterRef = useRef<HTMLElement>(null);
   const encounterReturn = useRef<{ button: HTMLButtonElement; scrollTop: number } | null>(null);
@@ -340,6 +358,7 @@ export default function TableView({ session, onLeave }: Props) {
     let resolvingSince: number | undefined;
     let firstText = false;
     let firstAudio = false;
+    let audioStart: number | undefined;
     const markStory = (name: string) => {
       if (resolvingSince === undefined) return;
       performance.clearMeasures(name);
@@ -347,8 +366,9 @@ export default function TableView({ session, onLeave }: Props) {
     };
     const showClip = (source: NarrationSource, durationMs: number, elapsedMs: () => number) => {
       if (!("messageId" in source)) return;
-      if (!firstAudio) {
-        markStory("story:first-audio");
+      if (!firstAudio && audioStart !== undefined) {
+        performance.clearMeasures("story:first-audio");
+        performance.measure("story:first-audio", { start: audioStart });
         firstAudio = true;
       }
       const clip: NarrationClip = { ...source, durationMs };
@@ -539,6 +559,11 @@ export default function TableView({ session, onLeave }: Props) {
           if (event.turn.mode === "resolving") {
             if (resolvingSince === undefined) {
               resolvingSince = performance.now();
+              audioStart = resolvingSince;
+              if (submittedAt.current !== undefined) {
+                performance.measure("story:submission", { start: submittedAt.current, end: resolvingSince });
+                submittedAt.current = undefined;
+              }
               firstAudio = firstText = false;
             }
           } else {
@@ -995,6 +1020,7 @@ export default function TableView({ session, onLeave }: Props) {
     setSending(true);
     setError(null);
     try {
+      if (!combat) startStory();
       await api.sendAction(session.token, content, !isDm && combat ? combatTurn(combat).id : undefined);
       return true;
     } catch (caught) {
@@ -1774,6 +1800,7 @@ export default function TableView({ session, onLeave }: Props) {
                 </span>
                 <button type="button" className="primary-button" disabled={busy || connection !== "live"}
                   onClick={() => void runControl(async () => {
+                    startStory();
                     const { rollMessage } = await api.answerDecision(session.token, decision.id, { kind: "roll" });
                     presentRoll(rollMessage);
                   })}>
@@ -2013,7 +2040,10 @@ export default function TableView({ session, onLeave }: Props) {
                     character={myCharacter}
                     secondsLeft={secondsLeft}
                     hidden={!showDecisionPrompt || tab !== "Story"}
-                    onAnswer={(input) => api.answerDecision(session.token, decision.id, input)}
+                    onAnswer={(input) => {
+                      startStory();
+                      return api.answerDecision(session.token, decision.id, input);
+                    }}
                   />
                 )}
                 {combat && canAct && showCombatControls && (

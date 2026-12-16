@@ -35,7 +35,7 @@ const local = { host: "127.0.0.1:8787", origin: "http://127.0.0.1:8787" };
 const issuer = "https://auth.openai.com";
 const resource = "https://api.openai.com/v1";
 const clientId = "oaiapp_lorekeeper_test";
-const ferryOutcome = "You lean into the mist. You find the missing rope.";
+const ferryOutcome = "You lean into the mist. You find the missing rope on the ferry.";
 const ropeDiscovery = "The frayed end of the rope shows that someone cut it.";
 const bellEnding = "You free the bell. The bell rings. The surge recedes below the town's doorsteps.";
 const combatAftermath = "The older woman lowers her basket. She looks from your sword to the rope pulling tight.";
@@ -217,6 +217,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let draftRequests = 0;
   let expectedBrief: { name: string; setting: string; tone: string; premise: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
+  let alternateEnding: { status: "failed" | "partial" | "abandoned"; text: string; epilogue: string } | undefined;
   let localIllustrations = 0;
   let narrationLanguage = /Write for younger readers/;
   const ferryRounds = 2;
@@ -325,12 +326,18 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             delta: JSON.stringify({ beats: dodge < 0 ? [] : [{ action: dodge, prose: "Lookout shifts her weight, ready to duck aside." }] }),
           }, { type: "response.completed", response: { output: [] } });
         }
+        if (body.text?.format.name === "hint_audit") {
+          assert.ok(JSON.parse(body.input[0].content).every((p: { hints: unknown; solution: string[] }) => p.hints && p.solution.length));
+          return events({ type: "response.output_text.delta", delta: '{"defects":[]}' },
+            { type: "response.completed", response: { output: [] } });
+        }
         if (body.text?.format.name === "puzzle_audit") {
+          assert.doesNotMatch(body.input[0].content, /"(?:solution|hints|effect|steps)":/);
           const puzzles = JSON.parse(body.input[0].content) as { choices: string[] }[];
           return events({ type: "response.output_text.delta", delta: JSON.stringify({ answers: puzzles.map(({ choices }) => ({
             steps: choices.includes("reed") ? ["reed"] : choices.includes("Open the lower spillway")
               ? ["Open the lower spillway", "Release the upper gate"] : ["Match white above green", "Identify the split willow crossing"],
-            reasoning: "The observable markers match.", fair: true })) }) }, { type: "response.completed", response: { output: [] } });
+            reasoning: "The observable markers match.", fair: true, difficulty: "moderate", defects: [] })) }) }, { type: "response.completed", response: { output: [] } });
         }
         if (body.text) {
           assert.equal(body.text.format.name, "campaign_plan");
@@ -381,6 +388,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         }
           assert.match(body.instructions, narrationLanguage);
           assert.match(body.instructions, /## Story framework\n/);
+          if (alternateEnding) {
+            const { status, text, epilogue } = alternateEnding;
+            return events({ type: "response.output_text.delta", delta: `${text}\n\n${epilogue}` },
+              { type: "response.completed", response: { output: [{
+                type: "function_call", name: "record_story_checkpoint", call_id: `close-${status}`,
+                arguments: JSON.stringify({ index: 0, stage: "resolved", text, epilogue, questStatus: status }),
+              }] } });
+          }
          assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
          if (body.instructions.includes("Check the unanswered threat at the bell.")) {
            const rejected = body.input.find((item: { call_id?: string; output?: string }) =>
@@ -710,9 +725,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             const send = (item: object) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(item)}\r\n\r\n`));
             send({ type: "response.output_text.delta", delta: "[[sc" });
             send({ type: "response.output_text.delta", delta: "ene: A foggy ferry deck.]]\nYou f" });
-            send({ type: "response.output_text.delta", delta: "ind the missing rope." });
+            send({ type: "response.output_text.delta", delta: "ind the missing rope on the ferry." });
             await responseGate;
-            send({ type: "response.completed", response: { output: [outcomes("You find the missing rope.")] } });
+            send({ type: "response.completed", response: { output: [outcomes("You find the missing rope on the ferry.")] } });
             controller.close();
           },
         }));
@@ -907,9 +922,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     env.openaiKey = "";
     disconnect.abort();
   }
-  const settled = async () => {
+  const settled = async (headers = hostHeaders) => {
     for (let attempt = 0; attempt < 50; attempt++) {
-      const table = (await app.inject({ url: "/api/table", headers: hostHeaders })).json<TableState>();
+      const table = (await app.inject({ url: "/api/table", headers })).json<TableState>();
       if (table.turn.mode !== "resolving") return table;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
@@ -1180,6 +1195,29 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(unfinished.play.progress.quests[0].status, "active");
   assert.equal(wonStoryClimax(host.state.campaign.id), false);
   const finalScene = getCampaignPlay(host.state.campaign.id);
+  // Same pre-ending save, separate tables. Only the production endpoint may
+  // advance the quest, validate the epilogue and publish the final message.
+  const fork = await app.inject({ url: "/api/table/export", headers: hostHeaders });
+  for (const [status, command, text, epilogue] of [
+    ["failed", "Let the flood break the seal", "The seal breaks and water fills the streets.", "By morning the inn stands empty."],
+    ["partial", "Evacuate the residents instead", "The streets flood but the ferrymen save the residents.", "At dawn Mara serves breakfast on the hill."],
+    ["abandoned", "Abandon the quest", "The party turns back and leaves the bell behind.", "Days later the ferries stop running."],
+  ] as const) {
+    const imported = await app.inject({ method: "POST", url: "/api/campaigns/import", headers: local, payload: fork.json() });
+    assert.equal(imported.statusCode, 201, imported.body);
+    const copy = imported.json<SessionResponse>();
+    const headers = { authorization: `Bearer ${copy.token}` };
+    alternateEnding = { status, text, epilogue };
+    const submit = await app.inject({ method: "POST", url: "/api/table/actions", headers, payload: { content: command } });
+    assert.equal(submit.statusCode, 202, submit.body);
+    const closed = await settled(headers);
+    alternateEnding = undefined;
+    assert.equal(closed.play.conclusion, status);
+    assert.equal(closed.play.session.decision, null);
+    assert.deepEqual(closed.messages.at(-1)?.narration, [text, epilogue]);
+    const saved = getCampaignPlay(copy.state.campaign.id);
+    assert.equal(saved.progress?.storyCheckpoints?.at(-1)?.evidence, text);
+  }
   finalScene.progress!.currentAreaId = "bell";
   saveCampaignPlay(host.state.campaign.id, finalScene);
   insertMessage({

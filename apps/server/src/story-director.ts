@@ -1,6 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { command, completed, interpret, subjectMatch, words } from "./story-intent";
+import { command, completed, confirmsVerb, interpret, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
@@ -8,25 +8,47 @@ type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
 const same = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
 const matches = (text: string, options: string[]) => !interpret(text).clarify && options.some(o => command(o) === command(text));
 
-/** First inspection only. A changed landmark, unresolved action or active danger needs adjudication. */
+/** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */
 export function preparedObservation(plan: CampaignPlan, areaId: string | null, memory: NarrativeMemory | undefined,
-  intent: string, actor: string, actionId?: string) {
+  intent: string, actor: string, actionId?: string, audience: string[] = []) {
   if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
-  const subject = command(intent).match(/^(?:inspect|examine|study|look at|check) (.+)$/)?.[1];
+  const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
   const area = plan.areas.find(a => a.id === areaId);
-  if (!subject || !area?.observations?.length || memory?.scenes.some(s => s.location === area.name && s.danger) ||
+  if (!subject || !area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
       memory?.actions?.some(a => a.actionId !== actionId && a.location === area.name && openAction(a)) ||
       memory?.developments?.some(d => plan.preparation?.developments?.[d.index]?.areaId === areaId && !d.shown)) return;
-  const matches = area.observations.filter(o => o.subjects.some(alias => command(alias) === subject));
-  if (matches.length !== 1) return;
-  const { finding, question, suggestions, subjects } = matches[0];
-  if (!decisionKey(question) || unverifiedEnding(finding) || superseded(memory, finding) ||
-      memory?.ledger?.some(e => e.areaId === areaId && (e.quote === finding || e.kind === "branch" || e.kind === "combat")) ||
-      memory?.world?.some(f => subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
-  const text = `${actor} examines the ${subject}. ${finding}`;
+  const verb = interpret(intent).verb;
+  const shared = (e: { witnesses: string[] }) => audience.length && audience.every(id => e.witnesses.includes(id));
+  const known = memory?.ledger?.filter(e => e.areaId === areaId && e.kind === "discovery" && shared(e) && !superseded(memory, e.quote)) ?? [];
+  const recall = ["recall","remember","revisit"].includes(verb);
+  const choices = area.observations?.filter(o => {
+    const kind = o.kind ?? "inspect";
+    if (recall) return kind === "inspect" && known.some(e => e.quote === o.finding) &&
+      o.subjects.some(alias => command(alias) === subject);
+    if (kind === "inspect") return /^(inspect|examine|study|look|check)$/.test(verb) && o.subjects.some(alias => command(alias) === subject);
+    return (verb === kind || kind === "collect" && verb === "take") && o.commands?.some(c => command(c) === command(intent));
+  }) ?? [];
+  if (choices.length !== 1) return;
+  const { finding, question, suggestions, subjects, kind = "inspect", requires } = choices[0];
+  const prerequisite = memory?.world?.find(f => f.quote === requires && shared(f));
+  if ((requires && !prerequisite && !known.some(e => e.quote === requires)) ||
+      (kind === "collect" && (!prerequisite || !subjects.some(s => command(s) === subject) ||
+        !subjects.some(s => ` ${command(prerequisite.subject)} `.includes(` ${command(s)} `)) ||
+        !/\b(?:available|offered|free to take)\b/i.test(prerequisite.quote) || thwarted(prerequisite.quote))) ||
+      (kind === "ask" && (!requires || memory?.relationships?.some(e => ["location","availability","broken"].includes(e.facet)))) ||
+      plan.preparation?.puzzles.some(p => p.areaId === areaId && p.mechanics?.moves?.some(m => command(m.action) === command(intent))) ||
+      plan.preparation?.branches?.some(b => b.commands.some(c => command(c) === command(intent))) ||
+      plan.mainStory.climax?.routes?.some(r => r.objective?.commands.some(c => command(c) === command(intent)))) return;
+  if (!decisionKey(question) || unverifiedEnding([finding,question,...suggestions].join(" ")) || superseded(memory, finding) ||
+      memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) || e.kind === "branch" || e.kind === "combat")) ||
+      memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
+  const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the", read: "reads the", ask: "asks" }[kind];
+  const lead = `${actor} ${action} ${kind === "ask" ? subjects[0] : subject}.`;
+  const text = `${lead} ${finding}`;
   if (text.length > 400) return;
-  return { text, prompt: { playerId: null, question, suggestions, suggestionChecks: [null, null],
-    story: { fact: finding, outcomes: [{ action: 0, status: "resolved" as const, quote: text }] } } };
+  return { text, prompt: { playerId: null, question, suggestions, suggestionChecks: suggestions.map(() => null),
+    story: { fact: finding, ...(kind === "collect" && prerequisite && { world: [{ subject: prerequisite.subject, quote: lead }] }),
+      outcomes: [{ action: 0, status: "resolved" as const, quote: text }] } } };
 }
 
 export function record(memory: NarrativeMemory, view: View, kind: Entry["kind"], subject: string, quote: string) {
@@ -44,8 +66,7 @@ export function achieved(plan: CampaignPlan | null, view: View, round: SkillChec
   const choices = plan.mainStory.climax?.routes?.flatMap(({ objective }, route) =>
     objective && ((host && matches(host, objective.commands)) || (round && outcomes?.some(o =>
       completed(round, o.action, o.status) && matches(round.actions[o.action].text, objective.commands) &&
-       (o.quote.includes(objective.result) || subjectMatch(round.actions[o.action].text, o.quote)) &&
-       !/\b(?:not|never|cannot|fails?|failed|unable|tries|attempts|blocked|still closed|remains? (?:trapped|shut|locked)|doesn['’]t|can['’]t)\b/i.test(o.quote))))
+        witnessedResult(o.quote, objective.result))))
       ? [{ route, condition: objective.condition }] : []);
   if (choices?.length === 1) return choices[0];
 }
@@ -55,15 +76,34 @@ export function branchEffects(plan: CampaignPlan, memory: NarrativeMemory, view:
   for (const branch of plan.preparation?.branches ?? []) {
     if (view.areaId !== branch.areaId || memory.ledger?.some(e => e.kind === "branch" && e.subject === branch.subject)) continue;
     const outcome = round && outcomes?.find(o => round.actions[o.action] && matches(round.actions[o.action].text, branch.commands));
-    const effect = clock ? clock.minute >= branch.minutes ? branch.delay : clock.departed ? branch.detour : undefined
-      : outcome && round ? outcome.status === "failure" ? branch.failure : completed(round, outcome.action, outcome.status)
-        ? /^(ask|persuade|negotiate|bargain|offer)/.test(command(round.actions[outcome.action].text)) ? branch.negotiation : branch.success
-        : undefined : undefined;
-    if (!effect) continue;
+    const intent = outcome && round?.actions[outcome.action]?.text;
+    const negotiation = intent && /^(ask|persuade|negotiate|bargain|offer)/.test(command(intent));
+    const result = clock ? clock.minute >= branch.minutes ? "delay" : clock.departed ? "detour" : undefined
+      : outcome && round && intent ? outcome.status === "failure" || (outcome.status === "denied" && thwarted(outcome.quote)) ? "failure"
+        : !completed(round, outcome.action, outcome.status) || thwarted(outcome.quote) ? undefined
+        : negotiation ? witnessedResult(outcome.quote, branch.negotiation) ? "negotiation" : undefined
+        : confirmsVerb(intent, outcome.quote) || witnessedResult(outcome.quote, branch.success) ? "success" : undefined : undefined;
+    if (!result) continue;
+    const effect = branch[result];
+    (memory.branchResults ??= []).push({ subject: branch.subject, outcome: result });
     record(memory, { ...view, areaId: branch.affects, witnesses: [] }, "branch", branch.subject, effect);
     currentFact(memory, branch.subject, effect.slice(0, 400).trim(), []);
     if (branch.npc !== undefined) memory.relationships = [{ npc: branch.npc, facet: "objective", witnesses: [],
       quote: effect.slice(0, 400).trim() }, ...memory.relationships ?? []];
+  }
+}
+
+export function applyFollowUps(plan: CampaignPlan, memory: NarrativeMemory, areaId: string | null) {
+  for (const branch of plan.preparation?.branches ?? []) {
+    const prior = memory.branchResults?.find(b => b.subject === branch.subject);
+    if (!prior) continue;
+    for (const link of branch.followUps ?? []) {
+      if (link.areaId !== areaId || link.outcome !== prior.outcome ||
+          (link.condition && link.condition !== memory.finale?.condition) ||
+          memory.ledger?.some(e => e.kind === "branch" && e.subject === link.subject)) continue;
+      record(memory, { areaId, location: areaId, witnesses: [] }, "branch", link.subject, link.change);
+      currentFact(memory, link.subject, link.change, []);
+    }
   }
 }
 
@@ -139,7 +179,9 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
       return local.length ? [{ ...caseFile, leads: local }] : [];
     }),
     decisions: plan.preparation?.branches?.filter(b => b.areaId === view.areaId &&
-      !memory?.ledger?.some(e => e.kind === "branch" && e.subject === b.subject)),
+      !memory?.ledger?.some(e => e.kind === "branch" && e.subject === b.subject))
+      .map(b => ({ subject: b.subject, commands: b.commands,
+        negotiatedResult: b.commands.some(c => command(c) === command(submissions)) ? b.negotiation : undefined })),
   };
 }
 

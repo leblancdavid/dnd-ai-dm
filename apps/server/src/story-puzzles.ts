@@ -87,6 +87,10 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
   for (const [i, step] of steps.entries()) {
     const local = moves.filter((move) => move.at === i);
     const advance = local.filter((move) => move.effect === "advance");
+    const hints = `${puzzle.hints?.notice ?? ""} ${puzzle.hints?.compare ?? ""}`;
+    if (advance.some(m => hints.split(/[.?!]/).some(s => command(s) === command(m.action) ||
+        /\b(?:answer is|choose|solution is|correct mark is)\b/i.test(s) && command(s).endsWith(command(m.action)))))
+      return "A hint gives away the winning move; point to contrasting evidence instead.";
     if (advance.length !== 1 || !overlaps(advance[0].action, step) || !overlaps(advance[0].action, evidence))
       return `Step ${i} needs one matching advance supported by earlier spoken evidence.`;
     if (!local.some((move) => move.effect === "test") ||

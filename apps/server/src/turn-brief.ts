@@ -26,6 +26,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     ?? quests.find(({ status }) => status === "active");
   const view = viewpoint(plan, progress.currentAreaId, party, scene);
   const recalled = memory && recallScene(memory, view);
+  const returning = recalled?.scene && memory?.scenes.find(s => s.witnesses.length && view.witnesses.every(id => s.witnesses.includes(id))) !== recalled.scene;
   const resolved = [...settledPuzzles(memory, progress)];
   const routes = battleWon === false || storyStages?.slice(0, -1).some(stage => stage !== "resolved")
     ? [] : availableRoutes(plan, memory, storyStages ?? [], progress) ?? [];
@@ -37,7 +38,6 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   if (recalled) {
     // A previous visit establishes discoveries, not where people are standing now.
     if (recalled.scene) {
-      const returning = memory?.scenes.find(s => visible(s.witnesses)) !== recalled.scene;
       recalled.scene = { ...recalled.scene, recent: returning ? [] : recalled.scene.recent.filter(s => !superseded(memory, s)),
         facts: recalled.scene.facts.filter(s => !superseded(memory, s)) };
     }
@@ -45,12 +45,18 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     // Keep detailed evidence local; resolved indices above apply across the whole world.
     recalled.puzzles = recalled.puzzles.filter(({ index }) => puzzles?.some((item) => item.index === index));
   }
+  const changes = memory?.ledger?.some(e => e.areaId === view.areaId && ["branch","combat","choice"].includes(e.kind));
+  const arrival = !recalled?.scene ? "first" : recalled.scene.danger ? "urgent" : changes ? "changed"
+    : memory?.actions?.some(a => a.location === view.location && a.status === "failure" && view.witnesses.includes(a.playerId)) ? "setback" : "peaceful";
+  const active = routes.find(r => r.objective?.commands.some(c => actions.some(a => command(c) === command(a.text))));
+  const settledHere = resolved.some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
   return [
     "## Private turn brief",
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
     JSON.stringify({
       location: scene?.location ?? area?.name,
-      dramaticPurpose: area?.scene,
+      arrival: (!recalled?.scene || returning) && area?.arrivals ? area.arrivals[arrival] : undefined,
+      dramaticPurpose: settledHere ? undefined : area?.scene,
       localAgendas: plan.npcs.flatMap(({ areaId, agenda }, npc) =>
         area && areaId === area.id && agenda ? [{ npc, ...agenda }] : []),
       requiredBattle: battleWon === undefined ? undefined : battleWon
@@ -62,7 +68,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         (plan.npcs[npc]?.areaId === area?.id || ["availability", "location", "promise"].includes(facet)))
         .sort((a,b) => Number(b.facet === "promise") - Number(a.facet === "promise")).slice(0, 12)
         .map(({ witnesses, ...entry }) => ({ ...entry, known: visible(witnesses), outdatedBelief: superseded(memory, entry.quote) || undefined })),
-      mechanisms: memory?.mechanisms?.filter(({ index }) => plan.preparation?.puzzles[index]?.areaId === area?.id)
+      mechanisms: memory?.mechanisms?.filter(({ index }) => !resolved.includes(index) && plan.preparation?.puzzles[index]?.areaId === area?.id)
         .map((item) => superseded(memory, item.progress) ? { ...item, progress: undefined } : item),
       due: memory?.developments?.flatMap(({ index, shown }) => {
         const change = plan.preparation?.developments?.[index];
@@ -70,10 +76,13 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
           ? [{ index, change: change.change, npc: change.npc }] : [];
       }),
       outstanding: memory?.actions?.filter((action) => !submitted.has(action.actionId) && openAction(action) && view.witnesses.includes(action.playerId) &&
+        (!action.witnesses || visible(action.witnesses)) &&
         (action.location === view.location || action.status === "interrupted")).slice(0, 12),
       achieved: memory?.finale,
-      choiceDue: choiceDue ? "Before asking, show the observable alternatives side by side: what each action can protect and what it risks. Use only available evidence. Do not choose for the heroes." : undefined,
-      eligibleEndings: routes.map((route) =>
+      choiceDue: choiceDue ? "Before handing back play, show BOTH paths through visible evidence. Explain how each works, who it protects and what it risks. Suggestions MUST use the exact objective.commands strings without elaboration. If a submission resembles an objective but has no requiredResult, ask for confirmation with the exact command; do not narrate success." : undefined,
+      requiredResult: active?.objective && `For an effective action speak this exact sentence in the actor's paragraph and cite that paragraph: ${active.objective.result} Otherwise use blocked or denied.`,
+      humanConsequence: (active?.objective ?? (memory?.finale && plan.mainStory.climax?.routes?.[memory.finale.route]?.objective))?.aftermath,
+      eligibleEndings: (choiceDue || active || memory?.finale ? routes : []).map((route) =>
         ({ index: plan.mainStory.climax?.routes?.indexOf(route), ...route })),
       journal: quest && { title: quest.title, lastUpdate: quest.updates?.filter(({ text }) => !superseded(memory, text)).at(-1)?.text },
       milestone: act && { index, stage: storyStages?.[index], objective: act.objective,
@@ -86,18 +95,18 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
 
 /** Keep array positions stable for tools and journals. Distant locations retain a routing index. */
 export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number], recent = "",
-  encounters: unknown[] = plan.encounters) {
+  encounters: unknown[] = plan.encounters, memory?: NarrativeMemory) {
   const local = plan.areas.find(({ id, name }) => scene
     ? name.toLowerCase() === scene.location.trim().toLowerCase() : id === progress.currentAreaId);
   const act = progress.storyStages?.findIndex((stage) => stage !== "resolved") ?? -1;
   const focus = new Set([local?.id, plan.mainStory.milestones[act]?.areaId]);
   const text = recent.toLowerCase();
   for (const area of plan.areas) if (text.includes(area.name.toLowerCase())) focus.add(area.id);
-  if (!local && act < 0) return { ...plan, encounters };
+  const settled = settledPuzzles(memory, progress);
   const prep = plan.preparation;
   return {
     ...plan,
-    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, observations: _observations, geography, ...area }) => focus.has(id) ? { id, name, ...area, geography: id === local?.id ? geography : undefined } : { id, name }),
+    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, observations: _observations, arrivals: _arrivals, geography, ...area }) => focus.has(id) ? { id, name, ...area, geography: id === local?.id ? geography : undefined } : { id, name }),
     npcs: plan.npcs.map(({ areaId, name, role, pronunciation, agenda, conversation, ...npc }) =>
       focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc, conversation: areaId === local?.id ? conversation : undefined } : { areaId, name, role }),
     mainStory: {
@@ -113,7 +122,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       ...prep,
       developments: undefined,
       branches: undefined, mysteries: undefined, invitations: undefined, history: prep.history.slice(0, 2),
-      puzzles: prep.puzzles.map((item) => item.areaId === local?.id ? { ...item, solution: item.mechanics?.moves ? undefined : item.solution }
+      puzzles: prep.puzzles.map((item, index) => settled.has(index) ? { areaId: item.areaId, settled: true } : item.areaId === local?.id ? { ...item, solution: item.mechanics?.moves ? undefined : item.solution }
         : { areaId: item.areaId, title: item.title }),
       traps: prep.traps.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
       rewards: prep.rewards.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),

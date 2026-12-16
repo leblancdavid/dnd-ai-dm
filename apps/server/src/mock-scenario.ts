@@ -52,6 +52,10 @@ const openingAreas = [
       finding: "Two grooves in the lamp frame hold painted panes, one above the other. The top groove is worn smooth from years of swapping the glass.",
       question: "Whose use of the lamp do you want to trace?",
       suggestions: ["Ask Mara who changes the panes", "Watch how the ferrymen use the lamp"],
+    }, {
+      kind: "read" as const, commands: ["Read the landing sign"], subjects: ["landing sign"],
+      finding: "The landing sign reads: “Upper steps for passengers. Lower steps for cargo.”",
+      question: "Which landing do you want to watch?", suggestions: ["Look at the upper steps", "Look at the lower steps"],
     }],
     atmosphere: "Peat smoke clings to damp wool. A netting needle taps against a clay mug.",
     discovery: "Ask Mara about the painted window lamp to learn how locals mark safe landings. Talk to the ferrymen at the net to hear where the old road crosses the water.",
@@ -381,7 +385,10 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
       openingAreaId: "inn",
       areas: [...openingAreas, ...activeChapters.map(({ area }) => area)].map((area) => {
         const encounter = encounters.find((entry) => entry.areaId === area.id);
-        return { ...area, geography: area.id === "bell" ? {
+        return { ...area, arrivals: { first: area.description, peaceful: area.atmosphere,
+          urgent: "Lead with the nearest existing danger and the safest visible footing.",
+          setback: "Show what is still within reach after the setback.",
+          changed: "Show a witness adapting to the most recent change here." }, geography: area.id === "bell" ? {
           entry: "South threshold; stairs return to the marsh.", distances: "Bell thirty feet ahead, wheel fifteen feet left, rail along the right.",
           elevation: "Upper landing ten feet above the floor.", sight: "The bell and both stairs are visible from the threshold.",
           objects: "Rail, fitting, wheel, peg and emergency lever.", hazards: "Water covers the lower stair.", concealed: "Chain over the raised tread.",
@@ -439,9 +446,13 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           encounterIndex: 0,
           routes: [
             { approach: "Free the bell", consequence: "The seal holds.", objective: {
-              condition: "bell-released", commands: ["Free the bell","Release the bell","Free the clapper"], result: "The bell rings." } },
+              condition: "bell-released", commands: ["Free the bell","Release the bell","Free the clapper"], result: "The bell rings.",
+              explanation: "A carving on the bell shows its sound tightening the flood seal. Freeing the jammed clapper protects both streets and yard, but means reaching over the flooded stair.",
+              aftermath: "The ferrymen can use the lower steps again. Show one returning to work." } },
             { approach: "Divert the surge", consequence: "The mill yard floods instead.", objective: {
-              condition: "channel-open", commands: ["Divert the surge","Pull the emergency lever","Open the relief channel"], result: "The surge floods the mill yard instead." } },
+              condition: "channel-open", commands: ["Divert the surge","Pull the emergency lever","Open the relief channel"], result: "The surge floods the mill yard instead.",
+              explanation: "The lever is within reach on the landing. The relief channel carries water away from the streets through the mill yard.",
+              aftermath: "At the mill a flour porter on the upper step tries to dry a wet pay ledger. The week's wages depend on reading those names." } },
           ],
           decision: oneOff
             ? "From outside the chamber, the party can see both controls before the dead close in. Approach along the stone rail to defend the bell fitting and spare the mill, or take the upper landing to fight near the relief wheel and divert the surge into the mill yard."
@@ -479,6 +490,9 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           portrayal: "Measures his words between breaths, rubbing a bronze token. Knows the seal, not the flood's path. Offers the stair key to those who promise to warn the mill." },
         ...activeChapters.map(({ npc }) => npc),
       ].map((npc) => ({ ...npc, conversation: {
+        voice: npc.name === "Mara Vell" ? "Short, practical sentences. Measures distance in crossings." : npc.portrayal,
+        reaction: npc.name === "Mara Vell" ? "Stops folding towels at news of her brother." : "Pauses to weigh bad news.",
+        changesMind: "A firsthand report outweighs an old map.", routine: npc.motive,
         knows: npc.portrayal, suspects: "The surge will return.", mistaken: "Believes the lower road is still dry until corrected.",
         conceals: "None.", trade: npc.motive, initiates: "Ask about the last promise when the party returns.",
       }, agenda: {
@@ -510,7 +524,12 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           commands: ["Rescue Mara's brother","Pull him ashore","Ask the ferryman to warn the mill"],
           success: "Mara's brother warns the workers; the yard is clear.", failure: "The punt drifts away before a warning can be sent.",
           delay: "The flood cuts off the path to the mill.", negotiation: "The ferryman carries the warning to the mill.",
-          detour: "The workers have no warning from the causeway." }],
+          detour: "The workers have no warning from the causeway.",
+          followUps: [
+            { outcome: "success", condition: "channel-open", areaId: "inn", subject: "Mill shelter", change: "Mara lends the evacuated crew her loft." },
+            { outcome: "detour", condition: "channel-open", areaId: "inn", subject: "Mill pay", change: "A flour porter on the upper step holds up a dripping pay ledger. The workers need help saving the names." },
+            { outcome: "negotiation", areaId: "inn", subject: "Warning received", change: "The millers have sent the ferryman back with a list of safe landings." },
+          ] }],
         mysteries: [{ truth: "The bell maintains the flood seal.", timeline: "The builders adapted it after the previous flood.",
           motive: "Protect the lower streets.", contradiction: "The warning sounds dangerous because the toll coincides with a surge.",
           leads: [{ areaId: "inn", source: "Ansel", clue: "His order tends the seal." },

@@ -339,8 +339,8 @@ import { magicJarEffect } from "./planar-spells";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { roundBrief } from "./turn-brief";
-import { checkStoryUpdate, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { endingError, checkDisposition, decisionKey, emptyMemory, openAction, settledPuzzles, storyReminder, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
+import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
+import { endingError, checkDisposition, decisionKey, emptyMemory, openAction, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
 import { preparedMove } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, record } from "./story-director";
 import { env } from "./env";
@@ -1823,7 +1823,7 @@ function recoverStoryTurn(campaignId: string) {
     if (turn.round) {
       const heroes = getCharacters(campaignId);
       const view = viewpoint(play.plan, campaignProgress(play).currentAreaId, heroes, play.session.partyScenes?.[0]);
-      trackActions(play.narrative ??= emptyMemory(), view.location, turn.round, undefined, undefined, true);
+      trackActions(play.narrative ??= emptyMemory(), view.location, turn.round, undefined, undefined, true, false, turn.privateTo);
       for (const roll of turn.round.results) {
         const hero = heroes.find(h => h.playerId === roll.playerId);
         if (hero && roll.success !== undefined) lines.push(`${hero.name} ${roll.success ? "succeeded" : "failed"} at ${SKILL_LABELS[roll.skill]}.`);
@@ -2008,6 +2008,15 @@ async function runTurnChain(
       ? play.plan?.areas.find(({ id }) => id === view.areaId)?.atmosphere?.match(/^[^.!?\n]+[.!?]/)?.[0] : undefined;
     let rejectedEnding = false;
     let heldCue: string | undefined;
+    const releaseThrough = (end: number) => {
+      if (restricted || !hold || end <= released.length || !draftText.startsWith(released)) return;
+      const full = draftText;
+      const delta = full.slice(released.length, end);
+      draftText = released;
+      publishEvent({ type: "text", value: delta }, true);
+      released = full.slice(0, end);
+      draftText = full;
+    };
     const onEvent = (event: DmEvent) => {
       if (event.type === "tool-call") journal.operations.push({ name: event.name, input: event.input, result: null });
       if (event.type === "tool-result") {
@@ -2019,15 +2028,17 @@ async function runTurnChain(
       }
       if (hold && event.type === "text") {
         draftText += event.value;
-        // Only stream an opening that is already public, current, and verbatim.
-        const first = draftText.match(/^[^.!?\n]+[.!?](?=\s)/)?.[0];
-        if (!released && first && !restricted && !unverifiedEnding(first) &&
-            (first === atmosphere || established?.facts.includes(first))) {
-          released = first;
-          const full = draftText;
-          draftText = "";
-          publishEvent({ type: "text", value: first }, true);
-          draftText = full;
+        // Release only a contiguous prefix of public observations. Never skip over new prose.
+        if (!restricted) {
+          const prior = released.length;
+          let end = prior;
+          for (const part of draftText.slice(prior).matchAll(/\s*[^.!?\n]+[.!?](?=\s)/g)) {
+            const sentence = part[0].trim();
+            if (part.index !== end - prior || unverifiedEnding(sentence) || superseded(play.narrative, sentence) ||
+                !(sentence === atmosphere || established?.facts.includes(sentence))) break;
+            end += part[0].length;
+          }
+          releaseThrough(end);
         }
       }
       else publishEvent(event);
@@ -2198,7 +2209,8 @@ async function runTurnChain(
         }
         if (story) {
           if (stagedScenes && story.knowledge?.length) return "Record discoveries separately before or after subgroup movement.";
-          const error = checkStoryUpdate(story, draftText, play.plan, play.narrative, view, resolvedPuzzles, party, skillActions?.map((a) => a.text));
+          const error = checkStoryUpdate(story, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
+            skillRound?.actions.map(a => a.text), skillRound?.actions.map(a => a.playerId));
           if (error) return error;
         }
         if (story?.outcomes?.some((entry) => skillRound?.actions[entry.action] && alreadyDone(skillRound.actions[entry.action])))
@@ -2232,6 +2244,9 @@ async function runTurnChain(
         storyUpdate = { ...storyUpdate, ...story };
         stagedDecision = input;
         stagedHandoff = handoff;
+        if (story?.outcomes?.length && skillRound && !handoff && !stagedScenes && !move && !rejectedEnding &&
+            !unverifiedEnding(draftText) && !uncoveredActions(skillRound.actions, party, draftText, storyUpdate, play.narrative).length)
+          releaseThrough(draftText.trimEnd().length);
         return null;
       }, decisionScope === "party", {
         storyMemory: true,
@@ -2449,6 +2464,13 @@ async function runTurnChain(
       }
       storyUpdate = { ...storyUpdate, puzzle: move };
     }
+    const conflict = hold && !openingCombat && !stagedSkillCheck && consistencyError(storyUpdate ?? {},
+      storyNarration(finalResult.text).join(" "), play.plan, play.narrative, skillRound?.actions.map(a => a.text) ?? [], party,
+      skillRound?.actions.map(a => a.playerId));
+    if (conflict) {
+      broadcast(campaignId, { type: "error", message: "The narrated outcome conflicts with recorded events. The action remains unresolved." });
+      return;
+    }
     if (hold && !campaignConclusion(play, updatedProgress ?? progress) && unverifiedEnding(finalResult.text)) {
       broadcast(campaignId, { type: "error", message: "The story needs a verified closing checkpoint. The objective remains open." });
       return;
@@ -2465,7 +2487,7 @@ async function runTurnChain(
     const nextMemory = outgoingStory || interrupted.length || skillRound
       ? rememberScene(getCampaignPlay(campaignId).narrative, view, outgoingStory, storyUpdate, interrupted, play.plan) : undefined;
     if (nextMemory && skillRound) trackActions(nextMemory, view.location, skillRound, storyUpdate?.outcomes,
-      party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined, !!openingCombat, env.mock);
+      party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined, !!openingCombat, env.mock, restricted);
     if (nextMemory && play.plan && !outcomeMissing && !openingCombat && !stagedSkillCheck) {
       branchEffects(play.plan, nextMemory, view, skillRound, storyUpdate?.outcomes);
       const condition = earned();
@@ -3871,7 +3893,8 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, actionId: newId() }] : []);
   if (actions.length) {
     const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
-    trackActions(play.narrative ??= emptyMemory(), location, { actions, party: group, results: [] }, undefined);
+    trackActions(play.narrative ??= emptyMemory(), location, { actions, party: group, results: [] }, undefined,
+      undefined, false, false, play.session.partyScenes?.[0]?.playerIds);
   }
   const audience = play.session.partyScenes?.find(s => s.location === decision.scene)?.playerIds;
   if (audience) for (const message of messages) message.privateTo ??= audience;

@@ -1766,7 +1766,8 @@ export function importCampaign(input: unknown) {
         narrative: archive.play.narrative && {
           ...archive.play.narrative,
           actions: archive.play.narrative.actions?.flatMap((action) => playerIds.has(action.playerId)
-            ? [{ ...action, playerId: playerIds.get(action.playerId)! }] : []),
+            ? [{ ...action, playerId: playerIds.get(action.playerId)!,
+              witnesses: action.witnesses?.flatMap(id => playerIds.has(id) ? [playerIds.get(id)!] : []) }] : []),
           world: archive.play.narrative.world?.map(remapWitnesses),
           ledger: archive.play.narrative.ledger?.map(remapWitnesses),
           pace: archive.play.narrative.pace?.map(remapWitnesses),
