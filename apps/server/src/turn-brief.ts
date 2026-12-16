@@ -6,7 +6,7 @@ import { characterSpells } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
 import { availableRoutes, openAction, settledPuzzles, superseded } from "./story-state";
-import { climaxArea, directorBrief } from "./story-director";
+import { climaxArea, directorBrief, localContacts } from "./story-director";
 import { command, interpret, matchesAction } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { clauses, interactions, transfer } from "./story-operations";
@@ -36,8 +36,8 @@ export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][numb
     people: plan.npcs.flatMap((n,i) => n.areaId === local ?
       [{ index:i, name:n.name, role:n.role, voice:conversation ? n.portrayal : undefined,
         conversation: conversation ? n.conversation : undefined }] : []),
-    challenges: plan.mainStory.milestones.flatMap(m => m.skillChallenges?.filter(c =>
-      challengeArea(plan,m.areaId,c) === local) ?? []),
+    challenges: plan.mainStory.milestones.flatMap(m => m.skillChallenges?.flatMap(c =>
+      challengeArea(plan,m.areaId,c) === local ? [{trigger:c.trigger,check:c.check,commands:c.commands}] : []) ?? []),
     traps: conversation ? undefined : plan.preparation?.traps.filter(t => t.areaId === local),
     routes: mode === "travel" ? plan.routes.filter(r => r.from === local || r.to === local) : undefined,
     aftermath: mode === "aftermath" ? plan.encounters.filter(e => e.areaId === local).map(e => e.prep?.aftermath) : undefined,
@@ -99,6 +99,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       o.subjects.some(s => ` ${command(a.text)} `.includes(` ${command(s)} `))) ? [o.finding] : [];
   });
   const entities = interactions(plan).filter(e => e.area === view.areaId);
+  const contacts = localContacts(plan,memory,view,submissions);
   const operations = actions.map(a => {
     const parts = clauses(a.text);
     const matches = entities.filter(e => e.aliases.some(alias =>
@@ -115,11 +116,13 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
     JSON.stringify({
       location: scene?.location ?? area?.name,
+      contactsHere: contacts.length ? {people:contacts.map(c => c.name),
+        guidance:"Use their prepared roles. Resolve a direct search here. A blocked handoff does not make the recipient absent. Do not send the party back to the person who sent them."} : undefined,
       proposedOnly: operations.some(o => o.target || o.ordered || o.requestedTransfer) ? operations : undefined,
       benefits: memory?.benefits?.filter(b => !b.spent && b.areaId === view.areaId && visible(b.witnesses)).map(b => b.consequence),
       custody: memory?.custody?.filter(c => visible(c.witnesses))
         .sort((a,b) => Number(command(submissions).includes(b.item))-Number(command(submissions).includes(a.item))).slice(0,8)
-        .map(({item,holder,mode,owner}) => ({item,holder,mode,owner})),
+        .map(({item,holder,mode,owner,quantity}) => ({item,holder,mode,owner,quantity})),
       alreadyDiscussed: topics?.length && /^(ask|speak|talk|offer|tell|negotiate|discuss)$/.test(interpret(submissions).verb)
         ? {topics, followUp:"Build on the last answer. If nothing changed, identify who can help or what evidence would change their mind. A belief may be wrong."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
@@ -153,7 +156,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       outstanding: memory?.actions?.filter((action) => !submitted.has(action.actionId) && openAction(action) && view.witnesses.includes(action.playerId) &&
         (!action.witnesses || visible(action.witnesses)) &&
         (action.location === view.location || action.status === "interrupted")).slice(0, 12),
-      achieved: memory?.finale,
+      achieved: memory?.finale && {route:memory.finale.route,condition:memory.finale.condition},
       choiceDue: choiceDue ? "Before handing back play, show BOTH paths through visible evidence. Explain how each works, who it protects and what it risks. Suggestions MUST use the exact objective.commands strings without elaboration. If a submission resembles an objective but has no requiredResult, ask for confirmation with the exact command; do not narrate success." : undefined,
       requiredResult: active?.objective && `Show the acting hero performing the command with its verb and object, then this exact sentence in the same paragraph: ${active.objective.result} Otherwise use blocked or denied.`,
       humanConsequence: (active?.objective ?? (memory?.finale && plan.mainStory.climax?.routes?.[memory.finale.route]?.objective))?.aftermath,

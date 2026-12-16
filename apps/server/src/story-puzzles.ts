@@ -1,7 +1,7 @@
 import type { CampaignPlan } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { keyOf } from "./story-state";
-import { command, interpret, words } from "./story-intent";
+import { command, interpret, words, nonEvent, thwarted } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
 type Event = NonNullable<StoryUpdate["puzzle"]>;
@@ -179,6 +179,44 @@ function sequence(puzzle: Puzzle, start: number, intent: string) {
   return indices;
 }
 
+// Older practice devices describe a free, reversible demonstration in their
+// rule but only store a preview and the winning handle response. Never borrow
+// that response (or infer a free reset on a device with a real cost).
+function demonstration(puzzle:Puzzle,intent:string,start:number) {
+  const {rule,moves,steps} = puzzle.mechanics ?? {};
+  if (!moves || steps?.length !== 2 || start > 1 || !/\breset freely\b/i.test(rule ?? "")) return;
+  const parts = intent.trim().split(/\s+(?:and then|and|then)\s+/i);
+  if (parts.length !== 2 || /[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).excluded || interpret(intent).condition) return;
+  const tests = moves.flatMap((m,i) => m.at === 0 && m.effect === "test" && /^test \w+ socket$/.test(command(m.action)) &&
+    selected(m.action,parts[0],puzzle) && (!start || reselect(puzzle,start,i)) ? [i] : []);
+  const handles = moves.flatMap((m,i) => m.at === 1 && m.effect === "advance" && command(m.action) === "pull handle" &&
+    selected(m.action,parts[1],puzzle) ? [i] : []);
+  if (tests.length !== 1 || handles.length !== 1) return;
+  const preview = moves[tests[0]];
+  const position = command(preview.action).split(" ")[1];
+  const response = preview.demonstration ?? (/\bwrong commitment opens the demonstration for that channel\b/i.test(rule ?? "")
+    ? `The ${position} channel opens for a demonstration. You can reset it freely.` : undefined);
+  if (!response) return;
+  const quote = `${preview.response} ${response}`;
+  if (quote.length > 280) return;
+  return {moves:[tests[0],handles[0]],quote};
+}
+
+/** An advertised setting without a prepared transition cannot safely be
+ * inferred from the winning move or a different position's feedback. */
+export function missingSetting(puzzle:Puzzle,intent:string) {
+  if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
+  const label = command(intent);
+  const socket = label.match(/^(?:place|put|insert|move|set) peg (?:in|into|to) (left|middle|right) socket$/)?.[1];
+  const selector = label.match(/^(?:select |choose |(?:turn|set|move) selector to )(north|middle|south)$/)?.[1];
+  const position = socket ?? selector;
+  const description = command(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
+  if (!position || !words(description).includes(position) ||
+      !(socket ? /\bsockets?\b/ : /\bselector\b/).test(description)) return;
+  if (puzzle.mechanics?.moves?.some(m => !m.at && selected(m.action,intent,puzzle))) return;
+  return socket ? `the peg in the ${socket} socket` : `the selector at ${selector}`;
+}
+
 /** Recognize only explicit, unambiguous choices. Observations and creative
  * methods still go through normal adjudication. */
 export function preparedMove(plan: CampaignPlan | null, areaId: string | null, intent: string,
@@ -188,6 +226,11 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
   plan.preparation.puzzles.forEach((puzzle, index) => {
     if (puzzle.areaId !== areaId || settled.has(index)) return;
     const at = mechanisms.find((item) => item.index === index)?.completedSteps ?? 0;
+    const demo = demonstration(puzzle,intent,at);
+    if (demo) {
+      candidates.push({index,moves:demo.moves,quote:demo.quote,kind:"test",reset:at > 0});
+      return;
+    }
     const chain = sequence(puzzle,at,intent);
     if (chain) {
       const result: Event = {index, moves:chain,
@@ -260,6 +303,13 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
     const event:Event = {index:0, moves:[i], quote:m.response, kind:m.effect === "test" ? "test" :
       m.effect === "advance" && m.at+1 === steps.length ? "solved" : "progress"};
     if (puzzleTransition(puzzle,m.at,event,[intent])) return `Use an unambiguous spoken command for ${m.action} at step ${m.at}.`;
+    if (m.effect === "test" && m.attempt && !puzzleActionEvidence(puzzle,event,"Hero",`Hero ${m.attempt} ${m.response}`))
+      return `Write an active third-person attempt for ${m.action} that names its exact control and setting.`;
+    if (m.demonstration) {
+      const position = command(m.action).match(/^test (\w+) socket$/)?.[1];
+      if (!position || !demonstration(puzzle,`Place peg in ${position} socket and pull handle`,0))
+        return "A demonstration needs a reversible socket preview, a handle and brief free-reset feedback.";
+    }
   }
   const controls = `${puzzle.setup} ${puzzle.mechanics.orientation}`;
   if (steps.length === 2 && /\b(?:selector|sockets?)\b/i.test(controls)) {
@@ -278,6 +328,34 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
   return null;
 }
 
+/** Compose only from validated move coordinates. Keep the exact feedback
+ * together so one citation proves both the actor and the ordered effects. */
+export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
+  if (event.kind === "test" && event.moves?.length === 2) {
+    const label = puzzle.mechanics?.moves?.[event.moves[0]]?.action;
+    const position = label && command(label).match(/^test (\w+) socket$/)?.[1];
+    if (!position) return;
+    const result = `${actor} places the peg in the ${position} socket, then pulls the handle. ${event.quote}`;
+    return result.length <= 400 && puzzleActionEvidence(puzzle,event,actor,result) ? result : undefined;
+  }
+  if (!event.moves?.length || !["solved","progress"].includes(event.kind)) return;
+  const phrases:string[] = [];
+  for (const index of event.moves) {
+    const move = puzzle.mechanics?.moves?.[index];
+    if (!move || !["advance","reset"].includes(move.effect)) return;
+    const label = command(move.action);
+    const verb = label.match(/^(place|select|press|turn|slide|move|insert|pull|reset|push|lift|open|close|raise|lower) (.+)$/);
+    if (verb) {
+      const object = verb[2].replace(/^peg in (\w+) socket$/,"peg in the $1 socket");
+      phrases.push(`${verb[1]}${/^(press|push)$/.test(verb[1]) ? "es" : "s"} ${verb[1] === "select" ? "" : "the "}${object}`);
+    } else if (/^\w+$/.test(label) && /\bslide the peg\b/i.test(puzzle.mechanics?.orientation ?? "")) {
+      phrases.push(`slides the peg to the ${label} mark`);
+    } else return;
+  }
+  const result = `${actor} ${phrases.join(", then ")}. ${event.quote}`;
+  return result.length <= 400 && puzzleActionEvidence(puzzle,event,actor,result) ? result : undefined;
+}
+
 /** Feedback alone is not the player's action. Keep the subject attached to
  * the active verb; a bystander, a quotation or an unsuccessful attempt cannot
  * supply a missing physical operation. */
@@ -285,7 +363,9 @@ export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quot
   const moves = puzzle.mechanics?.moves ?? [];
   const assertion = (event.moves ?? []).reduce((line,i) => line.replace(moves[i]?.response ?? "",""),quote)
     .replace(/“[^”]*”|"[^"]*"/g,"").trim();
-  if (!assertion || /\b(?:cannot|unable|never|fails?|pretends?|imagines?|dream|did not|does not|doesn['’]t|can['’]t|before)\b/i.test(assertion)) return false;
+  if (!assertion || nonEvent(assertion) || /\b(?:cannot|unable|never|fails?|did not|does not|doesn['’]t|can['’]t|before)\b/i.test(assertion)) return false;
+  if (event.kind !== "bypassed" && (thwarted(assertion) ||
+      /\b(?:without (?:moving|engaging|activating)|in vain|but it|only partly)\b/i.test(assertion))) return false;
   const subject = words(actor);
   if (event.moves && event.moves.length > 1) {
     // A coordinated verb can inherit the actor within one sentence only.
@@ -317,8 +397,7 @@ export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quot
     const tokens = words(sentence);
     if (!subject.every((w,i) => w === tokens[i])) return false;
     const action = tokens.slice(subject.length).join(" ").replace(/^(?:carefully|slowly|firmly|finally|gently) /,"");
-    if (target) return new RegExp(`^pull (?:the )?(?:signal )?${target}\\b`).test(
-      namedControl(action.replace(/^pull(?:s|ed) /,"pull "),puzzle));
+    if (target) return selected(operation!.action,action.replace(/^pull(?:s|ed) /,"pull "),puzzle);
     if (operation && terms(operation.action).length === 1)
       return /^(?:slides?|moves?|sets?|turns?|presses|selects?|chooses?|tries|pushes?|matches|pulls?) /.test(action) &&
         tokens.includes(command(operation.action));
@@ -334,6 +413,13 @@ export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quot
 export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, intents: string[]) {
   const { moves, steps, rule, bypassCost, alternative } = puzzle.mechanics!;
   if (!moves || !steps) return null;
+  if (event.kind === "test" && event.moves?.length === 2 && intents.length === 1) {
+    const demo = demonstration(puzzle,intents[0],start);
+    if (!demo || demo.quote !== event.quote || event.moves.some((m,i) => m !== demo.moves[i]) ||
+        event.steps || event.cost || event.alternative) return "Use only the reversible demonstration for this setting.";
+    event.reset = start > 0;
+    return null;
+  }
   if (!event.moves?.length) {
     if (event.kind === "clue" && !event.steps && !event.reset) return null;
     const proof = puzzle.mechanics?.proof;

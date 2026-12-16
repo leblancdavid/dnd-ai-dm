@@ -103,6 +103,22 @@ export function witnessedResult(quote: string, result: string) {
   return quote.split(/(?<=[.!?])\s+|\n+/).some(sentence => sentence.trim() === result.trim());
 }
 
+/** For physical effects, only a unique, complete assertion can be cited. A
+ * substring after a comma, colon or opening quote loses its governing clause. */
+export function assertedEvidence(spoken:string, quote:string) {
+  const start = spoken.indexOf(quote);
+  if (!quote || start < 0 || start !== spoken.lastIndexOf(quote)) return false;
+  const before = spoken.slice(0,start).trimEnd(), after = spoken.slice(start+quote.length);
+  if (before && !/[.!?]$/.test(before)) return false;
+  if (after && !/^(?:[.!?](?:\s|$)|\s)/.test(after)) return false;
+  if (after && !/[.!?]$/.test(quote) && !/^[.!?]/.test(after)) return false;
+  const lead = before.split(/(?<=[.!?])\s+/).at(-1) ?? "";
+  return !nonEvent(`${lead} ${quote}`) && !/^(?:\s*(?:but|however|instead)\b)/i.test(after);
+}
+
+export const nonEvent = (text:string) =>
+  /\b(?:prediction|hypothetical|rehearsal|painting|script|suppose|imagin\w*|pretend\w*|vision|dream|illustration|simulation|fantasy|depicts?|foresees?)\b/i.test(text);
+
 export function confirmsVerb(intent: string, quote: string, actor?: string) {
   const { verb, object } = interpret(actionKey(intent));
   if (!verb || thwarted(quote)) return false;
@@ -125,7 +141,7 @@ export function confirmsVerb(intent: string, quote: string, actor?: string) {
 }
 
 export function causalResult(intent: string, quote: string, objective: { commands: string[]; result: string }, actor?: string) {
-  if (!matchesAction(intent, objective.commands) || !witnessedResult(quote, objective.result)) return false;
+  if (!matchesAction(intent, objective.commands) || !witnessedResult(quote, objective.result) || nonEvent(quote)) return false;
   const cause = quote.slice(0, quote.indexOf(objective.result));
   // A shared result does not make different controls interchangeable.
   // Require an asserted, independent clause. Stripping the lead-in would turn
@@ -138,16 +154,25 @@ export function causalResult(intent: string, quote: string, objective: { command
   return !!subject.length && subject.every((word,i) => line[i] === word) &&
     verbs.some(v => [v+"s",v+"es",v+"d",v+"ed"].includes(line[subject.length])) &&
     !/\b(?:dream|vision|imagines?|pretends?|before|unless|hypothetically|would|almost|nearly|halfway|fails?|breaks?|snaps?)\b/i.test(assertion) &&
+    actionKey(`${verb} ${line.slice(subject.length+1).join(" ")}`) === actionKey(intent) &&
     confirmsVerb(intent, assertion, actor ?? subject.join(" "));
 }
 
-export function inspectionResult(intent: string, quote: string) {
+export function inspectionResult(intent: string, quote: string): boolean {
   if (!/^(?:inspect|investigate|check|examine|search|study|read|look)$/.test(interpret(intent).verb)) return true;
   const target = command(intent).replace(/^\w+ (?:at |under |inside |over |around )?/,"").split(/ (?:for|with|and|to|before) /)[0];
   const subject = words(target).at(-1);
   const evidence = command(quote);
   const modifier = target.match(/\b(north|south|west|east|left|right|middle|upper|lower|first|second|third|red|blue|green|silver|gold|brass|emergency|ordinary)\b/);
-  if (modifier && !` ${evidence} `.includes(` ${target} `)) return false;
+  if (modifier) {
+    const relevant = quote.split(/(?<=[.!?;])\s+|,\s*(?:but|while|whereas)\s+/i)
+      .filter(line => ` ${command(line)} `.includes(` ${target} `));
+    if (!relevant.length) return false;
+    // Do not borrow a different door's condition from the next sentence.
+    if (relevant.join(" ") !== quote) return relevant.some(line => inspectionResult(intent,line));
+    if (words(quote).filter(w => w === subject).length > 1 &&
+        words(quote).some(w => w !== modifier[0] && /^(north|south|west|east|left|right|middle|upper|lower|first|second|third)$/.test(w))) return false;
+  }
   if (subject && /^(?:inspect|examine|check|study|read) [\p{L} -]+$/u.test(command(intent)) &&
       !interpret(intent).clarify && !/\b(?:it|them|this|that|here|around)\b/.test(target)) {
     const mentions = ` ${evidence} `.includes(` ${subject} `);

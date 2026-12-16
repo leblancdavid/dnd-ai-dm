@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { lifeAtZero } from "@dnd/rules-engine";
-import { command, words } from "./story-intent";
+import { command, interpret, matchesAction } from "./story-intent";
 
 type Challenge = NonNullable<CampaignPlan["mainStory"]["milestones"][number]["skillChallenges"]>[number];
 
@@ -14,26 +14,36 @@ export function challengeArea(plan:CampaignPlan, fallback:string, challenge:Chal
   return matches.length > 1 ? undefined : matches[0]?.id ?? fallback;
 }
 
+/** Bind at roll time. A successful roll of the same skill is not authority
+ * to grant an unrelated discovery, even on the same object. */
+export function challengeId(plan:CampaignPlan, area:string, text:string, check:Challenge["check"]) {
+  const choices = plan.mainStory.milestones.flatMap((m,i) => m.skillChallenges?.flatMap((c,j) => {
+    if (challengeArea(plan,m.areaId,c) !== area || c.check.skill !== check.skill || c.check.dc !== check.dc) return [];
+    const exact = text.trim() === c.trigger.trim();
+    if (!exact && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
+    return [`check:${i}:${j}`];
+  }) ?? []);
+  return choices.length === 1 ? choices[0] : null;
+}
+
 export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCheckRound["actions"], rolls:SkillCheckRound["results"]) {
   return rolls.flatMap(roll => {
     const action = actions.find(a => a.playerId === roll.playerId);
     if (!action || roll.success === undefined) return [];
-    const terms = new Set(words(action.text).filter(w => w.length > 3 && !/^(this|that|with|from|what|look|find|help|check|inspect|examine|open|gently|about|into|without)$/.test(w)));
-    const choices = plan.mainStory.milestones.flatMap((m,i) => m.skillChallenges?.flatMap((c,j) =>
-      c.check.skill === roll.skill && challengeArea(plan,m.areaId,c) === area &&
-      (action.plannedCheck?.reason === c.check.reason || words(c.check.reason).some(w => terms.has(w)) &&
-        words(c.trigger).some(w => terms.has(w))) ? [{c,id:`check:${i}:${j}`}] : []) ?? []);
-    if (choices.length !== 1) return [];
-    const {c,id} = choices[0];
+    const id = roll.challengeId === undefined && action.plannedCheck
+      ? challengeId(plan,area,action.text,action.plannedCheck) : roll.challengeId;
+    if (!id) return [];
+    const [,i,j] = id.split(":");
+    const c = plan.mainStory.milestones[Number(i)]?.skillChallenges?.[Number(j)];
+    if (!c || roll.skill !== c.check.skill || id !== challengeId(plan,area,action.text,c.check)) return [];
     return [{id,playerId:roll.playerId, consequence:roll.success ? c.success : c.setback,
-      areaId:c.coverAt ?? area, cover:!!c.coverAt && roll.success}];
+      areaId:c.coverAt ?? area, cover:!!c.coverAt && roll.success, success:roll.success}];
   });
 }
 
 export function saveBenefits(plan:CampaignPlan, memory:NarrativeMemory, area:string, round:SkillCheckRound, witnesses:string[]) {
   for (const benefit of preparedBenefits(plan,area,round.actions,round.results)) {
-    if (memory.benefits?.some(b => b.id === benefit.id) ||
-        !round.results.some(r => r.playerId === benefit.playerId && r.success)) continue;
+    if (!benefit.success || !witnesses.includes(benefit.playerId) || memory.benefits?.some(b => b.id === benefit.id)) continue;
     const {id,areaId,consequence,cover} = benefit;
     (memory.benefits ??= []).push({id,areaId,consequence,cover,spent:false,witnesses});
   }
@@ -45,5 +55,5 @@ export function availableCover(memory:NarrativeMemory | undefined, area:string |
 }
 
 export function heroStatus(hero:Character) {
-  return hero.hp > 0 ? "standing" : lifeAtZero(hero)?.status ?? "unconscious";
+  return hero.hp > 0 ? hero.supplies?.contactMadness ? "incapacitated" : "standing" : lifeAtZero(hero)?.status ?? "unconscious";
 }

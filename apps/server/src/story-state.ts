@@ -2,7 +2,7 @@ import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignP
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { command, completed, matchesAction, subjectMatch, thwarted, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
-import { clauses, contestedActions, recordTransfer } from "./story-operations";
+import { clauses, contestedActions, reciprocal, recordTransfer } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
@@ -23,14 +23,19 @@ export function decisionKey(text: string) {
     .match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
 }
 
-export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["outcomes"]) {
-  const disputed = contestedActions(round.actions);
+export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["outcomes"],actors?:string[]) {
+  const disputed = contestedActions(round.actions,actors);
   if (entries?.some(e => disputed.has(e.action) && !["deferred","blocked","abandoned"].includes(e.status)))
     return "Conflicting intentions must be reconciled before either change can take effect.";
   for (const entry of entries ?? []) {
     const action = round.actions[entry.action];
     if (!action) return "Use submitted action indices.";
     const roll = round.results.find((item) => item.playerId === action.playerId);
+    if (actors && ["resolved","success"].includes(entry.status) && round.actions.some((other,j) =>
+      j !== entry.action && (reciprocal(action.text,other.text,actors[entry.action],actors[j]) ||
+        reciprocal(other.text,action.text,actors[j],actors[entry.action])) &&
+      !entries?.some(o => o.action === j && ["resolved","success"].includes(o.status))))
+      return "Confirm both sides of the same handoff together or leave both pending.";
     if (entry.status === "success" && thwarted(entry.quote))
       return "The quoted result describes a setback. Cite the actual success or correct the outcome.";
     if (!roll && action.plannedCheck && entry.status !== "blocked") return "Request the planned skill check first.";
@@ -107,7 +112,7 @@ export function objectiveError(play: CampaignPlay, areaId: string | null | undef
 /** Every entry point, including a correction to a failed journal, uses the same gate. */
 export function endingError(play: CampaignPlay, progress: CampaignProgress, stages: (StoryStage | null)[],
   status: string | undefined, route: number | undefined, evidence: string | undefined, won: boolean,
-  authority?: { host?: string; defeat?: boolean; confirmed?: string }) {
+  authority?: { host?: string; defeat?: boolean; confirmed?: string; staged?:SkillCheckRound }) {
   if (!play.plan || stages.slice(0, -1).some((stage) => stage !== "resolved")) return "Resolve earlier acts before closing the story.";
   if (status !== "completed") {
     if (!status || !["abandoned","partial","failed"].includes(status)) return "Specify the final quest status.";
@@ -128,6 +133,16 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
       return "Choose an eligible route by original index. Resolve its requirements first.";
     if (!evidence || !meaningfulOutcome(evidence) || /\b(?:fails?|failed|trapped|not|never|cannot|unable|remains? (?:closed|shut|locked))\b/i.test(evidence)) return "Quote the observable result of the chosen route.";
     if (selected.objective) {
+      const proof = play.narrative?.finale?.proof;
+      if (proof) {
+        const record = play.narrative?.actions?.find(a => a.actionId === proof.actionId);
+        const staged = authority?.staged?.actions.find(a => a.actionId === proof.actionId);
+        const source = staged ? staged.playerId === proof.playerId && staged.text === proof.intent :
+          record?.playerId === proof.playerId && record.intent === proof.intent && record.evidence === proof.quote &&
+          ["resolved","success"].includes(record.status);
+        if (!source || proof.revision > progress.revision || !causalResult(proof.intent,proof.quote,selected.objective,proof.actor))
+          return "The recorded objective does not match its originating action and result.";
+      }
       if (play.narrative?.finale?.route !== route || play.narrative?.finale?.condition !== selected.objective.condition ||
           !witnessedResult(evidence, selected.objective.result)) return "Resolve the chosen approach in play first, then quote its exact recorded result.";
       return null;
@@ -207,7 +222,7 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
   outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[],
   actors?: string[]) {
   const records = memory.actions ?? [];
-  const contested = contestedActions(round.actions);
+  const contested = contestedActions(round.actions,actors);
   for (const a of round.actions) if (!records.some(r => r.actionId === a.actionId)) withdrawIntent(memory, a.playerId, a.text);
   const current = round.actions.flatMap<Action>(({ playerId, text, actionId }, i) => {
     if (!actionId) return [];
@@ -220,9 +235,18 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     const parts = clauses(text);
     const actor = actors?.[i];
     const resolved = status === "success" || status === "resolved";
-    const steps = parts.length > 1 ? parts.map((part,j) => ({text:part, done:resolved || !!previous?.steps?.[j]?.done ||
-      !!(status === "partial" && result && actor && confirmsVerb(part,result.quote,actor))})) : undefined;
-    if (actor && result && (resolved || steps?.[0].done)) recordTransfer(memory,actor,text,result.quote,witnesses ?? []);
+    let prefix = true;
+    const steps = parts.length > 1 ? parts.map((part,j) => {
+      const done = prefix && (resolved || !!previous?.steps?.[j]?.done ||
+        !!(status === "partial" && result && actor && result.quote.split(/(?<=[.!?;])\s+/)
+          .some(sentence => confirmsVerb(part,sentence,actor))));
+      prefix = done;
+      return {text:part,done};
+    }) : undefined;
+    const receipt = actors && round.actions.some((other,j) => reciprocal(other.text,text,actors[j],actor) &&
+      outcomes?.some(o => o.action === j && ["resolved","success"].includes(o.status)));
+    if (!receipt && actor && result && !previous?.steps?.[0]?.done && (resolved || steps?.[0].done))
+      recordTransfer(memory,actor,text,result.quote,witnesses ?? []);
     return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
       steps, conflict: resolved ? undefined : contested.get(i) ?? previous?.conflict,
       evidence: result?.quote ?? previous?.evidence, check: roll?.summary.slice(0, 400) ?? previous?.check }];

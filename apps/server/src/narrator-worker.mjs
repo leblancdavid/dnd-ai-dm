@@ -27,6 +27,7 @@ function pcmWav(samples, sampleRate) {
 
 parentPort.on("message", async ({ text, voice, warm }) => {
   try {
+    const started = performance.now();
     model ??= KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
       dtype: "q8", device: "cpu",
     }).catch(error => {
@@ -35,6 +36,7 @@ parentPort.on("message", async ({ text, voice, warm }) => {
     });
     const narrator = await model;
     if (warm) return;
+    const ready = performance.now();
     // A small change in cadence separates quoted speech without switching narrators.
     const dialogue = /(?:^|[:,]\s*)[“"]/.test(text.trim());
     const speaker = text.match(/^(\p{Lu}[\p{L}’-]+)(?:\s+\p{Lu}[\p{L}’-]+)?\s+(?:says|asks|calls|whispers|replies|answers)\b/u)?.[1];
@@ -44,7 +46,7 @@ parentPort.on("message", async ({ text, voice, warm }) => {
     const samples = pause ? new Float32Array(audio.audio.length + Math.round(audio.sampling_rate * pause)) : audio.audio;
     if (pause) samples.set(audio.audio);
     const wav = pcmWav(samples, audio.sampling_rate);
-    parentPort.postMessage({ wav }, [wav]);
+    parentPort.postMessage({ wav, modelMs:ready-started, synthesisMs:performance.now()-ready }, [wav]);
   } catch (error) {
     if (warm) return;
     parentPort.postMessage({ error: error instanceof Error ? error.message : String(error) });

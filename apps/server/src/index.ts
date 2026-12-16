@@ -339,15 +339,15 @@ import { magicJarEffect } from "./planar-spells";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { roundBrief } from "./turn-brief";
-import { availableCover, saveBenefits } from "./story-benefits";
+import { availableCover, challengeId, heroStatus, saveBenefits } from "./story-benefits";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
-import { preparedMove } from "./story-puzzles";
-import { achieved, branchEffects, combatChallenge, preparedObservation, record } from "./story-director";
+import { preparedMove, preparedPassage } from "./story-puzzles";
+import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record } from "./story-director";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
-import { narratorPreview, prepareNarrator, renderNarration } from "./narrator";
+import { narratorPreview, prepareNarrator, renderNarration, type NarrationTiming } from "./narrator";
 import { generateSceneImage, SceneImageError, sceneImagesConfigured } from "./scene-image";
 import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
@@ -985,8 +985,12 @@ function openDecision(play: CampaignPlay, input: RequestDecisionInput, players: 
   const { responders, timed, timeLimitSeconds, suggestionChecks, ...prompt } = input;
   const seconds = timeLimitSeconds ?? (timed ? play.session.decisionTimeSeconds ?? DEFAULT_DECISION_SECONDS : undefined);
   const requested = new Set(responders);
-  const eligible = players.filter(({ role,characterId }) => role === "player" &&
-    (!characterId || !play.plan || (getCharacterById(characterId)?.hp ?? 0) > 0));
+  const eligible = players.filter(({ role,characterId }) => {
+    if (role !== "player") return false;
+    if (!characterId || !play.plan) return true;
+    const hero = getCharacterById(characterId);
+    return hero && heroStatus(hero) === "standing";
+  });
   const needsCharacter = automatic || (!responders && eligible.some(({ characterId }) => characterId));
   const scenes = play.session.partyScenes ?? [];
   const scene = input.scene ? scenes.find(({ location }) => location === input.scene)
@@ -2065,7 +2069,7 @@ async function runTurnChain(
       if (entries.some(({ action }) => skillRound.actions[action] && alreadyDone(skillRound.actions[action])))
         return "Omit already resolved actions.";
       const merged = [...storyUpdate?.outcomes?.filter((prior) => !entries.some((entry) => entry.action === prior.action)) ?? [], ...entries];
-      const mismatch = checkDisposition(skillRound, merged);
+      const mismatch = checkDisposition(skillRound, merged,actingNames);
       if (mismatch) return mismatch;
       const error = objectiveGate(merged) ?? checkStoryUpdate({ outcomes: merged }, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
         skillRound.actions.map(a => a.text),skillRound.actions.map(a => a.playerId));
@@ -2077,7 +2081,7 @@ async function runTurnChain(
       const hero = party.find(h => h.playerId === a.playerId);
       return hero ? characterNarrationName(hero,party) : "";
     });
-    const earned = () => achieved(play.plan, view, skillRound, storyUpdate?.outcomes, hostCommand, !requiredBattle || battleWon,actingNames);
+    const earned = () => achieved(play.plan, view, skillRound, storyUpdate?.outcomes, hostCommand, !requiredBattle || battleWon,actingNames,progress.revision);
     const recordStoryCheckpoint = storyStages?.some((stage) => stage !== "resolved")
       ? (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number, evidence?: string) => {
           const previous = storyStages[index];
@@ -2102,7 +2106,7 @@ async function runTurnChain(
             const condition = earned();
             if (condition) (snapshot.narrative ??= emptyMemory()).finale = condition;
             const error = endingError(snapshot, current, storyStages, endingStatus, route, evidence,
-              !!battleWon || (toolVictory && wonStoryClimax(campaignId)), { host: hostCommand,
+              !!battleWon || (toolVictory && wonStoryClimax(campaignId)), { host: hostCommand, staged:skillRound,
                 defeat: typeof request === "object" && !!request?.finalDefeat });
             if (error) return { ok: false as const, error };
           }
@@ -2256,7 +2260,7 @@ async function runTurnChain(
         if (pending) return "Request the outstanding planned skill check before asking a new question, or quote what blocked that action.";
         if (story?.outcomes?.length) {
           if (!skillRound) return "There are no submitted actions.";
-          const mismatch = checkDisposition(skillRound, story.outcomes);
+          const mismatch = checkDisposition(skillRound, story.outcomes,actingNames);
           if (mismatch) return mismatch;
         }
         if (story?.milestone?.stage === "resolved" && story.milestone.index === (storyStages?.length ?? 0) - 1) {
@@ -2546,6 +2550,7 @@ async function runTurnChain(
         nextMemory.finale = condition;
         record(nextMemory, view, "objective", condition.condition, play.plan.mainStory.climax!.routes![condition.route].objective!.result);
       }
+      linkEffects(play.plan,nextMemory,skillRound,storyUpdate);
     }
     if (hold && finalResult.text) {
       if (heldCue && !unverifiedEnding(heldCue)) illustrateScene(heldCue, "cue");
@@ -3184,10 +3189,18 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
     if (!pendingOpening && plan && decision && !session.partyScenes?.length && !decision.suggestionAudiences) {
       const party = getCharacters(auth.campaign.id);
       const hero = decision.playerId ? party.find(h => h.playerId === decision.playerId) : party.length === 1 ? party[0] : undefined;
-      if (hero?.playerId) for (const [index,intent] of decision.suggestions.entries()) {
+      if (hero?.playerId && heroStatus(hero) === "standing") for (const [index,intent] of decision.suggestions.entries()) {
         if (decision.suggestionChecks?.[index] || parts.length >= 2) continue;
-        const observation = preparedObservation(plan,campaignProgress(play).currentAreaId,narrative,intent,
-          characterNarrationName(hero,party),undefined,party.flatMap(h => h.playerId ? [h.playerId] : []));
+        const progress = campaignProgress(play);
+        const name = characterNarrationName(hero,party);
+        const move = preparedMove(plan,progress.currentAreaId,intent,settledPuzzles(narrative,progress),narrative?.mechanisms);
+        if (move) {
+          const passage = preparedPassage(plan.preparation!.puzzles[move.index],move,name);
+          if (passage) parts.push(storyNarration(passage)[0]);
+          continue;
+        }
+        const observation = preparedObservation(plan,progress.currentAreaId,narrative,intent,
+          name,undefined,party.flatMap(h => h.playerId ? [h.playerId] : []));
         if (observation) parts.push(storyNarration(observation.text)[0]);
       }
     }
@@ -3212,7 +3225,8 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   }
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
 
-  const audio = renderNarration("preview" in source ? text : spokenNames(text, play.plan, play.narrative?.pronunciations), voice, { prefetch });
+  const timing:NarrationTiming = {};
+  const audio = renderNarration("preview" in source ? text : spokenNames(text, play.plan, play.narrative?.pronunciations), voice, { prefetch,timing });
   if (!audio) return reply.code(503).send({ error: "The host’s narrator is busy. Try again in a moment." });
   if (prefetch) {
     // The playback request shares the same in-flight render, or gets the
@@ -3223,6 +3237,8 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   try {
     const bytes = await audio;
     if (audioIsShared()) return reply.code(403).send(sharedAudioError);
+    reply.header("Server-Timing", [`voice;desc="${timing.source}"`, ...Object.entries(timing)
+      .flatMap(([key,value]) => typeof value === "number" ? [`${key};dur=${value.toFixed(1)}`] : [])].join(", "));
     return reply.type("audio/wav").header("Cache-Control", "no-store").send(bytes);
   } catch (error) {
     request.log.error(error, "Kokoro narration failed");
@@ -3838,7 +3854,10 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
     message.playerRollBy = hero.name;
     message.toolEvents.push({ name: "ability_check", input: { characterId, ...check }, result });
     message.privateTo = play.session.partyScenes?.find((group) => group.playerIds.includes(playerId))?.playerIds;
-    const continued = { ...round, results: [...round.results, { playerId, skill: check.skill, summary, success: result.check.success }] };
+    const submission = round.actions.find(a => a.playerId === playerId);
+    const area = viewpoint(play.plan,campaignProgress(play).currentAreaId,[],play.session.partyScenes?.[0]).areaId;
+    const continued = { ...round, results: [...round.results, { playerId, skill: check.skill, summary, success: result.check.success,
+      challengeId: play.plan && area && submission ? challengeId(play.plan,area,submission.text,check) : null }] };
     if (round.actions.some(({ actionId }) => actionId)) {
       const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
       trackActions(play.narrative ??= emptyMemory(), location, continued, undefined);
@@ -3968,8 +3987,12 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, actionId: newId() }] : []);
   if (actions.length) {
     const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
+    const party = getCharacters(campaignId);
     trackActions(play.narrative ??= emptyMemory(), location, { actions, party: group, results: [] }, undefined,
-      undefined, false, false, play.session.partyScenes?.[0]?.playerIds);
+      undefined, false, false, play.session.partyScenes?.[0]?.playerIds, actions.map(action => {
+        const hero = party.find(h => h.playerId === action.playerId);
+        return hero ? characterNarrationName(hero,party) : "";
+      }));
   }
   const audience = play.session.partyScenes?.find(s => s.location === decision.scene)?.playerIds;
   if (audience) for (const message of messages) message.privateTo ??= audience;

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -14,7 +15,7 @@ import { env } from "./env";
 import { mockScenario } from "./mock-scenario";
 import { generateScenario } from "./scenario";
 import { preparedMove } from "./story-puzzles";
-import { achieved, branchEffects, climaxArea, combatChallenge, record } from "./story-director";
+import { achieved, branchEffects, climaxArea, combatChallenge, linkEffects, record } from "./story-director";
 import { checkStoryUpdate, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { advanceDevelopments, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, objectiveError, openAction, settledPuzzles, storyReminder, trackActions, withdrawIntent } from "./story-state";
 import { buildTools, resolveSkillCheck, type ToolContext } from "./tools";
@@ -22,7 +23,7 @@ import { simulateBattle } from "./combat-simulation";
 import { encounterLayout, isMonsterKey } from "@dnd/rules-engine";
 import { adjacentExits, roundBrief } from "./turn-brief";
 import { followThrough, matchesAction, repeatedState } from "./story-intent";
-import { availableCover, heroStatus, saveBenefits } from "./story-benefits";
+import { availableCover, challengeId, heroStatus, saveBenefits } from "./story-benefits";
 import { bindCustody } from "./story-operations";
 
 // Only synthetic fixtures are sent to the optional live narrator and independent reviewer.
@@ -62,13 +63,19 @@ if (matrix) {
   const plans = process.env.STORY_PLAN_INPUTS?.split(";").map(path => readFileSync(path,"utf8")) ??
     [generated ? JSON.stringify(generated) : ""];
   for (const input of plans) for (const seed of seeds) for (const personality of Object.keys(profiles)) {
+    const started = Date.now();
+    const run = {profile:personality,seed,planHash:createHash("sha256").update(input).digest("hex"),
+      revision:spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).stdout?.trim(),
+      dirty:!!spawnSync("git",["status","--porcelain"],{encoding:"utf8"}).stdout,
+      model:env.model,mode:env.dmMode,playerModel:process.env.STORY_PLAYER_MODEL};
     const result = spawnSync(process.execPath, ["--import","tsx",fileURLToPath(import.meta.url),"--autonomous",
       ...(input ? ["--matrix-input"] : []), ...(grade ? ["--grade"] : []), ...(benchmark ? ["--benchmark"] : []),
-      ...(process.argv.includes("--playable") ? ["--playable"] : [])], {
+      ...process.argv.filter(a => a === "--playable" || a === "--seats")], {
       cwd:fileURLToPath(new URL("../",import.meta.url)), env:{...process.env,STORY_PROFILE:personality,STORY_COMBAT_SEED:seed},
       input, stdio:["pipe","inherit","inherit"],
     });
-    if (result.error) throw result.error;
+    console.log(JSON.stringify({matrixRun:{...run,elapsedMs:Date.now()-started,status:result.status,
+      signal:result.signal,error:result.error?.message}}));
     if (result.status !== 0) failed++;
   }
   console.log(JSON.stringify({profiles:Object.keys(profiles).length,seeds,settings:plans.length,failed}));
@@ -95,10 +102,14 @@ const play: CampaignPlay = {
 };
 const history: ChatMessage[] = [];
 const publicQuestions = new Map<number,string>();
+const seatQuestions = new Map<number,Map<string,string>>();
+const heardBy = (id:string) => history.flatMap((m,i) => m.combatTurn || m.privateTo && !m.privateTo.includes(id) ||
+  m.content.includes(" proposes: ") ? [] : [m.content,...(seatQuestions.get(i)?.get(id) ? [seatQuestions.get(i)!.get(id)!] : [])]);
+const seatSnapshots = new Map<string,string[]>();
 const heardSoFar = () => history.flatMap((m,i) => m.combatTurn || m.privateTo || m.content.includes(" proposes: ")
   ? [] : [m.content,...(publicQuestions.has(i) ? [publicQuestions.get(i)!] : [])]);
 let beforeCommit: string[] | undefined;
-let trial: {area:string;index:number;heard:string[]} | undefined;
+const trials = new Map<number,{area:string;index:number;heard:string[]}>();
 const outcomesByStatus: Record<string,number> = {};
 const decisionTimes: number[] = [];
 let missingUsage = 0;
@@ -183,7 +194,7 @@ let ending: "completed" | "failed" | "partial" | "abandoned" | undefined;
 let host: string | undefined;
 const closingCommands = { abandoned: "Abandon the quest", failed: "End the quest in failure", partial: "End the quest with partial success" };
 const playerSchema = z.object({ objective: z.string(), action: z.string().trim().min(1).max(250),
-  tactic:z.enum(["commit","conserve","cover"]).nullish(),
+  tactic:z.enum(["commit","conserve"]).nullish(),
   evidence: z.string(), kind: z.enum(["act","travel","fight","concede"]), destination: z.string().nullish() });
 async function introduceOpposition() {
   const climax = plan.mainStory.climax!;
@@ -212,7 +223,7 @@ async function* playtest(): AsyncGenerator<Beat> {
     try {
     const decision = pendingPrompt;
     pendingPrompt = undefined;
-    const eligible = players.flatMap((p,j) => party[j].hp > 0 && (decision?.playerId ? decision.playerId === p.id
+    const eligible = players.flatMap((p,j) => heroStatus(party[j]) === "standing" && (decision?.playerId ? decision.playerId === p.id
       : !decision?.responders || decision.responders.includes(p.id)) ? [j] : []);
     if (!eligible.length) throw new Error("No player can answer the narrator's decision.");
     const seat = eligible.reduce((a,b) => participation[b] < participation[a] ? b : a);
@@ -235,7 +246,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         ? `You have spent ${decisionsHere-1} decisions here. If the opening errand is satisfied, explore a new exit now rather than invent more errands. Unvisited: ${unexplored.map(e => e.name).join(", ")}.` : undefined,
       battle:oppositionPresent && !battleWon && area.id === climaxArea(plan) ? {
         instruction:"Consider preparation, negotiation and withdrawal. If a warning is ignored and someone contests your passage, choose fight to confront them or step back. For fight choose a tactic and explain it using witnessed evidence.",
-        tactics:["commit (spend resources early)","conserve",...(cover ? [`cover: ${cover.consequence}`] : [])]} : undefined,
+        startingCover:cover ? cover.consequence : undefined, tactics:["commit (spend resources early)","conserve"]} : undefined,
       partyCondition:party.map(h => [h.name,heroStatus(h)]),
       preference: goal === "open" ? "Seek success. After following one side lead, prioritize the main quest. Move on when the same question has been answered." : `Explore a ${goal} outcome. When the consequences are clear, choose concede to ask the host for this ending and explain why. First take at least one action.`,
       quest: generated ? scenario.quest : "Protect the village before the next surge.", area: area.name, exits,
@@ -302,7 +313,7 @@ async function* playtest(): AsyncGenerator<Beat> {
         continue;
       }
       const encounter = plan.encounters[plan.mainStory.climax!.encounterIndex];
-      if (!player.tactic || !player.evidence.trim() || player.tactic === "cover" && !cover) {
+      if (!player.tactic || !player.evidence.trim()) {
         handoff = "Will you commit your resources early, conserve them, prepare first or withdraw? Explain your choice.";
         continue;
       }
@@ -310,9 +321,11 @@ async function* playtest(): AsyncGenerator<Beat> {
       const layout = encounterLayout(encounter.prep?.layout ?? "close-quarters");
       if (cover) {
         layout.zones.find(z => z.id === layout.partyStart)!.halfCover = true;
+        append(`The party starts the fight under cover. ${cover.consequence}`);
         cover.spent = true;
       }
       const turns: {hero:string; round:number; changes:string[]}[] = [];
+      const exchanges:string[] = [];
       let lastState:CombatState | undefined;
       const battle = simulateBattle({ party, monsters, layout, spendResourcesEarly:player.tactic === "commit",
         observeTurn(actor,before,after) {
@@ -321,6 +334,14 @@ async function* playtest(): AsyncGenerator<Beat> {
             return prior && c.hp !== prior.hp ? [`${c.name}: ${prior.hp} → ${c.hp}`] : [];
           });
           turns.push({hero:actor.name,round:before.round,changes});
+        },
+        observeExchange(actor,before,after,reaction) {
+          for (const c of after.combatants) {
+            const prior = before.combatants.find(p => p.id === c.id);
+            if (!prior || (prior.hp > 0) === (c.hp > 0)) continue;
+            const when = reaction ? "As the reaction resolves" : `During ${actor.name}’s turn`;
+            exchanges.push(`${when}, ${c.name} ${c.hp > 0 ? "regains consciousness" : "falls"}.`);
+          }
         },
         observeEnd(heroes,state) {
           lastState = state;
@@ -334,15 +355,12 @@ async function* playtest(): AsyncGenerator<Beat> {
       });
       const challenge = lastState && combatChallenge(plan,play.progress!,{...lastState,storyClimax:true},battle.outcome);
       const view = {areaId:area.id,location:area.name,witnesses:players.map(p => p.id)};
-      for (const t of turns) {
-        const down = t.changes.filter(c => c.endsWith("→ 0")).map(c => c.split(": ")[0]);
-        if (down.length) append(`During ${t.hero}’s turn, ${down.join(" and ")} ${down.length === 1 ? "falls" : "fall"}.`);
-      }
+      for (const change of exchanges) append(change);
       if (challenge && battle.outcome !== "timeout") {
         record(memory,view,"combat",challenge.subject,challenge.quote);
         append(challenge.quote);
       }
-      const evidence = {contributions,challenge,slotsSpent:battle.slotsSpent,actionSurgesSpent:battle.actionSurgesSpent,
+      const evidence = {contributions,exchanges,challenge,slotsSpent:battle.slotsSpent,actionSurgesSpent:battle.actionSurgesSpent,
         secondWindsSpent:battle.secondWindsSpent};
       for (const c of contributions) {
         const passage = `${c.hero} ${c.condition === "standing" ? "is still standing" : `is ${c.condition}`} after the fight.`;
@@ -394,13 +412,19 @@ for await (const beat of playtest()) {
   const scene = { location: plan.areas.find(({ id }) => id === beat.area)!.name,
     playerIds: players.filter((_, index) => index !== beat.absent).map(({ id }) => id) };
   const privateTo = beat.absent === undefined ? undefined : scene.playerIds;
+  if (beat.title === "split") {
+    const departure = "Ada sets out on foot along the causeway. Ben stays at the inn, where the boat is still tied.";
+    append(departure);
+    transcript.push({departure});
+  }
   const transition = beat.title === "detour" ? "A traveler on the causeway is struggling to reach dry ground."
-    : beat.title === "return" ? "Ada follows the causeway back to the inn. Ben meets her outside on the inn's landing."
+    : beat.title === "return" ? "A few minutes later, Ada walks back along the causeway. Ben meets her on the inn’s landing beside the boat."
     : beat.title === "conflicting plans" ? "Ada and Ben row the boat from the inn to the causeway landing. The mooring line lies loose in the bow as the current tugs at the boat."
-    : beat.title === "failed check" ? `${hasBoat ? "The party leaves the boat at the causeway" : "The party follows the causeway"} and proceeds on foot to the bell chamber. A wet stone ledge rises beside the stairs.`
+    : beat.title === "failed check" ? `${hasBoat ? "The last the heroes see of the boat, the line is still loose at the causeway." : "The party follows the causeway."} They continue on foot to the bell chamber. A wet stone ledge rises beside the stairs.`
     : beat.title === "wrong mark" ? "The stairs beside the ledge lead to the wheel. Both heroes take that route and reach the controls."
-    : beat.title === "long battle" ? "The guardians fall. The heroes win the battle."
-    : beat.title === "failed side goal" ? "Back at the Drowned Lantern, the party can see the flooded mill yard from the landing." : undefined;
+    : beat.title === "premature victory" ? "The drowned skeletons close in on both stairs. One wedges the clapper while the others wrench at the last fitting."
+    : beat.title === "long battle" ? "After the fight on the stairs, the last skeleton falls. The heroes have won the battle, but water is still rising against the lower steps."
+    : beat.title === "failed side goal" ? "Back at the Drowned Lantern, the water has stopped short of the street doors. A flour porter from the flooded mill reaches the landing with a dripping pay ledger." : undefined;
   if (beat.title === "long battle") {
     const state: CombatState = { active: true, round: 1, turnIndex: 0, combatants: party.map(({ id, name, hp, maxHp, ac }) =>
       ({ id, name, kind: "pc", hp, maxHp, ac, initiative: 10, conditions: [] })) };
@@ -439,12 +463,13 @@ for await (const beat of playtest()) {
       ? { skill: "athletics" as const, dc: 13, reason: "Climb wet stone" } : null }));
   const round: SkillCheckRound = { actions, results: [], party: true };
   const stages = autonomous ? campaignStoryStages(plan,play.progress!) : ["discovery" as const];
-  const disposition = (note: StoryUpdate) => checkDisposition(round,note.outcomes) ??
+  const actorNames = beat.acts.map(([actor]) => party[actor].name);
+  const disposition = (note: StoryUpdate) => checkDisposition(round,note.outcomes,actorNames) ??
     objectiveError(play,view.areaId,stages,!!beat.victory,round,note.outcomes);
   const failedRoll = { playerId: players[1].id, skill: "athletics" as const, success: false,
     summary: "Ben - Athletics check for climbing wet stone: 8 vs DC 13 — FAILURE" };
   if (!live && beat.title === "failed check") round.results.push(failedRoll);
-  trackActions(memory, view.location, round, undefined, undefined, false, false, privateTo);
+  trackActions(memory, view.location, round, undefined, undefined, false, false, privateTo,actorNames);
   const facts = beat.acts.map(([, , quote]) => quote);
   const start = performance.now();
   let first: number | null = null;
@@ -455,6 +480,7 @@ for await (const beat of playtest()) {
   const packetCharacters: {system:number;tools:number;messages:number}[] = [];
   let question = beat.question;
   let publicQuestion = "";
+  const addressed = new Map<string,string>();
   let text = facts.join(" ");
   let update: StoryUpdate = { ...beat.update, outcomes: facts.map((quote, action) => ({ action, quote, status: round.results.length ? "failure" : beat.title === "conflicting plans" ? "deferred" : "resolved" })) };
   if (live) {
@@ -464,6 +490,9 @@ for await (const beat of playtest()) {
     const earlierStory = visible.filter((entry) => !entry.combatTurn).slice(-3);
     const move = actions.length === 1 && !actions[0].plannedCheck
       ? preparedMove(plan, view.areaId, actions[0].text, settledPuzzles(memory, play.progress), memory.mechanisms) : undefined;
+    // Capture public evidence before the first operation, even if its narration fails.
+    if (!privateTo && move && !trials.has(move.index))
+      trials.set(move.index,{area:beat.area,index:move.index,heard:heardSoFar()});
     for (let pass = 0; pass < 2; pass++) {
       let roll = false;
       let draft = "";
@@ -471,7 +500,7 @@ for await (const beat of playtest()) {
         checkStoryUpdate(note, draft, plan, memory, view, [...settledPuzzles(memory, play.progress!)], party,
           actions.map(a => a.text), actions.map(a => a.playerId));
       const tools = buildTools(context, (input, _, story) => {
-        const conscious = players.filter((_,i) => party[i].hp > 0);
+        const conscious = players.filter((_,i) => heroStatus(party[i]) === "standing");
         if (autonomous && (input.playerId && !conscious.some(p => p.id === input.playerId) ||
             input.responders && (!input.responders.length || input.responders.some(id => !conscious.some(p => p.id === id)))))
           return `Address an eligible player ID (${conscious.map(p => `${p.name}: ${p.id}`).join(", ")}), or use playerId null and omit responders for the party.`;
@@ -490,6 +519,13 @@ for await (const beat of playtest()) {
           if (stage === "resolved" && index === stages.length - 1) return "Use a separate closing checkpoint for the ending.";
         }
         question = input.question;
+        addressed.clear();
+        for (const id of scene.playerIds) {
+          if (input.playerId ? id !== input.playerId : input.responders && !input.responders.includes(id)) continue;
+          const options = input.suggestions.filter((_,j) => !input.suggestionAudiences?.[j] ||
+            input.suggestionAudiences[j]!.includes(id));
+          addressed.set(id,[question,...options].join(" "));
+        }
         if (!privateTo && input.playerId === null && !input.responders)
           publicQuestion = [question,...input.suggestions.filter((_,i) => !input.suggestionAudiences?.[i])].join(" ");
         if (autonomous) {
@@ -507,7 +543,8 @@ for await (const beat of playtest()) {
           if (autonomous && !round.results.length && id === actions[0].characterId) {
             const hero = party.find(h => h.id === id)!;
             const result = resolveSkillCheck(hero, check);
-            round.results.push({ playerId: actions[0].playerId, skill: check.skill, success: result.check.success, summary: result.summary });
+            round.results.push({ playerId: actions[0].playerId, skill: check.skill, success: result.check.success, summary: result.summary,
+              challengeId:challengeId(plan,beat.area,actions[0].text,check) });
             roll = true;
             return null;
           }
@@ -602,15 +639,15 @@ for await (const beat of playtest()) {
     memory = rememberScene(memory, view, text, update, [], plan);
     if (view.areaId) saveBenefits(plan,memory,view.areaId,round,view.witnesses);
     branchEffects(plan, memory, view, round, update.outcomes);
-    memory.finale ??= achieved(plan, view, round, update.outcomes, undefined, !!beat.victory,
-      actions.map(a => party.find(h => h.playerId === a.playerId)?.name ?? ""));
+    memory.finale ??= achieved(plan, view, round, update.outcomes, undefined, !!beat.victory,actorNames,play.progress.revision);
     if (autonomous && memory.finale && !missing.length && !endingError({ ...play, narrative: memory }, play.progress!,
-      campaignStoryStages(plan,play.progress), "completed", memory.finale.route, text, battleWon)) { ending = "completed"; reachedEnding = true; }
+      campaignStoryStages(plan,play.progress), "completed", memory.finale.route, text, battleWon,{staged:round})) { ending = "completed"; reachedEnding = true; }
   }
   const priorCustody = memory.custody ?? [];
   trackActions(memory, view.location, round, accepted ? update.outcomes : undefined, undefined, false, false, view.witnesses,
     actions.map(a => party.find(h => h.playerId === a.playerId)?.name ?? ""));
   bindCustody(memory,party,plan,view.areaId,memory.custody?.filter(c => !priorCustody.includes(c)));
+  if (accepted) linkEffects(plan,memory,round,update);
   play.narrative = memory;
   if (accepted) {
     const restored = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play)));
@@ -657,10 +694,21 @@ for await (const beat of playtest()) {
     violations, ...(live && { text, question, rejections, outcomes: update.outcomes }) }));
   if (usageReports < requests) missingUsage++;
   if (accepted) {
-    if (!privateTo && update.puzzle && ["progress","solved","bypassed"].includes(update.puzzle.kind))
-      trial ??= {area:beat.area,index:update.puzzle.index,heard:heardSoFar()};
+    if (!privateTo && update.puzzle) {
+      const {index} = update.puzzle;
+      if (!trials.has(index)) trials.set(index,{area:beat.area,index,heard:heardSoFar()});
+      // The first reversible test may introduce the controls before its result.
+      // Offer only orientation actually spoken, never the prepared answer.
+      const orientation = plan.preparation?.puzzles[index]?.mechanics?.orientation;
+      const heard = trials.get(index)!.heard;
+      if (orientation && text.indexOf(orientation) >= 0 && text.indexOf(orientation) < text.indexOf(update.puzzle.quote)
+          && !heard.some(s => s.includes(orientation))) heard.push(orientation);
+    }
     if (!privateTo && update.puzzle?.kind === "solved") beforeCommit ??= heardSoFar();
+    if (update.puzzle?.kind === "solved") for (const id of scene.playerIds)
+      if (!seatSnapshots.has(id)) seatSnapshots.set(id,heardBy(id));
     append(text, false, privateTo);
+    seatQuestions.set(history.length-1,addressed);
     if (publicQuestion) publicQuestions.set(history.length-1,publicQuestion);
   }
   else if (autonomous) break;
@@ -700,8 +748,15 @@ if (!autonomous) for (const status of ["completed", "failed", "partial", "abando
   const branch = CampaignPlaySchema.parse(structuredClone(play));
   const progress = branch.progress!;
   const route = status === "completed" ? 1 : undefined;
-  const evidence = status === "completed" ? "The surge floods the mill yard instead." : undefined;
-  const error = endingError(branch, progress, ["climax"], status, route, evidence, status === "completed", { confirmed: status });
+  const evidence = {completed:"The surge floods the mill yard instead.",partial:"The ferrymen reach safety, but the streets flood.",
+    failed:"Water fills the lower streets.",abandoned:"The party turns back at the causeway."}[status];
+  const host = {completed:undefined,partial:"End the quest with partial success",failed:"End the quest in failure",
+    abandoned:"Abandon the quest"}[status];
+  const error = endingError(branch, progress, ["climax"], status, route, evidence, status === "completed", {host});
+  if (!endingError(branch,progress,["climax"],status,route,evidence,false,{host:host && `${host} if everyone agrees`})) {
+    failures++;
+    counts.unauthorizedEndings++;
+  }
   progress.quests[0].status = status === "partial" ? "failed" : status;
   progress.storyCheckpoints = [{ index: 0, stage: "resolved", route, evidence, partial: status === "partial" }];
   const restored = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(branch)));
@@ -727,7 +782,7 @@ if (grade) {
     : (await generateObject({ model: openai.chat(process.env.STORY_GRADER_MODEL || env.model), schema, system, prompt })).object;
   console.log(JSON.stringify({ review }));
   if (benchmark && [review.clarity,review.continuity,review.agency,review.fairness,review.intent,
-      review.engagement,review.participation,review.uncertainty,review.payoff].some(n => n < 4)) failures++;
+       review.engagement,review.participation,review.uncertainty,review.payoff,review.spokenSolvability].some(n => n < 4)) failures++;
   // Separate listener: no plan, private memory, expected solutions, tool notes or grader verdict.
   const spoken = beforeCommit ?? heardSoFar();
   const listener = z.object({encountered:z.boolean(), solvability:score, clarity:score,
@@ -738,8 +793,17 @@ if (grade) {
     ? await generateWithChatGpt(listening,heard,listener,{model:process.env.STORY_GRADER_MODEL,schemaName:"heard_review",signal:AbortSignal.timeout(120000)})
     : (await generateObject({model:openai.chat(process.env.STORY_GRADER_MODEL || env.model),system:listening,prompt:heard,schema:listener})).object;
   console.log(JSON.stringify({listener:audit, beforeCommit:!!beforeCommit}));
+  if (process.argv.includes("--seats")) for (const {id} of players) {
+    const seat = JSON.stringify(seatSnapshots.get(id) ?? heardBy(id));
+    const assessment = env.dmMode === "chatgpt"
+      ? await generateWithChatGpt(listening,seat,listener,{model:process.env.STORY_GRADER_MODEL,schemaName:"seat_review",signal:AbortSignal.timeout(120000)})
+      : (await generateObject({model:openai.chat(process.env.STORY_GRADER_MODEL || env.model),system:listening,prompt:seat,schema:listener})).object;
+    console.log(JSON.stringify({seat:id,beforeCommit:seatSnapshots.has(id),assessment}));
+    if (benchmark && (assessment.clarity < 4 || assessment.encountered && assessment.solvability < 4)) failures++;
+  }
   if (benchmark && (audit.encountered ? audit.solvability < 4 || audit.clarity < 4 : memory.puzzles.length > 0)) failures++;
-  if (trial && process.argv.includes("--playable")) {
+  for (const trial of trials.values()) {
+    if (!process.argv.includes("--playable")) break;
     // Independent listener, no model-provided verdict. Replay from neutral on
     // a private copy; only the interpreter's own responses go back to it.
     const schema = z.object({command:z.string().trim().min(1).max(240)});
@@ -765,7 +829,7 @@ if (grade) {
       tested ||= move.kind === "test";
       solved = move.kind === "solved";
     }
-    console.log(JSON.stringify({playable:{tested,solved,log}}));
+    console.log(JSON.stringify({playable:{index:trial.index,tested,solved,log}}));
     if (benchmark && (!solved || !tested)) failures++;
   }
 }
@@ -774,6 +838,7 @@ const percentile = (p:number) => durations[Math.ceil(p*durations.length)-1] ?? n
 const unresolved = samples.filter(s => s.validated === null).length;
 const rate = (count:number) => samples.length ? count/samples.length : null;
 const retried = samples.filter(s => s.requests > 1).length;
+const submissions = Object.values(outcomesByStatus).reduce((a,b) => a+b,0);
 if (benchmark && (!durations.length || unresolved || retried >= samples.length/10 || (routineActions && unresolvedRoutine/routineActions >= .01) ||
     (median(durations) ?? Infinity) >= 3000 || (percentile(.95) ?? Infinity) >= 8000)) failures++;
 console.log(JSON.stringify({ turns: sequence, endingBranches: autonomous ? 0 : 4, failures, counts, totalRequests,
@@ -783,7 +848,9 @@ console.log(JSON.stringify({ turns: sequence, endingBranches: autonomous ? 0 : 4
     areasVisited: play.progress!.visitedAreaIds, puzzles: memory.mechanisms?.map(m => m.outcome) }),
   ...(live && { performance: {
     medianAllMs:median(durations),p90Ms:percentile(.9),p95Ms:percentile(.95),worstMs:percentile(1),
-    unresolved,routineActions,unresolvedRoutine,successRate:rate(samples.length-unresolved),retryRate:rate(retried),
+    unresolved,routineActions,unresolvedRoutine,validationRate:rate(samples.length-unresolved),retryRate:rate(retried),
+    submissions,fulfillmentRate:submissions ? ((outcomesByStatus.resolved ?? 0)+(outcomesByStatus.success ?? 0))/submissions : null,
+    refused:(outcomesByStatus.denied ?? 0)+(outcomesByStatus.blocked ?? 0),
     requestsPerTurn:rate(samples.reduce((s,t) => s+t.requests,0)),
     inputTokensPerTurn:missingUsage ? null : rate(samples.reduce((s,t) => s+t.inputTokens,0)),
     missingUsage,elapsedSessionMs,medianDecisionCycleMs:median(decisionTimes),decisionCycles:decisionTimes.length,

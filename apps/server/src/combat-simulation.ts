@@ -21,6 +21,7 @@ export interface SimulationScenario {
   spendResourcesEarly?: boolean;
   /** Optional story recorder; bulk balance trials do not retain combat logs. */
   observeTurn?: (actor: Combatant, before: CombatState, after: CombatState) => void;
+  observeExchange?: (actor: Combatant, before: CombatState, after: CombatState, reaction:boolean) => void;
   observeEnd?: (party: readonly Character[], state: CombatState) => void;
 }
 
@@ -142,6 +143,7 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
     const active = currentCombatant(combat);
     if (!active || !combat.active) throw new Error("Ongoing simulation has no active combatant.");
     const pending = pendingCombatReaction(combat);
+    const prior = combat;
     if (pending?.kind === "opportunity") {
       const result = opportunities.attack.resolve({ attackerId: pending.targetId, targetId: pending.attackerId });
       if (!result.ok) throw new Error(`Simulation opportunity attack failed: ${result.error}`);
@@ -188,6 +190,7 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
         scenario.observeTurn?.(active,before,combat);
       }
     }
+    scenario.observeExchange?.(active,prior,combat,!!pending);
   }
 
   const outcome = combatOutcome(combat);

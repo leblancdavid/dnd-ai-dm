@@ -57,7 +57,7 @@ type Custody = NonNullable<NarrativeMemory["custody"]>[number];
 export function ambiguousCustody(plan:CampaignPlan,area:string,item:string,memory?:NarrativeMemory) {
   const local = interactions(plan).filter(e => e.area === area && e.id.startsWith("object:") && e.aliases.includes(item));
   const known = memory?.custody?.filter(c => c.item === item) ?? [];
-  return local.length > 1 || known.length > 1 ||
+  return local.length > 1 || known.length > 1 && !known.every(c => c.quantity && c.objectId === known[0].objectId) ||
     !!(local.length && known[0]?.objectId && known[0].objectId !== local[0].id);
 }
 /** Bind newly witnessed changes only. Old saves keep their text labels rather
@@ -94,12 +94,19 @@ export function transfer(text:string) {
     .replace(/^(?:pick up|take hold of) /,"take ").replace(/^hand over /,"hand ");
   const {verb, object, from, destination} = interpret(normalized);
   if ((!inbound.test(verb) && !outbound.test(verb)) || !object) return;
-  const item = object.replace(/^(?:promised|offered|available|some) /,"").replace(/^one of (.+)s$/,"$1");
+  const label = object.replace(/^(?:promised|offered|available) /,"");
+  const count = label.match(/^(one of|one|two|three|four|five|both|[1-9]\d{0,3}) (.+)$/);
+  const counts:Record<string,number> = {"one of":1,one:1,two:2,both:2,three:3,four:4,five:5};
+  const quantity = count ? counts[count[1]] ?? Number(count[1]) : undefined;
+  // Normalize only regular count nouns. Do not strip a final s from a
+  // singular name such as "glass", or conflate an unspecified plural.
+  const item = count && count[1] !== "one" && count[1] !== "1"
+    ? count[2].replace(/(?<![siu])s$/,"") : count?.[2] ?? label;
   if (!item || /^(?:seat|look|step|breath|moment|turn|chance|cover|shelter|care|advice|notice|way|time|action|lead|place|watch|risk|cost|deal|terms|offer|victory|stool|chair|bench|pause|permission|responsibility|position|note of|stock of)\b/.test(item)) return;
   if (verb === "return" && !destination || verb === "keep" && /\b(?:closed|open|intact|safe|quiet|still)$/.test(item)) return;
   const mode: Custody["mode"] = outbound.test(verb) ? "handoff" : verb === "borrow" ? "loan" :
     verb === "carry" ? "carrying" : verb === "hold" ? "control" : verb === "use" ? "use" : "possession";
-  return {item,from,destination,mode,verb};
+  return {item,from,destination,mode,verb,quantity};
 }
 
 const baseVerb: Record<string,string> = { carries:"carry",passes:"pass",owns:"claim" };
@@ -115,20 +122,27 @@ export function receivedFrom(quote:string, actor:string) {
   if (!match || command(match[1]) === command(actor)) return;
   const given = narratedTransfer(match[2],match[3]);
   if (!given || given.destination !== command(actor)) return;
-  return transfer(`${given.verb === "lend" ? "borrow" : given.verb === "sell" ? "buy" : "receive"} ${given.item} from ${match[1]}`);
+  return transfer(`${given.verb === "lend" ? "borrow" : given.verb === "sell" ? "buy" : "receive"} ${given.quantity ?? ""} ${given.item} from ${match[1]}`);
 }
 
 export function permitsTransfer(text:string, observed:ReturnType<typeof transfer>, actor:string, memory?:NarrativeMemory) {
   const wanted = transfer(text);
   if (!wanted || !observed || (wanted.mode === "handoff") !== (observed.mode === "handoff")) return false;
   if ((wanted.mode === "use") !== (observed.mode === "use")) return false;
-  if (wanted.verb !== observed.verb && [wanted.verb, observed.verb].some(v => /^(?:sell|buy|lend|borrow|return|steal)$/.test(v))) return false;
+  if (wanted.verb !== observed.verb && [wanted.verb, observed.verb].some(v => /^(?:give|sell|buy|lend|borrow|return|steal)$/.test(v))) return false;
   if (observed.verb === "claim" && wanted.verb !== "claim") return false;
-  const item = observed.item.replace(/^(?:one|two|three|both) /,"");
-  if (observed.item !== wanted.item && item !== wanted.item && !item.startsWith(`${wanted.item} with `)) return false;
+  if ((wanted.quantity ?? 1) !== (observed.quantity ?? 1)) return false;
+  const item = observed.item;
+  if (item !== wanted.item && !item.startsWith(`${wanted.item} with `)) return false;
   if (wanted.from && observed.from !== wanted.from) return false;
   if (wanted.mode === "handoff" && (!wanted.destination || observed.destination !== wanted.destination)) return false;
-  const prior = memory?.custody?.find(c => c.item === wanted.item);
+  const source = wanted.mode === "handoff" ? command(actor) : observed.from ?? command(actor);
+  const known = memory?.custody?.filter(c => c.item === wanted.item) ?? [];
+  const owned = known.filter(c => c.holder === source);
+  if (known.length && (owned.length !== 1 || (wanted.quantity ?? 1) > (owned[0].quantity ?? 1))) return false;
+  const prior = owned[0];
+  if (prior?.quantity && prior.quantity > (wanted.quantity ?? 1) &&
+      (wanted.mode === "handoff" ? wanted.destination : command(actor)) === source) return false;
   if (prior?.owner && prior.owner !== command(actor) && /^(?:give|sell)$/.test(wanted.verb)) return false;
   if (prior?.owner && wanted.verb === "return" && wanted.destination !== prior.owner) return false;
   if (prior && wanted.mode === "handoff" && prior.holder !== command(actor)) return false;
@@ -161,15 +175,23 @@ export function recordTransfer(memory:NarrativeMemory, actor:string, text:string
   if (!event) return;
   const {request,observed} = event;
   const {item,mode} = request;
-  const prior = memory.custody?.find(c => c.item === item);
+  const source = mode === "handoff" ? command(actor) : observed.from ?? command(actor);
+  const prior = memory.custody?.find(c => c.item === item && c.holder === source);
   const holder = mode === "handoff" ? request.destination : command(actor);
   if (!holder || holder.length > 400) return;
   const previous = mode === "handoff" ? command(actor) : observed.from ?? prior?.holder;
   if (previous && previous.length > 400) return;
   const owner = mode === "loan" ? prior?.owner ?? previous : /^(buy|sell|give)$/.test(request.verb) ? holder :
     request.verb === "lend" ? prior?.owner ?? previous : prior?.owner;
-  memory.custody = [{item,mode,holder,previous,owner,witnesses,quote,objectId:prior?.objectId},
-    ...memory.custody?.filter(c => c.item !== item) ?? []];
+  const moved = request.quantity ?? 1;
+  const remainder = (prior?.quantity ?? 1) - moved;
+  const merge = memory.custody?.find(c => c !== prior && c.item === item && c.holder === holder &&
+    c.owner === owner && c.objectId === prior?.objectId && c.witnesses.length === witnesses.length &&
+    witnesses.every(id => c.witnesses.includes(id)));
+  const quantity = merge ? moved + (merge.quantity ?? 1) : request.quantity ?? (prior?.quantity ? moved : undefined);
+  memory.custody = [{item,mode,holder,previous,owner,witnesses,quote,objectId:prior?.objectId,quantity},
+    ...(prior && remainder > 0 ? [{...prior,quantity:remainder}] : []),
+    ...memory.custody?.filter(c => c !== prior && c !== merge) ?? []];
 }
 
 // Match incompatible operations on a shared target before either can commit.
@@ -181,9 +203,32 @@ const opposites = [
   [/^(take|grab|collect|pocket|claim)$/, /^(take|grab|collect|pocket|claim|keep|protect)$/],
   [/^(pull|press|activate)$/, /^(block|prevent|stop|guard)$/],
 ];
-export function conflict(actions:SkillCheckRound["actions"]) {
+export function reciprocal(giver:string,receiver:string,from?:string,to?:string) {
+  if (!from || !to || command(from) === command(to)) return false;
+  const release = transfer(giver), receipt = transfer(receiver);
+  return !!release && !!receipt && release.item === receipt.item && (release.quantity ?? 1) === (receipt.quantity ?? 1) &&
+    release.destination === command(to) && receipt.from === command(from) &&
+    (/^(give|hand|pass|return|deliver|transfer)$/.test(release.verb) && /^(take|accept|receive|collect)$/.test(receipt.verb) ||
+     release.verb === "lend" && receipt.verb === "borrow" || release.verb === "sell" && receipt.verb === "buy");
+}
+
+export function conflict(actions:SkillCheckRound["actions"],actors?:string[]): string | undefined {
   if (actions.length !== 2 || actions[0].playerId === actions[1].playerId) return;
+  const [leftParts,rightParts] = actions.map(a => clauses(a.text));
+  if (leftParts.length > 1 || rightParts.length > 1) {
+    for (const text of leftParts) for (const other of rightParts) {
+      const target = conflict([{...actions[0],text},{...actions[1],text:other}],actors);
+      if (target) return target;
+    }
+    return;
+  }
   const [a,b] = actions.map(a => interpret(a.text));
+  if (reciprocal(actions[0].text,actions[1].text,actors?.[0],actors?.[1]) ||
+      reciprocal(actions[1].text,actions[0].text,actors?.[1],actors?.[0])) return;
+  const settings = actions.map(({text}) => command(text).match(/^(?:select |choose |(?:move|turn|set) selector to )(north|south|middle)(?: siding)?$/)?.[1]);
+  if (settings[0] && settings[1] && settings[0] !== settings[1]) return "selector";
+  const sockets = actions.map(({text}) => command(text).match(/^(?:place|put|insert|move|set) peg (?:in|into|to) (left|middle|right) socket$/)?.[1]);
+  if (sockets[0] && sockets[1] && sockets[0] !== sockets[1]) return "peg";
   if (a.object === b.object && a.destination && b.destination && a.destination !== b.destination &&
       [a,b].every(o => !o.clarify && /^(turn|set|move|slide|place|insert)$/.test(o.verb))) return a.object;
   if (a.clarify || b.clarify || !opposites.some(([x,y]) =>
@@ -195,10 +240,10 @@ export function conflict(actions:SkillCheckRound["actions"]) {
   return (left.length >= right.length ? left : right).replace(/\b(\w+) s /g,"$1’s ");
 }
 
-export function contestedActions(actions:SkillCheckRound["actions"]) {
+export function contestedActions(actions:SkillCheckRound["actions"],actors?:string[]) {
   const targets = new Map<number,string>();
   for (let i=0;i<actions.length;i++) for (let j=i+1;j<actions.length;j++) {
-    const target = conflict([actions[i],actions[j]]);
+    const target = conflict([actions[i],actions[j]],actors && [actors[i],actors[j]]);
     if (target) {
       targets.set(i,target);
       targets.set(j,target);

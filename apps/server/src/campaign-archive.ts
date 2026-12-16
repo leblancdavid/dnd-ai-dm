@@ -1867,6 +1867,11 @@ export function importCampaign(input: unknown) {
         },
         narrative: archive.play.narrative && {
           ...archive.play.narrative,
+          finale: archive.play.narrative.finale?.proof ? {
+            ...archive.play.narrative.finale,
+            proof: {...archive.play.narrative.finale.proof,
+              playerId:playerIds.get(archive.play.narrative.finale.proof.playerId) ?? archive.play.narrative.finale.proof.playerId},
+          } : archive.play.narrative.finale,
           custody: archive.play.narrative.custody?.map(c => ({...remapWitnesses(c),
             holderId:c.holderId && characterIds.get(c.holderId), ownerId:c.ownerId && characterIds.get(c.ownerId)})),
           benefits: archive.play.narrative.benefits?.map(remapWitnesses),

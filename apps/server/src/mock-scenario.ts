@@ -32,7 +32,8 @@ function withMoves(item: PreparedPuzzle): PreparedPuzzle {
         { at, action: "boat", effect: "test", attempt: "slides the peg to the boat mark.", response: "Water spills over the rim." });
     } else moves.push({ at, action: mechanics.distinguishingTest, effect: "test", response: mechanics.partialFeedback });
     moves.push({ at, action: item.areaId === "bell" ? "Bypass with emergency lever" : item.fallback.slice(0, 80),
-      effect: "bypass", response: mechanics.bypassCost });
+      effect: "bypass", response: mechanics.bypassCost,
+      ...(item.areaId === "bell" && {pendingCommand:"Pull the emergency lever"}) });
   }
   return { ...item, mechanics: { ...mechanics, moves, orientation: orientation[item.areaId],
     proof: item.areaId === "bell" ? { condition: "Fill the pipe without overflow by matching the debris height.",

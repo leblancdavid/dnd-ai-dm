@@ -1,6 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, thwarted, witnessedResult, words } from "./story-intent";
+import { actorMention, causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
@@ -66,15 +66,44 @@ export function climaxArea(plan: CampaignPlan) {
     ?? plan.mainStory.milestones.at(-1)?.areaId;
 }
 
+/** Only a prepared bypass can link a pending effect to a later objective.
+ * Preserve the original evidence and point to the actual fulfilling action. */
+export function linkEffects(plan:CampaignPlan,memory:NarrativeMemory,round:SkillCheckRound|undefined,update?:StoryUpdate) {
+  const puzzle = update?.puzzle;
+  if (round && puzzle?.kind === "bypassed" && puzzle.moves?.length === 1) {
+    const move = plan.preparation?.puzzles[puzzle.index]?.mechanics?.moves?.[puzzle.moves[0]];
+    const pending = update?.outcomes?.filter(o => o.status === "pending-effect" && o.quote.includes(puzzle.quote));
+    const id = pending?.length === 1 && round.actions[pending[0].action]?.actionId;
+    const entry = memory.actions?.find(a => a.actionId === id && a.status === "pending-effect");
+    if (entry && move?.effect === "bypass" && move.pendingCommand) entry.pendingCommand = move.pendingCommand;
+  }
+  const proof = memory.finale?.proof;
+  if (!proof || !round?.actions.some(a => a.actionId === proof.actionId)) return;
+  for (const a of memory.actions ?? []) {
+    if (a.status !== "pending-effect" || !a.pendingCommand || a.playerId !== proof.playerId ||
+        a.conflict || !matches(proof.intent,[a.pendingCommand])) continue;
+    a.fulfilledBy = proof.actionId;
+    a.status = "resolved";
+  }
+}
+
 /** Only exact player commands with confirmed outcomes or explicit host directions can set a terminal condition. */
 export function achieved(plan: CampaignPlan | null, view: View, round: SkillCheckRound | undefined,
-  outcomes: StoryUpdate["outcomes"], host: string | undefined, battleReady: boolean, actors?: string[]) {
+  outcomes: StoryUpdate["outcomes"], host: string | undefined, battleReady: boolean, actors?: string[],revision?:number) {
   if (!plan || !battleReady || view.areaId !== climaxArea(plan)) return;
-  const choices = plan.mainStory.climax?.routes?.flatMap(({ objective }, route) =>
-    objective && ((host && matches(host, objective.commands)) || (round && outcomes?.some(o =>
-      completed(round, o.action, o.status) && matches(round.actions[o.action].text, objective.commands) &&
-        (!actors || !!actors[o.action]) && causalResult(round.actions[o.action].text, o.quote, objective,actors?.[o.action]))))
-      ? [{ route, condition: objective.condition }] : []);
+  const choices = plan.mainStory.climax?.routes?.flatMap(({ objective }, route) => {
+    if (!objective) return [];
+    const sources = round && outcomes?.filter(o => round.actions[o.action] &&
+      completed(round, o.action, o.status) && (!actors || !!actors[o.action]) &&
+      causalResult(round.actions[o.action].text, o.quote, objective,actors?.[o.action]));
+    const source = sources?.length === 1 ? sources[0] : undefined;
+    if (!source && !(host && matches(host, objective.commands))) return [];
+    const action = source && round?.actions[source.action];
+    const actor = source && actors?.[source.action];
+    const proof = action?.actionId && source && actor && revision !== undefined ?
+      {actionId:action.actionId,playerId:action.playerId,actor,revision,intent:action.text,quote:source.quote} : undefined;
+    return [{ route, condition: objective.condition, ...(proof && {proof}) }];
+  });
   if (choices?.length === 1) return choices[0];
 }
 
@@ -148,6 +177,23 @@ export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate,
   for (const o of update.outcomes ?? []) if (o.status === "success" || o.status === "failure" ||
     o.status === "resolved" && /\b(?:helps?|rescues?|saves?|repairs?|comforts?|delivers?|warns?|tends?)\b/i.test(o.quote))
     record(memory, view, "personal", o.status, o.quote);
+}
+
+/** A blocked errand does not remove its recipient. A recorded move, even
+ * one witnessed by another group, supersedes the prepared starting area. */
+export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,submission:string) {
+  return plan.npcs.flatMap((npc,index) => {
+    if (!view.areaId || npc.areaId !== view.areaId ||
+        memory?.relationships?.some(r => r.npc === index && ["location","availability"].includes(r.facet)) ||
+        memory?.world?.some(f => actorMention(f.subject,npc.name) && /\b(location|availability)\b/i.test(f.subject)) ||
+        memory?.developments?.some(d => plan.preparation?.developments?.[d.index]?.npc === index) ||
+        /\b(hidden|missing|absent|concealed|disguised|opposing|dead)\b/i.test(npc.role)) return [];
+    const first = words(npc.name)[0];
+    const names = [command(npc.name)];
+    if (first && plan.npcs.filter(n => words(n.name)[0] === first).length === 1) names.push(first);
+    if (!names.some(name => name && actorMention(submission,name))) return [];
+    return [{index,name:npc.name,names}];
+  });
 }
 
 export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | undefined, view: View, party: Character[], crisis: boolean,

@@ -4,8 +4,8 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
 import { puzzleActionEvidence, puzzleTransition } from "./story-puzzles";
-import { actorMention, subjectMatch, command, thwarted, causalResult, matchesAction, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective } from "./story-intent";
-import { direct } from "./story-director";
+import { actorMention, subjectMatch, command, thwarted, causalResult, matchesAction, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence } from "./story-intent";
+import { direct, localContacts } from "./story-director";
 import { ambiguousCustody, clauses, conflict, narratedTransfer, permitsTransfer, receivedFrom, transfer, transferEvidence } from "./story-operations";
 
 const quote = z.string().trim().min(1).max(400);
@@ -213,16 +213,21 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     const hero = party.find(h => h.playerId && h.playerId === actorIds[entry.action]);
     const actor = hero && characterNarrationName(hero, party);
     const request = transfer(intent);
+    if ((route || request && request.mode !== "use" || plan?.preparation?.branches?.some(b => matchesAction(intent,b.commands))) &&
+        !assertedEvidence(spoken,entry.quote))
+      return "Cite the full, unique sentence stating the completed operation, including its context. Do not cite a prediction or a fragment.";
     if (actor && request && request.mode !== "use") {
       const event = transferEvidence(memory,actor,intent,entry.quote);
       if (!event) return "Show the acting hero actually completing the requested transfer, with the correct item, source and recipient. Otherwise record the obstacle.";
       const source = party.find(h => h !== hero &&
-        [command(characterNarrationName(h,party)),command(h.name)].some(name => name === event.observed.from || name === request.from));
+        [command(characterNarrationName(h,party)),command(h.name)].some(name => name === event.observed.from ||
+          name === request.from || event.observed.from?.startsWith(`${name} s `) || event.observed.item.startsWith(`${name} s `)));
       if (event.observed.from && party.some(h => h !== hero && command(h.name).startsWith(`${event.observed.from} `)) && !source)
         return "The source is ambiguous. Use the full name before moving the item.";
       if (source && !intents.some((other,i) => {
         const release = transfer(other);
         return actorIds[i] === source.playerId && release?.mode === "handoff" && release.item === request.item &&
+          (release.quantity ?? 1) === (request.quantity ?? 1) &&
           release.destination === command(actor) && update.outcomes?.some(o => o.action === i && ["success","resolved"].includes(o.status));
       })) return "The other hero must authorize the handoff first. Leave the item with its holder.";
     }
@@ -343,6 +348,13 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   actorIds: (string | undefined)[] = []) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  if (plan && intents.length) for (const contact of localContacts(plan,memory,view,intents.join(" "))) {
+    const line = command(spoken);
+    if (contact.names.some(name => name && new RegExp(`\\b(?:${name} (?:is |was )?(?:absent|not here|not in sight|nowhere to be found)|(?:no sign of|cannot find) ${name}(?! s\\b))\\b`).test(line)) &&
+        !update.npcs?.some(n => n.npc === contact.index && n.facet === "location" &&
+          /\b(leaves|departs|heads|walks|moves|returns)\b/i.test(n.quote)))
+      return `${contact.name} is assigned to this scene. Resolve the interaction here unless an established event moved them. A handoff can fail without removing its recipient.`;
+  }
   for (const entry of update.outcomes ?? []) {
     const intent = intents[entry.action];
     const playerId = actorIds[entry.action];
@@ -361,7 +373,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     if (requested && requested.mode !== "use" && plan && view.areaId && ambiguousCustody(plan,view.areaId,requested.item,memory))
       return "Several objects share that name. Ask which specific item the hero means before changing possession.";
     if ((requested || plan?.mainStory.climax?.routes?.some(r => r.objective && matchesAction(intent,r.objective.commands))) &&
-        (!hero || hero.hp <= 0 || !view.witnesses.includes(playerId)))
+        (!hero || hero.hp <= 0 || hero.supplies?.contactMadness || !view.witnesses.includes(playerId)))
       return "Only a present, conscious actor can complete that operation.";
     if (parts.length > 1 && !puzzle) {
       const tokens = words(entry.quote);
@@ -425,13 +437,13 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     return a.actionId === actionId && openAction(a) && !a.conflict && a.status !== "awaiting-roll" && view.witnesses.includes(a.playerId) &&
       (!a.witnesses || view.witnesses.every(id => a.witnesses!.includes(id))) &&
       (a.location === view.location || a.status === "interrupted") && !!hero && !(hero.hp <= 0) &&
-      finishesRemaining(a,quote,characterNarrationName(hero,party));
+      assertedEvidence(spoken,quote) && finishesRemaining(a,quote,characterNarrationName(hero,party));
   }))) return "Choose an outstanding action in this group and quote its actor and result.";
   if (update.settled?.length) {
     const prior = memory && recallScene(memory, view).scene;
     for (const { index, quote } of update.settled) {
       const line = prior?.deferred?.[index];
-      if (!line) return "Choose an outstanding deferred action.";
+      if (!line || !assertedEvidence(spoken,quote)) return "Choose an outstanding deferred action and cite the complete result.";
       const linked = memory?.actions?.filter(a => a.status === "deferred" && a.evidence === line && a.location === view.location) ?? [];
       if (!linked.length || linked.some(a => {
         const hero = party.find(h => h.playerId === a.playerId);
@@ -476,10 +488,12 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     if (puzzle.kind !== "clue" && (actorIds.length || update.outcomes?.length)) {
       const eligible = update.outcomes?.filter(o => {
         const hero = party.find(h => h.playerId && h.playerId === actorIds[o.action]);
-        if (!intents[o.action] || (actorIds.length && (!hero || hero.hp <= 0 || !view.witnesses.includes(actorIds[o.action]!)))) return false;
+        if (!intents[o.action] || (actorIds.length && (!hero || hero.hp <= 0 || hero.supplies?.contactMadness || !view.witnesses.includes(actorIds[o.action]!)))) return false;
         if (!["resolved","success"].includes(o.status) && !(o.status === "pending-effect" && puzzle.kind === "bypassed")) return false;
         if (hero && !actorMention(o.quote,characterNarrationName(hero,party))) return false;
-        return (!hero || puzzleActionEvidence(prepared,puzzle,characterNarrationName(hero,party),o.quote)) &&
+        if (hero && puzzle.moves?.length && !o.quote.includes(puzzle.quote) &&
+            !assertedEvidence(spoken,`${o.quote} ${puzzle.quote}`)) return false;
+        return (!hero || assertedEvidence(spoken,o.quote) && puzzleActionEvidence(prepared,puzzle,characterNarrationName(hero,party),o.quote)) &&
           !puzzleTransition(prepared,physical?.completedSteps ?? 0,{...puzzle},[intents[o.action]]);
       }) ?? [];
       if (eligible.length !== 1) return "Bind the physical response to exactly one present hero's completed action. Do not move controls on a blocked or deferred action.";
@@ -574,7 +588,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
         : Math.min(2, (previous?.testsSinceProgress ?? 0) + Number(event.kind === "test")),
       hint: event.hint ?? previous?.hint,
     };
-    const lastMove = plan?.preparation?.puzzles[event.index]?.mechanics?.moves?.[event.moves?.at(-1) ?? -1];
+    const lastMove = plan?.preparation?.puzzles[event.index]?.mechanics?.moves?.[event.moves?.at(event.kind === "test" ? 0 : -1) ?? -1];
     if (event.kind === "progress" || event.kind === "solved" || event.kind === "bypassed" || event.kind === "test" && lastMove) {
       const prior = memory?.mechanisms?.find(({ index }) => index === event.index);
       const done = prior?.completedSteps ?? 0;

@@ -4,7 +4,8 @@ import type { NarratorVoice } from "@dnd/shared";
 export const narratorPreview = "The lantern flickers. Beyond the ruined archway, someone whispers, “You came back.”";
 
 let renderer: Worker | undefined;
-type RenderResult = { wav: ArrayBuffer } | { error: string };
+type RenderResult = { wav: ArrayBuffer; modelMs:number; synthesisMs:number } | { error: string };
+export type NarrationTiming = {source?:"cache"|"shared"|"render"; queueMs?:number; modelMs?:number; synthesisMs?:number};
 
 function startRenderer(): Worker {
   const worker = new Worker(new URL("./narrator-worker.mjs", import.meta.url), { execArgv: [] });
@@ -24,7 +25,7 @@ export function prepareNarrator() {
   renderer.postMessage({ warm: true });
 }
 
-function renderOnWorker(text: string, voice: NarratorVoice): Promise<Buffer> {
+function renderOnWorker(text: string, voice: NarratorVoice, timing:NarrationTiming): Promise<Buffer> {
   const worker = renderer ??= startRenderer();
   worker.ref();
   return new Promise((resolve, reject) => {
@@ -44,7 +45,11 @@ function renderOnWorker(text: string, voice: NarratorVoice): Promise<Buffer> {
     function receive(result: RenderResult) {
       cleanup();
       if ("error" in result) reject(new Error(result.error));
-      else resolve(Buffer.from(result.wav));
+      else {
+        timing.modelMs = result.modelMs;
+        timing.synthesisMs = result.synthesisMs;
+        resolve(Buffer.from(result.wav));
+      }
     }
     worker.once("message", receive);
     worker.once("error", fail);
@@ -54,7 +59,7 @@ function renderOnWorker(text: string, voice: NarratorVoice): Promise<Buffer> {
 }
 
 const cached = new Map<string, Buffer>();
-const pending = new Map<string, { audio: Promise<Buffer>; prefetch: boolean; render: () => Promise<void> }>();
+const pending = new Map<string, { audio: Promise<Buffer>; prefetch: boolean; render: () => Promise<void>; timing:NarrationTiming }>();
 let rendering = false;
 
 async function drainNarration(): Promise<void> {
@@ -74,10 +79,12 @@ async function drainNarration(): Promise<void> {
   rendering = false;
 }
 
-export function renderNarration(text: string, voice: NarratorVoice, { prefetch = false } = {}): Promise<Buffer> | null {
+export function renderNarration(text: string, voice: NarratorVoice,
+  { prefetch = false, timing = {} }: {prefetch?:boolean; timing?:NarrationTiming} = {}): Promise<Buffer> | null {
   const key = `${voice}:${text}`;
   const ready = cached.get(key);
   if (ready) {
+    timing.source = "cache";
     cached.delete(key);
     cached.set(key, ready);
     return Promise.resolve(ready);
@@ -86,16 +93,22 @@ export function renderNarration(text: string, voice: NarratorVoice, { prefetch =
   if (existing) {
     // A clip being prefetched may now be the one a listener is waiting for.
     if (!prefetch) existing.prefetch = false;
-    return existing.audio;
+    return existing.audio.then(bytes => {
+      Object.assign(timing,existing.timing,{source:"shared"});
+      return bytes;
+    });
   }
   // Leave room for playback when several browsers or voices are warming clips.
   if (pending.size >= (prefetch ? 6 : 12)) return null;
 
   let render!: () => Promise<void>;
+  const enqueued = performance.now();
+  timing.source = "render";
   const audio = new Promise<Buffer>((resolve, reject) => {
     render = async () => {
       try {
-        const wav = await renderOnWorker(text, voice);
+        timing.queueMs = performance.now()-enqueued;
+        const wav = await renderOnWorker(text, voice,timing);
         cached.set(key, wav);
         const oldest = cached.keys().next().value;
         if (cached.size > 32 && oldest !== undefined) cached.delete(oldest);
@@ -105,7 +118,7 @@ export function renderNarration(text: string, voice: NarratorVoice, { prefetch =
       }
     };
   });
-  pending.set(key, { audio, prefetch, render });
+  pending.set(key, { audio, prefetch, render, timing });
   if (!rendering) void drainNarration();
   return audio;
 }

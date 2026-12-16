@@ -68,6 +68,7 @@ export const CAMPAIGN_SCOPE = {
 
 const monsterRoster = z.array(key).max(6);
 const skillChallenges = z.array(z.object({
+  commands: z.array(detail).min(1).max(5).optional().describe("Explicit player actions that attempt this particular check, without conditions."),
   coverAt: key.optional().describe("Area ID where success grants a sheltered approach for one encounter. Omit unless explicitly earned."),
   areaId: key.optional().describe("Where the check occurs, which may differ from the milestone area."),
   trigger: detail.describe("The situation and hero's approach that make this check relevant."),
@@ -127,6 +128,8 @@ const puzzle = z.object({
       at: z.number().int().min(0).max(3), action: key, response: z.string().trim().min(3).max(180),
       attempt: z.string().trim().min(4).max(120).optional().describe("Reversible test only: present-tense verb phrase following a hero name, no result."),
       effect: z.enum(["advance", "test", "reset", "bypass"]),
+      pendingCommand: detail.optional().describe("For a bypass that defers its effect, exact later objective command that fulfills this commitment."),
+      demonstration: detail.optional().describe("For a reversible socket preview only: spoken result of pulling the handle at this setting, including free reset."),
     })).min(2).max(12).optional(),
     steps: z.array(z.string().trim().min(1).max(140)).min(1).max(4).optional(),
     rule: detail, misconception: detail, distinguishingTest: detail, partialFeedback: detail,
@@ -478,7 +481,8 @@ const SkillCheckRoundSchema = z.object({
     text: z.string().min(1).max(2000),
     plannedCheck: PlannedSkillCheckSchema.nullable().optional(),
   })).min(1),
-  results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string(), success: z.boolean().optional() })),
+  results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string(), success: z.boolean().optional(),
+    challengeId: key.nullable().optional() })),
   party: z.boolean(),
   followers: z.array(DecisionFollowSchema).optional(),
 });
@@ -1397,6 +1401,7 @@ const narrativeMemory = z.object({
     id:key, areaId:key, witnesses:z.array(key), consequence:detail, cover:z.boolean(), spent:z.boolean(),
   })).optional(),
   custody: z.array(z.object({
+    quantity:z.number().int().positive().optional(),
     holderId:key.optional(), ownerId:key.optional(), objectId:memoryLine.optional(),
     item: z.string().min(1).max(2000), holder: memoryLine, previous: memoryLine.optional(),
     owner: memoryLine.optional(), mode: z.enum(["possession","loan","carrying","control","use","handoff"]),
@@ -1405,13 +1410,17 @@ const narrativeMemory = z.object({
   commitments: z.array(z.object({ subject: key, playerId: key, witnesses: z.array(key),
     phase: z.enum(["accepted","dispatched","fulfilled","failed"]), quote: memoryLine })).optional(),
   branchResults: z.array(z.object({ subject: key, outcome: z.enum(["success","failure","delay","negotiation","detour"]) })).optional(),
-  finale: z.object({ route: entryIndex, condition: key }).optional(),
+  finale: z.object({ route: entryIndex, condition: key, proof: z.object({
+    actionId:key, playerId:key, actor:memoryLine, revision:z.number().int().nonnegative(),
+    intent:z.string().min(1).max(2000), quote:memoryLine,
+  }).optional() }).optional(),
   ledger: z.array(z.object({ subject: key, quote: memoryLine, witnesses: z.array(key), areaId: key.optional(),
     kind: z.enum(["branch", "combat", "choice", "discovery", "deduction", "personal", "obligation", "objective"]) })).optional(),
   pace: z.array(z.object({ witnesses: z.array(key), beat: key, streak: z.number().int().positive() })).optional(),
   actions: z.array(z.object({
     actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine, witnesses: z.array(key).optional(),
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
+    pendingCommand: detail.optional(), fulfilledBy:key.optional(),
     conflict: z.string().max(2000).optional(),
     steps: z.array(z.object({ text: z.string().max(2000), done: z.boolean() })).max(6).optional(),
   })).optional(),

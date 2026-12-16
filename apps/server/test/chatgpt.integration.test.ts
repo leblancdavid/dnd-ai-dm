@@ -111,7 +111,12 @@ test("a prepared inspection and eligible post-battle command open validated deci
     {at:0,action:"Place peg in middle socket",effect:"advance",response:"The peg sits in the middle socket."},
     {at:1,action:"Pull handle",effect:"advance",response:"The strip glows green and the shutter clicks open."},
   ];
-  for (const text of ["Place the peg in the middle socket.","Pull the practice shutter handle."]) {
+  for (const text of ["Place the peg in the middle socket.","Pull the practice shutter handle.",
+    "Place the peg in the middle socket and pull the handle."]) {
+    if (text.includes(" and ")) {
+      assert.equal(memory.mechanisms?.[0].outcome,"solved");
+      memory = emptyMemory();
+    }
     draft = "";
     actions[0].text = text;
     const result = await runDmTurn({context,history:[],plan,tools,memory,localCheck:true,skillActions:actions,
@@ -467,6 +472,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, /## Story framework\n/);
           if (alternateEnding) {
             const { status, text, epilogue } = alternateEnding;
+            const rejection = body.input.find((item:{call_id?:string;output?:string}) =>
+              item.call_id === `close-${status}` && "output" in item);
+            if (rejection) {
+              assert.match(rejection.output,/confirmed host decision/);
+              return events({type:"response.completed",response:{output:[]}});
+            }
             return events({ type: "response.output_text.delta", delta: `${text}\n\n${epilogue}` },
               { type: "response.completed", response: { output: [{
                 type: "function_call", name: "record_story_checkpoint", call_id: `close-${status}`,
@@ -1295,6 +1306,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     const copy = imported.json<SessionResponse>();
     const headers = { authorization: `Bearer ${copy.token}` };
     alternateEnding = { status, text, epilogue };
+    const conditional = await app.inject({method:"POST",url:"/api/table/actions",headers,
+      payload:{content:`${command} if everyone agrees.`}});
+    assert.equal(conditional.statusCode,202,conditional.body);
+    const rejected = await settled(headers);
+    assert.equal(rejected.play.conclusion,undefined);
+    assert.equal(rejected.play.progress.quests[0].status,"active");
+    assert.ok(!rejected.messages.some(m => m.content.includes(epilogue)));
     const submit = await app.inject({ method: "POST", url: "/api/table/actions", headers, payload: { content: command } });
     assert.equal(submit.statusCode, 202, submit.body);
     const closed = await settled(headers);
