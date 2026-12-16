@@ -1,6 +1,6 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type AreaPlacement, type CampaignDifficulty, type Character, type Combatant, type CombatConcentration, type CombatState, type CombatTurn, type DamageType, type EncounterLayout, type EncounterSurprise, type MonkStrike, type MonsterAilment, type PendingAttackReaction, type PendingCombatReaction, type PendingCounterspell, type SpellArea, type SpellCondition } from "@dnd/shared";
 import type { CounterspellLayer, CounterspellPrompt, DamageReactionContinuation, HeroMissilesCast, TurnDamageContinuation } from "@dnd/shared";
-import { automaticReadyDistance, automaticReadyTrigger, type AutomaticReadyTrigger } from "@dnd/shared";
+import { automaticReadyDistance, automaticReadyTrigger, InitialSaveSpellSchema, type AutomaticReadyTrigger } from "@dnd/shared";
 import { offerDamageEvents, type DamageReactionOffer } from "./spell-reactions";
 import {
   abilityModifier,
@@ -2687,7 +2687,7 @@ export function resolveBattlefieldSpell(
       hp: 1, maxHp: 1, ac: 0, initiative: 0, conditions: [] };
     const eligible = spell.key === "hypnotic_pattern"
       ? (actor: Combatant, ready: CombatState) => canSeeCombatant(ready, actor, pattern, false) : undefined;
-    return resolveConditionSpell(state, source, spell, targets, dc, saveModifier, saveModifier(source, "con"), rng, undefined, originId, eligible);
+    return resolveConditionSpell(state, source, spell, targets, dc, saveModifier, saveModifier(source, "con"), rng, undefined, originId, eligible, findHero, slotLevel);
   }
   const concentration: CombatConcentration | undefined = spell.concentration ? {
     id: randomId(), spell: spell.concentration.spell, targetId: source.id,
@@ -3052,51 +3052,129 @@ export function applySpellCondition(target: Combatant, effect: SpellCondition): 
   };
 }
 
+type InitialCast = NonNullable<SavePrompt["initialSpell"]>;
+
+function initialCheck(state: CombatState, caster: Combatant, target: Combatant, spell: Spell,
+  condition: ReturnType<typeof saveConditionFor>, dc: number, modifier: number) {
+  const ability = spell.saveAbility!;
+  return { ability, dc, reason: spell.name, modifier: modifier + auraOfProtectionBonus(state, target),
+    mode: combatSaveMode(target, ability, "spell", false, condition, true,
+      nimbusSpellAdvantage(target, caster) || dangerSenseAdvantage(state, target, ability)) };
+}
+
+export function pendingInitialSave(state: CombatState, prompt: SavePrompt) {
+  const cast = prompt.initialSpell;
+  if (!cast || !state.active || prompt.danceConcentrationId || prompt.grease || prompt.endTurn || state.turn?.pendingAttack) return null;
+  const caster = currentCombatant(state);
+  const spell = SPELLS[cast.spell];
+  const ability = spell.saveAbility;
+  if (!caster || caster.id !== cast.casterId || caster.withdrawn || !ability || prompt.ability !== ability || prompt.reason !== spell.name ||
+    cast.slotLevel < spell.level || (cast.choice && spell.key !== "blindness_deafness") ||
+    (spell.concentration && caster.concentration) || new Set(cast.targets.map(t => t.id)).size !== cast.targets.length) return null;
+  if (caster.kind === "monster") {
+    const casting = monsterStats(caster)?.spellcasting;
+    if (!casting || !casting.prepared.includes(cast.spell) ||
+      casting.dc !== prompt.dc || cast.targets.length !== 1 || !caster.monsterSlotsUsed?.[cast.slotLevel - 1]) return null;
+  }
+  if (!spell.group && (spell.areaRadiusFeet || spell.directionalArea)) {
+    if (!cast.originId || !state.layout?.zones.some(z => z.id === cast.originId)) return null;
+    const zones = spellAreaZoneIds(state, cast.originId, spell, cast.slotLevel);
+    if (cast.targets.some(entry => !zones.includes(state.combatants.find(t => t.id === entry.id)?.zoneId ?? ""))) return null;
+  } else if (cast.originId !== undefined || cast.targets.length > spellTargetCount(spell, 1, cast.slotLevel) ||
+    cast.targets.some(entry => entry.id === caster.id)) return null;
+  const held = prompt.inspired ?? prompt.failed;
+  if (held ? held.dc !== prompt.dc || !validSaveFace(held) : !rollCantripSource(state, prompt.targetId, "resistance")) return null;
+  let check: ReturnType<typeof initialCheck> | undefined;
+  for (const entry of cast.targets) {
+    const target = state.combatants.find(actor => actor.id === entry.id);
+    if (!target || target.withdrawn) return null;
+    if (entry.immune || automaticallyFailsCombatSave(target, ability)) {
+      if (entry.roll) return null;
+    } else if (entry.roll) {
+      if (check || !validSaveFace(entry.roll) || entry.roll.total !== entry.roll.natural + entry.roll.modifier) return null;
+    } else if (!check) {
+      if (target.id !== prompt.targetId || target.kind !== "pc") return null;
+      check = initialCheck(state, caster, target, spell, saveConditionFor(cast.choice ?? spell.condition!.default), prompt.dc, entry.modifier);
+    }
+  }
+  return check ?? null;
+}
+
+function saveConditionFor(condition: SpellCondition["condition"]) {
+  return condition === "hypnotized" || condition === "dancing" || condition === "compelled" ? "charmed" : condition;
+}
+
 export function resolveConditionSpell(
   state: CombatState, caster: Combatant, spell: Spell, targets: Combatant[], dc: number,
   targetSaveModifier: (target: Combatant, ability: Ability) => number, casterConSave: number,
   rng: Rng = defaultRng, choice?: "blinded" | "deafened" | "enlarged" | "reduced",
   originId?: string, eligible?: (target: Combatant, state: CombatState) => boolean,
+  findHero?: DamageReactionOffer["findHero"], slotLevel = spell.level,
 ) {
   const effect = spell.condition;
   const ability = spell.saveAbility;
   if (!effect || (targets.length === 0 && originId === undefined)) return null;
   const condition = choice ?? effect.default;
-  const saveCondition = condition === "hypnotized" || condition === "dancing" || condition === "compelled" ? "charmed" : condition;
-  const expiresRound = effect.rounds === undefined ? undefined : state.round + effect.rounds;
-  const concentration: CombatConcentration | undefined = spell.concentration ? {
-    id: randomId(), spell: spell.concentration.spell, targetId: spell.key === "entangle" ? caster.id : (targets[0]?.id ?? caster.id),
-    expiresRound: state.round + spell.concentration.rounds, saveModifier: casterConSave,
-  } : undefined;
-  const ready = concentration ? reconcileSpellConditions({
+  const saveCondition = saveConditionFor(condition);
+  const ready = spell.concentration ? reconcileSpellConditions({
     ...state, combatants: state.combatants.map((actor) => actor.id === caster.id ? { ...actor, concentration: undefined } : actor),
   }) : state;
-  const updates = new Map<string, Combatant>();
-  const results = targets.map(({ id }) => {
+  const entries: InitialCast["targets"] = targets.map(({ id }) => {
     const target = ready.combatants.find((actor) => actor.id === id)!;
     const immune = monsterStats(target)?.conditionImmunities?.includes(saveCondition) ||
       (hasFreedomOfMovement(target) && (condition === "paralyzed" || condition === "restrained")) ||
       (saveCondition === "charmed" && hasCharmImmunity(target, ready)) ||
       ((saveCondition === "charmed" || condition === "frightened") && protectedFromCreature(ready, target, caster)) ||
       (condition === "frightened" && hasFearImmunity(target, ready)) || eligible?.(target, ready) === false;
+    return { id, modifier: ability ? targetSaveModifier(target, ability) : 0, ...(immune && { immune: true as const }) };
+  });
+  const key = findHero && InitialSaveSpellSchema.safeParse(spell.key);
+  const cast: InitialCast | undefined = key?.success ? { spell: key.data, casterId: caster.id, casterSave: casterConSave,
+    slotLevel, originId, choice: choice === "blinded" || choice === "deafened" ? choice : undefined, targets: entries } : undefined;
+  return finishConditionSpell(ready, caster, spell, condition, entries, dc, casterConSave, rng, slotLevel, originId, cast, findHero);
+}
+
+// All targets save against the same pre-effect state. Commit their conditions
+// together so an earlier failure cannot change another target's aura or sight.
+function finishConditionSpell(ready: CombatState, caster: Combatant, spell: Spell, condition: SpellCondition["condition"],
+  entries: InitialCast["targets"], dc: number, casterConSave: number, rng: Rng, slotLevel: number, originId?: string,
+  cast?: InitialCast, findHero?: DamageReactionOffer["findHero"]) {
+  const effect = spell.condition!;
+  const ability = spell.saveAbility;
+  const saveCondition = saveConditionFor(condition);
+  for (const entry of entries) {
+    const target = ready.combatants.find(actor => actor.id === entry.id)!;
+    if (!ability || entry.immune || entry.roll || effect.startingHpLimit !== undefined ||
+      (spell.key === "enlarge_reduce" && target.kind === caster.kind) || automaticallyFailsCombatSave(target, ability)) continue;
+    const hero = cast && target.kind === "pc" ? findHero?.(target.id) : undefined;
+    const { roll, pending } = beginEffectSave(ready, target, hero,
+      initialCheck(ready, caster, target, spell, saveCondition, dc, entry.modifier), { initialSpell: cast }, rng);
+    if (pending) return { state: { ...ready, pendingReaction: pending }, targets: [] };
+    const { natural, discarded, modifier, total, mode } = roll;
+    entry.roll = { natural, discarded, modifier, total, mode };
+  }
+  const expiresRound = effect.rounds === undefined ? undefined : ready.round + effect.rounds;
+  const upcast = slotLevel > spell.level ? { slotLevel } : {};
+  const concentration: CombatConcentration | undefined = spell.concentration ? {
+    id: randomId(), spell: spell.concentration.spell, targetId: spell.key === "entangle" ? caster.id : (entries[0]?.id ?? caster.id),
+    expiresRound: ready.round + spell.concentration.rounds, saveModifier: casterConSave, ...upcast,
+  } : undefined;
+  const updates = new Map<string, Combatant>();
+  const results = entries.map(({ id, immune, modifier: saveModifier, roll }) => {
+    const target = ready.combatants.find(actor => actor.id === id)!;
     const hpLimit = effect.startingHpLimit;
     const overLimit = hpLimit !== undefined && target.hp > hpLimit;
-    const saveModifier = ability ? targetSaveModifier(target, ability) : undefined;
     const saves = ability && !(spell.key === "enlarge_reduce" && target.kind === caster.kind);
-    const rolled = !saves || saveModifier === undefined || immune || hpLimit !== undefined || automaticallyFailsCombatSave(target, ability) ? null :
-      combatSavingThrow(ready, target, { modifier: saveModifier + auraOfProtectionBonus(ready, target),
-         ability, dc, mode: combatSaveMode(target, ability, "spell", false, saveCondition, true,
-           nimbusSpellAdvantage(target, caster) || dangerSenseAdvantage(ready, target, ability)),
-         rng, lucky: hasHalflingLuck(target.lineage) });
+    const rolled = roll ? { ...roll, dc, success: roll.total >= dc } : null;
     const resisted = saves && !immune && hpLimit === undefined ? useLegendaryResistance(target, rolled) : undefined;
     const save = resisted?.save ?? rolled;
     const applied = !immune && !overLimit && !resisted?.success;
     if (resisted?.legendaryResistance) updates.set(id, resisted.target);
     if (applied) {
       const affected = applySpellCondition(target, {
-        sourceId: caster.id, spell: effect.spell, condition, concentrationId: concentration?.id, expiresRound,
+        sourceId: caster.id, spell: effect.spell, condition, concentrationId: concentration?.id, expiresRound, ...upcast,
          ...((!effect.noRepeatSave || effect.spell === "entangle" || effect.spell === "irresistible_dance") && { dc }),
-         ...(!effect.noRepeatSave && { saveModifier }),
+         ...(!effect.noRepeatSave && ability && { saveModifier }),
       });
       updates.set(id, condition === "outlined" ? revealCombatant(affected) : affected);
     }
@@ -3115,8 +3193,28 @@ export function resolveConditionSpell(
   });
   const resolved = { ...ready, combatants };
   const next = originId && spell.areaEffect && concentration
-    ? addSpellArea(resolved, caster, spell, spell.level, originId, concentration.id, dc) : resolved;
+    ? addSpellArea(resolved, caster, spell, slotLevel, originId, concentration.id, dc) : resolved;
   return { state: reconcileSpellConditions(next), targets: results };
+}
+
+export function resumeInitialSave(state: CombatState, hero: Character, prompt: SavePrompt, roll: D20Result,
+  rng: Rng = defaultRng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): TurnAdvanceResult {
+  const initial = prompt.initialSpell!;
+  const { natural, discarded, modifier, total, mode } = roll;
+  const cast = { ...initial, targets: initial.targets.map(entry => entry.id === hero.id
+    ? { ...entry, roll: { natural, discarded, modifier, total, mode } } : { ...entry }) };
+  const caster = state.combatants.find(actor => actor.id === cast.casterId)!;
+  const spell = SPELLS[cast.spell];
+  const result = finishConditionSpell({ ...state, pendingReaction: undefined }, caster, spell, cast.choice ?? spell.condition!.default,
+    cast.targets, prompt.dc, cast.casterSave, rng, cast.slotLevel, cast.originId, cast, offerDamage?.findHero);
+  if (result.state.pendingReaction) return { state: result.state, outcome: "ongoing" };
+  const summary = result.targets.filter(t => !state.combatants.find(actor => actor.id === t.targetId)?.hiding)
+    .map(t => t.summary).join(" ");
+  if (caster.kind !== "monster") return { state: result.state, outcome: "ongoing", reactionLog: summary };
+  const next = resumeDamageStep(result.state, { kind: "after-monster-spell", endTurn: true },
+    rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  return { ...next, reactionLog: [summary, next.log].filter(Boolean).join(" ") };
 }
 
 const protectedCreatureTypes = new Set(["aberration", "celestial", "elemental", "fey", "fiend", "undead"]);
@@ -4728,8 +4826,11 @@ function resolveMonsterSpell(
       combatants: state.combatants.map((actor) => actor.id === source.id ? source : actor),
     };
     const result = resolveConditionSpell(castState, source, spell, [target], casting.dc,
-      (defender, ability) => heroSaveModifier?.(defender, ability) ?? 0, stats.saves?.con ?? 0, rng);
+      (defender, ability) => heroSaveModifier?.(defender, ability) ?? 0, stats.saves?.con ?? 0, rng,
+      undefined, undefined, undefined, offerDamage?.findHero, slotLevel);
     if (!result) return null;
+    if (result.state.pendingReaction) return { state: result.state, outcome: "ongoing", action: null,
+      log: `${caster.name} casts ${spell.name} (level ${slotLevel}). ${target.name} must save.` };
     const [affected] = result.targets;
     return {
       ...resumeDamageStep(result.state, completion, rng, difficulty, heroSaveModifier, offerReaction, offerDamage),

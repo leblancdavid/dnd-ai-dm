@@ -549,7 +549,7 @@ export function pendingEndSave(state: CombatState, prompt: SavePrompt) {
 
 export function beginEffectSave(state: CombatState, actor: Combatant, hero: Character | null | undefined,
   { reason, ability, dc, modifier, mode }: Omit<EndSave, "key">,
-  context: Pick<SavePrompt, "endTurn" | "grease">, rng: Rng) {
+  context: Pick<SavePrompt, "endTurn" | "grease" | "initialSpell">, rng: Rng) {
   const owner = hero?.playerId && hero.id === actor.id && actor.kind === "pc" ? hero : undefined;
   const prompt = (): SavePrompt => ({ kind: "save", id: randomId(), targetId: actor.id, ability, dc, reason, ...context });
   if (owner && rollCantripSource(state, actor.id, "resistance")) return { pending: prompt() };

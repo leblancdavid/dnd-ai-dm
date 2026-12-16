@@ -164,7 +164,7 @@ import {
   dangerSenseAdvantage,
   describeConditionSave,
   describeAcidArrow,
-  conditionSaveName, pendingEndSave, pendingGreaseSave, resumeEndTurnSave, resumeGreaseSave,
+  conditionSaveName, pendingEndSave, pendingGreaseSave, pendingInitialSave, resumeInitialSave, resumeEndTurnSave, resumeGreaseSave,
   reconcileSpellConditions,
   stillnessOptions, savingThrow, saveReroll, spendSaveReroll, hasPoisonImmunity, rollDice,
   combatTurn,
@@ -5558,7 +5558,7 @@ function finishCombatCheck(state: CombatState, skill: InspiredCheck["skill"], ro
 function finishTableEffectSave(campaignId: string, combat: CombatState, next: CombatState, hero: Character,
   pending: Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "save" }>, roll: D20Result,
   message: ChatMessage, spent?: Character | null) {
-  const resume = pending.grease ? resumeGreaseSave : resumeEndTurnSave;
+  const resume = pending.initialSpell ? resumeInitialSave : pending.grease ? resumeGreaseSave : resumeEndTurnSave;
   const advanced = resume(next, spent ?? hero, pending, roll, undefined,
     getCampaignPlay(campaignId).session.difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
   const { state, outcome } = advanced;
@@ -5964,8 +5964,10 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "save") {
-    const effectSave = pending.grease ? pendingGreaseSave(combat, pending, character) : pending.endTurn && pendingEndSave(combat, pending);
-    if ((pending.endTurn || pending.grease) && !effectSave) return reply.code(409).send({ error: "This effect save is no longer pending." });
+    const effectSave = pending.initialSpell ? pendingInitialSave(combat, pending)
+      : pending.grease ? pendingGreaseSave(combat, pending, character) : pending.endTurn && pendingEndSave(combat, pending);
+    if ((pending.initialSpell || pending.endTurn || pending.grease) && !effectSave) return reply.code(409).send({ error: "This effect save is no longer pending." });
+    const saveInput = pending.initialSpell ? { ...pending, initialSpell: undefined } : pending;
     if (pending.danceConcentrationId && !validDanceSave(combat, pending)) {
       return reply.code(409).send({ error: "This attempt to stop dancing is no longer available." });
     }
@@ -5984,7 +5986,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
         : `${character.name} keeps the failed save for ${pending.reason}.`);
       if (save) {
         message.playerRollBy = character.name;
-        message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save.success, feature } }];
+        message.toolEvents = [{ name: "saving_throw", input: saveInput, result: { save, dc, modifier, success: save.success, feature } }];
       }
       const cleared = { ...combat, pendingReaction: undefined };
       if (effectSave) {
@@ -6049,7 +6051,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       (save && auraBonus ? ` Aura of Protection adds ${auraBonus}.` : "");
     const message = dmMessage(campaignId, `${character.name} — ${ABILITY_LABELS[pending.ability]} save for ${pending.reason}: ${result}${bonuses}`);
     if (auth.player.role === "player") message.playerRollBy = character.name;
-    message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save?.success ?? false,
+    message.toolEvents = [{ name: "saving_throw", input: saveInput, result: { save, dc, modifier, success: save?.success ?? false,
       resistance: resistance.roll, inspiration, ...(save && auraBonus && { auraBonus }) } }];
     const feature = save && !save.success && saveReroll(character);
     let next: CombatState = { ...resistance.state, pendingReaction: feature && save ? {

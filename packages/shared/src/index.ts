@@ -819,6 +819,8 @@ const CleansingTouchChoiceSchema = z.object({
   kind: z.literal("cleansing-touch"), targetId: PendingShieldReactionSchema.shape.targetId,
   effect: SpellKeySchema, instance: z.number().int().min(0).max(500),
 });
+export const InitialSaveSpellSchema = z.enum(["faerie_fire", "entangle", "hypnotic_pattern", "fear", "slow", "bane", "compulsion",
+  "blindness_deafness", "hold_person", "hold_monster", "banishment", "hideous_laughter", "phantasmal_killer"]);
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   CleansingTouchChoiceSchema.extend({ id: PendingShieldReactionSchema.shape.id, attackerId: PendingShieldReactionSchema.shape.attackerId }),
   PendingCounterspellSchema,
@@ -866,6 +868,20 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save"),
     danceConcentrationId: z.string().min(1).max(200).optional(),
+    initialSpell: z.object({
+      spell: InitialSaveSpellSchema,
+      casterId: PendingShieldReactionSchema.shape.attackerId,
+      casterSave: z.number().int().min(-30).max(30),
+      slotLevel: z.number().int().min(1).max(9),
+      originId: MovementZoneSchema.optional(),
+      choice: z.enum(["blinded", "deafened"]).optional(),
+      targets: z.array(z.object({
+        id: PendingShieldReactionSchema.shape.targetId,
+        modifier: z.number().int().min(-30).max(30),
+        immune: z.literal(true).optional(),
+        roll: AttackD20Schema.optional(),
+      })).min(1).max(200),
+    }).optional(),
     grease: z.discriminatedUnion("trigger", [
       z.object({ trigger: z.literal("cast") }),
       z.object({ trigger: z.literal("end") }),

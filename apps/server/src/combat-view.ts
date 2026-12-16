@@ -5,8 +5,15 @@ import { divineSenseReadings, monsterStats, partySide } from "@dnd/rules-engine"
 export function playerCombat(combat: CombatState | null, heroId?: string | null): CombatState | null {
   if (!combat) return null;
   if (heroId !== undefined && combat.travel?.some(t => t.characterId === heroId && !t.aware)) return null;
+  const pending = combat.pendingReaction;
   return {
     ...combat,
+    // An unresolved area spell can include hidden creatures and their save bonuses.
+    ...(pending?.kind === "save" && pending.initialSpell && {
+      pendingReaction: { ...pending, initialSpell: {
+        ...pending.initialSpell, casterSave: 0, targets: pending.initialSpell.targets.filter(t => t.id === pending.targetId),
+      } },
+    }),
     storyClimax: undefined,
     storyEncounter: undefined,
     divineSenseReadings: divineSenseReadings(combat, heroId),

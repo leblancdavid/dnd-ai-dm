@@ -180,6 +180,7 @@ export function resolveSpellGroup(
   state: CombatState, caster: Character, spell: Spell, slotLevel: number, targetIds: string[],
   saveModifier: (target: Combatant, ability: Ability) => number, advantage = false, rng: Rng = defaultRng, zoneId?: string,
   condition?: "blinded" | "deafened", missileProtection?: SpellGroupProtection, readied?: true,
+  findHero?: (id: string) => Character | null | undefined,
 ) {
   const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId, readied);
   if (error) return { ok: false as const, error };
@@ -279,12 +280,13 @@ export function resolveSpellGroup(
     };
   }
   if (spell.condition) {
-    const actor = currentCombatant(state)!;
+    const actor = source;
     const dc = spellSaveDC(caster);
     const targets = targetIds.map((id) => state.combatants.find((candidate) => candidate.id === id)!);
     const resolved = dc === null ? null : resolveConditionSpell(state, actor, spell, targets, dc, saveModifier,
       saveModifier(actor, "con"), rng, condition, undefined, spell.key === "compulsion"
-        ? (target) => !combatConditions(target).includes("deafened") && !isSilenced(state, target) && !isSilenced(state, actor) : undefined);
+        ? (target) => !combatConditions(target).includes("deafened") && !isSilenced(state, target) && !isSilenced(state, actor) : undefined,
+      findHero, slotLevel);
     if (!resolved) return { ok: false as const, error: `${spell.name}'s condition could not be applied.` };
     return { ok: true as const, ...resolved, targets: [...stopped, ...resolved.targets], damageRoll: null, healing: null };
   }

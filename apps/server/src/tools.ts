@@ -2476,7 +2476,7 @@ export function buildTools(
              }
            }
             const result = resolveSpellGroup(combat, caster, spell, castLevel, group, saveModifierFor, advantage, ctx.rng, zoneId, condition,
-              missileProtection, released);
+              missileProtection, released, findCharacter);
            if (!result.ok) return fail(result.error);
            const center = zoneId ? combat.layout?.zones.find(({ id }) => id === zoneId)?.name : undefined;
            const blessed = "blessedHealer" in result ? result.blessedHealer ?? 0 : 0;
@@ -2541,18 +2541,18 @@ export function buildTools(
                const intelligence = findCharacter(actor.id)?.abilities.int;
                const stats = monsterStats(actor);
                return intelligence !== undefined ? intelligence > 4 : !stats || !hasLowIntelligence(stats);
-             });
+             }, findCharacter, castLevel);
            if (!effect) return fail(`${spell.name} needs a creature in this encounter.`);
-           return finish(`${caster.name} casts ${spell.name}. ${effect.targets[0].summary}${slotNote}`,
+           return finish(`${caster.name} casts ${spell.name}. ${effect.targets[0]?.summary ?? "Saving throw pending."}${slotNote}`,
              { spell: spell.key, slotLevel: slotUsed, targets: effect.targets }, effect.state);
          }
           if ((spell.key === "haste" || spell.key === "enlarge_reduce" || spell.key === "irresistible_dance" ||
             spell.key === "phantasmal_killer") && combat && target) {
             const source = currentCombatant(combat)!;
             const effect = resolveConditionSpell(combat, source, spell, [findCombatant(target)!], spellSaveDC(caster, spell)!,
-              saveModifierFor, saveModifierFor(source, "con"), ctx.rng, sizeChange);
+              saveModifierFor, saveModifierFor(source, "con"), ctx.rng, sizeChange, undefined, undefined, findCharacter, castLevel);
             if (!effect) return fail(`${spell.name} needs a creature in this encounter.`);
-            return finish(`${caster.name} casts ${spell.name}. ${effect.targets[0].summary}${slotNote}`,
+            return finish(`${caster.name} casts ${spell.name}. ${effect.targets[0]?.summary ?? "Saving throw pending."}${slotNote}`,
               { spell: spell.key, slotLevel: slotUsed, targets: effect.targets }, effect.state);
           }
           if (spell.key === "mirror_image" && combat) {

@@ -4,7 +4,7 @@ import {
   ABILITY_SCORE_MAX,
   abilityCheck,
   abilityModifier,
-  advanceTurn, pendingEndSave, resolveEndTurnConditionSaves, resumeEndTurnSave,
+  advanceTurn, pendingEndSave, resolveEndTurnConditionSaves, resumeEndTurnSave, pendingInitialSave, resumeInitialSave,
   activatePaladinAura, divineSenseReadings, divineSenseRemaining, damageSaveMode, suffersSunlightSensitivity,
   applyAbilityIncrease,
   applyDamage,
@@ -1350,6 +1350,41 @@ describe("Battlefield control spells", () => {
     expect(standUp(laughter.state, laughing)).toBeNull();
     expect(combatConditions(resolveCombatDamage(laughing, 1, false, seq(0, 0.99), "force", laughter.state).target))
       .not.toContain("laughing");
+  });
+
+  it("retains the first area save and creates Entangle terrain once after the last choice", () => {
+    const druid = { ...caster, className: "druid" as const };
+    const ally = { ...character, id: "ally", playerId: "other" };
+    const combat = startCombat({ characters: [druid, ally], monsters: [{ kind: "ogre", count: 1 }], layout, rng: seq(0.99, 0.5, 0) });
+    const [source, target] = combat.combatants;
+    source.concentration = { id: "old", spell: "resistance", targetId: target.id, expiresRound: 9, saveModifier: 2 };
+    target.inspiration = { sides: 8, expiresRound: 71 };
+    const cast = resolveBattlefieldSpell(combat, druid, SPELLS.entangle, 2, "near", () => 1, seq(0.99, 0),
+      undefined, undefined, id => id === druid.id ? druid : ally)!;
+    const prompt = cast.state.pendingReaction;
+    if (prompt?.kind !== "save" || !prompt.inspired || !prompt.initialSpell) throw Error("Missing initial save");
+    expect(prompt.initialSpell.targets[0].roll?.natural).toBe(20);
+    expect(cast.state.combatants[0].concentration).toBeUndefined();
+    expect(cast.state.spellAreas).toBeUndefined();
+    expect(pendingInitialSave(cast.state, prompt)?.ability).toBe("str");
+    expect(pendingInitialSave(cast.state, { ...prompt, initialSpell: { ...prompt.initialSpell, targets:
+      prompt.initialSpell.targets.map(t => ({ ...t, roll: undefined })) } })).toBeNull();
+    const final = resumeInitialSave(cast.state, ally, prompt, prompt.inspired, () => { throw Error("No replay"); });
+    const concentration = final.state.combatants[0].concentration!;
+    expect(final.state.spellAreas).toMatchObject([{ originId: "near", slotLevel: 2, concentrationId: concentration.id }]);
+    expect(final.state.combatants[1].spellConditions).toMatchObject([{ condition: "restrained", dc: prompt.dc, concentrationId: concentration.id }]);
+    expect(final.state.combatants[0].spellConditions).toBeUndefined();
+  });
+
+  it("never offers inspiration to a creature unable to see Hypnotic Pattern", () => {
+    const combat = setup();
+    combat.combatants[0].conditions.push("blinded");
+    combat.combatants[0].inspiration = { sides: 6, expiresRound: 51 };
+    const cast = resolveBattlefieldSpell(combat, caster, SPELLS.hypnotic_pattern, 3, "near", () => 0,
+      () => { throw Error("No save"); }, undefined, undefined, () => caster)!;
+    expect(cast.state.pendingReaction).toBeUndefined();
+    expect(cast.state.combatants[0].inspiration?.sides).toBe(6);
+    expect(cast.state.combatants[0].concentration).toBeUndefined();
   });
 
   it("resumes only the untraveled part of a readied route after a Grease save", () => {

@@ -1357,7 +1357,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 
 async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock",
   setup: (combat: NonNullable<TableState["combat"]>, hero: Character, allies: Character[]) => void, xp = className === "monk" ? 225000 : 300,
-  monster: "ogre" | "bandit" | "giant_constrictor_snake" = "ogre", withAlly = false) {
+  monster: "ogre" | "bandit" | "giant_constrictor_snake" | "cult_fanatic" = "ogre", withAlly = false) {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
@@ -1438,6 +1438,37 @@ test("a recipient sees the carried inspiration die count down on the character s
   await expect(resource).toContainText("d6 · 10 rounds left");
   await advance(1);
   await expect(resource).toHaveCount(0);
+});
+
+test("a monster's initial Hold Person save stays on its turn through reload", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "warlock", (combat, hero) => {
+    combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
+      paths: [{ from: "near", to: "far", feet: 40 }] };
+    const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;
+    const enemy = combat.combatants.find(candidate => candidate.kind === "monster")!;
+    actor.zoneId = "near";
+    enemy.zoneId = "far";
+    enemy.surprised = undefined;
+    actor.inspiration = { sides: 8, expiresRound: combat.round + 90 };
+    actor.concentration = { id: "ward", spell: "resistance", targetId: actor.id, expiresRound: combat.round + 9, saveModifier: 1 };
+  }, 300, "cult_fanatic");
+  await page.getByRole("group", { name: "Turn controls" }).getByRole("button", { name: "End turn" }).click();
+  const details = page.getByRole("region", { name: "Saving throw details" });
+  await expect(details).toContainText("Hold Person · DC 11");
+  await details.getByRole("button", { name: /Resistance/ }).click();
+  const choice = page.getByRole("region", { name: "Inspired saving throw" });
+  await expect(choice).toContainText("Hold Person");
+  const waiting = (await state()).combat!;
+  expect(waiting.combatants[waiting.turnIndex].kind).toBe("monster");
+  await page.reload();
+  await expect(choice).toContainText("Hold Person");
+  expect((await state()).combat!.pendingReaction).toEqual(waiting.pendingReaction);
+  await choice.getByRole("button", { name: "Add Bardic Inspiration (1d8)" }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.id).not.toBe(waiting.turn!.id);
+  const after = (await state()).combat!;
+  expect(after.combatants[after.turnIndex].kind).toBe("pc");
+  expect(after.combatants[after.turnIndex].inspiration).toBeUndefined();
+  expect(after.combatants.find(entry => entry.kind === "monster")!.monsterSlotsUsed).toEqual([0, 1]);
 });
 
 test("a player can keep inspiration on Grease after reload and use it on the following poison save", async ({ page, request }) => {

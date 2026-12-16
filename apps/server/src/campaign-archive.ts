@@ -95,7 +95,7 @@ import { explorationDurationMinutes, explorationTargetError, permanentMajorImage
 import { influenceError, validInfluenceState } from "./influence-spells";
 import { enduringEnchantment } from "./scene-enchantments";
 import { validSceneMagic } from "./scene-magic";
-import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave } from "@dnd/rules-engine";
+import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave, pendingInitialSave, spellSaveDC } from "@dnd/rules-engine";
 import { SummonedCombatantSchema } from "@dnd/shared";
 import { summonProfileOptions, turnsHostile, undeadSummon } from "@dnd/rules-engine";
 import { TimeStopSchema } from "@dnd/shared";
@@ -1035,6 +1035,21 @@ function hasValidLinks(archive: Archive): boolean {
     if (reaction.danceConcentrationId && (!hero?.playerId || !validDanceSave(combat, reaction))) return false;
     if (reaction.endTurn && (!hero?.playerId || !pendingEndSave(combat, reaction))) return false;
     if (reaction.grease && (!hero?.playerId || !pendingGreaseSave(combat, reaction, hero))) return false;
+    if (reaction.initialSpell) {
+      if (!hero?.playerId || !pendingInitialSave(combat, reaction)) return false;
+      const { casterId, spell, slotLevel } = reaction.initialSpell;
+      const source = combat.combatants[combat.turnIndex];
+      if (source?.id !== casterId || (combat.turn?.surgeAction ?? combat.turn?.action) !== "leveled-spell") return false;
+      if (source.kind === "pc") {
+        const caster = charactersById.get(casterId);
+        if (!caster || spellSaveDC(caster, SPELLS[spell]) !== reaction.dc) return false;
+        const known = characterSpells(caster);
+        const paid = caster.slotsUsed[slotLevel - 1] && known.some(s => s.key === spell);
+        const wished = slotLevel === SPELLS[spell].level && caster.slotsUsed[8] &&
+          known.some(s => s.key === "wish") && wishCanDuplicate(SPELLS[spell]);
+        if (!paid && !wished) return false;
+      }
+    }
     if (reaction.inspired) {
       const die = combat.combatants.find(({ id }) => id === reaction.targetId)?.inspiration;
       const { natural, modifier, total } = reaction.inspired;
@@ -1668,6 +1683,12 @@ export function importCampaign(input: unknown) {
            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.danceConcentrationId && {
              danceConcentrationId: concentrationIds.get(archive.combat.pendingReaction.danceConcentrationId)!,
+           }),
+           ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.initialSpell && {
+             initialSpell: { ...archive.combat.pendingReaction.initialSpell,
+               casterId: combatantIds.get(archive.combat.pendingReaction.initialSpell.casterId)!,
+               targets: archive.combat.pendingReaction.initialSpell.targets.map(entry => ({ ...entry, id: combatantIds.get(entry.id)! })),
+             },
            }),
            ...(archive.combat.pendingReaction.kind === "ready-attack" && archive.combat.pendingReaction.hit && {
              hit: { ...archive.combat.pendingReaction.hit, victimId: combatantIds.get(archive.combat.pendingReaction.hit.victimId)! },

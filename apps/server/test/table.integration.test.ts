@@ -6195,6 +6195,106 @@ describe("structured combat", () => {
     assert.equal((await start(host.token)).combat!.combatants.find(actor => actor.kind === "pc")?.inspiration, undefined);
   });
 
+  it("restores a monster's paid Hold Person after Resistance and inspiration, then hands off once", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Ada", "fighter", [], 48000);
+    const dice = [0, 0.99];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "cult_fanatic", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => dice.shift()! });
+    const actor = combat.combatants[1];
+    actor.inspiration = { sides: 8, expiresRound: 101 };
+    actor.concentration = { id: "ward", spell: "resistance", targetId: actor.id, expiresRound: 10, saveModifier: 2 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const current = () => getCombat(host.state.campaign.id)!;
+    const first = current().pendingReaction;
+    assert.ok(first?.kind === "save" && first.initialSpell?.spell === "hold_person");
+    assert.equal(first.dc, 11);
+    assert.deepEqual(current().combatants[0].monsterSlotsUsed, [0, 1]);
+    assert.equal((await react(host.token, first.id, { response: "roll-save", useResistance: true })).status, 403);
+    dice.push(0, 0, 0);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected extra roll"); return dice.shift()!; });
+    assert.equal((await react(token, first.id, { response: "roll-save", useResistance: true })).status, 200);
+    const inspired = current().pendingReaction!;
+    assert.ok(inspired.kind === "save" && inspired.inspired?.natural === 1);
+    assert.equal((await react(token, inspired.id, { response: "inspire-save" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const saved = () => getCombat(copy.state.campaign.id)!;
+    const failed = saved().pendingReaction!;
+    assert.ok(failed.kind === "save" && failed.failed?.natural === 1);
+    assert.equal(failed.initialSpell?.casterId, saved().combatants[0].id);
+    assert.equal(failed.initialSpell?.targets[0].id, saved().combatants[1].id);
+    assert.equal(saved().turnIndex, 0);
+    assert.equal(saved().combatants[1].inspiration, undefined);
+    assert.equal(saved().combatants[1].concentration, undefined);
+    assert.equal((await react(copy.token, failed.id, { response: "reroll-save" })).status, 403);
+    dice.push(0.99);
+    assert.equal((await react(owner, failed.id, { response: "reroll-save" })).status, 200);
+    await settled(owner);
+    assert.equal((await react(owner, failed.id, { response: "reroll-save" })).status, 409);
+    assert.equal(saved().turnIndex, 1);
+    assert.equal(saved().round, 1);
+    assert.equal(saved().pendingReaction, undefined);
+    assert.deepEqual(saved().combatants[0].monsterSlotsUsed, [0, 1]);
+    assert.equal(saved().combatants[0].concentration, undefined);
+    assert.ok(!saved().combatants[1].spellConditions?.length);
+    assert.equal((await table(owner)).characters[0].supplies?.indomitableSpent, 1);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores an upcast Hold Person between heroes and applies the completed saves together", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "wizard", ["hold_person"], 6500);
+    const first = await join("Ren", "fighter", []);
+    const second = await join("Kit", "fighter", []);
+    const dice = [0.99, 0.65, 0.4, 0];
+    const combat = startCombat({ characters: [caster.hero, first.hero, second.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => dice.shift()! });
+    for (const target of combat.combatants.slice(1, 3)) target.inspiration = { sides: 8, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(0, 0.99);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Only two saves"); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", spell: "hold_person", slotLevel: 3, targetIds: [first.hero.id, second.hero.id], turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const pending = getCombat(host.state.campaign.id)!.pendingReaction!;
+    assert.ok(pending.kind === "save" && pending.inspired?.natural === 1);
+    assert.equal((await react(second.token, pending.id, { response: "pass" })).status, 403);
+    assert.equal((await react(first.token, pending.id, { response: "pass" })).status, 200);
+    const view = (await table(second.token)).combat!.pendingReaction!;
+    assert.ok(view.kind === "save" && view.initialSpell);
+    assert.deepEqual(view.initialSpell.targets.map(t => t.id), [second.hero.id]);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const changed = backup.body as { combat: typeof combat };
+    const forged = changed.combat.pendingReaction!;
+    assert.ok(forged.kind === "save" && forged.initialSpell?.targets[0].roll);
+    forged.initialSpell.targets[0].roll.total += 10;
+    assert.equal((await api("POST", "/api/campaigns/import", { body: changed })).status, 400);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Kit");
+    const state = () => getCombat(copy.state.campaign.id)!;
+    const held = state().pendingReaction!;
+    assert.ok(held.kind === "save" && held.inspired?.natural === 20);
+    assert.equal(held.initialSpell?.targets[0].roll?.natural, 1);
+    assert.ok(!state().combatants[1].spellConditions?.length);
+    assert.equal((await react(owner, held.id, { response: "pass" })).status, 200);
+    assert.equal((await react(owner, held.id, { response: "pass" })).status, 409);
+    const [source, paralyzed, free] = state().combatants;
+    assert.equal(source.concentration?.slotLevel, 3);
+    assert.equal(source.concentration?.targetId, paralyzed.id);
+    assert.equal(paralyzed.spellConditions?.[0].concentrationId, source.concentration?.id);
+    assert.equal(paralyzed.spellConditions?.[0].slotLevel, 3);
+    assert.equal(paralyzed.spellConditions?.[0].dc, held.dc);
+    assert.ok(!free.spellConditions?.length);
+    assert.equal(state().turnIndex, 0);
+    assert.equal(copy.state.characters.find(c => c.name === "Ada")!.slotsUsed[2], 1);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores Grease between targets without recasting or revisiting the first save", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const caster = await join("Ada", "wizard", ["grease"]);
