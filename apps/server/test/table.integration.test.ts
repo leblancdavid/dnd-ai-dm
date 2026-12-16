@@ -6080,7 +6080,7 @@ describe("structured combat", () => {
     const { body } = await api("POST", "/api/campaigns", { body: { setting: "A ruined arena", tone: "heroic" } });
     const host = body as SessionResponse;
     await startSession(host.token);
-    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin" | "barbarian", spells: string[], xp = 0) => {
+    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin" | "barbarian" | "rogue", spells: string[], xp = 0) => {
       const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
       const { token } = joined.body as SessionResponse;
       const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
@@ -6091,7 +6091,7 @@ describe("structured combat", () => {
           token: host.token, body: { amount: Math.min(remaining, 100_000) },
         })).status, 200);
       }
-      if (className === "monk" || className === "fighter" || className === "paladin" || className === "barbarian") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
+      if (className === "monk" || className === "fighter" || className === "paladin" || className === "barbarian" || className === "rogue") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
       const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, { token, body: { spells } });
       assert.equal(prepared.status, 200);
       return { token, hero: prepared.body as Character };
@@ -6117,6 +6117,48 @@ describe("structured combat", () => {
     };
     return { host, join, restore, react, reclaim };
   }
+
+  it("reserves Cunning Action and Search separately and restores the inspiration choice before revealing anyone", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Rio", "rogue", [], 300);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("shadowed-ruins"), rng: () => dice.shift() ?? 0 });
+    const [rogue, ogre] = combat.combatants;
+    rogue.zoneId = "middle";
+    rogue.inspiration = { sides: 8, expiresRound: 101 };
+    ogre.hiding = { from: [hero.id], stealth: 10 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (input: object) => api("POST", "/api/table/combat/actions", { token, body: { turnId: combatTurn(combat).id, ...input } });
+    const rolls = [0.9, 0.25, 0.99];
+    t.mock.method(Math, "random", () => { assert.ok(rolls.length); return rolls.shift()!; });
+    assert.equal((await act({ kind: "hide", bonus: true })).status, 200);
+    const held = getCombat(host.state.campaign.id)!;
+    assert.equal(held.turn?.bonusActionUsed, true);
+    assert.equal(held.turn?.action, null);
+    assert.equal(held.combatants[0].hiding, undefined);
+    assert.equal((await act({ kind: "search" })).status, 409);
+    assert.equal((await react(host.token, held.pendingReaction!.id, { response: "pass" })).status, 200);
+    assert.deepEqual(getCombat(host.state.campaign.id)!.combatants[0].hiding?.from, [ogre.id]);
+    assert.equal((await act({ kind: "search" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Rio");
+    const pending = copy.state.combat!.pendingReaction!;
+    assert.equal(pending.kind, "check-inspiration");
+    assert.equal(pending.roll.natural, 6);
+    assert.ok(getCombat(copy.state.campaign.id)!.combatants[1].hiding);
+    const spend = { response: "inspire-check" };
+    assert.equal((await react(copy.token, pending.id, spend)).status, 403);
+    assert.equal((await react(owner, pending.id, spend)).status, 200);
+    assert.equal((await react(owner, pending.id, spend)).status, 409);
+    const after = getCombat(copy.state.campaign.id)!;
+    assert.equal(after.combatants[1].hiding, undefined);
+    assert.equal(after.combatants[0].inspiration, undefined);
+    assert.ok(!after.combatants[0].reactionSpent);
+    assert.equal(after.turn?.action, "other");
+    assert.equal(rolls.length, 0);
+  });
 
   it("restores an inspired spell attack before adjudication and charges its upcast slot exactly once", async (t) => {
     const { host, join, restore, reclaim } = await reactionTable();

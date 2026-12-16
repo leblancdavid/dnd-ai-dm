@@ -823,7 +823,7 @@ export default function TableView({ session, onLeave }: Props) {
     rollCantripSource(combat, pendingReaction.targetId, "resistance"));
   const ownsReaction = reactionTarget?.playerId === state.me.id;
    const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
-     : pendingReaction?.kind === "ray-inspiration" ? "Spend Bardic Inspiration?"
+     : pendingReaction?.kind === "ray-inspiration" || pendingReaction?.kind === "check-inspiration" ? "Spend Bardic Inspiration?"
      : pendingReaction?.kind === "cleansing-touch" ? "Cleansing Touch"
      : pendingReaction?.kind === "counterspell" ? "Counterspell"
      : pendingReaction?.kind === "ready-attack" && pendingReaction.hit ? "Readied attack hits"
@@ -965,7 +965,7 @@ export default function TableView({ session, onLeave }: Props) {
     turnText = ownsReaction ? pendingReaction.kind === "save"
       ? pendingReaction.inspired ? "Choose whether to add Bardic Inspiration."
         : pendingReaction.failed ? "Choose whether to reroll your save." : "Roll your saving throw."
-      : pendingReaction.kind === "ray-inspiration" ? "Choose whether to add Bardic Inspiration to this attack."
+      : pendingReaction.kind === "ray-inspiration" || pendingReaction.kind === "check-inspiration" ? "Choose whether to add Bardic Inspiration to this roll."
       : pendingReaction.kind === "cleansing-touch" ? "Choose whether to accept Cleansing Touch." : "Choose whether to use your reaction."
       : `Waiting for ${reactionTargetLabel ?? "the targeted hero"} to respond.`;
   } else if (pendingAttack) {

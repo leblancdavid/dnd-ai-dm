@@ -229,9 +229,9 @@ import {
   counterspellSlots,
   rollDeathSave,
   rollEncounterLoot,
-  rollCombatHide,
+  applyHideRoll, hidingObservers, rollHeroStealth,
   savingThrowModifier,
-  searchForHidden,
+  applySearchRoll, rollSearchCheck,
   skillCheckModifier,
   SKILL_ABILITY,
   reliableTalentMinimum,
@@ -2281,7 +2281,8 @@ async function runTurnChain(
           return { name: hero ? characterNarrationName(hero, party) : a.name, text: a.text };
         }),
         stagePuzzle: (puzzle, leadIn) => {
-          const error = checkStoryUpdate({ puzzle }, leadIn, play.plan, play.narrative, view, resolvedPuzzles, party, skillActions?.map((a) => a.text));
+          const error = checkStoryUpdate({ puzzle, outcomes: storyUpdate?.outcomes }, [draftText,leadIn].join("\n\n"),
+            play.plan, play.narrative, view, resolvedPuzzles, party, skillActions?.map(a => a.text), skillActions?.map(a => a.playerId));
           if (!error) storyUpdate = { ...storyUpdate, puzzle };
           return error;
         },
@@ -5369,6 +5370,26 @@ app.post("/api/table/combat/ready-trigger", async (request, reply) => {
   return { ok: true };
 });
 
+type StealthCheck = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "check-inspiration" }>;
+
+function finishStealthCheck(state: CombatState, skill: StealthCheck["skill"], roll: StealthCheck["roll"]) {
+  const actor = currentCombatant(state)!;
+  if (skill === "perception") {
+    const search = applySearchRoll(state, actor, roll);
+    const found = search.found;
+    return { state: search.state, result: { roll, foundIds: found.map(({ id }) => id) },
+      summary: `${actor.name} Searches (Perception ${roll.total}) and ${found.length
+        ? `finds ${found.map(({ name }) => name).join(", ")}` : "finds no one"}.` };
+  }
+  const hidden = applyHideRoll(state, actor, roll);
+  const hiddenFrom = hidden?.actor.hiding?.from ?? [];
+  const count = hiddenFrom.length;
+  return { state: { ...state, combatants: state.combatants.map(candidate =>
+    candidate.id === actor.id && hidden ? hidden.actor : candidate) }, result: { roll, hiddenFrom },
+    summary: `${actor.name} tries to Hide (Stealth ${roll.total}) and ${count
+      ? `hides from ${count} ${count === 1 ? "enemy" : "enemies"}` : "fails to hide"}.` };
+}
+
 app.post("/api/table/combat/reactions", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
@@ -5389,6 +5410,30 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       input.smiteSlot === undefined && !input.stunningStrike));
    if (character.playerId !== auth.player.id && !hostResponse) {
     return reply.code(403).send({ error: "Only this hero's owner can choose a response. The host can pass on reactions or roll required saves." });
+  }
+  if (pending.kind === "check-inspiration") {
+    const actor = currentCombatant(combat);
+    if (actor?.id !== character.id || !actor.inspiration || actor.inspiration.expiresRound <= combat.round ||
+      (input.response !== "inspire-check" && input.response !== "pass")) {
+      return reply.code(409).send({ error: "Choose whether to spend Bardic Inspiration on this check." });
+    }
+    const inspiration = input.response === "inspire-check" ? rollDice(1, actor.inspiration.sides) : undefined;
+    const bonus = inspiration?.total ?? 0;
+    const next = { ...combat, pendingReaction: undefined, combatants: combat.combatants.map(candidate =>
+      inspiration && candidate.id === actor.id ? { ...candidate, inspiration: undefined } : candidate) };
+    const roll = { ...pending.roll, modifier: pending.roll.modifier + bonus, total: pending.roll.total + bonus };
+    const check = finishStealthCheck(next, pending.skill, roll);
+    const message = dmMessage(campaignId, `${bonus ? `Bardic Inspiration adds ${bonus}. ` : ""}${check.summary}`);
+    message.toolEvents.push({ name: pending.skill === "stealth" ? "hide" : "search", input,
+      result: { ...check.result, inspiration } });
+    inTransaction(() => {
+      persistCombat(campaignId, check.state);
+      insertCombatMessage(message, combat);
+    });
+    publishCombatMessages(campaignId, [message], combat, check.state);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "ray-inspiration") {
     const caster = combat.combatants.find(actor => actor.id === character.id);
@@ -6607,29 +6652,17 @@ app.post("/api/table/combat/actions", async (request, reply) => {
          message.content += ` ${hazards.content}`;
          message.toolEvents.push(...hazards.toolEvents);
        }
-    } else if (input.kind === "help" || input.kind === "search") {
+    } else if (input.kind === "help") {
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      if (input.kind === "help") {
-        const target = nearbyEnemies(combat, actor).find(({ id }) => id === input.targetId);
-        if (!target) return { error: "Choose an enemy within 5 feet to distract." };
-        persistCombat(campaignId, {
-          ...combat, turn: spent.turn,
-          combatants: combat.combatants.map((candidate) => candidate.id === target.id
-            ? { ...target, helpedBy: [...new Set([...(target.helpedBy ?? []), actor.id])] } : candidate),
-        });
-        message = dmMessage(campaignId, `${actor.name} distracts ${target.name}. The next ally to attack it has advantage before ${actor.name}’s next turn.`);
-      } else {
-        const guidance = spendRollCantrip(combat, actor.id, "guidance", input.useGuidance);
-        const modifier = skillCheckModifier(character, "perception", actor) + (guidance.roll?.total ?? 0);
-        const { state, roll, found } = searchForHidden(guidance.state, actor, undefined, modifier, reliableTalentMinimum(character, "perception"));
-        persistCombat(campaignId, { ...state, turn: spent.turn });
-        message = {
-          ...dmMessage(campaignId, `${actor.name} Searches (Perception ${roll.total}) and ${found.length
-            ? `finds ${found.map(({ name }) => name).join(", ")}` : "finds no one"}.`),
-          toolEvents: [{ name: "search", input, result: { roll, foundIds: found.map(({ id }) => id), guidance: guidance.roll } }],
-        };
-      }
+      const target = nearbyEnemies(combat, actor).find(({ id }) => id === input.targetId);
+      if (!target) return { error: "Choose an enemy within 5 feet to distract." };
+      persistCombat(campaignId, {
+        ...combat, turn: spent.turn,
+        combatants: combat.combatants.map((candidate) => candidate.id === target.id
+          ? { ...target, helpedBy: [...new Set([...(target.helpedBy ?? []), actor.id])] } : candidate),
+      });
+      message = dmMessage(campaignId, `${actor.name} distracts ${target.name}. The next ally to attack it has advantage before ${actor.name}’s next turn.`);
     } else if (input.kind === "dodge" || input.kind === "patient-defense") {
       const patientDefense = input.kind === "patient-defense";
       const turn = combatTurn(combat);
@@ -6649,27 +6682,37 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       });
       message = dmMessage(campaignId, `${actor.name} ${patientDefense ? "uses Patient Defense and " : ""}Dodges until the start of ${possessive} next turn.`);
       message.toolEvents.push({ name: "dodge", input: { characterId: actor.id }, result: {} });
-    } else if (input.kind === "hide" || (input.kind === "haste-action" && input.action === "hide")) {
+    } else if (input.kind === "search" || input.kind === "hide" || (input.kind === "haste-action" && input.action === "hide")) {
       if (input.kind === "hide" && input.bonus && !bonusHideFeature(character)) {
         return { error: "Hiding as a bonus action requires Cunning Action or Vanish." };
       }
       const turn = combatTurn(combat);
-      const spent = input.kind === "haste-action" ? spendHasteAction(turn) : input.bonus ? spendBonusAction(turn) : spendCombatAction(turn);
+      const budget = input.kind === "haste-action" ? "haste" : input.kind === "hide" && input.bonus ? "bonus" : "action";
+      const spent = budget === "haste" ? spendHasteAction(turn) : budget === "bonus" ? spendBonusAction(turn) : spendCombatAction(turn);
       if (!spent.ok) return { error: spent.error };
-      const guidance = spendRollCantrip(combat, actor.id, "guidance", input.kind === "hide" && input.useGuidance);
-      const hidingActor = guidance.state.combatants.find(({ id }) => id === actor.id)!;
-      const hidden = rollCombatHide(guidance.state, hidingActor, character, undefined, guidance.roll?.total);
-      if (!hidden) return { error: "You need a place where at least one enemy cannot see you clearly." };
-      persistCombat(campaignId, {
-        ...guidance.state, turn: spent.turn,
-        combatants: guidance.state.combatants.map((candidate) => candidate.id === actor.id ? hidden.actor : candidate),
-      });
-      const count = hidden.actor.hiding?.from.length ?? 0;
-      message = {
-        ...dmMessage(campaignId, `${actor.name} tries to Hide (Stealth ${hidden.roll.total}) and ${count
-          ? `hides from ${count} ${count === 1 ? "enemy" : "enemies"}` : "fails to hide"}.`),
-        toolEvents: [{ name: "hide", input, result: { roll: hidden.roll, hiddenFrom: hidden.actor.hiding?.from ?? [], guidance: guidance.roll } }],
-      };
+      const guidance = spendRollCantrip(combat, actor.id, "guidance", input.kind !== "haste-action" && input.useGuidance);
+      const state = { ...guidance.state, turn: spent.turn };
+      const checking = currentCombatant(state)!;
+      const skill = input.kind === "search" ? "perception" : "stealth";
+      if (skill === "stealth" && !hidingObservers(state, checking).length) {
+        return { error: "You need a place where at least one enemy cannot see you clearly." };
+      }
+      const roll = skill === "stealth" ? rollHeroStealth(checking, character, undefined, guidance.roll?.total, state)
+        : rollSearchCheck(state, checking, undefined, skillCheckModifier(character, skill, checking) + (guidance.roll?.total ?? 0),
+          reliableTalentMinimum(character, skill));
+      if (checking.inspiration && checking.inspiration.expiresRound > combat.round) {
+        narrateAction = false;
+        outcomeState = { ...state, pendingReaction: { kind: "check-inspiration", id: newId(), skill, budget,
+          attackerId: actor.id, targetId: actor.id, roll } };
+        message = dmMessage(campaignId, `${actor.name} rolls ${roll.total} for ${skill}. Choose whether to spend Bardic Inspiration.`);
+        message.toolEvents.push({ name: "check_roll", input, result: { roll, guidance: guidance.roll } });
+      } else {
+        const check = finishStealthCheck(state, skill, roll);
+        outcomeState = check.state;
+        message = dmMessage(campaignId, check.summary);
+        message.toolEvents.push({ name: skill === "stealth" ? "hide" : "search", input, result: { ...check.result, guidance: guidance.roll } });
+      }
+      persistCombat(campaignId, outcomeState);
     } else if (input.kind === "dash" || input.kind === "disengage" || input.kind === "step-of-the-wind" || input.kind === "haste-action") {
       if (!combat.layout) return { error: "Dash and Disengage require a positioned encounter." };
       const stepOfTheWind = input.kind === "step-of-the-wind";

@@ -117,7 +117,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, domainSpellsFor, canRetaliate, spendFrenzyAttack,
-  canCatchMissile, missileWeapon, missileTargets,
+  canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -1104,6 +1104,19 @@ function hasValidLinks(archive: Archive): boolean {
           skipped.some((id) => !targetIds.includes(id))) return false;
       } else if (!caster?.prepared.includes("magic_missile") ||
         (!caster.atWill?.includes("magic_missile") && !(attacker.monsterSlotsUsed?.[reaction.slotLevel - 1] ?? 0))) return false;
+   } else if (combat && reaction?.kind === "check-inspiration") {
+     const { targetId, attackerId, skill, roll, budget } = reaction;
+     const hero = charactersById.get(targetId);
+     const actor = combat.combatants[combat.turnIndex];
+     const turn = combat.turn;
+     if (!combat.active || !turn || actor?.id !== targetId || attackerId !== targetId || !hero?.playerId ||
+       !actor.inspiration || actor.inspiration.expiresRound <= combat.round || !canTakeCombatAction(actor) ||
+       (skill === "perception" && budget !== "action") ||
+       (skill === "stealth" && !hidingObservers(combat, actor).length) ||
+       (budget === "bonus" ? !turn.bonusActionUsed || !bonusHideFeature(hero) : budget === "haste" ? !turn.hasteActionUsed :
+         (turn.surgeAction ?? turn.action) !== "other") ||
+       (roll.effectiveFace ?? roll.natural) !== Math.max(roll.natural, reliableTalentMinimum(hero, skill) ?? 1) ||
+       roll.total !== (roll.effectiveFace ?? roll.natural) + roll.modifier) return false;
    } else if (combat && reaction?.kind === "ray-inspiration") {
      const { attack, cast, targetId, attackerId } = reaction;
      const caster = charactersById.get(targetId);

@@ -1,7 +1,7 @@
 import { HEAVY_ARMOR_STRENGTH, type Character, type Combatant, type CombatState } from "@dnd/shared";
 import { monsterStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
-import { abilityModifier, rollD20, type Rng } from "./dice";
+import { abilityModifier, rollD20, type D20Result, type Rng } from "./dice";
 import { canSeeCombatant, encounterIllumination, isHiddenFrom, seesFearSource, suffersSunlightSensitivity } from "./encounter-layout";
 import { reliableTalentMinimum, skillCheckModifier } from "./skills";
 import { combatConditions } from "./spell-conditions";
@@ -74,7 +74,7 @@ export function rollMonsterStealth(actor: Combatant, rng?: Rng, state?: CombatSt
   return rollD20(modifier, mode, rng);
 }
 
-function rollHide(state: CombatState, actor: Combatant, check: () => ReturnType<typeof rollD20>) {
+function rollHide(state: CombatState, actor: Combatant, check: () => D20Result) {
   const observers = hidingObservers(state, actor);
   if (!observers.length) return null;
   const roll = check();
@@ -86,6 +86,10 @@ function rollHide(state: CombatState, actor: Combatant, check: () => ReturnType<
 
 export function rollCombatHide(state: CombatState, actor: Combatant, character: Character, rng?: Rng, bonus = 0) {
   return rollHide(state, actor, () => rollHeroStealth(actor, character, rng, bonus, state));
+}
+
+export function applyHideRoll(state: CombatState, actor: Combatant, roll: D20Result) {
+  return rollHide(state, actor, () => roll);
 }
 
 export function rollMonsterHide(state: CombatState, actor: Combatant, rng?: Rng) {
@@ -110,8 +114,7 @@ export function updateHiding(state: CombatState): CombatState {
   };
 }
 
-export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10,
-  minimumFace?: number) {
+function searchContext(state: CombatState, observer: Combatant) {
   const keenNonvisual = hasKeenPerception(observer);
   const canHear = !combatConditions(observer).includes("deafened");
   const candidates = state.combatants.filter((target) => target.hp > 0 && !target.withdrawn && isHiddenFrom(target, observer));
@@ -121,8 +124,21 @@ export function searchForHidden(state: CombatState, observer: Combatant, rng?: R
     !combatConditions(observer).includes("blinded");
   const keen = keenNonvisual || Boolean(keenSight);
   const disadvantaged = impairedStealth(observer, state) || (sightBased && suffersSunlightSensitivity(state, observer));
-  const roll = rollD20(modifier, keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage", rng, minimumFace, hasHalflingLuck(observer.lineage));
-  const found = (keenNonvisual || canHear ? candidates : visible).filter((target) => roll.total > target.hiding!.stealth);
+  return { candidates: keenNonvisual || canHear ? candidates : visible,
+    mode: keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage" } as const;
+}
+
+export function rollSearchCheck(state: CombatState, observer: Combatant, rng?: Rng, modifier = passivePerception(observer) - 10,
+  minimumFace?: number) {
+  return rollD20(modifier, searchContext(state, observer).mode, rng, minimumFace, hasHalflingLuck(observer.lineage));
+}
+
+export function searchForHidden(state: CombatState, observer: Combatant, rng?: Rng, modifier?: number, minimumFace?: number) {
+  return applySearchRoll(state, observer, rollSearchCheck(state, observer, rng, modifier, minimumFace));
+}
+
+export function applySearchRoll(state: CombatState, observer: Combatant, roll: D20Result) {
+  const found = searchContext(state, observer).candidates.filter((target) => roll.total > target.hiding!.stealth);
   return {
     roll, found,
     state: {

@@ -1396,6 +1396,22 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
 
+test("a saved Search lets the player keep inspiration without refunding the action", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", combat => {
+    const hero = combat.combatants.find(actor => actor.kind === "pc")!;
+    hero.inspiration = { sides: 6, expiresRound: 101 };
+    combat.turn!.action = "other";
+    combat.pendingReaction = { kind: "check-inspiration", id: "search-roll", attackerId: hero.id, targetId: hero.id,
+      skill: "perception", budget: "action", roll: { natural: 9, modifier: 1, total: 10, mode: "normal", discarded: null } };
+  });
+  await expect(page.getByText(/Perception roll: 10/)).toBeVisible();
+  await page.getByRole("button", { name: "Keep the die" }).click();
+  await expect.poll(async () => (await state()).combat?.pendingReaction).toBeUndefined();
+  const after = (await state()).combat!;
+  expect(after.turn?.action).toBe("other");
+  expect(after.combatants.find(actor => actor.kind === "pc")!.inspiration?.sides).toBe(6);
+});
+
 test("a warlock can keep inspiration for the last beam and spend it after reloading", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "warlock", combat => {
     const hero = combat.combatants.find(actor => actor.kind === "pc")!;
