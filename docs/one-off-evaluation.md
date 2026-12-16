@@ -22,6 +22,16 @@ same revision. Inspect `matrixRun` records for provider errors and revision drif
 Repeated configurations count once toward coverage. Missing reviews, listener
 trials or truncated runs fail the gate. An ending can be a defeat; inspect
 `termination` for the distribution of outcomes. `openActions` is a count, not a rate.
+An ending with outstanding actions fails the conclusions gate. Look for
+`repeatedDeferrals` and `lostBenefits` in the individual run's `counts`.
+The independent grader cites critical continuity errors and forgotten public
+promises; either fails quality even when scores are high. Logs predating these
+audits still load, but cannot certify release coverage.
+
+The listener snapshot freezes before the first irreversible move, including a
+wrong press that locks the controls. `unaidedSolveRate` excludes trials that
+received a recorded hint and legacy logs with unknown hint status. Compare
+`aidedTrials` and `unaidedTrials` before interpreting the rate.
 
 The report measures simulated elapsed time and validated turn duration.
 It cannot certify human table duration, actual rendering or first audio.

@@ -4,7 +4,7 @@ import { CampaignPlanSchema, RULESET, type Character } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
 import { compileKeyBank, keyBankDraft } from "../src/story-key-bank";
 import { checkStoryUpdate, rememberScene, uncoveredActions } from "../src/story-memory";
-import { preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, writtenClue } from "../src/story-puzzles";
+import { preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, puzzleTransition, socketPreview, writtenClue } from "../src/story-puzzles";
 import { emptyMemory } from "../src/story-state";
 import { heardPuzzleFacts } from "../src/story-director";
 
@@ -12,6 +12,83 @@ const seed = {areaId:"inn",title:"Pump house",target:"intake",other:"vent",third
   purpose:"fill the reservoir",result:"The water climbs to the brass rim.",
   bypass:"Use the spare tank",cost:"The last tank of clean water empties."};
 const positions = ["left","middle","right"];
+
+test("socket selections survive reload and a wrong demonstration cannot borrow the winning response",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const draft=mockScenario(brief).blueprint;
+  const puzzle=compileKeyBank({...seed,device:"sockets",reasoning:"allocation"});
+  puzzle.mechanics.rule="Lift the peg to start over. The handle runs the selected circuit.";
+  assert.equal(puzzlePlanError(puzzle),null);
+  draft.preparation.puzzles[0]=puzzle;
+  const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
+  const view={location:"Inn",areaId:"inn",witnesses:["a"]};
+  let memory=emptyMemory();
+  const move=(s:string)=>preparedMove(plan,"inn",s,new Set(),memory.mechanisms);
+  const play=(s:string)=>{
+    const event=move(s)!;
+    assert.ok(event,s);
+    const text=preparedPassage(puzzle,event,"Ada")!;
+    assert.ok(text,s);
+    const update={puzzle:event,outcomes:[{action:0,status:"resolved" as const,quote:text}]};
+    assert.equal(checkStoryUpdate(update,text,plan,memory,view,[],[{name:"Ada",hp:10,playerId:"a"}] as Character[],[s],["a"]),null,s);
+    memory=JSON.parse(JSON.stringify(rememberScene(memory,view,text,update,[],plan)));
+    return event;
+  };
+  const right=puzzle.mechanics.steps![0];
+  const wrong=positions.find(s=>!right.includes(s))!;
+  assert.equal(move("Pull the handle"),undefined);
+  play(right);
+  play(`Move the peg to the ${wrong} socket`);
+  assert.equal(socketPreview(puzzle,memory.mechanisms![0].setting)?.position,wrong);
+  assert.equal(play("Pull the handle").kind,"test");
+  play("Lift the peg");
+  assert.equal(move("Pull the handle"),undefined);
+  play(right);
+  assert.equal(play("Pull the handle").quote,seed.result);
+  assert.equal(memory.mechanisms![0].setting,right);
+  assert.ok(checkStoryUpdate({},"Ada sees the green line fade as the peg is removed.",plan,memory,view,[0]));
+});
+
+test("compiled banks survive rewritten instructions and a different audience after a wrong pin",()=>{
+  const draft = mockScenario({length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}}).blueprint;
+  for (const reasoning of ["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"] as const) {
+    const puzzle = compileKeyBank({...seed,reasoning});
+    puzzle.mechanics.rule = "Pressing a wrong key fully locks every key and pin until bypass.";
+    assert.equal(puzzlePlanError(puzzle),null,reasoning);
+    draft.preparation.puzzles[0] = puzzle;
+    const plan = CampaignPlanSchema.parse({...draft,length:"one-off",oneOffHours:1,partyRange:{min:2,max:2},ruleset:RULESET});
+    const side = positions[puzzle.mechanics.keyBank!.circuits.indexOf(seed.target)];
+    const intent = `Press the ${side} pin with a stick`;
+    const solve = preparedMove(plan,"inn",intent,new Set())!;
+    assert.equal(solve.kind,"solved");
+    assert.equal(preparedPassage(puzzle,solve,"Ada"),`Ada presses the ${side} pin with a stick. ${seed.result}`);
+    const wrong = preparedMove(plan,"inn",`Press the ${positions.find(s=>s!==side)} pin`,new Set())!;
+    assert.equal(wrong.kind,"test");
+    const saved = JSON.parse(JSON.stringify(rememberScene(emptyMemory(),{location:"Inn",areaId:"inn",witnesses:["a"]},
+      wrong.quote,{puzzle:wrong},[],plan)));
+    assert.equal(saved.mechanisms[0].locked,true);
+    delete saved.mechanisms[0].setting;
+    assert.equal(preparedMove(plan,"inn",intent,new Set(),saved.mechanisms),undefined);
+    assert.equal(preparedMove(plan,"inn",seed.bypass,new Set(),saved.mechanisms),undefined);
+    assert.equal(preparedMove(plan,"inn",`${seed.bypass} and accept ${seed.cost}`,new Set(),saved.mechanisms)?.kind,"bypassed");
+  }
+});
+
+test("a spoken compound bypass needs both losses and a present commitment",()=>{
+  const brief={length:"one-off",oneOffHours:1,partyRange:{min:2,max:2}} as const;
+  const draft=mockScenario(brief).blueprint;
+  const cost="Some stored salt water spills into the sea and floods the alcove.";
+  const puzzle=compileKeyBank({...seed,bypass:"Open the manual bypass",cost});
+  draft.preparation.puzzles[0]=puzzle;
+  const plan=CampaignPlanSchema.parse({...draft,...brief,ruleset:RULESET});
+  const move=(text:string)=>preparedMove(plan,"inn",text,new Set());
+  for (const phrase of ["the flooded alcove","the saltwater spill","the saltwater spill but not the flooded alcove",
+    "the saltwater spill and flooded alcove if Ben approves"])
+    assert.equal(move(`Open the manual bypass and accept ${phrase}`),undefined);
+  const event=move("Open the manual bypass fully, accepting the saltwater spill and flooded alcove.")!;
+  assert.equal(event.kind,"bypassed");
+  assert.equal(preparedPassage(puzzle,event,"Ada"),`Ada opens the manual bypass. ${cost}`);
+});
 
 test("a listener can identify the key from the two actual readings and neither reading alone",()=>{
   const layouts = new Set<string>();

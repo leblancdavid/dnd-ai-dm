@@ -90,6 +90,15 @@ export function objectiveCommand(text:string, objective:Objective) {
   if (direct) return direct;
   if (bankSequence(text,objective,"")) return matchingCommand("Brace the snowbank",objective.commands);
   if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).excluded || interpret(text).condition) return;
+  // A stated purpose must be the very effect the player was offered. Never
+  // strip a second command or infer an unnamed target from a similar noun.
+  const valve = command(text).match(/^(?:open (?:prepared )?([a-z]+)(?: water supply)? valve(?: gradually| fully)?|turn ([a-z]+) valve handle fully open)(?: to feed (prepared )?pump)?$/);
+  if (valve) {
+    const name = valve[1] ?? valve[2];
+    if (command(text).includes(" water supply ") && !command(objective.result).includes(`${name} water `)) return;
+    if (command(objective.explanation ?? "").startsWith(`${name} valve feeds prepared pump `) &&
+        /\bpump\b/i.test(objective.result)) return matchingCommand(`open ${name} valve`,objective.commands);
+  }
   if (/^set shutter to both channels(?: sharing light)?$/.test(command(text)) &&
       /\bset the shutter to both channels\b/i.test(objective.explanation ?? "") &&
       /\bboth channels\b/i.test(objective.result) && matchingCommand("Share the light",objective.commands))
@@ -136,7 +145,7 @@ export function spokenQuestion(text:string) {
 export function carefulRecordSearch(text:string) {
   return !/[?;"“”]|[.!]\s*\S/.test(text) && !interpret(text).condition && !interpret(text).excluded &&
     /\b(?:gently|carefully)\b/i.test(text) &&
-    /^(?:try to )?(?:(?:carefully|gently) )?(?:(?:free|open) (?:swollen |stuck )?(?:desk )?drawer|work (?:swollen |stuck )?(?:desk )?drawer free)(?: gently| carefully)?(?: and (?:(?:read|inspect|examine) (?:hut |dispatch )?record|(?:check|inspect|search) (?:its )?contents(?: for (?:route key|record))?))?$/.test(command(text));
+    /^(?:try to )?(?:(?:carefully|gently) )?(?:(?:free(?: and open)?|open) (?:swollen |stuck )?(?:desk )?drawer|work (?:swollen |stuck )?(?:desk )?drawer free)(?: gently| carefully)?(?: and (?:(?:read|inspect|examine) (?:hut |dispatch )?record|(?:check|inspect|search) (?:its )?contents(?: for (?:route key|record))?))?$/.test(command(text));
 }
 
 export function introductionQuestion(text:string) {
@@ -161,7 +170,30 @@ export function introExchange(intent:string,text:string,actor:string) {
     (/[“"][^“”"]{8,}[”"]/.test(text) || /\b(?:answers|explains|replies|tells|says)\b/i.test(topic));
 }
 
+export function helpAndAsk(text:string) {
+  if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).condition || interpret(text).excluded) return;
+  const pair=command(text).match(/^help ([\p{L}]+) ((?:steady|hold|lift|sort|organize|carry|secure|repair) [\p{L} ]+?) and ask ([\p{L}]+) ((?:what|why|where|how|about) [\p{L} ]+)$/u);
+  if (!pair || /\b(?:and|then|pretend|instead)\b/.test(pair[2]+ " "+pair[4])) return;
+  return {helper:pair[1],task:pair[2],speaker:pair[3],topic:pair[4]};
+}
+
+export function helpExchange(intent:string,quote:string,actor?:string) {
+  const pair=helpAndAsk(intent);
+  if (!pair) return false;
+  const reply=quote.match(/[“"]([^“”"]{8,})[”"]\s*$/u);
+  if (!reply) return false;
+  const lead=quote.slice(0,reply.index);
+  if (thwarted(lead) || nonEvent(lead) || /[“”"]/.test(lead)) return false;
+  const action=`helps ${pair.helper} ${pair.task}`;
+  const line=command(lead);
+  if (actor && !line.startsWith(`${command(actor)} ${action} `)) return false;
+  const after=line.split(` ${action} `);
+  return after.length===2 && (after[1].includes(`${after[0]} asks ${pair.speaker} ${pair.topic}`) ||
+    after[1].includes(`in answer to ${after[0]} s question ${pair.speaker} says`));
+}
+
 export function followThrough(text: string) {
+  if (helpAndAsk(text)) return "Begin with the hero helping with the exact task. Give its result, then name that hero asking the submitted question verbatim and quote the speaker's answer, all in one paragraph.";
   if (/^(?:I )?offer to help [^,;.!?]+,? and tell (?:her|him|them) [^,;.!?]+[.!]?$/i.test(text))
     return "Show the offer and the hero's accompanying message, then the recipient's reply. Leave the proposed work for a separate decision.";
   const intro = introductionQuestion(text);
@@ -173,8 +205,12 @@ export function followThrough(text: string) {
   // Declining a distraction is not a condition on the action that follows.
   const request = text.replace(/^(?:(?:i|we) )?(?:ignore|leave aside|set aside) [^.!?;,]+?\s+and\s+/i, "");
   const action = interpret(request);
+  if (!action.excluded && !action.condition && !/[?;"“”]|[.!]\s*\S/.test(request) &&
+      /^(?:inspect|read|study|examine|check) [\p{L} ’'-]+ and [\p{L} ’'-]+$/u.test(command(request)) &&
+      !/\band (?:take|open|move|turn|use|pull|lift|push|release|press|give|remove|close|break|carry|ask|tell|leave|go|help|secure|set|put|place|attack|cast|try|activate|commit)\b/i.test(request))
+    return "Inspect both targets in the submitted order. Name the actor and both targets in one paragraph. Give a finding for each and connect them; if one is inaccessible, explain that limit.";
   if (action.clarify) return;
-  if (/^(check|inspect|investigate|examine|search|watch|look|study|listen|read)$/.test(action.verb))
+  if (/^(check|inspect|investigate|examine|search|watch|look|study|listen|read|trace)$/.test(action.verb))
     return "Investigate now. Reveal a clue, rule out a possibility or open a usable approach. Explain why it matters. If blocked, show what can still be learned. Don't invent a mystery or ask how to look.";
   if (/^(help|assist|aid|rescue|comfort|warn)$/.test(action.verb))
     return "Give immediate, ordinary aid within reach. Show the recipient's response and what improves. For real danger, reveal the specific risk first and stop before committing to it. Do not ask for a method when simple help suffices.";
@@ -219,6 +255,7 @@ export const thwarted = (line: string) =>
  * Require the observation AND an explanation before discounting dialogue. */
 export function checkSetback(intent:string, quote:string) {
   if (!thwarted(quote)) return false;
+  if (helpExchange(intent,quote)) return false;
   const request = command(intent).match(/^ask (\w+) to show (?:us|me) ([\p{L} ]+) and explain (?:his |her |their )?([\p{L} ]+)$/u);
   if (!request || !spokenQuestion(intent) || interpret(intent).condition || interpret(intent).excluded) return true;
   const narration = quote.replace(/“[^”]*”|"[^"]*"/g," ");
@@ -287,7 +324,7 @@ export function causalResult(intent: string, quote: string, objective: Objective
   if (!quote.trimEnd().endsWith(objective.result) || /[.!?]\s+\S/.test(assertion)) return false;
   const subject = words(actor ?? assertion.match(/^\p{Lu}[\p{L}'’-]*(?: \p{Lu}[\p{L}'’-]*){0,2}(?= )/u)?.[0] ?? "");
   const line = words(assertion);
-  const verb = interpret(intent).verb;
+  const verb = interpret(selected).verb;
   const verbs = /^(free|release|unfasten)$/.test(verb) ? ["free","release","unfasten"] : [verb];
   return !!subject.length && subject.every((word,i) => line[i] === word) &&
     verbs.some(v => [v+"s",v+"es",v+"d",v+"ed"].includes(line[subject.length])) &&

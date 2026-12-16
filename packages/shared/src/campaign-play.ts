@@ -121,6 +121,14 @@ const encounterPrep = z.object({
 const puzzle = z.object({
   areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
   mechanics: z.object({
+    // Compiled controls. Positions are indexes in left-to-right order.
+    // Omitted on older plans and on independently authored mechanisms.
+    keyBank: z.object({
+      circuits:z.array(key).length(3), target:key,
+      wrongPress:z.literal("lock"), directPins:z.literal(true),
+    }).optional(),
+    socketBoard:z.object({reset:z.literal("free"),commit:z.literal("handle"),
+      previews:z.array(z.enum(["blue","amber","green"])).length(3)}).optional(),
     proof: z.object({
       evidence: detail, condition: detail, result: z.string().trim().min(3).max(180),
       requirements: z.array(z.array(key).min(1).max(8)).min(2).max(5),
@@ -130,6 +138,7 @@ const puzzle = z.object({
       at: z.number().int().min(0).max(3), action: key, response: z.string().trim().min(3).max(180),
       attempt: z.string().trim().min(4).max(120).optional().describe("Reversible test only: present-tense verb phrase following a hero name, no result."),
       effect: z.enum(["advance", "test", "reset", "bypass"]),
+      locksUntilBypass:z.literal(true).optional().describe("Only for an irreversible wrong commitment. Omit on safe tests."),
       pendingCommand: detail.optional().describe("For a bypass that defers its effect, exact later objective command that fulfills this commitment."),
       demonstration: detail.optional().describe("For a reversible socket preview only: spoken result of pulling the handle at this setting, including free reset."),
     })).min(2).max(12).optional(),
@@ -189,6 +198,7 @@ export const CampaignBlueprintSchema = z.object({
     arrivals: z.object({ first: detail, peaceful: detail, urgent: detail, setback: detail, changed: detail }).optional(),
     observations: z.array(z.object({
       kind: z.enum(["inspect","read","ask","collect","test"]).optional(),
+      publicIntroduction:z.literal(true).optional().describe("Only an opening witness's unconditional public answer."),
       commands: z.array(key).min(1).max(5).optional(),
       requires: z.string().max(300).optional(),
       subjects: z.array(key).min(1).max(4),
@@ -1444,15 +1454,16 @@ const narrativeMemory = z.object({
   })).optional(),
   relationships: z.array(z.object({
     npc: entryIndex, facet: NpcFacetSchema, hero: key.optional(), quote: memoryLine, witnesses: z.array(key),
+    areaId:key.optional(),
   })).optional(),
   developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
   pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),
   mechanisms: z.array(z.object({ index: entryIndex, progress: memoryLine, completedSteps: z.number().int().min(0).max(4).optional(),
-    setting: memoryLine.optional(), witnesses: z.array(key).optional(),
+    setting: memoryLine.optional(), witnesses: z.array(key).optional(), locked:z.boolean().optional(),
     cost: memoryLine.optional(), outcome: z.enum(["solved", "bypassed"]).optional() })).max(8).optional(),
   scenes: z.array(z.object({
     location: z.string().min(1).max(400), witnesses: z.array(key),
-    goal: memoryLine.optional(), danger: memoryLine.optional(),
+    goal: memoryLine.optional(), danger: memoryLine.optional(), opposition:entryIndex.optional(),
     facts: z.array(memoryLine).max(6), recent: z.array(memoryLine).max(3),
     deferred: z.array(memoryLine).max(8).optional(),
   })),

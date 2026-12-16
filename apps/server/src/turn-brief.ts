@@ -252,12 +252,15 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         callbacks:recalled.callbacks.slice(0,2), puzzles:recalled.puzzles} : recalled,
       ...directorBrief(plan, memory, view, party, battleWon === true || storyStages?.at(-1) === "climax", submissions),
       people: memory?.relationships?.filter(({ npc, facet, witnesses }) => (!witnesses.length || visible(witnesses)) &&
+        (!compact || !witnesses.length || ["availability","location","promise"].includes(facet)) &&
         (plan.npcs[npc]?.areaId === area?.id || ["availability", "location", "promise"].includes(facet)))
         .sort((a,b) => Number(b.facet === "promise") - Number(a.facet === "promise")).slice(0, 12)
         .map(({ witnesses, ...entry }) => ({ ...entry, known: visible(witnesses), outdatedBelief: superseded(memory, entry.quote) || undefined })),
-      mechanisms: memory?.mechanisms?.filter(({ index }) => !resolved.includes(index) && plan.preparation?.puzzles[index]?.areaId === area?.id)
-        .map((item) => item.witnesses && !visible(item.witnesses) ? {index:item.index,completedSteps:item.completedSteps}
+      mechanisms: memory?.mechanisms?.filter(({ index,setting }) => (!resolved.includes(index) || setting) && plan.preparation?.puzzles[index]?.areaId === area?.id)
+        .map((item) => item.witnesses && !visible(item.witnesses) ? {index:item.index,completedSteps:item.completedSteps,locked:item.locked}
           : superseded(memory, item.progress) ? { ...item, progress: undefined } : item),
+      paidCosts:memory?.mechanisms?.flatMap(m=>m.cost && m.witnesses && visible(m.witnesses) &&
+        (battleWon || plan.preparation?.puzzles[m.index]?.areaId===view.areaId) ? [m.cost] : []),
       due: memory?.developments?.flatMap(({ index, shown }) => {
         const change = plan.preparation?.developments?.[index];
         return !shown && change && change.areaId === area?.id && !superseded(memory, change.change)
@@ -313,7 +316,8 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       ...prep,
       developments: undefined,
       branches: undefined, mysteries: undefined, invitations: undefined, history: prep.history.slice(0, 2),
-      puzzles: prep.puzzles.map((item, index) => settled.has(index) ? { areaId: item.areaId, settled: true } : item.areaId === local?.id ? { ...item, solution: item.mechanics?.moves ? undefined : item.solution }
+      puzzles: prep.puzzles.map((item, index) => settled.has(index) ? { areaId: item.areaId, settled: true } : item.areaId === local?.id ? { ...item, solution: item.mechanics?.moves ? undefined : item.solution,
+        mechanics:item.mechanics && {...item.mechanics,keyBank:undefined} }
         : { areaId: item.areaId, title: item.title }),
       traps: prep.traps.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
       rewards: prep.rewards.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),

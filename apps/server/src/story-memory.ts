@@ -3,9 +3,10 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
-import { isControlRequest, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
-import { actorMention, bankSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed } from "./story-intent";
-import { direct, localContacts } from "./story-director";
+import { isControlRequest, lockedKeys, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
+import { actorMention, bankSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed, nonEvent } from "./story-intent";
+import { climaxArea, direct, localContacts, oppositionAt } from "./story-director";
+import { helpAndAsk, helpExchange } from "./story-intent";
 import { ambiguousCustody, clauses, conflict, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence } from "./story-operations";
 
 const quote = z.string().trim().min(1).max(400);
@@ -409,6 +410,38 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   actorIds: (string | undefined)[] = []) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
+  if (plan?.length==="one-off" && view.areaId) {
+    for (const mechanism of memory?.mechanisms ?? []) {
+      if (mechanism.index===puzzle?.index || plan.preparation?.puzzles[mechanism.index]?.areaId!==view.areaId ||
+          !/^(?:place peg in|test) \w+ socket$/.test(command(mechanism.setting ?? ""))) continue;
+      if (spoken.split(/(?<=[.!?])\s+/).some(line=>!nonEvent(line) && !thwarted(line) &&
+          /\b(?:peg (?:is|was|has been) (?:lifted|removed|withdrawn)|(?:lifts|removes|withdraws) the peg|peg comes free|no socket is selected)\b/i.test(line)))
+        return "The peg remains in its recorded socket. Only a validated control action can remove it.";
+    }
+    // A last-minute prerequisite cannot exist only in the narrator's prose:
+    // it would disappear as soon as the player selects a prepared route.
+    if (view.areaId===climaxArea(plan) && !memory?.finale && !update.puzzle &&
+        spoken.split(/(?<=[.!?])\s+/).some(line=>
+          /\b(?:must|needs? to|has to) be (?:secured|attached|installed|repaired|connected|replaced|removed|unlocked|restored|fixed|opened)\b[^.!?]*\bbefore\b/i.test(line) &&
+          !memory?.world?.some(f=>f.quote===line && view.witnesses.every(id=>f.witnesses.includes(id)))))
+      return "Do not add an unrecorded prerequisite to the final choice. State the established obstacle or explain the available approaches.";
+    for (const [index,npc] of plan.npcs.entries()) {
+      const prior = memory?.relationships?.find(n=>n.npc===index && n.facet==="location");
+      const unavailable = memory?.relationships?.find(n=>n.npc===index && n.facet==="availability");
+      if ((prior ? prior.areaId : npc.areaId)===view.areaId &&
+          !/\b(dead|deceased|absent|departed|unavailable)\b/i.test(unavailable?.quote ?? "")) continue;
+      const first = words(npc.name)[0];
+      const names = [command(npc.name)];
+      if (plan.npcs.filter(n=>words(n.name)[0]===first).length===1) names.push(first);
+      const actsHere = spoken.split(/(?<=[.!?])\s+/).some(s=>names.some(name=>
+        new RegExp(`^${name} (?:says|answers|replies|nods|smiles|whispers|hands|takes|steps forward|points)\\b`).test(command(s)) &&
+        !/\b(?:letter|note|recording|message|through|from|across|over the)\b/i.test(s)));
+      if (actsHere && !update.npcs?.some(n=>n.npc===index && n.facet==="location" && arrival(n.quote,npc.name)) &&
+          !plan.preparation?.developments?.some((d,i)=>d.npc===index && d.areaId===view.areaId &&
+            (update.developments?.some(e=>e.index===i) || memory?.developments?.some(e=>e.index===i && e.shown)) && arrival(d.change,npc.name)))
+        return "That speaker has no recorded arrival here. Use a local witness, or establish and record a plausible arrival before dialogue.";
+    }
+  }
   if (plan && intents.length) for (const contact of localContacts(plan,memory,view,intents.join(" "))) {
     const line = command(spoken);
     if (contact.names.some(name => name && new RegExp(`\\b(?:${name} (?:is |was |has )?(?:absent|not here|not in sight|nowhere to be found|gone home|already left)|(?:no sign of|cannot find) ${name}(?! s\\b))\\b`).test(line)) &&
@@ -429,7 +462,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         (isControlRequest(plan,view.areaId,intent) || parts.some(part => isControlRequest(plan,view.areaId,part))))
       return "That operation requires a recorded move. Resolve the control or explain why it cannot move.";
     const routes = plan?.mainStory.climax?.routes;
-    if (!memory?.finale && routes && plan?.encounters[plan.mainStory.climax!.encounterIndex]?.areaId === view.areaId &&
+    if (!memory?.finale && puzzle?.kind!=="bypassed" && routes && plan?.encounters[plan.mainStory.climax!.encounterIndex]?.areaId === view.areaId &&
         !routes.some(r => r.objective && objectiveCommand(intent,r.objective)) &&
         routes.some(r => r.objective && resemblesObjective(intent,r.objective)))
       return "The operation resembles a final choice. Ask for the exact approach before applying the result; mark deferred.";
@@ -457,6 +490,11 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     if (hero && parts.length > 1 && routes?.some(r => r.objective &&
         bankSequence(intent,r.objective,characterNarrationName(hero,party)) === entry.quote)) {
       if (entry.status === "partial") return "The complete sequence cannot be recorded as partial.";
+      continue;
+    }
+    if (hero && !puzzle && entry.status!=="partial" && helpAndAsk(intent)) {
+      if (!helpExchange(intent,entry.quote,characterNarrationName(hero,party)))
+        return "Begin with the hero helping with the requested task. Show the result, then the same hero asking the exact question and the speaker's quoted reply.";
       continue;
     }
     if (parts.length > 1 && !puzzle) {
@@ -575,6 +613,8 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   const physical = memory?.mechanisms?.find(({ index }) => index === puzzle.index);
   if (physical?.outcome || resolved.includes(puzzle.index) || records.some(({ outcome }) => outcome)) return "That puzzle is already settled. Continue from its consequences.";
   const prepared = plan.preparation.puzzles[puzzle.index];
+  if (physical?.locked && puzzle.kind!=="bypassed" && puzzle.kind!=="clue")
+    return "The saved mechanism is locked. Only the prepared bypass with explicit payment can move it.";
   if (puzzle.moves?.length && spoken.replace(puzzle.quote,"").split(/(?<=[.!?])\s+/).some(line =>
       /\b(?:never moved|did not move|immediately (?:lifts? it out|undoes it))\b/i.test(line) &&
       (/\bit\b/i.test(line) || words(line).some(w => /^(peg|lever|handle|selector|switch|wheel)$/.test(w) &&
@@ -620,6 +660,12 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   return null;
 }
 
+function arrival(line:string,name:string) {
+  const text = command(line);
+  return !thwarted(line) && !nonEvent(line) && [command(name),words(name)[0]].some(subject=>
+    text.startsWith(subject+" ") && /^(?:arrives|enters|returns here|joins (?:you|group)|steps inside)\b/.test(text.slice(subject.length+1)));
+}
+
 /** Persist only the outgoing viewpoint, never a handoff, a proposed choice or secret input. */
 export function rememberScene(memory: NarrativeMemory | undefined, view: View, text: string, update: StoryUpdate = {},
   interrupted: string[] = [], plan?: CampaignPlan | null): NarrativeMemory {
@@ -637,6 +683,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     ...view,
     goal: update.goal === undefined ? prior?.goal : update.goal ?? undefined,
     danger: update.danger === undefined ? prior?.danger : update.danger ?? undefined,
+    opposition:update.danger===undefined ? prior?.opposition : oppositionAt(plan,view.areaId,update.danger ?? undefined),
     facts: recent(prior?.facts ?? [], update.fact, 6),
     recent: recent(prior?.recent ?? [], passage.at(-1)?.slice(0, 400).trimEnd(), 3),
     deferred: deferred.length ? deferred.slice(-8) : undefined,
@@ -651,7 +698,9 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   };
   for (const { subject, quote } of update.world ?? []) currentFact(next, subject, quote, view.witnesses);
   for (const entry of update.npcs ?? []) {
-    next.relationships = [{ ...entry, witnesses: view.witnesses }, ...(next.relationships ?? []).filter((item) =>
+    const name = plan?.npcs[entry.npc]?.name;
+    const areaId = entry.facet==="location" && name && arrival(entry.quote,name) ? view.areaId ?? undefined : undefined;
+    next.relationships = [{ ...entry, areaId, witnesses: view.witnesses }, ...(next.relationships ?? []).filter((item) =>
       item.npc !== entry.npc || item.facet !== entry.facet || item.hero !== entry.hero ||
       (["knowledge", "favor", "grievance", "promise", "disclosed"].includes(item.facet) && entry.quote !== item.quote))];
   }
@@ -694,9 +743,15 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     if (event.kind === "progress" || event.kind === "solved" || event.kind === "bypassed" || event.kind === "test" && lastMove) {
       const prior = memory?.mechanisms?.find(({ index }) => index === event.index);
       const done = prior?.completedSteps ?? 0;
+      const apparatus = plan?.preparation?.puzzles[event.index];
+      const beforeHandle = event.moves?.length === 2 ? apparatus?.mechanics?.moves?.[event.moves[0]].action : prior?.setting;
       const setting = lastMove?.effect === "reset" || event.reset && /^(?:lift|remove|withdraw) /i.test(lastMove?.action ?? "")
-        ? undefined : event.kind === "test" && lastMove?.effect === "advance" ? prior?.setting : lastMove?.action ?? prior?.setting;
+        ? undefined : event.kind==="solved" && /^pull (?:signal )?(?:handle|lever)$/.test(command(lastMove?.action ?? "")) &&
+          /^(?:(?:place peg in|test) \w+ socket|select \w+)$/.test(command(beforeHandle ?? "")) ? beforeHandle :
+          event.kind === "test" && lastMove?.effect === "advance" ? prior?.setting : lastMove?.action ?? prior?.setting;
+      const locked = event.kind==="test" && apparatus && lockedKeys(apparatus,setting);
       next.mechanisms = [{ index: event.index, progress: event.quote, setting, witnesses:view.witnesses,
+        ...(locked && {locked:true}),
         completedSteps: event.reset ? 0 : done + (event.steps?.length ?? 0),
         cost: event.cost, outcome: event.kind === "progress" || event.kind === "test" ? undefined : event.kind },
         ...next.mechanisms?.filter(({ index }) => index !== event.index) ?? []];

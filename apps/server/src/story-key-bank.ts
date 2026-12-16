@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Scenario } from "@dnd/shared";
 
-// A compact draft format, never a new save format. The writer owns the
-// fiction and price. One layout supplies every clue, move and proof.
+// The writer owns the fiction and price. One layout supplies every clue, move and proof.
 const circuit = z.string().trim().regex(/^[a-z]{3,16}$/).describe("One concrete lowercase noun, not a position.");
 export const keyBankDraft = z.object({
+  device:z.enum(["keys","sockets"]).optional(),
+  reasoning:z.enum(["adjacency","elimination","testimony","sequence","matching","experiment","allocation","traces"]).optional(),
   areaId:z.string(), title:z.string(), target:circuit, other:circuit, third:circuit,
   purpose:z.string().trim().min(6).max(70).describe("Verb phrase after 'To', e.g. prime the harbor pump"),
   result:z.string().trim().min(10).max(140).describe("Spoken success at this station, not the finale."),
@@ -22,37 +23,112 @@ const permutations = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
 
 export function compileKeyBank(seed:z.infer<typeof keyBankDraft>):Scenario["blueprint"]["preparation"]["puzzles"][number] {
   const {areaId,title,target,other,third,purpose,result,bypass,cost} = seed;
-  const hash = createHash("sha256").update(JSON.stringify(seed)).digest();
+  const hash = createHash("sha256").update(JSON.stringify([areaId,title,target,other,third])).digest();
   const circuits = [target,other,third];
   const [a,b,c] = permutations[hash[0]%6];
   const excluded = hash[1]%2 ? 0 : 2;
-  const adjacent = (order:number[])=>order.indexOf(a)+1===order.indexOf(b);
-  const allowed = (order:number[])=>order[excluded]!==c;
+  let adjacent = (order:number[])=>order.indexOf(a)+1===order.indexOf(b);
+  let allowed = (order:number[])=>order[excluded]!==c;
+  let plaque = `the ${circuits[a]} key is immediately to the left of the ${circuits[b]} key`;
+  let book = `the ${circuits[c]} key is not on the ${positions[excluded]} end`;
+  let compare = "Where can the pair fit, and which end does that leave for the remaining key?";
+  let deduction = `The adjacent pair leaves the ${circuits[c]} key at an end. The logbook rules out the ${positions[excluded]} end.`;
+  const [x,y,z] = [other,target,third];
+  const end = positions[excluded];
+  // All templates are checked against all six permutations. In particular,
+  // neither source by itself may determine the target position.
+  if (seed.reasoning==="allocation") {
+    // The two keys sharing a supply must exhaust it exactly.
+    const loads = [1,2,3];
+    plaque = `the ${end} and middle keys together draw exactly three units of power: ${y} draws one, ${x} two and ${z} three`;
+    book = `the ${end} key draws less power than the middle key`;
+    adjacent = order=>loads[order[excluded]]+loads[order[1]]===3;
+    allowed = order=>loads[order[excluded]]<loads[order[1]];
+    compare = "Which two loads add up, and which one is smaller?";
+    deduction = `Only ${y} and ${x} add up to three. The smaller load, ${y}, goes on the ${end}.`;
+  } else if (seed.reasoning==="elimination") {
+    const second = 2-excluded;
+    adjacent = order=>order[excluded]!==0 && order[1]!==2;
+    allowed = order=>order[second]===1;
+    plaque = `the ${end} key cannot serve ${y}, and the middle key cannot serve ${z}`;
+    book = `the ${positions[second]} key serves ${x}`;
+    compare = "Cross off the assigned key first. Which of the remaining functions can fit in the middle?";
+    deduction = `${x} occupies the ${positions[second]} end. The middle cannot serve ${z}, leaving only ${y} there.`;
+  } else if (seed.reasoning==="sequence") {
+    adjacent = order=>order.indexOf(1)<order.indexOf(0);
+    allowed = order=>order.indexOf(0)<order.indexOf(2);
+    plaque = `reading from left to right, ${x} comes before ${y}`;
+    book = `on that same row ${z} comes after ${y}`;
+    compare = "Which key needs room on both sides?";
+    deduction = `${y} must have ${x} to its left and ${z} to its right.`;
+  } else if (seed.reasoning==="testimony") {
+    adjacent = order=>(order[excluded]===1)!==(order[1]===0);
+    allowed = order=>order[1]===2;
+    plaque = `exactly one keeper was right: one claimed ${x} was on the ${end}, the other said ${y} was in the middle`;
+    book = `the middle key serves ${z}`;
+    compare = "Which position does the true claim occupy? What does the other record exclude?";
+    deduction = `The second keeper was wrong because ${z} occupies the middle. So ${x} is on the ${end}.`;
+  } else if (seed.reasoning && seed.reasoning!=="adjacency") {
+    const pair = seed.reasoning==="traces" ? "bear traces of blue dye" :
+      seed.reasoning==="experiment" ? "gave two clicks in the last bench test" : "carry a crescent mark";
+    const side = positions[2-excluded];
+    adjacent = order=>order[excluded]!==0 && order[excluded]!==1;
+    allowed = order=>order[2-excluded]!==0;
+    plaque = `only ${x} and ${y} ${pair}`;
+    book = `the middle and ${side} keys ${pair}, and the ${side} key is not ${y}`;
+    compare = "Which two keys share the same feature, and what distinguishes them?";
+    deduction = `The middle and ${side} keys must be ${x} and ${y}. Only the middle can be ${y}.`;
+  }
   const solutions = permutations.filter(order=>adjacent(order) && allowed(order));
-  if (solutions.length !== 1 || [adjacent,allowed].some(rule=>
+  if (new Set(solutions.map(order=>order.indexOf(0))).size !== 1 || [adjacent,allowed].some(rule=>
       new Set(permutations.filter(rule).map(order=>order.indexOf(0))).size < 2))
     throw new Error("Key bank needs both observations and a unique answer.");
   const order = solutions[0];
   const answer = positions[order.indexOf(0)];
+  if (seed.device==="sockets") {
+    const sockets = (text:string)=>text.replace(/\bkeys\b/g,"sockets").replace(/\bkey\b/g,"socket");
+    const clues = `The plaque says ${sockets(plaque)}. The logbook says ${sockets(book)}. Both clues are available without a roll.`;
+    const select = `Place the peg in the ${answer} socket`;
+    const previews = ["blue","amber","green"] as const;
+    const backup = (at:number)=>({at,action:bypass,effect:"bypass" as const,response:cost});
+    return {areaId,title,clues,fallback:`${bypass}. ${cost}`,
+      setup:`A brass plaque and a logbook flank a loose peg and a handle. Three sockets run left to right. Backup: ${bypass}. The price: ${cost}`,
+      solution:`${sockets(deduction)} ${select}, then pull the handle.`,
+      hints:{notice:"Read both the brass plaque and the logbook.",compare:sockets(compare)},
+      mechanics:{socketBoard:{reset:"free",commit:"handle",previews:[...previews]},
+        orientation:`To ${purpose.replace(/[.!]$/,"")}, find the ${target} socket. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each. Place the peg to preview a light on the glass strip. Pull the handle to commit. A wrong choice gives a harmless demonstration. Lift the peg to reset.`,
+        rule:"Resting the peg previews its channel’s color. A wrong commitment opens the demonstration for that channel and can be reset freely.",
+        misconception:"The colors distinguish positions, not their functions.",partialFeedback:"Lift the peg to clear the selection.",
+        steps:[select,"Pull the handle"],distinguishingTest:sockets(compare),alternative:`Move the peg to the ${answer} socket, then pull the handle.`,
+        bypassCost:cost,proof:{evidence:clues,condition:`Pull the handle with the peg in the ${answer} socket.`,requirements:[["handle"],["pull"]],result},
+        moves:[...positions.map((side,i)=>{
+          const response=`A ${previews[i]} line appears while the peg rests there.`;
+          return side===answer ? {at:0,action:select,effect:"advance" as const,response} :
+            {at:0,action:`Test the ${side} socket`,effect:"test" as const,response,
+              demonstration:`The ${side} channel clicks through a practice cycle. Lift the peg to reset it freely.`};
+        }),backup(0),{at:1,action:"Pull the handle",effect:"advance",response:result},
+          {at:1,action:"Lift the peg",effect:"test",response:"The peg comes free. No socket is selected."},backup(1)]}};
+  }
   const setup = `A brass plaque and a logbook sit beside three spring keys. Each pushes the exposed pin beneath it. You can press a pin directly. Backup instructions read: “${bypass.replace(/[.!]$/,"")}. The price: ${cost}”`;
   const orientation = `To ${purpose.replace(/[.!]$/,"")}, press the ${target} key. Left, middle and right serve ${[...circuits].sort().join(", ")}, one each in unknown order. Light tests are safe. A wrong press locks all keys and pins. Only the backup will work then. Read the plaque and logbook.`;
-  const clues = `The plaque says the ${circuits[a]} key is immediately to the left of the ${circuits[b]} key. The logbook says the ${circuits[c]} key is not on the ${positions[excluded]} end. Both clues are available without a roll.`;
+  const clues = `The plaque says ${plaque}. The logbook says ${book}. Both clues are available without a roll.`;
   const step = `Press the ${answer} key`;
   return {areaId,title,setup,clues,
-    solution:`The adjacent pair leaves the ${circuits[c]} key at an end. The logbook rules out the ${positions[excluded]} end. From left to right the circuits are ${order.map(i=>circuits[i]).join(", ")}. ${step}.`,
+    solution:`${deduction} ${step}.`,
     fallback:`${bypass}. ${cost}`,
-    hints:{notice:"Check both the brass plaque and the logbook.",compare:"Where can the pair fit, and which end does that leave for the remaining key?"},
-    mechanics:{orientation,steps:[step],rule:"A full press engages one pin. Only the target circuit latches. A light test never engages a pin. A wrong full press locks all keys and pins until bypass.",
+    hints:{notice:"Check both the brass plaque and the logbook.",compare},
+    mechanics:{keyBank:{circuits:order.map(i=>circuits[i]),target,wrongPress:"lock",directPins:true},
+      orientation,steps:[step],rule:"A full press engages one pin. Only the target circuit latches. A light test never engages a pin. A wrong full press locks all keys and pins until bypass.",
       misconception:"The order of the circuit names is not a wiring diagram.",
       partialFeedback:"A light test checks the spring without identifying the circuit. After a lock, explain the backup and ask before paying its price.",
-      distinguishingTest:"Compare the two possible placements of the adjacent pair against the logbook.",
+      distinguishingTest:compare,
       alternative:`Press the exposed ${answer} pin directly.`,bypassCost:cost,
       proof:{evidence:clues,condition:`Depress the pin under the ${answer} key.`,requirements:[[answer],["pin"]],result},
       moves:[
         ...positions.map((position,i)=>order[i]===0 ?
           {at:0,action:step,effect:"advance" as const,response:result} :
-          {at:0,action:`Press the ${position} key`,effect:"test" as const,attempt:`presses the ${position} key.`,
-            response:`The ${position} key sinks with a hollow clack. A steel bar locks all keys and pins. Only the backup remains.`}),
+          {at:0,action:`Press the ${position} key`,effect:"test" as const,locksUntilBypass:true as const,attempt:`presses the ${position} key.`,
+            response:`The ${position} pin sinks with a hollow clack. A steel bar locks all keys and pins. Only the backup remains.`}),
         ...positions.map(position=>({at:0,action:`Test the ${position} key`,effect:"test" as const,
           attempt:`tests the ${position} key.`,response:`The ${position} spring gives a little. Its pin stays still.`})),
         {at:0,action:bypass,effect:"bypass",response:cost},

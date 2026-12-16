@@ -8,15 +8,51 @@ type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
 const same = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
 
+/** The question is already public. Only its delivery can be predicted;
+ * the speaker's answer and any change of attitude still need adjudication. */
+export function questionLead(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,intent:string,actor:string) {
+  if (interpret(intent).clarify || /[.!]\s*\S/.test(intent) ||
+      memory?.scenes.some(s=>s.location===view.location && s.danger)) return;
+  const question = intent.trim().match(/^(?:I )?ask ([\p{L}’' -]+?) about ([\p{L}’' -]{2,65})[.!]?$/iu);
+  if (!question || /\b(?:to|for|that|whether|how|secretly|privately)\b/i.test(question[2])) return;
+  const contacts = localContacts(plan,memory,view,intent);
+  if (contacts.length!==1 || !contacts[0].names.includes(command(question[1]))) return;
+  const contact = contacts[0].name;
+  const name = words(question[1]).length===1 ? contact.split(" ")[0] : contact;
+  const line = `${actor} asks ${name} about ${question[2]}.`;
+  if (line.length>=24 && line.length<=95) return line;
+}
+
 /** Prepared first observations and witnessed recalls. Changes and danger need adjudication. */
 export function preparedObservation(plan: CampaignPlan, areaId: string | null, memory: NarrativeMemory | undefined,
   intent: string, actor: string, actionId?: string, audience: string[] = []) {
-  if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
+  if (/[?;"“”]|[.!]\s*\S/.test(intent)) return;
+  const lift = command(intent).match(/^lift (?:loose )?((?:\w+ )?(board|panel|mat|cover))(?: (?:and |to )(?:inspect|look|check) (behind|under|beneath|underneath)(?: it)?(?: for cause of weak (?:water )?flow)?)?$/);
+  if (!lift && interpret(intent).clarify) return;
   const subject = command(intent).match(/^(?:inspect|examine|study|look at|check|read|recall|remember|revisit|test|collect|take|ask) (.+)$/)?.[1];
   const area = plan.areas.find(a => a.id === areaId);
-  if (!subject || !area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
+  if (!area || memory?.scenes.some(s => s.location === area.name && s.danger) ||
       memory?.actions?.some(a => a.actionId !== actionId && a.location === area.name && openAction(a)) ||
       memory?.developments?.some(d => plan.preparation?.developments?.[d.index]?.areaId === areaId && !d.shown)) return;
+  // Legacy geography can contain a complete, explicit reveal. Only the
+  // matching operation can disclose it; leave reading or taking it for later.
+  if (lift) {
+    const hidden = area.geography?.concealed?.match(/^((?:A|An) [\p{L} -]+ lies (behind|under|beneath) the ([\p{L} -]+)), found by lifting it\.$/u);
+    if (!hidden || ![lift[1],lift[2]].includes(command(hidden[3])) || lift[3] && lift[3]!=="underneath" && lift[3]!==hidden[2] ||
+        !area.observations?.some(o=>o.subjects.some(s=>command(s)===lift[1])) ||
+        plan.preparation?.puzzles.some(p=>p.areaId===areaId) ||
+        plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,c.commands ?? []))) ||
+        memory?.world?.some(f=>words(f.subject).includes(lift[2])) ||
+        memory?.custody?.some(c=>words(c.item).some(w=>words(hidden[1]).includes(w)))) return;
+    const finding = hidden[1]+".";
+    const text = `${actor} lifts the ${lift[1]}${lift[3] ? ` and inspects ${hidden[2]} it` : ""}. ${finding}`;
+    if (text.length>400 || superseded(memory,finding) || unverifiedEnding(text)) return;
+    const item = hidden[1].split(" lies ")[0].replace(/^An? /,"");
+    return {text,prompt:{playerId:null,question:`What do you want to learn from the ${item}?`,
+      suggestions:[`Examine the ${item}`,`Inspect the ${lift[1]}`],suggestionChecks:[null,null],
+      story:{fact:finding,outcomes:[{action:0,status:"resolved" as const,quote:text}]}}};
+  }
+  if (!subject) return;
   const verb = interpret(intent).verb;
   const shared = (e: { witnesses: string[] }) => audience.length && audience.every(id => e.witnesses.includes(id));
   const known = memory?.ledger?.filter(e => e.areaId === areaId && e.kind === "discovery" && shared(e) && !superseded(memory, e.quote)) ?? [];
@@ -30,13 +66,24 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     return (verb === kind || kind === "collect" && verb === "take") && o.commands?.some(c => command(c) === command(intent));
   }) ?? [];
   if (choices.length !== 1) return;
-  const { finding, question, suggestions, subjects, kind = "inspect", requires } = choices[0];
+  const { finding, question, suggestions, subjects, kind = "inspect", requires,publicIntroduction } = choices[0];
+  const contact = kind==="ask" && !recall ? localContacts(plan,memory,{areaId,location:area.name,witnesses:audience},intent) : [];
+  const speaker = contact.length===1 ? contact[0] : undefined;
+  if (kind==="ask" && !recall && (!speaker || !speaker.names.includes(command(subjects[0])) ||
+      !speaker.names.some(n=>command(finding).startsWith(n+" ")) ||
+      memory?.relationships?.some(r=>r.npc===speaker.index && ["broken","grievance","promise","availability"].includes(r.facet)))) return;
+  if (publicIntroduction && !recall && (kind!=="ask" || areaId!==plan.openingAreaId || !audience.length ||
+      !/^ask [\p{L} ’'-]+ (?:about|what|why|where|whether|how) /u.test(command(intent)) ||
+      !/[“"][^“”"]{8,}[”"]/.test(finding) || /\b(?:secret|privately|promise|give|accept|agree|hand over)\b/i.test(finding) ||
+      memory?.finale || memory?.callbacks.some(c=>c.npc===speaker?.index) ||
+      memory?.actions?.some(a=>a.actionId!==actionId && a.location!==area.name) ||
+      plan.mainStory.milestones.some(m=>m.skillChallenges?.some(c=>matches(intent,c.commands ?? []))))) return;
   const prerequisite = memory?.world?.find(f => f.quote === requires && shared(f));
   if ((requires && !prerequisite && !known.some(e => e.quote === requires)) ||
       (kind === "collect" && (!prerequisite || !subjects.some(s => command(s) === subject) ||
         !subjects.some(s => ` ${command(prerequisite.subject)} `.includes(` ${command(s)} `)) ||
         !/\b(?:available|offered|free to take)\b/i.test(prerequisite.quote) || thwarted(prerequisite.quote))) ||
-      (kind === "ask" && (!requires || memory?.relationships?.some(e => ["location","availability","broken"].includes(e.facet)))) ||
+      (kind === "ask" && !requires && !publicIntroduction) ||
       plan.preparation?.puzzles.some(p => p.areaId === areaId && p.mechanics?.moves?.some(m => command(m.action) === command(intent))) ||
       plan.preparation?.branches?.some(b => matches(intent,b.commands) || matches(intent,b.dispatch?.commands ?? [])) ||
       plan.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(intent,r.objective))) return;
@@ -44,11 +91,13 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) || e.kind === "branch" || e.kind === "combat")) ||
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
   const action = recall ? "recalls the" : { inspect: "examines the", collect: "takes the", test: "tests the", read: "reads the", ask: "asks" }[kind];
-  const lead = `${actor} ${action} ${kind === "ask" ? subjects[0] : subject}.`;
+  const lead = speaker ? `${actor} asks ${intent.trim().replace(/^(?:I )?ask /i,"").replace(/[.!]$/,"")}.` :
+    `${actor} ${action} ${subject}.`;
   const text = `${lead} ${finding}`;
   if (text.length > 400) return;
   return { text, prompt: { playerId: null, question, suggestions, suggestionChecks: suggestions.map(() => null),
-    story: { fact: finding, ...(kind === "collect" && prerequisite && { world: [{ subject: prerequisite.subject, quote: lead }] }),
+    story: { fact: finding, ...(speaker && {callback:{npc:speaker.index,quote:finding}}),
+      ...(kind === "collect" && prerequisite && { world: [{ subject: prerequisite.subject, quote: lead }] }),
       outcomes: [{ action: 0, status: "resolved" as const, quote: text }] } } };
 }
 
@@ -65,6 +114,36 @@ export function climaxArea(plan: CampaignPlan) {
   const climax = plan.mainStory.climax;
   return (climax?.requiredBattle && plan.encounters[climax.encounterIndex]?.areaId)
     ?? plan.mainStory.milestones.at(-1)?.areaId;
+}
+
+/** Identify a threat at the moment it is reported, not by assuming that
+ * every danger at the battle site disappears when combat ends. */
+export function oppositionAt(plan:CampaignPlan|undefined|null, area:string|null|undefined, danger?:string) {
+  const climax = plan?.mainStory.climax;
+  // Paragraph citations can include a completed preparation before the
+  // actual threat. Only discard context that explicitly leaves a valve shut.
+  const lines = danger?.split(/(?<=[.!?])\s+/);
+  if (lines?.length===2 && /^[\p{L}’'-]+ (?:readies|prepares) the (?:salt|fresh)(?: water)? (?:supply )?line(?: behind the (?:hut )?wall)?, leaving its valve closed(?:; the primed pump is set to draw (?:salt|fresh) water when the valve opens, but none flows yet)?\.$/iu.test(lines[0]))
+    danger=lines[1];
+  danger=danger?.replace(/^(?:Behind|Beyond|Across) the (?:hut )?wall, /i,"");
+  if (!danger || !plan || plan.length!=="one-off" || !climax?.requiredBattle || climaxArea(plan)!==area ||
+      /[;]|[.!?]\s*\S|\b(?:and|also|while|fire|smoke|trap|flood|water|falling|collapse|unstable|poison|gas|locked|broken|damaged|missing|needs?|must)\b/i.test(danger)) return;
+  const enemy = command(danger).match(/^(?:armed )?(\w+) (?:is |are )?(?:blocks?|blocking|threatens?|threatening|guards?|guarding|attacks?|attacking|charges?|approaches?|advances?|stands? in way|drags?|dragging|refuses?|demands?|holds?|grips?|wields?|raises?|won t let|will attack)\b/)?.[1];
+  const encounter = plan.encounters[climax.encounterIndex];
+  if (enemy &&
+      words(`${climax.requiredBattle.opposition} ${encounter?.setup} ${encounter?.monsterKeys.join(" ")}`).includes(enemy) &&
+      /^(?:defenders?|opposition|enemies|enemy|guards?|scavengers?|bandits?|goblins?|thugs?|raiders?|soldiers?|cultists?|sentries|sentinel|sentry)$/.test(enemy))
+    return climax.encounterIndex;
+}
+
+export function retireOpposition(plan:CampaignPlan, memory:NarrativeMemory, view:View) {
+  const index = plan.mainStory.climax?.encounterIndex;
+  if (index===undefined || view.areaId!==climaxArea(plan)) return;
+  for (const scene of memory.scenes) {
+    if (scene.location!==view.location || scene.opposition!==index || !same(scene.witnesses,view.witnesses)) continue;
+    delete scene.danger;
+    delete scene.opposition;
+  }
 }
 
 /** Only a prepared bypass can link a pending effect to a later objective.
@@ -198,8 +277,10 @@ export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate,
  * one witnessed by another group, supersedes the prepared starting area. */
 export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,submission:string) {
   return plan.npcs.flatMap((npc,index) => {
-    if (!view.areaId || npc.areaId !== view.areaId ||
-        memory?.relationships?.some(r => r.npc === index && ["location","availability"].includes(r.facet)) ||
+    const moved = memory?.relationships?.find(r=>r.npc===index && r.facet==="location");
+    if (!view.areaId || (moved ? moved.areaId : npc.areaId) !== view.areaId ||
+        moved && !view.witnesses.every(id=>moved.witnesses.includes(id)) ||
+        memory?.relationships?.some(r => r.npc === index && r.facet==="availability") ||
         memory?.world?.some(f => actorMention(f.subject,npc.name) && /\b(location|availability)\b/i.test(f.subject)) ||
         memory?.developments?.some(d => {
           const event = plan.preparation?.developments?.[d.index];
@@ -258,6 +339,13 @@ export function puzzleReturn(plan:CampaignPlan,memory:NarrativeMemory|undefined,
   const open = plan.preparation?.puzzles.flatMap((p,i) => p.areaId === view.areaId && !settled.has(i) ? [i] : []);
   if (open?.length !== 1 || !memory || memory.scenes.some(s => s.location === view.location && s.danger)) return;
   const index = open[0];
+  const physical = memory.mechanisms?.find(m=>m.index===index);
+  if (physical?.locked && view.witnesses.length && view.witnesses.every(id=>physical.witnesses?.includes(id))) {
+    const puzzle = plan.preparation!.puzzles[index];
+    const backup = puzzle.mechanics?.moves?.find(m=>m.at===(physical.completedSteps ?? 0) && m.effect==="bypass");
+    if (backup) return {reminder:`${puzzle.title} is still locked. ${physical.progress}`,
+      question:`The backup is “${backup.action}”. The cost: ${puzzle.mechanics!.bypassCost} Do you accept it or step away?`};
+  }
   const facts = heardPuzzleFacts(plan,index,memory,view,history);
   if (facts.length < 2 || memory.mechanisms?.some(m => m.index === index &&
       !view.witnesses.every(id => m.witnesses?.includes(id)))) return;
@@ -383,6 +471,10 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
   };
   return {
     pace: pace && { previous: pace.beat, streak: pace.streak, next },
+    relationships:memory?.relationships?.filter(r=>shared(r) && !superseded(memory,r.quote) &&
+      (crisis || plan.npcs[r.npc]?.areaId===view.areaId || r.areaId===view.areaId ||
+        words(plan.npcs[r.npc]?.name ?? "").some(w=>mentioned.has(w))))
+      .slice(0,6).map(r=>({person:plan.npcs[r.npc]?.name,hero:cast.find(h=>h.id===r.hero)?.name,facet:r.facet,evidence:r.quote})),
     invitation: profiles[0]?.invitation,
     currentFacts: ranked,
     earnedCallbacks: excerpts("personal",2).filter(line => !memory?.scenes[0]?.recent.some(t => t.includes(line))),
@@ -394,8 +486,8 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
     deductionsNotTruth: excerpts("deduction", 3),
     consequences: memory?.ledger?.filter(e => e.areaId === view.areaId && ["branch","combat"].includes(e.kind) && !superseded(memory, e.quote) &&
       (shared(e) || !e.witnesses.length)).slice(0, 5).map(e => e.quote),
-    epilogue: crisis ? (["personal","obligation","choice","discovery","combat","branch"] as const)
-      .flatMap(kind => excerpts(kind, 2)) : undefined,
+    epilogue: crisis && memory?.finale ? [...new Set((["personal","obligation","choice","discovery","combat","branch"] as const)
+      .flatMap(kind => excerpts(kind, 2)))] : undefined,
     mysteries: plan.preparation?.mysteries?.flatMap(({ leads, ...caseFile }) => {
       const local = leads.filter(l => l.areaId === view.areaId);
       return local.length ? [{ ...caseFile, leads: local }] : [];

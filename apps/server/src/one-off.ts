@@ -10,6 +10,8 @@ export function publicAftermath(plan:CampaignPlan, route:number) {
   const lines = text.split(/(?<=[.!]) +/);
   if (lines.length > 2 || lines.some(s=>!/^\p{Lu}[\p{L}\p{M} ’',;–—-]+[.!]$/u.test(s))) return;
   const [immediate,later] = lines;
+  if (later && (/\b(?:hears nothing|never return|password|passphrase|in confidence|unbeknownst|offstage|privately)\b/i.test(text) ||
+      /^(?:Later,? )?(?:he|she|they) (?:smiles?|nods?|waits?|looks?|laughs?)(?: again)?[.!]$/i.test(later))) return;
   const names = plan.npcs.map(n=>n.name.trim());
   const startsWith = (name:string) => immediate.startsWith(name+" ") || immediate.startsWith(name+"'s ") || immediate.startsWith(name+"’s ");
   if (!names.some(startsWith) && names.filter(name=>startsWith(name.split(" ")[0])).length !== 1) return;
@@ -51,8 +53,8 @@ export function oneOffDirection(plan:CampaignPlan, memory:NarrativeMemory|undefi
   const late = remaining !== undefined && reserve !== undefined && remaining <= reserve;
   const focus = memory?.finale ? "closure" : won ? "consequences" : waiting ? "prerequisite" :
     atClimax ? "confrontation" : "discovery";
-  const direction = focus === "closure" ? "Close on the proven outcome, its price and a changed life. No new errands." :
-    won ? "Pay off the victory. Present only eligible choices and leave the decision to the players." :
+  const direction = focus === "closure" ? "Answer the opening question explicitly. Show who was saved or lost, the price, each hero’s witnessed contribution and one changed routine. Acknowledge unfinished promises as unfinished. No new errands." :
+    won ? "The opposition is defeated. Resolve a submitted eligible choice now; otherwise explain the cost of each option once. No new prerequisites." :
     stalled || late ? "Resolve this request first. Cut optional errands. Offer one actionable next step from shared evidence or a visible exit. No automatic travel, hints, costs or commitments." :
     "Give a meaningful discovery or relationship room to breathe; keep routine results short.";
   return {focus,remainingMinutes:remaining,tempo:late ? "compress" : stalled ? "redirect" : "steady",

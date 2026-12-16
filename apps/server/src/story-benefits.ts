@@ -1,6 +1,7 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { lifeAtZero } from "@dnd/rules-engine";
-import { carefulRecordSearch, command, interpret, matchesAction } from "./story-intent";
+import { carefulRecordSearch, command, helpAndAsk, interpret, matchesAction } from "./story-intent";
+import type { StoryUpdate } from "./story-memory";
 
 type Challenge = NonNullable<CampaignPlan["mainStory"]["milestones"][number]["skillChallenges"]>[number];
 
@@ -25,14 +26,40 @@ export function recordDrawerChallenge(plan:CampaignPlan,area:string,text:string)
   if (matches.length === 1) return matches[0];
 }
 
+// Only cosmetic inspection variants, never a different method or a second
+// operation. Preserve color, direction, ownership and the named object.
+export function inspectionSubject(text:string) {
+  return text.replace(/\s+towards? (?:its |the )?supply and bypass controls[.!]?$/i,"")
+    .replace(/\s+from its (dry|safe) side\b/i," from the $1 side");
+}
+
+function investigation(text:string) {
+  text = inspectionSubject(text);
+  if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return;
+  return command(text).match(/^(?:inspect|study|trace|examine|investigate|check) ([\p{L} ]+?)(?: from (?:dry|safe) side)?(?: (?:to find (?:obstruction|what is restricting (?:water|(?:water )?flow)|cause of (?:weak flow|failure))|(?:inspecting )?for (?:obstruction|cause of (?:weak flow|failure)|signs of damage)))?$/u)?.[1]
+    .replace(/^(?:weak )?(?:(?:waterwheel|water) )?channel(?: upstream)?$/,"channel");
+}
+
+export function investigationChallenge(plan:CampaignPlan,area:string,text:string) {
+  const target = investigation(text);
+  if (!target) return;
+  const candidates = plan.mainStory.milestones.flatMap(m=>m.skillChallenges?.filter(c=>
+    c.check.skill==="investigation" && challengeArea(plan,m.areaId,c)===area &&
+    c.commands?.some(label=>investigation(label)===target)) ?? []);
+  return candidates.length===1 ? candidates[0] : undefined;
+}
+
 /** Bind at roll time. A successful roll of the same skill is not authority
  * to grant an unrelated discovery, even on the same object. */
 export function challengeId(plan:CampaignPlan, area:string, text:string, check:Challenge["check"]) {
   const drawer = recordDrawerChallenge(plan,area,text);
+  const inspection = investigationChallenge(plan,area,text);
+  const help=helpAndAsk(text);
   const choices = plan.mainStory.milestones.flatMap((m,i) => m.skillChallenges?.flatMap((c,j) => {
     if (challengeArea(plan,m.areaId,c) !== area || c.check.skill !== check.skill || c.check.dc !== check.dc) return [];
     const exact = text.trim() === c.trigger.trim();
-    if (!exact && c !== drawer && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
+    const assisted=help && command(c.trigger).split(" ").includes(help.helper) && c.commands?.some(label=>command(label)===help.task);
+    if (!exact && !assisted && c !== drawer && c !== inspection && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
     return [`check:${i}:${j}`];
   }) ?? []);
   return choices.length === 1 ? choices[0] : null;
@@ -53,8 +80,20 @@ export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCh
   });
 }
 
-export function saveBenefits(plan:CampaignPlan, memory:NarrativeMemory, area:string, round:SkillCheckRound, witnesses:string[]) {
+export function benefitError(plan:CampaignPlan|null, area:string|null|undefined, round:SkillCheckRound, outcomes:StoryUpdate["outcomes"]) {
+  if (!plan || !area || !round.results.length) return;
   for (const benefit of preparedBenefits(plan,area,round.actions,round.results)) {
+    const outcome = outcomes?.find(o=>round.actions[o.action]?.playerId===benefit.playerId);
+    if (outcome && !outcome.quote.includes(benefit.consequence))
+      return `Include the recorded check's full consequence in that hero's paragraph and cite it: ${benefit.consequence}`;
+  }
+}
+
+export function saveBenefits(plan:CampaignPlan, memory:NarrativeMemory, area:string, round:SkillCheckRound, witnesses:string[],
+  outcomes?:StoryUpdate["outcomes"]) {
+  for (const benefit of preparedBenefits(plan,area,round.actions,round.results)) {
+    if (outcomes && !outcomes.some(o=>round.actions[o.action]?.playerId===benefit.playerId &&
+        o.status==="success" && o.quote.includes(benefit.consequence))) continue;
     if (!benefit.success || !witnesses.includes(benefit.playerId) || memory.benefits?.some(b => b.id === benefit.id)) continue;
     const {id,areaId,consequence,cover} = benefit;
     (memory.benefits ??= []).push({id,areaId,consequence,cover,spent:false,witnesses});

@@ -121,6 +121,12 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
     !/\b(?:if|would|could|unless|might|not|never|no longer)\b/i.test(a.evidence) &&
     !superseded(memory,a.evidence) && routes?.some(r => r.objective && bankSequence(a.intent,r.objective,"")));
   return routes?.filter(({ discovery, puzzle, blockedByEvent, objective }) =>
+    !objective?.commands.some(label=>memory?.world?.some(f=>{
+      const target = command(f.subject).replace(/ (?:state|condition)$/,"");
+      return target && ` ${command(label)} `.includes(` ${target} `) &&
+        /^((?:is|remains|stays) )?(?:locked|barred|broken|jammed|destroyed|missing|disconnected)$/.test(
+          command(f.quote).replace(`${target} `,"")) && !/^(?:unlock|repair|restore|connect|unbar) /.test(command(label));
+    })) &&
     !(braced && /\bopen without bracing\b/i.test(objective?.explanation ?? "")) &&
     (discovery === undefined || ["discovery", "climax", "resolved"].includes(stages[discovery] ?? "")) &&
     (puzzle === undefined || puzzles.has(puzzle)) &&
@@ -176,7 +182,9 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
       play.session.partyScenes?.length || !witnesses.length ||
       narrative.mechanisms?.some(m => m.outcome === "bypassed") ||
-      narrative.actions?.some(a => a.conflict || a.status === "awaiting-roll" || a.status === "pending-effect")) return;
+      narrative.actions?.some(a => a.conflict || openAction(a)) ||
+      narrative.commitments?.some(c=>c.phase==="accepted" || c.phase==="dispatched") ||
+      narrative.relationships?.some(r=>["promise","grievance","favor","trade","broken","fulfilled"].includes(r.facet))) return;
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
   const epilogue = publicAftermath(plan,finale.route)?.text;

@@ -16,7 +16,9 @@ import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, de
 import { spokenNames } from "../src/story-narration";
 import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer, waitingHandoff, witnessedPickup } from "../src/story-operations";
-import { availableCover, preparedBenefits, saveBenefits } from "../src/story-benefits";
+import { availableCover, benefitError, challengeId, preparedBenefits, saveBenefits } from "../src/story-benefits";
+import { retireOpposition } from "../src/story-director";
+import { objectivePassage } from "../src/story-intent";
 
 function fixture() {
   const brief = { length: "one-off", oneOffHours: 1, partyRange: { min: 2, max: 2 } } as const;
@@ -1271,7 +1273,7 @@ test("spoken selector positions match prepared moves without committing another 
   assert.equal(move("Turn the selector to middle for a reversible test, leaving the signal lever untouched.",1)?.reset,true);
   assert.equal(move("Turn the selector to middle, leaving the signal lever untouched if safe.",1),undefined);
   p.setup += " Pulling the signal lever sends the waiting handcar there.";
-  for (const text of ["Pull the signal lever to commit the lit north selection.",
+  for (const text of ["Leave the selector at north and send the signal.","Pull the signal lever to commit the lit north selection.",
       "Pull the signal lever to send the handcar down the selected north siding."]) {
     const dispatch = (request:string) => preparedMove(plan,p.areaId,request,new Set(),[{index:0,completedSteps:1,setting:"Select north"}]);
     assert.equal(dispatch(text)?.kind,"solved");
@@ -1504,6 +1506,123 @@ test("only the acting hero's effective outcome can commit the prepared response"
   const outcomes = [{action:0,status:"resolved" as const,quote}];
   assert.ok(checkStoryUpdate({puzzle,outcomes},quote,plan,memory,view,[],party,[intent],["b"]));
   assert.equal(checkStoryUpdate({puzzle,outcomes},quote,plan,memory,view,[],party,[intent],["a"]),null);
+});
+
+test("an opening reply requires a present witness and stays a first meeting after reload",()=>{
+  const {plan,play,memory}=fixture();
+  const area=plan.areas.find(a=>a.id===plan.openingAreaId)!;
+  const view={areaId:area.id,location:area.name,witnesses:["a","b"]};
+  const intent="Ask Mara what needs attention";
+  const finding="Mara wipes a bowl. “The water's rising. Ask the ferrymen about the crossing.”";
+  area.observations=[{kind:"ask",publicIntroduction:true,subjects:["Mara"],commands:[intent],
+    finding,question:"Whom do you ask about the crossing?",suggestions:["Ask a ferryman","Ask Mara about the lamp"]}];
+  const reply=preparedObservation(plan,area.id,memory,intent,"Ada","one",view.witnesses)!;
+  assert.equal(reply.text,`Ada asks Mara what needs attention. ${finding}`);
+  play.narrative=rememberScene(memory,view,reply.text,reply.prompt.story,[],plan);
+  const saved=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play))).narrative!;
+  assert.equal(saved.callbacks[0].npc,0);
+  assert.equal(preparedObservation(plan,area.id,saved,intent,"Ada","two",view.witnesses),undefined);
+  memory.relationships=[{npc:0,facet:"location",quote:"Mara leaves.",witnesses:["b"]}];
+  assert.equal(preparedObservation(plan,area.id,memory,intent,"Ada","one",["a"]),undefined);
+});
+
+test("a negative answer about the bell does not negate successful help with the cover",()=>{
+  const {plan,memory}=fixture();
+  const c=plan.mainStory.milestones[0].skillChallenges![0];
+  const text="Help the grower steady the trough cover and ask Mara what the inspection is checking for.";
+  const success="The cover settles neatly, and Mara offers a dry canvas cover for a hive.";
+  Object.assign(c,{areaId:"inn",commands:["Steady the trough cover"],trigger:"A grower struggles with the cover.",
+    success,check:{skill:"athletics",dc:10,reason:"Steady the cover"}});
+  const id=challengeId(plan,"inn",text,c.check);
+  assert.equal(id,"check:0:0");
+  const round:SkillCheckRound={party:true,actions:[{playerId:"a",text}],results:[
+    {playerId:"a",skill:"athletics",success:true,summary:"Passed",challengeId:id}]};
+  const view={areaId:"inn",location:"Inn",witnesses:["a"]};
+  const party=[{name:"Ada",hp:10,playerId:"a"}] as Character[];
+  const quote=`Ada helps the grower steady the trough cover. ${success} Ada asks Mara what the inspection is checking for. Mara says, “The bell didn't sound. We’re checking the blossoms.”`;
+  const outcomes=[{action:0,status:"success" as const,quote}];
+  assert.equal(checkDisposition(round,outcomes),null);
+  assert.equal(benefitError(plan,"inn",round,outcomes),undefined);
+  assert.equal(checkStoryUpdate({outcomes},quote,plan,memory,view,[],party,[text],["a"]),null);
+  for (const bad of [quote.replace("helps","tries to help"),quote.replace("Ada asks","Ben asks"),quote.split(" Mara says")[0]]) {
+    const invalid=[{...outcomes[0],quote:bad}];
+    assert.ok(checkDisposition(round,invalid) || checkStoryUpdate({outcomes:invalid},bad,plan,memory,view,[],party,[text],["a"]));
+  }
+});
+
+test("freeing and opening one stuck drawer is a single careful check",()=>{
+  const {plan}=fixture();
+  const c=plan.mainStory.milestones[0].skillChallenges![0];
+  Object.assign(c,{areaId:"inn",commands:undefined,trigger:"Open the desk drawer gently.",
+    success:"The record comes free intact.",setback:"The drawer breaks; the record remains readable.",
+    check:{skill:"investigation",dc:10,reason:"Free the drawer"}});
+  assert.equal(challengeId(plan,"inn","Carefully free and open the desk drawer.",c.check),"check:0:0");
+  assert.equal(challengeId(plan,"inn","Carefully free and open the desk drawer and take the record.",c.check),null);
+});
+
+test("qualified investigation binds only a matching target, difficulty and area, with a witnessed reward",()=>{
+  const {plan,memory} = fixture();
+  const c = plan.mainStory.milestones[0].skillChallenges![0];
+  c.commands=["Trace the channel"];
+  c.areaId="inn";
+  c.coverAt="bell";
+  c.check={skill:"investigation",dc:10,reason:"Trace the flow"};
+  c.success="You find a sheltered path behind the channel wall.";
+  const text="Trace the waterwheel channel from the dry side to find what is restricting the flow.";
+  const id=challengeId(plan,"inn",text,c.check);
+  assert.equal(id,"check:0:0");
+  for (const variant of ["Trace the channel from the dry side toward its supply and bypass controls.",
+    "Trace the weak water channel from its dry side.","Inspect the water channel upstream from its dry side for an obstruction."])
+    assert.equal(challengeId(plan,"inn",variant,c.check),id,variant);
+  for (const other of ["Trace the south channel","Do not trace the channel","Trace the channel then turn the wheel","Trace the channel if it is safe"])
+    assert.equal(challengeId(plan,"inn",other,c.check),null);
+  assert.equal(challengeId(plan,"inn",text,{...c.check,dc:12}),null);
+  assert.equal(challengeId(plan,"bell",text,c.check),null);
+  const round:SkillCheckRound={party:true,actions:[{playerId:"a",text}],results:[
+    {playerId:"a",skill:"investigation",summary:"Passed",success:true,challengeId:id}]};
+  const outcomes=[{action:0,status:"success" as const,quote:"Ada examines the channel."}];
+  assert.ok(benefitError(plan,"inn",round,outcomes));
+  saveBenefits(plan,memory,"inn",round,["a"],outcomes);
+  assert.equal(availableCover(memory,"bell",["a"]),undefined);
+  outcomes[0].quote+=" "+c.success;
+  assert.equal(benefitError(plan,"inn",round,outcomes),undefined);
+  saveBenefits(plan,memory,"inn",round,["a"],outcomes);
+  assert.equal(availableCover(memory,"bell",["a"])?.id,id);
+});
+
+test("victory retires only the witnessed opponent; saved physical blocks still constrain equivalent choices",()=>{
+  const {plan,progress,play}=fixture();
+  const climax=plan.mainStory.climax!;
+  climax.requiredBattle!.opposition="A scavenger guards the valve.";
+  const route=climax.routes![0];
+  const objective=route.objective!;
+  objective.commands=["Open the salt valve"];
+  objective.result="Salt water surges through the pump, and the horn sounds.";
+  objective.explanation="The salt valve feeds the prepared pump. It drains the harvest.";
+  const view={areaId:"bell",location:"Bell",witnesses:["a","b"]};
+  const danger="The scavenger guards the valve.";
+  const memory=rememberScene(emptyMemory(),view,danger,{danger},[],plan);
+  retireOpposition(plan,memory,{...view,witnesses:["b"]});
+  assert.equal(memory.scenes[0].danger,danger);
+  play.narrative=memory;
+  const saved=CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play))).narrative!;
+  retireOpposition(plan,saved,view);
+  assert.equal(saved.scenes[0].danger,undefined);
+  const mixed="Ada readies the salt supply line behind the hut wall, leaving its valve closed; the primed pump is set to draw salt water when the valve opens, but none flows yet. Beyond the wall, the scavenger drags the brass coupling toward the cliff rail, its scrape carrying into the alcove.";
+  const prepared=rememberScene(saved,view,mixed,{danger:mixed},[],plan);
+  retireOpposition(plan,prepared,view);
+  assert.equal(prepared.scenes[0].danger,undefined);
+  const hazard="The scavenger guards the valve and the ceiling is unstable.";
+  const other=rememberScene(saved,view,hazard,{danger:hazard},[],plan);
+  retireOpposition(plan,other,view);
+  assert.equal(other.scenes[0].danger,hazard);
+  const intent="Open the salt valve to feed the prepared pump.";
+  assert.equal(objectivePassage(intent,objective,"Ben"),`Ben opens the salt valve. ${objective.result}`);
+  assert.equal(objectivePassage("Open the prepared salt-water supply valve.",objective,"Ben"),objectivePassage(intent,objective,"Ben"));
+  assert.equal(objectivePassage("Open the salt valve if Ada agrees.",objective,"Ben"),undefined);
+  assert.ok(availableRoutes(plan,saved,["climax"],progress)?.includes(route));
+  currentFact(saved,"Salt valve state","The salt valve is locked.",view.witnesses);
+  assert.ok(!availableRoutes(plan,saved,["climax"],progress)?.includes(route));
 });
 
 test("check benefits are local, witnessed and single-use across saves", () => {

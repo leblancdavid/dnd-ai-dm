@@ -351,12 +351,13 @@ import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
 import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
 import { activePlayMs, setPlayClock } from "./one-off";
-import { availableCover, challengeId, heroStatus, saveBenefits } from "./story-benefits";
+import { availableCover, benefitError, challengeId, heroStatus, saveBenefits } from "./story-benefits";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
-import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record } from "./story-director";
+import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record, retireOpposition } from "./story-director";
+import { objectivePassage } from "./story-intent";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, prepareNarrator, renderNarration, type NarrationTiming } from "./narrator";
@@ -1789,6 +1790,8 @@ function disconnectPlayer(campaignId: string, playerId: string): void {
 /* The DM turn chain                                                   */
 /* ------------------------------------------------------------------ */
 
+// Speculative clips have no message ID and are never a narration source.
+const pendingVoiceWarmup = new Map<string,()=>void>();
 const narrationDrafts = new Map<string, {
   messageId: string;
   parts: string[];
@@ -2041,13 +2044,13 @@ async function runTurnChain(
     let warmingFirstLine = false;
     // A local render has no source ID. Playback still requires a validated
     // line with exactly the same pronunciation and voice.
-    const warmFirstLine = (complete:boolean) => {
+    const warmFirstLine = (complete:boolean,prediction?:string) => {
       if (!hold || restricted || warmingFirstLine || released || currentScene || secretActions.length ||
-          !draftText || draftText.length > 800 || !complete && !/[.!?]["”’']?\s/.test(draftText)) return;
+          !prediction && (!draftText || draftText.length > 800 || !complete && !/[.!?]["”’']?\s/.test(draftText))) return;
       const listener = [...connections.get(campaignId) ?? []].find(c =>
         c.warmVoice && c.warmVoice.until > Date.now() && (!sharesNarration(play.session) || c.role === "dm"));
       if (!listener?.warmVoice) return;
-      const line = draftNarration(complete ? `${draftText}\n` : draftText)[0];
+      const line = prediction ?? draftNarration(complete ? `${draftText}\n` : draftText)[0];
       if (!line || line.length > 200) return;
       const render = renderNarration(spokenNames(line,play.plan,play.narrative?.pronunciations),
         listener.warmVoice.voice,{prefetch:true,idleOnly:true});
@@ -2103,7 +2106,7 @@ async function runTurnChain(
       if (entries.some(({ action }) => skillRound.actions[action] && alreadyDone(skillRound.actions[action])))
         return "Omit already resolved actions.";
       const merged = [...storyUpdate?.outcomes?.filter((prior) => !entries.some((entry) => entry.action === prior.action)) ?? [], ...entries];
-      const mismatch = checkDisposition(skillRound, merged,actingNames);
+      const mismatch = checkDisposition(skillRound, merged,actingNames) ?? benefitError(play.plan,view.areaId,skillRound,merged);
       if (mismatch) return mismatch;
       const note = {outcomes:merged,puzzle:move && {...move}};
       const error = objectiveGate(merged) ?? checkStoryUpdate(note, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
@@ -2183,6 +2186,12 @@ async function runTurnChain(
           s.recent.includes(message.narration!.at(-1)!.slice(0, 400).trimEnd()))));
     const history = sceneHistory(currentScene);
     const turn = {
+      onPredictedLine: (line:string) => {
+        if (!hold || restricted || currentScene || secretActions.length) return;
+        const warm = () => { if (!draftText) warmFirstLine(true,line); };
+        pendingVoiceWarmup.set(campaignId,warm);
+        warm();
+      },
       onProseEnd: () => warmFirstLine(true),
       resetDraft: () => {
         if (!hold || released || storyUpdate || updatedProgress || stagedScenes || stagedSkillCheck || stagedDecision || journal.operations.length) return false;
@@ -2310,7 +2319,7 @@ async function runTurnChain(
         if (pending) return "Request the outstanding planned skill check before asking a new question, or quote what blocked that action.";
         if (story?.outcomes?.length) {
           if (!skillRound) return "There are no submitted actions.";
-          const mismatch = checkDisposition(skillRound, story.outcomes,actingNames);
+          const mismatch = checkDisposition(skillRound, story.outcomes,actingNames) ?? benefitError(play.plan,view.areaId,skillRound,story.outcomes);
           if (mismatch) return mismatch;
         }
         if (story?.milestone?.stage === "resolved" && story.milestone.index === (storyStages?.length ?? 0) - 1) {
@@ -2586,6 +2595,8 @@ async function runTurnChain(
     // Mechanical tools can advance the clock and fire a development mid-turn.
     const nextMemory = outgoingStory || interrupted.length || skillRound
       ? rememberScene(getCampaignPlay(campaignId).narrative, view, outgoingStory, storyUpdate, interrupted, play.plan) : undefined;
+    if (nextMemory && play.plan && aftermath==="victory" && battleWon && !storyUpdate?.danger)
+      retireOpposition(play.plan,nextMemory,view);
     if (nextMemory && skillRound) {
       bindCustody(nextMemory,party);
       const prior = nextMemory.custody ?? [];
@@ -2599,7 +2610,7 @@ async function runTurnChain(
       if (spent) spent.spent = true;
     }
     if (nextMemory && play.plan && !outcomeMissing && !openingCombat && !stagedSkillCheck) {
-      if (skillRound && view.areaId) saveBenefits(play.plan,nextMemory,view.areaId,skillRound,view.witnesses);
+      if (skillRound && view.areaId) saveBenefits(play.plan,nextMemory,view.areaId,skillRound,view.witnesses,storyUpdate?.outcomes ?? []);
       branchEffects(play.plan, nextMemory, view, skillRound, storyUpdate?.outcomes);
       const condition = earned();
       if (condition && !restricted) {
@@ -2829,6 +2840,7 @@ async function runTurnChain(
   } finally {
     try { recoverStoryTurn(campaignId); } catch (error) { app.log.error(error, "Story recovery pending"); }
     draftSceneImages.delete(campaignId);
+    pendingVoiceWarmup.delete(campaignId);
     narrationDrafts.delete(campaignId);
     sharedNarration.get(campaignId)?.finish();
     releaseTurn(campaignId);
@@ -3248,6 +3260,7 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
     for (const client of connections.get(auth.campaign.id) ?? [])
       if (client.playerId === auth.player.id) client.warmVoice = {voice,until:Date.now()+30_000};
     prepareNarrator();
+    pendingVoiceWarmup.get(auth.campaign.id)?.();
     return reply.code(204).send();
   }
   if ("opening" in source) {
@@ -3266,6 +3279,15 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
         const progress = campaignProgress(play);
         const name = characterNarrationName(hero,party);
         const settled = settledPuzzles(narrative,progress);
+        if (plan.length==="one-off" && wonStoryClimax(auth.campaign.id)) {
+          const choice = victoryDecision(plan,narrative,campaignStoryStages(plan,progress),progress,true);
+          if (choice?.suggestions.includes(intent)) {
+            const route = plan.mainStory.climax?.routes?.find(r=>r.objective?.commands[0]===intent);
+            const line = route?.objective && objectivePassage(intent,route.objective,name);
+            if (line) parts.push(storyNarration(line)[0]);
+            continue;
+          }
+        }
         const move = preparedMove(plan,progress.currentAreaId,intent,settled,narrative?.mechanisms);
         if (move) {
           const passage = preparedPassage(plan.preparation!.puzzles[move.index],move,name);
