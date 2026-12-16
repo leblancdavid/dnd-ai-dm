@@ -73,7 +73,7 @@ import FieldMark from "./FieldMark";
 import LevelUpChoicePanel from "./LevelUpChoicePanel";
 import ExpertisePanel from "./ExpertisePanel";
 import MartialTrainingPanel from "./MartialTrainingPanel";
-import { availableFightingStyles, canChooseChampion, canChooseLifeDomain, lifeDivineStrikeDice } from "@dnd/rules-engine";
+import { hasMartialChoices, canChooseLifeDomain, lifeDivineStrikeDice } from "@dnd/rules-engine";
 import LifeDomainChoice from "./LifeDomainChoice";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
@@ -81,7 +81,7 @@ import { GrantWrittenSpell } from "./FoundSpells";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
 import RequestCombatSave from "./RequestCombatSave";
-import { canChooseDevotion, canChooseOpenHand, isOpenHand, kiRemaining, openHandPushes } from "@dnd/rules-engine";
+import { isOpenHand, kiRemaining, openHandPushes } from "@dnd/rules-engine";
 import type { OpenHandTechnique } from "@dnd/shared";
 import ConfirmFall from "./ConfirmFall";
 import RollResults from "./RollResults";
@@ -2569,7 +2569,7 @@ export default function TableView({ session, onLeave }: Props) {
               <ExpertisePanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />
             </section>
           )}
-          {!isDm && myCharacter && !combat && (canChooseChampion(myCharacter) || canChooseDevotion(myCharacter) || canChooseOpenHand(myCharacter) || availableFightingStyles(myCharacter).length > 0) && (
+          {!isDm && myCharacter && !combat && hasMartialChoices(myCharacter) && (
             <section className="panel level-up-panel">
               <header className="panel-head"><h2>Martial training</h2></header>
               <MartialTrainingPanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />

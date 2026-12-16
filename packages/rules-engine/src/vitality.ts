@@ -76,8 +76,11 @@ export function syncHeroVitality(character: Character, actor: Combatant): Charac
   const fiendHp = actor.temporaryHp?.fiend ? actor.temporaryHp.amount : undefined;
   const formChanged = permanentForm?.form !== supplies.permanentForm?.form || permanentForm?.hp !== supplies.permanentForm?.hp;
   const lostTranquility = supplies.tranquility && !actor.timedEffects?.some((effect) => effect.tranquility);
-  const withForm = formChanged || supplies.fiendHp !== fiendHp || lostTranquility
+  const attempts = actor.relentlessRageAttempts ?? 0;
+  const triedRage = character.className === "barbarian" && character.level >= 11 && attempts > (supplies.relentlessRageAttempts ?? 0);
+  const withForm = formChanged || supplies.fiendHp !== fiendHp || lostTranquility || triedRage
     ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm, fiendHp,
+      ...(triedRage && { relentlessRageAttempts: attempts }),
       ...(lostTranquility && { tranquility: undefined }) } } : character;
   if (actor.wildShape) {
     const hp = Math.min(character.maxHp, actor.wildShape.normalHp);

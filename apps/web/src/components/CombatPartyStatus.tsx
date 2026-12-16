@@ -1,5 +1,5 @@
 import type { Combatant, CombatState } from "@dnd/shared";
-import { SPELLS, combatConditions, hasAuraOfCourage, hasConcentrationWard, healingBlocked, isSilenced, lifeAtZero, wildShapeStats } from "@dnd/rules-engine";
+import { SPELLS, combatConditions, hasAuraOfCourage, hasConcentrationWard, hasMindlessRage, healingBlocked, isSilenced, lifeAtZero, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 export function combatEffectLabels(combat: CombatState, actor: Combatant): string[] {
@@ -19,6 +19,8 @@ export function combatEffectLabels(combat: CombatState, actor: Combatant): strin
     actor.devotionProtected && "Aura of Devotion",
     (actor.devotionLevel ?? 0) >= 15 && !actor.antimagicSuppressed && "Purity of Spirit",
     actor.rage && "Raging",
+    hasMindlessRage(actor) && "Mindless Rage",
+    actor.rage?.relentless && "Relentless Rage enabled",
     actor.reckless && "Reckless",
     actor.hiding && `Hidden from ${actor.hiding.from.length}`,
     actor.wildShape && `${actor.wildShape.magic ? SPELLS[actor.wildShape.magic.spell].name : "Wild Shape"} · ${wildShapeStats(actor)?.name ?? "Beast form"}`,

@@ -10,7 +10,7 @@ import MarketPanel from "./MarketPanel";
 import WarlockChoices from "./WarlockChoices";
 import BackgroundChoices from "./BackgroundChoices";
 import { CopyWrittenSpell } from "./FoundSpells";
-import { isOpenHand, recoverableAmmunition } from "@dnd/rules-engine";
+import { isOpenHand, recoverableAmmunition, relentlessRageDC } from "@dnd/rules-engine";
 
 interface Props {
   character: Character;
@@ -35,7 +35,8 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
   const recoveryCost = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   const remaining = Math.max(0, character.level - hitDiceSpent);
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
-  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent || wildShapeSpent || character.supplies?.breathWeaponSpent || character.supplies?.resistanceChosen) || recoveryCost > 0 ||
+  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent || wildShapeSpent ||
+    character.supplies?.relentlessRageAttempts || character.supplies?.breathWeaponSpent || character.supplies?.resistanceChosen) || recoveryCost > 0 ||
     (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
     (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent)) ||
     sorcerousRestorationPoints(character) > 0;
@@ -74,6 +75,9 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
         </>
       )}
       {character.className === "monk" && character.level >= 2 && <p className="small">Ki: {kiRemaining(character)}/{character.level}</p>}
+      {character.className === "barbarian" && character.level >= 11 && <p className="small">
+        Relentless Rage: DC {relentlessRageDC(character.supplies?.relentlessRageAttempts)} · resets to 10 on a short or long rest.
+      </p>}
       {character.martialTraining?.archetype === "devotion" && (
         <p className="small">Channel Divinity: {channelDivinityRemaining(character)}/1</p>
       )}

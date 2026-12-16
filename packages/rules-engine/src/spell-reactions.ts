@@ -1,7 +1,7 @@
 import type { Character, Combatant, CombatReactionInput, CombatState, DamageReactionContinuation, PendingCombatReaction } from "@dnd/shared";
 import {
   auraOfProtectionBonus, automaticallyFailsCombatSave, canReact, combatSavingThrow, combatTurn, damageForSavingThrow,
-  damageSaveMode, isCombatTarget, randomId, resolveCombatDamage, useLegendaryResistance,
+  damageSaveMode, describeDamageEffects, isCombatTarget, randomId, resolveCombatDamage, useLegendaryResistance,
 } from "./combat";
 import { antimagicAt, canSeeCombatant, encounterEffectDistance, isSilenced, prismaticBarrier } from "./encounter-layout";
 import { breakInvisibility, combatConditions, reconcileSpellConditions } from "./spell-conditions";
@@ -104,7 +104,7 @@ export function landCreature(state: CombatState, target: Combatant, feet: number
   if (!amount) return { target, damage: 0 };
   const impact = resolveCombatDamage(target, amount, false, rng, "bludgeoning", state);
   const prone = !impact.damage || monsterProneImmune(target) ? impact.target.conditions : [...new Set([...impact.target.conditions, "prone"])];
-  return { target: { ...impact.target, conditions: prone }, damage: impact.damage };
+  return { ...impact, target: { ...impact.target, conditions: prone } };
 }
 
 function monsterProneImmune(target: Combatant) {
@@ -150,7 +150,8 @@ function landGroup(state: CombatState, falling: SlowFall["falling"], find: FindH
     const reduction = accepted.includes(targetId) ? 5 * find(targetId)!.level : 0;
     const result = landCreature(next, reduction ? { ...actor, reactionSpent: true } : actor, feet, rng, reduction);
     next = replace(next, result.target);
-    lines.push(`${actor.name} ${reduction ? "uses Slow Fall and " : ""}takes ${result.damage} falling damage.`);
+    lines.push(`${actor.name} ${reduction ? "uses Slow Fall and " : ""}takes ${result.damage} falling damage.` +
+      ("relentlessRage" in result ? describeDamageEffects(actor.name, result) : ""));
   }
   return { state: reconcileSpellConditions(next), summary: lines.join(" ") };
 }

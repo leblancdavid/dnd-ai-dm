@@ -11,6 +11,7 @@ import {
   canUseMartialArts,
   canSeeCombatant,
   canRageThroughSurprise,
+  relentlessRageDC,
   channelDivinityRemaining,
   channelDivinityUses,
   characterSpells,
@@ -253,6 +254,7 @@ export default function CombatActionsPanel({
   };
   const actionErrorNotice = actionError && <p className="combat-action-error form-error" role="alert">{actionError}</p>;
   const [choice, setChoice] = useState("attack");
+  const [relentless, setRelentless] = useState(true);
   const [category, setCategory] = useState<typeof categories[number]>("Attacks");
   const [allActions, setAllActions] = useState(false);
   const [selectionId, setSelectionId] = useState("");
@@ -744,15 +746,23 @@ export default function CombatActionsPanel({
     </div>;
   }
 
+  const canUseRelentless = character.className === "barbarian" && character.level >= 11;
+  const startRage = () => onAction({ kind: "rage", turnId: turn.id, ...(canUseRelentless && { relentless }) });
+  const relentlessChoice = canUseRelentless && !actor?.rage && <label className="small">
+    <input type="checkbox" checked={relentless} disabled={disabled || bonusUsed || !rageRemaining}
+      onChange={event => setRelentless(event.target.checked)} />
+    Attempt Relentless Rage automatically this rage (next DC {relentlessRageDC(supplies.relentlessRageAttempts)})
+  </label>;
   if (rageThroughSurprise) {
     return (
       <div className="combat-actions">
         {partyStatus}
         <p className="small">You are surprised. Use your bonus action to Rage and take the rest of your turn, or skip it.</p>
+        {relentlessChoice}
         {rollResult}
         <div className="combat-action-buttons">
           <button className="primary-button" type="button" disabled={disabled}
-            onClick={() => onAction({ kind: "rage", turnId: turn.id })}>
+            onClick={startRage}>
             Rage and act
           </button>
           <button className="ghost-button" type="button" disabled={disabled}
@@ -1237,12 +1247,15 @@ export default function CombatActionsPanel({
         </DescribedAction>
       )}
       {character.className === "barbarian" && (
+        <div className="combat-action-fields">
+        {relentlessChoice}
         <DescribedAction helpName={actor?.rage ? "End Rage" : "Rage"}
           description={actor?.rage ? "End your rage and its bonuses early as a bonus action." : classAbilityHelp.rage(character.level)}
           disabled={disabled || bonusUsed || (!actor?.rage && rageRemaining === 0)}
-          onClick={() => onAction({ kind: actor?.rage ? "end-rage" : "rage", turnId: turn.id })}>
+          onClick={actor?.rage ? () => onAction({ kind: "end-rage", turnId: turn.id }) : startRage}>
           {actor?.rage ? "End Rage (bonus action)" : `Rage (bonus action · ${Number.isFinite(rageRemaining) ? rageRemaining : "unlimited"} left)`}
         </DescribedAction>
+        </div>
       )}
       {character.className === "bard" && (
         <div className="combat-action-fields">

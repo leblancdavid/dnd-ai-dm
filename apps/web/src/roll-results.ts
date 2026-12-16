@@ -116,6 +116,7 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   add("Save", data.save);
   add("Exploration concentration save", record(data.explorationConcentration)?.save);
   add("Undead Fortitude", data.fortitude ?? record(data.damage)?.fortitude);
+  add("Relentless Rage", data.relentlessRage ?? record(data.damage)?.relentlessRage);
   add("Strength save", record(data.knockdown)?.save);
   const poison = record(data.poison);
   const venom = record(data.venom);
@@ -177,6 +178,7 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
         add(`${affected.name} damage`, attack?.damage);
         add(`${affected.name} save`, affected.save);
         add(`${affected.name} Undead Fortitude`, affected.fortitude);
+        add(`${affected.name} Relentless Rage`, affected.relentlessRage);
       }
     }
   }

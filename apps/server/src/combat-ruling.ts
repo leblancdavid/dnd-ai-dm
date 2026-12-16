@@ -99,7 +99,7 @@ export function resolveCombatRuling(
          : (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
            jackOfAllTradesBonus(character) - (character.supplies?.resurrectionPenalty ?? 0);
       const minimumFace = skill ? reliableTalentMinimum(character, skill) : undefined;
-      roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability), minimumFace,
+      roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability, false, false, combat), minimumFace,
         minimumTotal: indomitableMight(character, ability, actor), lucky: hasHalflingLuck(character.lineage) });
     } else if (!automaticallyFailsCombatSave(actor, ability)) {
        roll = combatSavingThrow(combat, actor, { ability, modifier: savingThrowModifier(character, ability, actor) + auraOfProtectionBonus(combat, actor),

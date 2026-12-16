@@ -59,8 +59,17 @@ export function reconcileDevotion(state: CombatState): CombatState {
   return changed ? { ...state, combatants } : state;
 }
 
+export function hasMindlessRage(actor: Combatant): boolean {
+  return Boolean(actor.mindlessRage && actor.rage && actor.hp > 0 && !actor.wildShape);
+}
+
+export function hasCharmImmunity(actor: Combatant, state?: CombatState | null): boolean {
+  return hasMindlessRage(actor) || hasTimedCombatEffect(actor, "mind_blank") ||
+    (state ? hasAuraOfDevotion(state, actor) : Boolean(actor.devotionProtected));
+}
+
 export function hasFearImmunity(actor: Combatant, state?: CombatState | null): boolean {
-  return Boolean((!actor.antimagicSuppressed && actor.heroism?.length) || hasTimedCombatEffect(actor, "heroes_feast") ||
+  return Boolean(hasMindlessRage(actor) || (!actor.antimagicSuppressed && actor.heroism?.length) || hasTimedCombatEffect(actor, "heroes_feast") ||
     (state && hasAuraOfCourage(state, actor)));
 }
 
@@ -68,7 +77,7 @@ export function combatConditions(actor: Combatant, state?: CombatState | null): 
   const restrained = actor.pinning || actor.grapple?.restrains || actor.net;
   const blinded = (actor.grapple && "blinds" in actor.grapple && actor.grapple.blinds) || hasTimedCombatEffect(actor, "holy_aura_blindness");
   const immunities = monsterStats(actor)?.conditionImmunities;
-  const charmImmune = hasTimedCombatEffect(actor, "mind_blank") || (state ? hasAuraOfDevotion(state, actor) : actor.devotionProtected);
+  const charmImmune = hasCharmImmunity(actor, state);
   if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
     !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length &&
      !actor.turnedUndead && !actor.kiStuns?.length && !hasPoisonImmunity(actor) && !actor.emptyBodyExpiresRound &&
@@ -97,7 +106,7 @@ export function combatConditions(actor: Combatant, state?: CombatState | null): 
   const branded = conditions.includes("branded");
   return [...new Set(conditions.filter((condition) =>
      !immunities?.includes(condition) && !(condition === "frightened" && hasFearImmunity(actor, state)) &&
-     !(charmImmune && (condition === "charmed" || condition === "hypnotized" || condition === "dancing")) &&
+     !(charmImmune && (condition === "charmed" || condition === "hypnotized" || condition === "dancing" || condition === "compelled")) &&
      !(branded && condition === "invisible") &&
      !(hasPoisonImmunity(actor) && condition === "poisoned")))];
 }
@@ -335,6 +344,7 @@ function reconcileCombatSpellDurations(state: CombatState): CombatState {
   let changed = false;
   const combatants = state.combatants.map((actor) => {
     let updated = actor;
+    if (actor.rage && combatConditions(actor).includes("unconscious")) updated = { ...updated, rage: undefined };
     if (actor.concentration?.readiedTrigger && (!state.active || !canConcentrate(actor) || actor.rage)) {
       updated = { ...updated, concentration: undefined };
     }

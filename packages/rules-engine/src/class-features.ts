@@ -4,7 +4,7 @@ import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions, removeHarmReduction } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
-import { isChampion, isDevotion } from "./martial";
+import { isBerserker, isChampion, isDevotion } from "./martial";
 import { indomitableMight } from "./skills";
 
 export function rageUses(level: number): number {
@@ -17,6 +17,10 @@ export function rageUses(level: number): number {
 
 export function rageDamage(level: number): number {
   return level >= 16 ? 4 : level >= 9 ? 3 : 2;
+}
+
+export function relentlessRageDC(attempts = 0): number {
+  return 10 + 5 * attempts;
 }
 
 export function hasFeralInstinct(character: Pick<Character, "className" | "level">): boolean {
@@ -71,7 +75,7 @@ export function hasEvasion({ className, level }: Pick<Character, "className" | "
   return level >= 7 && (className === "rogue" || className === "monk");
 }
 
-export function combatClassFeatures(character: Pick<Character, "className" | "level" | "abilities" | "martialTraining">) {
+export function combatClassFeatures(character: Pick<Character, "className" | "level" | "abilities" | "martialTraining" | "supplies">) {
   const { className, level } = character;
   return {
     evasion: hasEvasion(character),
@@ -86,6 +90,8 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     feralSenses: className === "ranger" && level >= 18,
     strengthCheckFloor: indomitableMight(character, "str") ?? 0,
     dangerSense: className === "barbarian" && level >= 2,
+    mindlessRage: isBerserker(character, 6),
+    relentlessRageAttempts: className === "barbarian" && level >= 11 ? character.supplies?.relentlessRageAttempts ?? 0 : undefined,
     protectionAura: protectionAuraFor(character),
     survivorHealing: isChampion(character, 18) ? 5 + abilityModifier(character.abilities.con) : undefined,
   };

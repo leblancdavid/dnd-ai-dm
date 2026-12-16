@@ -2,7 +2,7 @@ import { HEAVY_ARMOR_STRENGTH, type Character, type Combatant, type CombatState 
 import { monsterStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type Rng } from "./dice";
-import { canSeeCombatant, encounterIllumination, isHiddenFrom, suffersSunlightSensitivity } from "./encounter-layout";
+import { canSeeCombatant, encounterIllumination, isHiddenFrom, seesFearSource, suffersSunlightSensitivity } from "./encounter-layout";
 import { reliableTalentMinimum, skillCheckModifier } from "./skills";
 import { combatConditions } from "./spell-conditions";
 import { hasHalflingLuck } from "./lineages";
@@ -30,14 +30,14 @@ export function hasKeenPerception(actor: Combatant): boolean {
   return Boolean(senses?.includes("smell") || (senses?.includes("hearing") && !combatConditions(actor).includes("deafened")));
 }
 
-export function hidingPerception(actor: Combatant, base = passivePerception(actor)): number {
-  const impaired = impairedStealth(actor);
+export function hidingPerception(actor: Combatant, base = passivePerception(actor), state?: CombatState): number {
+  const impaired = impairedStealth(actor, state);
   const keen = hasKeenPerception(actor);
   return base + (keen === impaired ? 0 : keen ? 5 : -5);
 }
 
-function impairedStealth(actor: Combatant): boolean {
-  return combatConditions(actor).some((condition) => condition === "poisoned" || condition === "exhausted");
+function impairedStealth(actor: Combatant, state?: CombatState): boolean {
+  return seesFearSource(actor, state) || combatConditions(actor).some((condition) => condition === "poisoned" || condition === "exhausted");
 }
 
 export function armorImposesStealthDisadvantage(character: Character, actor?: Pick<Combatant, "wildShape"> | null): boolean {
@@ -48,8 +48,8 @@ export function armorImposesStealthDisadvantage(character: Character, actor?: Pi
     : !character.supplies?.equipment?.startingKit && ["cleric", "fighter", "paladin"].includes(character.className);
 }
 
-export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rng, bonus = 0) {
-  const disadvantaged = armorImposesStealthDisadvantage(character, actor) || impairedStealth(actor) ||
+export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rng, bonus = 0, state?: CombatState) {
+  const disadvantaged = armorImposesStealthDisadvantage(character, actor) || impairedStealth(actor, state) ||
     Boolean(!actor.wildShape && actor.heavilyEncumbered);
   const advantaged = Boolean(actor.timedEffects?.some(({ spell }) => spell === "foresight"));
   const mode = advantaged === disadvantaged ? "normal" : advantaged ? "advantage" : "disadvantage";
@@ -68,7 +68,7 @@ export function rollMonsterStealth(actor: Combatant, rng?: Rng, state?: CombatSt
   const zone = state?.layout?.zones.find(({ id }) => id === actor.zoneId);
   const advantage = Boolean((stats?.snowCamouflage && zone?.snowy) || (stats?.underwaterCamouflage && zone?.underwater) ||
     (stats?.stoneCamouflage && zone?.rocky));
-  const disadvantage = impairedStealth(actor);
+  const disadvantage = impairedStealth(actor, state);
   const mode = advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
   const modifier = state && inShadowForStealth(state, actor) ? 6 : stats?.stealth ?? abilityModifier(stats?.dex ?? 10);
   return rollD20(modifier, mode, rng);
@@ -80,12 +80,12 @@ function rollHide(state: CombatState, actor: Combatant, check: () => ReturnType<
   const roll = check();
   const from = observers.filter((observer) =>
     (combatConditions(observer).includes("deafened") && !hasKeenPerception(observer)) ||
-    roll.total > hidingPerception(observer)).map(({ id }) => id);
+    roll.total > hidingPerception(observer, undefined, state)).map(({ id }) => id);
   return { roll, actor: { ...actor, hiding: from.length ? { from, stealth: roll.total } : undefined } };
 }
 
 export function rollCombatHide(state: CombatState, actor: Combatant, character: Character, rng?: Rng, bonus = 0) {
-  return rollHide(state, actor, () => rollHeroStealth(actor, character, rng, bonus));
+  return rollHide(state, actor, () => rollHeroStealth(actor, character, rng, bonus, state));
 }
 
 export function rollMonsterHide(state: CombatState, actor: Combatant, rng?: Rng) {
@@ -120,7 +120,7 @@ export function searchForHidden(state: CombatState, observer: Combatant, rng?: R
   const keenSight = sightBased && monsterStats(observer)?.keenSenses?.includes("sight") &&
     !combatConditions(observer).includes("blinded");
   const keen = keenNonvisual || Boolean(keenSight);
-  const disadvantaged = impairedStealth(observer) || (sightBased && suffersSunlightSensitivity(state, observer));
+  const disadvantaged = impairedStealth(observer, state) || (sightBased && suffersSunlightSensitivity(state, observer));
   const roll = rollD20(modifier, keen === disadvantaged ? "normal" : keen ? "advantage" : "disadvantage", rng, minimumFace, hasHalflingLuck(observer.lineage));
   const found = (keenNonvisual || canHear ? candidates : visible).filter((target) => roll.total > target.hiding!.stealth);
   return {

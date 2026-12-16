@@ -143,7 +143,7 @@ import {
   canRageThroughSurprise,
   bonusHideFeature,
   auraOfProtectionBonus,
-  hasFearImmunity, hasAuraOfDevotion,
+  hasFearImmunity, hasCharmImmunity,
   syncHeroVitality,
   hasHalflingLuck,
   combatSavingThrow,
@@ -168,7 +168,7 @@ import {
   describeAcidArrow,
   conditionSaveName,
   reconcileSpellConditions,
-  stillnessOptions, savingThrow, saveReroll, spendSaveReroll, hasPoisonImmunity, hasTimedCombatEffect, rollDice,
+  stillnessOptions, savingThrow, saveReroll, spendSaveReroll, hasPoisonImmunity, rollDice,
   combatTurn,
   classSkillOptions,
   createCharacterDraft,
@@ -5295,7 +5295,7 @@ app.post("/api/table/combat/saves", async (request, reply) => {
     return reply.code(409).send({ error: "Choose a living player character in the encounter." });
   }
   if ((input.againstPoison && hasPoisonImmunity(target)) ||
-    (input.againstCharm && (hasTimedCombatEffect(target, "mind_blank") || hasAuraOfDevotion(combat, target))) ||
+    (input.againstCharm && hasCharmImmunity(target, combat)) ||
     (input.againstFear && hasFearImmunity(target, combat))) {
     return reply.code(409).send({ error: "This hero is immune to the selected effect." });
   }
@@ -5901,7 +5901,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (input.useKit && actor.wildShape) return { error: "Revert from Wild Shape before using equipment." };
       const medic = input.useKit ? spendHealersKit(character) : undefined;
       if (input.useKit && !medic) return { error: "You have no healer's kit uses left." };
-      const aid = medic ? null : tryStabilize(character, target, undefined, combatCheckMode(actor, "wis"));
+      const aid = medic ? null : tryStabilize(character, target, undefined, combatCheckMode(actor, "wis", false, false, combat));
       const treated = medic ? stabilizeHero(target) : aid?.target;
       if (!treated) return { error: "That ally no longer needs stabilization." };
       if (medic) updateCharacter(medic);
@@ -6293,6 +6293,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           return { error: starting ? "This character is already raging." : "This character is not raging." };
         }
         if (starting) {
+          if (input.relentless && character.level < 11) return { error: "Relentless Rage requires barbarian level 11." };
           const updated = spendClassUse(character, "rage");
           if (!updated) return { error: "No Rage uses are available." };
           if (updated !== character) updateCharacter(updated);
@@ -6302,14 +6303,15 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           turn: spent.turn,
           combatants: combat.combatants.map((candidate) => candidate.id === actor.id
             ? { ...candidate,
-               rage: starting ? { expiresRound: combat.round + 10, persistent: character.level >= 15 } : undefined,
+               rage: starting ? { expiresRound: combat.round + 10, persistent: character.level >= 15,
+                 ...(input.relentless && { relentless: true as const }) } : undefined,
                ...(starting && { concentration: undefined }),
                ...(rageThroughSurprise && { surprised: undefined }),
             } : candidate),
         });
         const description = rageThroughSurprise ? "enters a Rage and overcomes surprise"
           : starting ? "enters a Rage" : `ends ${possessive} Rage`;
-        message = dmMessage(campaignId, `${actor.name} ${description}.`);
+        message = dmMessage(campaignId, `${actor.name} ${description}.${starting && input.relentless ? " Relentless Rage saves enabled." : ""}`);
       }
      } else if (input.kind === "dismiss-mirror-image" || input.kind === "dismiss-fire-shield") {
        const mirror = input.kind === "dismiss-mirror-image";
@@ -6749,6 +6751,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     regainedSurge && " Action Surge uses are restored.",
     regainedKi && " Ki points are restored.",
     regainedChannelDivinity && " Channel Divinity uses are restored.",
+    "resetRelentlessRage" in result && result.resetRelentlessRage && " Relentless Rage resets to DC 10.",
     regainedWildShape && " Wild Shape uses are restored.",
     regainedBreathWeapon && " Breath Weapon is available again.",
     regainedSorceryPoints && ` Sorcerous Restoration restores ${regainedSorceryPoints} sorcery ${regainedSorceryPoints === 1 ? "point" : "points"}.`,

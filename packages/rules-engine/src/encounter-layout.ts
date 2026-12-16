@@ -517,6 +517,17 @@ export function canUseTruesight(state: CombatState, observer: Combatant, target:
   return range > 0 && (encounterEffectDistance(state, observer, target) ?? 0) <= range;
 }
 
+export function seesFearSource(actor: Combatant, state?: CombatState | null): boolean {
+  if (actor.antimagicSuppressed || !actor.spellConditions?.some(effect => effect.condition === "frightened") ||
+    !combatConditions(actor, state).includes("frightened")) return false;
+  return actor.spellConditions.some(({ spell, condition, sourceId }) => {
+    if (condition !== "frightened") return false;
+    if (spell === "phantasmal_killer" || spell === "weird") return true;
+    const source = state?.combatants.find(candidate => candidate.id === sourceId);
+    return Boolean(state && source && !source.withdrawn && canSeeCombatant(state, actor, source));
+  });
+}
+
 export function canSeeCombatant(state: CombatState, observer: Combatant, target: Combatant, useBlindsight = true): boolean {
   if (observer.id === target.id) return true;
   if (combatConditions(target).includes("banished") || combatConditions(observer).includes("banished") ||

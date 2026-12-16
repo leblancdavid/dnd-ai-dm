@@ -207,7 +207,7 @@ import {
   rageDamage,
   brutalCriticalDice,
   auraOfProtectionBonus,
-  hasAuraOfCourage, hasAuraOfDevotion, isDevotion,
+  hasAuraOfCourage, hasAuraOfDevotion, hasMindlessRage, isDevotion,
   hasImprovedDivineSmite,
   protectionAuraFor,
   mysticArcanumStatus,
@@ -402,6 +402,7 @@ export function resolveSkillCheck(
   stealthWard = 0,
   glibness = false,
   enhanced = false,
+  combat?: CombatState | null,
 ) {
   const { skill, dc: baseDc, reason, advantage, disadvantage } = input;
   const lore = ancestryHistory(character, skill, input.historySubject);
@@ -409,7 +410,7 @@ export function resolveSkillCheck(
   const dc = heroDifficultyClass(baseDc, difficulty);
    const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced,
     disadvantage || (!combatant && loadDisadvantage(encumbrancePenalty(character) === 20, SKILL_ABILITY[skill])) ||
-    (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)));
+    (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)), combat);
   const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
   const check = abilityCheck({ modifier, dc, mode, minimumTotal: indomitableMight(character, SKILL_ABILITY[skill], combatant),
     minimumFace: glibCheck ? 15 :
@@ -705,7 +706,7 @@ export function buildTools(
         const stealthWard = !ctx.combat?.active && check.skill === "stealth" ? ctx.stealthWardBonus?.(character) : undefined;
         if (character.supplies?.contactMadness) return fail("This hero cannot act until Contact Other Plane's madness ends.");
         const enhanced = !ctx.combat?.active && ctx.enhancement?.(character, SKILL_ABILITY[check.skill]);
-        return resolveSkillCheck(character, check, ctx.difficulty, findCombatant(character.id), foresight, stealthWard, ctx.glibness?.(character), enhanced);
+        return resolveSkillCheck(character, check, ctx.difficulty, findCombatant(character.id), foresight, stealthWard, ctx.glibness?.(character), enhanced, ctx.combat);
       },
     }),
 
@@ -766,6 +767,9 @@ export function buildTools(
          const wards = !ctx.combat?.active ? ctx.heroWards?.().filter(({ heroId }) => heroId === character.id) : undefined;
          const feast = Boolean(wards?.some(({ spell }) => spell === "heroes_feast") ||
            (!target?.antimagicSuppressed && target?.timedEffects?.some(({ spell }) => spell === "heroes_feast")));
+         if ((againstFear || againstCharm) && target && hasMindlessRage(target)) {
+           return ok(`${character.name} is protected by Mindless Rage.`, { save: null, success: true });
+         }
          if (againstFear && (ctx.combat?.active ? target && hasAuraOfCourage(ctx.combat, target)
            : character.hp > 0 && character.className === "paladin" && character.level >= 10)) {
            return ok(`${character.name} is protected by Aura of Courage.`, { save: null, success: true });
@@ -1430,6 +1434,7 @@ export function buildTools(
             life: wounded.life,
             concentration,
             fortitude,
+            relentlessRage: aftermath.relentlessRage,
           },
         );
       },
@@ -1455,7 +1460,7 @@ export function buildTools(
         return ok(
           `${reason}: ${wounded.name} takes ${wounded.damage} damage. ${wounded.name}: ${enemy ? combatantReadiness(wounded) : `${wounded.hp}/${wounded.maxHp} HP${status}`}.${describeDamageEffects(wounded.name, wounded, enemy)}${wounded.explorationConcentration ? ` ${wounded.explorationConcentration.summary}` : ""}`,
           { targetHp: wounded.hp, targetMaxHp: wounded.maxHp, life: wounded.life, concentration: wounded.concentration,
-            explorationConcentration: wounded.explorationConcentration, fortitude: wounded.fortitude },
+            explorationConcentration: wounded.explorationConcentration, fortitude: wounded.fortitude, relentlessRage: wounded.relentlessRage },
         );
       },
     }),
@@ -2914,6 +2919,7 @@ export function buildTools(
               life: hit.life,
               concentration: hit.concentration,
               fortitude: hit.fortitude,
+              relentlessRage: hit.relentlessRage,
             },
           );
         }
@@ -2997,6 +3003,7 @@ export function buildTools(
               life: hit?.life,
               concentration: hit?.concentration,
                fortitude: hit?.fortitude,
+               relentlessRage: hit?.relentlessRage,
               deathWard: hit?.deathWard,
               disintegrated: hit?.disintegrated,
              }, updated,
@@ -3025,6 +3032,7 @@ export function buildTools(
               life: hit.life,
               concentration: hit.concentration,
               fortitude: hit.fortitude,
+              relentlessRage: hit.relentlessRage,
             },
           );
         }

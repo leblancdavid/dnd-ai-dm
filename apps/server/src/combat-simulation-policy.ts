@@ -151,7 +151,8 @@ export function playHeroTurn(
           context.saveCombat({
             ...state(), turn: bonus.turn,
             combatants: state().combatants.map((candidate) => candidate.id === hero.id
-              ? { ...candidate, rage: { expiresRound: state().round + 10, persistent: hero.level >= 15 }, concentration: undefined }
+              ? { ...candidate, rage: { expiresRound: state().round + 10, persistent: hero.level >= 15,
+                ...(hero.level >= 11 && { relentless: true as const }) }, concentration: undefined }
               : candidate),
           });
         }

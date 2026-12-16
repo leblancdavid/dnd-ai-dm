@@ -270,6 +270,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const regainedChannelDivinity = (character.className === "cleric" || isDevotion(character)) && (next.channelDivinitySpent ?? 0) > 0;
   const regainedWildShape = character.className === "druid" && (next.wildShapeSpent ?? 0) > 0;
   const regainedBreathWeapon = next.breathWeaponSpent === true;
+  const resetRelentlessRage = Boolean(next.relentlessRageAttempts);
   const regainedSorceryPoints = sorcerousRestorationPoints(character);
   const recoverSlots = input.recoverSlots ?? [];
   const recoveredSlotLevels = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
@@ -281,7 +282,8 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     next.arcaneRecoverySpent = true;
   }
   if (input.hitDice === 0 && !next.resistanceChosen && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge &&
-    !regainedKi && !regainedChannelDivinity && !regainedWildShape && !regainedBreathWeapon && !regainedSorceryPoints && !recoveredSlotLevels) {
+    !regainedKi && !regainedChannelDivinity && !regainedWildShape && !regainedBreathWeapon && !regainedSorceryPoints && !recoveredSlotLevels &&
+    !resetRelentlessRage) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
@@ -294,6 +296,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (regainedChannelDivinity) next.channelDivinitySpent = 0;
   if (regainedWildShape) next.wildShapeSpent = 0;
   next.breathWeaponSpent = undefined;
+  next.relentlessRageAttempts = undefined;
   if (regainedSorceryPoints) next.sorceryPointsSpent = (next.sorceryPointsSpent ?? 0) - regainedSorceryPoints;
   const modifier = abilityModifier(character.abilities.con);
   const roll = input.hitDice > 0 ? rollDice(input.hitDice, CLASS_PRESETS[character.className].hitDie, 0, rng) : null;
@@ -306,7 +309,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   return {
     ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action,
     regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, regainedKi, regainedChannelDivinity,
-    regainedWildShape, regainedBreathWeapon, regainedSorceryPoints, recoveredSlotLevels,
+    regainedWildShape, regainedBreathWeapon, regainedSorceryPoints, recoveredSlotLevels, resetRelentlessRage,
   };
 }
 
@@ -321,7 +324,7 @@ export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (!supplies.wholenessSpent && !supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.cleansingTouchSpent && !supplies.arcaneRecoverySpent &&
-    !supplies.divineSenseSpent && !supplies.holyNimbusSpent &&
+    !supplies.divineSenseSpent && !supplies.holyNimbusSpent && !supplies.relentlessRageAttempts &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
       !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
@@ -337,6 +340,7 @@ export function recoverLongRestSupplies(character: Character): Character {
       wholenessSpent: undefined,
       cleansingTouchSpent: undefined,
       divineSenseSpent: undefined, holyNimbusSpent: undefined,
+      relentlessRageAttempts: undefined,
       ...(supplies.secondWindSpent && { secondWindSpent: false }),
       ...(supplies.rageSpent && { rageSpent: 0 }),
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),

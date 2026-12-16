@@ -33,8 +33,10 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 2) add("Danger Sense", "You have advantage on Dexterity saves against effects you can see unless blinded, deafened or incapacitated.");
       if (level >= 2) add("Reckless Attack", classAbilityHelp.recklessAttack);
       if (level >= 5) add("Fast Movement", "Your walking speed increases by 10 feet.");
+      if (level >= 6 && character.martialTraining?.archetype === "berserker") add("Mindless Rage", "You can't be charmed or frightened while raging. An existing charm or fear is suppressed until your rage ends.");
       if (hasFeralInstinct(character)) add("Feral Instinct", "Roll initiative with advantage. If surprised at the start of combat, you can enter Rage before doing anything else and take the rest of your first turn.");
       if (level >= 9) add("Brutal Critical", `On a melee weapon critical hit, roll ${brutalCriticalDice(character)} extra weapon damage ${level < 13 ? "die" : "dice"}.`);
+      if (level >= 11) add("Relentless Rage", "When entering Rage, choose whether to attempt Constitution saves to stay at 1 HP when damage would drop you to 0 without killing you outright. The DC starts at 10, rises by 5 per attempt and resets on a short or long rest.");
       if (level >= 15) add("Persistent Rage", "Your rage no longer ends early from inactivity. It still ends if you fall unconscious or choose to end it.");
       if (level >= 18) add("Indomitable Might", "If a Strength check totals less than your Strength score, use that score instead. This doesn't affect attacks or saving throws.");
       if (level >= 20) add("Primal Champion", "Your Strength and Constitution each increase by 4, to a maximum of 24. These bonuses are included on your sheet.");

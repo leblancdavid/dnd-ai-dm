@@ -6108,6 +6108,36 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("restores Relentless Rage at 1 HP without replaying the fall or resetting the next DC", async (t) => {
+    const { host, join, restore } = await reactionTable();
+    const { hero, token } = await join("Bri", "barbarian", [], 85000);
+    const dice = [0.99, 0.99, 0];
+    const combat = startCombat({ characters: [{ ...hero, hp: 1 }], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const turnId = combatTurn(combat).id;
+    const rage = () => api("POST", "/api/table/combat/actions", { token, body: { kind: "rage", turnId, relentless: true } });
+    assert.equal((await rage()).status, 200);
+    assert.equal((await rage()).status, 409);
+    t.mock.method(Math, "random", () => 0.99);
+    const fall = () => api("POST", "/api/table/combat/falls", { token: host.token, body: {
+      turnId, revision: 0, falling: [{ targetId: hero.id, feet: 20 }],
+    } });
+    assert.equal((await fall()).status, 200);
+    assert.equal((await fall()).status, 409);
+    const copy = await restore();
+    const actor = copy.state.combat!.combatants[0];
+    assert.equal(actor.hp, 1);
+    assert.equal(actor.rage?.relentless, true);
+    assert.equal(actor.relentlessRageAttempts, 1);
+    assert.equal(copy.state.characters[0].supplies?.rageSpent, 1);
+    assert.equal(copy.state.characters[0].supplies?.relentlessRageAttempts, 1);
+    const loaded = await table(copy.token);
+    assert.equal(loaded.combat?.combatants[0].relentlessRageAttempts, 1);
+    assert.equal(loaded.characters[0].supplies?.revision, copy.state.characters[0].supplies?.revision);
+  });
+
   it("retains the host's Danger Sense visibility ruling through restore and rolls once for the hero's owner", async () => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const { hero } = await join("Bri", "barbarian", [], 300);

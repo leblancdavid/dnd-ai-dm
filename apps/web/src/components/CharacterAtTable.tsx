@@ -4,6 +4,7 @@ import {
   actionSurgeRemaining, canUseMartialArts, channelDivinityRemaining, channelDivinityUses,
   isDevotion, cleansingTouchRemaining, cleansingTouchUses,
   divineSenseRemaining, divineSenseUses,
+  relentlessRageDC,
   inspirationUses, kiRemaining, layOnHandsRemaining, rageUses, sorceryPointLimit,
   sorceryPointsRemaining, supportsCombatSpell, wildShapeRemaining, type Spell,
 } from "@dnd/rules-engine";
@@ -27,7 +28,9 @@ function classResources(character: Character): [string, string][] {
   switch (className) {
     case "barbarian": {
       const maximum = rageUses(level);
-      return [["Rage", Number.isFinite(maximum) ? `${Math.max(0, maximum - (supplies.rageSpent ?? 0))}/${maximum}` : "Unlimited"]];
+      const values: [string, string][] = [["Rage", Number.isFinite(maximum) ? `${Math.max(0, maximum - (supplies.rageSpent ?? 0))}/${maximum}` : "Unlimited"]];
+      if (level >= 11) values.push(["Relentless Rage", `DC ${relentlessRageDC(supplies.relentlessRageAttempts)}`]);
+      return values;
     }
     case "bard": {
       const maximum = inspirationUses(character);

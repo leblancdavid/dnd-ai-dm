@@ -1950,6 +1950,99 @@ describe("High-level rogue defenses", () => {
 describe("high-level barbarian progression", () => {
   const input = { name: "Bri", ancestry: "Human", className: "barbarian" as const };
 
+  it("applies fear to checks and attacks only while the source is seen and the effect is active", () => {
+    const hero = { ...character, ...createCharacterDraft({ ...input, level: 6 }) };
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const [actor, caster] = state.combatants;
+    const cast = resolveConditionSpell(state, caster, SPELLS.fear, [actor], 25, () => 0, 0, seq(0))!;
+    const victim = cast.state.combatants[0];
+    const check = () => combatCheckMode(victim, "wis", false, false, cast.state);
+    expect(check()).toBe("disadvantage");
+    expect(combatAttackMode(victim, caster, false, false, 5, cast.state)).toBe("disadvantage");
+    victim.conditions.push("blinded");
+    expect(check()).toBe("normal");
+    victim.conditions.pop();
+    victim.rage = { expiresRound: 11 };
+    expect(combatCheckMode(victim, "str", false, false, cast.state)).toBe("normal");
+    victim.mindlessRage = true;
+    expect(check()).toBe("normal");
+    expect(combatAttackMode(victim, caster, false, false, 5, cast.state)).toBe("normal");
+    victim.rage = undefined;
+    expect(check()).toBe("disadvantage");
+  });
+
+  it("locks Berserker training and suppresses existing fear and charm only during Mindless Rage", () => {
+    const path = { kind: "archetype", archetype: "berserker" } as const;
+    const hero = { ...character, ...createCharacterDraft({ ...input, level: 3 }) };
+    expect(chooseMartialTraining({ ...hero, level: 2 }, path).ok).toBe(false);
+    expect(chooseMartialTraining({ ...hero, className: "fighter" }, path).ok).toBe(false);
+    const trained = chooseMartialTraining(hero, path);
+    if (!trained.ok) throw Error(trained.error);
+    expect(chooseMartialTraining(trained.character, path).ok).toBe(false);
+    for (const level of [5, 6]) {
+      const state = startCombat({ characters: [{ ...trained.character, level }], monsters: [{ kind: "ogre", count: 1 }],
+        rng: seq(0.99, 0) });
+      const [actor, caster] = state.combatants;
+      actor.conditions.push("charmed", "frightened", "prone");
+      actor.rage = { expiresRound: 11 };
+      expect(combatConditions(actor)).toEqual(level === 6 ? ["prone"] : actor.conditions);
+      const cast = resolveConditionSpell(state, caster, SPELLS.hypnotic_pattern, [actor], 20, () => 0, 0, seq(0))!;
+      expect(combatConditions(cast.state.combatants[0]).includes("hypnotized")).toBe(level === 5);
+      expect(combatConditions({ ...actor, rage: undefined })).toEqual(["charmed", "frightened", "prone"]);
+      actor.conditions.push("unconscious");
+      expect(reconcileSpellConditions(state).combatants[0].rage).toBeUndefined();
+    }
+  });
+
+  it("raises the Relentless Rage DC on success and failure, even across encounters, until either rest", () => {
+    const hero: Character = { ...character, ...createCharacterDraft({ ...input, level: 11 }), hp: 1 };
+    const encounter = (pc: Character) => startCombat({ characters: [pc], monsters: [{ kind: "ogre", count: 1 }],
+      rng: seq(0.99, 0.99, 0) });
+    const rage = { expiresRound: 11, relentless: true as const };
+    const actor = { ...encounter(hero).combatants[0], rage, reactionSpent: true };
+    const first = resolveCombatDamage(actor, 2, false, seq(0.5), "slashing");
+    expect(first).toMatchObject({ damage: 1, relentlessRage: { dc: 10, modifier: savingThrowModifier(hero, "con"), success: true },
+      target: { hp: 1, rage, tookDamage: true, reactionSpent: true, relentlessRageAttempts: 1 } });
+    expect(first.target.life).toBeUndefined();
+    const saved = syncHeroVitality(hero, first.target);
+    expect(saved.supplies?.relentlessRageAttempts).toBe(1);
+    expect(syncHeroVitality(saved, first.target)).toBe(saved);
+    const second = resolveCombatDamage({ ...encounter(saved).combatants[0], rage }, 1, false, seq(0), "fire");
+    expect(second).toMatchObject({ relentlessRage: { dc: 15, success: false },
+      target: { hp: 0, life: { status: "dying" }, relentlessRageAttempts: 2 } });
+    expect(second.target.rage).toBeUndefined();
+    const recovered = { ...syncHeroVitality(saved, second.target), hp: hero.maxHp, life: undefined };
+    const third = resolveCombatDamage({ ...encounter(recovered).combatants[0], rage }, hero.maxHp, false, seq(0.99), "fire");
+    expect(third.relentlessRage?.dc).toBe(20);
+    for (const rested of [recoverLongRestSupplies(recovered), (() => {
+      const short = useSupplies(recovered, { kind: "short-rest", hitDice: 0, revision: recovered.supplies!.revision });
+      if (!short.ok) throw Error(short.error);
+      return short.target;
+    })()]) {
+      expect(rested.supplies?.relentlessRageAttempts).toBeUndefined();
+      expect(encounter(rested).combatants[0].relentlessRageAttempts).toBe(0);
+    }
+  });
+
+  it("skips declined or ineligible saves and applies protection before Relentless Rage", () => {
+    const actorAt = (level: number) => {
+      const hero: Character = { ...character, ...createCharacterDraft({ ...input, level }), hp: 3 };
+      const state = startCombat({ characters: [hero], monsters: [], rng: seq(0.9, 0.9) });
+      return { ...state.combatants[0], rage: { expiresRound: 11, relentless: true as const } };
+    };
+    const actor = actorAt(11);
+    const noRoll = () => { throw Error("An ineligible save consumed a roll"); };
+    const hit = (target: Combatant, amount = 3) => resolveCombatDamage(target, amount, false, noRoll, "fire");
+    expect(hit(actorAt(10)).target.hp).toBe(0);
+    expect(hit({ ...actor, rage: { expiresRound: 11 } }).target.hp).toBe(0);
+    expect(hit({ ...actor, rage: undefined }).target.hp).toBe(0);
+    expect(hit({ ...actor, temporaryHp: { amount: 2 } }).target.hp).toBe(2);
+    expect(hit({ ...actor, deathWardExpiresRound: 10 })).toMatchObject({ deathWard: true, target: { hp: 1, relentlessRageAttempts: 0 } });
+    expect(hit({ ...actor, lineage: { key: "half_orc" } })).toMatchObject({ relentlessEndurance: true,
+      target: { hp: 1, relentlessRageAttempts: 0 } });
+    expect(hit(actor, actor.maxHp + actor.hp).target.life).toEqual({ status: "dead" });
+  });
+
   it("requires a visible hazard and working senses for Danger Sense, cancelling restraint rather than overriding it", () => {
     const encounter = (level: number) => startCombat({
       characters: [{ ...character, ...createCharacterDraft({ ...input, level }) }],

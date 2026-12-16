@@ -237,7 +237,7 @@ export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassNa
 
 export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"]);
 export type FightingStyle = z.infer<typeof FightingStyleSchema>;
-const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion"]);
+const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion", "berserker"]);
 export const MartialTrainingSchema = z.object({
   archetype: MartialArchetypeSchema.optional(),
   styles: z.array(FightingStyleSchema).max(2),
@@ -334,6 +334,7 @@ export const CharacterSuppliesSchema = z.object({
   secondWindSpent: z.boolean().optional(),
   rageSpent: z.number().int().min(0).max(6).optional(),
   primalChampion: z.literal(true).optional(),
+  relentlessRageAttempts: z.number().int().positive().max(1_000_000).optional(),
   inspirationSpent: z.number().int().nonnegative().safe().optional(),
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
@@ -871,7 +872,9 @@ export const AcidArrowSchema = AcidArrowDiceSchema.or(z.object({
 }));
 
 const roundNumber = z.number().int().positive().safe();
-export const RageSchema = z.object({ expiresRound: roundNumber, persistent: z.boolean().optional() });
+export const RageSchema = z.object({
+  expiresRound: roundNumber, persistent: z.boolean().optional(), relentless: z.literal(true).optional(),
+});
 export const InspirationSchema = z.object({
   sides: z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]),
   expiresRound: roundNumber,
@@ -1249,8 +1252,10 @@ export interface Combatant {
   survivorHealing?: number;
   strengthCheckFloor?: number;
   dangerSense?: boolean;
+  mindlessRage?: boolean;
   lineage?: Lineage | null;
   relentlessEnduranceSpent?: true;
+  relentlessRageAttempts?: number;
   passivePerception?: number;
   darkvision?: number;
   poisonProtectionExpiresRound?: number;
@@ -1647,7 +1652,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     targetId: combatTargetId,
     points: z.number().int().min(1).max(100),
   }),
-  z.object({ kind: z.literal("rage"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("rage"), turnId: z.string().min(1), relentless: z.boolean().optional() }),
   z.object({ kind: z.literal("end-rage"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("drink-potion"), turnId: z.string().min(1), tier: HealingPotionTierSchema.optional(),
     targetId: combatTargetId.optional() }),

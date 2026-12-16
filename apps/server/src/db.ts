@@ -579,7 +579,7 @@ export function getCombat(campaignId: string): CombatState | null {
     (actor.heavilyEncumbered || actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
       actor.purityOfBody === undefined || actor.divineHealth === undefined || actor.auraOfCourage === undefined ||
       actor.devotionLevel === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined ||
-      actor.strengthCheckFloor === undefined || actor.dangerSense === undefined ||
+      actor.strengthCheckFloor === undefined || actor.dangerSense === undefined || actor.mindlessRage === undefined ||
       actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return reconcileDevotion(combat);
   const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
   return reconcileDevotion({ ...combat, combatants: combat.combatants.map((actor) => {
@@ -589,6 +589,7 @@ export function getCombat(campaignId: string): CombatState | null {
     const immune = features.purityOfBody ? clearCombatConditions(actor, ["poisoned", "diseased"]).actor :
       features.divineHealth ? clearCombatConditions(actor, ["diseased"]).actor : actor;
     return { ...immune, ...features, lineage: character.lineage ?? null,
+      ...(features.relentlessRageAttempts !== undefined && !actor.wildShape && { battlefieldSaves: battlefieldSaves(character, actor) }),
       ...(character.supplies?.variantEncumbrance && { speed: walkingSpeedFor(character),
         heavilyEncumbered: encumbrancePenalty(character) === 20 ? true as const : undefined }),
       relentlessEnduranceSpent: actor.relentlessEnduranceSpent ?? character.supplies?.relentlessEnduranceSpent };

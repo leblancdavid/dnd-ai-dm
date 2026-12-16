@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Character, ChooseMartialTrainingInput, FightingStyle } from "@dnd/shared";
-import { availableFightingStyles, canChooseChampion, canChooseDevotion, canChooseOpenHand, FIGHTING_STYLES } from "@dnd/rules-engine";
+import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseOpenHand, FIGHTING_STYLES } from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
@@ -29,6 +29,13 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
 
   return (
     <div className="level-up-choice">
+      {canChooseBerserker(character) && (
+        <div>
+          <p className="small">Mindless Rage protects you from charm and fear while raging from level 6. Other Berserker features are handled at the table. This choice is permanent.</p>
+          <button type="button" className="primary-button" disabled={saving}
+            onClick={() => void choose({ kind: "archetype", archetype: "berserker" })}>Choose Path of the Berserker</button>
+        </div>
+      )}
       {canChooseChampion(character) && (
         <div>
           <p className="small">Champion improves weapon critical hits and grants athletic and defensive benefits as you level up.</p>

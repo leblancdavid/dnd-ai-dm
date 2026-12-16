@@ -114,7 +114,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   saveReroll, indomitableUses, isOpenHand,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
-  isDevotion, domainSpellsFor,
+  isBerserker, isDevotion, domainSpellsFor,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -550,7 +550,7 @@ function hasValidLinks(archive: Archive): boolean {
     const training = character.martialTraining;
     if (character.supplies?.wholenessSpent && !isOpenHand(character, 6)) return true;
     if (character.supplies?.tranquility && (!isOpenHand(character, 11) || character.supplies.lastLongRestMinute === undefined)) return true;
-    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character)) ||
+    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character) && !isBerserker(character)) ||
       training.styles.length > fightingStyleLimit(character) ||
       training.styles.some((style) => !allowedFightingStyles(character.className).includes(style)));
   })) return false;
@@ -588,6 +588,7 @@ function hasValidLinks(archive: Archive): boolean {
   if (characters.some(({ className, level, supplies, abilities, martialTraining }) => supplies &&
     (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter") ||
       (supplies.rageSpent && className !== "barbarian") ||
+      (supplies.relentlessRageAttempts && (className !== "barbarian" || level < 11)) ||
       (supplies.primalChampion && (className !== "barbarian" || level !== 20)) ||
       (supplies.inspirationSpent && className !== "bard") ||
       (supplies.arcaneRecoverySpent && className !== "wizard") ||
@@ -1293,7 +1294,8 @@ function hasValidLinks(archive: Archive): boolean {
        hp <= maxHp && (!life || (hp === 0 && kind === "pc")) &&
        (!aid || ((kind === "pc" || summoned) && aid.expiresRound > combat.round && (wildShape?.normalMaxHp ?? maxHp) > aid.amount &&
          (!combat.active || summoned || (wildShape?.normalMaxHp ?? maxHp) === (charactersById.get(id)?.maxHp ?? 0) + aid.amount))) &&
-      (!rage || (kind === "pc" && hp > 0 && (!combat.active || charactersById.get(id)?.className === "barbarian"))) &&
+      (!rage || (kind === "pc" && hp > 0 && (!combat.active || (charactersById.get(id)?.className === "barbarian" &&
+        (!rage.relentless || (charactersById.get(id)?.level ?? 0) >= 11))))) &&
       (!inspiration || kind === "pc"),
     ) &&
     combat.combatants.every(({ guidingLight }) => !guidingLight ||

@@ -1304,7 +1304,8 @@ test("Primal Champion allows deferred Strength increases above 20 without reappl
   await expect(choice.locator("option[value=str]")).toHaveText(`Strength — ${hero.abilities.str + 6} → ${hero.abilities.str + 8}`);
 });
 
-for (const [className, title, path] of [["monk", "Monk", "Way of the Open Hand"], ["paladin", "Paladin", "Oath of Devotion"]]) {
+for (const [className, title, path] of [["monk", "Monk", "Way of the Open Hand"], ["paladin", "Paladin", "Oath of Devotion"],
+  ["barbarian", "Barbarian", "Path of the Berserker"]]) {
 test(`a ${className} chooses ${path} and retains the choice after reload`, async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
@@ -1330,7 +1331,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 });
 }
 
-async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin",
+async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian",
   setup: (combat: NonNullable<TableState["combat"]>) => void, xp = className === "monk" ? 225000 : 300) {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
@@ -1366,6 +1367,19 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
+
+test("a barbarian authorizes Relentless Rage for one rage and retains the choice after reload", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "barbarian", () => {}, 85000);
+  await page.getByRole("button", { name: "All actions", exact: true }).click();
+  await page.getByRole("button", { name: "Class abilities", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: /Attempt Relentless Rage.*DC 10/ })).toBeChecked();
+  await page.getByRole("button", { name: /^Rage \(bonus action/ }).click();
+  const status = page.getByLabel("Party status").getByText("Relentless Rage enabled", { exact: true });
+  await expect(status).toBeVisible();
+  await page.reload();
+  await expect(status).toBeVisible();
+  expect((await state()).characters[0].supplies?.rageSpent).toBe(1);
+});
 
 for (const ability of ["Divine Sense", "Holy Nimbus"]) {
   test(`a paladin retains ${ability} after reloading combat`, async ({ page, request }) => {
