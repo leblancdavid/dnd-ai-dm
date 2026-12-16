@@ -112,7 +112,7 @@ export function magicMissileProtection(
 export function resolveSpellRays(
   state: CombatState, caster: Character, cast: SpellRays, saveModifier: (target: Combatant, ability: Ability) => number,
   rng: Rng = defaultRng, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
-  defended?: { attack: D20Result; uncannyDodge: boolean },
+  resumed?: { attack: D20Result; uncannyDodge: boolean } | { attack: D20Result; beforeDefense: true },
 ) {
   const spell = SPELLS[cast.spell];
   const damage = spellDamageExpression(spell, caster.level, cast.slotLevel)!;
@@ -130,7 +130,7 @@ export function resolveSpellRays(
       targets.push({ ...result, summary: `${target.name} is no longer a target.` });
       continue;
     }
-    const saved = index === 0 ? defended : undefined;
+    const saved = index === 0 ? resumed : undefined;
     if (!saved) {
       const globe = globeBlocks(next, source.zoneId, target.zoneId, spell.level);
       const ward = !globe && partySide(source) !== partySide(target)
@@ -144,7 +144,14 @@ export function resolveSpellRays(
     const mode = combatAttackMode(source, target, cast.advantage || (target.kind === "pc" && target.hp === 0),
       rangedAttackThreatened(next, source), distance, next);
     const rolled = saved?.attack ?? rollD20(bonus + spellRollModifier(next, source, rng), mode, rng, undefined, hasHalflingLuck(caster.lineage));
-    const pending = !saved && offerAttackReaction(next, source, target, rolled, offerReaction,
+    if (!saved && offerReaction && caster.playerId && source.inspiration && source.inspiration.expiresRound > next.round) {
+      next = { ...next, pendingReaction: { kind: "ray-inspiration", id: randomId(), attackerId: source.id,
+        targetId: source.id, attack: rolled, cast: { ...cast, targetIds: cast.targetIds.slice(index) } } };
+      reactionLog = `${source.name} rolls ${rolled.total} for ${spell.name}. Choose whether to spend Bardic Inspiration.`;
+      break;
+    }
+    const defended = saved && "uncannyDodge" in saved ? saved : undefined;
+    const pending = !defended && offerAttackReaction(next, source, target, rolled, offerReaction,
       { heroRays: { ...cast, targetIds: cast.targetIds.slice(index) } });
     if (pending) {
       next = pending.state;
@@ -154,7 +161,7 @@ export function resolveSpellRays(
     const attack = resolveRolledAttack(rolled, combatArmorClass(next, target, source), damage, rng,
       conditionCriticalOnHit(target, distance ?? Infinity));
     const hit = resolveCombatDamage(consumeAttackAdvantages(next, source, target), attack.damage?.total ?? 0, attack.critical, rng, spell.damageType, next,
-      false, attack.hit ? curseSpellDamage(target, source.id, attack.critical, rng) : undefined, false, saved?.uncannyDodge);
+      false, attack.hit ? curseSpellDamage(target, source.id, attack.critical, rng) : undefined, false, defended?.uncannyDodge);
     const summary = `${target.name}: ${attack.attack.total}${target.kind === "pc" ? ` vs AC ${attack.targetAc}` : ""} — ${attack.hit
       ? `${attack.critical ? "critical hit" : "hit"} for ${hit.damage} damage` : "miss"}.${describeDamageEffects(target.name, hit, target.kind === "monster")}`;
     targets.push({ ...result, hp: hit.target.hp, attack, damage: hit.damage, concentration: hit.concentration,

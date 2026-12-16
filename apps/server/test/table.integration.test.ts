@@ -7052,6 +7052,59 @@ describe("structured combat", () => {
     assert.equal(after.characters.find(({ id }) => id === second.hero.id)?.hp, second.hero.hp - 2);
   });
 
+  it("keeps inspiration for a later ray, restores it before Shield and never repeats the first hit", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "wizard", ["scorching_ray"], 900);
+    const defender = await join("Bri", "wizard", ["shield"]);
+    const initiative = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [caster.hero, defender.hero], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift() ?? 0 });
+    combat.combatants[0].inspiration = { sides: 6, expiresRound: 101 };
+    const enemy = combat.combatants[2];
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const bonus = 2 + Math.floor((caster.hero.abilities.int - 10) / 2);
+    const dice = [0.9];
+    t.mock.method(Math, "random", () => {
+      assert.ok(dice.length, "A paused ray must not roll damage or the next attack");
+      return dice.shift()!;
+    });
+    assert.equal((await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", spell: "scorching_ray", slotLevel: 2, turnId: combatTurn(combat).id,
+      targetIds: [enemy.id, defender.hero.id, enemy.id],
+    } })).status, 200);
+    const first = (await table(caster.token)).combat!.pendingReaction!;
+    assert.equal(first.kind, "ray-inspiration");
+    assert.equal((await react(host.token, first.id, { response: "inspire-ray" })).status, 403);
+    dice.push(0, 0, (defender.hero.ac - bonus - 1.5) / 20);
+    assert.equal((await react(host.token, first.id, { response: "pass" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const saved = copy.state.combat!;
+    const second = saved.pendingReaction!;
+    assert.equal(second.kind, "ray-inspiration");
+    assert.deepEqual(second.cast.targetIds, saved.combatants.slice(1).map(actor => actor.id));
+    assert.equal(second.attack.total, defender.hero.ac - 1);
+    assert.equal(getCombat(copy.state.campaign.id)!.combatants[2].hp, enemy.hp - 2);
+    dice.push(0.2);
+    const spend = { response: "inspire-ray" };
+    assert.equal((await react(owner, second.id, spend)).status, 200);
+    assert.equal((await react(owner, second.id, spend)).status, 409);
+    const waiting = (await table(owner)).combat!;
+    assert.equal(waiting.pendingShield?.attack.total, defender.hero.ac + 1);
+    assert.equal(waiting.pendingShield.attack.natural, second.attack.natural);
+    assert.equal(waiting.combatants[0].inspiration, undefined);
+    assert.ok(!waiting.combatants[0].reactionSpent);
+    dice.push(0, 0, 0);
+    assert.equal((await react(copy.token, waiting.pendingShield.id, { response: "pass" })).status, 200);
+    const after = getCombat(copy.state.campaign.id)!;
+    assert.equal(after.pendingReaction, undefined);
+    assert.equal(after.combatants[2].hp, enemy.hp - 2);
+    assert.equal(after.combatants[1].hp, defender.hero.hp - 2);
+    assert.equal((await table(owner)).characters.find(hero => hero.name === "Ada")?.slotsUsed[1], 1);
+    assert.equal(dice.length, 0);
+  });
+
   it("saves each ray's attack roll and offers Hellish Rebuke before rolling the next ray", async (t) => {
     const { host, join, restore, react } = await reactionTable();
     const caster = await join("Ada", "wizard", ["scorching_ray"], 900);

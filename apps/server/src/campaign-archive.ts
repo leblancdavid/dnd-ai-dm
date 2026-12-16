@@ -1104,6 +1104,13 @@ function hasValidLinks(archive: Archive): boolean {
           skipped.some((id) => !targetIds.includes(id))) return false;
       } else if (!caster?.prepared.includes("magic_missile") ||
         (!caster.atWill?.includes("magic_missile") && !(attacker.monsterSlotsUsed?.[reaction.slotLevel - 1] ?? 0))) return false;
+   } else if (combat && reaction?.kind === "ray-inspiration") {
+     const { attack, cast, targetId, attackerId } = reaction;
+     const caster = charactersById.get(targetId);
+     const actor = combat.combatants.find(candidate => candidate.id === targetId);
+     if (!combat.active || attackerId !== targetId || !caster?.playerId || !actor?.inspiration ||
+       actor.inspiration.expiresRound <= combat.round || actor.hp <= 0 || actor.withdrawn ||
+       attack.total !== attack.natural + attack.modifier || !validPendingRays(combat, cast, targetId, caster)) return false;
    } else if (combat && reaction?.kind === "return-missile") {
      const source = combat.combatants[combat.turnIndex];
      const monk = combat.combatants.find(actor => actor.id === reaction.targetId);
@@ -1663,6 +1670,7 @@ export function importCampaign(input: unknown) {
           attackerId: combatantIds.get(archive.combat.pendingReaction.attackerId)!,
            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
            ...("heroRays" in archive.combat.pendingReaction && { heroRays: remapRays(archive.combat.pendingReaction.heroRays) }),
+           ...(archive.combat.pendingReaction.kind === "ray-inspiration" && { cast: remapRays(archive.combat.pendingReaction.cast)! }),
          },
       }),
       difficultAreas: archive.combat.difficultAreas?.map((area) => ({ ...area, sourceId: combatantIds.get(area.sourceId)! })),

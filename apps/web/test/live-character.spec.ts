@@ -1355,7 +1355,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 });
 }
 
-async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric",
+async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock",
   setup: (combat: NonNullable<TableState["combat"]>) => void, xp = className === "monk" ? 225000 : 300,
   monster: "ogre" | "bandit" = "ogre") {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
@@ -1376,7 +1376,7 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   if (className === "cleric") await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, {
     headers: playerHeaders, data: { spells: ["guiding_bolt"] },
   }));
-  else if (className !== "paladin" || xp >= 355000) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
+  else if (className !== "warlock" && (className !== "paladin" || xp >= 355000)) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
     headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion" }[className] },
   }));
   await json(await request.post("/api/table/combat/start", {
@@ -1395,6 +1395,28 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
+
+test("a warlock can keep inspiration for the last beam and spend it after reloading", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "warlock", combat => {
+    const hero = combat.combatants.find(actor => actor.kind === "pc")!;
+    const enemy = combat.combatants.find(actor => actor.kind === "monster")!;
+    hero.inspiration = { sides: 8, expiresRound: 101 };
+    combat.turn!.action = "cantrip";
+    combat.pendingReaction = { kind: "ray-inspiration", id: "first-beam", attackerId: hero.id, targetId: hero.id,
+      cast: { spell: "eldritch_blast", slotLevel: 0, targetIds: [enemy.id, enemy.id] },
+      attack: { natural: 11, modifier: 6, total: 17, mode: "normal", discarded: null } };
+  }, 6500);
+  await page.getByRole("button", { name: "Keep the die" }).click();
+  await expect(page.getByText(/Eldritch Blast against .*Final attack/)).toBeVisible();
+  const saved = (await state()).combat!;
+  await page.reload();
+  const spend = page.getByRole("button", { name: "Spend inspiration (d8)" });
+  await expect(spend).toBeVisible();
+  expect((await state()).combat!.pendingReaction).toEqual(saved.pendingReaction);
+  await spend.click();
+  await expect.poll(async () => (await state()).combat?.pendingReaction).toBeUndefined();
+  expect((await state()).combat!.combatants.find(actor => actor.kind === "pc")!.inspiration).toBeUndefined();
+});
 
 test("a cleric can spend inspiration on a saved spell attack before rolling damage", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "cleric", combat => {

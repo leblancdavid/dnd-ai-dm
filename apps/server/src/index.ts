@@ -1339,7 +1339,7 @@ function persistMonsterTurn(
   campaignId: string,
   combat: CombatState,
   result: MonsterTurnResult,
-  reaction?: { input: CombatReactionInput; kind: PendingAttackReaction["kind"] | "return-missile" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation";
+  reaction?: { input: CombatReactionInput; kind: PendingAttackReaction["kind"] | "ray-inspiration" | "return-missile" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation";
     attack?: ChatMessage["toolEvents"][number];
     updatedCaster?: Character; reactionSpellCaster?: Character },
 ): void {
@@ -5389,6 +5389,26 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       input.smiteSlot === undefined && !input.stunningStrike));
    if (character.playerId !== auth.player.id && !hostResponse) {
     return reply.code(403).send({ error: "Only this hero's owner can choose a response. The host can pass on reactions or roll required saves." });
+  }
+  if (pending.kind === "ray-inspiration") {
+    const caster = combat.combatants.find(actor => actor.id === character.id);
+    if (!caster?.inspiration || caster.inspiration.expiresRound <= combat.round ||
+      (input.response !== "inspire-ray" && input.response !== "pass")) {
+      return reply.code(409).send({ error: "Choose whether to spend Bardic Inspiration on this roll." });
+    }
+    const bonus = input.response === "inspire-ray" ? rollDice(1, caster.inspiration.sides).total : 0;
+    const next = { ...combat, pendingReaction: undefined, combatants: combat.combatants.map(actor =>
+      bonus && actor.id === caster.id ? { ...actor, inspiration: undefined } : actor) };
+    const attack = { ...pending.attack, total: pending.attack.total + bonus, modifier: pending.attack.modifier + bonus };
+    const result = resumeHeroRays(next, pending.cast, caster.id, getCampaignPlay(campaignId).session.difficulty,
+      { attack, beforeDefense: true });
+    const summary = bonus ? `Bardic Inspiration adds ${bonus}.` : `${caster.name} keeps the inspiration die.`;
+    persistMonsterTurn(campaignId, combat, { ...result, log: [summary, result.log].filter(Boolean).join(" ") },
+      { input, kind: pending.kind });
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "cleansing-touch") {
     if (input.response !== "accept-cleansing-touch" && input.response !== "pass") {

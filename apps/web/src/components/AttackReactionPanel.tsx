@@ -42,6 +42,17 @@ export default function AttackReactionPanel({
       "enemy-finished-spell": "finished casting a spell.",
       "enemy-finished-attack": "finished a weapon attack.",
     }[automatic]}`;
+  if (reaction.kind === "ray-inspiration") {
+    const recipient = combat?.combatants.find(actor => actor.id === reaction.cast.targetIds[0]);
+    return <section className="combat-actions" aria-label="Bardic Inspiration">
+      <p>{SPELLS[reaction.cast.spell].name}{recipient && ` against ${recipient.name}`}: {reaction.attack.total}.
+        {reaction.cast.targetIds.length === 1 ? " Final attack." : ` Attacks left after this roll: ${reaction.cast.targetIds.length - 1}.`}</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "inspire-ray" })}>Spend inspiration (d{combatant?.inspiration?.sides})</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Keep the die" : `Pass for ${target.name}`}</button>
+    </section>;
+  }
   if (reaction.kind === "cleansing-touch") {
     return <section className="combat-actions" aria-label="Cleansing Touch">
       <p>{attackerName} offers to end {SPELLS[reaction.effect].name} on {target.name}. This costs no reaction.</p>

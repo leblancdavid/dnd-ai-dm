@@ -817,6 +817,9 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   CleansingTouchChoiceSchema.extend({ id: PendingShieldReactionSchema.shape.id, attackerId: PendingShieldReactionSchema.shape.attackerId }),
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
+  PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true, attack: true }).extend({
+    kind: z.literal("ray-inspiration"), cast: SpellRaysSchema,
+  }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
     kind: z.literal("return-missile"), next: z.enum(["continue", "advance", "finish"]),
   }),
@@ -860,6 +863,7 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   .or(z.object({ response: z.literal("reroll-save"), id: reactionId }))
   .or(z.object({ response: z.literal("accept-cleansing-touch"), id: reactionId }))
   .or(z.object({ response: z.literal("inspire-save"), id: reactionId }))
+  .or(z.object({ response: z.literal("inspire-ray"), id: reactionId }))
   .or(z.object({ response: z.literal("counterspell"), id: reactionId, slotLevel: z.number().int().min(3).max(9) }))
    .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
    .or(z.object({ response: z.literal("retaliate"), id: reactionId }))
