@@ -310,7 +310,7 @@ export function clearContactMadness(character: Character): Character {
 
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
-  if (!supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
+  if (!supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
@@ -323,6 +323,7 @@ export function recoverLongRestSupplies(character: Character): Character {
       revision: supplies.revision + 1,
       hitDiceSpent: Math.max(0, supplies.hitDiceSpent - Math.max(1, Math.floor(character.level / 2))),
       fiendHp: undefined, resistanceChosen: undefined,
+      indomitableSpent: undefined,
       ...(supplies.secondWindSpent && { secondWindSpent: false }),
       ...(supplies.rageSpent && { rageSpent: 0 }),
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),

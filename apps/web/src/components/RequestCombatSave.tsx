@@ -17,6 +17,7 @@ export default function RequestCombatSave({ targets, disabled, onRequest }:
           againstPoison: fields.has("againstPoison"),
           magical: fields.has("magical"),
           againstCharm: fields.has("againstCharm"),
+          againstFear: fields.has("againstFear"),
         });
         if (input.success) onRequest(input.data);
       }}>
@@ -47,6 +48,7 @@ export default function RequestCombatSave({ targets, disabled, onRequest }:
           </label>
           <label><input name="magical" type="checkbox" /> Magical effect</label>
           <label><input name="againstCharm" type="checkbox" /> Resist being charmed</label>
+          <label><input name="againstFear" type="checkbox" /> Resist being frightened</label>
           <button className="primary-button" type="submit">Send saving throw</button>
         </fieldset>
       </form>

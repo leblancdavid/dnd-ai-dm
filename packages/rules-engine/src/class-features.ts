@@ -1,5 +1,5 @@
 import { characterSupplies, type Character, type Combatant, type CombatState, type PartyScenes } from "@dnd/shared";
-import { abilityModifier, type RollMode } from "./dice";
+import { abilityModifier, proficiencyBonus, type RollMode } from "./dice";
 import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
@@ -77,6 +77,7 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     blindsense: className === "rogue" && level >= 14,
     elusive: className === "rogue" && level >= 18,
     purityOfBody: className === "monk" && level >= 10,
+    diamondSoulBonus: className === "monk" && level >= 14 ? proficiencyBonus(level) : 0,
     landsStride: className === "ranger" && level >= 8,
     feralSenses: className === "ranger" && level >= 18,
     protectionAura: protectionAuraFor(character),
@@ -135,6 +136,26 @@ export function kiRemaining(character: Pick<Character, "className" | "level" | "
 }
 
 export const EMPTY_BODY_KI_COST = 4;
+
+export function indomitableUses(hero: Pick<Character, "className" | "level">) {
+  if (hero.className !== "fighter" || hero.level < 9) return 0;
+  return hero.level >= 17 ? 3 : hero.level >= 13 ? 2 : 1;
+}
+
+export function saveReroll(hero: Character) {
+  if (!hero.hp) return;
+  if (hero.className === "monk" && hero.level >= 14 && kiRemaining(hero)) return "Diamond Soul";
+  if (indomitableUses(hero) > (hero.supplies?.indomitableSpent ?? 0)) return "Indomitable";
+}
+
+export function spendSaveReroll(hero: Character): Character | null {
+  const feature = saveReroll(hero);
+  if (!feature) return null;
+  if (feature === "Diamond Soul") return spendKi(hero);
+  const supplies = characterSupplies(hero);
+  return { ...hero, supplies: { ...supplies, revision: supplies.revision + 1,
+    indomitableSpent: (supplies.indomitableSpent ?? 0) + 1 } };
+}
 
 export function spendKi(character: Character, points = 1): Character | null {
   if (character.hp <= 0 || !Number.isInteger(points) || points < 1 || points > kiRemaining(character)) return null;

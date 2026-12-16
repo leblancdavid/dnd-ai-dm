@@ -2533,7 +2533,7 @@ export function combatSaveMode(
     (condition === "frightened" && Boolean(stats?.brave)) ||
     (against === "prone" && (ability === "str" || ability === "dex") && stats?.sureFooted) ||
     (against === "poison" && (target.poisonProtectionExpiresRound !== undefined || Boolean(stats?.poisonResilience))) ||
-    lineageSaveAdvantage(target.lineage, ability, { magical, poison: against === "poison", charm: condition === "charmed" });
+    lineageSaveAdvantage(target.lineage, ability, { magical, poison: against === "poison", charm: condition === "charmed", fear: condition === "frightened" });
   disadvantage ||= loadDisadvantage(!target.wildShape && target.heavilyEncumbered, ability) ||
     (ability === "dex" && combatConditions(target).some((condition) => condition === "restrained" || condition === "dancing")) ||
      (ability === "str" && sizeChangeCondition(target) === "reduced") || Boolean(controlSaveDisadvantage(target, ability));

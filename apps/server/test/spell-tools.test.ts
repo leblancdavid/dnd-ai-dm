@@ -1472,6 +1472,24 @@ describe("cast_spell tool", () => {
     assert.deepEqual(healed?.conditions, ["poisoned"]);
   });
 
+  it("applies Purity of Body to exploration saves and damage starting at monk level ten", async (t) => {
+    const random = t.mock.method(Math, "random", () => 0.5);
+    for (const level of [9, 10]) {
+      const monk = makeCharacter("monk", "pc-monk", { level, hp: 40, maxHp: 40 });
+      const h = harness([monk], { actingId: monk.id });
+      const before = random.mock.callCount();
+      const save = await run(h.tools, "saving_throw", { ability: "con", dc: 10, reason: "Venom", againstPoison: true });
+      assert.equal(save.ok, true);
+      assert.equal(random.mock.callCount() - before, level === 10 ? 0 : 1);
+      const damage = (damageType: string) => run(h.tools, "apply_damage", {
+        targetId: monk.id, amount: 4, reason: "Trap", damageType,
+      });
+      assert.ok((await damage("poison")).ok);
+      assert.ok((await damage("piercing")).ok);
+      assert.equal(h.party()[0].hp, level === 10 ? 36 : 32);
+    }
+  });
+
   it("neutralizes the poisoned condition and limits poison-save advantage to eligible saves", async (t) => {
     const cleric = makeCharacter("cleric", "pc-cleric", { level: 3, preparedSpells: ["protection_from_poison"] });
     const combat = combatWith(cleric);

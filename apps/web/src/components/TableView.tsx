@@ -926,7 +926,10 @@ export default function TableView({ session, onLeave }: Props) {
   } else if (pendingReaction) {
     turnClass = ownsReaction ? "turn-your" : "turn-wait";
     turnKicker = ownsReaction ? reactionTitle : "Combat prompt";
-    turnText = ownsReaction ? pendingReaction.kind === "save" ? "Roll your saving throw." : "Choose whether to use your reaction."
+    turnText = ownsReaction ? pendingReaction.kind === "save"
+      ? pendingReaction.inspired ? "Choose whether to add Bardic Inspiration."
+        : pendingReaction.failed ? "Choose whether to reroll your save." : "Roll your saving throw."
+      : "Choose whether to use your reaction."
       : `Waiting for ${reactionTargetLabel ?? "the targeted hero"} to respond.`;
   } else if (pendingAttack) {
     turnClass = isMyTurn ? "turn-your" : "turn-wait";

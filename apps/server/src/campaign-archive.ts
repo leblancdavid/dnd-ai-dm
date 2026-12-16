@@ -109,6 +109,7 @@ import { applyAttackReaction, canCounterMonsterCast, canReleaseReadiedSpell, can
 import { canEquipArmor, hasLifeDomain, maxSpellLevelFor } from "@dnd/rules-engine";
 import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells, combatSpellSlotLevels, combatTargetBlocker, combatTurn,
   validSlowFall,
+  saveReroll, indomitableUses,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -257,6 +258,7 @@ const ArchiveSchema = z.object({
        blindsense: z.boolean().optional(),
        elusive: z.boolean().optional(),
        purityOfBody: z.boolean().optional(),
+       diamondSoulBonus: z.number().int().min(0).max(6).optional(),
        landsStride: z.boolean().optional(),
        feralSenses: z.boolean().optional(),
        protectionAura: z.object({ bonus: z.number().int().min(1).max(10), radius: z.union([z.literal(10), z.literal(30)]) }).nullable().optional(),
@@ -573,6 +575,7 @@ function hasValidLinks(archive: Archive): boolean {
       (supplies.arcaneRecoverySpent && className !== "wizard") ||
       (supplies.eldritchMasterSpent && (className !== "warlock" || level < 20)) ||
        (supplies.kiSpent && (className !== "monk" || level < 2 || supplies.kiSpent > level)) ||
+       (supplies.indomitableSpent && supplies.indomitableSpent > indomitableUses({ className, level })) ||
        (supplies.channelDivinitySpent && (className !== "cleric" || supplies.channelDivinitySpent > channelDivinityUses(level))) ||
        (supplies.wildShapeSpent && (className !== "druid" || level < 2)) ||
        (supplies.permanentForm && (!isMonsterKey(supplies.permanentForm.form) || supplies.permanentForm.form === "bystander" ||
@@ -964,6 +967,15 @@ function hasValidLinks(archive: Archive): boolean {
     } else if (combat && reaction?.kind === "slow-fall") {
       if (!validSlowFall(combat, reaction, (id) => charactersById.get(id))) return false;
     } else if (combat && reaction?.kind === "save") {
+    const hero = charactersById.get(reaction.targetId);
+    if (reaction.inspired) {
+      const die = combat.combatants.find(({ id }) => id === reaction.targetId)?.inspiration;
+      const { natural, modifier, total } = reaction.inspired;
+      if (reaction.failed || !die || die.expiresRound <= combat.round || natural + modifier !== total ||
+        modifier < -50 || modifier > 60) return false;
+    }
+    if (reaction.failed && (!hero || !saveReroll(hero) ||
+      reaction.failed.natural + reaction.failed.modifier >= reaction.failed.dc)) return false;
     if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
       id === reaction.targetId && kind === "pc" && !withdrawn)) return false;
    } else if (combat && reaction?.kind === "counterspell") {
@@ -1245,9 +1257,9 @@ function hasValidLinks(archive: Archive): boolean {
           return monk?.className === "monk" && monk.level >= 5 && expiresRound >= combat.round && expiresRound <= combat.round + 1 &&
             combat.combatants.some((actor) => actor.id === sourceId && actor.kind === "pc");
         }))) &&
-     (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, emptyBodyExpiresRound, landsStride, feralSenses, protectionAura, survivorHealing }) => {
+     (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, diamondSoulBonus, emptyBodyExpiresRound, landsStride, feralSenses, protectionAura, survivorHealing }) => {
        if (evasion === undefined && blindsense === undefined && elusive === undefined &&
-         purityOfBody === undefined && emptyBodyExpiresRound === undefined &&
+         purityOfBody === undefined && diamondSoulBonus === undefined && emptyBodyExpiresRound === undefined &&
           landsStride === undefined && feralSenses === undefined && protectionAura === undefined && survivorHealing === undefined) return true;
        const character = charactersById.get(id);
        if (kind !== "pc" || !character) return false;
@@ -1257,6 +1269,7 @@ function hasValidLinks(archive: Archive): boolean {
          (blindsense === undefined || blindsense === features.blindsense) &&
          (elusive === undefined || elusive === features.elusive) &&
          (purityOfBody === undefined || purityOfBody === features.purityOfBody) &&
+         (diamondSoulBonus === undefined || diamondSoulBonus === features.diamondSoulBonus) &&
          (landsStride === undefined || landsStride === features.landsStride) &&
          (feralSenses === undefined || feralSenses === features.feralSenses) &&
          (protectionAura === undefined || (protectionAura?.bonus === features.protectionAura?.bonus &&

@@ -336,6 +336,7 @@ export const CharacterSuppliesSchema = z.object({
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
   kiSpent: z.number().int().min(0).max(20).optional(),
+  indomitableSpent: z.number().int().min(0).max(3).optional(),
   channelDivinitySpent: z.number().int().min(0).max(3).optional(),
   wildShapeSpent: z.number().int().min(0).max(2).optional(),
   permanentForm: z.object({ form: z.string().min(1).max(100), hp: z.number().int().positive().max(1000) }).optional(),
@@ -694,6 +695,7 @@ export const RequestCombatSaveSchema = z.object({
   againstPoison: z.boolean().optional(),
   magical: z.boolean().optional(),
   againstCharm: z.boolean().optional(),
+  againstFear: z.boolean().optional(),
 });
 export type RequestCombatSaveInput = z.infer<typeof RequestCombatSaveSchema>;
 
@@ -795,7 +797,13 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
    MissileShieldPromptSchema,
-  RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save") }),
+  RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save"),
+    inspired: AttackD20Schema.extend({ dc: z.number().int().min(1).max(30) }).optional(),
+    failed: z.object({
+      natural: z.number().int().min(1).max(20), modifier: z.number().int().min(-50).max(60),
+      mode: z.enum(["normal", "advantage", "disadvantage"]), dc: z.number().int().min(1).max(30),
+    }).optional(),
+  }),
    ReadyReactionPromptSchema.extend({ kind: z.literal("ready-attack"),
      hit: z.object({ victimId: PendingShieldReactionSchema.shape.targetId, attack: AttackD20Schema,
        critical: z.boolean(), uncannyDodge: z.literal(true).optional() }).optional() }),
@@ -822,6 +830,8 @@ export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
 export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   z.object({ response: z.literal("uncanny-dodge"), id: reactionId }),
 ).or(z.object({ response: z.literal("roll-save"), id: reactionId, useResistance: z.boolean().optional() }))
+  .or(z.object({ response: z.literal("reroll-save"), id: reactionId }))
+  .or(z.object({ response: z.literal("inspire-save"), id: reactionId }))
   .or(z.object({ response: z.literal("counterspell"), id: reactionId, slotLevel: z.number().int().min(3).max(9) }))
    .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
    .or(z.object({ response: z.literal("slow-fall"), id: reactionId }))
@@ -1203,6 +1213,7 @@ export interface Combatant {
   blindsense?: boolean;
   elusive?: boolean;
   purityOfBody?: boolean;
+  diamondSoulBonus?: number;
   emptyBodyExpiresRound?: number;
   landsStride?: boolean;
   feralSenses?: boolean;
@@ -1562,6 +1573,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("breath-weapon"), turnId: z.string().min(1),
     aim: z.object({ zoneId: z.string().min(1) }).or(z.object({ targetId: combatTargetId })) }),
   z.object({ kind: z.literal("empty-body"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("stillness-of-mind"), turnId: z.string().min(1), effect: z.string().min(1).max(500) }),
   z.object({ kind: z.literal("turn-undead"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("flexible-casting"), turnId: z.string().min(1), conversion: FlexibleCastingSchema }),
   z.object({ kind: z.literal("wild-shape"), turnId: z.string().min(1), form: WildShapeFormSchema }),

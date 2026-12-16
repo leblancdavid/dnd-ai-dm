@@ -180,6 +180,7 @@ import {
   restoreSpellSlots,
   savingThrow,
   savingThrowModifier,
+  hasSavingThrowProficiency, saveReroll, spendSaveReroll,
   spellRollModifier,
   skillCheckModifier,
   characterTraining,
@@ -1842,6 +1843,29 @@ describe("Evasion and Stunning Strike", () => {
 });
 
 describe("Expertise and Reliable Talent", () => {
+  it("grants Diamond Soul proficiency on all saves, including death, and Brave only against fear", () => {
+    const monk: Character = { ...character, className: "monk", level: 14, proficiencyBonus: 5, hp: 0 };
+    expect(hasSavingThrowProficiency({ ...monk, level: 13 }, "int")).toBe(false);
+    expect(hasSavingThrowProficiency(monk, "int")).toBe(true);
+    expect(rollDeathSave(monk, seq(0.2))?.target.life).toMatchObject({ successes: 1 });
+    expect(rollDeathSave(monk, seq(0))?.target.life).toMatchObject({ failures: 2 });
+    const fight = startCombat({ characters: [{ ...monk, hp: 1, lineage: { key: "lightfoot_halfling" } }],
+      monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const actor = fight.combatants[0];
+    expect(rollDeathSave({ ...actor, hp: 0 }, seq(0.2))?.target.life).toMatchObject({ successes: 1 });
+    expect(combatSaveMode(actor, "wis", "spell", false, "frightened")).toBe("advantage");
+    expect(combatSaveMode(actor, "wis", "spell", false, "charmed")).toBe("normal");
+    expect(combatSaveMode(actor, "wis", "spell", true, "frightened")).toBe("normal");
+  });
+
+  it("tracks Indomitable at fighter levels 9, 13 and 17 and recovers on long rest", () => {
+    for (const [level, uses] of [[8, 0], [9, 1], [13, 2], [17, 3]]) {
+      let fighter: Character = { ...character, className: "fighter", level };
+      for (let i = 0; i < uses; i++) fighter = spendSaveReroll(fighter)!;
+      expect(spendSaveReroll(fighter)).toBeNull();
+      expect(saveReroll(recoverLongRestSupplies(fighter))).toBe(uses ? "Indomitable" : undefined);
+    }
+  });
   it("unlocks class-specific Expertise choices and doubles only the selected skill bonuses", () => {
     const rogue: Character = { ...character, ...createCharacterDraft({ name: "Robin", ancestry: "Human", className: "rogue" }),
       skills: ["perception", "stealth", "acrobatics", "athletics"] };

@@ -530,7 +530,8 @@ export function buildTools(
     }
     const character = findCharacter(targetId);
     if (!character) return null;
-      const immune = (damageType === "psychic" || damageType === "poison") && ctx.heroWards?.().some(({ heroId, spell }) =>
+      const immune = (damageType === "poison" && character.className === "monk" && character.level >= 10) ||
+        (damageType === "psychic" || damageType === "poison") && ctx.heroWards?.().some(({ heroId, spell }) =>
         heroId === targetId && (damageType === "psychic" ? spell === "mind_blank" : spell === "heroes_feast"));
       const resisted = damageType && (lineageResists(character.lineage, damageType) || character.supplies?.fiendResistance === damageType);
       const damage = immune ? 0 : resisted ? Math.floor(amount / 2) : amount;
@@ -749,6 +750,9 @@ export function buildTools(
          const wards = !ctx.combat?.active ? ctx.heroWards?.().filter(({ heroId }) => heroId === character.id) : undefined;
          const feast = Boolean(wards?.some(({ spell }) => spell === "heroes_feast") || target?.timedEffects?.some(({ spell }) => spell === "heroes_feast"));
          if (feast && (againstPoison || againstFear)) return ok(`${character.name} is protected by Heroes' Feast.`, { save: null, success: true });
+         if (againstPoison && (target ? target.purityOfBody : character.className === "monk" && character.level >= 10)) {
+           return ok(`${character.name} is immune to poison through Purity of Body.`, { save: null, success: true });
+         }
         if (againstCharm && (target?.timedEffects?.some(({ spell }) => spell === "mind_blank") ||
           wards?.some(({ spell }) => spell === "mind_blank"))) {
           return ok(`${character.name} is immune to charm while protected by Mind Blank.`, { save: null, success: true });
@@ -764,10 +768,11 @@ export function buildTools(
         }
          const bonus = Boolean(advantage || wards?.some(({ spell }) => spell === "foresight"));
          const favored = bonus || (ability === "wis" && feast) ||
-           lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm });
+           lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm, fear: againstFear });
          const burdened = loadDisadvantage(encumbrancePenalty(character) === 20, ability);
          const mode = target
-           ? combatSaveMode(target, ability, againstPoison ? "poison" : magical ? "spell" : undefined, false, againstCharm ? "charmed" : undefined, magical, bonus)
+           ? combatSaveMode(target, ability, againstPoison ? "poison" : magical ? "spell" : undefined, false,
+             againstCharm ? "charmed" : againstFear ? "frightened" : undefined, magical, bonus)
            : favored === burdened ? "normal" : favored ? "advantage" : "disadvantage";
         const save = combatSavingThrow(ctx.combat, target, {
           ability, modifier,

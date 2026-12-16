@@ -166,6 +166,7 @@ import {
   describeAcidArrow,
   conditionSaveName,
   reconcileSpellConditions,
+  stillnessOptions, savingThrow, saveReroll, spendSaveReroll, hasPoisonImmunity, hasTimedCombatEffect, rollDice,
   combatTurn,
   classSkillOptions,
   createCharacterDraft,
@@ -5134,6 +5135,10 @@ app.post("/api/table/combat/saves", async (request, reply) => {
   if (target?.kind !== "pc" || !target.playerId || target.withdrawn || target.hp <= 0) {
     return reply.code(409).send({ error: "Choose a living player character in the encounter." });
   }
+  if ((input.againstPoison && hasPoisonImmunity(target)) || (input.againstCharm && hasTimedCombatEffect(target, "mind_blank")) ||
+    (input.againstFear && (hasTimedCombatEffect(target, "heroes_feast") || (!target.antimagicSuppressed && target.heroism?.length)))) {
+    return reply.code(409).send({ error: "This hero is immune to the selected effect." });
+  }
   saveCombat(campaignId, { ...combat, pendingReaction: { ...input, id: newId(), kind: "save" } });
   broadcastState(campaignId);
   return { ok: true };
@@ -5379,30 +5384,84 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "save") {
-    if (input.response !== "roll-save") return reply.code(409).send({ error: "This prompt requires a saving throw." });
+    if (pending.failed) {
+      if (input.response !== "reroll-save" && input.response !== "pass") {
+        return reply.code(409).send({ error: "Choose whether to reroll the failed save." });
+      }
+      const reroll = input.response === "reroll-save";
+      const feature = saveReroll(character);
+      const spent = reroll ? spendSaveReroll(character) : null;
+      if (reroll && !spent) return reply.code(409).send({ error: "The reroll is unavailable." });
+      const { dc, modifier, mode } = pending.failed;
+      const save = reroll ? savingThrow({ dc, modifier, mode, lucky: hasHalflingLuck(character.lineage) }) : undefined;
+      const message = dmMessage(campaignId, save
+        ? `${character.name} uses ${feature} for ${pending.reason}: d20 ${save.natural}${formatModifier(modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}.`
+        : `${character.name} keeps the failed save for ${pending.reason}.`);
+      if (save) {
+        message.playerRollBy = character.name;
+        message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save.success, feature } }];
+      }
+      const next = { ...combat, pendingReaction: undefined };
+      inTransaction(() => {
+        if (spent) updateCharacter(spent);
+        saveCombat(campaignId, next);
+        insertCombatMessage(message, combat);
+      });
+      publishCombatMessages(campaignId, [message], combat, next);
+      if (save) broadcastPlayerRoll(message);
+      broadcastState(campaignId);
+      broadcastTurn(campaignId);
+      return { ok: true, turn: computeTurn(campaignId), rollMessage: save ? { id: message.id, toolEvents: message.toolEvents } : undefined };
+    }
+    const held = pending.inspired;
+    if (held ? input.response !== "inspire-save" && input.response !== "pass" : input.response !== "roll-save") {
+      return reply.code(409).send({ error: held ? "Choose whether to spend Bardic Inspiration." : "This prompt requires a saving throw." });
+    }
     const target = combat.combatants.find(({ id }) => id === pending.targetId);
     if (!target || target.withdrawn) return reply.code(409).send({ error: "That hero is no longer in this encounter." });
-    if (input.useResistance && !rollCantripSource(combat, target.id, "resistance")) {
+    const useResistance = input.response === "roll-save" && input.useResistance;
+    if (useResistance && !rollCantripSource(combat, target.id, "resistance")) {
       return reply.code(409).send({ error: "This hero no longer has Resistance available." });
     }
-    const dc = heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty);
+    const dc = held?.dc ?? heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty);
     const automaticFailure = automaticallyFailsCombatSave(target, pending.ability);
-    const resistance = spendRollCantrip(combat, target.id, "resistance", input.useResistance && !automaticFailure);
+    const resistance = spendRollCantrip(combat, target.id, "resistance", useResistance && !automaticFailure);
     const auraBonus = auraOfProtectionBonus(combat, target);
-    const modifier = savingThrowModifier(character, pending.ability, target) + auraBonus + (resistance.roll?.total ?? 0);
-    const save = automaticFailure ? null :
+    const die = target.inspiration && target.inspiration.expiresRound > combat.round ? target.inspiration : undefined;
+    if (held && !die) return reply.code(409).send({ error: "Bardic Inspiration has expired." });
+    const inspiration = die && input.response === "inspire-save" ? rollDice(1, die.sides) : undefined;
+    const modifier = held ? held.modifier + (inspiration?.total ?? 0)
+      : savingThrowModifier(character, pending.ability, target) + auraBonus + (resistance.roll?.total ?? 0);
+    const save = held ? { ...held, modifier, total: held.natural + modifier, success: held.natural + modifier >= dc }
+      : automaticFailure ? null :
        combatSavingThrow(combat, target, { ability: pending.ability, modifier, dc, mode: combatSaveMode(target, pending.ability,
         pending.againstPoison ? "poison" : pending.magical ? "spell" : undefined,
-        false, pending.againstCharm ? "charmed" : undefined, pending.magical), lucky: hasHalflingLuck(character.lineage) });
+        false, pending.againstCharm ? "charmed" : pending.againstFear ? "frightened" : undefined, pending.magical), lucky: hasHalflingLuck(character.lineage) });
+    if (!held && save && die) {
+      const { natural, discarded, modifier, total, mode } = save;
+      saveCombat(campaignId, { ...resistance.state, pendingReaction: {
+        ...pending, id: newId(), inspired: { natural, discarded, modifier, total, mode, dc },
+      } });
+      broadcastState(campaignId);
+      broadcastTurn(campaignId);
+      return { ok: true, turn: computeTurn(campaignId) };
+    }
     const result = save ? `d20 ${save.natural}${formatModifier(save.modifier)} = ${save.total} vs DC ${dc} — ${save.success ? "SUCCESS" : "FAILURE"}.`
       : `automatically fails (DC ${dc}).`;
     const bonuses = (resistance.roll ? ` Resistance adds ${resistance.roll.total}.` : "") +
+      (inspiration ? ` Bardic Inspiration adds ${inspiration.total}.` : "") +
       (save && auraBonus ? ` Aura of Protection adds ${auraBonus}.` : "");
     const message = dmMessage(campaignId, `${character.name} — ${ABILITY_LABELS[pending.ability]} save for ${pending.reason}: ${result}${bonuses}`);
     if (auth.player.role === "player") message.playerRollBy = character.name;
     message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save?.success ?? false,
-      resistance: resistance.roll, ...(save && auraBonus && { auraBonus }) } }];
-    const next = { ...resistance.state, pendingReaction: undefined };
+      resistance: resistance.roll, inspiration, ...(save && auraBonus && { auraBonus }) } }];
+    const feature = save && !save.success && saveReroll(character);
+    const next: CombatState = { ...resistance.state, pendingReaction: feature && save ? {
+      ...pending, inspired: undefined, id: newId(), failed: { natural: save.natural, modifier: save.modifier, mode: save.mode, dc },
+    } : undefined };
+    if (inspiration) next.combatants = next.combatants.map((actor) =>
+      actor.id === target.id ? { ...actor, inspiration: undefined } : actor);
+    if (feature) message.content += ` ${feature} can reroll this save.`;
     inTransaction(() => {
       saveCombat(campaignId, next);
       insertCombatMessage(message, combat);
@@ -5849,6 +5908,15 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       message = dmMessage(campaignId, `${actor.name} ${transforming
         ? `takes ${wildShapeStats(changed)?.name} form with ${changed.hp} HP using Wild Shape.`
         : "reverts from Wild Shape."}`);
+    } else if (input.kind === "stillness-of-mind") {
+      if (character.className !== "monk" || character.level < 7 || actor.wildShape) return { error: "Stillness of Mind requires a level 7 monk." };
+      const effect = stillnessOptions(actor).find(({ key }) => key === input.effect);
+      if (!effect) return { error: "Choose an active effect causing charm or fear." };
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      persistCombat(campaignId, reconcileSpellConditions({ ...combat, turn: spent.turn,
+        combatants: combat.combatants.map((candidate) => candidate.id === actor.id ? effect.clear() : candidate) }));
+      message = dmMessage(campaignId, `${actor.name} uses Stillness of Mind to end ${effect.label}.`);
     } else if (input.kind === "empty-body") {
       if (character.className !== "monk" || character.level < 18) {
         return { error: "Empty Body requires a level 18 monk." };

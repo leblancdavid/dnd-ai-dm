@@ -17,7 +17,7 @@ export const classAbilityHelp = {
   uncannyDodge: "Use your reaction to halve the damage when a visible monster hits you with an attack on its turn.",
   stepOfTheWind: "Spend 1 ki to Dash or Disengage as a bonus action in a positioned encounter. Dash adds movement; Disengage prevents opportunity attacks when you move.",
   vanish: "Use Hide as a bonus action. You cannot be tracked by nonmagical means unless you choose to leave a trail.",
-  inspiration: (level: number) => `As a bonus action, give an ally who can hear you within 60 feet a d${inspirationDie(level)} to add to one weapon attack roll. Uses return after ${level >= 5 ? "a short or long rest" : "a long rest"}.`,
+  inspiration: (level: number) => `As a bonus action, give an ally who can hear you within 60 feet a d${inspirationDie(level)} to add to one weapon attack or host-requested combat save. Uses return after ${level >= 5 ? "a short or long rest" : "a long rest"}.`,
   rage: (level: number) => `Enter Rage as a bonus action. Gain advantage on Strength checks and saves, deal +${rageDamage(level)} damage with Strength-based melee weapon attacks, and resist bludgeoning, piercing, and slashing damage. You can’t cast or concentrate on spells while raging. Uses return after a long rest.`,
   secondWind: (level: number) => `Regain 1d10 + ${level} HP (your fighter level) as a bonus action in combat. Recharges after a short or long rest.`,
 };
@@ -47,9 +47,12 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
     case "fighter":
       add("Second Wind", classAbilityHelp.secondWind(level));
       if (level >= 2) add("Action Surge", classAbilityHelp.actionSurge);
+      if (level >= 9) add("Indomitable", "Reroll a failed host-requested combat save and keep the new result. One use per long rest, two at level 13 and three at level 17.");
       break;
     case "monk":
       if (level >= 4) add("Slow Fall", "Use your reaction when falling to reduce the damage by five times your monk level. Avoid all falling damage to land without being knocked prone.");
+      if (level >= 7) add("Stillness of Mind", "Use your action to end one effect causing you to be charmed or frightened.");
+      if (level >= 14) add("Diamond Soul", "Gain proficiency in every saving throw, including death saves. Spend 1 ki to reroll a failed host-requested combat save and keep the new result.");
       add("Martial Arts", classAbilityHelp.martialArts);
       if (level >= 2) {
         add("Ki", classAbilityHelp.ki);

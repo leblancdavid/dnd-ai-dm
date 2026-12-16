@@ -640,7 +640,9 @@ test("party treasure assignments update the player's journal and survive reconne
     await expect(playerPage.getByText("20 × Arrow", { exact: true })).toBeVisible();
     await page.getByText("Adjust tracked inventory · Host only", { exact: true }).click();
     await page.getByText("Variant encumbrance", { exact: true }).click();
-    await page.getByRole("checkbox", { name: /Scout · .* lb/ }).check();
+    const encumbrance = page.getByRole("checkbox", { name: /Scout · .* lb/ });
+    await encumbrance.click();
+    await expect(encumbrance).toBeChecked();
     await expect(playerPage.getByText(/Penalties start above/)).toBeVisible();
     await hostLoot.getByRole("button", { name: "Mark unclaimed" }).click();
     await expect(hostLoot.getByRole("alert")).toContainText("enough coins");
@@ -1186,6 +1188,42 @@ test("a readied attack can be confirmed by the host and answered after reload", 
   const after = await json<TableState>(await request.get("/api/table", { headers }));
   expect(after.combat?.combatants.find(({ id }) => id === hero.id)?.reactionSpent).toBeFalsy();
   expect(after.combat?.combatants.find(({ id }) => id === ogre.id)).toBeDefined();
+});
+
+test("a fighter can reload a failed save and use Indomitable only once", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A ruined tower", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${player.token}` }, data: { name: "Ada", className: "fighter", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: 48000 } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers, data: { monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+  }));
+  const state = async () => json<TableState>(await request.get("/api/table", { headers }));
+  await expect.poll(async () => (await state()).turn.activeCombatantId).toBe(hero.id);
+  await json(await request.post("/api/table/combat/saves", {
+    headers, data: { targetId: hero.id, ability: "int", dc: 40, reason: "Ancient rune" },
+  }));
+  await openTable(page, player);
+  await page.getByRole("button", { name: "Roll saving throw" }).click();
+  const reroll = page.getByRole("button", { name: "Reroll with Indomitable" });
+  await expect(reroll).toBeVisible();
+  const failed = (await state()).combat?.pendingReaction;
+  await page.reload();
+  await expect(reroll).toBeVisible();
+  expect((await state()).combat?.pendingReaction).toEqual(failed);
+  await reroll.click();
+  await expect(reroll).toBeHidden();
+  const after = await state();
+  expect(after.characters[0].supplies?.indomitableSpent).toBe(1);
+  expect(after.combat?.pendingReaction).toBeUndefined();
 });
 
 test("a host confirms a fall and the monk reacts after reload without replaying the landing", async ({ page, browser, request }) => {

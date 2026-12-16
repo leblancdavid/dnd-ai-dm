@@ -4,7 +4,7 @@ import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { ABILITY_LABELS, MAX_READIED_PATHS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
 import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, combatSpellSlotLevels, counterspellResponseSlots, formatModifier,
   canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
-  weaponDistanceLimit,
+  weaponDistanceLimit, saveReroll,
   readiedMovementPaths, remainingSlots, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
   savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
@@ -216,6 +216,34 @@ export default function AttackReactionPanel({
     );
   }
   if (reaction.kind === "save") {
+    if (reaction.inspired) {
+      const { natural, modifier, total } = reaction.inspired;
+      return <section className="combat-actions" aria-label="Inspired saving throw">
+        <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save</strong>
+        <p>{reaction.reason} · d20 {natural} {formatModifier(modifier)} = {total}</p>
+        {isOwner && combatant?.inspiration && <button type="button" className="primary-button" disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response: "inspire-save" })}>
+          Add Bardic Inspiration (1d{combatant.inspiration.sides})
+        </button>}
+        <button type="button" className="ghost-button" disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Keep inspiration die</button>
+      </section>;
+    }
+    if (reaction.failed) {
+      const { natural, modifier, dc } = reaction.failed;
+      const feature = saveReroll(target);
+      return <section className="combat-actions" aria-label="Failed saving throw">
+        <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save failed</strong>
+        <p>{reaction.reason} · {natural} {formatModifier(modifier)} = {natural + modifier} vs DC {dc}</p>
+        <p>A reroll replaces this result, even if it is lower.</p>
+        {isOwner && feature && <button type="button" className="primary-button" disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response: "reroll-save" })}>
+          Reroll with {feature}{feature === "Diamond Soul" && " · 1 ki"}
+        </button>}
+        <button type="button" className="ghost-button" disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Keep failed save</button>
+      </section>;
+    }
     return (
       <section className="combat-actions" aria-label="Saving throw details">
         <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save</strong>

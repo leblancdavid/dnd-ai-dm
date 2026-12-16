@@ -59,9 +59,10 @@ export function highElfCantrip(lineage?: Lineage | null): SpellKey | undefined {
 }
 
 export function lineageSaveAdvantage(lineage: Lineage | null | undefined, ability: Ability, options: {
-  magical?: boolean; poison?: boolean; charm?: boolean;
+  magical?: boolean; poison?: boolean; charm?: boolean; fear?: boolean;
 }): boolean {
   return Boolean((options.poison && lineage?.key === "hill_dwarf") ||
+    (options.fear && lineage?.key === "lightfoot_halfling") ||
     (options.charm && hasFeyAncestry(lineage)) ||
     (options.magical && lineage?.key === "rock_gnome" && (ability === "int" || ability === "wis" || ability === "cha")));
 }
@@ -73,7 +74,8 @@ export function lineageTraitNotes(lineage?: Lineage): string[] {
     case "high_elf": return ["Fey Ancestry: advantage against charm and immunity to magical sleep.",
       "High Elf Cantrip: your ancestry cantrip uses Intelligence."];
     case "half_elf": return ["Fey Ancestry: advantage against charm and immunity to magical sleep."];
-    case "lightfoot_halfling": return ["Lucky: reroll one natural 1 on an attack, check, or save."];
+    case "lightfoot_halfling": return ["Lucky: reroll one natural 1 on an attack, check, or save.",
+      "Brave: advantage on saves against being frightened."];
     case "rock_gnome": return ["Gnome Cunning: advantage on Intelligence, Wisdom, and Charisma saves against magic.",
       "Artificer’s Lore: double proficiency on History checks about magic items, alchemical objects and technological devices."];
     case "half_orc": return ["Savage Attacks: roll one extra weapon damage die on a melee weapon critical hit.",

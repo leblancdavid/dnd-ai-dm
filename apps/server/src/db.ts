@@ -569,7 +569,7 @@ export function getCombat(campaignId: string): CombatState | null {
   const combat = parseJson<CombatState | null>(row.combat_json, null);
   if (!combat?.active || !combat.combatants.some((actor) => actor.kind === "pc" &&
     (actor.heavilyEncumbered || actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
-      actor.purityOfBody === undefined || actor.landsStride === undefined ||
+      actor.purityOfBody === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined ||
       actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return combat;
   const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
   return { ...combat, combatants: combat.combatants.map((actor) => {

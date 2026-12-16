@@ -66,6 +66,29 @@ export function combatConditions(actor: Combatant): readonly string[] {
      !(hasPoisonImmunity(actor) && condition === "poisoned")))];
 }
 
+export function stillnessOptions(actor: Combatant) {
+  const active = combatConditions(actor);
+  const options: { key: string; label: string; clear: () => Combatant }[] = [];
+  for (const condition of ["charmed", "frightened"]) {
+    if (!active.includes(condition)) continue;
+    if (actor.conditions.includes(condition)) {
+      options.push({ key: condition, label: condition, clear: () => ({
+        ...actor, conditions: actor.conditions.filter((entry) => entry !== condition),
+      }) });
+    }
+    if (actor.antimagicSuppressed) continue;
+    for (const entry of actor.spellConditions ?? []) {
+      if (entry.condition !== condition && !(entry.spell === "hypnotic_pattern" && condition === "charmed")) continue;
+      options.push({ key: `${entry.spell}:${entry.sourceId}:${entry.concentrationId ?? ""}`, label: SPELLS[entry.spell].name,
+        clear: () => {
+          const remaining = actor.spellConditions?.filter((effect) => effect !== entry);
+          return { ...actor, spellConditions: remaining?.length ? remaining : undefined };
+        } });
+    }
+  }
+  return options;
+}
+
 export function grantTemporaryHp(actor: Combatant, pool: NonNullable<Combatant["temporaryHp"]>): Combatant {
   if (monsterStats(actor)?.swarm) return actor;
   return pool.amount > (actor.temporaryHp?.amount ?? 0) ? { ...actor, temporaryHp: pool } : actor;

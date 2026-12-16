@@ -761,6 +761,7 @@ export interface SaveProficient {
 
 export function hasSavingThrowProficiency(character: Pick<SaveProficient, "className" | "level">, ability: Ability): boolean {
   return CLASS_PRESETS[character.className].saveProficiencies.includes(ability) ||
+    (character.className === "monk" && (character.level ?? 1) >= 14) ||
     (ability === "wis" && character.className === "rogue" && (character.level ?? 1) >= 15);
 }
 
