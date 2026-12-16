@@ -122,6 +122,7 @@ import {
   resolveSpellGroup,
   resolveSurprisedTurn,
   resolveStunningStrike,
+  resolveOpenHand, openHandPushes,
   resolveTurnUndead,
   resolveCombatDamage,
   resolveCombatDeathSave,
@@ -1828,6 +1829,29 @@ describe("Evasion and Stunning Strike", () => {
     }
   });
 
+  it("uses separate Open Hand saves and blocks reactions through the end of the monk's next turn", () => {
+    const monk: Character = { ...character, className: "monk", level: 3 };
+    const state = startCombat({ characters: [monk], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("rocky-escarpment"), rng: seq(0.99, 0) });
+    const [source, ogre] = state.combatants;
+    ogre.zoneId = source.zoneId;
+    expect(openHandPushes(state, source, ogre).map(({ zoneId }) => zoneId).sort()).toEqual(["exit", "middle"]);
+    const save = (_: Combatant, ability: string) => ability === "str" ? 5 : 0;
+    const push = resolveOpenHand(state, source, ogre, { pushTo: "middle" }, 13, save, seq(0));
+    expect(push.state.combatants[1].zoneId).toBe("middle");
+    expect(push.save?.modifier).toBe(5);
+    expect(openHandPushes(push.state, source, push.state.combatants[1]).map(({ zoneId }) => zoneId)).toEqual(["ramp"]);
+    expect(resolveOpenHand(state, source, ogre, "prone", 13, save, seq(0.99)).state.combatants[1].conditions).not.toContain("prone");
+    const knocked = resolveOpenHand(state, source, ogre, "prone", 13, save, seq(0));
+    expect(knocked.state.combatants[1].conditions).toContain("prone");
+    expect(knocked.save?.modifier).toBe(0);
+    const blocked = resolveOpenHand(state, source, ogre, "deny-reactions", 13, save, seq()).state;
+    expect(canReact(blocked.combatants[1])).toBe(false);
+    const next = advanceTurn(advanceTurn(blocked).state).state;
+    expect(canReact(next.combatants[1])).toBe(false);
+    expect(canReact(advanceTurn(next).state.combatants[1])).toBe(true);
+  });
+
   it("expires an off-turn Stunning Strike at the end of the monk's upcoming turn", () => {
     const monk: Character = { ...character, className: "monk", level: 5 };
     const combat = startCombat({ characters: [monk], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0, 0.99) });
@@ -2241,6 +2265,26 @@ describe("supplies and tactical effects", () => {
     expect(expired.round).toBe(101);
     expect(expired.combatants[0].concentration).toBeUndefined();
     expect(combatArmorClass(expired, expired.combatants[0])).toBe(caster.ac);
+  });
+
+  it("locks the monk tradition and recovers Wholeness of Body only after a long rest", () => {
+    const monk: Character = { ...character, className: "monk", level: 3, hp: 1, maxHp: 60 };
+    const path = { kind: "archetype", archetype: "open_hand" } as const;
+    expect(chooseMartialTraining({ ...monk, level: 2 }, path).ok).toBe(false);
+    expect(chooseMartialTraining({ ...monk, className: "fighter" }, path).ok).toBe(false);
+    const trained = chooseMartialTraining(monk, path);
+    if (!trained.ok) throw Error(trained.error);
+    expect(chooseMartialTraining(trained.character, path).ok).toBe(false);
+    const heal = { kind: "wholeness-of-body", revision: 0 } as const;
+    expect(useSupplies(trained.character, heal).ok).toBe(false);
+    const result = useSupplies({ ...trained.character, level: 6 }, heal);
+    if (!result.ok) throw Error(result.error);
+    expect(result.target.hp).toBe(19);
+    expect(useSupplies(result.target, heal).ok).toBe(false);
+    const rest = useSupplies(result.target, { kind: "short-rest", hitDice: 1, revision: 1 }, seq(0));
+    if (!rest.ok) throw Error(rest.error);
+    expect(useSupplies(rest.target, { ...heal, revision: 2 }).ok).toBe(false);
+    expect(recoverLongRestSupplies(rest.target).supplies?.wholenessSpent).toBeUndefined();
   });
 
   it("uses Second Wind once per rest and restores only the eligible Hit Dice on a long rest", () => {

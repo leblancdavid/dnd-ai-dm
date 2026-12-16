@@ -59,6 +59,7 @@ import {
   type CombatState,
   type CombatTurn,
   type MonkStrike,
+  type OpenHandTechnique,
   type DamageType,
   type RestorableCondition,
   type PartyScenes,
@@ -247,6 +248,7 @@ import {
   kiRemaining,
   stunningStrikeDC,
   resolveStunningStrike,
+  isOpenHand, openHandPushes, resolveOpenHand,
   recoverOnInitiative,
   restoreSpellSlots,
   recoverLongRestSupplies,
@@ -440,7 +442,7 @@ export function buildTools(
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true;
-      stunningStrike?: true; monkStrike?: MonkStrike; readied?: true;
+      stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; openHand?: OpenHandTechnique;
       inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string };
     defendedAttack?: { attack: D20Result; uncannyDodge: boolean };
@@ -1104,6 +1106,14 @@ export function buildTools(
           if (weapon.net && target.net) return fail("That creature is already caught in a net.");
          const criticalThreshold = attacker.wildShape || monkStrike ? 20 : weaponCriticalThreshold(character);
         const flurryCost = monkStrike === "flurry-of-blows" ? 1 : 0;
+        const flurry = monkStrike === "flurry-of-blows" || monkStrike === "flurry-follow-up";
+        const openHand = options?.weaponAttack?.openHand;
+        if (openHand && (!finishingDamage || !flurry || !isOpenHand(character))) {
+          return fail("Open Hand Technique requires a Way of the Open Hand monk's Flurry of Blows hit.");
+        }
+        if (typeof openHand === "object" && !openHandPushes(combat, attacker, target).some(({ zoneId }) => zoneId === openHand.pushTo)) {
+          return fail("Choose a clear destination up to 15 feet directly away from the monk.");
+        }
         const stunningDc = weapon.range ? null : stunningStrikeDC(character);
         const canStun = stunningDc !== null && kiRemaining(character) > flurryCost;
         const stunningStrike = options?.weaponAttack?.stunningStrike;
@@ -1262,7 +1272,6 @@ export function buildTools(
         if (kiCost && !monk) return fail("Not enough ki points are available.");
          const outcome = resolveRolledAttack(attackRoll, ac, damage, ctx.rng, criticalOnHit,
            { criticalThreshold, rerollWeaponDice: weapon.rerollWeaponDice });
-        const flurry = monkStrike === "flurry-of-blows" || monkStrike === "flurry-follow-up";
          const label = offhand ? " (offhand)" : flurry ? " (Flurry of Blows)"
            : monkStrike === "martial-arts" ? " (Martial Arts)" : reason ? ` (${reason})` : "";
         const cleared = consumeAttackAdvantages(combat, attacker, target);
@@ -1330,9 +1339,11 @@ export function buildTools(
             combatant.id === wounded.id ? wounded : combatant.id === attacking.id ? attackerAfter : combatant,
           ),
         };
+        const technique = openHand ? resolveOpenHand(nextCombat, attackerAfter, wounded, openHand,
+          8 + character.proficiencyBonus + abilityModifier(character.abilities.wis), saveModifierFor, ctx.rng) : undefined;
         if (monk) ctx.saveCharacter(monk);
         if (smiting?.ok) ctx.saveCharacter(smiting.character);
-         ctx.saveCombat(offerDamage(darkOnesBlessing(combat, nextCombat, character), attacker.id, [{ targetId, damage: appliedDamage }]));
+         ctx.saveCombat(offerDamage(darkOnesBlessing(combat, technique?.state ?? nextCombat, character), attacker.id, [{ targetId, damage: appliedDamage }]));
 
         const inspirationNote = inspiration ? ` (includes ${inspiration.total} from Bardic Inspiration)` : "";
          const bonuses = [
@@ -1354,9 +1365,11 @@ export function buildTools(
         const result = outcome.hit
            ? `HIT${outcome.critical ? " (CRITICAL)" : ""} for ${appliedDamage} damage${bonusNote}. ${target.name}: ${target.kind === "monster" ? combatantReadiness(wounded) : `${wounded.hp}/${wounded.maxHp} HP${wounded.life ? ` (${wounded.life.status})` : ""}`}.${describeDamageEffects(target.name, aftermath, target.kind === "monster")}${stunNote}`
            : parry ? `MISS. ${target.name} parries the blow.` : "MISS.";
-         return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}${retaliation?.summary ?? ""}`,
+         return ok(`${attacker.name} attacks ${target.name} with ${weaponName}${label}: ${outcome.attack.total}${inspirationNote}${target.kind === "pc" ? ` vs AC ${outcome.targetAc}` : ""} — ${result}${technique?.summary ? ` ${technique.summary}` : ""}${retaliation?.summary ?? ""}`,
           {
             attack: outcome,
+            ...(technique && { openHand: { choice: openHand, save: technique.save, legendaryResistance: technique.legendaryResistance,
+              events: technique.events } }),
             ...(finishingDamage || inspirationChoice ? { attackAlreadyRolled: true } : {}),
             ...(inspiration && { inspiration }),
              ...(sneakAttack && { sneakAttack }),

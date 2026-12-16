@@ -109,7 +109,7 @@ import { applyAttackReaction, canCounterMonsterCast, canReleaseReadiedSpell, can
 import { canEquipArmor, hasLifeDomain, maxSpellLevelFor } from "@dnd/rules-engine";
 import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells, combatSpellSlotLevels, combatTargetBlocker, combatTurn,
   validSlowFall,
-  saveReroll, indomitableUses,
+  saveReroll, indomitableUses, isOpenHand,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -233,6 +233,7 @@ const ArchiveSchema = z.object({
        monsterAilments: z.array(MonsterAilmentSchema).max(9).optional(),
        turnedUndead: TurnedUndeadSchema.optional(),
        kiStuns: z.array(KiStunSchema).max(100).optional(),
+       openHandBlocks: z.array(KiStunSchema).max(100).optional(),
        wildShape: WildShapeSchema.optional(),
        elf: z.literal(true).optional(),
        lineage: LineageSchema.nullable().optional(),
@@ -533,7 +534,8 @@ function hasValidLinks(archive: Archive): boolean {
   })) return false;
   if (characters.some((character) => {
     const training = character.martialTraining;
-    return training && ((training.archetype && !isChampion(character)) ||
+    if (character.supplies?.wholenessSpent && !isOpenHand(character, 6)) return true;
+    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character)) ||
       training.styles.length > fightingStyleLimit(character) ||
       training.styles.some((style) => !allowedFightingStyles(character.className).includes(style)));
   })) return false;
@@ -1250,6 +1252,13 @@ function hasValidLinks(archive: Archive): boolean {
     ) &&
     combat.combatants.every(({ guidingLight }) => !guidingLight ||
       combat.combatants.some(({ id }) => id === guidingLight.sourceId)) &&
+    combat.combatants.every(({ openHandBlocks: blocks }) => !blocks ||
+      (new Set(blocks.map(({ sourceId }) => sourceId)).size === blocks.length &&
+        blocks.every(({ sourceId, expiresRound }) => {
+          const monk = charactersById.get(sourceId);
+          return monk && isOpenHand(monk) && expiresRound >= combat.round && expiresRound <= combat.round + 1 &&
+            combat.combatants.some((actor) => actor.id === sourceId && actor.kind === "pc");
+        }))) &&
     combat.combatants.every(({ kiStuns }) => !kiStuns ||
       (new Set(kiStuns.map(({ sourceId }) => sourceId)).size === kiStuns.length &&
         kiStuns.every(({ sourceId, expiresRound }) => {
@@ -1592,6 +1601,7 @@ export function importCampaign(input: unknown) {
            ? { ...combatant.turnedUndead, sourceId: combatantIds.get(combatant.turnedUndead.sourceId)! }
            : undefined,
          kiStuns: combatant.kiStuns?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
+         openHandBlocks: combatant.openHandBlocks?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
           timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)!,
             concentrationId: effect.concentrationId ? concentrationIds.get(effect.concentrationId) : undefined })),
          monsterAilments: combatant.monsterAilments?.map((effect) => ({

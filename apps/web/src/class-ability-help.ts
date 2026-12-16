@@ -22,7 +22,7 @@ export const classAbilityHelp = {
   secondWind: (level: number) => `Regain 1d10 + ${level} HP (your fighter level) as a bonus action in combat. Recharges after a short or long rest.`,
 };
 
-export function characterClassAbilityHelp(character: Pick<Character, "className" | "level" | "abilities">) {
+export function characterClassAbilityHelp(character: Pick<Character, "className" | "level" | "abilities" | "martialTraining">) {
   const { className, level } = character;
   const entries: { name: string; description: string }[] = [];
   const add = (name: string, description: string) => entries.push({ name, description });
@@ -50,6 +50,10 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 9) add("Indomitable", "Reroll a failed host-requested combat save and keep the new result. One use per long rest, two at level 13 and three at level 17.");
       break;
     case "monk":
+      if (character.martialTraining?.archetype === "open_hand") {
+        add("Open Hand Technique", "On each Flurry of Blows hit, knock the target prone on a failed Dexterity save, push it up to 15 feet on a failed Strength save, or prevent reactions through the end of your next turn without a save.");
+        if (level >= 6) add("Wholeness of Body", `As an action, regain up to ${3 * level} HP once per long rest.`);
+      }
       if (level >= 4) add("Slow Fall", "Use your reaction when falling to reduce the damage by five times your monk level. Avoid all falling damage to land without being knocked prone.");
       if (level >= 7) add("Stillness of Mind", "Use your action to end one effect causing you to be charmed or frightened.");
       if (level >= 14) add("Diamond Soul", "Gain proficiency in every saving throw, including death saves. Spend 1 ki to reroll a failed host-requested combat save and keep the new result.");

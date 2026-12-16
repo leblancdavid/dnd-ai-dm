@@ -10,7 +10,7 @@ import MarketPanel from "./MarketPanel";
 import WarlockChoices from "./WarlockChoices";
 import BackgroundChoices from "./BackgroundChoices";
 import { CopyWrittenSpell } from "./FoundSpells";
-import { recoverableAmmunition } from "@dnd/rules-engine";
+import { isOpenHand, recoverableAmmunition } from "@dnd/rules-engine";
 
 interface Props {
   character: Character;
@@ -134,6 +134,12 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
       <button className="ghost-button" type="button" disabled={!canHeal || !healingPotions} onClick={() => onUse({ kind: "drink-potion", revision })}>
         Drink potion
       </button>
+      {isOpenHand(character, 6) && (
+        <button className="ghost-button" type="button" disabled={!canHeal || character.supplies?.wholenessSpent}
+          onClick={() => onUse({ kind: "wholeness-of-body", revision })}>
+          Wholeness of Body {character.supplies?.wholenessSpent ? "(long rest to restore)" : `· ${3 * character.level} HP`}
+        </button>
+      )}
       {character.className === "fighter" && (
         <div className="rule-help-row">
           <button className="ghost-button" type="button" disabled={!canHeal || secondWindSpent} onClick={() => onUse({ kind: "second-wind", revision })}>

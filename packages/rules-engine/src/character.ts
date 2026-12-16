@@ -4,7 +4,7 @@ import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
-import { availableFightingStyles, canChooseChampion, hasFightingStyle } from "./martial";
+import { availableFightingStyles, canChooseChampion, canChooseOpenHand, hasFightingStyle } from "./martial";
 import { hasLifeDomain } from "./life-domain";
 import { startingSupplies } from "./starting-gear";
 import { gearQuantity, versatileDamage } from "@dnd/shared";
@@ -667,7 +667,9 @@ export function characterArmorClass(character: Pick<Character, "className" | "ab
 export function chooseMartialTraining(character: Character, input: ChooseMartialTrainingInput) {
   const training = character.martialTraining ?? { styles: [] };
   if (input.kind === "archetype") {
-    if (!canChooseChampion(character)) return { ok: false as const, error: "Champion is available to fighters from level 3." };
+    if (input.archetype === "champion" ? !canChooseChampion(character) : !canChooseOpenHand(character)) {
+      return { ok: false as const, error: "Choose a martial path for your class once, from level 3." };
+    }
     return { ok: true as const, character: { ...character, martialTraining: { ...training, archetype: input.archetype } } };
   }
   if (!availableFightingStyles(character).includes(input.style)) {

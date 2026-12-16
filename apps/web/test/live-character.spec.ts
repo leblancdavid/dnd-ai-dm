@@ -1226,6 +1226,30 @@ test("a fighter can reload a failed save and use Indomitable only once", async (
   expect(after.combat?.pendingReaction).toBeUndefined();
 });
 
+test("a monk chooses Way of the Open Hand and retains the tradition after reload", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A mountain temple", tone: "heroic" },
+  }));
+  const monk = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${monk.token}` }, data: { name: "Ada", className: "monk", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: 14000 } }));
+  await openTable(page, monk);
+  await page.getByRole("tab", { name: "Character" }).click();
+  const choose = page.getByRole("button", { name: "Choose Way of the Open Hand" });
+  await choose.click();
+  await expect(choose).toBeHidden();
+  await page.reload();
+  await page.getByRole("tab", { name: "Character" }).click();
+  await expect(page.getByText(/Level 6 Monk \(Way of the Open Hand\)/).first()).toBeVisible();
+  await expect(choose).toHaveCount(0);
+});
+
 test("a host confirms a fall and the monk reacts after reload without replaying the landing", async ({ page, browser, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A ruined tower", tone: "heroic" },

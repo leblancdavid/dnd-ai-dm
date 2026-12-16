@@ -6102,13 +6102,13 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         : `${actor.name} administers a ${potion.name} to ${recipient.name}, who regains ${hpRestored} HP.`;
       message = { ...dmMessage(campaignId, summary),
         toolEvents: [{ name: input.kind, input, result: { roll: potion.roll, hpRestored } }] };
-    } else if (input.kind === "second-wind") {
+    } else if (input.kind === "second-wind" || input.kind === "wholeness-of-body") {
       if (actor.wildShape) return { error: "Revert from Wild Shape before using equipment." };
       if (healingBlocked(actor)) return { error: "Chill Touch prevents you from regaining HP." };
-      const spent = spendBonusAction(combatTurn(combat));
+      const spent = input.kind === "second-wind" ? spendBonusAction(combatTurn(combat)) : spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
        const result = useSupplies({ ...character, hp: actor.hp, maxHp: actor.maxHp },
-         { kind: "second-wind", revision: characterSupplies(character).revision },
+         { kind: input.kind, revision: characterSupplies(character).revision },
          hasBeaconOfHope(actor) ? () => 1 - Number.EPSILON : undefined);
       if (!result.ok) return { error: result.error };
        updateCharacter({ ...result.target, hp: Math.min(character.maxHp, result.target.hp), maxHp: character.maxHp });
@@ -6330,6 +6330,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         return { error: "That attack is no longer waiting for damage." };
       }
       const pendingSpell = rollingDamage ? pending?.spell : undefined;
+      if (pendingSpell && rollingDamage && input.openHand) return { error: "Open Hand Technique requires a Flurry of Blows hit." };
       if (pendingSpell && rollingDamage && input.smiteSlot !== undefined) {
         return { error: "Divine Smite requires a melee weapon hit." };
       }
@@ -6362,7 +6363,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const tools = buildTools(context, undefined, false, {
         weaponAttack: input.kind === "finish-inspired-attack" ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
            : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand, thrown: input.thrown }
-            : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike } : undefined,
+            : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike, openHand: input.openHand } : undefined,
         spellAttack: { interactive: true, ...(rollingDamage && { damageId: input.id }) },
       });
       const weaponAttack = input.kind === "attack" || input.kind === "finish-inspired-attack" || (rollingDamage && !pendingSpell);
@@ -6502,7 +6503,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     regainedSorceryPoints && ` Sorcerous Restoration restores ${regainedSorceryPoints} sorcery ${regainedSorceryPoints === 1 ? "point" : "points"}.`,
     recoveredSlotLevels ? ` Arcane Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
   ].filter(Boolean).join("");
-  const healing = (input.kind === "short-rest" || input.kind === "drink-potion" || input.kind === "second-wind") &&
+  const healing = (input.kind === "short-rest" || input.kind === "drink-potion" || input.kind === "second-wind" || input.kind === "wholeness-of-body") &&
     (hpRestored > 0 || !recovery) ? ` and regains ${hpRestored} HP` : "";
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),

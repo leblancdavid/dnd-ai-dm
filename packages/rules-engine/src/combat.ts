@@ -35,6 +35,7 @@ import { battlefieldSaves, canDualWield, canUseMartialArts, characterWeapon, wea
 import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { grantTemporaryHp } from "./spell-conditions";
+import type { OpenHandTechnique } from "@dnd/shared";
 import { hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
 import { hasFeyAncestry, hasHalflingLuck, lineageResists, lineageSaveAdvantage, LINEAGES, walkingSpeedFor } from "./lineages";
@@ -1092,14 +1093,17 @@ function expireTimedEffects(target: Combatant, sourceId: string, round: number, 
     effect.sourceId !== sourceId || (effect.expiresRound ?? Infinity) - 1 > round) : target.monsterAilments;
   const stuns = turnEnded ? target.kiStuns?.filter((effect) =>
     effect.sourceId !== sourceId || effect.expiresRound > round) : target.kiStuns;
+  const blocks = turnEnded ? target.openHandBlocks?.filter((effect) =>
+    effect.sourceId !== sourceId || effect.expiresRound > round) : target.openHandBlocks;
   const emptyBodyExpiresRound = !turnEnded && target.id === sourceId && (target.emptyBodyExpiresRound ?? Infinity) <= round
     ? undefined : target.emptyBodyExpiresRound;
   if (remaining?.length === target.timedEffects?.length && ailments?.length === target.monsterAilments?.length &&
-    stuns?.length === target.kiStuns?.length && emptyBodyExpiresRound === target.emptyBodyExpiresRound) return target;
+    blocks?.length === target.openHandBlocks?.length && stuns?.length === target.kiStuns?.length &&
+    emptyBodyExpiresRound === target.emptyBodyExpiresRound) return target;
   const conditions = target.conditions.includes("blink ethereal") && !remaining?.some(({ spell }) => spell === "blink")
     ? target.conditions.filter((value) => value !== "blink ethereal") : target.conditions;
   return { ...target, conditions, timedEffects: remaining?.length ? remaining : undefined, monsterAilments: ailments?.length ? ailments : undefined,
-    kiStuns: stuns?.length ? stuns : undefined, emptyBodyExpiresRound };
+    kiStuns: stuns?.length ? stuns : undefined, openHandBlocks: blocks?.length ? blocks : undefined, emptyBodyExpiresRound };
 }
 
 function beginTurn(state: CombatState, turnIndex: number, round = state.round, rng: Rng = defaultRng): CombatState {
@@ -1873,7 +1877,7 @@ export function canTakeCombatAction(actor: Combatant): boolean {
 }
 
 export function canReact(actor: Combatant): boolean {
-  return canTakeCombatAction(actor) && !actor.reactionSpent && !combatConditions(actor).some((condition) =>
+  return canTakeCombatAction(actor) && !actor.reactionSpent && !actor.openHandBlocks?.length && !combatConditions(actor).some((condition) =>
     condition === "slowed" || condition === "confused");
 }
 
@@ -2168,6 +2172,65 @@ export function useLegendaryResistance(target: Combatant, save: ReturnType<typeo
     target: { ...target, legendaryResistanceSpent: (target.legendaryResistanceSpent ?? 0) + 1 },
     save: save && { ...save, success: true }, success: true, legendaryResistance: true,
   };
+}
+
+export function openHandPushes(state: CombatState, source: Combatant, target: Combatant) {
+  const distance = encounterEffectDistance(state, source, target);
+  const options: { zoneId: string; feet: number; steps: { zoneId: string; feet: number }[] }[] = [];
+  if (!target.zoneId || distance == null || !Number.isFinite(distance)) return options;
+  const queue = [{ zoneId: target.zoneId, feet: 0, steps: [] as { zoneId: string; feet: number }[] }];
+  for (const current of queue) {
+    for (const path of clearPathsFrom(state, current.zoneId)) {
+      const feet = current.feet + path.feet;
+      if (path.fly || feet > 15 || queue.some(({ zoneId }) => zoneId === path.zoneId) ||
+        encounterEffectDistance(state, source, { ...target, zoneId: path.zoneId }) !== distance + feet) continue;
+      const option = { zoneId: path.zoneId, feet, steps: [...current.steps, path] };
+      options.push(option);
+      queue.push(option);
+    }
+  }
+  return options;
+}
+
+export function resolveOpenHand(state: CombatState, source: Combatant, target: Combatant, choice: OpenHandTechnique,
+  dc: number, modifier: (actor: Combatant, ability: Ability) => number, rng: Rng = defaultRng) {
+  const replace = (updated: Combatant) => ({ ...state, combatants: state.combatants.map((actor) => actor.id === target.id ? updated : actor) });
+  if (target.hp <= 0) return { state, summary: "" };
+  if (choice === "deny-reactions") {
+    const blocks = target.openHandBlocks?.filter(({ sourceId }) => sourceId !== source.id) ?? [];
+    return { state: replace({ ...target, openHandBlocks: [...blocks, { sourceId: source.id, expiresRound: state.round + 1 }] }),
+      summary: `${target.name} cannot react until the end of ${source.name}'s next turn.` };
+  }
+  const push = typeof choice === "object" ? openHandPushes(state, source, target).find(({ zoneId }) => zoneId === choice.pushTo) : undefined;
+  if (choice !== "prone" && !push) return { state, summary: "No clear path for the push." };
+  if (!push && (monsterStats(target)?.conditionImmunities?.includes("prone") || combatConditions(target).includes("prone"))) {
+    return { state, summary: `${target.name} cannot be knocked prone again.` };
+  }
+  const ability = push ? "str" : "dex";
+  const roll = automaticallyFailsCombatSave(target, ability) ? null : combatSavingThrow(state, target, {
+    ability, modifier: modifier(target, ability) + auraOfProtectionBonus(state, target), dc, rng,
+    mode: combatSaveMode(target, ability, push ? undefined : "prone"), lucky: hasHalflingLuck(target.lineage),
+  });
+  const { target: victim, save, success, legendaryResistance } = useLegendaryResistance(target, roll);
+  if (success) return { state: replace(victim), save, legendaryResistance, summary: `${target.name} resists Open Hand Technique.` };
+  if (!push) return { state: replace({ ...victim, conditions: [...victim.conditions, "prone"] }), save,
+    summary: `${target.name} falls prone.` };
+  let next = state;
+  let feet = 0;
+  const events: AreaEvent[] = [];
+  for (const step of push.steps) {
+    const current = next.combatants.find(({ id }) => id === target.id);
+    if (!current || !isCombatTarget(current)) break;
+    const moved = { ...current, zoneId: step.zoneId, bloodDrain: undefined };
+    const hazards = applyAreaHazards({ ...next, combatants: next.combatants.map((a) => a.id === target.id ? moved : a) },
+      target.id, "entry", rng, { previousZone: current.zoneId, feet: step.feet, heroSave: modifier });
+    next = updateHiding(updateGrapples(reconcileSpellConditions(hazards.state)));
+    events.push(...hazards.events);
+    feet += step.feet;
+    if (next.combatants.find(({ id }) => id === target.id)?.zoneId !== step.zoneId) break;
+  }
+  return { state: offerReadyAfterMovement(state, next, target), save, events,
+    summary: `${target.name} is pushed ${feet} feet. ${events.map((event) => event.summary).join(" ")}`.trim() };
 }
 
 export function resolveStunningStrike(

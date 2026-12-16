@@ -237,13 +237,14 @@ export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassNa
 
 export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"]);
 export type FightingStyle = z.infer<typeof FightingStyleSchema>;
+const MartialArchetypeSchema = z.enum(["champion", "open_hand"]);
 export const MartialTrainingSchema = z.object({
-  archetype: z.literal("champion").optional(),
+  archetype: MartialArchetypeSchema.optional(),
   styles: z.array(FightingStyleSchema).max(2),
 }).refine(({ styles }) => new Set(styles).size === styles.length, "Fighting styles must be distinct.");
 export type MartialTraining = z.infer<typeof MartialTrainingSchema>;
 export const ChooseMartialTrainingSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("archetype"), archetype: z.literal("champion") }),
+  z.object({ kind: z.literal("archetype"), archetype: MartialArchetypeSchema }),
   z.object({ kind: z.literal("style"), style: FightingStyleSchema }),
 ]);
 export type ChooseMartialTrainingInput = z.infer<typeof ChooseMartialTrainingSchema>;
@@ -337,6 +338,7 @@ export const CharacterSuppliesSchema = z.object({
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
   kiSpent: z.number().int().min(0).max(20).optional(),
   indomitableSpent: z.number().int().min(0).max(3).optional(),
+  wholenessSpent: z.literal(true).optional(),
   channelDivinitySpent: z.number().int().min(0).max(3).optional(),
   wildShapeSpent: z.number().int().min(0).max(2).optional(),
   permanentForm: z.object({ form: z.string().min(1).max(100), hp: z.number().int().positive().max(1000) }).optional(),
@@ -387,6 +389,7 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   GripSchema,
   z.object({ kind: z.literal("drink-potion"), revision: CharacterSuppliesSchema.shape.revision, tier: HealingPotionTierSchema.optional() }),
   z.object({ kind: z.literal("second-wind"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("wholeness-of-body"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("eldritch-master"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("flexible-casting"), revision: CharacterSuppliesSchema.shape.revision, conversion: FlexibleCastingSchema }),
   z.object({
@@ -620,6 +623,8 @@ const AttackD20Schema = z.object({
 });
 
 const MonkStrikeSchema = z.enum(["unarmed", "martial-arts", "flurry-of-blows", "flurry-follow-up"]);
+const OpenHandSchema = z.union([z.literal("prone"), z.literal("deny-reactions"), z.object({ pushTo: z.string().min(1).max(200) })]);
+export type OpenHandTechnique = z.infer<typeof OpenHandSchema>;
 export const ReadiedAttackSchema = ReadyPreparationSchema;
 export const ReadiedMoveSchema = ReadyPreparationSchema;
 const MovementZoneSchema = z.string().min(1).max(80);
@@ -1189,6 +1194,7 @@ export interface Combatant {
   monsterAilments?: MonsterAilment[];
   turnedUndead?: z.infer<typeof TurnedUndeadSchema>;
   kiStuns?: z.infer<typeof KiStunSchema>[];
+  openHandBlocks?: z.infer<typeof KiStunSchema>[];
   wildShape?: z.infer<typeof WildShapeSchema>;
   elf?: true;
   ignited?: true;
@@ -1475,7 +1481,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
   z.object({ kind: z.literal("roll-attack-damage"), turnId: z.string().min(1), id: reactionId,
-    smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional() }),
+    smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional(), openHand: OpenHandSchema.optional() }),
   z.object({ kind: z.literal("inspire"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("spell"),
@@ -1593,6 +1599,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("escape-grapple"), turnId: z.string().min(1), skill: z.enum(["athletics", "acrobatics"]),
     useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("wholeness-of-body"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("action-surge"), turnId: z.string().min(1) }),
   z.object({
     kind: z.literal("lay-on-hands"),

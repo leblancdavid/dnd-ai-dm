@@ -4,6 +4,7 @@ import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { arcanumOptions, mysticArcanumSpells, restoreSpellSlots, SPELLS, spellSlotsFor, validSpellbook } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
+import { isOpenHand } from "./martial";
 import { recoverableAmmunition, trade } from "./market";
 import { ancestryTrainingOptions, characterTraining, classToolOptions } from "./skills";
 import { BackgroundSchema, ItemInventorySchema } from "@dnd/shared";
@@ -242,6 +243,14 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     const target = healHero({ ...character, supplies: potion.supplies }, potion.roll.total);
     return { ok: true as const, roll: potion.roll, target, action: `drinks a ${potion.name}` };
   }
+  if (input.kind === "wholeness-of-body") {
+    if (!isOpenHand(character, 6) || next.wholenessSpent) {
+      return { ok: false as const, error: "Wholeness of Body requires a level 6 Open Hand monk and recharges on a long rest." };
+    }
+    next.wholenessSpent = true;
+    const target = healHero({ ...character, supplies: next }, 3 * character.level);
+    return { ok: true as const, roll: null, target, action: "uses Wholeness of Body" };
+  }
   if (input.kind === "second-wind") {
     if (character.className !== "fighter" || next.secondWindSpent) {
       return { ok: false as const, error: "Second Wind is unavailable until the fighter finishes a rest." };
@@ -310,7 +319,7 @@ export function clearContactMadness(character: Character): Character {
 
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
-  if (!supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
+  if (!supplies.wholenessSpent && !supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
@@ -324,6 +333,7 @@ export function recoverLongRestSupplies(character: Character): Character {
       hitDiceSpent: Math.max(0, supplies.hitDiceSpent - Math.max(1, Math.floor(character.level / 2))),
       fiendHp: undefined, resistanceChosen: undefined,
       indomitableSpent: undefined,
+      wholenessSpent: undefined,
       ...(supplies.secondWindSpent && { secondWindSpent: false }),
       ...(supplies.rageSpent && { rageSpent: 0 }),
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),

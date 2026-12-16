@@ -5279,7 +5279,7 @@ describe("structured combat", () => {
     assert.equal(copy.characters[0].supplies?.kiSpent, 4);
   });
 
-  it("combines Stunning Strike with Flurry of Blows, preserving the stun across a backup", async (t) => {
+  it("combines Open Hand Technique and Stunning Strike on a Flurry hit and restores both effects", async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A mountain gate", tone: "heroic" },
     })).body as SessionResponse;
@@ -5294,7 +5294,11 @@ describe("structured combat", () => {
       token: host.token, body: { amount: 6500 },
     });
     assert.equal(leveled.status, 200);
-    const hero = (leveled.body as { character: Character }).character;
+    const trained = await api("POST", `/api/table/characters/${(created.body as Character).id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "open_hand" },
+    });
+    assert.equal(trained.status, 200);
+    const hero = trained.body as Character;
     const initiative = [0.99, 0];
     const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }],
       rng: () => initiative.shift() ?? 0 });
@@ -5309,12 +5313,15 @@ describe("structured combat", () => {
       return api("POST", "/api/table/combat/actions", { token, body: { ...body, turnId: turn.id } });
     };
     assert.equal((await act({ kind: "attack", targetId: ogre.id })).status, 200);
+    const first = (await table(token)).combat!.turn!.pendingAttack!;
+    assert.equal((await act({ kind: "roll-attack-damage", id: first.id, openHand: "prone" })).status, 409);
     assert.equal((await rollPendingDamage(token)).status, 200);
     assert.equal((await act({ kind: "attack", targetId: ogre.id, monkStrike: "flurry-of-blows" })).status, 200);
     const pending = (await table(token)).combat?.turn?.pendingAttack;
     assert.ok(pending?.damage);
     roll = 0;
-    const stun = { kind: "roll-attack-damage", id: pending.id, stunningStrike: true };
+    const stun = { kind: "roll-attack-damage", id: pending.id, stunningStrike: true, openHand: "deny-reactions" };
+    assert.equal((await act({ ...stun, openHand: { pushTo: "unknown" } })).status, 409);
     assert.equal((await act(stun)).status, 200);
     assert.equal((await act(stun)).status, 409);
     const struck = await table(host.token);
@@ -5327,6 +5334,7 @@ describe("structured combat", () => {
     assert.equal(imported.status, 201);
     const copy = (imported.body as SessionResponse).state;
     assert.equal(copy.combat?.combatants.find(({ kind }) => kind === "monster")?.kiStuns?.[0].sourceId, copy.characters[0].id);
+    assert.equal(copy.combat?.combatants.find(({ kind }) => kind === "monster")?.openHandBlocks?.[0].sourceId, copy.characters[0].id);
     assert.equal((await act({ kind: "end-turn" })).status, 200);
     const next = await table(host.token);
     assert.equal(next.combat?.round, combat.round + 1);
@@ -5334,6 +5342,7 @@ describe("structured combat", () => {
     assert.equal((await act({ kind: "end-turn" })).status, 200);
     const recovered = await table(host.token);
     assert.equal(recovered.combat?.combatants.find(({ id }) => id === ogre.id)?.kiStuns, undefined);
+    assert.equal(recovered.combat?.combatants.find(({ id }) => id === ogre.id)?.openHandBlocks, undefined);
   });
 
   it("offers an opportunity attack before a moving monster leaves reach", async (t) => {
@@ -6136,6 +6145,30 @@ describe("structured combat", () => {
     const live = (await table(token)).combat!.pendingReaction!;
     assert.equal((await react(token, live.id, { response: "pass" })).status, 200);
     assert.equal((await table(token)).characters[0].supplies?.[counter] ?? 0, 0);
+  });
+
+  it("spends an action and one long-rest use for Wholeness of Body across restore", async () => {
+    const { host, join, restore } = await reactionTable();
+    const { token, hero } = await join("Ada", "monk", [], 14000);
+    const training = await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "open_hand" },
+    });
+    assert.equal(training.status, 200);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [{ ...training.body as Character, hp: 1 }],
+      monsters: [{ kind: "ogre", count: 1 }], rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (kind: string) => api("POST", "/api/table/combat/actions", {
+      token, body: { kind, turnId: combatTurn(combat).id },
+    });
+    assert.equal((await act("wholeness-of-body")).status, 200);
+    assert.equal((await act("dodge")).status, 409);
+    assert.equal((await act("wholeness-of-body")).status, 409);
+    const copy = await restore();
+    assert.equal(copy.state.characters[0].hp, 19);
+    assert.equal(copy.state.combat?.combatants[0].hp, 19);
+    assert.equal(copy.state.characters[0].supplies?.wholenessSpent, true);
   });
 
   it("ends only the selected fear with Stillness of Mind and spends the action", async () => {

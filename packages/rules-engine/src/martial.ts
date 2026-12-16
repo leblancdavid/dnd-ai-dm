@@ -32,6 +32,14 @@ export function canChooseChampion(character: MartialCharacter): boolean {
   return character.className === "fighter" && character.level >= 3 && !character.martialTraining?.archetype;
 }
 
+export function canChooseOpenHand(character: MartialCharacter): boolean {
+  return character.className === "monk" && character.level >= 3 && !character.martialTraining?.archetype;
+}
+
+export function isOpenHand(character: MartialCharacter, featureLevel = 3): boolean {
+  return character.className === "monk" && character.level >= featureLevel && character.martialTraining?.archetype === "open_hand";
+}
+
 export function fightingStyleLimit(character: MartialCharacter): number {
   if (character.className === "fighter") return isChampion(character, 10) ? 2 : 1;
   return character.level >= 2 && stylesByClass[character.className] ? 1 : 0;

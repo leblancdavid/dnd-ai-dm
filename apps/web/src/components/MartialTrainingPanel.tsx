@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Character, ChooseMartialTrainingInput, FightingStyle } from "@dnd/shared";
-import { availableFightingStyles, canChooseChampion, FIGHTING_STYLES } from "@dnd/rules-engine";
+import { availableFightingStyles, canChooseChampion, canChooseOpenHand, FIGHTING_STYLES } from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
@@ -34,6 +34,13 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
           <p className="small">Champion improves weapon critical hits and grants athletic and defensive benefits as you level up.</p>
           <button type="button" className="primary-button" disabled={saving}
             onClick={() => void choose({ kind: "archetype", archetype: "champion" })}>Choose Champion</button>
+        </div>
+      )}
+      {canChooseOpenHand(character) && (
+        <div>
+          <p className="small">Way of the Open Hand adds a technique to each Flurry of Blows hit and grants Wholeness of Body at level 6. This tradition choice is permanent.</p>
+          <button type="button" className="primary-button" disabled={saving}
+            onClick={() => void choose({ kind: "archetype", archetype: "open_hand" })}>Choose Way of the Open Hand</button>
         </div>
       )}
       {options.length > 0 && (

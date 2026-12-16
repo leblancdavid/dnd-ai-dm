@@ -18,7 +18,7 @@ import {
   shillelaghWeapon,
   combatActionTargets,
   combatConditions,
-  stillnessOptions,
+  stillnessOptions, isOpenHand,
   combatSpellSlotLevels,
   combatTargetBlocker,
   combatTurn,
@@ -1097,6 +1097,11 @@ export default function CombatActionsPanel({
          onChoose={(allocations) => onAction({ kind: "allocate-healing", source: "preserve_life", turnId: turn.id, allocations })} />}
       {character.className === "monk" && (
         <>
+          {classCategory && isOpenHand(character, 6) && !actor?.wildShape && (
+            <button type="button" className="ghost-button" disabled={disabled || !actionAvailable || !injured || supplies.wholenessSpent}
+              onClick={() => onAction({ kind: "wholeness-of-body", turnId: turn.id })}>
+              Wholeness of Body · {supplies.wholenessSpent ? "long rest to restore" : `${3 * character.level} HP (action)`}
+            </button>)}
           {classCategory && actor && !actor.wildShape && character.level >= 7 && stillnessOptions(actor).map(({ key, label }) =>
             <button key={key} type="button" className="ghost-button" disabled={disabled || !actionAvailable}
               onClick={() => onAction({ kind: "stillness-of-mind", turnId: turn.id, effect: key })}>

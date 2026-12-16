@@ -81,6 +81,8 @@ import { GrantWrittenSpell } from "./FoundSpells";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
 import RequestCombatSave from "./RequestCombatSave";
+import { canChooseOpenHand, isOpenHand, openHandPushes } from "@dnd/rules-engine";
+import type { OpenHandTechnique } from "@dnd/shared";
 import ConfirmFall from "./ConfirmFall";
 import RollResults from "./RollResults";
 import SeatManager from "./SeatManager";
@@ -152,6 +154,7 @@ function upsertTool(tools: ToolEvent[], name: string, result: unknown): ToolEven
 
 export default function TableView({ session, onLeave }: Props) {
   const [state, setState] = useState<TableState | null>(null);
+  const [technique, setTechnique] = useState<{ id: string; choice: OpenHandTechnique }>();
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
   const [lootVersion, setLootVersion] = useState(0);
@@ -1081,6 +1084,10 @@ export default function TableView({ session, onLeave }: Props) {
   const damageExpression = damageDice ? `${damageDice.count * multiplier}d${damageDice.sides}${formatModifier(damageDice.modifier)}`
     : pendingDamage?.expression;
   const damageControlsDisabled = combatInputDisabled || roll?.phase === "rolling";
+  const flurryTarget = combat && myCharacter && isOpenHand(myCharacter) &&
+    (pendingAttack?.monkStrike === "flurry-of-blows" || pendingAttack?.monkStrike === "flurry-follow-up")
+    ? combat.combatants.find(({ id }) => id === pendingAttack.targetId) : undefined;
+  const openHand = flurryTarget && technique && technique.id === pendingAttack?.id ? technique.choice : undefined;
   const damagePrompt = !paused && !resolving && combat && !ownsReaction && isMyTurn && pendingAttack && pendingDamage && (
     <PromptDialog key={pendingAttack.id} title={pendingDamage.critical ? "Critical hit!" : "Attack hits"} error={error}
       inline={tab === "Story"} onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
@@ -1097,6 +1104,20 @@ export default function TableView({ session, onLeave }: Props) {
            ` + ${lifeDivineStrikeDice(myCharacter, pendingDamage.critical)}d8 radiant (Divine Strike)`}
       </p>
        {pendingWeapon?.rerollWeaponDice && <p className="small">Great Weapon Fighting rerolls each 1 or 2 on the weapon dice once.</p>}
+       {flurryTarget && myCombatant && <label className="field">Open Hand Technique
+         <select disabled={damageControlsDisabled} value={typeof openHand === "object" ? `push:${openHand.pushTo}` : openHand ?? ""}
+           onChange={(event) => {
+             const value = event.target.value;
+             setTechnique(!value ? undefined : { id: pendingAttack.id, choice:
+               value === "prone" || value === "deny-reactions" ? value : { pushTo: value.slice(5) } });
+           }}>
+           <option value="">No technique</option>
+           <option value="prone">Knock prone (DEX save)</option>
+           <option value="deny-reactions">Prevent reactions through your next turn</option>
+           {openHandPushes(combat, myCombatant, flurryTarget).map(({ zoneId, feet }) =>
+             <option key={zoneId} value={`push:${zoneId}`}>Push {feet} ft to {combat.layout?.zones.find((zone) => zone.id === zoneId)?.name} (STR save)</option>)}
+         </select>
+       </label>}
        {meleeWeaponHit && (
         <>
           <DivineSmiteControls character={meleeWeaponHit} critical={pendingDamage.critical} disabled={damageControlsDisabled}
@@ -1105,12 +1126,12 @@ export default function TableView({ session, onLeave }: Props) {
            })} />
            <StunningStrikeControl character={meleeWeaponHit} flurry={pendingAttack.monkStrike === "flurry-of-blows"}
             disabled={damageControlsDisabled} onStun={() => void takeCombatAction({
-              kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, stunningStrike: true,
+              kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, stunningStrike: true, openHand,
             })} />
         </>
       )}
       <button className="primary-button" type="button" disabled={damageControlsDisabled}
-        onClick={() => void takeCombatAction({ kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id })}>
+        onClick={() => void takeCombatAction({ kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, openHand })}>
         {damageDice && <DieIcon sides={damageDice.sides} className="roll-die-icon" />}
         Roll damage
       </button>
@@ -2506,7 +2527,7 @@ export default function TableView({ session, onLeave }: Props) {
               <ExpertisePanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />
             </section>
           )}
-          {!isDm && myCharacter && !combat && (canChooseChampion(myCharacter) || availableFightingStyles(myCharacter).length > 0) && (
+          {!isDm && myCharacter && !combat && (canChooseChampion(myCharacter) || canChooseOpenHand(myCharacter) || availableFightingStyles(myCharacter).length > 0) && (
             <section className="panel level-up-panel">
               <header className="panel-head"><h2>Martial training</h2></header>
               <MartialTrainingPanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />
