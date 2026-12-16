@@ -1,6 +1,7 @@
 import { characterSupplies, gearQuantity, type Character, type CombatActionInput, type Combatant, type CombatState, type Equipment } from "@dnd/shared";
 import { canDualWield, canUseMartialArts, gearName, throwableWeapon, weaponForEquipment } from "./character";
-import { canTakeCombatAction, combatTurn, currentCombatant, pendingCombatReaction, spendCombatAction } from "./combat";
+import { canTakeCombatAction, combatTurn, currentCombatant, pendingCombatReaction, spendBonusAction, spendCombatAction } from "./combat";
+import { isThief } from "./martial";
 import { controlAllows } from "./combat-control";
 
 type Change = Extract<CombatActionInput, { kind: "change-weapon" }>;
@@ -12,14 +13,14 @@ function thrownCopies(actor: Combatant, gear: Equipment, key: Weapon) {
 }
 
 /** A thrown copy remains on the battlefield when its slot is reused. */
-export function changeCombatWeapon(state: CombatState, hero: Character, hand: Change["hand"], item: Change["item"]) {
+export function changeCombatWeapon(state: CombatState, hero: Character, hand: Change["hand"], item: Change["item"], fastHands = false) {
   const actor = currentCombatant(state);
   const turn = combatTurn(state);
   const supplies = characterSupplies(hero);
   const gear = supplies.equipment;
   const fail = (error: string) => ({ ok: false as const, error });
   if (!state.active || !actor || actor.id !== hero.id || !canTakeCombatAction(actor) || actor.wildShape ||
-      !controlAllows(state, "change-weapon") || !gear?.startingKit) return fail("You cannot change weapons now.");
+      !controlAllows(state, fastHands ? "bonus-action" : "change-weapon") || !gear?.startingKit) return fail("You cannot change weapons now.");
   if (turn.pendingAttack || pendingCombatReaction(state) || actor.readiedAttack || turn.flurryStrikes === 1)
     return fail("Finish the pending or readied attack first.");
   const main = hand === "weapon";
@@ -32,8 +33,10 @@ export function changeCombatWeapon(state: CombatState, hero: Character, hand: Ch
   if (empty && !item) return fail("That hand is empty.");
   const swap = !empty && !!item;
   if (swap && turn.objectInteractionUsed) return fail("Stowing and drawing requires two interactions. Stow first.");
-  const spendAction = swap || !!turn.objectInteractionUsed;
-  const spent = spendAction ? spendCombatAction(turn) : { ok: true as const, turn };
+  const needsAction = swap || !!turn.objectInteractionUsed;
+  if (fastHands && (!isThief(hero) || !needsAction)) return fail("Fast Hands requires a Thief making a second interaction.");
+  const spendAction = needsAction && !fastHands;
+  const spent = fastHands ? spendBonusAction(turn) : spendAction ? spendCombatAction(turn) : { ok: true as const, turn };
   if (!spent.ok) return fail(spent.error);
 
   const equipment: Equipment = { ...gear, [hand]: item, ...(main && { twoHandedGrip: undefined }),

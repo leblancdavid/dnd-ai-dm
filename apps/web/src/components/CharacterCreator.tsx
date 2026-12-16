@@ -70,6 +70,7 @@ const STARTER_ABILITIES: Partial<Record<ClassName, string>> = {
 const PATHS: Partial<Record<ClassName, { key: NonNullable<NewCharacterInput["startingPath"]>; label: string }>> = {
   cleric: { key: "life", label: "Life Domain — stronger healing and domain spells" },
   fighter: { key: "champion", label: "Champion — improved weapon criticals" },
+  rogue: { key: "thief", label: "Thief — Fast Hands and quicker climbing" },
   barbarian: { key: "berserker", label: "Path of the Berserker — Frenzy during Rage" },
   monk: { key: "open_hand", label: "Way of the Open Hand — techniques on Flurry hits" },
   paladin: { key: "devotion", label: "Oath of Devotion — oath spells and Channel Divinity" },

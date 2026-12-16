@@ -4,7 +4,7 @@ import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
-import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseOpenHand, hasFightingStyle } from "./martial";
+import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseOpenHand, canChooseThief, hasFightingStyle } from "./martial";
 import { progressionHp } from "./exhaustion";
 import { canChooseLifeDomain, hasLifeDomain } from "./life-domain";
 import type { NewCharacterInput } from "@dnd/shared";
@@ -690,7 +690,7 @@ export function characterArmorClass(character: Pick<Character, "className" | "ab
 export function chooseMartialTraining<T extends CharacterDraft>(character: T, input: ChooseMartialTrainingInput) {
   const training = character.martialTraining ?? { styles: [] };
   if (input.kind === "archetype") {
-    const eligible = { champion: canChooseChampion, open_hand: canChooseOpenHand, devotion: canChooseDevotion, berserker: canChooseBerserker };
+    const eligible = { champion: canChooseChampion, open_hand: canChooseOpenHand, devotion: canChooseDevotion, berserker: canChooseBerserker, thief: canChooseThief };
     if (!eligible[input.archetype](character)) {
       return { ok: false as const, error: "Choose a martial path for your class once, from level 3." };
     }

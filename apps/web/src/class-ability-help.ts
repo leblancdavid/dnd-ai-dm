@@ -109,6 +109,11 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 18) add("Feral Senses", "Being unable to see a creature does not impose disadvantage on your attacks against it. While neither blinded nor deafened, you can locate invisible creatures within 30 feet on an encounter map unless they are hidden from you.");
       break;
     case "rogue":
+      if (character.martialTraining?.archetype === "thief") {
+        add("Fast Hands", "Spend your bonus action to stabilize an ally with a healer’s kit or make a second weapon interaction.");
+        add("Second-Story Work", "Climbing costs no extra movement. Difficult terrain still costs extra.");
+        if (level >= 9) add("Supreme Sneak", "When you Hide, limit movement this turn to half your speed for advantage on Stealth.");
+      }
       add("Expertise", "Double your proficiency bonus for two chosen skill proficiencies. Choose two more at level 6.");
       if (level >= 11) add("Reliable Talent", "Treat any d20 roll of 9 or lower as a 10 when you make a proficient ability check.");
       add("Sneak Attack", `Once per turn, deal an extra ${Math.ceil(level / 2)}d6 damage on a hit with a finesse or ranged weapon if you have advantage, or if an eligible ally is within 5 feet of the target. The attack can’t have disadvantage.`);

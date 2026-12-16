@@ -221,6 +221,7 @@ import {
   resolveHeroGrappleEscape,
   resolveNetEscape,
   changeCombatWeapon,
+  canSupremeSneak, isThief,
   moveDancingLights,
   attachedStirgesInReach,
   venomSleepTargets,
@@ -6298,7 +6299,11 @@ app.post("/api/table/combat/actions", async (request, reply) => {
    const bonusAttack = input.kind === "attack" ? input.offhand || input.frenzy :
      (input.kind === "roll-attack-damage" || input.kind === "finish-inspired-attack") &&
      (combat.turn?.pendingAttack?.offhand || combat.turn?.pendingAttack?.frenzy);
-   const actionKind = bonusSpell || bonusAttack ? "bonus-action" : input.kind;
+   const fastHands = (input.kind === "change-weapon" || input.kind === "stabilize") && input.fastHands;
+   if (fastHands && (!isThief(character) || (input.kind === "stabilize" && !input.useKit))) {
+     return reply.code(409).send({ error: "Fast Hands requires a Thief using an object." });
+   }
+   const actionKind = bonusSpell || bonusAttack || fastHands ? "bonus-action" : input.kind;
    if (!controlAllows(combat, actionKind, "targetId" in input ? input.targetId : undefined)) {
      return reply.code(409).send({ error: "The spell controlling this turn prevents that action." });
    }
@@ -6348,7 +6353,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     } else if (input.kind === "stabilize" && input.useKit) {
       const target = stabilizationTargets(combat, actor).find(({ id }) => id === input.targetId);
       if (!target) return { error: "Choose a dying ally within 5 feet." };
-      const spent = spendCombatAction(combatTurn(combat));
+      const spent = input.fastHands ? spendBonusAction(combatTurn(combat)) : spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
       if (actor.wildShape) return { error: "Revert from Wild Shape before using equipment." };
       if (input.useGuidance) return { error: "A healer's kit requires no Medicine check." };
@@ -6365,7 +6370,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ),
       });
       message = {
-        ...dmMessage(campaignId, `${actor.name} uses a healer's kit to stabilize ${target.name} at 0 HP.`),
+        ...dmMessage(campaignId, `${actor.name} uses a healer's kit${input.fastHands ? " with Fast Hands" : ""} to stabilize ${target.name} at 0 HP.`),
         toolEvents: [{ name: "stabilize", input, result: { success: true, kitUsesSpent: 1 } }],
       };
      } else if (input.kind === "cast-summon") {
@@ -6903,14 +6908,14 @@ app.post("/api/table/combat/actions", async (request, reply) => {
        message = dmMessage(campaignId, `${actor.name} spends 5 feet of movement to escape the grapple with Freedom of Movement.`);
     } else if (input.kind === "change-weapon") {
       if (input.revision !== characterSupplies(character).revision) return { error: "Your equipment has changed. Try again." };
-      const changed = changeCombatWeapon(combat, character, input.hand, input.item);
+      const changed = changeCombatWeapon(combat, character, input.hand, input.item, input.fastHands);
       if (!changed.ok) return { error: changed.error };
       if (changed.spendAction !== input.spendAction) return { error: "The interaction cost changed. Review your turn." };
       updateCharacter(changed.character);
       outcomeState = changed.state;
       persistCombat(campaignId, outcomeState);
       narrateAction = false;
-      message = dmMessage(campaignId, `${actor.name}: ${changed.label} (${changed.spendAction ? "action" : "free interaction"}).`);
+      message = dmMessage(campaignId, `${actor.name}: ${changed.label} (${input.fastHands ? "Fast Hands · bonus action" : changed.spendAction ? "action" : "free interaction"}).`);
     } else if (input.kind === "change-grip") {
       if (actor.wildShape) return { error: "Return to your own form to change grip." };
       if (input.twoHanded && combat.combatants.some(({ grapple }) => grapple?.sourceId === actor.id)) {
@@ -6980,6 +6985,12 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const budget = input.kind === "haste-action" ? "haste" : input.kind === "hide" && input.bonus ? "bonus" : "action";
       const spent = budget === "haste" ? spendHasteAction(turn) : budget === "bonus" ? spendBonusAction(turn) : spendCombatAction(turn);
       if (!spent.ok) return { error: spent.error };
+      if ((input.kind === "hide" || input.kind === "haste-action") && input.supremeSneak) {
+        if (!isThief(character, 9) || !canSupremeSneak(combat, actor)) {
+          return { error: "Supreme Sneak requires a level 9 Thief who has spent at most half their speed." };
+        }
+        spent.turn = { ...spent.turn, supremeSneak: true };
+      }
       const guidance = spendRollCantrip(combat, actor.id, "guidance", input.kind !== "haste-action" && input.useGuidance);
       const state = { ...guidance.state, turn: spent.turn };
       const checking = currentCombatant(state)!;

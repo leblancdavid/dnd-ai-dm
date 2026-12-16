@@ -2,7 +2,7 @@ import { HEAVY_ARMOR_STRENGTH, type Character, type Combatant, type CombatState 
 import { monsterStats } from "./bestiary";
 import { incapacitatingConditions } from "./class-features";
 import { abilityModifier, rollD20, type D20Result, type Rng } from "./dice";
-import { canSeeCombatant, encounterIllumination, isHiddenFrom, seesFearSource, suffersSunlightSensitivity } from "./encounter-layout";
+import { canSeeCombatant, canSupremeSneak, encounterIllumination, isHiddenFrom, seesFearSource, suffersSunlightSensitivity } from "./encounter-layout";
 import { reliableTalentMinimum, skillCheckModifier } from "./skills";
 import { combatConditions } from "./spell-conditions";
 import { hasHalflingLuck } from "./lineages";
@@ -51,7 +51,8 @@ export function armorImposesStealthDisadvantage(character: Character, actor?: Pi
 export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rng, bonus = 0, state?: CombatState) {
   const disadvantaged = armorImposesStealthDisadvantage(character, actor) || impairedStealth(actor, state) ||
     Boolean(!actor.wildShape && actor.heavilyEncumbered);
-  const advantaged = Boolean(actor.timedEffects?.some(({ spell }) => spell === "foresight"));
+  const advantaged = Boolean(actor.timedEffects?.some(({ spell }) => spell === "foresight") ||
+    (state?.turn?.supremeSneak && canSupremeSneak(state, actor)));
   const mode = advantaged === disadvantaged ? "normal" : advantaged ? "advantage" : "disadvantage";
   return rollD20(skillCheckModifier(character, "stealth", actor) + bonus, mode,
     rng, reliableTalentMinimum(character, "stealth"), hasHalflingLuck(character.lineage));

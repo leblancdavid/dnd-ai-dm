@@ -7478,6 +7478,75 @@ describe("structured combat", () => {
     assert.equal(rolls.length, 0);
   });
 
+  it("keeps Supreme Sneak's movement commitment and both dice across an inspiration restore", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Rio", "rogue", [], 48000);
+    const trained = await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "thief" },
+    });
+    assert.equal(trained.status, 200);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [trained.body as Character], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("shadowed-ruins"), rng: () => dice.shift()! });
+    combat.combatants[0].zoneId = "middle";
+    combat.combatants[0].inspiration = { sides: 8, expiresRound: 101 };
+    combat.turn = { ...combatTurn(combat), movementSpent: 20 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    const hide = () => api("POST", "/api/table/combat/actions", { token, body: {
+      turnId: combat.turn!.id, kind: "hide", bonus: true, supremeSneak: true,
+    } });
+    saveCombat(host.state.campaign.id, combat);
+    assert.equal((await hide()).status, 409);
+    combat.turn.movementSpent = 10;
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(0.1, 0.9);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Stealth was rerolled"); return dice.shift()!; });
+    assert.equal((await hide()).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Rio");
+    const saved = copy.state.combat!;
+    const pending = saved.pendingReaction;
+    assert.ok(pending?.kind === "check-inspiration");
+    assert.equal(pending.roll.natural, 19);
+    assert.equal(pending.roll.discarded, 3);
+    assert.equal(saved.turn?.supremeSneak, true);
+    assert.equal(saved.turn?.bonusActionUsed, true);
+    assert.equal((await react(owner, pending.id, { response: "pass" })).status, 200);
+    const act = (input: object) => api("POST", "/api/table/combat/actions", { token: owner, body: { turnId: saved.turn!.id, ...input } });
+    assert.equal((await act({ kind: "dash" })).status, 200);
+    const after = getCombat(copy.state.campaign.id)!;
+    assert.equal(encounterDestinations(after, after.combatants[0])[0].movement, 5);
+    assert.equal((await act({ kind: "move", zoneId: "party", expectedMovementSpent: 10 })).status, 409);
+    assert.equal(dice.length, 0);
+  });
+
+  it("allows Fast Hands only with a kit, charges one use and leaves the Thief's action available", async () => {
+    const { host, join, restore } = await reactionTable();
+    const rio = await join("Rio", "rogue", [], 900);
+    const ally = await join("Bri", "fighter", []);
+    const medic: Character = { ...rio.hero, martialTraining: { archetype: "thief", styles: [] },
+      supplies: { ...characterSupplies(rio.hero), inventory: [{ item: "equipment:healers-kit", quantity: 1, kitUsesSpent: 8 }] } };
+    const fallen: Character = { ...ally.hero, hp: 0, life: { status: "dying", successes: 0, failures: 1 } };
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [medic, fallen], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => dice.shift()! });
+    const { saveCombat, updateCharacter } = await import("../src/db");
+    updateCharacter(medic);
+    updateCharacter(fallen);
+    saveCombat(host.state.campaign.id, combat);
+    const act = (input: object) => api("POST", "/api/table/combat/actions", { token: rio.token, body: { turnId: combatTurn(combat).id, ...input } });
+    const aid = { kind: "stabilize", targetId: fallen.id, fastHands: true };
+    assert.equal((await act(aid)).status, 409);
+    assert.equal((await act({ ...aid, useKit: true })).status, 200);
+    assert.equal((await act({ kind: "dash", bonus: true })).status, 409);
+    const copy = await restore();
+    assert.equal(copy.state.combat?.turn?.action, null);
+    assert.equal(copy.state.combat?.turn?.bonusActionUsed, true);
+    assert.equal(copy.state.characters.find(c => c.name === "Bri")?.life?.status, "stable");
+    assert.equal(copy.state.characters.find(c => c.name === "Rio")?.supplies?.inventory?.[0].kitUsesSpent, 9);
+    assert.equal((await act({ kind: "dodge" })).status, 200);
+  });
+
   it("reserves Cunning Action and Search separately and restores the inspiration choice before revealing anyone", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const { hero, token } = await join("Rio", "rogue", [], 300);

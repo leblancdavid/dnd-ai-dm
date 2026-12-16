@@ -118,7 +118,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   saveReroll, indomitableUses, isOpenHand,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
-  isBerserker, isDevotion, domainSpellsFor, canRetaliate, spendFrenzyAttack,
+  isBerserker, isDevotion, isThief, domainSpellsFor, canRetaliate, spendFrenzyAttack,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
@@ -278,6 +278,7 @@ const ArchiveSchema = z.object({
        devotionLevel: z.number().int().min(0).max(20).optional(),
        diamondSoulBonus: z.number().int().min(0).max(6).optional(),
        landsStride: z.boolean().optional(),
+       thiefLevel: z.number().int().min(0).max(20).optional(),
        feralSenses: z.boolean().optional(),
        protectionAura: z.object({ bonus: z.number().int().min(1).max(10), radius: z.union([z.literal(10), z.literal(30)]) }).nullable().optional(),
        survivorHealing: z.number().int().min(0).max(10).optional(),
@@ -379,6 +380,8 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat?.active) {
     for (const actor of combat.combatants) {
       const hero = charactersById.get(actor.id);
+      if (actor.thiefLevel !== undefined && (!hero || actor.thiefLevel !== (isThief(hero) ? hero.level : 0))) return false;
+      if (combat.turn?.supremeSneak && actor.id === combat.combatants[combat.turnIndex]?.id && (!hero || !isThief(hero, 9))) return false;
       if (actor.fiendResistance !== hero?.supplies?.fiendResistance ||
         (actor.temporaryHp?.fiend ? actor.temporaryHp.amount : undefined) !== hero?.supplies?.fiendHp) return false;
       if (actor.thrownMain && (!hero || (throwableWeapon(hero)?.remaining ?? 0) < actor.thrownMain)) return false;
@@ -578,7 +581,7 @@ function hasValidLinks(archive: Archive): boolean {
     if (fatigue === 6 && character.life?.status !== "dead") return true;
     if (character.supplies?.wholenessSpent && !isOpenHand(character, 6)) return true;
     if (character.supplies?.tranquility && (!isOpenHand(character, 11) || character.supplies.lastLongRestMinute === undefined)) return true;
-    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character) && !isBerserker(character)) ||
+    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character) && !isBerserker(character) && !isThief(character)) ||
       training.styles.length > fightingStyleLimit(character) ||
       training.styles.some((style) => !allowedFightingStyles(character.className).includes(style)));
   })) return false;

@@ -152,6 +152,7 @@ export default function CharacterSheet({
            Level {character.level} {preset.label}{character.martialTraining?.archetype === "champion" && " (Champion)"}
            {character.martialTraining?.archetype === "open_hand" && " (Way of the Open Hand)"}
            {character.martialTraining?.archetype === "berserker" && " (Path of the Berserker)"}
+           {character.martialTraining?.archetype === "thief" && " (Thief)"}
            {character.martialTraining?.archetype === "devotion" && " (Oath of Devotion)"} · {character.ancestry}
            {character.divineDomain === "life" && " · Life Domain"}
           {character.gender && ` · ${CHARACTER_GENDERS[character.gender].label}`}

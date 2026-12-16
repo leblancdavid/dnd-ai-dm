@@ -70,6 +70,7 @@ import {
   createCharacterDraft,
   canDualWield,
   changeCombatWeapon,
+  canSupremeSneak,
   startingTraining,
   damageHero,
   encounterLayout,
@@ -1566,6 +1567,32 @@ describe("Combat utility spells", () => {
     const dark = { ...combat, layout: darkLayout };
     expect(canSeeCombatant(dark, hero, enemy)).toBe(false);
     expect(canSeeCombatant(dark, applyTimedEffect(hero, "darkvision", hero.id, 4801), enemy)).toBe(true);
+  });
+
+  it("gives Thieves normal climbing costs but keeps terrain and the Supreme Sneak movement limit", () => {
+    const rogue = { ...character, ...createCharacterDraft({ name: "Rio", className: "rogue", ancestry: "Human", level: 9 }) };
+    const path = { kind: "archetype", archetype: "thief" } as const;
+    expect(chooseMartialTraining({ ...rogue, level: 2 }, path).ok).toBe(false);
+    expect(chooseMartialTraining(wizard, path).ok).toBe(false);
+    const trained = chooseMartialTraining(rogue, path);
+    if (!trained.ok) throw Error(trained.error);
+    expect(chooseMartialTraining(trained.character, path).ok).toBe(false);
+    const state = startCombat({ characters: [trained.character], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("rocky-escarpment"), rng: seq(0.99, 0) });
+    const actor = state.combatants[0];
+    actor.zoneId = "middle";
+    const climb = (thiefLevel: number) => encounterDestinations(state, { ...actor, thiefLevel }).find(p => p.climb)!.moveCost;
+    expect(climb(0)).toBe(40);
+    expect(climb(actor.thiefLevel!)).toBe(20);
+    state.layout!.paths.find(p => p.climb)!.difficult = true;
+    expect(climb(3)).toBe(40);
+    expect(climb(0)).toBe(60);
+    state.turn = { ...combatTurn(state), movementSpent: 10, dashed: true, supremeSneak: true };
+    expect(canSupremeSneak(state, actor)).toBe(true);
+    expect(remainingMovement(state, actor)).toBe(5);
+    expect(remainingMovement(state, actor, undefined, true)).toBe(30);
+    expect(canSupremeSneak({ ...state, turn: { ...state.turn, movementSpent: 16 } }, actor)).toBe(false);
+    expect(canSupremeSneak(state, { ...actor, thiefLevel: 8 })).toBe(false);
   });
 
   it("uses Fly for flight-only routes and Spider Climb for normal-cost climbing", () => {

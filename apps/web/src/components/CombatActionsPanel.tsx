@@ -17,6 +17,7 @@ import {
   characterSpells,
   characterWeapon,
   changeCombatWeapon,
+  isThief, canSupremeSneak, effectiveSpeed,
   gearName,
   isGearWeapon,
   isLightMeleeWeapon,
@@ -260,6 +261,7 @@ export default function CombatActionsPanel({
   const actionErrorNotice = actionError && <p className="combat-action-error form-error" role="alert">{actionError}</p>;
   const [choice, setChoice] = useState("attack");
   const [showWeapons, setShowWeapons] = useState(false);
+  const [sneakTurn, setSneakTurn] = useState<string>();
   const [relentless, setRelentless] = useState(true);
   const [enterFrenzy, setEnterFrenzy] = useState(false);
   const [category, setCategory] = useState<typeof categories[number]>("Attacks");
@@ -468,6 +470,7 @@ export default function CombatActionsPanel({
   const cunningAction = bonusHide === "Cunning Action";
   const expeditiousDash = actor && isConcentratingOn(actor, "expeditious_retreat");
   const canHide = Boolean(actor && hidingObservers(combat, actor).length);
+  const supremeSneak = actor && canSupremeSneak(combat, actor) && (turn.supremeSneak || sneakTurn === turn.id) ? true : undefined;
   const bardTargets = character.className === "bard" && actor ? inspirationTargets(combat, actor) : [];
   const bardTarget = bardTargets.find(({ id }) => id === inspirationTarget);
   const bardUses = Math.max(0, inspirationUses(character) - (supplies.inspirationSpent ?? 0));
@@ -910,14 +913,15 @@ export default function CombatActionsPanel({
                   <strong>{hand === "weapon" ? "Main hand" : "Offhand"}</strong>
                   <div className="combat-action-buttons">
                     {[...options, ...(current && (throwableWeapon(character, actor, hand === "offhand")?.remaining ?? 1) > 0 ? [null] : [])].map(item => {
-                      const result = changeCombatWeapon(combat, character, hand, item);
-                      const key = item ?? "stow";
-                      if (!result.ok) return <span className="small muted" key={key}>{item ? gearName(item) : "Stow"}: {result.error}</span>;
-                      return <button type="button" key={key} className="ghost-button" disabled={disabled}
+                      const normal = changeCombatWeapon(combat, character, hand, item);
+                      const fast = isThief(character) && changeCombatWeapon(combat, character, hand, item, true);
+                      if (!normal.ok && (!fast || !fast.ok)) return <span className="small muted" key={item ?? "stow"}>{item ? gearName(item) : "Stow"}: {normal.error}</span>;
+                      return [normal, fast].map(result => result && result.ok && <button type="button"
+                        key={`${item}-${result === fast}`} className="ghost-button" disabled={disabled}
                         onClick={() => void onAction({ kind: "change-weapon", turnId: turn.id, revision: supplies.revision,
-                          hand, item, spendAction: result.spendAction })}>
-                        {result.label} · {result.spendAction ? "action" : "free"}
-                      </button>;
+                          hand, item, spendAction: result.spendAction, fastHands: result === fast ? true : undefined })}>
+                        {result.label} · {result === fast ? "Fast Hands (bonus action)" : result.spendAction ? "action" : "free"}
+                      </button>);
                     })}
                   </div>
                 </div>;
@@ -1088,6 +1092,13 @@ export default function CombatActionsPanel({
           {potionAlly ? `Give ${name} to ${potionAlly.name}` : `Drink ${name}`} (action)
         </DescribedAction>
       ))}
+      {(category === "Support & items" || bonusCategory) && isThief(character) && !actor?.wildShape &&
+        remainingKitUses(supplies.inventory) > 0 && allies.map(ally => (
+          <button key={ally.id} type="button" className="ghost-button" disabled={disabled || bonusUsed}
+            onClick={() => onAction({ kind: "stabilize", turnId: turn.id, targetId: ally.id, useKit: true, fastHands: true })}>
+            Fast Hands · Use healer’s kit on {ally.name} (bonus action)
+          </button>
+        ))}
       {category === "Support & items" && !actor?.wildShape && remainingKitUses(supplies.inventory) > 0 && allies.map((ally) => (
         <DescribedAction key={ally.id} description={`Stabilize without a Medicine check. ${remainingKitUses(supplies.inventory)} uses left.`}
           disabled={disabled || !actionAvailable} onClick={() => onAction({ kind: "stabilize", turnId: turn.id, targetId: ally.id, useKit: true })}>
@@ -1436,15 +1447,20 @@ export default function CombatActionsPanel({
         Dodge (action)
       </DescribedAction>}
        {!planning && (category === "Defense & movement" || (bonusCategory && bonusHide)) && <div className="combat-action-buttons">
+        {actor && isThief(character, 9) && <label className="small">
+          <input type="checkbox" checked={Boolean(supremeSneak)} disabled={disabled || !!turn.supremeSneak || !canSupremeSneak(combat, actor)}
+            onChange={event => setSneakTurn(event.target.checked ? turn.id : undefined)} />
+          Supreme Sneak · advantage on Hide, limit movement to {Math.floor(effectiveSpeed(combat, actor) / 2)} ft this turn
+        </label>}
         {!bonusCategory && <button className="ghost-button" type="button" disabled={disabled || !actionAvailable || !canHide}
-          onClick={() => onAction({ kind: "hide", turnId: turn.id, useGuidance })}>
+          onClick={() => onAction({ kind: "hide", turnId: turn.id, useGuidance, supremeSneak })}>
           Hide (action)
         </button>}
         {!bonusCategory && hasteAction && <button className="ghost-button" type="button" disabled={disabled || !canHide}
-          onClick={() => onAction({ kind: "haste-action", turnId: turn.id, action: "hide" })}>Hide (Haste)</button>}
+          onClick={() => onAction({ kind: "haste-action", turnId: turn.id, action: "hide", supremeSneak })}>Hide (Haste)</button>}
         {bonusHide && (
           <button className="ghost-button" type="button" disabled={disabled || bonusUsed || !canHide}
-            onClick={() => onAction({ kind: "hide", turnId: turn.id, bonus: true, useGuidance })}>
+            onClick={() => onAction({ kind: "hide", turnId: turn.id, bonus: true, useGuidance, supremeSneak })}>
             Hide (bonus action · {bonusHide})
           </button>
         )}

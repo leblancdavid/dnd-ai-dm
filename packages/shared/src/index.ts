@@ -239,7 +239,7 @@ export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassNa
 
 export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"]);
 export type FightingStyle = z.infer<typeof FightingStyleSchema>;
-const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion", "berserker"]);
+const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion", "berserker", "thief"]);
 export const MartialTrainingSchema = z.object({
   archetype: MartialArchetypeSchema.optional(),
   styles: z.array(FightingStyleSchema).max(2),
@@ -1413,6 +1413,7 @@ export interface Combatant {
   diamondSoulBonus?: number;
   emptyBodyExpiresRound?: number;
   landsStride?: boolean;
+  thiefLevel?: number;
   feralSenses?: boolean;
   protectionAura?: { bonus: number; radius: 10 | 30 } | null;
   survivorHealing?: number;
@@ -1598,6 +1599,7 @@ export type CombatRulingInput = z.infer<typeof CombatRulingInputSchema>;
 export type MonkStrike = z.infer<typeof MonkStrikeSchema>;
 
 export const CombatTurnSchema = z.object({
+  supremeSneak: z.literal(true).optional(),
   objectInteractionUsed: z.literal(true).optional(),
   netAttack: z.literal(true).optional(),
   surgeNetAttack: z.literal(true).optional(),
@@ -1752,7 +1754,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("revivify"), turnId: z.string().min(1), targetId: combatTargetId, revival: RevivalDetailsSchema,
     slotLevel: z.number().int().min(3).max(9).optional() }),
   z.object({ kind: z.literal("freedom-escape"), turnId: z.string().min(1) }),
-  z.object({ kind: z.literal("haste-action"), turnId: z.string().min(1), action: z.enum(["dash", "disengage", "hide", "drink-potion"]) }),
+  z.object({ kind: z.literal("haste-action"), turnId: z.string().min(1), action: z.enum(["dash", "disengage", "hide", "drink-potion"]),
+    supremeSneak: z.literal(true).optional() }),
   z.object({ kind: z.literal("move-moonbeam"), turnId: z.string().min(1), zoneId: z.string().min(1).max(80) }),
   z.object({ kind: z.literal("escape-web"), turnId: z.string().min(1), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("escape-black-tentacles"), turnId: z.string().min(1), ability: z.enum(["str", "dex"]), useGuidance: z.boolean().optional() }),
@@ -1774,7 +1777,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     method: z.enum(["investigate", "touch"]), useGuidance: z.boolean().optional(),
   }),
   z.object({ kind: z.literal("death-save"), turnId: z.string().min(1) }),
-  z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId, useKit: z.boolean().optional(),
+  z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId, useKit: z.boolean().optional(), fastHands: z.literal(true).optional(),
     useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("detach-stirge"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({ kind: z.literal("wake-venom"), turnId: z.string().min(1), targetId: combatTargetId }),
@@ -1786,7 +1789,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("dash"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
   z.object({ kind: z.literal("disengage"), turnId: z.string().min(1), bonus: z.boolean().optional() }),
-  z.object({ kind: z.literal("hide"), turnId: z.string().min(1), bonus: z.boolean().optional(), useGuidance: z.boolean().optional() }),
+  z.object({ kind: z.literal("hide"), turnId: z.string().min(1), bonus: z.boolean().optional(), useGuidance: z.boolean().optional(),
+    supremeSneak: z.literal(true).optional() }),
   z.object({ kind: z.literal("dodge"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("patient-defense"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("breath-weapon"), turnId: z.string().min(1),
@@ -1814,7 +1818,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("release-grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
   GripSchema.extend({ turnId: z.string().min(1) }),
   z.object({ kind: z.literal("change-weapon"), turnId: z.string().min(1), revision: CharacterSuppliesSchema.shape.revision,
-    hand: z.enum(["weapon", "offhand"]), item: WeaponKeySchema.nullable(), spendAction: z.boolean() }),
+    hand: z.enum(["weapon", "offhand"]), item: WeaponKeySchema.nullable(), spendAction: z.boolean(), fastHands: z.literal(true).optional() }),
   z.object({ kind: z.literal("escape-entangle"), turnId: z.string().min(1), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("escape-grapple"), turnId: z.string().min(1), skill: z.enum(["athletics", "acrobatics"]),
     useGuidance: z.boolean().optional() }),

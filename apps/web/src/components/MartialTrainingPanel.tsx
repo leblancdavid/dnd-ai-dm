@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Character, ChooseMartialTrainingInput, FightingStyle } from "@dnd/shared";
-import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseOpenHand, FIGHTING_STYLES } from "@dnd/rules-engine";
+import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseOpenHand, canChooseThief, FIGHTING_STYLES } from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
@@ -29,6 +29,13 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
 
   return (
     <div className="level-up-choice">
+      {canChooseThief(character) && (
+        <div>
+          <p className="small">Thieves climb without extra movement and can use a healer’s kit or change weapons as a bonus action. At level 9, Supreme Sneak grants advantage on Hide when moving at half speed. This choice is permanent.</p>
+          <button type="button" className="primary-button" disabled={saving}
+            onClick={() => void choose({ kind: "archetype", archetype: "thief" })}>Choose Thief</button>
+        </div>
+      )}
       {canChooseBerserker(character) && (
         <div>
           <p className="small">Frenzy trades a level of exhaustion for bonus melee attacks while raging. Gain Mindless Rage at level 6, Intimidating Presence at level 10 and Retaliation at level 14. This choice is permanent.</p>

@@ -4,7 +4,7 @@ import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions, removeHarmReduction } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
-import { isBerserker, isChampion, isDevotion } from "./martial";
+import { isBerserker, isChampion, isDevotion, isThief } from "./martial";
 import { indomitableMight } from "./skills";
 
 export function rageUses(level: number): number {
@@ -114,6 +114,7 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     devotionLevel: isDevotion(character) ? level : 0,
     diamondSoulBonus: className === "monk" && level >= 14 ? proficiencyBonus(level) : 0,
     landsStride: className === "ranger" && level >= 8,
+    thiefLevel: isThief(character) ? level : 0,
     feralSenses: className === "ranger" && level >= 18,
     strengthCheckFloor: indomitableMight(character, "str") ?? 0,
     dangerSense: className === "barbarian" && level >= 2,

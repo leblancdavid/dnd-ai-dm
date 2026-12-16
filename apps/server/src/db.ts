@@ -578,7 +578,7 @@ export function getCombat(campaignId: string): CombatState | null {
   if (!combat.combatants.some((actor) => actor.kind === "pc" &&
     (actor.heavilyEncumbered || actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
       actor.purityOfBody === undefined || actor.divineHealth === undefined || actor.auraOfCourage === undefined ||
-      actor.devotionLevel === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined ||
+      actor.devotionLevel === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined || actor.thiefLevel === undefined ||
       actor.strengthCheckFloor === undefined || actor.dangerSense === undefined || actor.mindlessRage === undefined ||
       actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return reconcileDevotion(combat);
   const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));

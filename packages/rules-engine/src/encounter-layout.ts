@@ -615,6 +615,11 @@ export function effectiveSpeed(state: CombatState, actor: Combatant, mode?: Path
     ? Math.floor(slowed / 2) : slowed;
 }
 
+export function canSupremeSneak(state: CombatState, actor: Combatant) {
+  return (actor.thiefLevel ?? 0) >= 9 && state.combatants[state.turnIndex]?.id === actor.id &&
+    (state.turn?.movementSpent ?? 0) <= Math.floor(effectiveSpeed(state, actor) / 2);
+}
+
 export function remainingMovement(state: CombatState, actor: Combatant, mode?: PathMode, readied = false): number {
   if (combatConditions(actor).some((condition) => ["grappled", "restrained", "paralyzed", "petrified", "stunned", "unconscious", "hypnotized"].includes(condition))) {
     return 0;
@@ -622,7 +627,9 @@ export function remainingMovement(state: CombatState, actor: Combatant, mode?: P
   const speed = effectiveSpeed(state, actor, mode);
   if (readied) return speed;
   const dashes = state.turn?.dashed ? 1 + (state.turn.extraDashes ?? 0) : 0;
-  return Math.max(0, speed * (1 + dashes) - (state.turn?.movementSpent ?? 0));
+  const budget = state.turn?.supremeSneak && state.combatants[state.turnIndex]?.id === actor.id
+    ? Math.min(speed, Math.floor(effectiveSpeed(state, actor) / 2)) : speed * (1 + dashes);
+  return Math.max(0, budget - (state.turn?.movementSpent ?? 0));
 }
 
 export const RETREAT_MOVEMENT_FEET = 5;
@@ -664,7 +671,8 @@ function pathMovementCost(state: CombatState, actor: Combatant, from: string, pa
   const pathCost = actor.landsStride ? path.feet : path.moveCost;
   const terrainCost = hasFreedomOfMovement(actor) ? path.feet : thorny ? path.feet * 4
     : mode === "fly" ? path.feet : affected ? path.feet * 2 : pathCost;
-  const extraEffort = Boolean(mode && !specializedSpeed(actor, mode) && !(mode === "swim" && hasFreedomOfMovement(actor)));
+  const extraEffort = Boolean(mode && !specializedSpeed(actor, mode) && !(mode === "swim" && hasFreedomOfMovement(actor)) &&
+    !(mode === "climb" && actor.thiefLevel));
   const crawling = actor.conditions.includes("prone");
   return terrainCost + (Number(extraEffort) + Number(crawling) + Number(Boolean(againstGust && !hasFreedomOfMovement(actor)))) * path.feet;
 }

@@ -1355,7 +1355,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 });
 }
 
-async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock",
+async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock" | "rogue",
   setup: (combat: NonNullable<TableState["combat"]>, hero: Character, allies: Character[]) => void, xp = className === "monk" ? 225000 : 300,
   monster: "ogre" | "bandit" | "giant_constrictor_snake" | "cult_fanatic" | "acolyte" | "mage" | "young_black_dragon" = "ogre", withAlly = false,
   clericSpell = "guiding_bolt") {
@@ -1388,7 +1388,7 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
     headers: playerHeaders, data: { spells: [clericSpell] },
   }));
   else if (className !== "warlock" && (className !== "paladin" || xp >= 355000)) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
-    headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion" }[className] },
+    headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion", rogue: "thief" }[className] },
   }));
   await json(await request.post("/api/table/combat/start", {
     headers, data: { monsters: [{ kind: monster, count: 1 }], surprise: { heroIds: surprisedHeroes, monsterIndices: [0] } },
@@ -1830,6 +1830,19 @@ test("a barbarian authorizes Relentless Rage for one rage and retains the choice
   await page.reload();
   await expect(status).toBeVisible();
   expect((await state()).characters[0].supplies?.rageSpent).toBe(1);
+});
+
+test("a Thief swaps to a bow with Fast Hands and keeps the Attack action after reload", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "rogue", () => {}, 900);
+  await page.getByText(/^Change weapons ·/).click();
+  await page.getByRole("button", { name: /Draw Shortbow · Fast Hands/ }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.bonusActionUsed).toBe(true);
+  await page.reload();
+  await expect(page.getByText("Change weapons · free interaction used")).toBeVisible();
+  const after = await state();
+  expect(after.combat?.turn?.action).toBeNull();
+  expect(after.characters[0].supplies?.equipment?.weapon).toBe("shortbow");
+  expect(after.characters[0].martialTraining?.archetype).toBe("thief");
 });
 
 test("a paladin stows for free and draws a javelin after reload using the action", async ({ page, request }) => {
