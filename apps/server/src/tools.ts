@@ -244,6 +244,7 @@ import {
   spellTemporaryHpExpression,
   spellRangeFeet,
   spellForCaster,
+  sculptSpellLimit,
   spellUsesZones,
   spellcastingModifier,
   spendSpellSlot,
@@ -1783,7 +1784,9 @@ export function buildTools(
          additionalLightZones: z.array(z.string().min(1).max(80)).max(3).optional()
            .describe("For Dancing Lights, up to three extra light zones beyond the first zoneId."),
          minorIllusion: MinorIllusionInputSchema.optional().describe("For Minor Illusion, the sound or small object image to place."),
-         exemptIds: SpellAreaSchema.shape.exemptIds.describe("Spirit Guardians only: visible creatures to spare."),
+          exemptIds: SpellAreaSchema.shape.exemptIds.describe("Spirit Guardians only: visible creatures to spare."),
+          sculptedIds: z.array(z.string().min(1).max(200)).min(1).max(10).optional()
+            .describe("For Sculpt Spells, the visible creatures other than the caster that the wizard chose to protect in an instantaneous area evocation."),
           guardianDamageType: SpellAreaSchema.shape.guardianDamageType.describe("Spirit Guardians only: radiant for good or neutral casters, necrotic for evil."),
           areaPlacement: AreaPlacementSchema.optional().describe("Additional consecutive wall zones, Fire Storm cubes, or Meteor Swarm impact zones. For Wall of Fire, hotZones lists nearby zones on the chosen side."),
          explorationCantrip: ExplorationCantripSchema.optional().describe(
@@ -1823,7 +1826,7 @@ export function buildTools(
           .describe("True to roll a spell attack with advantage."),
       }),
           resolve: ({ spell: castKey, wishDuplicate, casterId, targetId, targetIds, healingAllocations, zoneId, additionalLightZones, minorIllusion, exemptIds,
-           guardianDamageType, areaPlacement, explorationCantrip, explorationSpell,
+           guardianDamageType, areaPlacement, sculptedIds, explorationCantrip, explorationSpell,
            companionId, slotLevel, upcastDamageType, condition, control, restoreCondition, energyType, revival, greaterRestoration,
           componentsConfirmed, sizeChange, moveSpiritualWeapon, dispelArea: dispelAreaInput, advantage }) => {
         const casterIds = ctx.combat?.active ? undefined : options?.freePlayCasterIds;
@@ -2243,8 +2246,11 @@ export function buildTools(
            }
            return wishDuplicate ? ok(`${character.name} uses Wish to duplicate ${spell.name}. ${summary}`, { ...extra, wishDuplicate }) : ok(summary, extra);
         };
-        const caster = character;
-         const castLevel = wishDuplicate ? spell.level : spell.level === 0 ? 0 : slotUsed;
+         const caster = character;
+          const castLevel = wishDuplicate ? spell.level : spell.level === 0 ? 0 : slotUsed;
+         if (sculptedIds && (!zoneSpell || wishDuplicate || !sculptSpellLimit(caster, spell, castLevel))) {
+           return fail("Sculpt Spells requires a supported instantaneous area evocation.");
+         }
         if (upcastDamageType && !areaUpcastDamageTypes(spell, castLevel).includes(upcastDamageType)) {
           return fail(`${spell.name} cannot add upcast dice to ${upcastDamageType} damage at that slot level.`);
         }
@@ -2599,10 +2605,12 @@ export function buildTools(
                  candidate.id === caster.id ? { ...candidate, timedEffects: [...otherEffects, shield] } : candidate) });
            }
            if (zoneSpell && combat && zoneId) {
-           const result = resolvePlayerBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, ctx.rng,
-             upcastDamageType, areaPlacement, released ? undefined : findCharacter);
-           if (!result) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
-           if (result.waiting) return finish(`${caster.name} casts ${spell.name}. Waiting for saving throws.${slotNote}`,
+            const result = resolvePlayerBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, ctx.rng,
+              upcastDamageType, areaPlacement, released ? undefined : findCharacter, undefined, sculptedIds);
+            if (!result) return fail(sculptedIds ? "Choose distinct visible creatures in the spell's area, within the Sculpt Spells limit. You can't protect yourself."
+              : `Choose a reachable ${zoneLabel} for ${spell.name}.`);
+            const sculptNote = sculptedIds ? ` Sculpt Spells protects ${sculptedIds.length} ${sculptedIds.length === 1 ? "creature" : "creatures"}.` : "";
+            if (result.waiting) return finish(`${caster.name} casts ${spell.name}. Waiting for saving throws.${sculptNote}${slotNote}`,
              { spell: spell.key, slotLevel: slotUsed, zoneId }, result.waiting);
            const burst = result.area;
            const affected = burst.results.map(({ targetId, name, save, damage, hp, maxHp, life, pushedFeet, pushedTo, condition, legendaryResistance, ...effects }) => {
@@ -2625,7 +2633,7 @@ export function buildTools(
             ? `${zoneId === currentCombatant(combat)?.zoneId ? "within" : "toward"} ${burst.origin.name}`
             : `centered on ${burst.origin.name}`;
           return finish(
-              `${caster.name} casts ${spell.name} ${aim}: ${damage} damage. ${outcomes}${terrain}${slotNote}${result.log ?? ""}${burst.areaEvents.map(({ summary }) => ` ${summary}`).join("")}`,
+               `${caster.name} casts ${spell.name} ${aim}: ${damage} damage. ${outcomes}${sculptNote}${terrain}${slotNote}${result.log ?? ""}${burst.areaEvents.map(({ summary }) => ` ${summary}`).join("")}`,
             { spell: spell.key, slotLevel: slotUsed, zoneId, dc: burst.dc, damage: burst.damage,
                damageParts: burst.damageParts, targets: burst.results, areaEvents: burst.areaEvents },
             burst.state,

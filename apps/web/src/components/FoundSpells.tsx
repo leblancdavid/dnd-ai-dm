@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { characterSupplies, type Character, type UseSuppliesInput } from "@dnd/shared";
-import { maxSpellLevelFor, preparableSpellsFor, SPELLS } from "@dnd/rules-engine";
+import { maxSpellLevelFor, preparableSpellsFor, SPELLS, spellCopyCost } from "@dnd/rules-engine";
 
 interface Props {
   character: Character;
@@ -36,11 +36,12 @@ export function CopyWrittenSpell({ character, disabled, onUse }: Props) {
     {!spellbook && <p>Save your initial spellbook in spell preparation first.</p>}
     {foundSpells.map((spell) => {
       const { name, level } = SPELLS[spell];
+      const cost = spellCopyCost(character, SPELLS[spell]);
       const locked = level > maxSpellLevelFor("wizard", character.level);
       return <button key={spell} type="button" className="ghost-button"
-        disabled={disabled || !character.hp || !spellbook || locked || copper < 5000 * level}
+        disabled={disabled || !character.hp || !spellbook || locked || copper < cost.copper}
         onClick={() => onUse({ kind: "copy-spell", revision, spell })}>
-        Copy {name} · {50 * level} gp · {2 * level} hours{locked && ` · Requires rank ${level}`}
+        Copy {name} · {cost.copper / 100} gp · {cost.minutes / 60} {cost.minutes === 60 ? "hour" : "hours"}{locked && ` · Requires rank ${level}`}
       </button>;
     })}
   </details>;

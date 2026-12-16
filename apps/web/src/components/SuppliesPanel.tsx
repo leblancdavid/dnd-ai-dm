@@ -12,7 +12,7 @@ import LandCircleChoices from "./LandCircleChoices";
 import DraconicBloodlineChoices from "./DraconicBloodlineChoices";
 import BackgroundChoices from "./BackgroundChoices";
 import { CopyWrittenSpell } from "./FoundSpells";
-import { isOpenHand, recoverableAmmunition, relentlessRageDC, songOfRestDie } from "@dnd/rules-engine";
+import { canChooseEvocationSchool, isOpenHand, recoverableAmmunition, relentlessRageDC, songOfRestDie } from "@dnd/rules-engine";
 import type { ShortRestWindow } from "@dnd/shared";
 
 interface Props {
@@ -63,6 +63,12 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
       {character.className === "warlock" && <WarlockChoices character={character} disabled={disabled} onUse={onUse} />}
       {character.className === "druid" && character.level >= 2 && <LandCircleChoices character={character} disabled={disabled} onUse={onUse} />}
       {character.className === "sorcerer" && <DraconicBloodlineChoices character={character} disabled={disabled} onUse={onUse} />}
+      {canChooseEvocationSchool(character) && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
+        <legend>School of Evocation</legend>
+        <p className="small">Sculpt Spells lets you protect creatures caught in your instantaneous area evocations.</p>
+        <button className="ghost-button" type="button"
+          onClick={() => onUse({ kind: "evocation-school", revision })}>Choose School of Evocation permanently</button>
+      </fieldset>}
       <MarketPanel character={character} open={marketOpen} disabled={disabled} onUse={onUse} />
       {recoverable.length > 0 && <button className="ghost-button" type="button" disabled={disabled || !character.hp}
         onClick={() => onUse({ kind: "recover-ammunition", revision })}>

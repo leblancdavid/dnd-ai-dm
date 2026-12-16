@@ -1,8 +1,8 @@
 import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
 import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, chooseDraconicBloodline, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
-import { alwaysPreparedSpells, arcanumOptions, cantripOptions, characterSpells, landCircleFor, mysticArcanumSpells,
-  normalizePreparedSpells, restoreSpellSlots, SPELLS, spellSlotsFor, tomeCantripOptions, validSpellbook } from "./spells";
+import { alwaysPreparedSpells, arcanumOptions, canChooseEvocationSchool, cantripOptions, characterSpells, landCircleFor, mysticArcanumSpells,
+  normalizePreparedSpells, restoreSpellSlots, SPELLS, spellCopyCost, spellSlotsFor, tomeCantripOptions, validSpellbook } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
 import { relieveHeroExhaustion } from "./exhaustion";
@@ -113,6 +113,13 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   }
   if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
+  if (input.kind === "evocation-school") {
+    if (!canChooseEvocationSchool(character)) {
+      return { ok: false as const, error: "Only an untrained wizard of level 2 or higher can choose the School of Evocation." };
+    }
+    next.evocationSchool = true;
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: "joins the School of Evocation" };
+  }
   if (input.kind === "pact-tome") {
     if (character.className !== "warlock" || character.level < 3 || supplies.pactTome) {
       return { ok: false as const, error: "A warlock can choose Pact of the Tome once, from level 3." };
@@ -156,12 +163,12 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     if (!validSpellbook({ ...character, supplies: next }, next.spellbook)) {
       return { ok: false as const, error: "You cannot prepare spells of that level yet." };
     }
-    const cost = 5000 * spell.level;
-    if ((next.copper ?? 0) < cost) return { ok: false as const, error: "Not enough money for ink and materials." };
-    next.copper = (next.copper ?? 0) - cost;
+    const { copper, minutes } = spellCopyCost(character, spell);
+    if ((next.copper ?? 0) < copper) return { ok: false as const, error: "Not enough money for ink and materials." };
+    next.copper = (next.copper ?? 0) - copper;
     next.foundSpells = found.length > 1 ? found.filter((key) => key !== spell.key) : undefined;
     return { ok: true as const, target: { ...character, supplies: next }, roll: null,
-      action: `copies ${spell.name} into the spellbook for ${cost / 100} gp over ${2 * spell.level} hours` };
+      action: `copies ${spell.name} into the spellbook for ${copper / 100} gp over ${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` };
   }
   if (input.kind === "ancestry-training" || input.kind === "class-tool") {
     if (input.kind === "ancestry-training") {

@@ -1,7 +1,7 @@
 import { SKILLS, type Ability, type Character, type ChooseMartialTrainingInput, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type DragonAncestry, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
 import { abilityModifier, parseDice, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
-import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells, prepareCapFor, selectableSpellsFor } from "./spells";
+import { canChooseEvocationSchool, castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells, prepareCapFor, selectableSpellsFor } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDefensiveTactics, canChooseDevotion, canChooseHunter,
@@ -765,7 +765,10 @@ export function startingTraining(draft: CharacterDraft, input: Pick<NewCharacter
     if (!result.ok) return result;
     draft = result.character;
   }
-  if (startingPath === "life") {
+  if (startingPath === "evocation") {
+    if (!canChooseEvocationSchool(draft)) return { ok: false as const, error: "Only wizards of level 2 or higher can choose the School of Evocation." };
+    draft = { ...draft, supplies: { ...characterSupplies(draft), evocationSchool: true } };
+  } else if (startingPath === "life") {
     if (!canChooseLifeDomain(draft)) return { ok: false as const, error: "Only clerics can choose the Life Domain." };
     draft = withStarterSpells({ ...draft, divineDomain: startingPath });
   } else if (startingPath) {

@@ -44,7 +44,8 @@ export function playerToolEvent(event: ToolEvent): ToolEvent {
   const safeInput = exploration ? { ...input, explorationSpell: { ...exploration, influence: undefined, sceneMagic: undefined, planar: undefined,
     recovery: privateRecovery(exploration.recovery) ? undefined : exploration.recovery,
     environment: privateEnvironment(exploration.environment) ? undefined : exploration.environment,
-    construction: privateConstruction(exploration.construction) ? undefined : exploration.construction } } : event.input;
+    construction: privateConstruction(exploration.construction) ? undefined : exploration.construction } }
+    : input?.sculptedIds ? { ...input, sculptedIds: undefined } : event.input;
   return {
     ...event,
     input: privateInputs.has(event.name) ? {} : safeInput,

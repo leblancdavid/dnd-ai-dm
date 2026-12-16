@@ -6695,6 +6695,56 @@ describe("structured combat", () => {
     assert.equal(dice.length, 0);
   });
 
+  it("restores Sculpt Spells while a level 3 Shatter waits for an exposed hero's save", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const wizard = await join("Ada", "wizard", ["shatter"], 900);
+    const ally = await join("Ren", "fighter", [], 900);
+    const other = await join("Kit", "fighter", [], 900);
+    const original = await api("POST", `/api/table/characters/${wizard.hero.id}/supplies`, { token: wizard.token,
+      body: { kind: "evocation-school", revision: characterSupplies(wizard.hero).revision } });
+    assert.equal(original.status, 200);
+    const hero = original.body as Character;
+    const dice = [0.99, 0.65, 0.35, 0];
+    const combat = startCombat({ characters: [hero, ally.hero, other.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => dice.shift()! });
+    const [source, protectedAlly, exposed, enemy] = combat.combatants;
+    protectedAlly.zoneId = exposed.zoneId = enemy.zoneId = "middle";
+    protectedAlly.inspiration = exposed.inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const cast = (sculptedIds: string[]) => api("POST", "/api/table/combat/actions", { token: wizard.token, body: {
+      kind: "area-spell", spell: "shatter", slotLevel: 2, zoneId: "middle", turnId: combatTurn(combat).id, sculptedIds,
+    } });
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "unexpected save or damage roll"); return dice.shift()!; });
+    assert.equal((await cast([source.id])).status, 409);
+    assert.equal((await cast([protectedAlly.id, protectedAlly.id])).status, 409);
+    assert.deepEqual((await table(wizard.token)).characters.find(c => c.id === hero.id)?.slotsUsed, hero.slotsUsed);
+    dice.push(0.3, 0.3, 0.3, 0);
+    assert.equal((await cast([protectedAlly.id])).status, 200);
+    const view = await table(other.token);
+    const prompt = view.combat!.pendingReaction!;
+    assert.ok(prompt.kind === "save" && prompt.playerBurst?.kind === "burst");
+    assert.equal(prompt.targetId, exposed.id);
+    assert.equal(prompt.playerBurst.sculptedIds, undefined);
+    assert.ok(!view.messages.some(message => message.toolEvents.some(event =>
+      event.input && typeof event.input === "object" && "sculptedIds" in event.input)));
+    const copy = await restore();
+    const saved = copy.state.combat!.pendingReaction!;
+    assert.ok(saved.kind === "save" && saved.playerBurst?.kind === "burst");
+    assert.deepEqual(saved.playerBurst.sculptedIds, [copy.state.combat!.combatants[1].id]);
+    const owner = await reclaim(copy, "Kit");
+    dice.push(0);
+    assert.equal((await react(owner, saved.id, { response: "pass" })).status, 200);
+    assert.equal((await react(owner, saved.id, { response: "pass" })).status, 409);
+    const after = getCombat(copy.state.campaign.id)!;
+    assert.equal(after.combatants[1].hp, protectedAlly.hp);
+    assert.deepEqual(after.combatants[1].inspiration, protectedAlly.inspiration);
+    assert.equal(after.combatants[2].hp, exposed.hp - 9);
+    assert.equal(after.combatants[3].hp, enemy.hp - 9);
+    assert.equal((await table(owner)).characters.find(c => c.name === "Ada")!.slotsUsed[1], 1);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores an upcast player Fireball between saves, then between damage and concentration", async t => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const wizard = await join("Ada", "wizard", ["fireball"], 48000);
@@ -10573,13 +10623,14 @@ describe("campaign journal", () => {
     assert.equal((await table(host.token)).play.progress.activityMinutes, 483);
   });
 
-  it("copies a host-provided spell once, charging time and gold across restore", async () => {
+  for (const [spell, expectedMinutes, expectedCopper] of [["misty_step", 240, 0], ["scorching_ray", 120, 5000]] as const)
+  it(`copies host-provided ${spell} once, charging time and gold across restore`, async () => {
     const { host, joined, prepared } = await preparedExplorer(["shield"]);
     const { updateCharacter } = await import("../src/db");
     const supplies = prepared.supplies!;
-    updateCharacter({ ...prepared, supplies: { ...supplies, copper: 10000 } });
+    updateCharacter({ ...prepared, supplies: { ...supplies, copper: 10000, evocationSchool: true } });
     const use = (token: string, kind: string, revision: number) => api("POST", `/api/table/characters/${prepared.id}/supplies`,
-      { token, body: { kind, spell: "misty_step", revision } });
+      { token, body: { kind, spell, revision } });
     assert.equal((await use(joined.token, "found-spell", supplies.revision)).status, 403);
     assert.equal((await use(joined.token, "copy-spell", supplies.revision)).status, 409);
     assert.equal((await use(host.token, "found-spell", supplies.revision)).status, 200);
@@ -10589,11 +10640,11 @@ describe("campaign journal", () => {
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(imported.status, 201);
     const restored = (imported.body as SessionResponse).state;
-    assert.equal(restored.play.progress.activityMinutes, 240);
+    assert.equal(restored.play.progress.activityMinutes, expectedMinutes);
     const hero = restored.characters[0];
-    assert.equal(hero.supplies?.copper, 0);
-    assert.deepEqual(hero.supplies?.copiedSpells, ["misty_step"]);
-    assert.deepEqual(hero.supplies?.spellbook, ["shield", "misty_step"]);
+    assert.equal(hero.supplies?.copper, expectedCopper);
+    assert.deepEqual(hero.supplies?.copiedSpells, [spell]);
+    assert.deepEqual(hero.supplies?.spellbook, ["shield", spell]);
     assert.deepEqual(hero.preparedSpells, ["shield"]);
     assert.equal(hero.supplies?.foundSpells, undefined);
   });

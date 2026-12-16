@@ -152,6 +152,10 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 20) add("Eldritch Master", classAbilityHelp.eldritchMaster);
       break;
     case "wizard":
+      if (character.supplies?.evocationSchool) {
+        add("Sculpt Spells", "When casting a supported area evocation, protect visible creatures other than yourself, up to the slot level plus one. They automatically succeed and take no damage.");
+        add("Evocation Savant", "Copy evocation spells into your spellbook for half the usual gold and time.");
+      }
       add("Arcane Recovery", classAbilityHelp.arcaneRecovery);
       break;
   }

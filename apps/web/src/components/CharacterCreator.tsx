@@ -76,6 +76,7 @@ const PATHS: Partial<Record<ClassName, { key: NonNullable<NewCharacterInput["sta
   barbarian: { key: "berserker", label: "Path of the Berserker — Frenzy during Rage" },
   monk: { key: "open_hand", label: "Way of the Open Hand — techniques on Flurry hits" },
   paladin: { key: "devotion", label: "Oath of Devotion — oath spells and Channel Divinity" },
+  wizard: { key: "evocation", label: "School of Evocation — protect creatures from your area spells" },
 };
 
 interface Props {
@@ -155,7 +156,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const classSkills = (quick ? undefined : skillPicks) ?? defaultClassSkills(className, lineage);
   const skillOptions = classSkillOptions(className, lineage);
   const styles = availableFightingStyles({ className, level });
-  const path = level >= 3 || className === "cleric" ? PATHS[className] : undefined;
+  const path = level >= 3 || className === "cleric" || (className === "wizard" && level >= 2) ? PATHS[className] : undefined;
   const hunter = !quick && takePath && path?.key === "hunter";
   const input = {
     name: displayName.trim(),

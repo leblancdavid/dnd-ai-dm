@@ -11,7 +11,8 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
     ...(pending?.kind === "save" && pending.playerBurst && {
       pendingReaction: { ...pending, playerBurst: pending.playerBurst.kind === "direct"
         ? { ...pending.playerBurst, dice: [] } : pending.playerBurst.kind !== "focus"
-        ? { ...pending.playerBurst, targets: [], completed: [], dice: [], ...(pending.playerBurst.kind === "group" && { selected: [] }) }
+         ? { ...pending.playerBurst, targets: [], completed: [], dice: [],
+           ...(pending.playerBurst.kind === "group" ? { selected: [] } : { sculptedIds: undefined }) }
         : { ...pending.playerBurst, rays: undefined, hits: pending.playerBurst.hits.filter(hit => hit.targetId === pending.targetId) } },
     }),
     ...(pending?.kind === "save" && pending.hazard && {

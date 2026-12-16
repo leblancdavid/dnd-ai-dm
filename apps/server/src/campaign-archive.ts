@@ -630,6 +630,7 @@ function hasValidLinks(archive: Archive): boolean {
     if (spellbook && (!validSpellbook(character, spellbook) || character.preparedSpells.some((key) => !spellbook.includes(key)))) return true;
     if (!validInvocations(character) || !validPactTome(character)) return true;
     if (character.supplies?.draconicBloodline && character.className !== "sorcerer") return true;
+    if (character.supplies?.evocationSchool && (character.className !== "wizard" || character.level < 2)) return true;
     const land = landCircleFor(character);
     if ((character.supplies?.naturalRecoverySpent && !land) || (character.supplies?.landCircle &&
         (!land || !cantripOptions("druid", character.lineage).some(spell => spell.key === land.cantrip) ||
@@ -1767,8 +1768,10 @@ export function importCampaign(input: unknown) {
                   targetId: combatantIds.get(archive.combat.pendingReaction.playerBurst.targetId)! }
                 : archive.combat.pendingReaction.playerBurst.kind !== "focus"
                 ? { ...archive.combat.pendingReaction.playerBurst,
-                  ...(archive.combat.pendingReaction.playerBurst.kind === "group" && {
-                    selected: remapCombatantIds(archive.combat.pendingReaction.playerBurst.selected)! }),
+                   ...(archive.combat.pendingReaction.playerBurst.kind === "group" && {
+                     selected: remapCombatantIds(archive.combat.pendingReaction.playerBurst.selected)! }),
+                   ...(archive.combat.pendingReaction.playerBurst.kind === "burst" && {
+                     sculptedIds: remapCombatantIds(archive.combat.pendingReaction.playerBurst.sculptedIds) }),
                  sourceId: combatantIds.get(archive.combat.pendingReaction.playerBurst.sourceId)!,
                  targets: remapCombatantIds(archive.combat.pendingReaction.playerBurst.targets)! }
                : { ...archive.combat.pendingReaction.playerBurst,

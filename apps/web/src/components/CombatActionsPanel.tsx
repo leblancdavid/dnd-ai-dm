@@ -71,6 +71,8 @@ import {
   shoveDestinations,
   sorceryPointLimit,
   spellAreaOrigins,
+  sculptSpellLimit,
+  sculptSpellTargets,
   spellAreaTargets,
   canDualWield,
   throwableWeapon,
@@ -284,6 +286,7 @@ export default function CombatActionsPanel({
   const [cageForm, setCageForm] = useState<"box" | "bars">("box");
   const [ceilingFeet, setCeilingFeet] = useState(0);
   const [areaCreatures, setAreaCreatures] = useState<string[]>([]);
+  const [sculptChoice, setSculptChoice] = useState<{ turnId: string; ids: string[] }>();
   const [chosenEnergyType, setChosenEnergyType] = useState<EnergyDamageType>("fire");
   const [hotZones, setHotZones] = useState<string[]>([]);
   const [sizeChange, setSizeChange] = useState<"enlarged" | "reduced">("enlarged");
@@ -409,6 +412,11 @@ export default function CombatActionsPanel({
   const companion = companions.find(({ id }) => id === companionId);
   const areaTargets = useMemo(() => originId && areaSpell ? spellAreaTargets(combat, originId, areaSpell, slotLevel) : [],
     [areaSpell, combat, originId, slotLevel]);
+  const sculptLimit = areaSpell && slotLevel ? sculptSpellLimit(character, areaSpell, slotLevel) : 0;
+  const sculptCandidates = sculptLimit && actor && areaSpell && origin && slotLevel
+    ? sculptSpellTargets(combat, actor, areaSpell, origin.id, slotLevel, placement) : [];
+  const sculptedIds = sculptChoice?.turnId === turn.id
+    ? sculptChoice.ids.filter(id => sculptCandidates.some(target => target.id === id)).slice(0, sculptLimit) : [];
    const areaZones = origin && areaSpell?.areaEffect
      ? shape?.kind === "wall" ? selectedZones : spellAreaZoneIds(combat, origin.id, areaSpell, slotLevel) : [];
   const showAreaZones = areaZones.length > 0 && areaSpell?.resolution === "ward" && areaSpell.key !== "grease";
@@ -672,6 +680,7 @@ export default function CombatActionsPanel({
      setCageForm("box");
      setCeilingFeet(0);
      setAreaCreatures([]);
+     setSculptChoice(undefined);
     setChosenEnergyType("fire");
     setControlCast(undefined);
     setOutsidersAway(false);
@@ -718,7 +727,8 @@ export default function CombatActionsPanel({
          kind: "area-spell", turnId: turn.id, spell: areaSpell.key, zoneId: origin.id, slotLevel, upcastDamageType, companionId: companion?.id,
          ...(defensiveConfirmation && restorationComponents && { componentsConfirmed: true }),
         ...(placingLights && { additionalLightZones }),
-        ...(placement && { areaPlacement: placement }),
+         ...(placement && { areaPlacement: placement }),
+         ...(sculptedIds.length > 0 && { sculptedIds }),
          ...(placingIllusion && { minorIllusion: { kind: illusionKind, description: illusionDescription } }),
           ...((placingGuardians || prismaticWall) && {
             ...(placingGuardians && { guardianDamageType }), exemptIds: visibleForGuardians.filter(({ id }) => guardianExemptions.includes(id)).map(({ id }) => id),
@@ -1913,7 +1923,16 @@ export default function CombatActionsPanel({
                  disabled={disabled || (spell.key === "storm_of_vengeance" && areaCreatures.length >= 6 && !areaCreatures.includes(id))}
                  onChange={(event) => setAreaCreatures(event.target.checked ? [...areaCreatures, id] : areaCreatures.filter((entry) => entry !== id))} /> {name}
              </label>)}
-           </fieldset>}
+            </fieldset>}
+            {sculptCandidates.length > 0 && <fieldset>
+              <legend>Sculpt Spells · {sculptedIds.length}/{sculptLimit} protected</legend>
+              {sculptCandidates.map(({ id, name }) => <label key={id}>
+                <input type="checkbox" checked={sculptedIds.includes(id)}
+                  disabled={disabled || (sculptedIds.length >= sculptLimit && !sculptedIds.includes(id))}
+                  onChange={event => setSculptChoice({ turnId: turn.id,
+                    ids: event.target.checked ? [...sculptedIds, id] : sculptedIds.filter(candidate => candidate !== id) })} /> Protect {name}
+              </label>)}
+            </fieldset>}
          </>}
         </div>
         {usesTargetForm && <>

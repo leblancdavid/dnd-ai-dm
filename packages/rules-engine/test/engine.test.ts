@@ -4736,6 +4736,30 @@ describe("supplies and tactical effects", () => {
     expect(attack?.action?.damage).toBe(1);
   });
 
+  it("enforces Sculpt Spells' level, sight, and slot-level limit before rolling the area", () => {
+    const draft = createCharacterDraft({ name: "Ada", ancestry: "Human", className: "wizard", level: 3 });
+    expect(startingTraining({ ...draft, level: 1 }, { startingPath: "evocation" }).ok).toBe(false);
+    const trained = startingTraining(draft, { startingPath: "evocation" });
+    if (!trained.ok) throw Error(trained.error);
+    const caster = { ...character, ...trained.character };
+    const combat = startCombat({ characters: [caster], monsters: [{ kind: "ogre", count: 4 }],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0, 0, 0, 0) });
+    const monsters = combat.combatants.filter(actor => actor.kind === "monster");
+    const ids = monsters.map(actor => actor.id);
+    const noRoll: Rng = () => { throw Error("Invalid Sculpt Spells choices must fail before rolling"); };
+    const cast = (state: CombatState, wizard: Character, chosen: string[], rng = noRoll) =>
+      resolvePlayerBurst(state, wizard, SPELLS.shatter, "enemy", 2, () => 0, rng, undefined, undefined, undefined, undefined, chosen);
+    expect(cast(combat, caster, ids)).toBeNull();
+    expect(cast(combat, { ...caster, supplies: draft.supplies }, [ids[0]])).toBeNull();
+    const invisible = { ...combat, combatants: combat.combatants.map(actor => actor.id === ids[0]
+      ? { ...actor, conditions: [...actor.conditions, "invisible"] } : actor) };
+    expect(cast(invisible, caster, [ids[0]])).toBeNull();
+    const result = cast(combat, caster, ids.slice(0, 3), seq(0, 0, 0, 0));
+    expect(result?.area?.results).toMatchObject([{ targetId: ids[3], damage: 3 }]);
+    expect(result?.area?.state.combatants.filter(actor => ids.slice(0, 3).includes(actor.id)).map(actor => actor.hp))
+      .toEqual(monsters.slice(0, 3).map(actor => actor.hp));
+  });
+
   it("keeps overlapping Meteor Swarm centers to one save and one combined concentration check", () => {
     const caster = { ...character, className: "wizard" as const, level: 17, playerId: "owner", hp: 200, maxHp: 200 };
     const combat = startCombat({ characters: [caster], monsters: [{ kind: "ogre", count: 1 }],

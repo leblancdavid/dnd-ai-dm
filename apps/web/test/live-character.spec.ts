@@ -1370,7 +1370,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 });
 }
 
-async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock" | "rogue" | "ranger",
+async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock" | "rogue" | "ranger" | "wizard",
   setup: (combat: NonNullable<TableState["combat"]>, hero: Character, allies: Character[]) => void, xp = className === "monk" ? 225000 : 300,
   monster: "ogre" | "bandit" | "giant_constrictor_snake" | "cult_fanatic" | "acolyte" | "mage" | "young_black_dragon" = "ogre", withAlly = false,
   clericSpell = "guiding_bolt") {
@@ -1402,7 +1402,7 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   if (className === "cleric") await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, {
     headers: playerHeaders, data: { spells: [clericSpell] },
   }));
-  else if (className !== "warlock" && (className !== "paladin" || xp >= 355000)) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
+  else if (className !== "warlock" && className !== "wizard" && (className !== "paladin" || xp >= 355000)) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
     headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion", rogue: "thief", ranger: "hunter" }[className] },
   }));
   await json(await request.post("/api/table/combat/start", {
@@ -1535,6 +1535,27 @@ test(`a monster's initial ${spell} save stays on its turn through reload`, async
   expect(after.combatants[after.turnIndex].inspiration).toBeUndefined();
   const slots = after.combatants.find(entry => entry.kind === "monster")!.monsterSlotsUsed;
   expect(slots ?? []).toEqual(monster === "acolyte" ? [] : [0, 1]);
+});
+
+test("a level 3 evoker can spare a nearby ally from Shatter", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "wizard", (combat, hero) => {
+    hero.supplies = { ...hero.supplies!, evocationSchool: true };
+    hero.preparedSpells = ["shatter"];
+    combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
+      paths: [{ from: "near", to: "far", feet: 30 }] };
+    for (const actor of combat.combatants) actor.zoneId = actor.id === hero.id ? "near" : "far";
+  }, 900, "ogre", true);
+  const before = await state();
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Spells", exact: true }).click();
+  await actions.getByRole("combobox", { name: "Spell", exact: true }).selectOption("shatter");
+  await actions.getByRole("combobox", { name: "Center zone" }).selectOption("far");
+  await actions.getByRole("checkbox", { name: "Protect Rio" }).check();
+  await actions.getByRole("button", { name: "Cast spell", exact: true }).click();
+  await expect.poll(async () => (await state()).characters.find(hero => hero.name === "Ada")?.slotsUsed[1]).toBe(1);
+  const after = await state();
+  expect(after.combat!.combatants.find(actor => actor.name === "Rio")?.hp).toBe(before.combat!.combatants.find(actor => actor.name === "Rio")?.hp);
+  expect(after.combat!.combatants.find(actor => actor.kind === "monster")!.hp).toBeLessThan(before.combat!.combatants.find(actor => actor.kind === "monster")!.hp);
 });
 
 test("a cleric caught in their own Flame Strike can reload before saving without spending another slot", async ({ page, request }) => {

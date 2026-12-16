@@ -78,7 +78,7 @@ import {
   prismaticBarrier,
   antimagicAt,
 } from "./encounter-layout";
-import { SPELLS, areaUpcastDamageTypes, counterspellSlots, spellAreaDamageExpressions, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll, spellInterruptionCheck, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesZones, spendSpellSlot, type Spell } from "./spells";
+import { SPELLS, areaUpcastDamageTypes, counterspellSlots, sculptSpellLimit, spellAreaDamageExpressions, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll, spellInterruptionCheck, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesZones, spendSpellSlot, type Spell } from "./spells";
 import { monsterSpellOptions, monsterSlotsAfterCast, type MonsterSpellChoice } from "./monster-spells";
 import { beginEffectSave, breakInvisibility, clearCombatConditions, combatConditions, hasWakeableSleep, inflictMonsterAilment, reconcileSpellConditions, renewHeroism, resolveEndTurnConditionSaves, validSaveFace, wakeCreature, type ConditionSave } from "./spell-conditions";
 import { applyDeathSaveRoll, damageHero, deathSaveRoll, healingBlocked, healHero, isDying, lifeAtZero } from "./vitality";
@@ -3102,10 +3102,25 @@ function burstGeometry(state: CombatState, actor: Combatant, spell: Spell, origi
   return { origin, targets, centerFor };
 }
 
+export function sculptSpellTargets(state: CombatState, source: Combatant, spell: Spell, originId: string, slotLevel: number, placement?: AreaPlacement) {
+  const geometry = burstGeometry(state, source, spell, originId, slotLevel, undefined, placement);
+  return geometry ? [...geometry.targets.values()].filter(target => target.id !== source.id && canSeeCombatant(state, source, target)) : [];
+}
+
+function validSculptedIds(state: CombatState, caster: Character, source: Combatant, spell: Spell, slotLevel: number,
+  targets: Map<string, Combatant>, sculptedIds?: string[]) {
+  return !sculptedIds || (sculptedIds.length <= sculptSpellLimit(caster, spell, slotLevel) &&
+    new Set(sculptedIds).size === sculptedIds.length && sculptedIds.every(id => {
+      const target = targets.get(id);
+      return target && id !== source.id && canSeeCombatant(state, source, target);
+    }));
+}
+
 function resolveSpellArea(
   state: CombatState, actor: Combatant, spell: Spell, originId: string, casterLevel: number, castLevel: number, dc: number,
   saveModifier: (target: Combatant, ability: Ability) => number, rng: Rng, upcastDamageType?: DamageType, difficulty?: CampaignDifficulty,
   placement?: AreaPlacement, saved?: { damageParts: { type: DamageType; roll: Roll }[]; completed: MonsterAreaCast["completed"] },
+  sculptedIds?: string[],
 ) {
   const ability = spell.saveAbility;
   if (!ability) return null;
@@ -3117,7 +3132,7 @@ function resolveSpellArea(
   if (!damageParts.length) return null;
   const damageTotal = damageParts.reduce((total, { roll }) => total + roll.total, 0);
   const damageType = damageParts.some(({ type }) => type === "poison") ? "poison" : spell.damageType;
-  const saves = [...targets.values()].map((target, index) => {
+  const saves = [...targets.values()].filter(target => !sculptedIds?.includes(target.id)).map((target, index) => {
     const center = centerFor(target);
     const modifier = saveModifier(target, ability);
     const face = saved?.completed[index];
@@ -5220,18 +5235,20 @@ function burstCheck(state: CombatState, source: Combatant, actor: Combatant, spe
 
 export function resolvePlayerBurst(state: CombatState, caster: Character, spell: Spell, originId: string, slotLevel: number,
   modifier: HeroSaveModifier, rng: Rng = defaultRng, upcastDamageType?: DamageType, placement?: AreaPlacement,
-  findHero?: DamageReactionOffer["findHero"], saved?: BurstCast) {
+  findHero?: DamageReactionOffer["findHero"], saved?: BurstCast, sculptedIds = saved?.sculptedIds) {
   const source = currentCombatant(state);
   const dc = spellSaveDC(caster);
   if (!state.active || source?.id !== caster.id || dc === null || !spell.saveAbility) return null;
   const geometry = burstGeometry(state, source, spell, originId, slotLevel, upcastDamageType, placement);
-  if (!geometry) return null;
-  if (!saved && (!findHero || spell.concentration || ![...geometry.targets.values()].some(t => t.kind === "pc"))) {
-    const area = resolveSpellBurst(state, caster, spell, originId, slotLevel, modifier, rng, upcastDamageType, placement);
+  if (!geometry || !validSculptedIds(state, caster, source, spell, slotLevel, geometry.targets, sculptedIds)) return null;
+  const targets = [...geometry.targets.values()].filter(target => !sculptedIds?.includes(target.id));
+  if (!saved && (!findHero || spell.concentration || !targets.some(t => t.kind === "pc"))) {
+    const area = resolveSpellArea(state, source, spell, originId, caster.level, slotLevel, dc, modifier, rng,
+      upcastDamageType, undefined, placement, undefined, sculptedIds);
     return area && { area, log: null };
   }
   const cast: BurstCast = saved ?? { kind: "burst", sourceId: caster.id, spell: spell.key, originId, slotLevel,
-    upcastDamageType, additionalZones: placement?.additionalZones, targets: [...geometry.targets.keys()], completed: [],
+    upcastDamageType, additionalZones: placement?.additionalZones, targets: targets.map(target => target.id), completed: [], sculptedIds,
     dice: spellAreaDamageExpressions(spell, caster.level, slotLevel, upcastDamageType).map(part => rollExpression(part.expression, rng).rolls) };
   const damageParts = storedAreaDamage(cast, caster.level);
   if (!damageParts) return null;
@@ -5239,7 +5256,7 @@ export function resolvePlayerBurst(state: CombatState, caster: Character, spell:
     burstCheck(state, source, actor, spell, geometry.centerFor(actor), dc, modifier, damageParts));
   if (saves.waiting) return { waiting: saves.waiting.state };
   const area = resolveSpellArea(state, source, spell, originId, caster.level, slotLevel, dc, modifier, rng,
-    upcastDamageType, undefined, placement, { damageParts, completed: saves.completed });
+    upcastDamageType, undefined, placement, { damageParts, completed: saves.completed }, sculptedIds);
   if (!area) return null;
   const focus = checkGroupFocus(area.state, heroDamageHits(state, area.results), 0, rng, findHero, caster.id, cast);
   return { area: { ...area, state: focus.state }, log: focus.log };
@@ -5353,8 +5370,9 @@ export function pendingPlayerBurst(state: CombatState, prompt: SavePrompt, hero:
   }
   const geometry = burstGeometry(state, source, spell, cast.originId, cast.slotLevel, cast.upcastDamageType, burstPlacement(cast));
   const parts = storedAreaDamage(cast, caster.level);
-  if (!geometry || !parts || geometry.targets.size !== cast.targets.length ||
-    [...geometry.targets.keys()].some((id, i) => id !== cast.targets[i]) ||
+  if (!geometry || !parts || !validSculptedIds(state, caster, source, spell, cast.slotLevel, geometry.targets, cast.sculptedIds)) return null;
+  const targets = [...geometry.targets.keys()].filter(id => !cast.sculptedIds?.includes(id));
+  if (targets.length !== cast.targets.length || targets.some((id, i) => id !== cast.targets[i]) ||
     cast.completed.some((face, i) => automaticallyFailsCombatSave(geometry.targets.get(cast.targets[i])!, prompt.ability)
       ? face !== null : !face || !validSaveFace(face) || face.total !== face.natural + face.modifier)) return null;
   return burstCheck(state, source, actor, spell, geometry.centerFor(actor), prompt.dc,

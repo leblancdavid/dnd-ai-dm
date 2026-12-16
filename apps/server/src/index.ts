@@ -266,6 +266,7 @@ import {
   stabilizeHero,
   spendHealersKit,
   useSupplies,
+  spellCopyCost,
   changeCoins,
   useFlexibleCasting,
   validateEncounterSurprise,
@@ -7179,7 +7180,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           slotLevel: input.slotLevel,
           ...(input.kind === "area-spell" ? { zoneId: input.zoneId, upcastDamageType: input.upcastDamageType,
             companionId: input.companionId, additionalLightZones: input.additionalLightZones, minorIllusion: input.minorIllusion,
-              exemptIds: input.exemptIds, guardianDamageType: input.guardianDamageType, areaPlacement: input.areaPlacement,
+               exemptIds: input.exemptIds, guardianDamageType: input.guardianDamageType, areaPlacement: input.areaPlacement, sculptedIds: input.sculptedIds,
               componentsConfirmed: input.componentsConfirmed }
               : input.kind === "multi-spell" ? { targetIds: input.targetIds, zoneId: input.zoneId, condition: input.condition, control: input.control,
                 componentsConfirmed: input.componentsConfirmed }
@@ -7288,7 +7289,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   }
   const result = useSupplies(character, input, undefined, joining?.song && leader ? leader : undefined);
   if (!result.ok) return reply.code(409).send({ error: result.error });
-  const minutes = input.kind === "copy-spell" ? 120 * SPELLS[input.spell].level
+  const minutes = input.kind === "copy-spell" ? spellCopyCost(character, SPELLS[input.spell]).minutes
     : rest && !joining ? 60 : input.kind === "recover-ammunition" || input.kind === "eldritch-master" ? 1 : 0;
   if (minutes) {
     const advance = applyProgressCommand(play, { kind: "advance-time", revision: campaignProgress(play).revision, minutes }, []);

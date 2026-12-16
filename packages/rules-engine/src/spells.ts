@@ -2503,6 +2503,22 @@ export function landCircleFor(character: Pick<SpellPreparer, "className" | "leve
   return character.className === "druid" && character.level >= 2 ? character.supplies?.landCircle : undefined;
 }
 
+export function canChooseEvocationSchool(character: Pick<Character, "className" | "level" | "supplies">): boolean {
+  return character.className === "wizard" && character.level >= 2 && !character.supplies?.evocationSchool;
+}
+
+export function spellCopyCost(character: Pick<Character, "className" | "supplies">, spell: Spell) {
+  const scale = character.className === "wizard" && character.supplies?.evocationSchool && spell.school === "evocation" ? 1 : 2;
+  return { copper: 2500 * scale * spell.level, minutes: 60 * scale * spell.level };
+}
+
+export function sculptSpellLimit(character: Pick<Character, "className" | "level" | "supplies">, spell: Spell, slotLevel: number): number {
+  return character.className === "wizard" && character.level >= 2 && character.supplies?.evocationSchool &&
+    spell.school === "evocation" && spell.resolution === "save" && spell.halfOnSave && spellUsesZones(spell) &&
+    spell.duration.toLowerCase() === "instantaneous" && spell.key !== "prismatic_spray" && slotLevel >= spell.level
+    ? slotLevel + 1 : 0;
+}
+
 export function classCantripOptions(character: SpellPreparer) {
   const bonus = landCircleFor(character)?.cantrip;
   const tome = pactTomeCantrips(character);
