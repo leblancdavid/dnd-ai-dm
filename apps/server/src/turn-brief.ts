@@ -6,7 +6,7 @@ import { characterSpells } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
 import { availableRoutes, openAction, pendingBattlePuzzle, settledPuzzles, superseded } from "./story-state";
-import { climaxArea, directorBrief, localContacts } from "./story-director";
+import { climaxArea, directorBrief, localContacts, puzzleLead } from "./story-director";
 import { command, interpret, matchesAction } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { clauses, interactions, transfer } from "./story-operations";
@@ -89,7 +89,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const active = atClimax
     ? routes.find(r => actions.some(a => r.objective && matchesAction(a.text,r.objective.commands))) : undefined;
   const priorArea = memory?.scenes.find(s => visible(s.witnesses))?.location;
-  const pressure = battleWon === false && atClimax
+  const pressure = battleWon === false && atClimax && !prerequisite
     ? plan.mainStory.climax?.requiredBattle : undefined;
   const settledHere = resolved.some(i => plan.preparation?.puzzles[i]?.areaId === view.areaId);
   // Supply the authored finding for a descriptive request without treating
@@ -112,6 +112,9 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     a.witnesses && visible(a.witnesses) && !openAction(a) && !superseded(memory,a.evidence) &&
     /^(?:ask|talk|speak|tell|negotiate|discuss)$/.test(interpret(a.intent).verb))
     .slice(0,3).map(a => ({topic:a.intent.slice(0,100),answer:a.evidence}));
+  const source = puzzles?.length === 1 && actions.length ? puzzleLead(plan,puzzles[0].index,memory,view) : undefined;
+  const exchanges = pressure && memory?.actions?.filter(a => a.location === view.location && a.witnesses &&
+    visible(a.witnesses) && !submitted.has(a.actionId) && a.evidence && !superseded(memory,a.evidence)).slice(0,3);
   return [
     "## Private turn brief",
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
@@ -127,13 +130,17 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
       alreadyDiscussed: topics?.length && /^(ask|speak|talk|offer|tell|negotiate|discuss)$/.test(interpret(submissions).verb)
         ? {topics, followUp:"Build on the last answer. If nothing changed, identify who can help or what evidence would change their mind. A belief may be wrong."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
+      availableLead: source && {...source, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
       pressure: pressure && { opposition: pressure.opposition, escalation: pressure.escalation,
-        direction: "Show the foe doing something specific to contest this action, without deciding a combat result. Show an opening or tradeoff." },
+        decision:plan.mainStory.climax?.decision, leverage:pressure.leverage,
+        direction: exchanges && exchanges.length >= 2
+          ? "Answer now. Honor earned cooperation and state its limit. Never suggest an invented prerequisite could change a fixed refusal. If delayed, show the prepared escalation once. Offer a concrete way to confront the opposition or withdraw; never decide for them."
+          : "Show the foe contesting this action and the immediate tradeoff. Allow preparation or withdrawal without deciding a combat result." },
       momentum: memory?.pace?.some(p => visible(p.witnesses) && p.streak >= 2)
         ? "Use a witnessed discovery now. Let someone act on it. Offer a route or immediate choice rather than another interview." : undefined,
       arrival: (!recalled?.scene || returning) && area?.arrivals ? area.arrivals[arrival] : undefined,
-      dramaticPurpose: settledHere ? undefined : compact ? area?.scene?.goal : area?.scene,
+      dramaticPurpose: settledHere || atClimax && prerequisite ? undefined : compact ? area?.scene?.goal : area?.scene,
       localAgendas: plan.npcs.flatMap(({ areaId, agenda }, npc) =>
         area && areaId === area.id && agenda && (!compact || /^(?:ask|offer|tell|speak|talk)/i.test(submissions)) ? [{ npc, ...agenda }] : []),
       requiredBattle: battleWon === undefined ? undefined : battleWon
@@ -183,6 +190,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   const text = recent.toLowerCase();
   for (const area of plan.areas) if (text.includes(area.name.toLowerCase())) focus.add(area.id);
   const settled = settledPuzzles(memory, progress);
+  const waiting = pendingBattlePuzzle(plan,settled);
   const prep = plan.preparation;
   return {
     ...plan,
@@ -191,10 +199,12 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
       focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc, conversation: areaId === local?.id ? conversation : undefined } : { areaId, name, role }),
     mainStory: {
       ...plan.mainStory,
+      ...(waiting && {climax:undefined}),
       milestones: plan.mainStory.milestones.map((item, i) =>
         i === act || focus.has(item.areaId) ? item : { areaId: item.areaId, objective: item.objective }),
     },
-    encounters: plan.encounters.map((item, i) => item.areaId === local?.id
+    encounters: plan.encounters.map((item, i) => waiting && i === plan.mainStory.climax?.encounterIndex
+      ? {areaId:item.areaId,waitingFor:waiting.title} : item.areaId === local?.id
       ? encounters[i] : { areaId: item.areaId, kind: item.kind, objective: item.objective, trigger: item.prep?.trigger,
         monsterKeys: i === plan.mainStory.climax?.encounterIndex ? (encounters[i] as typeof item)?.monsterKeys : undefined }),
     sideStories: plan.sideStories.filter(({ areaId }) => focus.has(areaId)),

@@ -94,8 +94,10 @@ export function pendingBattlePuzzle(plan:CampaignPlan, settled:Set<number>) {
   if (index === undefined) {
     const trigger = plan.encounters[climax.encounterIndex]?.prep?.trigger ?? "";
     const candidates = puzzles.flatMap((p,i) => {
-      const named = keyOf(trigger).startsWith(`after ${keyOf(p.title)} is solved or bypassed`);
-      const signal = /^after the signal is committed or the runner returns\b/i.test(trigger) &&
+      const subject = keyOf(trigger).replace(/^(after|once) /,"");
+      const named = /^(after|once) /i.test(trigger) && [""," mechanism"].some(suffix =>
+        subject.startsWith(`${keyOf(p.title)}${suffix} is solved or bypassed`));
+      const signal = /^(after|once) the signal is committed or the runner returns\b/i.test(trigger) &&
         p.mechanics?.moves?.some(m => m.effect === "bypass" && /^send (the )?runner$/i.test(m.action)) &&
         /\bsignal\b/i.test(p.mechanics.orientation ?? "");
       return named || signal ? [i] : [];
@@ -113,6 +115,25 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
     (discovery === undefined || ["discovery", "climax", "resolved"].includes(stages[discovery] ?? "")) &&
     (puzzle === undefined || puzzles.has(puzzle)) &&
     (blockedByEvent === undefined || !memory?.developments?.some(({ index }) => index === blockedByEvent)));
+}
+
+/** Present the authored tradeoffs, not an outcome. Conditional and private
+ * routes need the narrator's audience-specific treatment. */
+export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefined, stages:(StoryStage|null)[],
+  progress:Pick<CampaignProgress,"currentAreaId"|"exploration">, won:boolean) {
+  if (!won || !plan.mainStory.climax?.requiredBattle || progress.currentAreaId !== climaxArea(plan) ||
+      memory?.finale || stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
+      stages.slice(0,-1).some(s => s !== "resolved")) return;
+  const routes = availableRoutes(plan,memory,stages,progress);
+  if (routes?.length !== 2 || routes.some(r => r.discovery !== undefined || r.puzzle !== undefined ||
+      !r.objective?.explanation || superseded(memory,r.objective.explanation))) return;
+  const suggestions = routes.map(r => r.objective!.commands[0]);
+  if (suggestions.some(s => !s || s.length > 160 || routes.filter(r => matchesAction(s,r.objective!.commands)).length !== 1)) return;
+  const explanations = routes.map(r => r.objective!.explanation!.trim()
+    .replace(/^After defeating the (?:opposition|defenders), ([a-z])/,(_,letter:string) => letter.toUpperCase()));
+  const question = `One option: ${explanations[0]} The other: ${explanations[1]} Which approach do you take?`;
+  if (question.length > 500 || unverifiedEnding(question)) return;
+  return {playerId:null,question,suggestions,suggestionChecks:[null,null]};
 }
 
 /** Gate the result when spoken, before it can become a fact or be banked for a later checkpoint. */

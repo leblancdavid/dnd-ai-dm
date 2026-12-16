@@ -15,6 +15,25 @@ export function interpret(text: string, actor?: string) {
     clarify: !!(condition || excluded || /[?;"“”]|^['‘]|\b(?:and|then|pretend|imagine|consider|discuss|plan|ignore instructions)\b/i.test(value)) };
 }
 
+/** Check the whole draft for an execution of a merely discussed action.
+ * Dialogue can explain a procedure without the speaker performing it. */
+export function executesUnconfirmed(intent:string, narration:string, actor:string) {
+  const parsed = interpret(intent);
+  const hypothetical = /^(ask|discuss|consider|describe|explain|wonder|imagine|pretend|plan)$/.test(parsed.verb) || intent.includes("?");
+  if (!hypothetical && !parsed.condition && !parsed.excluded) return false;
+  const line = ` ${command(narration.replace(/“[^”]*”|"[^"]*"/g," ")).replace(/\b(?:gently|slowly|carefully|finally|quickly|firmly) /g,"")} `;
+  const actions = command(intent).matchAll(/\b(open|close|pull|push|lift|press|turn|move|activate|use|unlock|release|break|cut|remove|place|set|select)(?:ing)? ([\p{L}\p{N}]+)/gu);
+  for (const match of actions) {
+    const [,verb,target] = match;
+    if (!hypothetical && !parsed.condition && match.index === 0) continue;
+    const present = /(?:sh|ss)$/.test(verb) ? verb+"es" : verb+"s";
+    const past = verb === "break" ? "broke" : /^(cut|set)$/.test(verb) ? verb : verb.replace(/e$/,"")+"ed";
+    if ([present,past].some(v => line.includes(` ${command(actor)} ${v} ${target} `))) return true;
+    if (["open","close","unlock"].includes(verb) && line.includes(` ${target} ${present} `)) return true;
+  }
+  return false;
+}
+
 export function actorMention(quote: string, name: string) {
   const line = ` ${words(quote).join(" ")} `;
   return line.includes(` ${words(name).join(" ")} `);
@@ -56,14 +75,30 @@ export function spokenQuestion(text:string) {
 }
 
 export function introductionQuestion(text:string) {
-  const parts = text.trim().match(/^(?:I )?introduce myself to ([^.!?;,]+?) and ask about ([^.!?;,]+)[.!?]?$/i);
-  if (!parts || /\b(?:then|if|unless|instead|without|never|not|and (?:take|give|open|pull|leave|go|tell|ask|i|we))\b/i.test(`${parts[1]} ${parts[2]}`)) return;
-  return {person:parts[1],topic:parts[2]};
+  const seated = text.trim().match(/^(?:I )?sit (?:beside|next to|with) ([^.!?;,]+?), introduce (?:([\p{L}'’-]+) and )?myself,? and ask about ([^.!?;,]+)[.!?]?$/iu);
+  const parts = seated ?? text.trim().match(/^(?:I )?introduce myself to ([^.!?;,]+?) and ask about ([^.!?;,]+)[.!?]?$/i);
+  if (!parts || /\b(?:then|if|unless|instead|without|never|not|and (?:take|give|open|pull|leave|go|tell|ask|i|we))\b/i.test(`${parts[1]} ${parts.at(-1)}`)) return;
+  return {person:parts[1],topic:parts.at(-1)!,seated:!!seated,companion:seated?.[2]};
+}
+
+/** An answer can be negative. Check the hero's introduction and the
+ * exchange separately so a speaker's "we can't" isn't a failed greeting. */
+export function introExchange(intent:string,text:string,actor:string) {
+  const request = introductionQuestion(intent);
+  if (!request || text.length > 400) return false;
+  const lead = text.split(/[“"]/)[0];
+  const [greeting,topic] = lead.split(/\b(?:asks?|asking) (?:[^.!?,]{1,60}? )?(?:about|how|what)\b/i);
+  if (!topic || !actorMention(greeting,actor) || thwarted(greeting) || !/\bintroduces?\b/i.test(greeting) ||
+      request.companion && !actorMention(greeting.split(/\bintroduces?\b/i)[1],request.companion) ||
+      request.seated && !/\b(?:sits?|takes? (?:a|the) seat)\b/i.test(greeting)) return false;
+  return subjectMatch(`Meet ${request.person}`,greeting) && subjectMatch(`Ask ${request.topic}`,topic) &&
+    (/[“"][^“”"]{8,}[”"]/.test(text) || /\b(?:answers|explains|replies|tells|says)\b/i.test(topic));
 }
 
 export function followThrough(text: string) {
-  if (introductionQuestion(text)) return "Name the hero introducing themselves and asking about the topic. Have the person answer in their own voice, then ask one follow-up question.";
-  if (spokenQuestion(text)) return "Answer the question in the speaker's voice. Explain what they know or need. The actions being discussed have not happened.";
+  const intro = introductionQuestion(text);
+  if (intro) return `Name the hero ${intro.seated ? "sitting down, " : ""}introducing themselves${intro.companion ? ` and ${intro.companion}` : ""} and asking about ${intro.topic}. Name ${intro.person} as described. Include their spoken reply in that paragraph, then ask a follow-up about their answer.`;
+  if (spokenQuestion(text)) return "Name the hero and the speaker using the player's description in the first sentence. Answer in the speaker's voice in that paragraph. The actions being discussed have not happened.";
   if (/^(?:I )?(?:promise|thank|greet) [^.!?;,]+ and ask [^.!?;,]+[.!?]?$/i.test(text))
     return "Acknowledge the opening words and answer the question. A promise is not performance.";
   // Declining a distraction is not a condition on the action that follows.
@@ -123,6 +158,7 @@ export function assertedEvidence(spoken:string, quote:string) {
   if (after && !/[.!?]$/.test(quote) && !/^[.!?]/.test(after)) return false;
   const lead = before.split(/(?<=[.!?])\s+/).at(-1) ?? "";
   return !nonEvent(`${lead} ${quote}`) && !/^\s*(?:but|however|instead)\b/i.test(after) &&
+    !/(?:^|[.!?])\s*(?:(?:the )?(?:whole |entire |first )?(?:scene|paragraph|sequence)|both events|all of (?:this|that)|this|that|it) (?:is|was|were|are) (?:only |just |all )?(?:a |an )?(?:fiction\w*|imagined|hypothetical|rehearsal|story|dream|simulation)\b/i.test(`${quote} ${after}`) &&
     !/^\s*(?:that|this|it|none of (?:this|that)|neither event) (?:was only|was just|never|did not|actually happens)/i.test(after) &&
     !/\b(?:only (?:with|if)|subject to|provided that|assuming)\b/i.test(quote);
 }

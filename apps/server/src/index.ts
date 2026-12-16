@@ -344,7 +344,7 @@ import { roundBrief } from "./turn-brief";
 import { availableCover, challengeId, heroStatus, saveBenefits } from "./story-benefits";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
+import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, resumeOperation } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record } from "./story-director";
 import { env } from "./env";
@@ -2207,6 +2207,10 @@ async function runTurnChain(
       recordStoryCheckpoint,
       recordCharacterKnowledge,
       tools: buildTools(context, (input, handoff, story) => {
+        if (aftermath && !currentScene && !handoff && !play.session.partyScenes?.length && !secretActions.length &&
+            play.plan && storyStages && input.playerId === null && !input.responders && !input.suggestionAudiences) {
+          input = victoryDecision(play.plan,play.narrative,storyStages,progress,battleWon) ?? input;
+        }
         if (move) {
           if (!storyNarration(draftText).join(" ").includes(move.quote)) return `First narrate the recorded response: ${move.quote}`;
           if (story?.puzzle && (story.puzzle.index !== move.index || story.puzzle.kind !== move.kind))
@@ -2700,6 +2704,8 @@ async function runTurnChain(
       (returningToStory || answeredDecision || skillRound) && narration.length && !getCombat(campaignId)?.active) {
       const nextScene = nextScenes?.[0];
       const promptPlay = { ...play, session: { ...(scenePlay?.session ?? play.session) } };
+      const choice = returningToStory && !nextScene && !secretActions.length && play.plan && storyStages &&
+        victoryDecision(play.plan,nextMemory ?? play.narrative,storyStages,updatedProgress ?? progress,battleWon);
       const { ask_player } = buildTools(context, (input) => {
         if (input.playerId !== null || input.responders || (input.scene && input.scene !== nextScene?.location)) {
           return "Ask one shared question for the heroes in the current scene.";
@@ -2712,7 +2718,9 @@ async function runTurnChain(
         return null;
       });
       try {
-        await runDmTurn({
+        if (choice && openDecision(promptPlay,choice,players) && !repeatsAnsweredDecision(answeredDecision,promptPlay.session.decision!))
+          stagedDecision = choice;
+        else await runDmTurn({
           ...turn,
           memory: nextMemory ?? play.narrative,
           scene: nextScene,

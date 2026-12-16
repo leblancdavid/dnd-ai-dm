@@ -137,6 +137,21 @@ test("a prepared inspection and eligible post-battle command open validated deci
     if (text.startsWith("Lift")) assert.equal(memory.mechanisms?.[0].setting,undefined);
   }
   assert.equal(memory.mechanisms?.[0].outcome,"solved");
+  memory = emptyMemory();
+  draft = "";
+  view.areaId = "inn";
+  view.location = plan.areas.find(a => a.id === view.areaId)!.name;
+  puzzle.clues = "The ledger says the garden comes before waste. Mara recalls that the village socket is not last. Both sources are freely accessible.";
+  puzzle.mechanics!.proof!.evidence = puzzle.clues;
+  actions[0].text = "Ask Mara about the village socket.";
+  const reply = await runDmTurn({context,history:[],plan,tools,memory,localCheck:true,skillActions:actions,
+    progress:{currentAreaId:"inn",quests:[],revision:4,areas:[],paths:[],elapsedMinutes:10,exploration:[]},
+    onRequest:() => assert.fail("Unexpected provider request"),
+    onEvent:e => { if (e.type === "text") draft += e.value; }});
+  assert.equal(reply.promptRejected,false);
+  assert.match(reply.text,/village socket is not last/);
+  assert.doesNotMatch(reply.text,/garden|waste/);
+  assert.equal(memory.mechanisms?.length ?? 0,0);
 });
 
 test("the turn brief respects puzzle progress and the current group's location", () => {
