@@ -1,4 +1,4 @@
-import { EXPLORATION_LABELS, isNarrationStatusHeading, storyNarrationParts, type Character, type ToolEvent } from "@dnd/shared";
+import { EXPLORATION_LABELS, isNarrationStatusHeading, storyNamePattern, storyNarrationParts, type CampaignPlan, type Character, type ToolEvent } from "@dnd/shared";
 
 export const openingHookSeparator = "\n\n**The story begins**\n\n";
 const openingPartySeparator = "\n\n**The party**\n\n";
@@ -46,6 +46,27 @@ const legacyJournalHeadings = new Set(Object.values(EXPLORATION_LABELS));
 
 export function storyNarration(content: string): string[] {
   return storyNarrationParts(content).map(({ text }) => text);
+}
+
+export function draftNarration(content: string): string[] {
+  const complete = storyNarration(content.slice(0, content.lastIndexOf("\n") + 1));
+  if (complete.length) return complete;
+  // Do not synthesize a partial word/markdown link or a still-growing sentence.
+  const parts = storyNarration(content);
+  return parts.length > 1 && !content.includes("[") && !content.includes("`") ? parts.slice(0, 1) : [];
+}
+
+/** Pronunciation substitutions are audio-only; the visible story keeps the exact spelling. */
+export function spokenNames(text: string, plan: CampaignPlan | null): string {
+  if (!plan) return text;
+  const names = new Map<string, string>();
+  for (const { name, pronunciation } of [...plan.areas, ...plan.npcs]) {
+    if (pronunciation && /^[\p{L}\p{M} '’-]+$/u.test(pronunciation)) {
+      names.set(name.toLowerCase().replace(/\s+/g, " "), pronunciation);
+    }
+  }
+  return names.size ? text.replace(storyNamePattern([...names.keys()]), (name) =>
+    names.get(name.toLowerCase().replace(/\s+/g, " ")) ?? name) : text;
 }
 
 /** Older saves have no spoken content field. Skip complete legacy recap and status entries. */

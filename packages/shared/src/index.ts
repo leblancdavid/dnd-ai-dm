@@ -1216,6 +1216,8 @@ export const CombatTravelInputSchema = z.object({
 export type CombatTravelInput = z.infer<typeof CombatTravelInputSchema>;
 
 export interface CombatState {
+  /** Internal link to the prepared final encounter, preserved across combat saves. */
+  storyClimax?: true;
   active: boolean;
   round: number;
   turnIndex: number;

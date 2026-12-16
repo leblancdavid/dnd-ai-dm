@@ -8,6 +8,18 @@ The [New Campaign form](../apps/web/src/components/NewCampaign.tsx) starts with 
 
 [`generateScenario`](../apps/server/src/scenario.ts) sends the brief, length-specific scope, and party-size requirements alongside system instructions for writing a public introduction and opening and a complete private blueprint. The system instructions also supply the supported monster catalog. The server checks the structured output and can request one fresh draft with validation feedback before reporting an error. The campaign and pending opening are saved after generation succeeds. There is no separate creative seed today; repeated live requests with the same brief rely on model variation. [Mock mode](../apps/server/src/mock-scenario.ts) uses the fixed Drowned Lantern adventure for repeatable tests.
 
+### What the runtime narrator receives
+
+New plans include sensory details for each area, a portrayal for each NPC (speech, behavior, knowledge and motivation), and optional pronunciation spellings used only for speech. The narrator gets full preparation for the current area, its neighbors, the active milestone and recently mentioned places. A private `consult_scene` lookup handles detours. Older plans still load without these fields.
+
+The [scene notebook](../apps/server/src/story-memory.ts) saves short excerpts of public narration with the witnessing seats. `ask_player.story` carries updates alongside the next question: changed goals, dangers, facts, deferred actions, NPC reactions and puzzle evidence. `start_combat.puzzle` carries an immediate puzzle-to-combat transition. The server checks excerpts against the outgoing prose, keeps split groups' notes separate, and remaps seats on import. A missing multiplayer outcome gets one prose-only recovery attempt without repeating mechanical tools. Actor names are a fallback for attribution when structured outcomes are absent.
+
+For a required one-off battle, `start_combat` identifies the finale explicitly. Only an engine victory for that encounter unlocks successful completion. Ending combat manually, fleeing, or winning an earlier fight does not qualify. A genuine failure can still conclude the story. Previously completed saves retain their endings; older victories without an encounter marker cannot establish a new finale victory.
+
+New campaigns prepare two short hints per puzzle. `notice` draws attention to something the heroes can observe; `compare` helps them connect evidence or try a reversible test. The DM adapts one hint at a time when players need help. Older saves can still use their clues, solution and fallback.
+
+The server builds a [private turn brief](../apps/server/src/turn-brief.ts) from the current viewpoint, journal, milestone and puzzle records. It pairs submitted actions with their recorded checks and selects tools for the current phase, prepared spells and ongoing effects. This needs no extra model request. The brief is a reference: a prepared clue or encounter is not evidence that the heroes have found it. After a long fight, the DM also receives the last two public story beats outside combat if they have fallen out of recent history.
+
 ## Build the creative seed
 
 Treat the host's brief as the source of truth. Preserve any concrete details it sets, including an explicitly requested familiar trope. Use a versioned, hand-authored catalog to fill open creative slots. Each catalog entry should describe something the model can put into a scene.

@@ -1,7 +1,7 @@
 import type { ToolEvent } from "./index";
 
 const isEnemyId = (value: unknown) => typeof value === "string" && value.startsWith("monster_");
-const privateFields = new Set(["combat", "encounter", "added", "monsterKind", "targetAc", "defeatedXp", "defenders",
+const privateFields = new Set(["combat", "encounter", "storyClimax", "added", "monsterKind", "targetAc", "defeatedXp", "defenders",
   "auguryReading", "divinationReading", "communeSilent", "sendingDelivered", "influenceOutcome", "influence", "affectedNames", "truthBoundNames",
   "environmentOutcome", "demiplaneId", "planarOutcome", "planar", "chestState", "dreamStatus", "jarState", "recoveryOutcome",
   "auraSubjects", "geasViolationDay", "memoryCommitted", "sceneMagic", "sceneMagicState", "sceneMagicOutcome"]);

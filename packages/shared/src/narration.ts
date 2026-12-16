@@ -110,6 +110,19 @@ export function storyNarrationParts(content: string): { text: string; paragraph:
       if (/^(?:\*\*|__)[^.!?“”]+(?:\*\*|__):?$/.test(block)) continue;
 
       let remaining = text;
+      // A stable first clip can start playing while the rest of a long line is streaming.
+      // Require the next sentence to have started; never split a title or initial.
+      if (!parts.length) {
+        const boundary = /[.!?][”"’']?\s+(?=[“"‘']?\p{Lu})/gu;
+        for (const match of remaining.matchAll(boundary)) {
+          const end = match.index! + match[0].length;
+          if (end > 260) break;
+          if (end < 80 || /\b(?:Mr|Mrs|Ms|Dr|St|Sr|Jr|[A-Z])\.$/.test(remaining.slice(0, end).trimEnd())) continue;
+          parts.push({ text: remaining.slice(0, end).trimEnd(), paragraph });
+          remaining = remaining.slice(end);
+          break;
+        }
+      }
       while (remaining.length > 280) {
         const prefix = remaining.slice(0, 280);
         const sentenceBreak = [...prefix.matchAll(/[.!?][”"’']?\s/g)].at(-1)?.index;

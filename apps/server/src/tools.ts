@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { storyUpdateSchema, type StoryUpdate } from "./story-memory";
 import { combatantReadiness, MinorIllusionInputSchema } from "@dnd/shared";
 import {
   characterSupplies,
@@ -412,7 +413,7 @@ export function resolveSkillCheck(
 
 export function buildTools(
   ctx: ToolContext,
-  stageDecision?: (input: RequestDecisionInput, sceneHandoff?: string) => string | null,
+  stageDecision?: (input: RequestDecisionInput, sceneHandoff?: string, story?: StoryUpdate) => string | null,
   resolvingPartyDecision = false,
   options?: {
     combatParty?: () => Character[];
@@ -420,6 +421,8 @@ export function buildTools(
     manualInitiative?: boolean;
     preparedRosters?: readonly (readonly string[])[];
     climaxRosters?: readonly (readonly string[])[];
+    storyMemory?: boolean;
+    stagePuzzle?: (puzzle: NonNullable<StoryUpdate["puzzle"]>, leadIn: string) => string | null;
     redirectDisruptiveActions?: boolean;
     freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
@@ -598,7 +601,7 @@ export function buildTools(
         inputSchema: SkillCheckSchema.extend({
           characterId: z.string().describe("The submitted action's acting character ID."),
           changedCircumstances: z.string().trim().min(1).max(300).optional()
-            .describe("Only if this choice was planned as no-roll: the specific change in the fiction that now makes success uncertain and consequential."),
+            .describe("Explain the specific change in the fiction if the planned check, DC or no-roll ruling no longer fits."),
         }),
         execute: async ({ characterId, changedCircumstances, ...check }) => {
           if (ctx.combat?.active) return fail("Use the combat controls for combat checks.");
@@ -619,11 +622,12 @@ export function buildTools(
     ask_player: tool({
       description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions. Ground the question in what all recipients know. Use suggestionAudiences for options only some recipients can take, including recounting an experience or acting on a clue they haven't shared. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
       inputSchema: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
+        story: storyUpdateSchema.optional(),
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
           .describe("Only for a scheduled cut: brief narration from the incoming group's perspective, before its question."),
       }),
-      execute: async ({ sceneHandoff, ...input }) => {
+      execute: async ({ sceneHandoff, story, ...input }) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
         if (!stageDecision) return fail("No decision can be opened right now.");
         if (/^what do you do(?: next| now)?\??$/i.test(input.question)) {
@@ -631,7 +635,7 @@ export function buildTools(
         }
         if (!input.suggestions.length) return fail("Offer at least one concrete action grounded in what these heroes know and can do now.");
         if (input.suggestionChecks.length !== input.suggestions.length) return fail("Provide one suggestionChecks entry per suggestion.");
-        const error = stageDecision(input, sceneHandoff);
+        const error = stageDecision(input, sceneHandoff, options?.storyMemory ? story : undefined);
         return error ? fail(error) : ok("The table will wait for the requested answers.");
       },
     }),
@@ -772,6 +776,7 @@ export function buildTools(
         "Start combat and set up initiative. Write the opening scene in leadIn; it is shown before initiative. The table handles player rolls if enabled. Supply either monsters or a single reachable bystander. Set preparedRoster for a campaign blueprint fight whose numbers are still unrevealed, or fixedRoster for established opposition. Only call when no combat is active.",
       inputSchema: z.object({
         reason: z.string().describe("Why the fight starts, in one short phrase."),
+        puzzle: storyUpdateSchema.shape.puzzle,
         leadIn: z.string().trim().min(1).max(800).optional()
           .describe("Write one or two vivid read-aloud paragraphs before initiative. Anchor the scene with a sensory detail, show a visible foe's behavior and what brings the threat to a head, and make the immediate stakes clear. Stop on the verge of action. Do not narrate hits, undeclared hero actions, or hidden threats."),
         monsters: z.array(CombatMonsterSchema).min(1).optional().describe(
@@ -781,7 +786,7 @@ export function buildTools(
           .describe("Public name or familiar description of one reachable noncombatant; capitalize the first letter. Omit monsters and layout."),
         fixedRoster: z.boolean().optional().describe("Keep the supplied combatants exactly, even if the encounter is Deadly. Use for established opposition."),
         preparedRoster: z.boolean().optional().describe("Review the campaign blueprint roster against the actual party, trimming unnamed copies if needed. Never use with fixedRoster or a bystander."),
-        oneOffClimax: z.boolean().optional().describe("True for the unrevealed final battle of a one-off, including revised rosters. False for an earlier fight that uses the same roster. Omit for fixed rosters and bystanders."),
+        oneOffClimax: z.boolean().optional().describe("True only for the required one-off final battle, including fixed or revised rosters. False for earlier fights even with the same roster."),
          layout: EncounterPresetSchema.optional().describe("Optional positioned encounter layout."),
         approaches: CombatApproachesSchema.optional().describe(
           "For a split party, use exact scene names and estimate distance in feet along each usable route to the fight, including detours. Set aware true only if the heroes there could reasonably hear or see the fight or have already received a warning. Consider doors, walls, terrain, and the actual sound. Only alerted heroes get a travel choice each round.",
@@ -792,11 +797,11 @@ export function buildTools(
         ambushBy: AmbushSideSchema.optional()
           .describe("Roll Stealth against passive Perception when this whole side is attempting an ambush. Omit manual surprise."),
       }),
-      execute: async ({ reason, leadIn, monsters, bystander, layout, fixedRoster, preparedRoster, oneOffClimax, surprise, ambushBy, approaches }) => {
+      execute: async ({ reason, leadIn, puzzle, monsters, bystander, layout, fixedRoster, preparedRoster, oneOffClimax, surprise, ambushBy, approaches }) => {
         if (bystander ? monsters || layout : !monsters) {
           return fail("Choose either a single bystander without a layout or a monster roster.");
         }
-        if ((preparedRoster || oneOffClimax) && (fixedRoster || bystander)) return fail("A reviewed roster cannot also be fixed or contain a bystander.");
+        if ((preparedRoster && fixedRoster) || ((preparedRoster || oneOffClimax) && bystander)) return fail("A reviewed roster cannot also be fixed or contain a bystander.");
         if (bystander && options?.redirectDisruptiveActions) {
           return fail("The host has chosen to redirect attacks on bystanders. Leave the attempt unperformed and offer alternatives.");
         }
@@ -867,6 +872,13 @@ export function buildTools(
         if (surpriseError) return fail(surpriseError);
         const travel = prepareCombatTravel(options?.partyScenes?.(), ctx.party, approaches);
         if (travel.error) return fail(travel.error);
+        if (!bystander && oneOffClimax === undefined && climaxRosters.has(rosterKey)) {
+          return { ...fail("This roster matches the finale. Retry with oneOffClimax true for the required battle or false for a different encounter."), code: "encounter_replan" };
+        }
+        if (puzzle) {
+          const error = options?.stagePuzzle?.(puzzle, leadIn ?? "");
+          if (error) return fail(error);
+        }
         const initiative = startCombat({
           characters: combatParty,
           monsters: encounter.monsters,
@@ -876,7 +888,8 @@ export function buildTools(
           heroWards: ctx.heroWards?.(),
         });
         const ambush = ambushBy ? resolveAmbush(initiative, combatParty, ambushBy) : null;
-        const opening = { ...(ambush?.state ?? initiative), ...travel };
+        const opening = { ...(ambush?.state ?? initiative), ...travel,
+          ...(oneOffClimax && !bystander && options?.climaxRosters?.length && { storyClimax: true as const }) };
         const combat = ctx.deploySummons?.(opening) ?? opening;
         const recovery = combatParty.map(recoverOnInitiative).filter((entry) => entry !== null);
         ctx.saveCombat(combat, recovery.map(({ character }) => character));

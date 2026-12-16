@@ -6,6 +6,7 @@ export function playerCombat(combat: CombatState | null): CombatState | null {
   if (!combat) return null;
   return {
     ...combat,
+    storyClimax: undefined,
     travel: combat.travel?.filter(({ aware }) => aware),
     combatants: combat.combatants.map((fighter) => {
        if (partySide(fighter)) {

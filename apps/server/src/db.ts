@@ -750,9 +750,45 @@ export function getStoryPage(
   return { messages: page, olderCursor: rows.length > limit ? page[0]!.id : null };
 }
 
+/** Keep the narrative leading into a long fight available even beyond the story page. */
+export function getPublicStoryBeats(campaignId: string): ChatMessage[] {
+  const rows = db.prepare(
+    `SELECT ${messageColumns} FROM messages
+     WHERE campaign_id = ? AND private_to_json IS NULL AND role = 'assistant'
+       AND combat_turn_json IS NULL AND json_array_length(narration_json) > 0
+     ORDER BY created_at DESC, rowid DESC LIMIT 2`,
+  ).all(campaignId) as unknown as Row[];
+  return rows.reverse().map(rowToMessage);
+}
+
+/** Reserve room for the story even if a fight spans several transcript pages. */
+export function getRecapHistory(campaignId: string, since?: string): ChatMessage[] {
+  const rows = db.prepare(`SELECT ${messageColumns} FROM messages WHERE rowid IN (
+    SELECT seq FROM (SELECT rowid AS seq, combat_turn_json IS NOT NULL AS combat, row_number() OVER (
+      PARTITION BY combat_turn_json IS NOT NULL ORDER BY created_at DESC, rowid DESC
+    ) AS rank FROM messages WHERE campaign_id = ? AND private_to_json IS NULL
+      AND role = 'assistant' AND created_at >= ?
+      AND (combat_turn_json IS NULL OR json_array_length(narration_json) > 0
+           OR instr(tool_events_json, '"encounter_aftermath"') > 0)
+    ) WHERE rank <= CASE WHEN combat THEN 6 ELSE 44 END
+  ) ORDER BY created_at, rowid`)
+    .all(campaignId, since ?? "") as unknown as Row[];
+  return rows.map(rowToMessage);
+}
+
 export function getMessage(campaignId: string, id: string): ChatMessage | null {
   const row = db.prepare(`SELECT ${messageColumns} FROM messages WHERE id = ? AND campaign_id = ?`).get(id, campaignId) as Row | undefined;
   return row ? rowToMessage(row) : null;
+}
+
+export function wonStoryClimax(campaignId: string): boolean {
+  return !!db.prepare(`SELECT 1 FROM messages
+    WHERE campaign_id = ? AND role = 'assistant' AND private_to_json IS NULL
+      AND instr(tool_events_json, '"storyClimax"') > 0 AND EXISTS (
+      SELECT 1 FROM json_each(tool_events_json) WHERE json_extract(value, '$.name') = 'encounter_aftermath'
+        AND json_extract(value, '$.result.outcome') = 'victory'
+        AND json_extract(value, '$.result.storyClimax') = 1
+    ) LIMIT 1`).get(campaignId);
 }
 
 export function getLootMessages(campaignId: string): ChatMessage[] {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Combatant, CombatState } from "@dnd/shared";
-import { combatFalls } from "../src/combat-narration";
+import { combatFallback, combatFalls } from "../src/combat-narration";
 
 const hero: Combatant = {
   id: "hero", name: "Aster", kind: "pc", hp: 8, maxHp: 8, ac: 12, initiative: 10, conditions: [],
@@ -10,6 +10,14 @@ const foe: Combatant = {
   id: "foe", name: "Goblin", kind: "monster", hp: 5, maxHp: 5, ac: 12, initiative: 8, conditions: [],
 };
 const state = (...combatants: Combatant[]): CombatState => ({ active: true, round: 1, turnIndex: 0, combatants });
+
+test("fallback reports visible consequences without rolls, hidden opponents or invented deaths", () => {
+  const prose = combatFallback(state(hero, foe), state({ ...hero, hp: 0 }, foe),
+    ["Goblin attacks Aster: 19 vs AC 12 — hit for 8 damage."]);
+  assert.equal(prose, "Goblin hits Aster. Aster falls and needs help.");
+  const hidden = { ...foe, hiding: { from: [hero.id], stealth: 20 } };
+  assert.doesNotMatch(combatFallback(state(hero, hidden), state(hero, { ...hidden, hp: 0 }), []), /Goblin/);
+});
 
 test("narration distinguishes a hero going down from a later death and does not repeat either", () => {
   const down = { ...hero, hp: 0 };

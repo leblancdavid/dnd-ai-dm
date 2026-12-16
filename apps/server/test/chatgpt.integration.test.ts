@@ -8,6 +8,9 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { EventSourceParserStream } from "eventsource-parser/stream";
 import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, type CampaignCreationEvent, type Character, type SessionResponse, type TableEvent, type TableState } from "@dnd/shared";
 import { mockScenario } from "../src/mock-scenario";
+import { sceneBlueprint, turnBrief } from "../src/turn-brief";
+import { checkStoryUpdate, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
+import { draftNarration, spokenNames, storyNarration } from "../src/story-narration";
 
 const directory = mkdtempSync(path.join(tmpdir(), "lorekeeper-chatgpt-"));
 process.env.DM_MODE = "chatgpt";
@@ -21,7 +24,7 @@ process.env.DB_PATH = path.join(tmpdir(), `lorekeeper-chatgpt-${randomUUID()}.db
 process.env.LOCALAPPDATA = directory;
 process.env.PORT = "8787";
 const { app } = await import("../src/index");
-const { getCampaignPlay, insertMessage } = await import("../src/db");
+const { getCampaignPlay, insertMessage, wonStoryClimax } = await import("../src/db");
 const { env } = await import("../src/env");
 after(async () => {
   await app.close();
@@ -54,9 +57,110 @@ function events(...items: object[]) {
   });
 }
 
-test("requires skill challenges on generated acts while accepting existing prepared campaigns", () => {
+test("the turn brief respects puzzle progress and the current group's location", () => {
+  const plan = CampaignPlanSchema.parse({
+    ...mockScenario(brief).blueprint, ruleset: RULESET, length: brief.length,
+    partyRange: brief.partyRange, oneOffHours: brief.oneOffHours,
+  });
+  const puzzle = plan.preparation!.puzzles[0];
+  const progress = {
+    currentAreaId: puzzle.areaId, quests: [], revision: 1, areas: [], paths: [], elapsedMinutes: 0,
+    exploration: [], storyStages: [null],
+  };
+  const read = (text: string) => JSON.parse(text.split("\n").at(-1)!);
+  const initial = read(turnBrief(plan, progress));
+  assert.equal(initial.milestone.evidenceSource, plan.mainStory.milestones[0].clue?.discovery);
+  assert.equal(initial.localPuzzleReferences[0].title, puzzle.title);
+  assert.ok(!JSON.stringify(initial).includes(puzzle.solution));
+  const split = read(turnBrief(plan, progress, { location: "an uncharted beach", playerIds: ["p1"] }));
+  assert.equal(split.localPuzzleReferences, undefined);
+  const later = read(turnBrief(plan, { ...progress, storyStages: ["discovery"],
+    exploration: [{ kind: "puzzle", index: 0, areaId: puzzle.areaId, text: "Solved" }] }));
+  assert.equal(later.milestone.evidenceSource, undefined);
+  assert.deepEqual(later.resolvedPuzzleIndices, [0]);
+  assert.ok(!JSON.stringify(later).includes(puzzle.title));
+});
+
+test("puzzle investigations, failed approaches and alternate solutions survive a split without leaking clues", () => {
+  const plan = CampaignPlanSchema.parse({ ...mockScenario(brief).blueprint, ruleset: RULESET, length: brief.length,
+    partyRange: brief.partyRange, oneOffHours: brief.oneOffHours });
+  const view = { location: "Sluice", witnesses: ["a"] };
+  const clue = "The notch points upstream.";
+  const failed = "Pushing the gate alone leaves it locked.";
+  const progress = "The first pin lifts.";
+  const promise = "Mara promises to keep a boat ready.";
+  const update = { puzzle: { index: 0, kind: "clue" as const, quote: clue }, callback: { npc: 0, quote: promise } };
+  assert.match(checkStoryUpdate(update, clue, plan, undefined, view, [])!, /verbatim/);
+  assert.equal(checkStoryUpdate(update, `${clue} ${promise}`, plan, undefined, view, []), null);
+  let memory = rememberScene(undefined, view, `${clue} ${promise}`, update);
+  assert.deepEqual(memory.puzzles[0].attempts, []);
+  assert.equal(recallScene(memory, view).puzzles[0].stalled, false);
+  for (let i = 0; i < 2; i++) {
+    memory = rememberScene(memory, view, failed, { puzzle: { index: 0, kind: "test", quote: failed } });
+  }
+  assert.equal(recallScene(memory, view).puzzles[0].stalled, true);
+  memory = rememberScene(memory, view, failed, { puzzle: { index: 0, kind: "test", quote: failed, hint: "notice" } });
+  memory = rememberScene(memory, view, progress, { puzzle: { index: 0, kind: "progress", quote: progress } });
+  const notes = recallScene(memory, view);
+  assert.equal(notes.puzzles[0].stalled, false);
+  assert.equal(notes.puzzles[0].nextHintIfStalled, "compare");
+  assert.deepEqual(notes.puzzles[0].attempts, [failed]);
+  assert.equal(notes.puzzles[0].progress, progress);
+  assert.equal(recallScene(memory, { ...view, location: "Inn" }).callbacks[0].quote, promise);
+  assert.deepEqual(recallScene(memory, { ...view, witnesses: ["a", "b"] }), { scene: undefined, callbacks: [], puzzles: [] });
+  const bypass = "The boat carries you around the gate.";
+  memory = rememberScene(memory, view, bypass, { puzzle: { index: 0, kind: "bypassed", quote: bypass } });
+  assert.match(checkStoryUpdate(update, `${clue} ${promise}`, plan, memory, view, [])!, /already settled/);
+  assert.equal(recallScene(memory, view).puzzles[0].nextHintIfStalled, undefined);
+});
+
+test("scene prep keeps distant locations addressable and restores a named detour", () => {
+  const plan = CampaignPlanSchema.parse({ ...mockScenario({ ...brief, length: "long" }).blueprint,
+    ruleset: RULESET, length: "long", partyRange: brief.partyRange });
+  const progress = { currentAreaId: "inn", quests: [], revision: 1, areas: [], paths: [], elapsedMinutes: 0,
+    exploration: [], storyStages: [null] };
+  const compact = sceneBlueprint(plan, progress);
+  const remote = compact.areas.findIndex((area) => !("description" in area));
+  assert.ok(remote >= 0);
+  assert.ok(JSON.stringify(compact).length < JSON.stringify(plan).length);
+  assert.ok("description" in sceneBlueprint(plan, progress, undefined, plan.areas[remote].name).areas[remote]);
+});
+
+test("quoted joint outcomes cover both actors; unresolved work survives the next decision", () => {
+  const party = [{ id: "1", playerId: "a", name: "Scout" }, { id: "2", playerId: "b", name: "Lookout" }] as Character[];
+  const actions = [{ playerId: "a", text: "Tie the rope" }, { playerId: "b", text: "Cross" }];
+  const text = "Scout secures the rope. The crossing must wait until the tide turns.";
+  assert.deepEqual(uncoveredActions(actions, party, text), ["Lookout"]);
+  const update = { outcomes: [{ action: 1, quote: "The crossing must wait until the tide turns.", status: "deferred" as const }] };
+  assert.deepEqual(uncoveredActions(actions, party, text, update), []);
+  const view = { location: "Dock", witnesses: ["a", "b"] };
+  const memory = rememberScene(undefined, view, text, update);
+  assert.deepEqual(memory.scenes[0].deferred, [update.outcomes[0].quote]);
+  assert.equal(rememberScene(memory, view, "Lookout crosses.", { settled: [{ index: 0, quote: "Lookout crosses." }] }).scenes[0].deferred, undefined);
+});
+
+test("the first spoken sentence is stable before a newline; pronunciations only change audio", () => {
+  const first = "As the old ferry swings into the current, a lamp on the far bank goes out and the reeds fall silent.";
+  const draft = draftNarration(`${first} Mara`);
+  assert.deepEqual(draft, [first]);
+  assert.equal(storyNarration(`${first} Mara Vell calls out.`)[0], draft[0]);
+  const plan = CampaignPlanSchema.parse({ ...mockScenario(brief).blueprint, ruleset: RULESET, length: brief.length,
+    partyRange: brief.partyRange, oneOffHours: brief.oneOffHours });
+  plan.npcs[0].pronunciation = "Mah-rah Vell";
+  assert.equal(spokenNames("Mara Vell calls out.", plan), "Mah-rah Vell calls out.");
+});
+
+test("requires hints and skill challenges in new campaigns while accepting existing prepared campaigns", () => {
   const scenario = mockScenario(brief);
   assert.ok(ScenarioSchema.safeParse(scenario).success);
+  const oldPlan = structuredClone(scenario);
+  Reflect.deleteProperty(oldPlan.blueprint.areas[0], "atmosphere");
+  Reflect.deleteProperty(oldPlan.blueprint.npcs[0], "portrayal");
+  Reflect.deleteProperty(oldPlan.blueprint.preparation.puzzles[0], "hints");
+  assert.ok(!ScenarioSchema.safeParse(oldPlan).success);
+  assert.ok(CampaignPlanSchema.safeParse({
+    ...oldPlan.blueprint, ruleset: RULESET, length: brief.length, partyRange: brief.partyRange, oneOffHours: brief.oneOffHours,
+  }).success);
   const { skillChallenges, ...milestone } = scenario.blueprint.mainStory.milestones[0];
   const { oneOffRoute: _oneOffRoute, ...legacyBlueprint } = scenario.blueprint;
   const blueprint = {
@@ -238,6 +342,22 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, narrationLanguage);
           assert.match(body.instructions, /## Story framework\n/);
          assert.match(body.instructions, /### Scout \(character id: [^)]+\).*[\r\n]+[^\n]*[\r\n]+Pronouns: he\/him\/his\/himself/);
+         if (body.instructions.includes("Check the unanswered threat at the bell.")) {
+           const rejected = body.input.find((item: { call_id?: string; output?: string }) =>
+             item.call_id === "premature-finish" && "output" in item);
+           if (rejected) {
+             assert.match(rejected.output, /required final battle has not been won/);
+             return events({ type: "response.completed", response: { output: [] } });
+           }
+           assert.match(body.instructions, /Not won\. No successful ending yet/);
+           const text = "The last fitting rattles.";
+           const epilogue = "The water keeps rising.";
+           return events({ type: "response.output_text.delta", delta: `${text}\n\n${epilogue}` },
+             { type: "response.completed", response: { output: [{
+               type: "function_call", name: "record_story_checkpoint", call_id: "premature-finish",
+               arguments: JSON.stringify({ index: 0, stage: "resolved", text, epilogue, questStatus: "completed" }),
+             }] } });
+         }
          if (body.instructions.includes("Bring the two groups back together.")) {
            assert.match(body.instructions, /A shared question must use only what its recipients know in common/);
            const knowledge = body.instructions.split("## Discoveries and who learned them\n")[1].split("\n")[1];
@@ -271,6 +391,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.equal(parameters.properties.question.type, "string");
           assert.ok(parameters.required.includes("question"));
           assert.ok(body.input.some(({ content }: { content?: string }) => content?.includes("**Combat ends.**")));
+          assert.equal(body.input.filter(({ content }: { content?: string }) => content?.includes(combatOpening[0])).length, 1);
+          assert.ok(!body.input.some(({ content }: { content?: string }) => content?.includes("Private wharf note")));
           assert.match(body.instructions, /A cut to \{"location":"the ferry"/);
           return events({ type: "response.output_text.delta", delta: combatAftermath }, {
             type: "response.completed", response: { output: [{
@@ -324,10 +446,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
          if (narrationRequests === 5) {
            assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name),
              ["record_character_knowledge", "record_quest_update", "record_story_checkpoint"]);
-          assert.match(body.instructions, /Write the missing public narrative outcome/);
+           assert.match(body.instructions, /Write the missing public narrative outcome/);
+           assert.match(body.instructions, /Supply only the missing consequences/);
+           assert.match(body.instructions, /You reach for the loose rope/);
+           assert.match(body.instructions, /Strength of the current/);
           assert.match(body.instructions, /Secure the rope/);
           assert.match(body.instructions, /Warn the ferryman/);
-          return events({ type: "response.output_text.delta", delta: "The ferryman hears the warning and helps secure the rope." },
+          assert.match(body.instructions, /Account for Scout, Lookout by name/);
+          return events({ type: "response.output_text.delta", delta: "Lookout warns the ferryman. Together he and Scout secure the rope." },
             { type: "response.completed", response: { output: [] } });
          }
         if (narrationRequests === 5 + ferryRounds) {
@@ -351,7 +477,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           });
         }
          assert.ok(body.input[0].tools.some(({ name }: { name: string }) => name === "roll_dice"));
-        if (narrationRequests === 1) {
+         if (narrationRequests === 1) {
+           assert.match(body.instructions, /## Private turn brief/);
+           assert.ok(!body.input[0].tools.some(({ name }: { name: string }) => name === "attack"));
            const blueprint = JSON.parse(body.instructions.split("## Private campaign blueprint\n")[1].split("\n")[0]);
            assert.deepEqual(blueprint.mainStory.milestones[0].skillChallenges, mockScenario(brief).blueprint.mainStory.milestones[0].skillChallenges);
            assert.deepEqual(blueprint.mainStory.climax.requiredBattle, mockScenario(brief).blueprint.mainStory.climax.requiredBattle);
@@ -413,6 +541,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
                 type: "function_call", name: "ask_player", call_id: "test-decision",
                   arguments: JSON.stringify({
                     playerId: null, question: "How do you handle the drifting ferry?",
+                    story: { danger: "The ferry begins to drift.", fact: ropeDiscovery, callback: { quote: ropeDiscovery } },
                     suggestions: ["Secure the rope", "Warn the ferryman", "Move away from the rail"],
                     suggestionChecks: [null, null, null],
                   }),
@@ -425,7 +554,12 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, /Secure the rope/);
            assert.match(body.instructions, /Warn the ferryman/);
            assert.match(body.instructions, /"suggestions":\["Move away from the rail"\]/);
-          return events({ type: "response.completed", response: { output: [
+          return events({ type: "response.output_text.delta", delta: "You reach for the loose rope." },
+            { type: "response.completed", response: { output: [
+              {
+                type: "function_call", name: "roll_dice", call_id: "test-current",
+                arguments: JSON.stringify({ expression: "1d6", reason: "Strength of the current" }),
+              },
               {
                 type: "function_call", name: "set_party_scenes", call_id: "test-scenes",
                 arguments: JSON.stringify({ scenes: splitScenes }),
@@ -483,6 +617,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           }] } });
         }
           if (narrationRequests === 9 + ferryRounds) {
+            assert.match(body.instructions, /Won\. Carry the victory forward/);
             assert.match(body.instructions, /narrate a short epilogue in a separate closing paragraph/);
             return events({ type: "response.output_text.delta", delta: `${bellEnding}\n\n${bellEpilogue}` }, {
               type: "response.completed", response: { output: [
@@ -785,6 +920,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(prompt.timer, undefined);
    assert.equal(waiting.messages.at(-1)?.content, `${ropeDiscovery} The ferry begins to drift.`);
    assert.deepEqual(waiting.messages.at(-1)?.toolEvents, []);
+   assert.equal(getCampaignPlay(host.state.campaign.id).narrative?.scenes[0].danger, "The ferry begins to drift.");
+   assert.ok(!("narrative" in waiting.play));
    const expectedUpdates = [{ kind: "discovery", text: ropeDiscovery }];
     assert.deepEqual(waiting.play.progress.quests[0].updates, expectedUpdates);
     assert.deepEqual(waiting.play.progress.storyStages, ["discovery"]);
@@ -803,8 +940,10 @@ test("connects a local host, refreshes the plan token, and generates and narrate
    assert.equal(narrationRequests, 5);
    assert.deepEqual(outcome.play.progress.quests[0].updates, expectedUpdates);
   assert.equal(outcome.play.session.partyScenes?.[0].location, "the ferry");
-  assert.equal(outcome.messages.at(-1)?.content, "The ferryman hears the warning and helps secure the rope.");
-  assert.deepEqual(outcome.messages.at(-1)?.narration, ["The ferryman hears the warning and helps secure the rope."]);
+   const beats = ["You reach for the loose rope.", "Lookout warns the ferryman. Together he and Scout secure the rope."];
+   assert.equal(outcome.messages.at(-1)?.content, beats.join("\n\n"));
+   assert.deepEqual(outcome.messages.at(-1)?.narration, beats);
+   assert.equal(outcome.messages.at(-1)?.toolEvents.filter(({ name }) => name === "roll_dice").length, 1);
   assert.equal((await app.inject({
      method: "PATCH", url: "/api/table/story-detail", headers: hostHeaders, payload: { storyDetail: "rich" },
   })).statusCode, 200);
@@ -882,7 +1021,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     .map(({ name }) => name), ["The older woman"]);
    const openingMessage = confrontation.messages.find(({ toolEvents }) =>
      toolEvents.some(({ name }) => name === "start_combat"));
-   assert.deepEqual(openingMessage?.narration, combatOpening);
+   assert.equal(openingMessage?.narration?.join(" "), combatOpening.join(" "));
 
    assert.ok(confrontation.combat?.turn);
    assert.equal(confrontation.turn.activeCombatantId, null);
@@ -909,6 +1048,21 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     if (!dodgeNarration?.length) await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.deepEqual(dodgeNarration, ["Lookout shifts her weight, ready to duck aside."]);
+  // A long fight can fill both the model window and the entire public history page.
+  for (let round = 2; round <= 85; round++) {
+    insertMessage({
+      id: randomUUID(), campaignId: host.state.campaign.id,
+      role: "assistant", authorId: null, authorName: "Dungeon Master",
+      content: "Lookout dodges.", narration: ["Lookout steps aside."],
+      combatTurn: { id: randomUUID(), round, actor: "Lookout" },
+      createdAt: new Date().toISOString(), toolEvents: [],
+    });
+  }
+  insertMessage({
+    id: randomUUID(), campaignId: host.state.campaign.id, privateTo: [secondPlayer.state.me.id],
+    role: "assistant", authorId: null, authorName: "Dungeon Master",
+    content: "Private wharf note", narration: ["Private wharf note"], createdAt: new Date().toISOString(), toolEvents: [],
+  });
   const ended = await app.inject({ method: "POST", url: "/api/table/end-combat", headers: hostHeaders });
   assert.equal(ended.statusCode, 200, ended.body);
   const aftermath = await settled();
@@ -950,7 +1104,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
    const copiedLookout = copied.players.find(({ name }) => name === "Lookout")!;
    const copiedScout = copied.players.find(({ characterId }) => characterId &&
      copied.characters.some(({ id, name }) => id === characterId && name === "Scout"))!;
-   const copiedPlay = getCampaignPlay(copied.campaign.id);
+    const copiedPlay = getCampaignPlay(copied.campaign.id);
+    assert.deepEqual(new Set(copiedPlay.narrative?.callbacks[0].witnesses), new Set([copiedScout.id, copiedLookout.id]));
     assert.deepEqual(copiedPlay.characterKnowledge?.[0], { fact: scarfDiscovery, characterIds: [copiedLookout.characterId] });
     assert.equal(copiedPlay.characterKnowledge?.[1]?.fact, ropeDiscovery);
     assert.deepEqual(new Set(copiedPlay.characterKnowledge?.[1]?.characterIds),
@@ -960,6 +1115,19 @@ test("connects a local host, refreshes the plan token, and generates and narrate
      method: "DELETE", url: `/api/table/decisions/${reunion.id}`, headers: hostHeaders,
    })).statusCode, 200);
    assert.equal((await app.inject({
+    method: "POST", url: "/api/table/actions", headers: hostHeaders,
+    payload: { content: "Check the unanswered threat at the bell." },
+  })).statusCode, 202);
+  const unfinished = await settled();
+  assert.equal(unfinished.play.conclusion, undefined);
+  assert.equal(unfinished.play.progress.quests[0].status, "active");
+  assert.equal(wonStoryClimax(host.state.campaign.id), false);
+  insertMessage({
+    id: randomUUID(), campaignId: host.state.campaign.id, role: "assistant", authorName: "Dungeon Master", authorId: null,
+    content: "The last guardian falls.", narration: ["The last guardian falls."], createdAt: new Date().toISOString(),
+    toolEvents: [{ name: "encounter_aftermath", input: {}, result: { outcome: "victory", storyClimax: true } }],
+  });
+  assert.equal((await app.inject({
     method: "POST", url: "/api/table/actions", headers: hostHeaders,
     payload: { content: "Show the consequences of freeing the bell." },
   })).statusCode, 202);
@@ -1003,6 +1171,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(restarted.play.progress.quests[0].id, questId);
   assert.equal(restarted.play.progress.quests[0].status, "active");
   assert.equal(restarted.play.conclusion, undefined);
+  assert.equal(wonStoryClimax(host.state.campaign.id), false);
+  assert.equal(getCampaignPlay(host.state.campaign.id).narrative, undefined);
   assert.equal(restarted.play.progress.quests[0].updates, undefined);
   assert.deepEqual(restarted.play.progress.storyStages, [null]);
 

@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { z } from "zod";
+import { turnTools } from "../src/turn-brief";
+import { buildSystemPrompt } from "../src/prompt";
 import type {
   Campaign,
   Character,
@@ -105,6 +108,29 @@ function makeCharacter(className: ClassName, id: string, overrides: Partial<Char
     createdAt: new Date(0).toISOString(),
   };
 }
+
+it("keeps usable magic and ongoing effects in free play without sending unrelated spell schemas", () => {
+  const hero = makeCharacter("wizard", "caster", { preparedSpells: ["charm_person"] });
+  const { tools } = harness([hero]);
+  const progress = {
+    revision: 1, currentAreaId: null, paths: [], areas: [], quests: [], exploration: [], elapsedMinutes: 0,
+    explorationSpells: [{ spell: "arcane_eye" as const, id: "eye", casterId: hero.id, areaId: null, target: "hall", expiresMinute: 20 }],
+  };
+  const offered = turnTools(tools, false, [hero], progress);
+  assert.ok(offered.resolve_influence_spell && offered.move_arcane_eye && offered.start_combat);
+  assert.ok(!offered.use_battlefield_magic && !offered.resolve_environment_spell);
+  const cast = offered.cast_spell as { inputSchema: z.ZodObject };
+  const input = { spell: "charm_person", explorationSpell: { target: "guard",
+    influence: { spell: "charm_person", targets: [{ name: "guard", saveModifier: 1 }] } } };
+  assert.deepEqual(cast.inputSchema.parse(input), input);
+  const schema = JSON.stringify(z.toJSONSchema(cast.inputSchema, { io: "input" }));
+  assert.doesNotMatch(schema, /control_weather|dominate_monster/);
+  const prompt = buildSystemPrompt({ campaign, players: [player], party: [hero], combat: null, activeSpells: ["arcane_eye"] });
+  assert.match(prompt, /move_arcane_eye/);
+  assert.match(prompt, /Charm Person/);
+  assert.doesNotMatch(prompt, /weatherReadyMinute/);
+  assert.equal(turnTools(tools, true, [hero]).cast_spell, tools.cast_spell);
+});
 
 function combatWith(hero: Character): CombatState {
   const goblin = BESTIARY.goblin;
@@ -237,10 +263,12 @@ it("replans a fragile one-off finale for two level-three heroes and reviews the 
     ...proposal, oneOffClimax: true, monsters: [{ kind: "gray_ooze", count: 2 }],
   });
   assert.equal(revised.ok, true);
+  assert.equal(combat()?.storyClimax, true);
   assert.deepEqual(combat()?.combatants.flatMap(({ monsterKind }) => monsterKind ? [monsterKind] : []), ["gray_ooze", "gray_ooze"]);
 
   const earlyFight = harness(party, { climaxRosters: [["stirge", "stirge"]] });
   assert.equal((await run(earlyFight.tools, "start_combat", { ...proposal, preparedRoster: true, oneOffClimax: false })).ok, true);
+  assert.equal(earlyFight.combat()?.storyClimax, undefined);
 });
 
 it("starts a deadly established fight with the exact roster even when a foe exceeds the single-monster budget", async () => {

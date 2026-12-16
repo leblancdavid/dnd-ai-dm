@@ -175,6 +175,7 @@ const ArchiveSchema = z.object({
   })),
   combat: z.object({
     active: z.boolean(),
+    storyClimax: z.literal(true).optional(),
     round: nonnegative,
     turnIndex: nonnegative,
     turn: CombatTurnSchema.optional(),
@@ -1349,6 +1350,9 @@ export function importCampaign(input: unknown) {
   return inTransaction(() => {
     const campaignId = newId();
     const playerIds = new Map(archive.players.map((player) => [player.id, newId()]));
+    const remapWitnesses = <T extends { witnesses: string[] }>(note: T) => ({
+      ...note, witnesses: note.witnesses.flatMap((id) => playerIds.has(id) ? [playerIds.get(id)!] : []),
+    });
     const characterIds = new Map(
       archive.characters.map((character) => [character.id, newId()]),
     );
@@ -1640,6 +1644,11 @@ export function importCampaign(input: unknown) {
            recallSanctuaries: archive.play.progress.recallSanctuaries?.map((entry) => ({
              ...entry, casterId: characterIds.get(entry.casterId)!,
            })),
+        },
+        narrative: archive.play.narrative && {
+          scenes: archive.play.narrative.scenes.map(remapWitnesses),
+          puzzles: archive.play.narrative.puzzles.map(remapWitnesses),
+          callbacks: archive.play.narrative.callbacks.map(remapWitnesses),
         },
         recentSceneChoices: archive.play.recentSceneChoices?.flatMap((prompt) =>
           prompt.playerIds.every((id) => playerIds.has(id))

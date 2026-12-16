@@ -98,11 +98,16 @@ const encounterPrep = z.object({
   aftermath: detail,
   partyVariants: z.array(z.object({ players: partySize, monsterKeys: monsterRoster.min(1) })).max(MAX_CAMPAIGN_PLAYERS - 1),
 });
+const puzzle = z.object({
+  areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
+  hints: z.object({
+    notice: z.string().trim().min(1).max(200).describe("A gentle nudge toward an observable detail."),
+    compare: z.string().trim().min(1).max(200).describe("A stronger hint linking two clues without giving the answer."),
+  }),
+});
 const preparation = z.object({
   history: z.array(z.object({ event: detail, presentDayImpact: detail })).min(1).max(8),
-  puzzles: z.array(z.object({
-    areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
-  })).min(1).max(8),
+  puzzles: z.array(puzzle.partial({ hints: true })).min(1).max(8),
   traps: z.array(z.object({
     areaId: key, title: detail, warning: detail, trigger: detail, bypass: detail, consequence: detail,
   })).min(1).max(8),
@@ -120,6 +125,8 @@ export const CampaignBlueprintSchema = z.object({
     name: detail,
     description: detail,
     discovery: detail.optional().describe("Private first-visit preparation: what heroes can interact with on arrival and what different approaches reveal"),
+    atmosphere: z.string().trim().min(1).max(200).optional().describe("Two sensory anchors from everyday life here, not extra clues."),
+    pronunciation: z.string().trim().min(1).max(80).optional(),
   })).min(1).max(16),
   routes: z.array(z.object({ from: key, to: key, description: detail })).max(40),
   mainStory: z.object({
@@ -140,6 +147,8 @@ export const CampaignBlueprintSchema = z.object({
     role: detail,
     motive: detail,
     areaId: key,
+    portrayal: z.string().trim().min(1).max(300).optional().describe("Voice, habit, limits of firsthand knowledge and what could change their attitude."),
+    pronunciation: z.string().trim().min(1).max(80).optional(),
   })).min(1).max(16),
   encounters: z.array(encounter.extend({ prep: encounterPrep.optional() })).min(1).max(16),
   detourGuidance: detail,
@@ -161,12 +170,14 @@ export function oneOffPacing(hours: OneOffHours, route: z.infer<typeof CampaignB
 
 // Existing plans and backups may omit the new fields; generation must supply them.
 export const GeneratedBlueprintSchema = CampaignBlueprintSchema.extend({
+  areas: z.array(CampaignBlueprintSchema.shape.areas.element.required({ atmosphere: true })).min(1).max(16),
+  npcs: z.array(CampaignBlueprintSchema.shape.npcs.element.required({ portrayal: true })).min(1).max(16),
   mainStory: CampaignBlueprintSchema.shape.mainStory.extend({
     milestones: z.array(milestone.extend({ clue, skillChallenges })).min(1).max(12),
     climax,
   }),
   encounters: z.array(encounter.extend({ prep: encounterPrep })).min(1).max(16),
-  preparation,
+  preparation: preparation.extend({ puzzles: z.array(puzzle).min(1).max(8) }),
 });
 
 export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
@@ -1274,7 +1285,31 @@ export function explorationSource(plan: CampaignPlan | null | undefined, kind: E
   }
 }
 
+// Server-only notes. Quotes are scoped to the seats that witnessed them.
+const memoryLine = z.string().trim().min(1).max(400);
+const narrativeMemory = z.object({
+  scenes: z.array(z.object({
+    location: z.string().min(1).max(400), witnesses: z.array(key),
+    goal: memoryLine.optional(), danger: memoryLine.optional(),
+    facts: z.array(memoryLine).max(6), recent: z.array(memoryLine).max(3),
+    deferred: z.array(memoryLine).max(8).optional(),
+  })).max(16),
+  callbacks: z.array(z.object({
+    witnesses: z.array(key), location: z.string().min(1).max(400),
+    quote: memoryLine, npc: entryIndex.optional(),
+  })).max(16),
+  puzzles: z.array(z.object({
+    index: entryIndex, witnesses: z.array(key),
+    clues: z.array(memoryLine).max(6), attempts: z.array(memoryLine).max(6),
+    testsSinceProgress: z.number().int().min(0).max(2).optional(),
+    progress: memoryLine.optional(), hint: z.enum(["notice", "compare", "fallback"]).optional(),
+    outcome: z.enum(["solved", "bypassed"]).optional(),
+  })).max(32),
+});
+export type NarrativeMemory = z.infer<typeof narrativeMemory>;
+
 export const CampaignPlaySchema = z.object({
+  narrative: narrativeMemory.optional(),
   plan: CampaignPlanSchema.nullable(),
   session: CampaignSessionSchema,
   progress: CampaignProgressSchema.optional(),

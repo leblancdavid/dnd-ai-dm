@@ -273,6 +273,9 @@ import {
   getMessage,
   getLootMessages,
   getMessages,
+  getPublicStoryBeats,
+  getRecapHistory,
+  wonStoryClimax,
   getStoryPage,
   getPlayerById,
   getPlayerBySeatCode,
@@ -310,7 +313,7 @@ import {
   importCampaign,
 } from "./campaign-archive";
 import { addQuestUpdate, applyProgressCommand } from "./campaign-progress";
-import { combatFalls, combatScene, narrateCombat } from "./combat-narration";
+import { combatFallback, combatFalls, combatScene, narrateCombat } from "./combat-narration";
 import { playerCombat, playerExplorationSpell, playerMessage } from "./combat-view";
 import { prepareCombatTravel } from "./combat-travel";
 import { syncSummonJournal } from "./summon-journal";
@@ -324,13 +327,15 @@ import { combatDamageOffer, heroAttackReaction } from "./combat-reactions";
 import { magicJarEffect } from "./planar-spells";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
+import { roundBrief } from "./turn-brief";
+import { checkStoryUpdate, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, renderNarration } from "./narrator";
 import { generateSceneImage, SceneImageError, sceneImagesConfigured } from "./scene-image";
 import { generateScenario } from "./scenario";
 import { describeSessionRecap } from "./session-recap";
-import { characterNarrationName, openingBackdrop, openingHookSeparator, openingWithParty, storyNarration } from "./story-narration";
+import { characterNarrationName, draftNarration, openingBackdrop, openingHookSeparator, openingWithParty, spokenNames, storyNarration } from "./story-narration";
 import { isLocalHostRequest, registerChatGptRoutes } from "./chatgpt-routes";
 import { createToolContext } from "./tool-context";
 import { encounterHeroWards } from "./exploration-spells";
@@ -1120,6 +1125,7 @@ function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate 
 
 type CombatBeat = {
   message: ChatMessage;
+  before: CombatState;
   combat: CombatState;
   combine: boolean;
   falls: ReturnType<typeof combatFalls>;
@@ -1149,7 +1155,7 @@ function publishCombatMessages(
   // One resolution can emit several logs, but its transitions should be narrated only once.
   const falls = combatFalls(before, combat);
   const beats = pending.map((message, index) => ({
-    message, combat, combine: combine || falls.length > 0, falls: index === 0 ? falls : [],
+    message, before, combat, combine: combine || pending.length > 1 || falls.length > 0, falls: index === 0 ? falls : [],
   }));
   const queue = combatNarrationQueues.get(campaignId);
   if (queue) {
@@ -1197,7 +1203,8 @@ async function drainCombatNarration(campaignId: string, queue: CombatBeat[]): Pr
       for (const [index, beats] of batch.entries()) {
         const { message } = beats.at(-1)!;
         const narration = storyNarration(prose.get(index) ?? "");
-        const updated = { ...message, narration: narration.length ? narration : storyNarration(results[index].join(" ")) };
+        const updated = { ...message, narration: narration.length ? narration : storyNarration(
+          combatFallback(beats[0].before, beats.at(-1)!.combat, results[index])) };
         if (!saveMessageNarration(updated)) continue;
         const playback = waitForNarration(updated, getCampaignPlay(campaignId));
         if (playback) {
@@ -1234,7 +1241,8 @@ function combatOutcomeMessage(campaignId: string, outcome: CombatAftermath, stat
     .map(({ name }) => name);
   message.toolEvents.push({
     name: "encounter_aftermath", input: {},
-    result: { outcome: bystandersOnly ? "ended" : outcome, downedHeroes },
+    result: { outcome: bystandersOnly ? "ended" : outcome, downedHeroes,
+      ...(state.storyClimax && !bystandersOnly && outcome === "victory" && { storyClimax: true }) },
   });
   const loot = outcome === "victory" && !bystandersOnly ? rollEncounterLoot(state) : null;
   if (loot) {
@@ -1808,6 +1816,7 @@ async function runTurnChain(
       },
     );
     let stagedDecision: RequestDecisionInput | undefined;
+    let storyUpdate: StoryUpdate | undefined;
     let stagedSkillCheck: PlayerDecision["skillCheck"];
 
     let stagedScenes: PartyScenes | undefined;
@@ -1834,15 +1843,11 @@ async function runTurnChain(
       if (event.type === "tool-result" && !openingCombat) broadcastState(campaignId);
       broadcast(campaignId, event);
       if (event.type !== "text") return;
+      draftText += event.value;
       const draft = narrationDrafts.get(campaignId);
       if (draft && draft.parts.length >= narrationPrefetchParts) return;
-      draftText += event.value;
-      if (!event.value.includes("\n")) return;
-
-      // Only prepare complete lines, so the cached clip matches the saved
-      // narration even if the next text delta continues a paragraph.
-      const completeText = draftText.slice(0, draftText.lastIndexOf("\n"));
-      const parts = storyNarration(completeText).slice(0, narrationPrefetchParts);
+      if (!event.value.includes("\n") && (draft || draftText.length < 80 || !/\p{Lu}/u.test(event.value))) return;
+      const parts = draftNarration(draftText).slice(0, narrationPrefetchParts);
       const previousCount = draft?.parts.length ?? 0;
       if (parts.length <= previousCount) return;
       narrationDrafts.set(campaignId, { ...draft, messageId, parts });
@@ -1870,9 +1875,13 @@ async function runTurnChain(
       return knownBy;
     };
     const progress = campaignProgress(play);
+    const view = viewpoint(play.plan, progress.currentAreaId, party, currentScene);
     const climax = play.plan?.length === "one-off" && play.plan.mainStory.climax
       ? play.plan.encounters[play.plan.mainStory.climax.encounterIndex] : undefined;
     const conclusion = campaignConclusion(play, progress);
+    const requiredBattle = play.plan?.length === "one-off" && !!play.plan.mainStory.climax?.requiredBattle;
+    const battleWon = requiredBattle && wonStoryClimax(campaignId);
+    const resolvedPuzzles = progress.exploration.filter(({ kind }) => kind === "puzzle").map(({ index }) => index);
     const storyStages = play.plan ? campaignStoryStages(play.plan, progress) : undefined;
     let updatedProgress: CampaignProgress | undefined;
     const recordStoryCheckpoint = storyStages?.some((stage) => stage !== "resolved")
@@ -1890,6 +1899,11 @@ async function runTurnChain(
           }
           if (finalResolution && startingQuest?.status === "active" && !questStatus) {
             return { ok: false as const, error: "Say whether the starting quest was completed or failed in the narrated ending." };
+          }
+          const endingStatus = startingQuest?.status === "active" ? questStatus : startingQuest?.status;
+          if (finalResolution && requiredBattle && endingStatus !== "failed" &&
+              !battleWon && !(toolVictory && wonStoryClimax(campaignId))) {
+            return { ok: false as const, error: "The required final battle has not been won. Keep the objective open unless the heroes abandon it or fail." };
           }
           updatedProgress = {
             ...current,
@@ -1911,10 +1925,15 @@ async function runTurnChain(
           return { ok: true as const };
         }
       : undefined;
+    const history = getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages;
     const turn = {
-      history: getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
+      history,
+      earlierStory: history.slice(-40).some(({ combatTurn }) => combatTurn)
+        ? getPublicStoryBeats(campaignId) : undefined,
       plan: play.plan,
-      progress: { ...playView(play, actor.id, actor.role).progress, storyStages },
+      memory: play.narrative,
+      battleWon: requiredBattle ? battleWon : undefined,
+      progress: { ...playView(play, actor.id, actor.role).progress, demiplanes: progress.demiplanes, storyStages },
       conclusion,
       storyDetail: play.session.storyDetail,
       storyLanguage: play.session.storyLanguage,
@@ -1942,7 +1961,7 @@ async function runTurnChain(
       recordQuestUpdate,
       recordStoryCheckpoint,
       recordCharacterKnowledge,
-      tools: buildTools(context, (input, handoff) => {
+      tools: buildTools(context, (input, handoff, story) => {
         if (stagedDecision || stagedSkillCheck) return "A prompt is already queued.";
         const targeted = input.playerId !== null || input.responders;
         const scenes = stagedScenes ?? play.session.partyScenes;
@@ -1969,10 +1988,26 @@ async function runTurnChain(
         if (repeatsAnsweredDecision(answeredDecision, next)) {
           return "These players already answered this prompt. Update the question or choices to reflect what changed.";
         }
+        if (story) {
+          const error = checkStoryUpdate(story, draftText, play.plan, play.narrative, view, resolvedPuzzles);
+          if (error) return error;
+        }
+        const pending = skillRound?.actions.find((action, index) => action.plannedCheck &&
+          !skillRound.results.some(({ playerId }) => playerId === action.playerId) &&
+          !story?.outcomes?.some((entry) => entry.action === index && entry.status === "blocked"));
+        if (pending) return "Request the outstanding planned skill check before asking a new question, or quote what blocked that action.";
+        if (story?.outcomes?.some(({ action }) => !skillRound?.actions[action])) return "Use only action indices from the current round.";
+        storyUpdate = story;
         stagedDecision = input;
         stagedHandoff = handoff;
         return null;
       }, decisionScope === "party", {
+        storyMemory: true,
+        stagePuzzle: (puzzle, leadIn) => {
+          const error = checkStoryUpdate({ puzzle }, leadIn, play.plan, play.narrative, view, resolvedPuzzles);
+          if (!error) storyUpdate = { puzzle };
+          return error;
+        },
          combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
          partyScenes: () => stagedScenes ?? play.session.partyScenes,
         manualInitiative: play.session.manualInitiative,
@@ -1990,6 +2025,10 @@ async function runTurnChain(
             if (!character || character.hp <= 0 || !action) return "Choose a conscious hero with a submitted action in this round.";
             if (action.plannedCheck === null && !changedCircumstances) {
               return "This choice was planned without a skill roll. Resolve it directly unless a specific change makes success uncertain and consequential.";
+            }
+            if (action.plannedCheck && !changedCircumstances &&
+              (check.skill !== action.plannedCheck.skill || check.dc !== action.plannedCheck.dc)) {
+              return "Use the planned skill and base DC unless a specific change affects the ruling.";
             }
             if (skillRound.results.some(({ playerId, skill }) => playerId === action.playerId && skill === check.skill)) {
               return "This hero already rolled this skill for the submitted action. Use the recorded result.";
@@ -2033,7 +2072,7 @@ async function runTurnChain(
           "A submitted action with a non-null plannedCheck calls for request_skill_check using that skill and base DC before you narrate its outcome or ask for the next decision, unless a result is already recorded or the situation materially changed. Resolve a null plannedCheck directly. If a planned no-roll choice now genuinely needs a skill check, explain the specific change in the tool's changedCircumstances field. For an action without a plan, use a matching prepared challenge or judge it against the current evidence, resistance, and hazards. Request a roll if the attempt is possible, the outcome is uncertain, and success and failure would meaningfully differ.",
           "For a consequential uncertain skill action, call request_skill_check by itself before narrating whether the action succeeds. This pauses the turn for that hero to roll. Do not call ask_player as a substitute for a roll.",
           "Use only the submitted characters below for these checks. A single check can cover related parts of one hero's action. For simultaneous independent searches, request each outstanding Perception check in turn before revealing their shared outcome or moving the scene forward, even if the first roll succeeds. Use recorded checks as final; do not repeat them or replay outcomes already narrated. In the outcome, show what each lookout noticed or how the helper aided the search.",
-          JSON.stringify({ actions: skillActions, recordedChecks: skillRound.results }),
+          roundBrief(skillActions ?? [], skillRound.results, party),
         ].join("\n") : "",
         play.session.partyScenes?.length ? [
           `Recorded split: ${JSON.stringify(play.session.partyScenes)}.`,
@@ -2060,34 +2099,56 @@ async function runTurnChain(
       finalResult.text = opening;
       narration = storyNarration(opening);
     }
-    if (result && !stagedSkillCheck && (returningToStory || answeredDecision || stagedDecision || skillRound?.results.length) && !narration.length) {
-      // A model can call ask_player without returning prose. Recover the
-      // outcome without replaying tools that already changed game state.
+    // If a model stops before requesting a promised roll, keep the round open.
+    if (result && !stagedSkillCheck && !openingCombat && skillRound && !before?.active && !conclusion) {
+      const pending = skillActions?.find((action) => action.plannedCheck &&
+        !skillRound.results.some(({ playerId }) => playerId === action.playerId) &&
+        !storyUpdate?.outcomes?.some((entry) => skillRound.actions[entry.action]?.playerId === action.playerId && entry.status === "blocked") &&
+        party.some((hero) => hero.id === action.characterId && hero.hp > 0));
+      if (pending?.plannedCheck) {
+        stagedSkillCheck = { characterId: pending.characterId, check: pending.plannedCheck, round: skillRound };
+        stagedDecision = undefined;
+      }
+    }
+    let missingActors = env.mock ? [] : uncoveredActions(skillRound?.actions ?? [], party, finalResult.text, storyUpdate);
+    let outcomeMissing = false;
+    if (result && !stagedSkillCheck && !openingCombat && (result.missingOutcome || missingActors.length ||
+      (!narration.length && (returningToStory || answeredDecision || stagedDecision || skillRound?.results.length)))) {
+      // Recover a missing outcome without replaying tools that changed game state.
+      const leadIn = narration.length ? result.text : "";
+      outcomeMissing = true;
       try {
-        draftText = "";
+        if (leadIn) onEvent({ type: "text", value: "\n\n" });
+        else draftText = "";
         const outcome = await runDmTurn({
           ...turn,
           scene: (stagedScenes ?? play.session.partyScenes)?.[0],
           tools: {},
-            recordQuestUpdate,
-            recordStoryCheckpoint,
-            characterKnowledge,
-            recordCharacterKnowledge,
-          partyResponses,
+          recordQuestUpdate,
+          recordStoryCheckpoint,
+          characterKnowledge,
+          recordCharacterKnowledge,
+          partyResponses: leadIn ? undefined : partyResponses,
           instruction: [
             initialInstruction,
+            missingActors.length ? `Account for ${missingActors.join(", ")} by name. Give only their missing observable outcomes or explain what blocks or delays each.` : "",
+            leadIn ? `Continue after the following already narrated passage. Supply only the missing consequences, without repeating the lead-in: ${JSON.stringify(leadIn)}` : "",
             returningToStory
               ? "Write the missing aftermath prose now. Use the recorded combat outcome and current scene. Do not replay the fight or ask a question; the table handles the next decision."
               : "Write the missing public narrative outcome now. Describe what happened because of the submitted actions. Use the completed tool results below as recorded facts. Do not replay resolved events, invent roll results, or ask a question; the table handles the next decision.",
-            JSON.stringify({ toolEvents: result.toolEvents, recordedChecks: skillRound?.results }),
+            JSON.stringify({ toolEvents: result.toolEvents, actions: skillActions, recordedChecks: skillRound?.results }),
           ].join("\n"),
         });
-        narration = storyNarration(outcome.text);
-        if (narration.length) result.text = outcome.text;
+        if (storyNarration(outcome.text).length) {
+          result.text = [leadIn, outcome.text].filter(Boolean).join("\n\n");
+          narration = storyNarration(result.text);
+          missingActors = uncoveredActions(skillRound?.actions ?? [], party, result.text, storyUpdate);
+          outcomeMissing = missingActors.length > 0;
+        }
       } catch (error) {
         app.log.error(error, "Could not recover the DM's narrative outcome");
       }
-      if (!narration.length) {
+      if (outcomeMissing) {
         stagedDecision = undefined;
         const message = returningToStory
           ? "The Dungeon Master didn't return a story outcome for the end of combat."
@@ -2096,6 +2157,16 @@ async function runTurnChain(
       }
     }
 
+    const outgoingStory = narration.length && !before?.active ? finalResult.text : "";
+    const interrupted = (openingCombat || outcomeMissing) && !stagedSkillCheck
+      ? skillActions?.flatMap((action) => {
+          const hero = party.find(({ id }) => id === action.characterId);
+          const missed = skillActions.length === 1 ? outcomeMissing : hero && missingActors.includes(characterNarrationName(hero, party));
+          if (!hero || !missed) return [];
+          return [`Unconfirmed intent only — ${hero.name}: ${action.text}`.slice(0, 400).trimEnd()];
+        }) ?? [] : [];
+    const nextMemory = outgoingStory || interrupted.length
+      ? rememberScene(play.narrative, view, outgoingStory, storyUpdate, interrupted) : undefined;
     const justConcluded = !conclusion && updatedProgress && campaignConclusion(play, updatedProgress);
     let nextScenes = stagedScenes ?? play.session.partyScenes;
     let spotlightRounds = currentScene && nextScenes?.length
@@ -2104,7 +2175,7 @@ async function runTurnChain(
     if (!currentScene && nextScenes?.length && (stagedDecision?.playerId || stagedDecision?.responders)) {
       stagedDecision = undefined;
     }
-    if (handoffDue && !stagedSkillCheck && !justConcluded && !conclusion && !getCombat(campaignId)?.active &&
+    if (handoffDue && !outcomeMissing && !stagedSkillCheck && !justConcluded && !conclusion && !getCombat(campaignId)?.active &&
       nextScenes && nextScenes.length > 1) {
       const [outgoing, incoming, ...waiting] = nextScenes;
       nextScenes = [incoming, ...waiting, outgoing];
@@ -2194,8 +2265,9 @@ async function runTurnChain(
       playback = waitForNarration(message, getCampaignPlay(campaignId));
       if (playback) broadcastTurn(campaignId);
       const knowledgeChanged = characterKnowledge !== play.characterKnowledge;
-      const updatedPlay = checkPlay ?? scenePlay ?? ((updatedProgress || knowledgeChanged) && getCampaignPlay(campaignId));
+      const updatedPlay = checkPlay ?? scenePlay ?? ((updatedProgress || knowledgeChanged || nextMemory) && getCampaignPlay(campaignId));
       if (updatedPlay) {
+        if (nextMemory) updatedPlay.narrative = nextMemory;
         if (knowledgeChanged) updatedPlay.characterKnowledge = characterKnowledge;
         if (updatedProgress) {
           const saved = campaignProgress(updatedPlay);
@@ -2210,13 +2282,15 @@ async function runTurnChain(
         broadcast(campaignId, { type: "message", message });
       }
       draftSceneImages.delete(campaignId);
-    } else if (scenePlay) {
-      commitPlayUpdate(campaignId, scenePlay, []);
+    } else if (scenePlay || nextMemory) {
+      const current = scenePlay ?? getCampaignPlay(campaignId);
+      if (nextMemory) current.narrative = nextMemory;
+      commitPlayUpdate(campaignId, current, []);
     }
     touchCampaign(campaignId);
     broadcastState(campaignId);
 
-    if (!env.mock && !stagedDecision && !stagedSkillCheck && !conclusion && !justConcluded &&
+    if (!env.mock && !outcomeMissing && !stagedDecision && !stagedSkillCheck && !conclusion && !justConcluded &&
       (returningToStory || answeredDecision || skillRound) && narration.length && !getCombat(campaignId)?.active) {
       const nextScene = nextScenes?.[0];
       const promptPlay = { ...play, session: { ...(scenePlay?.session ?? play.session) } };
@@ -2690,12 +2764,12 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   if (audioIsShared()) return reply.code(403).send(sharedAudioError);
   const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
   if ("opening" in source) {
-    const { pendingOpening } = getCampaignPlay(auth.campaign.id);
+    const { pendingOpening, plan } = getCampaignPlay(auth.campaign.id);
     if (!prefetch || !pendingOpening) return reply.code(404).send({ error: "There is no story narration for this passage." });
     const parts = storyNarration(openingBackdrop(pendingOpening)).slice(0, narrationPrefetchParts);
     if (!parts.length) return reply.code(404).send({ error: "There is no story narration for this passage." });
     for (const part of parts) {
-      void renderNarration(part, voice, { prefetch })?.catch((error) => request.log.warn(error, "Kokoro opening prefetch failed"));
+      void renderNarration(spokenNames(part, plan), voice, { prefetch })?.catch((error) => request.log.warn(error, "Kokoro opening prefetch failed"));
     }
     return reply.code(202).send();
   }
@@ -2710,7 +2784,7 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   }
   if (!text) return reply.code(404).send({ error: "There is no story narration for this passage." });
 
-  const audio = renderNarration(text, voice, { prefetch });
+  const audio = renderNarration("preview" in source ? text : spokenNames(text, getCampaignPlay(auth.campaign.id).plan), voice, { prefetch });
   if (!audio) return reply.code(503).send({ error: "The host’s narrator is busy. Try again in a moment." });
   if (prefetch) {
     // The playback request shares the same in-flight render, or gets the
@@ -2808,6 +2882,10 @@ app.patch("/api/table/progress", async (request, reply) => {
   const command = parsed.success ? parsed.data : CampaignProgressCommandSchema.parse(request.body);
   const result = applyProgressCommand(play, command, getCharacters(campaignId));
   if (!result.ok) return reply.code(409).send({ error: result.error });
+  if (play.plan?.length === "one-off" && play.plan.mainStory.climax?.requiredBattle &&
+      campaignConclusion(play, result.progress) === "completed" && !campaignConclusion(play) && !wonStoryClimax(campaignId)) {
+    return reply.code(409).send({ error: "The required final battle has not been won." });
+  }
   play.progress = result.progress;
   if (pinOnly) {
     commitPlayUpdate(campaignId, play, []);
@@ -2977,7 +3055,7 @@ app.patch("/api/table/session", async (request, reply) => {
       try {
         const previousPause = recaps?.find((entry) => entry.number === number - 1)?.pausedAt;
         const summary = await describeSessionRecap(
-          getStoryPage(campaignId, null, STORY_PAGE_SIZE).messages,
+          getRecapHistory(campaignId, previousPause),
           recap.partyDecision ? recap : { ...recap, pendingDecision: null },
           getCharacters(campaignId),
           previousPause,

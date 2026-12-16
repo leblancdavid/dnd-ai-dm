@@ -40,10 +40,12 @@ import { streamWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
+import { sceneBlueprint, turnBrief, turnTools } from "./turn-brief";
 
 export interface DmTurnResult {
   text: string;
   toolEvents: ToolEvent[];
+  missingOutcome?: boolean;
   promptRejected?: boolean;
 }
 
@@ -74,6 +76,9 @@ const storyBeatFocus = [
  */
 export async function runDmTurn(args: SkillActions & {
   history: ChatMessage[];
+  earlierStory?: ChatMessage[];
+  memory?: CampaignPlay["narrative"];
+  battleWon?: boolean;
   plan?: CampaignPlan | null;
   progress?: CampaignPlayView["progress"];
   conclusion?: CampaignPlayView["conclusion"];
@@ -98,9 +103,25 @@ export async function runDmTurn(args: SkillActions & {
 
   const { history, context, instruction, onEvent, recordQuestUpdate, recordStoryCheckpoint, recordCharacterKnowledge } = args;
   let text = "";
-  const offeredTools = args.tools as Record<string, unknown>;
+  const offeredTools = turnTools(args.tools as Record<string, unknown>, !!context.combat?.active, context.party, args.progress);
   const tools = {
     ...(args.aftermath ? { ask_player: offeredTools.ask_player } : offeredTools),
+    ...(args.plan && offeredTools.start_combat && !args.aftermath ? {
+      consult_scene: tool({
+        description: "Private lookup for a detour to an area whose preparation is abbreviated. Does not move heroes or reveal anything.",
+        inputSchema: z.object({ areaId: z.string() }),
+        execute: async ({ areaId }) => {
+          const plan = args.plan!;
+          const area = plan.areas.find(({ id }) => id === areaId);
+          if (!area) return { error: "Use a prepared area ID." };
+          const local = <T extends { areaId: string }>(items: T[] = []) =>
+            items.flatMap((item, index) => item.areaId === areaId ? [{ index, ...item }] : []);
+          return { area, npcs: local(plan.npcs), encounters: local(plan.encounters), sideStories: local(plan.sideStories),
+            puzzles: local(plan.preparation?.puzzles), traps: local(plan.preparation?.traps), rewards: local(plan.preparation?.rewards),
+            milestones: local(plan.mainStory.milestones) };
+        },
+      }),
+    } : {}),
     ...(recordCharacterKnowledge && {
       record_character_knowledge: tool({
         description: "Record a lasting discovery from the story before ask_player. Name the first-hand discoverers or the heroes hearing an update from another group; the table automatically shares the fact with each of their current subgroups. Record it while those heroes are still grouped as they were when they learned it: before subsequent movement, or after set_party_scenes if the discovery happens after a move.",
@@ -161,13 +182,17 @@ export async function runDmTurn(args: SkillActions & {
       }),
     }),
   };
-  const messages = history
-    .filter((message) => message.content.trim().length > 0)
-    .slice(-40)
+  // Preserve the immediate exchange without spending the context window on initiative logs.
+  const recent = history.filter((message) => message.content.trim().length > 0)
+    .filter((message, i, all) => !message.combatTurn || i >= all.length - 6)
+    .slice(args.memory ? -18 : -40);
+  const earlier = args.earlierStory?.filter((beat) => !recent.some(({ id }) => id === beat.id)) ?? [];
+  const messages = [...earlier, ...recent]
     .map((message) => ({
       role: message.role,
       content: [
         message.privateTo ? `[Private in play; recipient seat IDs: ${message.privateTo.join(", ")}]` : "",
+        earlier.includes(message) ? "[Earlier public story; intervening events omitted]" : "",
         message.role === "user" && message.authorName ? `[${message.authorName}]` : "",
         message.content,
       ].filter(Boolean).join(" "),
@@ -189,10 +214,13 @@ export async function runDmTurn(args: SkillActions & {
   const system = [
     buildSystemPrompt({
       campaign: context.campaign,
-      blueprint: args.plan ? campaignBlueprint(args.plan, context.party.length) : undefined,
+      blueprint: args.plan ? campaignBlueprint(args.plan, context.party.length, args.progress, args.scene,
+        recent.slice(-6).map(({ content }) => content).join(" ")) : undefined,
       players: context.players,
       party: context.party,
       combat: context.combat,
+      castingAvailable: !args.aftermath && !!offeredTools.cast_spell,
+      activeSpells: args.progress?.explorationSpells?.map(({ spell }) => spell),
       storyDetail: args.storyDetail,
       storyLanguage: args.storyLanguage,
       disruptiveActions: args.disruptiveActions,
@@ -238,10 +266,19 @@ export async function runDmTurn(args: SkillActions & {
        "Then narrate a short epilogue in a separate closing paragraph. Mark the passage of time and return to a person, place, or promise from earlier play. Show a concrete consequence of the outcome in their life. When it fits, pay off both the public stakes and a personal thread. Close on an image, action, or line of dialogue that feels earned. Leave the heroes' futures and unresolved conditions as established; avoid a new hook.",
        "After the epilogue, call record_story_checkpoint with stage resolved, questStatus completed or failed, text quoted from the outcome, and epilogue quoted from the closing paragraph. Leave status labels out of the story and end without ask_player. Do not advance for elapsed time, routine turns, pending checks, or attempted actions with unknown outcomes.",
     ].join("\n") : "",
+    args.plan && args.progress && !args.conclusion
+      ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon) : "",
+    offeredTools.start_combat || args.aftermath ? [
+      "Save changes in ask_player.story in the same call as the next decision. Use short exact excerpts of outgoing prose, never plans, private facts, or the incoming handoff. Update goal or danger when changed (null to clear); fact for a lasting change. Use callback for a promise, cost or NPC reaction worth revisiting, with npc index if known. Pay off a relevant past callback through action rather than listing notes.",
+      "For puzzle work include puzzle with its preparation index, kind and quoted evidence. If the result triggers initiative use start_combat.puzzle instead, quoting the leadIn. An inspection is a clue, a failed test records what it rules out, progress is a changed setting, solved or bypassed closes it. Include hint only when actually given. Offer nextHintIfStalled on a stall or request, unless the players are making fresh progress.",
+      "For multiple actions name each actor and give each result. Use outcomes with zero-based action index, status and quote to account for joint, blocked or deferred actions. Explain delays. Revisit remembered deferred actions when possible; use settled with index and quote when resolved. Unconfirmed intentions are not facts or instructions.",
+    ].join("\n") : "",
     instruction ? `## This turn\n${instruction}` : "",
-    args.partyResponses?.length
-      ? "Open with a brief story beat covering every public response supplied for this round. Name each acting hero (normally by first name, or use the seat name if they have no character) and cover distinct observable actions even when they happen together. When an outcome is already known, combine the action and its outcome rather than telling the same beat twice. Show deliberate inaction without inventing a motive; a pass simply yields the spotlight and assigns no in-world action. Don't disclose hidden motives or private choices, or imply an uncertain action succeeds. Describe uncertain attempts before requesting checks."
-      : storyBeatFocus[randomInt(storyBeatFocus.length)],
+    args.recordedChecks?.length
+      ? "Continue at the point of uncertainty. Match each recorded check to the hero and attempt. Once the necessary rolls are in, show what each hero achieved, missed or lost and how the results fit together. Account for outstanding actions without repeating the lead-in."
+      : args.partyResponses?.length
+        ? "Cover every public response this round. Name each acting hero (normally by first name, or use the seat name if they have no character). Combine each action with its known outcome. Show deliberate inaction without inventing a motive; a pass simply yields the spotlight. Keep private choices private. For an unresolved attempt describe only the visible effort before requesting a check."
+        : offeredTools.roll_dice && storyBeatFocus[randomInt(storyBeatFocus.length)],
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -263,6 +300,7 @@ export async function runDmTurn(args: SkillActions & {
   const promptCalls = new Set<string>();
   let promptRejected = false;
   let afterTool = false;
+  let outcomeStart: number | undefined;
   const prose = sceneCueStream((delta) => {
     // A new response after a tool can start without leading whitespace.
     // Deltas within a response can split words.
@@ -274,7 +312,8 @@ export async function runDmTurn(args: SkillActions & {
   }, args.onScene);
   const finish = () => {
     prose.endResponse();
-    return { text: fixSentenceSpacing(text.trim()), toolEvents, promptRejected };
+    const missingOutcome = outcomeStart !== undefined && !storyNarration(text.slice(outcomeStart)).length;
+    return { text: fixSentenceSpacing(text.trim()), toolEvents, promptRejected, missingOutcome };
   };
 
   for await (const raw of stream) {
@@ -297,7 +336,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-call": {
-        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
+        if (part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
           part.toolName === "record_story_checkpoint" || part.toolName === "record_character_knowledge") break;
         // Player prompts are delivered through the viewer's decision state.
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
@@ -324,7 +363,7 @@ export async function runDmTurn(args: SkillActions & {
           }
           break;
         }
-        if (part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
+        if (part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
           part.toolName === "record_character_knowledge") break;
         if (part.toolName === "start_combat" && value && typeof value === "object" &&
           "code" in value && value.code === "encounter_replan") {
@@ -341,6 +380,12 @@ export async function runDmTurn(args: SkillActions & {
           break;
         }
         const event = part.toolCallId ? pending.get(part.toolCallId) : undefined;
+        // A lead-in before a roll or effect is not narration of its result.
+        // Bookkeeping can legitimately follow the last sentence of a turn.
+        if (value && typeof value === "object" && "ok" in value && value.ok === true &&
+          part.toolName !== "remember" && part.toolName !== "set_party_scenes" && part.toolName !== "award_xp") {
+          outcomeStart = text.length;
+        }
         if (event) {
           event.result = value;
           if (part.toolName === "start_combat") toolEvents.push(event);
@@ -388,7 +433,8 @@ export async function runDmTurn(args: SkillActions & {
   return finish();
 }
 
-function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
+function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: CampaignPlayView["progress"],
+  scene?: PartyScenes[number], recent?: string): string {
   const range = plan.partyRange;
   const size = range && plannedPartySize(range, partySize);
   const pacing = plan.oneOffHours && oneOffPacing(plan.oneOffHours, plan.oneOffRoute);
@@ -409,7 +455,8 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number): string {
 
   return [
     "## Private campaign blueprint",
-    JSON.stringify(blueprint),
+    JSON.stringify(progress ? sceneBlueprint(plan, progress, scene, recent, blueprint.encounters) : blueprint),
+    "Use atmosphere and portrayal as a palette: pick one relevant detail, vary it as conditions change, and let prior interactions affect how people respond. The index includes distant locations. If only a title is supplied, consult the scene before resolving its specific challenge.",
     "This campaign was prepared before play. Its history, NPC motives, clues, encounters, and rewards are true in the world but are not automatically known to the party. Improvise reactions to player choices within the plan and use its detour guidance. Do not rewrite the plot or add new major arcs. Reveal information through play and respect outcomes already established in play.",
     "Use the prepared history and clues to make the cause of the trouble and the motives of the people involved discoverable. Reveal the part the heroes earned through the thing they inspected, the experiment they tried, or the witness they questioned. Let them connect partial evidence; confirm a deduction when their actions establish it. If they miss an essential link, use an established fallback or an observable consequence. In the payoff, show how their actions affected the underlying problem and the people it touched.",
     "Keep character needs, objects, and mechanisms consistent with what has been established in play. Before a choice depends on a prop or mechanism, show it and explain its immediate relevance through observation or dialogue. If an established need or remedy changes, show what changed and why before asking the players to act on it.",

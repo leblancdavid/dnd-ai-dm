@@ -31,7 +31,10 @@ parentPort.on("message", async ({ text, voice }) => {
       dtype: "q8", device: "cpu",
     });
     const audio = await model.generate(text, { voice });
-    const wav = pcmWav(audio.audio, audio.sampling_rate);
+    const pause = /[.!?][”"]$/.test(text) ? 0.16 : /[!?…]$/.test(text) ? 0.1 : 0;
+    const samples = pause ? new Float32Array(audio.audio.length + Math.round(audio.sampling_rate * pause)) : audio.audio;
+    if (pause) samples.set(audio.audio);
+    const wav = pcmWav(samples, audio.sampling_rate);
     parentPort.postMessage({ wav }, [wav]);
   } catch (error) {
     parentPort.postMessage({ error: error instanceof Error ? error.message : String(error) });
