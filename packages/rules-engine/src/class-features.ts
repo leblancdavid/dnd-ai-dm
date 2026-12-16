@@ -40,8 +40,35 @@ export function inspirationDie(level: number): 6 | 8 | 10 | 12 {
   return level >= 15 ? 12 : level >= 10 ? 10 : level >= 5 ? 8 : 6;
 }
 
+/** Exploration advances by minutes; keep fractional minutes as six-second rounds. */
+export function inspirationAtMinute(hero: Character, minute: number) {
+  const die = hero.supplies?.carriedInspiration;
+  if (!die || minute < die.minute) return;
+  const rounds = die.rounds - (minute - die.minute) * 10;
+  if (rounds > 0) return { sides: die.sides, rounds, minute };
+}
+
+export function carryInspiration(hero: Character, combat: CombatState, minute: number) {
+  const previous = hero.supplies?.carriedInspiration;
+  const actor = combat.combatants.find(candidate => candidate.id === hero.id);
+  // Heroes in another scene also spend the elapsed rounds, even if they never join initiative.
+  const die = actor ? actor.inspiration : inspirationAtMinute(hero, minute);
+  if (!die && !previous) return hero;
+  const rounds = die ? Math.min(100, ("expiresRound" in die ? die.expiresRound : 1 + die.rounds) - combat.round) : 0;
+  const carriedInspiration = die && rounds > 0 ? { sides: die.sides, rounds, minute } : undefined;
+  if (previous?.rounds === carriedInspiration?.rounds && previous?.minute === carriedInspiration?.minute &&
+    previous?.sides === carriedInspiration?.sides) return hero;
+  const supplies = characterSupplies(hero);
+  return { ...hero, supplies: { ...supplies, revision: supplies.revision + 1, carriedInspiration } };
+}
+
 /** Recover exhausted resources when an eligible hero rolls initiative. */
 export function recoverOnInitiative(character: Character): { character: Character; summary: string } | null {
+  if (character.supplies?.carriedInspiration) {
+    // startCombat has transferred the remaining duration to the combatant.
+    const fresh = { ...character, supplies: { ...character.supplies, carriedInspiration: undefined, revision: character.supplies.revision + 1 } };
+    return recoverOnInitiative(fresh) ?? { character: fresh, summary: "" };
+  }
   if (character.supplies?.fired) {
     const fresh = { ...character, supplies: { ...character.supplies, fired: undefined, revision: character.supplies.revision + 1 } };
     return recoverOnInitiative(fresh) ?? { character: fresh, summary: `${character.name} leaves the last battlefield's ammunition behind.` };

@@ -28,7 +28,7 @@ import {
 } from "./bestiary";
 import { monsterAttackDamage } from "./difficulty";
 import { initiativeBonusFor, meetsFeatPrerequisite, passiveSkillScore } from "./feats";
-import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, kiRemaining, rageUses, relentlessRageDC, weaponAttacksPerAction } from "./class-features";
+import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, inspirationAtMinute, kiRemaining, rageUses, relentlessRageDC, weaponAttacksPerAction } from "./class-features";
 import { controlAllows, controlCheckDisadvantage, controlSaveDisadvantage, curseSpellDamage, diseaseAttackDisadvantage, escapeMaze, resolveControlTurn } from "./combat-control";
 import { partySide, reconcileCombatSummons } from "./summoning";
 import { nimbusSpellAdvantage } from "./paladin";
@@ -183,6 +183,7 @@ function heroCombatant(character: Character, initiative: number, layout?: Encoun
 
 export function startCombat(args: {
   characters: Character[];
+  campaignMinute?: number;
   monsters: { kind: MonsterKey; count: number; name?: string }[];
   rng?: Rng;
   layout?: EncounterLayout;
@@ -194,12 +195,14 @@ export function startCombat(args: {
   const combatants = characters.map((character): Combatant => {
     const wards = args.heroWards?.filter(({ heroId, rounds }) => heroId === character.id && rounds > 0) ?? [];
     const foresight = wards.some(({ spell }) => spell === "foresight");
+    const die = inspirationAtMinute(character, args.campaignMinute ?? 0);
     const playerRoll = manualInitiative && character.playerId && (character.hp > 0 || isDying(character));
     const fighter = heroCombatant(character, playerRoll ? 0 : rollHeroInitiative(character, rng, foresight).total, layout);
     const actor = wards.reduce((target, { spell, rounds }) => applyTimedEffect(target, spell, target.id,
       Math.max(1 + rounds, target.timedEffects?.find((entry) => entry.spell === spell)?.expiresRound ?? 0)), fighter);
     return {
       ...actor,
+      ...(die && { inspiration: { sides: die.sides, expiresRound: 1 + die.rounds } }),
       ...(playerRoll && { awaitingInitiative: true }),
       ...(!foresight && !actor.alert && character.hp > 0 && surprise?.heroIds.includes(character.id) &&
         { surprised: true, surprisedAtStart: true }),
@@ -266,8 +269,10 @@ export function pendingCombatTravel(state: CombatState | null | undefined) {
   return state.travel.filter(({ aware, actedRound }) => aware && actedRound < state.round);
 }
 
-export function joinCombat(state: CombatState, character: Character, rng: Rng = defaultRng): CombatState {
+export function joinCombat(state: CombatState, character: Character, rng: Rng = defaultRng, campaignMinute = 0): CombatState {
   const actor = heroCombatant(character, rollHeroInitiative(character, rng).total, state.layout);
+  const die = inspirationAtMinute(character, campaignMinute);
+  if (die && 1 + die.rounds > state.round) actor.inspiration = { sides: die.sides, expiresRound: 1 + die.rounds };
   const combatants = sortByInitiative([...state.combatants, actor]);
   const current = currentCombatant(state);
   const turn = state.turn;
@@ -3730,7 +3735,7 @@ export function resolveRetreat(
     ...reacted.state,
     combatants: reacted.state.combatants.map((combatant) =>
       combatant.id === actor.id ? { ...endRage(revealCombatant(revertWildShape(combatant))), withdrawn: true,
-        concentration: undefined, inspiration: undefined, reckless: undefined } : combatant),
+        concentration: undefined, reckless: undefined } : combatant),
   } : reacted.state;
   return {
     ok: true,

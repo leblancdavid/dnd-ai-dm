@@ -432,6 +432,11 @@ function hasValidLinks(archive: Archive): boolean {
   )) return false;
   if (characters.some(({ hp, life }) => hp > 0 && life)) return false;
   const progress = archive.play?.progress;
+  const minute = (progress?.elapsedMinutes ?? 0) + (progress?.activityMinutes ?? 0);
+  if (characters.some(({ id, supplies }) => supplies?.carriedInspiration &&
+    (supplies.carriedInspiration.minute > minute ||
+      (combat?.active && combat.combatants.some(actor => actor.id === id))))) return false;
+  if (combat?.combatants.some(actor => actor.inspiration && actor.inspiration.expiresRound > combat.round + 100)) return false;
   if (progress) {
     const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
     if (characters.some(({ supplies }) => (supplies?.lastLongRestMinute ?? 0) > now)) return false;

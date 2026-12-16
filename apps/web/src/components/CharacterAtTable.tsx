@@ -84,6 +84,8 @@ export default function CharacterAtTable({ character, weaponName, spells, slots,
   ];
   const pinned = savedPins.flatMap((id) => options.find((option) => option.id === id) ?? []);
   const resources = classResources(character);
+  const die = character.supplies?.carriedInspiration;
+  if (die) resources.push(["Bardic Inspiration received", `d${die.sides} · ${die.rounds} rounds left`]);
   const tracksConcentration = Boolean(concentration) || spells.some((spell) => spell.concentration || spell.ritual?.concentration);
 
   function togglePin(id: string) {

@@ -313,6 +313,7 @@ export const BackgroundSchema = z.object({
   (name === "Custom" || training.every((choice) => LanguageSchema.safeParse(choice).success)));
 export type Background = z.infer<typeof BackgroundSchema>;
 
+const InspirationSides = z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]);
 export const CharacterSuppliesSchema = z.object({
   background: BackgroundSchema.optional(),
   ancestryTraining: LanguageSchema.or(ToolProficiencySchema).optional(),
@@ -338,6 +339,11 @@ export const CharacterSuppliesSchema = z.object({
   exhaustion: z.number().int().min(1).max(6).optional(),
   exhaustionHpLoss: z.number().int().positive().safe().optional(),
   inspirationSpent: z.number().int().nonnegative().safe().optional(),
+  carriedInspiration: z.object({
+    sides: InspirationSides,
+    rounds: z.number().int().min(1).max(100),
+    minute: z.number().int().nonnegative().safe(),
+  }).optional(),
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
   cleansingTouchSpent: z.number().int().min(1).max(10).optional(),
@@ -928,7 +934,7 @@ export const RageSchema = z.object({
   frenzyFromRound: roundNumber.optional(),
 });
 export const InspirationSchema = z.object({
-  sides: z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]),
+  sides: InspirationSides,
   expiresRound: roundNumber,
 });
 export const HidingSchema = z.object({

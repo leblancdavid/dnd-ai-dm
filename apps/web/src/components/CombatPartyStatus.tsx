@@ -28,7 +28,7 @@ export function combatEffectLabels(combat: CombatState, actor: Combatant): strin
     actor.emptyBodyExpiresRound !== undefined && "Empty Body",
     vulnerabilities.length > 0 && `Vulnerable to ${vulnerabilities.includes("all") ? "all damage types" : [...new Set(vulnerabilities)].join(", ")}`,
     actor.mockeryExpiresRound !== undefined && "Vicious Mockery: next attack disadvantaged",
-    actor.inspiration && `Inspiration d${actor.inspiration.sides}`,
+    actor.inspiration && `Inspiration d${actor.inspiration.sides} · ${actor.inspiration.expiresRound - combat.round} rounds left`,
     actor.temporaryHp?.amount && `${actor.temporaryHp.amount} temporary HP`,
     Boolean(actor.heroism?.length) && "Heroism",
     actor.poisonProtectionExpiresRound !== undefined && "Protected from poison",

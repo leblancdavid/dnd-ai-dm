@@ -144,7 +144,7 @@ import {
   bonusHideFeature,
   auraOfProtectionBonus,
   hasFearImmunity, hasCharmImmunity,
-  syncHeroVitality,
+  syncHeroVitality, carryInspiration,
   hasHalflingLuck,
   combatSavingThrow,
   breakInvisibility,
@@ -852,6 +852,13 @@ function syncPartyHp(campaignId: string, combat: CombatState): void {
     if (!character) continue;
     const updated = syncHeroVitality(character, combatant);
     if (updated !== character) updateCharacter(updated);
+  }
+  if (!combat.active) {
+    const progress = campaignProgress(getCampaignPlay(campaignId));
+    for (const hero of getCharacters(campaignId)) {
+      const updated = carryInspiration(hero, combat, progress.elapsedMinutes + (progress.activityMinutes ?? 0));
+      if (updated !== hero) updateCharacter(updated);
+    }
   }
 }
 
@@ -3322,6 +3329,8 @@ app.patch("/api/table/progress", async (request, reply) => {
   if (command.kind === "enchantment-event" || command.kind === "scene-magic-event") message.privateTo = [auth.player.id];
   if (result.toolEvent) message.toolEvents = [result.toolEvent];
   commitPlayUpdate(campaignId, play, message, result.character);
+  // Clock advancement can change supplies on any hero, even without a direct target.
+  if (!result.character && (command.kind === "advance-time" || command.kind === "travel")) broadcastState(campaignId);
   if (arrival) illustrateAutomatically(campaignId, message.id, arrival);
   return playView(play, auth.player.id, auth.player.role);
 });
@@ -3549,10 +3558,10 @@ app.post("/api/table/story/restart", async (request, reply) => {
     saveCombat(campaignId, null);
     for (const hero of getCharacters(campaignId)) {
       const supplies = characterSupplies(hero);
-      if (supplies.lastLongRestMinute === undefined && !supplies.heroesFeast && !supplies.preparation) continue;
+      if (supplies.lastLongRestMinute === undefined && !supplies.heroesFeast && !supplies.preparation && !supplies.carriedInspiration) continue;
       const maxHp = Math.max(1, hero.maxHp - (supplies.heroesFeast?.extraHp ?? 0));
       updateCharacter({ ...hero, hp: Math.min(hero.hp, maxHp), maxHp, supplies: {
-        ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined, tranquility: undefined, heroesFeast: undefined, preparation: undefined,
+        ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined, tranquility: undefined, heroesFeast: undefined, preparation: undefined, carriedInspiration: undefined,
       } });
     }
     saveCampaignPlay(campaignId, restarted);
@@ -4804,6 +4813,7 @@ app.post("/api/table/combat/start", async (request, reply) => {
   if (surpriseError) return reply.code(400).send({ error: surpriseError });
   const initiative = startCombat({
     characters: party,
+    campaignMinute: progress.elapsedMinutes + (progress.activityMinutes ?? 0),
     monsters: roster,
     layout: input.layout ? encounterLayout(input.layout) : undefined,
     surprise: input.surprise,
@@ -4821,7 +4831,7 @@ app.post("/api/table/combat/start", async (request, reply) => {
   const announcement = [
     `${leadIn}\n\n**Combat begins.** ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}${awaitingInitiative(combat)
       ? "Roll initiative." : `Initiative: ${order}.`}`,
-    ...recovery.map(({ summary }) => summary),
+    ...recovery.map(({ summary }) => summary).filter(Boolean),
   ].join(" ");
   const opening = dmMessage(auth.campaign.id, announcement, storyNarration(leadIn));
   opening.privateTo = session.partyScenes?.[0]?.playerIds;
@@ -4942,7 +4952,8 @@ app.post("/api/table/combat/travel", async (request, reply) => {
   let arrival: ChatMessage | undefined;
   const recovery = remainingFeet === 0 ? recoverOnInitiative(hero) : null;
   if (remainingFeet === 0) {
-    next = joinCombat(next, recovery?.character ?? hero);
+    const progress = campaignProgress(play);
+    next = joinCombat(next, hero, undefined, progress.elapsedMinutes + (progress.activityMinutes ?? 0));
     const actor = next.combatants.find(({ id }) => id === hero.id)!;
     arrival = dmMessage(campaignId, [
       `${hero.name} reaches the fight and joins initiative (${actor.initiative}).`,
@@ -4958,7 +4969,6 @@ app.post("/api/table/combat/travel", async (request, reply) => {
       })).filter(({ playerIds }) => playerIds.length), getPlayers(campaignId));
       delete play.session.spotlightRounds;
     }
-    const progress = campaignProgress(play);
     const effects = progress.explorationSpells?.filter((effect) => !effect.concentration || effect.casterId !== hero.id);
     if (effects?.length !== progress.explorationSpells?.length) {
       play.progress = { ...progress, explorationSpells: effects, revision: progress.revision + 1 };

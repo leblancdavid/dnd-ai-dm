@@ -1406,6 +1406,40 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
 
+test("a recipient sees the carried inspiration die count down on the character sheet", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", { data: { setting: "A theatre", tone: "heroic" } }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  const join = async (name: string, className: string) => {
+    const seat = await json<SessionResponse>(await request.post("/api/join", { data: { code: host.state.campaign.joinCode, name } }));
+    const owner = { authorization: `Bearer ${seat.token}` };
+    const hero = await json<Character>(await request.post("/api/table/characters", { headers: owner, data: { name, className, ancestry: "Human" } }));
+    return { seat, owner, hero };
+  };
+  const bard = await join("Ada", "bard");
+  const ally = await join("Ren", "fighter");
+  const table = () => request.get("/api/table", { headers }).then(response => json<TableState>(response));
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  await json(await request.post("/api/table/combat/start", { headers, data: {
+    monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [ally.hero.id], monsterIndices: [0] },
+  } }));
+  await expect.poll(async () => (await table()).turn.activeCombatantId).toBe(bard.hero.id);
+  await json(await request.post("/api/table/combat/actions", { headers: bard.owner, data: {
+    kind: "inspire", turnId: (await table()).combat!.turn!.id, targetId: ally.hero.id,
+  } }));
+  await json(await request.post("/api/table/end-combat", { headers }));
+  await openTable(page, ally.seat);
+  await page.getByRole("tab", { name: "Character" }).click();
+  const resource = page.locator(".sheet-table-resources div").filter({ hasText: "Bardic Inspiration received" });
+  await expect(resource).toContainText("d6 · 100 rounds left");
+  const advance = async (minutes: number) => json(await request.patch("/api/table/progress", {
+    headers, data: { kind: "advance-time", revision: (await table()).play.progress.revision, minutes },
+  }));
+  await advance(9);
+  await expect(resource).toContainText("d6 · 10 rounds left");
+  await advance(1);
+  await expect(resource).toHaveCount(0);
+});
+
 test("a dance save reserves the action and offers Resistance after reload", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "cleric", (combat, hero, [ally]) => {
     const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;

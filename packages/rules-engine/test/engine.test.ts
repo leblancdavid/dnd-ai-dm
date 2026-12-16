@@ -155,7 +155,7 @@ import {
   syncHeroVitality,
   recoverStableHero,
   recoverLongRestSupplies,
-  recoverOnInitiative,
+  recoverOnInitiative, carryInspiration, inspirationAtMinute, joinCombat,
   tryStabilize,
   xpForLevel,
   xpToNextLevel,
@@ -1835,6 +1835,21 @@ describe("Aura of Protection", () => {
 });
 
 describe("Initiative resource recovery", () => {
+  it("counts split-party rounds before a late arrival and never renews an expired or spent die", () => {
+    const hero: Character = { ...character, supplies: { revision: 1, healingPotions: 0, hitDiceSpent: 0,
+      carriedInspiration: { sides: 10, rounds: 27, minute: 90 } } };
+    const state = { ...startCombat({ characters: [], monsters: [{ kind: "wolf", count: 1 }], rng: seq(0) }), round: 7 };
+    expect(inspirationAtMinute(hero, 93)).toBeUndefined();
+    expect(carryInspiration(hero, state, 92).supplies?.carriedInspiration).toEqual({ sides: 10, minute: 92, rounds: 1 });
+    const joined = joinCombat(state, hero, seq(0), 92);
+    const actor = joined.combatants.find(entry => entry.id === hero.id)!;
+    expect(actor.inspiration).toEqual({ sides: 10, expiresRound: 8 });
+    expect(recoverOnInitiative(hero)?.character.supplies?.carriedInspiration).toBeUndefined();
+    expect(carryInspiration(hero, { ...joined, round: 8 }, 92).supplies?.carriedInspiration).toBeUndefined();
+    actor.inspiration = undefined;
+    expect(carryInspiration(hero, joined, 92).supplies?.carriedInspiration).toBeUndefined();
+  });
+
   it("restores four ki only for a level-20 monk who rolls initiative without any ki", () => {
     const supplies = { revision: 2, healingPotions: 0, hitDiceSpent: 0, secondWindSpent: false, kiSpent: 20 };
     const monk: Character = { ...character, className: "monk", level: 20, supplies };
@@ -4615,7 +4630,7 @@ describe("positioned encounters", () => {
 
   it("prevents a departure reaction after Disengage and requires movement to exit", () => {
     const combat = fightAt("exit");
-    const atExit = { ...combat.combatants[0], zoneId: "exit" };
+    const atExit = { ...combat.combatants[0], zoneId: "exit", inspiration: { sides: 6 as const, expiresRound: 51 } };
     const state = { ...combat, combatants: [atExit, combat.combatants[1]] };
     const shortOnMovement = { ...state, turn: { ...combatTurn(state), movementSpent: 26 } };
     expect(resolveRetreat(shortOnMovement, atExit)).toMatchObject({ ok: false });
@@ -4626,6 +4641,7 @@ describe("positioned encounters", () => {
     expect(retreated.reactions).toHaveLength(0);
     expect(retreated.outcome).toBe("retreat");
     expect(retreated.state.combatants[0]).toMatchObject({ hp: character.hp, withdrawn: true });
+    expect(retreated.state.combatants[0].inspiration).toEqual(atExit.inspiration);
   });
 });
 

@@ -1,6 +1,6 @@
 import { characterSupplies, isExplorationSpellActive, RecoverySpellSchema, type CampaignProgress, type Character,
   type ExplorationSpellCast, type ExplorationSpellEffect, type PartyScenes, type RecoveryAction, type RecoverySpell, type SpellCompanion } from "@dnd/shared";
-import { healHero, lifeAtZero, rollAttack, rollDice, samePartyScene, type Rng } from "@dnd/rules-engine";
+import { healHero, inspirationAtMinute, lifeAtZero, rollAttack, rollDice, samePartyScene, type Rng } from "@dnd/rules-engine";
 
 const recoveryKeys = new Set<string>(RecoverySpellSchema.options.map(({ shape }) => shape.spell.value));
 const sameName = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
@@ -139,6 +139,11 @@ export function finishRecoveryClock(hero: Character, previous: CampaignProgress,
       supplies: { ...supplies, revision: supplies.revision + 1, heroesFeast: undefined } };
   }
   if (now <= then) return updated;
+  if (updated.supplies?.carriedInspiration) {
+    const supplies = updated.supplies;
+    updated = { ...updated, supplies: { ...supplies, revision: supplies.revision + 1,
+      carriedInspiration: inspirationAtMinute(updated, now) } };
+  }
   const regrowth = previous.explorationSpells?.find(({ spell, wardTargetId }) => spell === "regenerate" && wardTargetId === hero.id);
   if (!regrowth?.expiresMinute || regrowth.regenerateStart === undefined) return updated;
   const minutes = Math.min(now, regrowth.expiresMinute) - Math.max(then, regrowth.regenerateStart);

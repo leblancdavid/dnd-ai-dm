@@ -6138,6 +6138,63 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("carries only remaining inspiration through backups, elapsed minutes and both encounter entry points", async () => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero } = await join("Ada", "fighter", []);
+    const monsters = [{ kind: "ogre" as const, count: 1 }];
+    const combat = startCombat({ characters: [hero], monsters });
+    combat.round = 8;
+    combat.combatants.find(actor => actor.id === hero.id)!.inspiration = { sides: 8, expiresRound: 101 };
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const close = async (token: string) => {
+      assert.equal((await api("POST", "/api/table/end-combat", { token })).status, 200);
+      return (await settled(token)).characters[0].supplies?.carriedInspiration;
+    };
+    const advance = async (token: string, minutes: number) => {
+      const revision = (await table(token)).play.progress.revision;
+      assert.equal((await api("PATCH", "/api/table/progress", { token, body: { kind: "advance-time", revision, minutes } })).status, 200);
+    };
+    assert.equal((await close(host.token))?.rounds, 93);
+    await advance(host.token, 9);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    assert.equal(copy.state.characters[0].supplies?.carriedInspiration?.rounds, 3);
+    const start = async (token: string) => {
+      assert.equal((await api("POST", "/api/table/combat/start", { token, body: {
+        monsters, surprise: { heroIds: [], monsterIndices: [0] },
+      } })).status, 200);
+      return settled(token);
+    };
+    const live = await start(copy.token);
+    assert.deepEqual(live.combat!.combatants.find(actor => actor.kind === "pc")?.inspiration, { sides: 8, expiresRound: 4 });
+    assert.equal(live.characters[0].supplies?.carriedInspiration, undefined);
+    const action = await api("POST", "/api/table/combat/actions", { token: owner, body: {
+      kind: "search", turnId: combatTurn(live.combat!).id,
+    } });
+    assert.equal(action.status, 200, JSON.stringify(action.body));
+    const id = (await table(owner)).combat!.pendingReaction!.id;
+    assert.equal((await react(owner, id, { response: "inspire-check" })).status, 200);
+    assert.equal(await close(copy.token), undefined);
+    assert.equal((await start(copy.token)).combat!.combatants.find(actor => actor.kind === "pc")?.inspiration, undefined);
+
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const state = await table(host.token);
+    const context = createToolContext(state.campaign, state.players, state.characters, state.me, null);
+    const tools = buildTools(context);
+    const execution = { toolCallId: "carry", messages: [], context: {} };
+    await tools.start_combat.execute!({ reason: "The gate guard attacks.", monsters, fixedRoster: true }, execution);
+    assert.equal(context.combat?.combatants.find(actor => actor.kind === "pc")?.inspiration?.expiresRound, 4);
+    const storedDie = () => context.party[0].supplies?.carriedInspiration;
+    assert.equal(storedDie(), undefined);
+    await tools.end_combat.execute!({ reason: "The guard retreats." }, execution);
+    assert.equal(storedDie()?.rounds, 3);
+    await advance(host.token, 1);
+    assert.equal((await table(host.token)).characters[0].supplies?.carriedInspiration, undefined);
+    assert.equal((await start(host.token)).combat!.combatants.find(actor => actor.kind === "pc")?.inspiration, undefined);
+  });
+
   it("resumes a dance save through Resistance, inspiration and Indomitable without repeating the action", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const { hero, token } = await join("Ada", "fighter", [], 48000);

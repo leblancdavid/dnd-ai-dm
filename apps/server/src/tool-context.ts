@@ -9,7 +9,7 @@ import { hasGlibness, resolveInfluenceAction } from "./influence-spells";
 import { resolveEnvironmentAction } from "./environment-spells";
 import { resolveSceneMagicAction } from "./scene-magic";
 import { resolveSummonJournal, syncSummonJournal } from "./summon-journal";
-import { deployJournalSummons, settleStoppedTime } from "@dnd/rules-engine";
+import { carryInspiration, deployJournalSummons, settleStoppedTime } from "@dnd/rules-engine";
 import { magicJarEffect, resolvePlanarAction } from "./planar-spells";
 import { abilityModifier, antimagicAt, applyTimedEffect, CLASS_PRESETS, grantTemporaryHp, healHero, pendingCombatReaction,
   rollExpression, SPELLS, spellcastingModifier, spellHealingRoll, spellTemporaryHpExpression } from "@dnd/rules-engine";
@@ -30,7 +30,7 @@ export function createToolContext(
   let currentParty = party.map((character) => ({ ...character }));
   let currentCombat = initialCombat ?? getCombat(campaign.id);
 
-  const syncPartyFromCombat = (combat: CombatState | null, persist = true) => {
+  const syncPartyFromCombat = (combat: CombatState | null) => {
     if (!combat) return;
     for (const combatant of combat.combatants) {
       if (combatant.kind !== "pc") continue;
@@ -40,7 +40,7 @@ export function createToolContext(
         const updated = syncHeroVitality(existing, combatant);
         if (updated === existing) continue;
         currentParty[index] = updated;
-        if (persist) updateCharacter(updated);
+        updateCharacter(updated);
       }
     }
   };
@@ -413,7 +413,7 @@ export function createToolContext(
       }
       if (onVictory && currentCombat?.active && combat && !pendingCombatReaction(combat) && combatOutcome(combat) === "victory") {
         onVictory(combat);
-        syncPartyFromCombat(combat, false);
+        currentParty = currentParty.map(hero => getCharacterById(hero.id) ?? hero);
         currentCombat = null;
         return;
       }
@@ -441,6 +441,15 @@ export function createToolContext(
           if (play !== original) saveCampaignPlay(campaign.id, play);
         }
         syncPartyFromCombat(combat);
+        if (currentCombat?.active && !combat?.active) {
+          const closing = combat ?? currentCombat;
+          const progress = campaignProgress(getCampaignPlay(campaign.id));
+          currentParty = currentParty.map(hero => {
+            const updated = carryInspiration(hero, closing, progress.elapsedMinutes + (progress.activityMinutes ?? 0));
+            if (updated !== hero) updateCharacter(updated);
+            return updated;
+          });
+        }
         dbSaveCombat(currentCampaign.id, combat);
       };
       if (initiativeRecoveries.length) {
@@ -456,6 +465,8 @@ export function createToolContext(
           currentParty = previousParty;
           throw error;
         }
+      } else if (currentCombat?.active && !combat?.active) {
+        inTransaction(writeCombat);
       } else {
         writeCombat();
       }

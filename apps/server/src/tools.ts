@@ -970,6 +970,7 @@ export function buildTools(
         }
         const initiative = startCombat({
           characters: combatParty,
+          campaignMinute: ctx.campaignMinute?.(),
           monsters: encounter.monsters,
           layout: position,
           surprise,
@@ -994,7 +995,7 @@ export function buildTools(
         return ok(
            [`Combat begins (${reason}). ${ambush ? `${describeAmbush(ambush.checks)} ` : ""}${awaitingInitiative(combat)
              ? "Waiting for players to roll initiative." : `Initiative order: ${order}. First in initiative: ${first?.name}.`}`,
-            ...recovery.map(({ summary }) => summary)].join(" "),
+            ...recovery.map(({ summary }) => summary).filter(Boolean)].join(" "),
           { combat, encounter, ...(leadIn && { leadIn }), ...(ambush && { ambush: { checks: ambush.checks, defenders: ambush.defenders } }) },
         );
       },
