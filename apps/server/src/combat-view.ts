@@ -8,6 +8,9 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
   const pending = combat.pendingReaction;
   return {
     ...combat,
+    ...(pending?.kind === "save" && pending.monsterSave?.kind === "spell" && {
+      pendingReaction: { ...pending, monsterSave: { ...pending.monsterSave, dice: [] } },
+    }),
     // An unresolved area spell can include hidden creatures and their save bonuses.
     ...(pending?.kind === "save" && pending.initialSpell && {
       pendingReaction: { ...pending, initialSpell: {

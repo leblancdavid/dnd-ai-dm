@@ -165,6 +165,7 @@ import {
   describeConditionSave,
   describeAcidArrow,
   conditionSaveName, pendingEndSave, pendingGreaseSave, pendingInitialSave, resumeInitialSave, resumeEndTurnSave, resumeGreaseSave,
+  pendingMonsterSave, resumeMonsterSave,
   reconcileSpellConditions,
   stillnessOptions, savingThrow, saveReroll, spendSaveReroll, hasPoisonImmunity, rollDice,
   combatTurn,
@@ -1354,9 +1355,10 @@ function persistMonsterTurn(
   reaction?: { input: CombatReactionInput; kind: PendingAttackReaction["kind"] | "ray-inspiration" | "return-missile" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation";
     attack?: ChatMessage["toolEvents"][number];
     updatedCaster?: Character; reactionSpellCaster?: Character },
+  effectSave?: { message: ChatMessage; spent?: Character | null },
 ): void {
   if (result.outcome === "ongoing") result = { ...result, state: offerQueuedReady(result.state) };
-  const messages: ChatMessage[] = [];
+  const messages: ChatMessage[] = effectSave ? [effectSave.message] : [];
   let reactionPrompt: ChatMessage | undefined;
   const saves = conditionSaveMessage(campaignId, result.conditionSaves);
   if (result.log) {
@@ -1443,6 +1445,7 @@ function persistMonsterTurn(
   inTransaction(() => {
     if (reaction?.updatedCaster) updateCharacter(reaction.updatedCaster);
     if (reaction?.reactionSpellCaster) updateCharacter(reaction.reactionSpellCaster);
+    if (effectSave?.spent) updateCharacter(effectSave.spent);
     persistCombat(campaignId, result.state);
     for (const message of messages) insertCombatMessage(message, combat, message !== reactionPrompt);
   });
@@ -5562,6 +5565,16 @@ function finishCombatCheck(state: CombatState, skill: InspiredCheck["skill"], ro
 function finishTableEffectSave(campaignId: string, combat: CombatState, next: CombatState, hero: Character,
   pending: Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "save" }>, roll: D20Result,
   message: ChatMessage, spent?: Character | null) {
+  if (pending.monsterSave) {
+    const result = resumeMonsterSave(next, spent ?? hero, pending, roll, undefined,
+      getCampaignPlay(campaignId).session.difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
+    persistMonsterTurn(campaignId, combat, result, undefined, { message, spent });
+    if (message.playerRollBy) broadcastPlayerRoll(message);
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId), rollMessage: message.playerRollBy ? { id: message.id, toolEvents: message.toolEvents } : undefined };
+  }
   const resume = pending.initialSpell ? resumeInitialSave : pending.grease ? resumeGreaseSave : resumeEndTurnSave;
   const advanced = resume(next, spent ?? hero, pending, roll, undefined,
     getCampaignPlay(campaignId).session.difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
@@ -5968,10 +5981,11 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "save") {
-    const effectSave = pending.initialSpell ? pendingInitialSave(combat, pending)
+    const effectSave = pending.monsterSave ? pendingMonsterSave(combat, pending, character)
+      : pending.initialSpell ? pendingInitialSave(combat, pending)
       : pending.grease ? pendingGreaseSave(combat, pending, character) : pending.endTurn && pendingEndSave(combat, pending);
-    if ((pending.initialSpell || pending.endTurn || pending.grease) && !effectSave) return reply.code(409).send({ error: "This effect save is no longer pending." });
-    const saveInput = pending.initialSpell ? { ...pending, initialSpell: undefined } : pending;
+    if ((pending.monsterSave || pending.initialSpell || pending.endTurn || pending.grease) && !effectSave) return reply.code(409).send({ error: "This effect save is no longer pending." });
+    const saveInput = { ...pending, initialSpell: undefined, monsterSave: undefined };
     if (pending.danceConcentrationId && !validDanceSave(combat, pending)) {
       return reply.code(409).send({ error: "This attempt to stop dancing is no longer available." });
     }

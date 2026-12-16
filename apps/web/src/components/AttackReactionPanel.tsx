@@ -296,7 +296,7 @@ export default function AttackReactionPanel({
     return (
       <section className="combat-actions" aria-label="Saving throw details">
         <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save</strong>
-        <p>{reason} · DC {reaction.danceConcentrationId || reaction.initialSpell || reaction.endTurn || reaction.grease ? reaction.dc : heroDifficultyClass(reaction.dc, difficulty)}</p>
+        <p>{reason} · DC {reaction.danceConcentrationId || reaction.initialSpell || reaction.endTurn || reaction.grease || reaction.monsterSave ? reaction.dc : heroDifficultyClass(reaction.dc, difficulty)}</p>
         {effectSave ? <p>Saving throw: d20 {formatModifier(effectSave.modifier)}</p> :
           <p>Your character sheet: d20 {formatModifier(savingThrowModifier(target, reaction.ability, combatant))}
             {auraBonus > 0 && ` · Aura of Protection +${auraBonus}`}</p>}

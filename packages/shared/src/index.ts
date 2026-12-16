@@ -821,6 +821,8 @@ const CleansingTouchChoiceSchema = z.object({
 });
 export const InitialSaveSpellSchema = z.enum(["faerie_fire", "entangle", "hypnotic_pattern", "fear", "slow", "bane", "compulsion",
   "blindness_deafness", "hold_person", "hold_monster", "banishment", "hideous_laughter", "phantasmal_killer"]);
+// Concentration DCs can exceed the limit for host-requested saves.
+const PendingSaveDc = z.number().int().positive().safe();
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   CleansingTouchChoiceSchema.extend({ id: PendingShieldReactionSchema.shape.id, attackerId: PendingShieldReactionSchema.shape.attackerId }),
   PendingCounterspellSchema,
@@ -867,6 +869,16 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   }),
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save"),
+    dc: PendingSaveDc,
+    monsterSave: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("spell"), sourceId: PendingShieldReactionSchema.shape.attackerId,
+        spell: z.enum(["sacred_flame", "vicious_mockery", "blight", "disintegrate"]),
+        // Player projections hide the dice; pendingMonsterSave requires the exact count on restore.
+        slotLevel: z.number().int().min(0).max(9), dice: z.array(z.number().int().positive()).max(100) }),
+      z.object({ kind: z.literal("concentration"), sourceId: PendingShieldReactionSchema.shape.attackerId,
+        concentrationId: z.string().min(1).max(200),
+        damage: z.number().int().positive().safe(), next: z.enum(["spell", "continue", "advance", "finish"]) }),
+    ]).optional(),
     danceConcentrationId: z.string().min(1).max(200).optional(),
     initialSpell: z.object({
       spell: InitialSaveSpellSchema,
@@ -900,11 +912,11 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
         key: z.string().min(1).max(80), dc: RequestCombatSaveSchema.shape.dc,
       })).max(110),
     }).optional(),
-    inspired: AttackD20Schema.extend({ dc: RequestCombatSaveSchema.shape.dc }).optional(),
+    inspired: AttackD20Schema.extend({ dc: PendingSaveDc }).optional(),
     failed: z.object({
       natural: z.number().int().min(1).max(20), modifier: z.number().int().min(-50).max(60),
       discarded: AttackD20Schema.shape.discarded.optional(),
-      mode: z.enum(["normal", "advantage", "disadvantage"]), dc: RequestCombatSaveSchema.shape.dc,
+      mode: z.enum(["normal", "advantage", "disadvantage"]), dc: PendingSaveDc,
     }).optional(),
   }),
    ReadyReactionPromptSchema.extend({ kind: z.literal("ready-attack"),
