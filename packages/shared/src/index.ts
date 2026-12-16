@@ -1120,6 +1120,9 @@ export const TurnedUndeadSchema = z.object({
   expiresRound: roundNumber,
 });
 
+export const IntimidatingPresenceSchema = z.object({
+  sourceId: z.string().min(1).max(200), expiresRound: roundNumber, resisted: z.boolean(),
+});
 export const QuiveringPalmSchema = z.object({
   id: reactionId, targetId: z.string().min(1).max(200), expiresRound: roundNumber,
 });
@@ -1216,6 +1219,7 @@ export interface Combatant {
   kiStuns?: z.infer<typeof KiStunSchema>[];
   openHandBlocks?: z.infer<typeof KiStunSchema>[];
   quiveringPalm?: z.infer<typeof QuiveringPalmSchema>;
+  intimidatingPresence?: z.infer<typeof IntimidatingPresenceSchema>[];
   wildShape?: z.infer<typeof WildShapeSchema>;
   elf?: true;
   ignited?: true;
@@ -1519,6 +1523,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional(), openHand: OpenHandSchema.optional(),
     quiveringPalm: z.literal(true).optional() }),
   z.object({ kind: z.literal("quivering-palm"), turnId: z.string().min(1), id: reactionId, dismiss: z.boolean() }),
+  z.object({ kind: z.literal("intimidating-presence"), turnId: z.string().min(1), targetId: z.string().min(1), extend: z.boolean() }),
   z.object({ kind: z.literal("inspire"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("spell"),

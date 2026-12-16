@@ -331,6 +331,7 @@ import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
   offerCounterspellPrompt, offerDamageEvents, offerDamageReactions, offerQueuedReady, prepareMagicReaction, readiedAction, resolveMagicReaction, resolveSpellRays,
   resolveFall, respondSlowFall, resolveQuiveringPalm,
+  resolveIntimidatingPresence,
   resumeDamageStep, resumeLegendaryTurn, resumePlayerDeparture } from "@dnd/rules-engine";
 import { automaticReadyDistance, hasMultipleAutomaticReadyTriggers, readyTriggerDescription, type MagicReactionPrompt, type SpellRays } from "@dnd/shared";
 import type { PendingAttackReaction, ShieldCastPrompt } from "@dnd/shared";
@@ -6093,6 +6094,16 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       message = dmMessage(campaignId, `${actor.name} ${transforming
         ? `takes ${wildShapeStats(changed)?.name} form with ${changed.hp} HP using Wild Shape.`
         : "reverts from Wild Shape."}`);
+    } else if (input.kind === "intimidating-presence") {
+      const result = resolveIntimidatingPresence(combat, character, input.targetId, input.extend);
+      if (!result.ok) return { error: result.error };
+      const { target, save, legendaryResistance, immune } = result;
+      const outcome = immune ? "is immune to fear" : save?.success
+        ? `resists${legendaryResistance ? " with Legendary Resistance" : ""} and is protected from this Berserker for 24 hours`
+        : `is frightened until the end of ${actor.name}'s next turn`;
+      persistCombat(campaignId, result.state);
+      message = dmMessage(campaignId, `${actor.name} ${input.extend ? "extends" : "uses"} Intimidating Presence. ${target.name} ${outcome}.`);
+      if (save) message.toolEvents = [{ name: "intimidating_presence", input, result: { save, legendaryResistance } }];
     } else if (input.kind === "quivering-palm") {
       const result = resolveQuiveringPalm(combat, character, input.id, input.dismiss, heroCombatSave);
       if (!result.ok) return { error: result.error };

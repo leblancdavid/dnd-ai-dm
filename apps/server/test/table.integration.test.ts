@@ -6108,6 +6108,34 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("remaps Intimidating Presence on restore and preserves its spent action", async (t) => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { hero, token } = await join("Bri", "barbarian", [], 64000);
+    assert.equal((await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "berserker" },
+    })).status, 200);
+    const dice = [0.99, 0.99, 0];
+    const combat = startCombat({ characters: (await table(token)).characters, monsters: [{ kind: "ogre", count: 2 }],
+      rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const use = (owner: string, state: typeof combat, index: number) => api("POST", "/api/table/combat/actions", {
+      token: owner, body: { kind: "intimidating-presence", targetId: state.combatants[index].id, turnId: combatTurn(state).id, extend: false },
+    });
+    t.mock.method(Math, "random", () => 0.01);
+    assert.equal((await use(host.token, combat, 1)).status, 403);
+    assert.equal((await use(token, combat, 1)).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Bri");
+    const restored = copy.state.combat!;
+    assert.notEqual(restored.combatants[0].id, hero.id);
+    assert.deepEqual(restored.combatants[1].intimidatingPresence, [
+      { sourceId: restored.combatants[0].id, resisted: false, expiresRound: 2 },
+    ]);
+    assert.equal((await use(owner, restored, 2)).status, 409);
+    assert.equal((await table(owner)).combat?.combatants[2].intimidatingPresence, undefined);
+  });
+
   it("restores Relentless Rage at 1 HP without replaying the fall or resetting the next DC", async (t) => {
     const { host, join, restore } = await reactionTable();
     const { hero, token } = await join("Bri", "barbarian", [], 85000);

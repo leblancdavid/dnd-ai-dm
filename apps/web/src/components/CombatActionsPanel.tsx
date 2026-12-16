@@ -20,6 +20,7 @@ import {
   combatActionTargets,
   combatConditions,
   stillnessOptions, isOpenHand, isDevotion,
+  isBerserker, intimidationTargets,
   combatSpellSlotLevels,
   combatTargetBlocker,
   combatTurn,
@@ -1249,6 +1250,11 @@ export default function CombatActionsPanel({
       {character.className === "barbarian" && (
         <div className="combat-action-fields">
         {relentlessChoice}
+        {actor && isBerserker(character, 10) && intimidationTargets(combat, actor).map(({ target, extend }) =>
+          <button key={target.id} type="button" className="ghost-button" disabled={disabled || !actionAvailable}
+            onClick={() => onAction({ kind: "intimidating-presence", turnId: turn.id, targetId: target.id, extend })}>
+            {extend ? "Extend Intimidating Presence" : "Intimidating Presence"} · {enemyLabels.get(target.id) ?? target.name} (action)
+          </button>)}
         <DescribedAction helpName={actor?.rage ? "End Rage" : "Rage"}
           description={actor?.rage ? "End your rage and its bonuses early as a bonus action." : classAbilityHelp.rage(character.level)}
           disabled={disabled || bonusUsed || (!actor?.rage && rageRemaining === 0)}

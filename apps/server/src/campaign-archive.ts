@@ -28,6 +28,7 @@ import {
   TurnedUndeadSchema,
   KiStunSchema,
   QuiveringPalmSchema,
+  IntimidatingPresenceSchema,
   WildShapeSchema,
   VenomEffectSchema,
   RepeatingPoisonSchema,
@@ -241,6 +242,7 @@ const ArchiveSchema = z.object({
        kiStuns: z.array(KiStunSchema).max(100).optional(),
        openHandBlocks: z.array(KiStunSchema).max(100).optional(),
        quiveringPalm: QuiveringPalmSchema.optional(),
+       intimidatingPresence: z.array(IntimidatingPresenceSchema).min(1).max(100).optional(),
        wildShape: WildShapeSchema.optional(),
        elf: z.literal(true).optional(),
        lineage: LineageSchema.nullable().optional(),
@@ -1300,6 +1302,13 @@ function hasValidLinks(archive: Archive): boolean {
     ) &&
     combat.combatants.every(({ guidingLight }) => !guidingLight ||
       combat.combatants.some(({ id }) => id === guidingLight.sourceId)) &&
+    combat.combatants.every(({ kind, intimidatingPresence: effects }) => !effects ||
+      (kind === "monster" && new Set(effects.map(effect => effect.sourceId)).size === effects.length &&
+        effects.every(({ sourceId, expiresRound, resisted }) => {
+          const hero = charactersById.get(sourceId);
+          return hero && isBerserker(hero, 10) && combat.combatants.some(actor => actor.kind === "pc" && actor.id === sourceId) &&
+            expiresRound >= combat.round && expiresRound - combat.round <= (resisted ? 14400 : 1);
+        }))) &&
     combat.combatants.every(({ id, kind, quiveringPalm: palm }) => {
       if (!palm) return true;
       const monk = charactersById.get(id);
@@ -1660,6 +1669,7 @@ export function importCampaign(input: unknown) {
            : undefined,
          kiStuns: combatant.kiStuns?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
          openHandBlocks: combatant.openHandBlocks?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
+         intimidatingPresence: combatant.intimidatingPresence?.map(effect => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
          quiveringPalm: combatant.quiveringPalm && { ...combatant.quiveringPalm,
            targetId: combatantIds.get(combatant.quiveringPalm.targetId)! },
           timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)!,

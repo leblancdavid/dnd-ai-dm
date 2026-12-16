@@ -81,7 +81,7 @@ export function combatConditions(actor: Combatant, state?: CombatState | null): 
   if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
     !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length &&
      !actor.turnedUndead && !actor.kiStuns?.length && !hasPoisonImmunity(actor) && !actor.emptyBodyExpiresRound &&
-    !actor.harmReduction && !charmImmune && !actor.conditions.includes("frightened")) return actor.conditions;
+    !actor.harmReduction && !charmImmune && !actor.intimidatingPresence && !actor.conditions.includes("frightened")) return actor.conditions;
   const freedom = hasFreedomOfMovement(actor);
   const spellConditions = actor.spellConditions?.filter(({ condition, spell, progress }) =>
     (!actor.antimagicSuppressed || spell === "prismatic_wall" || (condition === "petrified" && progress?.failures === 3)) &&
@@ -95,6 +95,7 @@ export function combatConditions(actor: Combatant, state?: CombatState | null): 
     ...(actor.venom?.paralyzedUntilRound ? ["paralyzed"] : []),
     ...(actor.monsterAilments ?? []).map(({ condition }) => condition),
     ...(actor.turnedUndead ? ["turned"] : []),
+    ...(actor.intimidatingPresence?.some(effect => !effect.resisted) ? ["frightened"] : []),
     ...(actor.harmReduction ? ["diseased"] : []),
     ...(actor.kiStuns?.length ? ["stunned"] : []),
     ...(actor.emptyBodyExpiresRound !== undefined ? ["invisible"] : []),

@@ -518,8 +518,10 @@ export function canUseTruesight(state: CombatState, observer: Combatant, target:
 }
 
 export function seesFearSource(actor: Combatant, state?: CombatState | null): boolean {
-  if (actor.antimagicSuppressed || !actor.spellConditions?.some(effect => effect.condition === "frightened") ||
-    !combatConditions(actor, state).includes("frightened")) return false;
+  if ((!actor.intimidatingPresence && !actor.spellConditions?.length) || !combatConditions(actor, state).includes("frightened")) return false;
+  if (state && actor.intimidatingPresence?.some(effect => !effect.resisted && state.combatants.some(source =>
+    source.id === effect.sourceId && !source.withdrawn && canSeeCombatant(state, actor, source)))) return true;
+  if (actor.antimagicSuppressed || !actor.spellConditions) return false;
   return actor.spellConditions.some(({ spell, condition, sourceId }) => {
     if (condition !== "frightened") return false;
     if (spell === "phantasmal_killer" || spell === "weird") return true;
@@ -671,11 +673,17 @@ export function encounterMovementDistance(state: CombatState, actor: Combatant, 
     (start, path) => pathMovementCost(state, actor, start, path, pathMode(actor, path))) : Infinity;
 }
 
-export function encounterDestinations(state: CombatState, actor: Combatant, readied = false) {
+export function encounterDestinations(state: CombatState, actor: Combatant, readied = false, forced = false) {
   const { layout } = state;
   if (!layout || !actor.zoneId || sphereAround(state, actor) || combatConditions(actor).includes("suspended")) return [];
   const from = actor.zoneId;
+  const threats = !forced && combatConditions(actor, state).includes("frightened")
+    ? state.combatants.filter(source => source.zoneId && !source.withdrawn && (
+      actor.intimidatingPresence?.some(effect => !effect.resisted && effect.sourceId === source.id) ||
+      (!actor.antimagicSuppressed && actor.spellConditions?.some(effect => effect.condition === "frightened" &&
+        (effect.spell === "fear" || effect.spell === "eyebite") && effect.sourceId === source.id)))) : [];
   const paths = adjacentPaths(layout, from).flatMap((path) => {
+    if (threats.some(source => zoneDistance(layout, path.zoneId, source.zoneId!) < zoneDistance(layout, from, source.zoneId!))) return [];
     const mode = pathMode(actor, path);
     const moveCost = pathMovementCost(state, actor, from, path, mode);
     if (!Number.isFinite(moveCost)) return [];

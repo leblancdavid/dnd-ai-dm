@@ -37,7 +37,7 @@ import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { grantTemporaryHp } from "./spell-conditions";
 import type { OpenHandTechnique } from "@dnd/shared";
-import { isOpenHand } from "./martial";
+import { isBerserker, isOpenHand } from "./martial";
 import { hasCharmImmunity, hasFearImmunity, hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect, inPaladinAura } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
 import { hasFeyAncestry, hasHalflingLuck, lineageResists, lineageSaveAdvantage, LINEAGES, walkingSpeedFor } from "./lineages";
@@ -653,7 +653,7 @@ export function maneuverTargets(state: CombatState, actor: Combatant, character:
 
 export function shoveDestinations(state: CombatState, actor: Combatant, target: Combatant) {
   const distance = encounterEffectDistance(state, actor, target) ?? Infinity;
-  return encounterDestinations(state, target).filter(({ zoneId, feet }) => {
+  return encounterDestinations(state, target, false, true).filter(({ zoneId, feet }) => {
     const destination = { ...target, zoneId };
     return feet === 5 && hasClearPath(state, target, destination) &&
       encounterEffectDistance(state, actor, destination) === distance + feet;
@@ -1422,6 +1422,16 @@ function expireEndingTurn(state: CombatState, index: number, round: number): Com
   if (!source) return state;
   const combatants = state.combatants.map((target) => {
     let next = expireTimedEffects(target, source.id, round, true);
+    if (target.intimidatingPresence) {
+      const remaining = target.intimidatingPresence.filter(effect => {
+        if (effect.resisted) return effect.expiresRound > round;
+        const berserker = state.combatants.find(actor => actor.id === effect.sourceId);
+        if (!berserker || berserker.withdrawn || (berserker.id === source.id && effect.expiresRound <= round)) return false;
+        return target.id !== source.id || ((encounterSightDistance(state, target, berserker) ?? 0) <= 60 &&
+          canSeeCombatant(state, target, berserker));
+      });
+      if (remaining.length !== target.intimidatingPresence.length) next = { ...next, intimidatingPresence: remaining.length ? remaining : undefined };
+    }
     if (target.id === source.id) {
       if (source.concentration?.spell === "true_strike" && source.concentration.expiresRound <= round) {
         next = { ...next, concentration: undefined };
@@ -2264,6 +2274,43 @@ export function resolveOpenHand(state: CombatState, source: Combatant, target: C
   }
   return { state: offerReadyAfterMovement(state, next, target), save, events,
     summary: `${target.name} is pushed ${feet} feet. ${events.map((event) => event.summary).join(" ")}`.trim() };
+}
+
+export function intimidationTargets(state: CombatState, source: Combatant) {
+  if (state.timeStop || source.wildShape) return [];
+  return state.combatants.flatMap<{ target: Combatant; extend: boolean }>(target => {
+    if (partySide(target) === partySide(source) || !canTakeTurn(target) || !canTargetCombatant(state, source, target)) return [];
+    const prior = target.intimidatingPresence?.find(effect => effect.sourceId === source.id);
+    if (prior && !prior.resisted) return prior.expiresRound === state.round ? [{ target, extend: true }] : [];
+    if ((prior && prior.expiresRound > state.round) || !canSeeCombatant(state, source, target) ||
+      (encounterSightDistance(state, source, target) ?? 0) > 30 || combatConditions(target).includes("unconscious")) return [];
+    const hears = !isSilenced(state, source) && !isSilenced(state, target) && !combatConditions(target).includes("deafened");
+    return hears || canSeeCombatant(state, target, source) ? [{ target, extend: false }] : [];
+  });
+}
+
+export function resolveIntimidatingPresence(state: CombatState, hero: Character, targetId: string, extend: boolean, rng: Rng = defaultRng) {
+  const source = currentCombatant(state);
+  if (!source || source.id !== hero.id || !isBerserker(hero, 10) || !canTakeCombatAction(source) || pendingCombatReaction(state)) {
+    return { ok: false as const, error: "Intimidating Presence requires a level 10 Berserker on their turn." };
+  }
+  const option = intimidationTargets(state, source).find(entry => entry.target.id === targetId && entry.extend === extend);
+  if (!option) return { ok: false as const, error: "Choose a visible enemy within 30 feet who can see or hear you, or extend an active effect." };
+  const spent = spendCombatAction(combatTurn(state));
+  if (!spent.ok) return spent;
+  const { target } = option;
+  const stats = monsterStats(target);
+  const immune = !extend && (stats?.conditionImmunities?.includes("frightened") || hasFearImmunity(target, state));
+  const dc = 8 + hero.proficiencyBonus + abilityModifier(hero.abilities.cha);
+  const rolled = extend || immune ? null : combatSavingThrow(state, target, { ability: "wis", dc, rng,
+    modifier: (stats?.saves?.wis ?? 0) + auraOfProtectionBonus(state, target),
+    mode: combatSaveMode(target, "wis", undefined, false, "frightened") });
+  const { target: updated, save, legendaryResistance } = useLegendaryResistance(target, rolled, Boolean(rolled));
+  const effects = target.intimidatingPresence?.filter(effect => effect.sourceId !== source.id) ?? [];
+  if (!immune) effects.push({ sourceId: source.id, resisted: Boolean(save?.success), expiresRound: state.round + (save?.success ? 14400 : 1) });
+  const combatants = state.combatants.map(actor => actor.id === target.id ?
+    { ...updated, intimidatingPresence: effects.length ? effects : undefined } : actor);
+  return { ok: true as const, state: { ...state, turn: spent.turn, combatants }, target, save, legendaryResistance, immune };
 }
 
 export function resolveQuiveringPalm(state: CombatState, hero: Character, id: string, dismiss: boolean,

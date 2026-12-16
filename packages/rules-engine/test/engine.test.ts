@@ -128,6 +128,7 @@ import {
   resolveStunningStrike,
   resolveOpenHand, openHandPushes,
   resolveQuiveringPalm, sanctuaryDefense, breakSanctuary,
+  resolveIntimidatingPresence, intimidationTargets, spendCombatAction,
   resolveTurnUndead,
   resolveTurnUnholy, resolveSacredWeapon,
   resolveCombatDamage,
@@ -1949,6 +1950,74 @@ describe("High-level rogue defenses", () => {
 
 describe("high-level barbarian progression", () => {
   const input = { name: "Bri", ancestry: "Human", className: "barbarian" as const };
+  const berserker: Character = { ...character, ...createCharacterDraft({ ...input, level: 10 }),
+    martialTraining: { archetype: "berserker", styles: [] } };
+  const intimidate = (kind: "ogre" | "adult_white_dragon" = "ogre") => startCombat({
+    characters: [berserker], monsters: [{ kind, count: 1 }], rng: seq(0.99, 0.99, 0),
+    layout: { partyStart: "gate", enemyStart: "hall",
+      zones: ["gate", "hall", "stairs", "vault"].map(id => ({ id, name: id })),
+      paths: [{ from: "gate", to: "hall", feet: 30 }, { from: "hall", to: "stairs", feet: 30 },
+        { from: "stairs", to: "vault", feet: 5 }] },
+  });
+
+  it("spends an action to frighten, restricts voluntary approach and extends without another save", () => {
+    const state = intimidate();
+    const id = state.combatants[1].id;
+    const first = resolveIntimidatingPresence(state, berserker, id, false, seq(0));
+    if (!first.ok) throw Error(first.error);
+    expect(first.save).toMatchObject({ success: false, dc: 8 + berserker.proficiencyBonus + abilityModifier(berserker.abilities.cha) });
+    expect(spendCombatAction(combatTurn(first.state)).ok).toBe(false);
+    expect(resolveIntimidatingPresence(first.state, berserker, id, false).ok).toBe(false);
+    const enemyTurn = advanceTurn(first.state).state;
+    const [source, target] = enemyTurn.combatants;
+    expect(combatAttackMode(target, source, false, false, 30, enemyTurn)).toBe("disadvantage");
+    expect(combatCheckMode(target, "str", false, false, enemyTurn)).toBe("disadvantage");
+    expect(encounterDestinations(enemyTurn, target).map(path => path.zoneId)).toEqual(["stairs"]);
+    target.zoneId = "stairs";
+    const next = advanceTurn(enemyTurn).state;
+    expect(combatConditions(next.combatants[1])).toContain("frightened");
+    expect(advanceTurn(next).state.combatants[1].intimidatingPresence).toBeUndefined();
+    const more = resolveIntimidatingPresence(next, berserker, id, true, () => { throw Error("unexpected reroll"); });
+    if (!more.ok) throw Error(more.error);
+    expect(more.save).toBeNull();
+    expect(spendCombatAction(combatTurn(more.state)).ok).toBe(false);
+    const extended = advanceTurn(more.state).state;
+    expect(extended.combatants[1].intimidatingPresence?.[0].expiresRound).toBe(3);
+    extended.combatants[1].zoneId = "vault";
+    expect(advanceTurn(extended).state.combatants[1].intimidatingPresence).toBeUndefined();
+  });
+
+  it("checks Intimidating Presence senses, range, path and successful save immunity", () => {
+    const state = intimidate();
+    const [source, target] = state.combatants;
+    const options = () => intimidationTargets(state, source);
+    expect(resolveIntimidatingPresence(state, { ...berserker, level: 9 }, target.id, false).ok).toBe(false);
+    expect(resolveIntimidatingPresence(state, { ...berserker, martialTraining: undefined }, target.id, false).ok).toBe(false);
+    target.zoneId = "stairs";
+    expect(options()).toHaveLength(0);
+    target.zoneId = "hall";
+    source.conditions.push("blinded");
+    expect(options()).toHaveLength(0);
+    source.conditions.pop();
+    target.conditions.push("blinded", "deafened");
+    expect(options()).toHaveLength(0);
+    target.conditions.pop();
+    const heard = resolveIntimidatingPresence(state, berserker, target.id, false, seq(0));
+    if (!heard.ok) throw Error(heard.error);
+    const blind = advanceTurn(heard.state).state;
+    expect(combatCheckMode(blind.combatants[1], "str", false, false, blind)).toBe("normal");
+    expect(advanceTurn(blind).state.combatants[1].intimidatingPresence).toBeUndefined();
+    for (const encounter of [state, intimidate("adult_white_dragon")]) {
+      const dragon = encounter !== state;
+      const result = resolveIntimidatingPresence(encounter, berserker, encounter.combatants[1].id, false, seq(dragon ? 0 : 0.99));
+      if (!result.ok) throw Error(result.error);
+      expect(result.legendaryResistance).toBe(dragon);
+      expect(result.save?.success).toBe(true);
+      expect(combatConditions(result.state.combatants[1])).not.toContain("frightened");
+      expect(intimidationTargets({ ...result.state, round: 14400 }, source)).toHaveLength(0);
+      expect(intimidationTargets({ ...result.state, round: 14401 }, source)).toHaveLength(1);
+    }
+  });
 
   it("applies fear to checks and attacks only while the source is seen and the effect is active", () => {
     const hero = { ...character, ...createCharacterDraft({ ...input, level: 6 }) };

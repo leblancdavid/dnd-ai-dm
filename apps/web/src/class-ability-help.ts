@@ -34,6 +34,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 2) add("Reckless Attack", classAbilityHelp.recklessAttack);
       if (level >= 5) add("Fast Movement", "Your walking speed increases by 10 feet.");
       if (level >= 6 && character.martialTraining?.archetype === "berserker") add("Mindless Rage", "You can't be charmed or frightened while raging. An existing charm or fear is suppressed until your rage ends.");
+      if (level >= 10 && character.martialTraining?.archetype === "berserker") add("Intimidating Presence", "Use an action to frighten a visible enemy within 30 feet that sees or hears you. A failed Wisdom save lasts through your next turn. Extend it with another action. Fear ends if the enemy ends its turn beyond 60 feet or out of sight. A successful save prevents another attempt for 24 hours.");
       if (hasFeralInstinct(character)) add("Feral Instinct", "Roll initiative with advantage. If surprised at the start of combat, you can enter Rage before doing anything else and take the rest of your first turn.");
       if (level >= 9) add("Brutal Critical", `On a melee weapon critical hit, roll ${brutalCriticalDice(character)} extra weapon damage ${level < 13 ? "die" : "dice"}.`);
       if (level >= 11) add("Relentless Rage", "When entering Rage, choose whether to attempt Constitution saves to stay at 1 HP when damage would drop you to 0 without killing you outright. The DC starts at 10, rises by 5 per attempt and resets on a short or long rest.");
