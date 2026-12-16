@@ -1,7 +1,7 @@
 import { SKILLS, type Ability, type Character, type ChooseMartialTrainingInput, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
 import { abilityModifier, parseDice, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
-import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
+import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells, prepareCapFor, selectableSpellsFor } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDefensiveTactics, canChooseDevotion, canChooseHunter,
@@ -717,16 +717,38 @@ export function chooseMartialTraining<T extends CharacterDraft>(character: T, in
   return { ok: true as const, character: { ...trained, ac: input.style === "defense" ? characterArmorClass(trained) : character.ac } };
 }
 
+// Creation only: never refill a deliberately short list on level-up or reload.
+const starterPriorities: Partial<Record<ClassName, SpellKey[]>> = {
+  bard: ["healing_word", "hypnotic_pattern", "shatter", "faerie_fire", "thunderwave", "invisibility", "sleep", "dispel_magic", "enhance_ability"],
+  cleric: ["healing_word", "spirit_guardians", "spiritual_weapon", "guiding_bolt", "bless", "cure_wounds", "aid", "shield_of_faith", "revivify", "command", "hold_person", "dispel_magic", "sanctuary"],
+  druid: ["healing_word", "call_lightning", "moonbeam", "entangle", "cure_wounds", "pass_without_trace", "thunderwave", "faerie_fire", "dispel_magic", "goodberry"],
+  paladin: ["bless", "cure_wounds", "aid", "shield_of_faith", "command", "divine_favor"],
+  ranger: ["hunters_mark", "cure_wounds", "pass_without_trace", "fog_cloud"],
+  sorcerer: ["magic_missile", "fireball", "shield", "shatter", "misty_step", "counterspell", "burning_hands"],
+  warlock: ["shatter", "counterspell", "misty_step", "hellish_rebuke", "protection_from_evil_and_good", "fly", "invisibility"],
+  wizard: ["magic_missile", "fireball", "shield", "web", "mage_armor", "misty_step", "counterspell", "thunderwave", "detect_magic", "sleep", "shatter"],
+};
+
+function withStarterSpells(draft: CharacterDraft): CharacterDraft {
+  const priorities = starterPriorities[draft.className];
+  if (!priorities || draft.level > 5 || (draft.level < 3 && draft.className !== "ranger")) {
+    return normalizePreparedSpells(draft);
+  }
+  const options = selectableSpellsFor(draft).map(spell => spell.key);
+  const ranked = new Set([...priorities.filter(key => options.includes(key)), ...options]);
+  return { ...draft, preparedSpells: [...ranked].slice(0, prepareCapFor(draft)) };
+}
+
 export function startingTraining(draft: CharacterDraft, input: Pick<NewCharacterInput,
   "startingPath" | "startingStyle" | "startingMultiattack" | "startingDefensiveTactics" | "startingSuperiorDefense">) {
   const { startingPath, startingStyle, startingMultiattack, startingDefensiveTactics, startingSuperiorDefense } = input;
   if (startingPath === "life") {
     if (!canChooseLifeDomain(draft)) return { ok: false as const, error: "Only clerics can choose the Life Domain." };
-    draft = normalizePreparedSpells({ ...draft, divineDomain: startingPath });
+    draft = withStarterSpells({ ...draft, divineDomain: startingPath });
   } else if (startingPath) {
     const result = chooseMartialTraining(draft, { kind: "archetype", archetype: startingPath });
     if (!result.ok) return result;
-    draft = result.character;
+    draft = startingPath === "devotion" ? withStarterSpells(result.character) : result.character;
   }
   if (startingDefensiveTactics) {
     const result = chooseMartialTraining(draft, { kind: "defensiveTactics", defensiveTactics: startingDefensiveTactics });
@@ -818,7 +840,7 @@ export function createCharacterDraft(input: {
     (armor) => armorClassFor(preset, draft.abilities, armor, lineage), input.startingLoadout);
   const equipped = { ...draft, supplies };
   // Pick starting spells after improvements have set the final casting ability.
-  return grantPrimalChampion(normalizePreparedSpells({ ...equipped, ac: characterArmorClass(equipped), preparedSpells: [] }));
+  return grantPrimalChampion(withStarterSpells({ ...equipped, ac: characterArmorClass(equipped), preparedSpells: [] }));
 }
 
 /** The fields a saving throw needs from a character sheet. */

@@ -181,7 +181,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const reviewSpells = characterSpells(preview);
   const starterSpells = [
     reviewSpells.find(({ level, damage }) => level === 0 && damage) ?? reviewSpells.find(({ level }) => level === 0),
-    reviewSpells.find(({ level }) => level > 0),
+    reviewSpells.find(({ key }) => key === preview.preparedSpells[0]),
   ].flatMap((spell) => spell ? [spell] : []);
   const starterAbility = characterClassAbilityHelp(preview).find(({ name }) => name === STARTER_ABILITIES[className]);
   const equipment = preview.supplies?.equipment;
@@ -589,12 +589,12 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           <summary>Full character details</summary>
           <p className="muted small">{ABILITIES.map((ability) => `${ability.toUpperCase()} ${preview.abilities[ability]}`).join(" · ")}</p>
           <p className="muted small">Skills: {preview.skills.map((skill) => SKILL_LABELS[skill]).join(", ")}.</p>
-          {preview.preparedSpells.length > 0 && (
+          {reviewSpells.length > 0 && (
             <div>
               <p className="muted small">Starting spells</p>
               <p className="spell-list">
-                {preview.preparedSpells.map((key) => (
-                  <span key={key} className="spell-chip">{SPELLS[key].name} <SpellHelp spell={SPELLS[key]} /></span>
+                {reviewSpells.map(spell => (
+                  <span key={spell.key} className="spell-chip">{spell.name} <SpellHelp spell={spell} /></span>
                 ))}
               </p>
             </div>

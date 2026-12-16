@@ -6317,6 +6317,27 @@ describe("spells", () => {
     expect(maxSpellLevelFor("fighter", 10)).toBe(0);
   });
 
+  it("offers legal, full starter lists with a top-rank spell for each level 3–5 caster", () => {
+    for (const className of ["bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "warlock", "wizard"] as const) {
+      for (const level of [3, 4, 5]) {
+        const draft = createCharacterDraft({ name: "Ash", className, level, ancestry: "Human" });
+        const hero = { ...character, ...draft };
+        expect(hero.preparedSpells).toHaveLength(prepareCapFor(hero));
+        expect(learnSpells(hero, hero.preparedSpells).ok).toBe(true);
+        expect(characterSpells(hero).some(spell => spell.level === spellSlotsFor(className, level).length)).toBe(true);
+        if (className === "ranger") expect(hero.preparedSpells).toContain("hunters_mark");
+        if (className === "cleric" || className === "paladin") {
+          const trained = startingTraining(draft, { startingPath: className === "cleric" ? "life" : "devotion" });
+          if (!trained.ok) throw Error(trained.error);
+          const caster = trained.character;
+          expect(caster.preparedSpells).toHaveLength(prepareCapFor(caster));
+          for (const spell of domainSpellsFor(caster)) expect(caster.preparedSpells).not.toContain(spell.key);
+          if (className === "cleric") expect(characterSpells(caster).map(s => s.key)).toContain("spiritual_weapon");
+        }
+      }
+    }
+  });
+
   it("prepares leveled spells separately from always-on cantrips", () => {
     expect(cantripsFor("wizard", 1).map((spell) => spell.key)).toEqual([
       "fire_bolt",
