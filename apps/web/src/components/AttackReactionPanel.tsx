@@ -42,6 +42,15 @@ export default function AttackReactionPanel({
       "enemy-finished-spell": "finished casting a spell.",
       "enemy-finished-attack": "finished a weapon attack.",
     }[automatic]}`;
+  if (reaction.kind === "cleansing-touch") {
+    return <section className="combat-actions" aria-label="Cleansing Touch">
+      <p>{attackerName} offers to end {SPELLS[reaction.effect].name} on {target.name}. This costs no reaction.</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "accept-cleansing-touch" })}>Accept Cleansing Touch</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Decline" : `Decline for ${target.name}`}</button>
+    </section>;
+  }
   if (reaction.kind === "slow-fall") {
     const feet = reaction.falling.find(({ targetId }) => targetId === target.id)?.feet;
     return <section className="combat-actions" aria-label="Slow Fall">

@@ -600,7 +600,7 @@ export function moveMoonbeam(state: CombatState, source: Combatant, zoneId: stri
 export function resolvePhantasmalKiller(state: CombatState, target: Combatant, rng: Rng = defaultRng, key: "phantasmal_killer" | "weird" = "phantasmal_killer") {
   const effect = target.spellConditions?.find(({ spell }) => spell === key);
   if (!effect?.dc || effect.saveModifier === undefined || !isCombatTarget(target) ||
-    (key === "weird" && !combatConditions(target).includes("frightened"))) return { state, events: [] as AreaEvent[] };
+    (key === "weird" && !combatConditions(target, state).includes("frightened"))) return { state, events: [] as AreaEvent[] };
   const save = combatSavingThrow(state, target, { ability: "wis", dc: effect.dc, rng,
     modifier: effect.saveModifier + auraOfProtectionBonus(state, target),
     mode: combatSaveMode(target, "wis", "spell", false, "frightened"), lucky: hasHalflingLuck(target.lineage) });

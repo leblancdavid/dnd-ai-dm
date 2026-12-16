@@ -205,6 +205,7 @@ import {
   rageDamage,
   brutalCriticalDice,
   auraOfProtectionBonus,
+  hasAuraOfCourage, hasAuraOfDevotion, isDevotion,
   hasImprovedDivineSmite,
   protectionAuraFor,
   mysticArcanumStatus,
@@ -756,12 +757,24 @@ export function buildTools(
 
         const target = findCombatant(character.id);
          const wards = !ctx.combat?.active ? ctx.heroWards?.().filter(({ heroId }) => heroId === character.id) : undefined;
-         const feast = Boolean(wards?.some(({ spell }) => spell === "heroes_feast") || target?.timedEffects?.some(({ spell }) => spell === "heroes_feast"));
+         const feast = Boolean(wards?.some(({ spell }) => spell === "heroes_feast") ||
+           (!target?.antimagicSuppressed && target?.timedEffects?.some(({ spell }) => spell === "heroes_feast")));
+         if (againstFear && (ctx.combat?.active ? target && hasAuraOfCourage(ctx.combat, target)
+           : character.hp > 0 && character.className === "paladin" && character.level >= 10)) {
+           return ok(`${character.name} is protected by Aura of Courage.`, { save: null, success: true });
+         }
+         if (againstFear && ctx.combat?.active && target?.heroism?.length && !target.antimagicSuppressed) {
+           return ok(`${character.name} is protected by Heroism.`, { save: null, success: true });
+         }
          if (feast && (againstPoison || againstFear)) return ok(`${character.name} is protected by Heroes' Feast.`, { save: null, success: true });
          if (againstPoison && (target ? target.purityOfBody : character.className === "monk" && character.level >= 10)) {
            return ok(`${character.name} is immune to poison through Purity of Body.`, { save: null, success: true });
          }
-        if (againstCharm && (target?.timedEffects?.some(({ spell }) => spell === "mind_blank") ||
+        if (againstCharm && (ctx.combat?.active ? target && hasAuraOfDevotion(ctx.combat, target)
+          : character.hp > 0 && isDevotion(character, 7))) {
+          return ok(`${character.name} is protected by Aura of Devotion.`, { save: null, success: true });
+        }
+        if (againstCharm && ((!target?.antimagicSuppressed && target?.timedEffects?.some(({ spell }) => spell === "mind_blank")) ||
           wards?.some(({ spell }) => spell === "mind_blank"))) {
           return ok(`${character.name} is immune to charm while protected by Mind Blank.`, { save: null, success: true });
         }
@@ -1168,7 +1181,8 @@ export function buildTools(
         if (!parsed) return fail("The weapon has an invalid damage expression.");
         const damage = weapon.fixedDamage !== undefined ? String(Math.max(0, weapon.fixedDamage + modifier))
           : `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
-         const enchantment = attacker.shillelagh ? "Shillelagh" : "Magic Weapon";
+         const sacred = attacker.sacredWeapon?.offhand === Boolean(offhand);
+         const enchantment = sacred ? "Sacred Weapon" : attacker.shillelagh ? "Shillelagh" : "Magic Weapon";
          const weaponName = weapon.magical && !monkStrike ? `${weapon.name} (${enchantment})` : weapon.name;
          if (!weapon.range && attacker.zoneId && target.zoneId && lifeShellBlocks(combat, attacker, attacker.zoneId, target.zoneId)) {
            return fail("Antilife Shell blocks that melee attack.");
@@ -1195,7 +1209,7 @@ export function buildTools(
            ctx.saveCombat({ ...combat, turn: { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
              combatants: combat.combatants.map((candidate) => candidate.id === attacker.id
                  ? breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
-                   ...attacking, ...(reactionAttack && { reactionSpent: true }),
+                   ...attacking, ...(reactionAttack && { reactionSpent: true }), ...(thrown && sacred && { sacredWeapon: undefined }),
                  })))) : candidate) });
            return ok(`The barrier deflects ${attacker.name}'s ${weapon.name} attack.`);
          }
@@ -1329,7 +1343,8 @@ export function buildTools(
          const wounded = brand ? brandingHit(attacking, stunning?.target ?? damaged) : stunning?.target ?? damaged;
           const retaliation = outcome.hit && !weapon.range ? retaliateFireShield(combat, target, attacking, ctx.rng) : undefined;
            const attackerAfter = breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
-            ...consumeTrueStrike(combat, retaliation?.attacker ?? attacking, target),
+             ...consumeTrueStrike(combat, retaliation?.attacker ?? attacking, target),
+             ...(thrown && sacred && { sacredWeapon: undefined }),
             ...(palm && pending && { quiveringPalm: { id: pending.id, targetId, expiresRound: combat.round + character.level * 14400 } }),
           ...(inspiration && { inspiration: undefined }),
            ...(reactionAttack && { reactionSpent: true }),

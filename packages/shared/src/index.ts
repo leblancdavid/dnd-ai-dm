@@ -237,7 +237,7 @@ export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassNa
 
 export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"]);
 export type FightingStyle = z.infer<typeof FightingStyleSchema>;
-const MartialArchetypeSchema = z.enum(["champion", "open_hand"]);
+const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion"]);
 export const MartialTrainingSchema = z.object({
   archetype: MartialArchetypeSchema.optional(),
   styles: z.array(FightingStyleSchema).max(2),
@@ -336,6 +336,7 @@ export const CharacterSuppliesSchema = z.object({
   inspirationSpent: z.number().int().nonnegative().safe().optional(),
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
+  cleansingTouchSpent: z.number().int().min(1).max(10).optional(),
   kiSpent: z.number().int().min(0).max(20).optional(),
   indomitableSpent: z.number().int().min(0).max(3).optional(),
   wholenessSpent: z.literal(true).optional(),
@@ -799,7 +800,12 @@ const ReadyReactionPromptSchema = PendingShieldReactionSchema.pick({ id: true, t
   automatic: AutomaticReadySchema.optional(),
   triggerSourceId: PendingShieldReactionSchema.shape.attackerId.optional(),
 });
+const CleansingTouchChoiceSchema = z.object({
+  kind: z.literal("cleansing-touch"), targetId: PendingShieldReactionSchema.shape.targetId,
+  effect: SpellKeySchema, instance: z.number().int().min(0).max(500),
+});
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
+  CleansingTouchChoiceSchema.extend({ id: PendingShieldReactionSchema.shape.id, attackerId: PendingShieldReactionSchema.shape.attackerId }),
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
    MissileShieldPromptSchema,
@@ -837,6 +843,7 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   z.object({ response: z.literal("uncanny-dodge"), id: reactionId }),
 ).or(z.object({ response: z.literal("roll-save"), id: reactionId, useResistance: z.boolean().optional() }))
   .or(z.object({ response: z.literal("reroll-save"), id: reactionId }))
+  .or(z.object({ response: z.literal("accept-cleansing-touch"), id: reactionId }))
   .or(z.object({ response: z.literal("inspire-save"), id: reactionId }))
   .or(z.object({ response: z.literal("counterspell"), id: reactionId, slotLevel: z.number().int().min(3).max(9) }))
    .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
@@ -1227,6 +1234,9 @@ export interface Combatant {
   elusive?: boolean;
   purityOfBody?: boolean;
   divineHealth?: boolean;
+  auraOfCourage?: boolean;
+  devotionLevel?: number;
+  devotionProtected?: true;
   diamondSoulBonus?: number;
   emptyBodyExpiresRound?: number;
   landsStride?: boolean;
@@ -1242,6 +1252,7 @@ export interface Combatant {
   lightSpell?: z.infer<typeof LightSpellSchema>;
   produceFlameExpiresRound?: number;
   shillelagh?: z.infer<typeof ShillelaghEffectSchema>;
+  sacredWeapon?: { offhand: boolean; expiresRound: number };
   minorIllusion?: z.infer<typeof MinorIllusionEffectSchema>;
   speed?: number;
   hp: number;
@@ -1592,6 +1603,9 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("empty-body"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("stillness-of-mind"), turnId: z.string().min(1), effect: z.string().min(1).max(500) }),
   z.object({ kind: z.literal("turn-undead"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("turn-unholy"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("sacred-weapon"), turnId: z.string().min(1), offhand: z.boolean() }),
+  z.object({ kind: z.literal("end-sacred-weapon"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("flexible-casting"), turnId: z.string().min(1), conversion: FlexibleCastingSchema }),
   z.object({ kind: z.literal("wild-shape"), turnId: z.string().min(1), form: WildShapeFormSchema }),
   z.object({ kind: z.literal("revert-wild-shape"), turnId: z.string().min(1) }),
@@ -1611,6 +1625,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("wholeness-of-body"), turnId: z.string().min(1) }),
+  CleansingTouchChoiceSchema.extend({ turnId: z.string().min(1) }),
   z.object({ kind: z.literal("lay-on-hands-cure"), turnId: z.string().min(1), targetId: combatTargetId,
     cures: z.array(z.string().min(1).max(100)).min(1).max(20) }),
   z.object({ kind: z.literal("action-surge"), turnId: z.string().min(1) }),

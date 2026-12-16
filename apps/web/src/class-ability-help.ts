@@ -78,7 +78,16 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 3) add("Divine Health", "You are immune to disease. This does not protect you from poison.");
       if (level >= 2) add("Divine Smite", classAbilityHelp.divineSmite);
       const aura = protectionAuraFor(character);
+      if (character.martialTraining?.archetype === "devotion") {
+        add("Oath of Devotion", "Your oath spells are always prepared and don't count against your daily limit.");
+        add("Sacred Weapon", "Use an action and Channel Divinity to make one held weapon magical for 1 minute. Add your Charisma modifier (minimum +1) to attacks, not damage. It casts bright light for 20 feet and dim light for another 20.");
+        add("Turn the Unholy", "Use an action and Channel Divinity to turn fiends and undead within 30 feet that can see or hear you. On a failed Wisdom save they flee for 1 minute or until damaged. Channel Divinity recharges on a short or long rest.");
+        if (aura && level >= 7) add("Aura of Devotion", `While you are conscious, you and allies within ${aura.radius} feet cannot be charmed.`);
+        if (level >= 15) add("Purity of Spirit", "You have continuous Protection from Evil and Good without concentrating or spending a spell slot.");
+      }
       if (aura) add("Aura of Protection", `While you are conscious, you and allies within ${aura.radius} feet gain +${aura.bonus} to saving throws. Only the strongest nearby Aura of Protection applies.`);
+      if (aura && level >= 10) add("Aura of Courage", `While you are conscious, you and allies within ${aura.radius} feet cannot be frightened. Existing fear is suppressed within the aura.`);
+      if (level >= 14) add("Cleansing Touch", "Use an action to end one spell on yourself or a willing hero within 5 feet. Uses equal your Charisma modifier (minimum one) per long rest.");
       if (hasImprovedDivineSmite(character)) add("Improved Divine Smite", "Your melee weapon hits deal 1d8 extra radiant damage, or 2d8 on a critical hit. This does not spend a spell slot and stacks with Divine Smite.");
       break;
     }

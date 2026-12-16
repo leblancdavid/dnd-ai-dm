@@ -74,6 +74,9 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
         </>
       )}
       {character.className === "monk" && character.level >= 2 && <p className="small">Ki: {kiRemaining(character)}/{character.level}</p>}
+      {character.martialTraining?.archetype === "devotion" && (
+        <p className="small">Channel Divinity: {channelDivinityRemaining(character)}/1</p>
+      )}
       {character.className === "cleric" && character.level >= 2 && (
         <p className="small">Channel Divinity: {channelDivinityRemaining(character)}/{channelDivinityUses(character.level)}</p>
       )}

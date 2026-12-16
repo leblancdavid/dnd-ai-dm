@@ -2,7 +2,7 @@ import type { Combatant, CombatState, MonsterAilment, RestorableCondition, Spell
 import { applyTimedEffect, auraOfProtectionBonus, automaticallyFailsCombatSave, canConcentrate, combatSaveMode, combatSavingThrow, removeAid, useLegendaryResistance } from "./combat";
 import { monsterStats } from "./bestiary";
 import { savingThrow, type Rng } from "./dice";
-import { antimagicAt, canSeeCombatant, zoneDistance } from "./encounter-layout";
+import { antimagicAt, canSeeCombatant, encounterEffectDistance, zoneDistance } from "./encounter-layout";
 import { SPELLS } from "./spells";
 import { hasHalflingLuck } from "./lineages";
 import { followHazardSource, resolveEndingBattlefields } from "./battlefield-hazards";
@@ -27,15 +27,51 @@ export function hasPoisonImmunity(actor: Combatant): boolean {
   return Boolean(actor.purityOfBody || hasTimedCombatEffect(actor, "heroes_feast"));
 }
 
-export function combatConditions(actor: Combatant): readonly string[] {
+export function inPaladinAura(state: CombatState, source: Combatant, target: Combatant): boolean {
+  if (!state.active || !source.protectionAura || source.kind !== "pc" || target.kind !== "pc" ||
+    source.withdrawn || target.withdrawn || source.hp <= 0 || combatConditions(source).includes("unconscious")) return false;
+  if (source.id === target.id) return true;
+  if (source.conditions.includes("blink ethereal") !== target.conditions.includes("blink ethereal") ||
+    combatConditions(source).includes("banished") || combatConditions(target).includes("banished")) return false;
+  return (encounterEffectDistance(state, source, target) ?? 0) <= source.protectionAura.radius;
+}
+
+export function hasAuraOfCourage(state: CombatState, target: Combatant): boolean {
+  return state.combatants.some(source => source.auraOfCourage && inPaladinAura(state, source, target));
+}
+
+export function hasAuraOfDevotion(state: CombatState, target: Combatant): boolean {
+  return state.combatants.some(source => (source.devotionLevel ?? 0) >= 7 && inPaladinAura(state, source, target));
+}
+
+// Some action and movement checks receive only an actor. Recompute this flag from the
+// battlefield rather than trusting an archive, and retain the underlying enchantment.
+export function reconcileDevotion(state: CombatState): CombatState {
+  if (!state.combatants.some(actor => actor.devotionProtected || (actor.devotionLevel ?? 0) >= 7)) return state;
+  let changed = false;
+  const combatants = state.combatants.map(actor => {
+    const protectedNow = hasAuraOfDevotion(state, actor) || undefined;
+    if (protectedNow === actor.devotionProtected) return actor;
+    changed = true;
+    return { ...actor, devotionProtected: protectedNow };
+  });
+  return changed ? { ...state, combatants } : state;
+}
+
+export function hasFearImmunity(actor: Combatant, state?: CombatState | null): boolean {
+  return Boolean((!actor.antimagicSuppressed && actor.heroism?.length) || hasTimedCombatEffect(actor, "heroes_feast") ||
+    (state && hasAuraOfCourage(state, actor)));
+}
+
+export function combatConditions(actor: Combatant, state?: CombatState | null): readonly string[] {
   const restrained = actor.pinning || actor.grapple?.restrains || actor.net;
   const blinded = (actor.grapple && "blinds" in actor.grapple && actor.grapple.blinds) || hasTimedCombatEffect(actor, "holy_aura_blindness");
   const immunities = monsterStats(actor)?.conditionImmunities;
-  const mindBlank = hasTimedCombatEffect(actor, "mind_blank");
+  const charmImmune = hasTimedCombatEffect(actor, "mind_blank") || (state ? hasAuraOfDevotion(state, actor) : actor.devotionProtected);
   if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
     !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length &&
      !actor.turnedUndead && !actor.kiStuns?.length && !hasPoisonImmunity(actor) && !actor.emptyBodyExpiresRound &&
-    !actor.harmReduction && !mindBlank) return actor.conditions;
+    !actor.harmReduction && !charmImmune && !actor.conditions.includes("frightened")) return actor.conditions;
   const freedom = hasFreedomOfMovement(actor);
   const spellConditions = actor.spellConditions?.filter(({ condition, spell, progress }) =>
     (!actor.antimagicSuppressed || spell === "prismatic_wall" || (condition === "petrified" && progress?.failures === 3)) &&
@@ -59,15 +95,14 @@ export function combatConditions(actor: Combatant): readonly string[] {
   ];
   const branded = conditions.includes("branded");
   return [...new Set(conditions.filter((condition) =>
-     !immunities?.includes(condition) && !((!actor.antimagicSuppressed && actor.heroism?.length ||
-       hasTimedCombatEffect(actor, "heroes_feast")) && condition === "frightened") &&
-     !(mindBlank && (condition === "charmed" || condition === "hypnotized" || condition === "dancing")) &&
+     !immunities?.includes(condition) && !(condition === "frightened" && hasFearImmunity(actor, state)) &&
+     !(charmImmune && (condition === "charmed" || condition === "hypnotized" || condition === "dancing")) &&
      !(branded && condition === "invisible") &&
      !(hasPoisonImmunity(actor) && condition === "poisoned")))];
 }
 
-export function stillnessOptions(actor: Combatant) {
-  const active = combatConditions(actor);
+export function stillnessOptions(actor: Combatant, state?: CombatState) {
+  const active = combatConditions(actor, state);
   const options: { key: string; label: string; clear: () => Combatant }[] = [];
   for (const condition of ["charmed", "frightened"]) {
     if (!active.includes(condition)) continue;
@@ -159,6 +194,10 @@ export function clearCombatConditions<T extends RestorableCondition | "charmed" 
 
 /** Remove effects whose duration or concentration has ended, preserving ordinary conditions. */
 export function reconcileSpellConditions(state: CombatState, atTurnStart = false): CombatState {
+  const dropped = (actor: Combatant) => actor.sacredWeapon && (!actor.hp || actor.wildShape || combatConditions(actor).includes("unconscious"));
+  if (state.combatants.some(dropped)) state = { ...state, combatants: state.combatants.map(actor =>
+    dropped(actor) ? { ...actor, sacredWeapon: undefined } : actor) };
+  state = reconcileDevotion(state);
   if (state.spellAreas?.some(({ spell }) => spell === "antimagic_field") || state.combatants.some(({ antimagicSuppressed }) => antimagicSuppressed)) {
     state = { ...state, combatants: state.combatants.map((actor) => {
       const suppressed = antimagicAt(state, actor.zoneId) ? true : undefined;
@@ -236,7 +275,7 @@ export function reconcileSpellConditions(state: CombatState, atTurnStart = false
     return { ...actor, concentration: targetId === undefined ? undefined : { ...concentration, targetId } };
   });
   const reconciled = changed ? { ...state, combatants } : state;
-  return reconcileTemporaryHp(reconcileTurnControl(reconciled));
+  return reconcileDevotion(reconcileTemporaryHp(reconcileTurnControl(reconciled)));
 }
 
 function reconcileTurnControl(state: CombatState): CombatState {

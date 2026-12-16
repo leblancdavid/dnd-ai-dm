@@ -111,6 +111,8 @@ import { canEquipArmor, hasLifeDomain, maxSpellLevelFor } from "@dnd/rules-engin
 import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells, combatSpellSlotLevels, combatTargetBlocker, combatTurn,
   validSlowFall,
   saveReroll, indomitableUses, isOpenHand,
+  cleansingTouchUses, prepareCleansingTouch,
+  isDevotion, domainSpellsFor,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -263,6 +265,8 @@ const ArchiveSchema = z.object({
        elusive: z.boolean().optional(),
        purityOfBody: z.boolean().optional(),
        divineHealth: z.boolean().optional(),
+       auraOfCourage: z.boolean().optional(),
+       devotionLevel: z.number().int().min(0).max(20).optional(),
        diamondSoulBonus: z.number().int().min(0).max(6).optional(),
        landsStride: z.boolean().optional(),
        feralSenses: z.boolean().optional(),
@@ -276,6 +280,7 @@ const ArchiveSchema = z.object({
       lightSpell: LightSpellSchema.optional(),
       produceFlameExpiresRound: z.number().int().positive().safe().optional(),
       shillelagh: ShillelaghEffectSchema.optional(),
+      sacredWeapon: z.object({ offhand: z.boolean(), expiresRound: z.number().int().positive().safe() }).optional(),
       minorIllusion: MinorIllusionEffectSchema.optional(),
       speed: z.number().int().positive().optional(),
       ...health,
@@ -437,7 +442,8 @@ function hasValidLinks(archive: Archive): boolean {
         const duration = triggeredSymbol ? 10 : explorationDurationMinutes(spell, effect.slotLevel, effect.construction, effect.environment, effect.planar);
        return !exploration || (!caster && !permanent && !keepsPhysicalResult(effect.spell) &&
          effect.spell !== "goodberry" && effect.spell !== "heroes_feast" && effect.spell !== "regenerate") ||
-         (caster && !spell.classes.includes(caster.className) && !isFiendSpell(caster, spell.key)) ||
+         (caster && !spell.classes.includes(caster.className) && !isFiendSpell(caster, spell.key) &&
+           !domainSpellsFor(caster).some(({ key }) => key === spell.key)) ||
         (effect.expiresMinute === null
              ? !indefinite && spell.key !== "private_sanctum" && spell.key !== "arcanists_magic_aura" && spell.key !== "guards_and_wards" && spell.key !== "forbiddance"
            : indefinite || !duration || effect.expiresMinute - now > duration) ||
@@ -540,7 +546,7 @@ function hasValidLinks(archive: Archive): boolean {
     const training = character.martialTraining;
     if (character.supplies?.wholenessSpent && !isOpenHand(character, 6)) return true;
     if (character.supplies?.tranquility && (!isOpenHand(character, 11) || character.supplies.lastLongRestMinute === undefined)) return true;
-    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character)) ||
+    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character)) ||
       training.styles.length > fightingStyleLimit(character) ||
       training.styles.some((style) => !allowedFightingStyles(character.className).includes(style)));
   })) return false;
@@ -575,7 +581,7 @@ function hasValidLinks(archive: Archive): boolean {
   if (characters.some(({ lineage, supplies }) =>
     (supplies?.breathWeaponSpent && lineage?.key !== "dragonborn") ||
     (supplies?.relentlessEnduranceSpent && lineage?.key !== "half_orc"))) return false;
-  if (characters.some(({ className, level, supplies }) => supplies &&
+  if (characters.some(({ className, level, supplies, abilities, martialTraining }) => supplies &&
     (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter") ||
       (supplies.rageSpent && className !== "barbarian") ||
       (supplies.inspirationSpent && className !== "bard") ||
@@ -583,7 +589,9 @@ function hasValidLinks(archive: Archive): boolean {
       (supplies.eldritchMasterSpent && (className !== "warlock" || level < 20)) ||
        (supplies.kiSpent && (className !== "monk" || level < 2 || supplies.kiSpent > level)) ||
        (supplies.indomitableSpent && supplies.indomitableSpent > indomitableUses({ className, level })) ||
-       (supplies.channelDivinitySpent && (className !== "cleric" || supplies.channelDivinitySpent > channelDivinityUses(level))) ||
+       (supplies.cleansingTouchSpent && supplies.cleansingTouchSpent > cleansingTouchUses({ className, level, abilities })) ||
+       (supplies.channelDivinitySpent && supplies.channelDivinitySpent > (className === "cleric" ? channelDivinityUses(level)
+         : isDevotion({ className, level, martialTraining }) ? 1 : 0)) ||
        (supplies.wildShapeSpent && (className !== "druid" || level < 2)) ||
        (supplies.permanentForm && (!isMonsterKey(supplies.permanentForm.form) || supplies.permanentForm.form === "bystander" ||
          supplies.permanentForm.hp > BESTIARY[supplies.permanentForm.form].hp)) ||
@@ -672,6 +680,14 @@ function hasValidLinks(archive: Archive): boolean {
     (!combat.layout?.zones.some((zone) => zone.id === minorIllusion.zoneId) ||
       new Set(minorIllusion.discernedBy).size !== minorIllusion.discernedBy.length ||
       minorIllusion.discernedBy.some((observer) => observer === id || !combat.combatants.some((actor) => actor.id === observer))))) return false;
+  if (combat?.active && combat.combatants.some(({ id, kind, hp, wildShape, sacredWeapon }) => {
+    if (!sacredWeapon) return false;
+    const hero = charactersById.get(id);
+    const gear = hero?.supplies?.equipment;
+    return kind !== "pc" || !hp || !!wildShape || !hero || !isDevotion(hero) || hero.supplies?.channelDivinitySpent !== 1 ||
+      (sacredWeapon.offhand ? !gear?.offhand : gear?.startingKit && !gear.weapon) ||
+      sacredWeapon.expiresRound < combat.round || sacredWeapon.expiresRound > combat.round + 10;
+  })) return false;
   if (combat?.active && combat.combatants.some(({ kind, id, hp, shillelagh }) => {
     if (!shillelagh) return false;
     const character = charactersById.get(id);
@@ -799,9 +815,11 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat?.combatants.some((actor) => {
     const turning = actor.turnedUndead;
     if (!turning) return false;
-    const cleric = charactersById.get(turning.sourceId);
-    return monsterStats(actor)?.creatureType !== "undead" || actor.hp <= 0 || actor.withdrawn ||
-      cleric?.className !== "cleric" || cleric.level < 2 ||
+    const source = charactersById.get(turning.sourceId);
+    const type = monsterStats(actor)?.creatureType;
+    const unholy = source && isDevotion(source) && source.supplies?.channelDivinitySpent === 1;
+    return (type !== "undead" && !(unholy && type === "fiend")) || actor.hp <= 0 || actor.withdrawn ||
+      (!unholy && (source?.className !== "cleric" || source.level < 2)) ||
       !combat.combatants.some(({ id }) => id === turning.sourceId) ||
       turning.expiresRound < combat.round || turning.expiresRound > combat.round + 10;
   })) return false;
@@ -977,6 +995,9 @@ function hasValidLinks(archive: Archive): boolean {
         (reaction.automatic && !canTriggerAutomaticReady(combat, actor, reaction.automatic, reaction.triggerSourceId))) return false;
     } else if (combat && reaction?.kind === "slow-fall") {
       if (!validSlowFall(combat, reaction, (id) => charactersById.get(id))) return false;
+    } else if (combat && reaction?.kind === "cleansing-touch") {
+      const hero = charactersById.get(reaction.attackerId);
+      if (!hero || reaction.attackerId === reaction.targetId || !prepareCleansingTouch(combat, hero, reaction).ok) return false;
     } else if (combat && reaction?.kind === "save") {
     const hero = charactersById.get(reaction.targetId);
     if (reaction.inspired) {
@@ -1282,9 +1303,9 @@ function hasValidLinks(archive: Archive): boolean {
           return monk?.className === "monk" && monk.level >= 5 && expiresRound >= combat.round && expiresRound <= combat.round + 1 &&
             combat.combatants.some((actor) => actor.id === sourceId && actor.kind === "pc");
         }))) &&
-     (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, divineHealth, diamondSoulBonus, emptyBodyExpiresRound, landsStride, feralSenses, protectionAura, survivorHealing }) => {
-       if (evasion === undefined && blindsense === undefined && elusive === undefined &&
-         purityOfBody === undefined && divineHealth === undefined && diamondSoulBonus === undefined && emptyBodyExpiresRound === undefined &&
+     (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, divineHealth, auraOfCourage, devotionLevel, diamondSoulBonus, emptyBodyExpiresRound, landsStride, feralSenses, protectionAura, survivorHealing }) => {
+       if (evasion === undefined && blindsense === undefined && elusive === undefined && devotionLevel === undefined &&
+         purityOfBody === undefined && divineHealth === undefined && auraOfCourage === undefined && diamondSoulBonus === undefined && emptyBodyExpiresRound === undefined &&
           landsStride === undefined && feralSenses === undefined && protectionAura === undefined && survivorHealing === undefined) return true;
        const character = charactersById.get(id);
        if (kind !== "pc" || !character) return false;
@@ -1295,6 +1316,8 @@ function hasValidLinks(archive: Archive): boolean {
          (elusive === undefined || elusive === features.elusive) &&
          (purityOfBody === undefined || purityOfBody === features.purityOfBody) &&
          (divineHealth === undefined || divineHealth === features.divineHealth) &&
+         (auraOfCourage === undefined || auraOfCourage === features.auraOfCourage) &&
+         (devotionLevel === undefined || devotionLevel === features.devotionLevel) &&
          (diamondSoulBonus === undefined || diamondSoulBonus === features.diamondSoulBonus) &&
          (landsStride === undefined || landsStride === features.landsStride) &&
          (feralSenses === undefined || feralSenses === features.feralSenses) &&

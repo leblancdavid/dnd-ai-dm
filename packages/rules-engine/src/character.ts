@@ -4,7 +4,7 @@ import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
-import { availableFightingStyles, canChooseChampion, canChooseOpenHand, hasFightingStyle } from "./martial";
+import { availableFightingStyles, canChooseChampion, canChooseDevotion, canChooseOpenHand, hasFightingStyle } from "./martial";
 import { hasLifeDomain } from "./life-domain";
 import { startingSupplies } from "./starting-gear";
 import { gearQuantity, versatileDamage } from "@dnd/shared";
@@ -183,7 +183,7 @@ export function canUseMartialArts(character: Pick<Character, "className" | "supp
     (!equipment?.weapon || monkWeapons.includes(equipment.weapon)) && (!equipment?.offhand || monkWeapons.includes(equipment.offhand));
 }
 
-type WeaponActor = Pick<Combatant, "shillelagh" | "wildShape" | "spellConditions" | "antimagicSuppressed" | "thrownMain" | "thrownOffhand">;
+type WeaponActor = Pick<Combatant, "shillelagh" | "sacredWeapon" | "wildShape" | "spellConditions" | "antimagicSuppressed" | "thrownMain" | "thrownOffhand">;
 
 /** A matching offhand copy stays reserved. Thrown gear is gathered when the encounter ends. */
 export function throwableWeapon(character: Pick<Character, "supplies">, actor?: WeaponActor, offhand = false) {
@@ -240,7 +240,9 @@ export function characterWeapon(
     Boolean(actor?.shillelagh && actor.shillelagh.weapon === shillelaghWeapon(character));
   const weaponBonus = unarmed || offhand || actor?.antimagicSuppressed ? 0 :
     Math.max(0, ...(actor?.spellConditions ?? []).map(({ weaponBonus }) => weaponBonus ?? 0));
-  const magical = shillelagh || weaponBonus > 0 || (unarmed && character.className === "monk" && character.level >= 6);
+  const sacredBonus = !unarmed && !actor?.antimagicSuppressed && actor?.sacredWeapon?.offhand === offhand
+    ? Math.max(1, abilityModifier(abilities.cha)) : 0;
+  const magical = shillelagh || weaponBonus > 0 || sacredBonus > 0 || (unarmed && character.className === "monk" && character.level >= 6);
   const castingAbility = shillelagh ? castingAbilityFor(className) : null;
   const ability = castingAbility && abilities[castingAbility] >= abilities[baseAbility] ? castingAbility : baseAbility;
   const abilityBonus = abilityModifier(character.abilities[ability]);
@@ -254,7 +256,7 @@ export function characterWeapon(
   const damage = martialArts && (parseDice(baseDamage)?.sides ?? 0) < martialArtsSides ? `1d${martialArtsSides}` : baseDamage;
   return { ...weapon, damage, magical, ability, modifier, heavyDisadvantage, rerollWeaponDice,
      ...(thrown && projectile && { range: projectile.range, longRange: projectile.longRange, name: `Thrown ${weapon.name}` }),
-     attackBonus: abilityBonus + weaponBonus + (archery ? 2 : 0) + (isProficient ? character.proficiencyBonus : 0) -
+     attackBonus: abilityBonus + weaponBonus + sacredBonus + (archery ? 2 : 0) + (isProficient ? character.proficiencyBonus : 0) -
        (character.supplies?.resurrectionPenalty ?? 0) };
 }
 
@@ -667,10 +669,12 @@ export function characterArmorClass(character: Pick<Character, "className" | "ab
 export function chooseMartialTraining(character: Character, input: ChooseMartialTrainingInput) {
   const training = character.martialTraining ?? { styles: [] };
   if (input.kind === "archetype") {
-    if (input.archetype === "champion" ? !canChooseChampion(character) : !canChooseOpenHand(character)) {
+    const eligible = { champion: canChooseChampion, open_hand: canChooseOpenHand, devotion: canChooseDevotion };
+    if (!eligible[input.archetype](character)) {
       return { ok: false as const, error: "Choose a martial path for your class once, from level 3." };
     }
-    return { ok: true as const, character: { ...character, martialTraining: { ...training, archetype: input.archetype } } };
+    const trained = { ...character, martialTraining: { ...training, archetype: input.archetype } };
+    return { ok: true as const, character: input.archetype === "devotion" ? normalizePreparedSpells(trained) : trained };
   }
   if (!availableFightingStyles(character).includes(input.style)) {
     return { ok: false as const, error: "Choose an available fighting style you do not already know." };

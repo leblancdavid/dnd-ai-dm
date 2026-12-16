@@ -81,7 +81,7 @@ import { GrantWrittenSpell } from "./FoundSpells";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
 import RequestCombatSave from "./RequestCombatSave";
-import { canChooseOpenHand, isOpenHand, kiRemaining, openHandPushes } from "@dnd/rules-engine";
+import { canChooseDevotion, canChooseOpenHand, isOpenHand, kiRemaining, openHandPushes } from "@dnd/rules-engine";
 import type { OpenHandTechnique } from "@dnd/shared";
 import ConfirmFall from "./ConfirmFall";
 import RollResults from "./RollResults";
@@ -795,6 +795,7 @@ export default function TableView({ session, onLeave }: Props) {
     rollCantripSource(combat, pendingReaction.targetId, "resistance"));
   const ownsReaction = reactionTarget?.playerId === state.me.id;
    const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
+     : pendingReaction?.kind === "cleansing-touch" ? "Cleansing Touch"
      : pendingReaction?.kind === "counterspell" ? "Counterspell"
      : pendingReaction?.kind === "ready-attack" && pendingReaction.hit ? "Readied attack hits"
     : pendingReaction?.kind === "opportunity" ? (pendingReaction.hit ? "Opportunity attack hits" : "Opportunity attack") : "Your reaction";
@@ -934,7 +935,7 @@ export default function TableView({ session, onLeave }: Props) {
     turnText = ownsReaction ? pendingReaction.kind === "save"
       ? pendingReaction.inspired ? "Choose whether to add Bardic Inspiration."
         : pendingReaction.failed ? "Choose whether to reroll your save." : "Roll your saving throw."
-      : "Choose whether to use your reaction."
+      : pendingReaction.kind === "cleansing-touch" ? "Choose whether to accept Cleansing Touch." : "Choose whether to use your reaction."
       : `Waiting for ${reactionTargetLabel ?? "the targeted hero"} to respond.`;
   } else if (pendingAttack) {
     turnClass = isMyTurn ? "turn-your" : "turn-wait";
@@ -2538,7 +2539,7 @@ export default function TableView({ session, onLeave }: Props) {
               <ExpertisePanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />
             </section>
           )}
-          {!isDm && myCharacter && !combat && (canChooseChampion(myCharacter) || canChooseOpenHand(myCharacter) || availableFightingStyles(myCharacter).length > 0) && (
+          {!isDm && myCharacter && !combat && (canChooseChampion(myCharacter) || canChooseDevotion(myCharacter) || canChooseOpenHand(myCharacter) || availableFightingStyles(myCharacter).length > 0) && (
             <section className="panel level-up-panel">
               <header className="panel-head"><h2>Martial training</h2></header>
               <MartialTrainingPanel key={myCharacter.id} character={myCharacter} token={session.token} onError={setError} />

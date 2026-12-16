@@ -2,6 +2,7 @@ import { useState } from "react";
 import { characterSupplies, type Character } from "@dnd/shared";
 import {
   actionSurgeRemaining, canUseMartialArts, channelDivinityRemaining, channelDivinityUses,
+  isDevotion, cleansingTouchRemaining, cleansingTouchUses,
   inspirationUses, kiRemaining, layOnHandsRemaining, rageUses, sorceryPointLimit,
   sorceryPointsRemaining, supportsCombatSpell, wildShapeRemaining, type Spell,
 } from "@dnd/rules-engine";
@@ -41,8 +42,12 @@ function classResources(character: Character): [string, string][] {
         : [["Second Wind", charge(supplies.secondWindSpent)]];
     case "monk":
       return level >= 2 ? [["Ki", `${kiRemaining(character)}/${level}`]] : [];
-    case "paladin":
-      return [["Lay on Hands", `${layOnHandsRemaining(character)}/${5 * level} HP`]];
+    case "paladin": {
+      const values: [string, string][] = [["Lay on Hands", `${layOnHandsRemaining(character)}/${5 * level} HP`]];
+      if (isDevotion(character)) values.push(["Channel Divinity", `${channelDivinityRemaining(character)}/1`]);
+      if (level >= 14) values.push(["Cleansing Touch", `${cleansingTouchRemaining(character)}/${cleansingTouchUses(character)}`]);
+      return values;
+    }
     case "sorcerer":
       return sorceryPointLimit(character) ? [["Sorcery Points", `${sorceryPointsRemaining(character)}/${sorceryPointLimit(character)}`]] : [];
     case "warlock":

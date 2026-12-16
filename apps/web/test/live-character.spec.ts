@@ -1226,32 +1226,34 @@ test("a fighter can reload a failed save and use Indomitable only once", async (
   expect(after.combat?.pendingReaction).toBeUndefined();
 });
 
-test("a monk chooses Way of the Open Hand and retains the tradition after reload", async ({ page, request }) => {
+for (const [className, title, path] of [["monk", "Monk", "Way of the Open Hand"], ["paladin", "Paladin", "Oath of Devotion"]]) {
+test(`a ${className} chooses ${path} and retains the choice after reload`, async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
-  const monk = await json<SessionResponse>(await request.post("/api/join", {
+  const player = await json<SessionResponse>(await request.post("/api/join", {
     data: { code: host.state.campaign.joinCode, name: "Ada" },
   }));
   const headers = { authorization: `Bearer ${host.token}` };
   const hero = await json<Character>(await request.post("/api/table/characters", {
-    headers: { authorization: `Bearer ${monk.token}` }, data: { name: "Ada", className: "monk", ancestry: "Human" },
+    headers: { authorization: `Bearer ${player.token}` }, data: { name: "Ada", className, ancestry: "Human" },
   }));
   await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
   await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: 14000 } }));
-  await openTable(page, monk);
+  await openTable(page, player);
   await page.getByRole("tab", { name: "Character" }).click();
-  const choose = page.getByRole("button", { name: "Choose Way of the Open Hand" });
+  const choose = page.getByRole("button", { name: `Choose ${path}` });
   await choose.click();
   await expect(choose).toBeHidden();
   await page.reload();
   await page.getByRole("tab", { name: "Character" }).click();
-  await expect(page.getByText(/Level 6 Monk \(Way of the Open Hand\)/).first()).toBeVisible();
+  await expect(page.getByText(`Level 6 ${title} (${path})`).first()).toBeVisible();
   await expect(choose).toHaveCount(0);
 });
+}
 
 async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin",
-  setup: (combat: NonNullable<TableState["combat"]>) => void) {
+  setup: (combat: NonNullable<TableState["combat"]>) => void, xp = className === "monk" ? 225000 : 300) {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
@@ -1264,8 +1266,8 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
     headers: playerHeaders, data: { name: "Ada", className, ancestry: "Human" },
   }));
   await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
-  for (const amount of className === "monk" ? [100000, 100000, 25000] : [300]) {
-    await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount } }));
+  for (let remaining = xp; remaining > 0; remaining -= 100000) {
+    await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: Math.min(remaining, 100000) } }));
   }
   if (className === "monk") await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
     headers: playerHeaders, data: { kind: "archetype", archetype: "open_hand" },
@@ -1286,6 +1288,17 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
+
+test("a paladin can end a selected spell with Cleansing Touch", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", combat => {
+    combat.combatants.find(actor => actor.kind === "pc")!.deathWardExpiresRound = 100;
+  }, 140000);
+  await page.getByRole("button", { name: "All actions", exact: true }).click();
+  await page.getByRole("button", { name: "Class abilities", exact: true }).click();
+  await page.getByRole("button", { name: "End Death Ward on Ada" }).click();
+  await expect.poll(async () => (await state()).characters[0].supplies?.cleansingTouchSpent).toBe(1);
+  expect((await state()).combat?.combatants.find(actor => actor.kind === "pc")?.deathWardExpiresRound).toBeUndefined();
+});
 
 test("a paladin cures two conditions at full HP with one Lay on Hands action", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "paladin", combat => {

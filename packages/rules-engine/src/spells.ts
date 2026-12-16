@@ -8,6 +8,7 @@
 import type { Ability, Character, CharacterSupplies, ClassName, CombatConcentration, DamageType, Lineage, RestorableCondition, SpellCondition } from "@dnd/shared";
 import { characterSupplies, SPELL_KEYS, SustainedSpellKeySchema, type SpellKey } from "@dnd/shared";
 import { hasHalflingLuck, highElfCantrip } from "./lineages";
+import { isDevotion } from "./martial";
 import {
   abilityModifier,
   abilityCheck,
@@ -2478,12 +2479,18 @@ export interface SpellPreparer {
   preparedSpells?: SpellKey[];
   cantrips?: SpellKey[];
   divineDomain?: Character["divineDomain"];
+  martialTraining?: Character["martialTraining"];
 }
 
 const lifeDomainSpellKeys = ["bless", "cure_wounds", "lesser_restoration", "spiritual_weapon", "beacon_of_hope", "revivify",
   "death_ward", "freedom_of_movement", "mass_cure_wounds", "raise_dead"] as const;
 
-export function domainSpellsFor(character: Pick<SpellPreparer, "className" | "level" | "divineDomain">): Spell[] {
+const devotionSpellKeys = ["protection_from_evil_and_good", "sanctuary", "lesser_restoration", "zone_of_truth",
+  "beacon_of_hope", "dispel_magic", "freedom_of_movement", "guardian_of_faith", "commune", "flame_strike"] as const;
+
+export function domainSpellsFor(character: Pick<SpellPreparer, "className" | "level" | "divineDomain" | "martialTraining">): Spell[] {
+  if (isDevotion(character)) return devotionSpellKeys.map(key => SPELLS[key])
+    .filter(spell => spell.level <= maxSpellLevelFor("paladin", character.level));
   if (character.className !== "cleric" || character.divineDomain !== "life") return [];
   const maximum = maxSpellLevelFor(character.className, character.level);
   return lifeDomainSpellKeys.map((key) => SPELLS[key]).filter(({ level }) => level <= maximum);

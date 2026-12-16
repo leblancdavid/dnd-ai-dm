@@ -6108,6 +6108,79 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  for (const kind of ["sacred-weapon", "turn-unholy"]) it(`restores ${kind} with one spent Devotion channel`, async (t) => {
+    const { host, join, restore } = await reactionTable();
+    const { hero, token } = await join("Bri", "paladin", [], 900);
+    const training = await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "devotion" },
+    });
+    assert.equal(training.status, 200);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [training.body as Character], monsters: [{ kind: "imp", count: 1 }],
+      rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0);
+    const act = (choice: string) => api("POST", "/api/table/combat/actions", { token, body: {
+      kind: choice, turnId: combatTurn(combat).id, offhand: false,
+    } });
+    assert.equal((await act("turn-undead")).status, 409);
+    assert.equal((await act(kind)).status, 200);
+    assert.equal((await act(kind)).status, 409);
+    const copy = await restore();
+    const [source, enemy] = copy.state.combat!.combatants;
+    assert.equal(copy.state.characters[0].supplies?.channelDivinitySpent, 1);
+    if (kind === "sacred-weapon") assert.deepEqual(source.sacredWeapon, { offhand: false, expiresRound: 11 });
+    else assert.equal(enemy.turnedUndead?.sourceId, source.id);
+  });
+
+  it("restores Cleansing Touch consent and charges only after the protected ally accepts", async () => {
+    const { host, join, react, restore, reclaim } = await reactionTable();
+    const paladin = await join("Bri", "paladin", [], 140000);
+    const ally = await join("Ada", "fighter", []);
+    const training = await api("POST", `/api/table/characters/${paladin.hero.id}/martial-training`, {
+      token: paladin.token, body: { kind: "archetype", archetype: "devotion" },
+    });
+    assert.equal(training.status, 200);
+    const dice = [0.99, 0.4, 0];
+    const combat = startCombat({ characters: [training.body as Character, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => dice.shift() ?? 0 });
+    const target = combat.combatants[1];
+    target.deathWardExpiresRound = 100;
+    target.reactionSpent = true;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const request = await api("POST", "/api/table/combat/saves", { token: host.token,
+      body: { targetId: target.id, ability: "wis", dc: 15, reason: "a terrifying sight", againstFear: true } });
+    assert.equal(request.status, 409);
+    const charm = await api("POST", "/api/table/combat/saves", { token: host.token,
+      body: { targetId: target.id, ability: "wis", dc: 15, reason: "a beguiling song", againstCharm: true } });
+    assert.equal(charm.status, 409);
+    const offer = () => api("POST", "/api/table/combat/actions", { token: paladin.token, body: {
+      kind: "cleansing-touch", turnId: combatTurn(combat).id, targetId: target.id, effect: "death_ward", instance: 0,
+    } });
+    assert.equal((await offer()).status, 200);
+    const pending = (await table(ally.token)).combat!.pendingReaction!;
+    assert.equal((await react(ally.token, pending.id, { response: "pass" })).status, 200);
+    assert.equal((await offer()).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const caster = await reclaim(copy, "Bri");
+    const prompt = copy.state.combat!.pendingReaction!;
+    const accept = (token: string) => react(token, prompt.id, { response: "accept-cleansing-touch" });
+    assert.equal(copy.state.characters.find(hero => hero.name === "Bri")?.supplies?.cleansingTouchSpent, undefined);
+    assert.equal((await accept(caster)).status, 403);
+    assert.equal((await accept(copy.token)).status, 403);
+    assert.equal((await accept(owner)).status, 200);
+    assert.equal((await accept(owner)).status, 409);
+    const after = await table(caster);
+    assert.equal(after.characters.find(hero => hero.name === "Bri")?.supplies?.cleansingTouchSpent, 1);
+    assert.equal(after.combat?.combatants[1].deathWardExpiresRound, undefined);
+    assert.equal(after.combat?.combatants[1].reactionSpent, true);
+    assert.equal(after.combat?.combatants[1].devotionProtected, true);
+    assert.equal(after.combat?.turn?.action, "other");
+  });
+
   it("holds an inspired save across restore before offering Indomitable", async (t) => {
     const { host, join, react, restore, reclaim } = await reactionTable();
     const { token, hero } = await join("Ada", "fighter", [], 48000);

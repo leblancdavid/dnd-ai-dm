@@ -149,7 +149,8 @@ export default function CharacterSheet({
         <h2>{character.name}</h2>
         <p className="sheet-identity">
            Level {character.level} {preset.label}{character.martialTraining?.archetype === "champion" && " (Champion)"}
-           {character.martialTraining?.archetype === "open_hand" && " (Way of the Open Hand)"} · {character.ancestry}
+           {character.martialTraining?.archetype === "open_hand" && " (Way of the Open Hand)"}
+           {character.martialTraining?.archetype === "devotion" && " (Oath of Devotion)"} · {character.ancestry}
            {character.divineDomain === "life" && " · Life Domain"}
           {character.gender && ` · ${CHARACTER_GENDERS[character.gender].label}`}
           {ownerName ? ` · played by ${ownerName}` : ""}

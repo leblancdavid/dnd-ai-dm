@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Character, ChooseMartialTrainingInput, FightingStyle } from "@dnd/shared";
-import { availableFightingStyles, canChooseChampion, canChooseOpenHand, FIGHTING_STYLES } from "@dnd/rules-engine";
+import { availableFightingStyles, canChooseChampion, canChooseDevotion, canChooseOpenHand, FIGHTING_STYLES } from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
@@ -41,6 +41,13 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
           <p className="small">Way of the Open Hand adds a technique to each Flurry of Blows hit and grants Wholeness of Body at level 6. This tradition choice is permanent.</p>
           <button type="button" className="primary-button" disabled={saving}
             onClick={() => void choose({ kind: "archetype", archetype: "open_hand" })}>Choose Way of the Open Hand</button>
+        </div>
+      )}
+      {canChooseDevotion(character) && (
+        <div>
+          <p className="small">The Oath of Devotion grants always-prepared oath spells and protects nearby allies from charm at level 7. This choice is permanent.</p>
+          <button type="button" className="primary-button" disabled={saving}
+            onClick={() => void choose({ kind: "archetype", archetype: "devotion" })}>Choose Oath of Devotion</button>
         </div>
       )}
       {options.length > 0 && (

@@ -143,6 +143,7 @@ import {
   canRageThroughSurprise,
   bonusHideFeature,
   auraOfProtectionBonus,
+  hasFearImmunity, hasAuraOfDevotion,
   syncHeroVitality,
   hasHalflingLuck,
   combatSavingThrow,
@@ -188,6 +189,7 @@ import {
   layOnHands,
   layOnHandsTargets,
   cureWithLayOnHands,
+  prepareCleansingTouch,
   isDying,
   isConcentratingOn,
   lifeAtZero,
@@ -208,6 +210,7 @@ import {
   recoverOnInitiative,
   resolveManeuver,
   resolveTurnUndead,
+  resolveTurnUnholy, resolveSacredWeapon,
   assumeWildShape,
   revertWildShape,
   wildShapeStats,
@@ -5266,8 +5269,9 @@ app.post("/api/table/combat/saves", async (request, reply) => {
   if (target?.kind !== "pc" || !target.playerId || target.withdrawn || target.hp <= 0) {
     return reply.code(409).send({ error: "Choose a living player character in the encounter." });
   }
-  if ((input.againstPoison && hasPoisonImmunity(target)) || (input.againstCharm && hasTimedCombatEffect(target, "mind_blank")) ||
-    (input.againstFear && (hasTimedCombatEffect(target, "heroes_feast") || (!target.antimagicSuppressed && target.heroism?.length)))) {
+  if ((input.againstPoison && hasPoisonImmunity(target)) ||
+    (input.againstCharm && (hasTimedCombatEffect(target, "mind_blank") || hasAuraOfDevotion(combat, target))) ||
+    (input.againstFear && hasFearImmunity(target, combat))) {
     return reply.code(409).send({ error: "This hero is immune to the selected effect." });
   }
   saveCombat(campaignId, { ...combat, pendingReaction: { ...input, id: newId(), kind: "save" } });
@@ -5317,6 +5321,30 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       input.smiteSlot === undefined && !input.stunningStrike));
    if (character.playerId !== auth.player.id && !hostResponse) {
     return reply.code(403).send({ error: "Only this hero's owner can choose a response. The host can pass on reactions or roll required saves." });
+  }
+  if (pending.kind === "cleansing-touch") {
+    if (input.response !== "accept-cleansing-touch" && input.response !== "pass") {
+      return reply.code(409).send({ error: "Accept or decline Cleansing Touch." });
+    }
+    const paladin = getCharacterById(pending.attackerId);
+    const prepared = paladin && paladin.campaignId === campaignId && prepareCleansingTouch(combat, paladin, pending);
+    const accept = input.response === "accept-cleansing-touch";
+    if (accept && (!prepared || !prepared.ok)) return reply.code(409).send({ error: "Cleansing Touch is no longer available." });
+    const result = accept && prepared && prepared.ok ? prepared.apply() : undefined;
+    const next = result?.state ?? { ...combat, pendingReaction: undefined };
+    const message = dmMessage(campaignId, result
+      ? `${result.caster.name} uses Cleansing Touch to end ${SPELLS[pending.effect].name} on ${character.name}.`
+      : `${character.name} declines Cleansing Touch.`);
+    inTransaction(() => {
+      if (result) updateCharacter(result.caster);
+      persistCombat(campaignId, next);
+      insertCombatMessage(message, combat);
+    });
+    publishCombatMessages(campaignId, [message], combat, next);
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "ready-move" && input.response === "ready-move") {
     const actor = combat.combatants.find(({ id }) => id === pending.targetId);
@@ -6059,7 +6087,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       persistCombat(campaignId, { ...outcomeState, active: outcome === "ongoing" });
     } else if (input.kind === "stillness-of-mind") {
       if (character.className !== "monk" || character.level < 7 || actor.wildShape) return { error: "Stillness of Mind requires a level 7 monk." };
-      const effect = stillnessOptions(actor).find(({ key }) => key === input.effect);
+      const effect = stillnessOptions(actor, combat).find(({ key }) => key === input.effect);
       if (!effect) return { error: "Choose an active effect causing charm or fear." };
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
@@ -6093,8 +6121,18 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ...dmMessage(campaignId, `${actor.name} uses Breath Weapon. ${effects.join(" ")}`),
         toolEvents: [{ name: "breath-weapon", input, result: { damageRoll: result.damageRoll, dc: result.dc, targets: result.affected } }],
       };
-    } else if (input.kind === "turn-undead") {
-      const result = resolveTurnUndead(combat, character);
+    } else if (input.kind === "sacred-weapon" || input.kind === "end-sacred-weapon") {
+      const result = resolveSacredWeapon(combat, character, input.kind === "sacred-weapon" ? input.offhand : null);
+      if (!result.ok) return { error: result.error };
+      updateCharacter(result.character);
+      outcomeState = result.state;
+      persistCombat(campaignId, outcomeState);
+      message = dmMessage(campaignId, input.kind === "sacred-weapon"
+        ? `${actor.name} uses Sacred Weapon on their ${input.offhand ? "offhand" : "main-hand"} weapon.`
+        : `${actor.name} ends Sacred Weapon.`);
+    } else if (input.kind === "turn-undead" || input.kind === "turn-unholy") {
+      const unholy = input.kind === "turn-unholy";
+      const result = unholy ? resolveTurnUnholy(combat, character) : resolveTurnUndead(combat, character);
       if (!result.ok) return { error: result.error };
       updateCharacter(result.character);
       outcomeState = result.state;
@@ -6103,9 +6141,25 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const effects = result.targets.map((target) => target.destroyed ? `${target.name} is destroyed.`
         : target.success ? `${target.name} resists.` : `${target.name} is turned.`);
       message = {
-        ...dmMessage(campaignId, `${actor.name} uses Turn Undead. ${effects.join(" ") || "No undead are affected."}`),
-        toolEvents: [{ name: "turn-undead", input, result: { dc: result.dc, targets: result.targets } }],
+        ...dmMessage(campaignId, `${actor.name} uses ${unholy ? "Turn the Unholy" : "Turn Undead"}. ${effects.join(" ") || "No creatures are affected."}`),
+        toolEvents: [{ name: input.kind, input, result: { dc: result.dc, targets: result.targets } }],
       };
+    } else if (input.kind === "cleansing-touch") {
+      const prepared = prepareCleansingTouch(combat, character, input);
+      if (!prepared.ok) return { error: prepared.error };
+      const spellName = SPELLS[input.effect].name;
+      if (input.targetId === actor.id) {
+        const result = prepared.apply();
+        updateCharacter(result.caster);
+        outcomeState = result.state;
+        message = dmMessage(campaignId, `${actor.name} uses Cleansing Touch to end ${spellName} on themselves.`);
+      } else {
+        narrateAction = false;
+        outcomeState = { ...combat, pendingReaction: { kind: "cleansing-touch", id: newId(), attackerId: actor.id,
+          targetId: input.targetId, effect: input.effect, instance: input.instance } };
+        message = dmMessage(campaignId, `${actor.name} offers to end ${spellName} on ${prepared.target.name} with Cleansing Touch.`);
+      }
+      persistCombat(campaignId, outcomeState);
     } else if (input.kind === "lay-on-hands-cure") {
       const target = combat.combatants.find(entry => entry.id === input.targetId);
       if (!target) return { error: "Choose a hero within touch range." };

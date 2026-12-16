@@ -4,7 +4,7 @@ import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions, removeHarmReduction } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
-import { isChampion } from "./martial";
+import { isChampion, isDevotion } from "./martial";
 
 export function rageUses(level: number): number {
   if (level >= 20) return Infinity;
@@ -78,6 +78,8 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     elusive: className === "rogue" && level >= 18,
     purityOfBody: className === "monk" && level >= 10,
     divineHealth: className === "paladin" && level >= 3,
+    auraOfCourage: className === "paladin" && level >= 10,
+    devotionLevel: isDevotion(character) ? level : 0,
     diamondSoulBonus: className === "monk" && level >= 14 ? proficiencyBonus(level) : 0,
     landsStride: className === "ranger" && level >= 8,
     feralSenses: className === "ranger" && level >= 18,
@@ -173,9 +175,9 @@ export function channelDivinityUses(level: number): number {
   return level >= 18 ? 3 : level >= 6 ? 2 : level >= 2 ? 1 : 0;
 }
 
-export function channelDivinityRemaining(character: Pick<Character, "className" | "level" | "supplies">): number {
-  if (character.className !== "cleric") return 0;
-  return Math.max(0, channelDivinityUses(character.level) - (character.supplies?.channelDivinitySpent ?? 0));
+export function channelDivinityRemaining(character: Pick<Character, "className" | "level" | "supplies" | "martialTraining">): number {
+  const limit = character.className === "cleric" ? channelDivinityUses(character.level) : isDevotion(character) ? 1 : 0;
+  return Math.max(0, limit - (character.supplies?.channelDivinitySpent ?? 0));
 }
 
 /** The encounter catalog uses SRD XP awards as its CR lookup. */
@@ -216,7 +218,7 @@ export function layOnHands(caster: Character, target: Character, points: number)
   return { ok: true as const, caster: caster.id === target.id ? healed : updated, target: healed };
 }
 
-function withinTouch(state: CombatState, source: Combatant, target: Combatant) {
+export function withinTouch(state: CombatState, source: Combatant, target: Combatant) {
   const present = (actor: Combatant) => !actor.withdrawn && !actor.conditions.includes("blink ethereal") &&
     !combatConditions(actor).includes("banished");
   return target.kind === "pc" && present(source) && present(target) && lifeAtZero(target)?.status !== "dead" &&

@@ -3,7 +3,7 @@ import { SUSTAINED_CONCENTRATION_KEYS } from "@dnd/shared";
 import {
   applySpellCondition, auraOfProtectionBonus, canTakeCombatAction, clearMockery, combatArmorClass,
   combatAttackMode, combatSavingThrow, combatSaveMode, combatTurn, conditionCriticalOnHit, consumeAttackAdvantages, consumeTrueStrike,
-  currentCombatant, heal, isCombatTarget, pendingCombatReaction, randomId, resolveCombatDamage, resolveSpellBurst, spellAreaOrigins,
+  currentCombatant, heal, isCombatTarget, pendingCombatReaction, protectedFromCreature, randomId, resolveCombatDamage, resolveSpellBurst, spellAreaOrigins,
   spellAreaZoneIds, spellRollModifier, spendBonusAction, spendCombatAction, updateGrapples, useLegendaryResistance,
 } from "./combat";
 import { applyAreaHazards, type HeroAreaSave } from "./battlefield-hazards";
@@ -11,7 +11,7 @@ import { canSeeCombatant, encounterCoverBonus, encounterEffectDistance, isSilenc
 import { attackHits, defaultRng, rollAttackDamage, rollD20, type Rng } from "./dice";
 import { monsterStats } from "./bestiary";
 import { hasFeyAncestry, hasHalflingLuck } from "./lineages";
-import { breakInvisibility, hasTimedCombatEffect, reconcileSpellConditions } from "./spell-conditions";
+import { breakInvisibility, hasFearImmunity, hasTimedCombatEffect, reconcileSpellConditions } from "./spell-conditions";
 import {
   canCastInForm, characterSpells, hasVerbalComponent, maxSpellLevelFor, mysticArcanumStatus, SPELLS, spellAttackBonus, spellDamageExpression,
   spellDamageRoll, spellSaveDC, spendMysticArcanum, spendSpellSlot,
@@ -237,7 +237,7 @@ export function resolveSustainedSpell(state: CombatState, caster: Character, inp
     const condition = input.eyebite === "asleep" ? "unconscious" : input.eyebite === "panicked" ? "frightened" : "sickened";
     const immune = monsterStats(victim)?.conditionImmunities?.includes(condition) ||
       (condition === "unconscious" && (victim.elf || hasFeyAncestry(victim.lineage))) ||
-      (condition === "frightened" && (victim.heroism?.length || hasTimedCombatEffect(victim, "heroes_feast")));
+      (condition === "frightened" && (hasFearImmunity(victim, next) || protectedFromCreature(next, victim, actor)));
     if (immune) return finish(next, `${victim.name} is immune.`);
     const modifier = modifierFor(victim, "wis");
     const check = testSave(next, victim, "wis", modifier, dc, rng, condition);

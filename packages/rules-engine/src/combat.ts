@@ -37,7 +37,7 @@ import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { grantTemporaryHp } from "./spell-conditions";
 import type { OpenHandTechnique } from "@dnd/shared";
 import { isOpenHand } from "./martial";
-import { hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect } from "./spell-conditions";
+import { hasAuraOfDevotion, hasFearImmunity, hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect, inPaladinAura } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
 import { hasFeyAncestry, hasHalflingLuck, lineageResists, lineageSaveAdvantage, LINEAGES, walkingSpeedFor } from "./lineages";
 import { reliableTalentMinimum, skillCheckModifier, untrainedCheckBonus } from "./skills";
@@ -1121,9 +1121,10 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
   }
   const expiresRage = actor?.rage && actor.rage.expiresRound <= round;
   const expiresShillelagh = actor?.shillelagh && actor.shillelagh.expiresRound <= round;
+  const expiresSacred = actor?.sacredWeapon && actor.sacredWeapon.expiresRound <= round;
   const compulsion = actor?.concentration?.spell === "compulsion" && actor.concentration.directionZoneId ? actor.concentration : undefined;
   const refreshed = actor && (actor.reactionSpent || actor.readiedAttack || actor.readiedMove || actor.shielded || actor.reckless || actor.legendaryActionsSpent || actor.conditions.includes("dodging") ||
-    expires || expiresRage || expiresShillelagh || compulsion)
+    expires || expiresRage || expiresShillelagh || expiresSacred || compulsion)
     ? state.combatants.map((candidate) =>
       candidate.id === actor.id
         ? {
@@ -1136,6 +1137,7 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
           ...(candidate.reckless && { reckless: undefined }),
           ...(expiresRage && { rage: undefined }),
            ...(expiresShillelagh && { shillelagh: undefined }),
+           ...(expiresSacred && { sacredWeapon: undefined }),
            ...(compulsion && { concentration: { ...compulsion, directionZoneId: undefined } }),
           conditions: candidate.conditions.filter((condition) => condition !== "dodging"),
           ...(expires && { concentration: undefined }),
@@ -1871,9 +1873,7 @@ export function auraOfProtectionBonus(state: CombatState | null | undefined, tar
   let bonus = 0;
   for (const source of state.combatants) {
     const aura = source.protectionAura;
-    if (!aura || aura.bonus <= bonus || source.kind !== "pc" || source.hp <= 0 || source.withdrawn ||
-      combatConditions(source).includes("unconscious")) continue;
-    if (source.id === target.id || (encounterEffectDistance(state, source, target) ?? 0) <= aura.radius) bonus = aura.bonus;
+    if (aura && aura.bonus > bonus && inPaladinAura(state, source, target)) bonus = aura.bonus;
   }
   return bonus;
 }
@@ -2694,8 +2694,9 @@ export function resolveConditionSpell(
     const target = ready.combatants.find((actor) => actor.id === id)!;
     const immune = monsterStats(target)?.conditionImmunities?.includes(saveCondition) ||
       (hasFreedomOfMovement(target) && (condition === "paralyzed" || condition === "restrained")) ||
-      (saveCondition === "charmed" && (protectedFromCreature(ready, target, caster) || hasTimedCombatEffect(target, "mind_blank"))) ||
-      (condition === "frightened" && (target.heroism?.length || hasTimedCombatEffect(target, "heroes_feast"))) || eligible?.(target, ready) === false;
+      (saveCondition === "charmed" && (hasAuraOfDevotion(ready, target) || hasTimedCombatEffect(target, "mind_blank"))) ||
+      ((saveCondition === "charmed" || condition === "frightened") && protectedFromCreature(ready, target, caster)) ||
+      (condition === "frightened" && hasFearImmunity(target, ready)) || eligible?.(target, ready) === false;
     const hpLimit = effect.startingHpLimit;
     const overLimit = hpLimit !== undefined && target.hp > hpLimit;
     const saveModifier = ability ? targetSaveModifier(target, ability) : undefined;
@@ -2736,9 +2737,10 @@ export function resolveConditionSpell(
 
 const protectedCreatureTypes = new Set(["aberration", "celestial", "elemental", "fey", "fiend", "undead"]);
 
-function protectedFromCreature(state: CombatState, target: Combatant, source: Combatant): boolean {
+export function protectedFromCreature(state: CombatState, target: Combatant, source: Combatant): boolean {
   return protectedCreatureTypes.has(monsterStats(source)?.creatureType ?? "") &&
-    hasConcentrationWard(state, target, "protection_from_evil_and_good");
+    (((target.devotionLevel ?? 0) >= 15 && !antimagicAt(state, target.zoneId)) ||
+      hasConcentrationWard(state, target, "protection_from_evil_and_good"));
 }
 
 export function automaticallyFailsCombatSave(target: Combatant | null, ability: Ability): boolean {
@@ -2796,7 +2798,7 @@ export function combatAttackMode(
   disadvantage ||= Boolean(target && hasTimedCombatEffect(target, "foresight"));
   disadvantage ||= Boolean(state && attacker?.spellConditions?.some(({ spell, condition, sourceId }) => {
     const source = (spell === "fear" || (spell === "eyebite" && condition === "frightened")) && state.combatants.find(({ id }) => id === sourceId);
-    return source && combatConditions(attacker).includes("frightened") && canSeeCombatant(state, attacker, source);
+    return source && combatConditions(attacker, state).includes("frightened") && canSeeCombatant(state, attacker, source);
   }));
   disadvantage ||= Boolean(state && attacker && target && protectedFromCreature(state, target, attacker));
   disadvantage ||= Boolean(state && target && (activeWard(state, target, "holy_aura") ||
@@ -2807,7 +2809,7 @@ export function combatAttackMode(
   disadvantage ||= Boolean(attacker && combatConditions(attacker).some((condition) =>
     ["poisoned", "restrained", "prone", "dancing", "sickened", "heated"].includes(condition)));
   disadvantage ||= Boolean(attacker?.spellConditions?.some(({ spell }) => spell === "phantasmal_killer" || spell === "weird") &&
-    combatConditions(attacker).includes("frightened"));
+    combatConditions(attacker, state).includes("frightened"));
   disadvantage ||= Boolean(attacker?.spellConditions?.some(({ curse, sourceId }) => curse?.kind === "attacks" && sourceId === target?.id));
   disadvantage ||= Boolean(attacker?.timedEffects?.some(({ spell, sourceId, endsAtTurnEnd }) =>
     spell === "chill_touch" && endsAtTurnEnd && sourceId === target?.id));
@@ -3674,7 +3676,7 @@ function chooseMonsterAction(
   const victim = engulf && targets.find((target) => target.zoneId === monster.zoneId && canEngulf(state, monster, target));
   if (victim && engulf) return { target: victim, score: 0, engulf };
   const deathGlareDc = stats.deathGlareDc;
-  const frightened = deathGlareDc && targets.find((target) => combatConditions(target).includes("frightened") &&
+  const frightened = deathGlareDc && targets.find((target) => combatConditions(target, state).includes("frightened") &&
     canSeeCombatant(state, monster, target) && canSeeCombatant(state, target, monster) &&
     (encounterEffectDistance(state, monster, target) ?? 0) <= 30);
   if (frightened && deathGlareDc) return { target: frightened, score: 0, deathGlareDc };
@@ -4569,7 +4571,7 @@ export function resolveMonsterTurn(
     const advanced = advance(state);
     return { ...advanced, action: null, log: null };
   }
-  const fear = combatConditions(current).includes("frightened") && current.spellConditions?.find(({ spell, condition }) =>
+  const fear = combatConditions(current, state).includes("frightened") && current.spellConditions?.find(({ spell, condition }) =>
     spell === "fear" || (spell === "eyebite" && condition === "frightened"));
   if (state.turn?.turnedUndeadFlight && !current.turnedUndead && !fear) return resolveTurnedUndeadTurn(state, current, rng, advance);
 

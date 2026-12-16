@@ -71,7 +71,7 @@ export default function PreparedSpellsPanel({
     setSelected(initial());
     setAdditions([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [character.id, character.level, cap, preparedKeys, character.divineDomain]);
+  }, [character.id, character.level, cap, preparedKeys, character.divineDomain, character.martialTraining?.archetype]);
   useEffect(() => {
     setSelectedCantrips(cantrips.map(({ key }) => key));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -142,7 +142,7 @@ export default function PreparedSpellsPanel({
           onClick={() => setAdditions(additions.filter((entry) => entry !== key))}>Remove {SPELLS[key].name}</button>)}
         {!bookValid && <p role="alert">Choose up to six first-level spells plus two per level gained, available at that level.</p>}
       </fieldset>}
-      {domain.length > 0 && <p className="muted small">Always prepared (Life Domain): {domain.map(({ name }) => name).join(", ")}.</p>}
+      {domain.length > 0 && <p className="muted small">Always prepared ({character.className === "paladin" ? "Oath of Devotion" : "Life Domain"}): {domain.map(({ name }) => name).join(", ")}.</p>}
 
       {availableCantrips.length > 0 && (
         <fieldset>

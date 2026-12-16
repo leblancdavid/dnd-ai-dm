@@ -1,8 +1,10 @@
-import type { Character, CombatState, SpellArea, SpellKey } from "@dnd/shared";
-import type { Rng } from "./dice";
-import { removeAid } from "./combat";
+import { characterSupplies, type Character, type Combatant, type CombatState, type SpellArea, type SpellKey } from "@dnd/shared";
+import { abilityModifier, type Rng } from "./dice";
+import { canTakeCombatAction, combatTurn, currentCombatant, removeAid, spendCombatAction } from "./combat";
+import { withinTouch } from "./class-features";
+import { controlAllows } from "./combat-control";
 import { zoneDistance } from "./encounter-layout";
-import { applyHasteLethargy, reconcileSpellConditions } from "./spell-conditions";
+import { applyHasteLethargy, combatConditions, reconcileSpellConditions } from "./spell-conditions";
 import { SPELLS, spellInterruptionCheck } from "./spells";
 import { sphereAround } from "./defensive-magic";
 import { revertWildShape } from "./wild-shape";
@@ -12,18 +14,24 @@ const wards = new Set<SpellKey>(["shield_of_faith", "blur", "expeditious_retreat
   "dispel_evil_and_good", "antilife_shell", "resilient_sphere", "holy_aura"]);
 
 export function dispelCreature(state: CombatState, caster: Character, targetId: string, slotLevel: number, rng?: Rng) {
-  const target = state.combatants.find(({ id }) => id === targetId);
-  const enclosed = target && caster.id !== targetId && sphereAround(state, target);
   const outcomes = new Map<string, { spell: SpellKey; ended: boolean; check?: ReturnType<typeof spellInterruptionCheck> }>();
-  const attempt = (key: string, spell: SpellKey, castLevel = SPELLS[spell].level) => {
+  const combatants = visitCreatureSpells(state, caster.id, targetId, (key, spell, castLevel = SPELLS[spell].level) => {
     const known = outcomes.get(key);
     if (known) return known.ended;
     const check = spellInterruptionCheck(caster, slotLevel, castLevel, rng);
     const ended = check?.success ?? true;
     outcomes.set(key, { spell, ended, check });
     return ended;
-  };
-  const combatants = state.combatants.map((actor) => {
+  });
+  return { state: reconcileSpellConditions({ ...state, combatants }), outcomes: [...outcomes.values()] };
+}
+
+// An effect can have several entries (e.g. Divine Word). Pick the cast once, not each condition.
+function visitCreatureSpells(state: CombatState, casterId: string, targetId: string,
+  attempt: (key: string, spell: SpellKey, castLevel?: number) => boolean) {
+  const target = state.combatants.find(({ id }) => id === targetId);
+  const enclosed = target && casterId !== targetId && sphereAround(state, target);
+  return state.combatants.map((actor) => {
     const concentration = actor.concentration;
     let next = concentration?.targetId === targetId && wards.has(concentration.spell) && (!enclosed || concentration.spell === "resilient_sphere") &&
       attempt(concentration.id, concentration.spell, concentration.slotLevel) ? { ...actor, concentration: undefined } : actor;
@@ -39,7 +47,7 @@ export function dispelCreature(state: CombatState, caster: Character, targetId: 
         const timed = actor.timedEffects?.filter((effect) => {
           if (effect.spell === "haste") return true;
           const spell = effect.spell === "holy_aura_blindness" ? "holy_aura" : effect.spell;
-          return !attempt(`${spell}:${effect.sourceId}`, spell, effect.slotLevel);
+          return !attempt(effect.tranquility ? `tranquility:${effect.sourceId}` : `${spell}:${effect.sourceId}`, spell, effect.slotLevel);
         });
       const heroism = actor.heroism?.filter((effect) => {
         const level = state.combatants.find(({ id }) => id === effect.sourceId)?.concentration?.slotLevel;
@@ -56,7 +64,53 @@ export function dispelCreature(state: CombatState, caster: Character, targetId: 
     }
     return next;
   });
-  return { state: reconcileSpellConditions({ ...state, combatants }), outcomes: [...outcomes.values()] };
+}
+
+export function cleansingTouchUses(hero: Pick<Character, "className" | "level" | "abilities">) {
+  return hero.className === "paladin" && hero.level >= 14 ? Math.max(1, abilityModifier(hero.abilities.cha)) : 0;
+}
+
+export function cleansingTouchRemaining(hero: Character) {
+  return Math.max(0, cleansingTouchUses(hero) - (hero.supplies?.cleansingTouchSpent ?? 0));
+}
+
+function touchSpells(state: CombatState, source: Combatant, target: Combatant) {
+  const spells = new Map<string, SpellKey>();
+  if (!withinTouch(state, source, target) || source.wildShape ||
+    (source.id !== target.id && (!target.playerId || !target.hp || state.timeStop || sphereAround(state, source) ||
+      sphereAround(state, target) || combatConditions(target).includes("unconscious")))) return spells;
+  visitCreatureSpells(state, source.id, target.id, (key, spell) => {
+    if (SPELLS[spell].duration !== "Instantaneous") spells.set(key, spell);
+    return false;
+  });
+  return spells;
+}
+
+export function cleansingTouchOptions(state: CombatState, source: Combatant, target: Combatant) {
+  return [...touchSpells(state, source, target).values()].map((effect, instance) => ({ effect, instance, targetId: target.id }));
+}
+
+export function prepareCleansingTouch(state: CombatState, hero: Character,
+  choice: { targetId: string; effect: SpellKey; instance: number }) {
+  const source = currentCombatant(state);
+  const target = state.combatants.find(actor => actor.id === choice.targetId);
+  if (!state.active || !source || !target || source.id !== hero.id || !canTakeCombatAction(source) ||
+    !controlAllows(state, "cleansing-touch", target.id) || !cleansingTouchRemaining(hero)) {
+    return { ok: false as const, error: "Cleansing Touch is unavailable." };
+  }
+  const spent = spendCombatAction(combatTurn(state));
+  if (!spent.ok) return spent;
+  const selected = [...touchSpells(state, source, target)][choice.instance];
+  if (!selected || selected[1] !== choice.effect) {
+    return { ok: false as const, error: "Choose an active spell on a hero within touch range." };
+  }
+  return { ok: true as const, source, target, apply() {
+    const supplies = characterSupplies(hero);
+    const caster = { ...hero, supplies: { ...supplies, revision: supplies.revision + 1,
+      cleansingTouchSpent: (supplies.cleansingTouchSpent ?? 0) + 1 } };
+    const combatants = visitCreatureSpells(state, source.id, target.id, key => key === selected[0]);
+    return { caster, state: reconcileSpellConditions({ ...state, turn: spent.turn, pendingReaction: undefined, combatants }) };
+  } };
 }
 
 export function dispelAreaTargets(state: CombatState, casterId: string, disintegrate = false) {

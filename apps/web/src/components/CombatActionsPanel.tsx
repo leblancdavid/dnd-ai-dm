@@ -18,7 +18,7 @@ import {
   shillelaghWeapon,
   combatActionTargets,
   combatConditions,
-  stillnessOptions, isOpenHand,
+  stillnessOptions, isOpenHand, isDevotion,
   combatSpellSlotLevels,
   combatTargetBlocker,
   combatTurn,
@@ -44,6 +44,7 @@ import {
   layOnHandsRemaining,
   layOnHandsTargets,
   layOnHandsCures,
+  cleansingTouchOptions, cleansingTouchRemaining, SPELLS,
   maneuverTargets,
   minorIllusionOptions,
   moonbeamDestinations,
@@ -1117,7 +1118,7 @@ export default function CombatActionsPanel({
               onClick={() => onAction({ kind: "wholeness-of-body", turnId: turn.id })}>
               Wholeness of Body · {supplies.wholenessSpent ? "long rest to restore" : `${3 * character.level} HP (action)`}
             </button>)}
-          {classCategory && actor && !actor.wildShape && character.level >= 7 && stillnessOptions(actor).map(({ key, label }) =>
+          {classCategory && actor && !actor.wildShape && character.level >= 7 && stillnessOptions(actor, combat).map(({ key, label }) =>
             <button key={key} type="button" className="ghost-button" disabled={disabled || !actionAvailable}
               onClick={() => onAction({ kind: "stillness-of-mind", turnId: turn.id, effect: key })}>
               Stillness of Mind · End {label} (action)
@@ -1167,6 +1168,33 @@ export default function CombatActionsPanel({
       )}
       {classCategory && character.className === "paladin" && actor && (
         <div className="combat-action-detail">
+            {isDevotion(character) && !actor.wildShape && <fieldset className="combat-action-fields"
+              disabled={disabled || !actionAvailable}>
+              <legend>Channel Divinity · {channelDivinity}/1</legend>
+              {actor.sacredWeapon ? <button type="button" className="ghost-button"
+                onClick={() => onAction({ kind: "end-sacred-weapon", turnId: turn.id })}>End Sacred Weapon (action)</button>
+                : [false, true].map(hand => {
+                  const gear = character.supplies?.equipment;
+                  if (hand ? !gear?.offhand || actor.thrownOffhand : gear?.startingKit && !gear.weapon) return null;
+                  return <button key={String(hand)} type="button" className="ghost-button"
+                    disabled={!channelDivinity || actor.antimagicSuppressed || (throwableWeapon(character, actor, hand)?.remaining ?? 1) < 1}
+                    onClick={() => onAction({ kind: "sacred-weapon", turnId: turn.id, offhand: hand })}>
+                    Sacred Weapon · {hand ? "offhand" : "main hand"} (action)
+                  </button>;
+                })}
+              <button type="button" className="ghost-button" disabled={!channelDivinity || actor.antimagicSuppressed}
+                onClick={() => onAction({ kind: "turn-unholy", turnId: turn.id })}>Turn the Unholy (action)</button>
+            </fieldset>}
+            {character.level >= 14 && !actor.wildShape && <fieldset className="combat-action-fields"
+              disabled={disabled || !actionAvailable || !cleansingTouchRemaining(character)}>
+              <legend>Cleansing Touch · {cleansingTouchRemaining(character)} left</legend>
+              <p className="small">End one spell as an action. Another hero must accept first.</p>
+              {combat.combatants.flatMap(target => cleansingTouchOptions(combat, actor, target).map(option =>
+                <button key={`${target.id}:${option.instance}`} type="button" className="ghost-button"
+                  onClick={() => onAction({ kind: "cleansing-touch", turnId: turn.id, ...option })}>
+                  {actor.id === target.id ? "End" : "Offer to end"} {SPELLS[option.effect].name} on {target.name}
+                </button>))}
+            </fieldset>}
             <LayOnHandsControls targets={layOnHandsTargets(combat, actor)} remaining={layOnHandsRemaining(character)}
               disabled={disabled || !actionAvailable}
               onHeal={(targetId, points) => onAction({ kind: "lay-on-hands", turnId: turn.id, targetId, points })} />

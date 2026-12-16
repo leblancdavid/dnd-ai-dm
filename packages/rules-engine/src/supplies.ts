@@ -4,7 +4,7 @@ import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { arcanumOptions, mysticArcanumSpells, restoreSpellSlots, SPELLS, spellSlotsFor, validSpellbook } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
-import { isOpenHand } from "./martial";
+import { isDevotion, isOpenHand } from "./martial";
 import { recoverableAmmunition, trade } from "./market";
 import { ancestryTrainingOptions, characterTraining, classToolOptions } from "./skills";
 import { BackgroundSchema, ItemInventorySchema } from "@dnd/shared";
@@ -267,7 +267,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const regainedInspiration = character.className === "bard" && character.level >= 5 && (next.inspirationSpent ?? 0) > 0;
   const regainedActionSurge = character.className === "fighter" && (next.actionSurgeSpent ?? 0) > 0;
   const regainedKi = character.className === "monk" && (next.kiSpent ?? 0) > 0;
-  const regainedChannelDivinity = character.className === "cleric" && (next.channelDivinitySpent ?? 0) > 0;
+  const regainedChannelDivinity = (character.className === "cleric" || isDevotion(character)) && (next.channelDivinitySpent ?? 0) > 0;
   const regainedWildShape = character.className === "druid" && (next.wildShapeSpent ?? 0) > 0;
   const regainedBreathWeapon = next.breathWeaponSpent === true;
   const regainedSorceryPoints = sorcerousRestorationPoints(character);
@@ -320,7 +320,7 @@ export function clearContactMadness(character: Character): Character {
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (!supplies.wholenessSpent && !supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
-    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
+    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.cleansingTouchSpent && !supplies.arcaneRecoverySpent &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
       !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
@@ -334,6 +334,7 @@ export function recoverLongRestSupplies(character: Character): Character {
       fiendHp: undefined, resistanceChosen: undefined,
       indomitableSpent: undefined,
       wholenessSpent: undefined,
+      cleansingTouchSpent: undefined,
       ...(supplies.secondWindSpent && { secondWindSpent: false }),
       ...(supplies.rageSpent && { rageSpent: 0 }),
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),

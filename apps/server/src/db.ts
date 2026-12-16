@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { CampaignSessionSchema, CharacterGenderSchema, CombatLogTurnSchema, fixSentenceSpacing, upgradeEquipment } from "@dnd/shared";
-import { clearCombatConditions, combatClassFeatures, encumbrancePenalty, walkingSpeedFor, updateGrapples } from "@dnd/rules-engine";
+import { clearCombatConditions, combatClassFeatures, encumbrancePenalty, walkingSpeedFor, updateGrapples, reconcileDevotion } from "@dnd/rules-engine";
 import type {
   AbilityScores,
   Campaign,
@@ -573,12 +573,14 @@ export function getCombat(campaignId: string): CombatState | null {
     .get(campaignId) as unknown as { combat_json?: unknown } | undefined;
   if (!row) return null;
   const combat = parseJson<CombatState | null>(row.combat_json, null);
-  if (!combat?.active || !combat.combatants.some((actor) => actor.kind === "pc" &&
+  if (!combat?.active) return combat;
+  if (!combat.combatants.some((actor) => actor.kind === "pc" &&
     (actor.heavilyEncumbered || actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
-      actor.purityOfBody === undefined || actor.divineHealth === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined ||
-      actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return combat;
+      actor.purityOfBody === undefined || actor.divineHealth === undefined || actor.auraOfCourage === undefined ||
+      actor.devotionLevel === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined ||
+      actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return reconcileDevotion(combat);
   const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
-  return { ...combat, combatants: combat.combatants.map((actor) => {
+  return reconcileDevotion({ ...combat, combatants: combat.combatants.map((actor) => {
     const character = actor.kind === "pc" ? heroes.get(actor.id) : undefined;
     if (!character) return actor;
     const features = combatClassFeatures(character);
@@ -588,7 +590,7 @@ export function getCombat(campaignId: string): CombatState | null {
       ...(character.supplies?.variantEncumbrance && { speed: walkingSpeedFor(character),
         heavilyEncumbered: encumbrancePenalty(character) === 20 ? true as const : undefined }),
       relentlessEnduranceSpent: actor.relentlessEnduranceSpent ?? character.supplies?.relentlessEnduranceSpent };
-  }) };
+  }) });
 }
 
 export function saveCombat(campaignId: string, combat: CombatState | null): void {

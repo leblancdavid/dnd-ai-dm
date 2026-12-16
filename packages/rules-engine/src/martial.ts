@@ -36,6 +36,14 @@ export function canChooseOpenHand(character: MartialCharacter): boolean {
   return character.className === "monk" && character.level >= 3 && !character.martialTraining?.archetype;
 }
 
+export function canChooseDevotion(character: MartialCharacter): boolean {
+  return character.className === "paladin" && character.level >= 3 && !character.martialTraining?.archetype;
+}
+
+export function isDevotion(character: MartialCharacter, featureLevel = 3): boolean {
+  return character.className === "paladin" && character.level >= featureLevel && character.martialTraining?.archetype === "devotion";
+}
+
 export function isOpenHand(character: MartialCharacter, featureLevel = 3): boolean {
   return character.className === "monk" && character.level >= featureLevel && character.martialTraining?.archetype === "open_hand";
 }

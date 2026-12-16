@@ -477,6 +477,7 @@ export function encounterIllumination(state: CombatState, zoneId: string): "brig
       actor.concentration.expiresRound > state.round;
     const sunbeam = actor.concentration?.spell === "sunbeam" && actor.concentration.expiresRound > state.round;
     const light = actor.lightSpell;
+    const sacred = actor.sacredWeapon && !actor.antimagicSuppressed && actor.hp > 0;
     const bearer = light && light.expiresRound > state.round ? state.combatants.find(({ id }) => id === light.targetId) : undefined;
      if (actor.zoneId && !actor.withdrawn && actor.hp > 0 && combatConditions(actor).includes("outlined")) {
        dim ||= zoneDistance(layout, actor.zoneId, zoneId, true) <= 10;
@@ -485,7 +486,8 @@ export function encounterIllumination(state: CombatState, zoneId: string): "brig
         (combatConditions(actor).includes("branded") || activeWard(state, actor, "holy_aura"))) {
        dim ||= zoneDistance(layout, actor.zoneId, zoneId, true) <= 5;
      }
-    for (const [source, bright] of [[shortLight || shield || fireBlade ? actor : undefined, 10], [bearer, 20], [sunbeam ? actor : undefined, 30]] as const) {
+    for (const [source, bright] of [[shortLight || shield || fireBlade ? actor : undefined, 10],
+      [bearer, 20], [sacred ? actor : undefined, 20], [sunbeam ? actor : undefined, 30]] as const) {
       if (!source?.zoneId || source.withdrawn) continue;
       const distance = zoneDistance(layout, source.zoneId, zoneId, true);
       if (distance <= bright) return "bright";

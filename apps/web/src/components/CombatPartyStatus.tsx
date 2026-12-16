@@ -1,9 +1,9 @@
 import type { Combatant, CombatState } from "@dnd/shared";
-import { SPELLS, combatConditions, hasConcentrationWard, healingBlocked, isSilenced, lifeAtZero, wildShapeStats } from "@dnd/rules-engine";
+import { SPELLS, combatConditions, hasAuraOfCourage, hasConcentrationWard, healingBlocked, isSilenced, lifeAtZero, wildShapeStats } from "@dnd/rules-engine";
 import { lifeLabel } from "../format";
 
 export function combatEffectLabels(combat: CombatState, actor: Combatant): string[] {
-  const conditions = combatConditions(actor);
+  const conditions = combatConditions(actor, combat);
   const vulnerabilities = actor.vulnerabilities?.map(({ type }) => type) ?? [];
   const concentration = actor.concentration;
   return [...new Set([
@@ -12,6 +12,10 @@ export function combatEffectLabels(combat: CombatState, actor: Combatant): strin
     actor.withdrawn && "Retreated",
     actor.kind === "pc" && actor.hp === 0 && lifeLabel(lifeAtZero(actor)),
     actor.shielded && "Shield",
+    actor.sacredWeapon && !actor.antimagicSuppressed && `Sacred Weapon (${actor.sacredWeapon.offhand ? "offhand" : "main hand"})`,
+    hasAuraOfCourage(combat, actor) && "Aura of Courage",
+    actor.devotionProtected && "Aura of Devotion",
+    (actor.devotionLevel ?? 0) >= 15 && !actor.antimagicSuppressed && "Purity of Spirit",
     actor.rage && "Raging",
     actor.reckless && "Reckless",
     actor.hiding && `Hidden from ${actor.hiding.from.length}`,

@@ -10,6 +10,7 @@ import {
   applyFeat,
   applyLevel,
   auraOfProtectionBonus,
+  hasAuraOfCourage, cleansingTouchOptions, cleansingTouchRemaining, prepareCleansingTouch,
   applySpellCondition,
   applyTimedEffect,
   chooseMartialTraining,
@@ -126,6 +127,7 @@ import {
   resolveOpenHand, openHandPushes,
   resolveQuiveringPalm, sanctuaryDefense, breakSanctuary,
   resolveTurnUndead,
+  resolveTurnUnholy, resolveSacredWeapon,
   resolveCombatDamage,
   resolveCombatDeathSave,
   resolveHpPoolSpell,
@@ -1622,6 +1624,113 @@ describe("Aura of Protection", () => {
     const unconscious = { ...state, combatants: [{ ...source, conditions: ["unconscious"] }, target, second] };
     expect(auraOfProtectionBonus(unconscious, target)).toBe(1);
     expect(auraOfProtectionBonus(unconscious, { ...target, zoneId: "far" })).toBe(0);
+  });
+
+  it("grants the Devotion oath once and keeps each unlocked pair outside the daily preparation limit", () => {
+    const oath = { kind: "archetype", archetype: "devotion" } as const;
+    expect(chooseMartialTraining({ ...paladin, level: 2 }, oath).ok).toBe(false);
+    expect(chooseMartialTraining({ ...character, level: 3 }, oath).ok).toBe(false);
+    const trained = chooseMartialTraining({ ...paladin, level: 3, preparedSpells: ["protection_from_evil_and_good", "bless"] }, oath);
+    if (!trained.ok) throw Error(trained.error);
+    expect(chooseMartialTraining(trained.character, oath).ok).toBe(false);
+    expect(trained.character.preparedSpells).toEqual(["bless"]);
+    for (const [level, count] of [[3, 2], [4, 2], [5, 4], [9, 6], [13, 8], [17, 10]]) {
+      const hero = { ...trained.character, level };
+      const spells = domainSpellsFor(hero);
+      expect(spells).toHaveLength(count);
+      const prepared = prepareSpells(hero, ["bless", ...spells.map(spell => spell.key)]);
+      if (!prepared.ok) throw Error(prepared.error);
+      expect(prepared.character.preparedSpells).toEqual(["bless"]);
+      expect(characterSpells(prepared.character).map(spell => spell.key)).toEqual(["bless", ...spells.map(spell => spell.key)]);
+    }
+  });
+
+  it("shares the Devotion channel between Sacred Weapon and Turn the Unholy without granting Destroy Undead", () => {
+    const hero: Character = { ...paladin, martialTraining: { styles: [], archetype: "devotion" } };
+    const state = startCombat({ characters: [hero], layout, monsters: [
+      { kind: "skeleton", count: 1 }, { kind: "imp", count: 1 }, { kind: "ogre", count: 1 },
+    ], rng: seq(0.99, 0, 0, 0) });
+    expect(resolveTurnUndead(state, hero).ok).toBe(false);
+    expect(resolveSacredWeapon(state, hero, true).ok).toBe(false);
+    const sacred = resolveSacredWeapon(state, hero, false);
+    if (!sacred.ok) throw Error(sacred.error);
+    const actor = sacred.state.combatants[0];
+    const base = characterWeapon(hero);
+    expect(characterWeapon(hero, actor)).toMatchObject({ magical: true, attackBonus: base.attackBonus + 4, modifier: base.modifier });
+    expect(characterWeapon(hero, actor, true).magical).toBe(false);
+    expect(characterWeapon(hero, { ...actor, antimagicSuppressed: true }).attackBonus).toBe(base.attackBonus);
+    expect(encounterIllumination(sacred.state, "near")).toBe("bright");
+    expect(encounterIllumination(sacred.state, "far")).toBe("dim");
+    expect(resolveTurnUnholy(state, sacred.character).ok).toBe(false);
+    if (!sacred.character.supplies) throw Error("Expected Channel Divinity expenditure");
+    const rested = useSupplies(sacred.character, { kind: "short-rest", hitDice: 0, revision: sacred.character.supplies.revision });
+    if (!rested.ok) throw Error(rested.error);
+    const turned = resolveTurnUnholy(state, rested.target, seq(0, 0, 0));
+    if (!turned.ok) throw Error(turned.error);
+    expect(turned.targets).toHaveLength(2);
+    expect(turned.targets.every(target => !target.success && !target.destroyed)).toBe(true);
+    expect(turned.state.combatants.filter(actor => actor.turnedUndead).map(actor => actor.monsterKind).sort()).toEqual(["imp", "skeleton"]);
+    expect(turned.character.supplies.channelDivinitySpent).toBe(1);
+  });
+
+  it("suppresses charm only inside Aura of Devotion and applies Purity of Spirit against undead", () => {
+    for (const level of [6, 7, 15, 18]) {
+      const hero: Character = { ...paladin, level, martialTraining: { styles: [], archetype: "devotion" } };
+      const state = startCombat({ characters: [hero, character], monsters: [{ kind: "skeleton", count: 1 }],
+        layout, rng: seq(0.99, 0.5, 0) });
+      const [source, ally, undead] = state.combatants;
+      expect(combatAttackMode(undead, source, false, false, 25, state)).toBe(level >= 15 ? "disadvantage" : "normal");
+      const cast = resolveConditionSpell(state, undead, SPELLS.hypnotic_pattern, [ally], 20, () => 0, 0, seq(0))!;
+      expect(combatConditions(cast.state.combatants[1]).includes("hypnotized")).toBe(level < 7);
+      ally.conditions.push("charmed");
+      const near = reconcileSpellConditions(state);
+      expect(combatConditions(near.combatants[1]).includes("charmed")).toBe(level < 7);
+      const far = reconcileSpellConditions({ ...near, combatants: [source, { ...near.combatants[1], zoneId: "far" }, undead] });
+      expect(combatConditions(far.combatants[1]).includes("charmed")).toBe(level < 18);
+    }
+  });
+
+  it("checks Aura of Courage at the time of the effect and suppresses rather than deletes existing fear", () => {
+    for (const level of [9, 10, 18]) {
+      const state = startCombat({ characters: [{ ...paladin, level }, character], monsters: [{ kind: "ogre", count: 1 }],
+        layout, rng: seq(0.99, 0.5, 0) });
+      const [source, target, enemy] = state.combatants;
+      expect(hasAuraOfCourage(state, source)).toBe(level >= 10);
+      expect(hasAuraOfCourage(state, target)).toBe(level >= 10);
+      expect(hasAuraOfCourage(state, { ...target, zoneId: "far" })).toBe(level >= 18);
+      const cast = resolveConditionSpell(state, enemy, SPELLS.fear, [target], 18, () => 0, 0, seq(0))!;
+      expect(cast.state.combatants[1].spellConditions?.some(entry => entry.spell === "fear") ?? false).toBe(level < 10);
+      target.conditions.push("frightened");
+      expect(combatConditions(target, state).includes("frightened")).toBe(level < 10);
+      source.conditions.push("blink ethereal");
+      expect(combatConditions(target, state)).toContain("frightened");
+      expect(auraOfProtectionBonus(state, target)).toBe(0);
+      source.conditions = ["unconscious"];
+      expect(combatConditions(target, state)).toContain("frightened");
+    }
+  });
+
+  it("ends only the chosen spell with Cleansing Touch, respects range and recovers on a long rest", () => {
+    const hero = { ...paladin, level: 14, abilities: { ...paladin.abilities, cha: 8 } };
+    const state = startCombat({ characters: [hero, character], monsters: [{ kind: "ogre", count: 1 }],
+      layout, rng: seq(0.99, 0.5, 0) });
+    const [source, target] = state.combatants;
+    source.deathWardExpiresRound = 100;
+    source.timedEffects = [{ spell: "longstrider", sourceId: target.id, expiresRound: 80 }];
+    const choice = cleansingTouchOptions(state, source, source).find(option => option.effect === "longstrider")!;
+    expect(prepareCleansingTouch(state, { ...hero, level: 13 }, choice).ok).toBe(false);
+    expect(prepareCleansingTouch(state, hero, { ...choice, effect: "death_ward" }).ok).toBe(false);
+    const result = prepareCleansingTouch(state, hero, choice);
+    if (!result.ok) throw Error(result.error);
+    const applied = result.apply();
+    expect(applied.state.combatants[0].timedEffects).toBeUndefined();
+    expect(applied.state.combatants[0].deathWardExpiresRound).toBe(100);
+    expect(applied.state.turn?.action).toBe("other");
+    expect(cleansingTouchRemaining(applied.caster)).toBe(0);
+    expect(cleansingTouchRemaining(recoverLongRestSupplies(applied.caster))).toBe(1);
+    target.deathWardExpiresRound = 80;
+    target.zoneId = "far";
+    expect(cleansingTouchOptions(state, source, target)).toEqual([]);
   });
 
   it("applies to death and concentration saves at the time of the roll", () => {
