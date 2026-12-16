@@ -1,5 +1,5 @@
 import { campaignProgress, type Campaign, type CampaignDifficulty, type Character, type CombatState, type Player } from "@dnd/shared";
-import { clearContactMadness, combatOutcome, damageHero, reconcileSpellConditions, samePartyScene, savingThrowModifier, syncHeroVitality, updateGrapples } from "@dnd/rules-engine";
+import { clearContactMadness, combatOutcome, damageHero, reconcileSpellConditions, relieveHeroExhaustion, samePartyScene, savingThrowModifier, syncHeroVitality, updateGrapples } from "@dnd/rules-engine";
 import { getCampaignPlay, getCharacterById, getCharacters, getCombat, inTransaction, saveCampaignPlay, saveCombat as dbSaveCombat, touchCampaign, updateCampaignSummary, updateCharacter } from "./db";
 import { encounterHeroWards, resolveExplorationCast, resolveExplorationConcentration, resolveExplorationPrayer, resolveExplorationRevival, resolveThoughtProbe } from "./exploration-spells";
 import { applyProgressCommand } from "./campaign-progress";
@@ -302,7 +302,12 @@ export function createToolContext(
           return { ok: false as const, error: "The caster must be in exploration in this campaign." };
         }
         const play = getCampaignPlay(campaign.id);
-        const patient = cast.cureContactMadnessId ? getCharacterById(cast.cureContactMadnessId) : undefined;
+        const patientId = cast.reduceExhaustionId ?? cast.cureContactMadnessId;
+        const patient = patientId ? getCharacterById(patientId) : undefined;
+        if (cast.reduceExhaustionId && (!patient?.supplies?.exhaustion || patient.campaignId !== campaign.id ||
+          patient.life?.status === "dead" || !samePartyScene(live, patient, play.session.partyScenes))) {
+          return { ok: false as const, error: "Choose a living, exhausted hero in the caster's scene." };
+        }
         if (cast.cureContactMadnessId && (!patient?.supplies?.contactMadness || patient.campaignId !== campaign.id || patient.hp <= 0 ||
           !samePartyScene(live, patient, play.session.partyScenes))) {
           return { ok: false as const, error: "Choose a living hero affected by Contact Other Plane in the caster's scene." };
@@ -330,7 +335,10 @@ export function createToolContext(
         if (!result.ok) return result;
         const changed = new Map([[live.id, result.character]]);
         for (const hero of result.recoveredHeroes ?? []) changed.set(hero.id, hero);
-        if (patient) changed.set(patient.id, clearContactMadness(patient));
+        if (patient) {
+          const recipient = changed.get(patient.id) ?? patient;
+          changed.set(patient.id, cast.reduceExhaustionId ? relieveHeroExhaustion(recipient) : clearContactMadness(recipient));
+        }
         let progress = result.progress;
         const transfer = result.journey.travelResult;
         if (transfer?.teleport?.damageRolls.length) {

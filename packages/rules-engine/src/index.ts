@@ -16,6 +16,7 @@ export * from "./sustained-spells";
 export * from "./teleport";
 export * from "./combat-options";
 export * from "./vitality";
+export * from "./exhaustion";
 export * from "./supplies";
 export * from "./market";
 export * from "./load";

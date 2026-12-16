@@ -8,6 +8,7 @@ import { hasHalflingLuck } from "./lineages";
 import { followHazardSource, resolveEndingBattlefields } from "./battlefield-hazards";
 import { defaultRng } from "./dice";
 import { compulsionDirection } from "./battlefield-magic";
+import { endRage } from "./exhaustion";
 import { reconcileSpellForms } from "./form-spells";
 import { countedControlSave } from "./combat-control";
 import { reconcileCombatSummons } from "./summoning";
@@ -81,7 +82,7 @@ export function combatConditions(actor: Combatant, state?: CombatState | null): 
   if (!actor.spellConditions?.length && !restrained && !blinded && !actor.heroism?.length && !immunities?.length &&
     !actor.venom && !actor.repeatingPoison && !actor.persistentPoison && !actor.monsterAilments?.length &&
      !actor.turnedUndead && !actor.kiStuns?.length && !hasPoisonImmunity(actor) && !actor.emptyBodyExpiresRound &&
-    !actor.harmReduction && !charmImmune && !actor.intimidatingPresence && !actor.conditions.includes("frightened")) return actor.conditions;
+    !actor.harmReduction && !charmImmune && !actor.intimidatingPresence && !actor.exhaustion && !actor.conditions.includes("frightened")) return actor.conditions;
   const freedom = hasFreedomOfMovement(actor);
   const spellConditions = actor.spellConditions?.filter(({ condition, spell, progress }) =>
     (!actor.antimagicSuppressed || spell === "prismatic_wall" || (condition === "petrified" && progress?.failures === 3)) &&
@@ -95,6 +96,7 @@ export function combatConditions(actor: Combatant, state?: CombatState | null): 
     ...(actor.venom?.paralyzedUntilRound ? ["paralyzed"] : []),
     ...(actor.monsterAilments ?? []).map(({ condition }) => condition),
     ...(actor.turnedUndead ? ["turned"] : []),
+    ...(actor.exhaustion ? ["exhausted"] : []),
     ...(actor.intimidatingPresence?.some(effect => !effect.resisted) ? ["frightened"] : []),
     ...(actor.harmReduction ? ["diseased"] : []),
     ...(actor.kiStuns?.length ? ["stunned"] : []),
@@ -345,7 +347,7 @@ function reconcileCombatSpellDurations(state: CombatState): CombatState {
   let changed = false;
   const combatants = state.combatants.map((actor) => {
     let updated = actor;
-    if (actor.rage && combatConditions(actor).includes("unconscious")) updated = { ...updated, rage: undefined };
+    if (actor.rage && (!state.active || combatConditions(actor).includes("unconscious"))) updated = endRage(updated);
     if (actor.concentration?.readiedTrigger && (!state.active || !canConcentrate(actor) || actor.rage)) {
       updated = { ...updated, concentration: undefined };
     }

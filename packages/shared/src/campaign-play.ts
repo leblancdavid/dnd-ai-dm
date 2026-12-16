@@ -1119,6 +1119,7 @@ export const ExplorationSpellCastSchema = z.object({
   wardPart: GuardWardPartSchema.optional().describe("Dispel Magic targeting one part of Guards and Wards."),
   planar: PlanarSpellSchema.optional().describe("Remote or planar spell options, with scene eligibility confirmed."),
   cureContactMadnessId: key.optional().describe("For Greater Restoration: a hero touched to end Contact Other Plane's madness."),
+  reduceExhaustionId: key.optional().describe("For Greater Restoration: a hero touched to remove one level of exhaustion."),
   recovery: RecoverySpellSchema.optional().describe("Options for recovery, enhancements, or companions."),
   sceneMagic: SceneMagicSchema.optional().describe("Scene wards, inscriptions, forms, imprisonment, and duplicates. Confirm geometry, components, and subject eligibility."),
   summoning: SummonCastSchema.optional().describe("Choose eligible creatures, objects, or remains and confirm casting requirements and space."),

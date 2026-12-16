@@ -331,7 +331,7 @@ import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
   offerCounterspellPrompt, offerDamageEvents, offerDamageReactions, offerQueuedReady, prepareMagicReaction, readiedAction, resolveMagicReaction, resolveSpellRays,
   resolveFall, respondSlowFall, resolveQuiveringPalm,
-  resolveIntimidatingPresence, canRetaliate, updateGrapples,
+  resolveIntimidatingPresence, canRetaliate, updateGrapples, endRage, isBerserker,
   resumeDamageStep, resumeLegendaryTurn, resumePlayerDeparture } from "@dnd/rules-engine";
 import { automaticReadyDistance, hasMultipleAutomaticReadyTriggers, readyTriggerDescription, type MagicReactionPrompt, type RetaliationPrompt, type SpellRays } from "@dnd/shared";
 import type { PendingAttackReaction, ShieldCastPrompt } from "@dnd/shared";
@@ -5904,7 +5904,10 @@ app.post("/api/table/combat/actions", async (request, reply) => {
      return reply.code(409).send({ error: "This character cannot take a combat action." });
    }
    const bonusSpell = "spell" in input && SPELLS[input.spell].castingTime === "bonus action";
-   const actionKind = input.kind === "attack" && input.offhand ? "offhand" : bonusSpell ? "bonus-action" : input.kind;
+   const bonusAttack = input.kind === "attack" ? input.offhand || input.frenzy :
+     (input.kind === "roll-attack-damage" || input.kind === "finish-inspired-attack") &&
+     (combat.turn?.pendingAttack?.offhand || combat.turn?.pendingAttack?.frenzy);
+   const actionKind = bonusSpell || bonusAttack ? "bonus-action" : input.kind;
    if (!controlAllows(combat, actionKind, "targetId" in input ? input.targetId : undefined)) {
      return reply.code(409).send({ error: "The spell controlling this turn prevents that action." });
    }
@@ -6365,25 +6368,28 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           return { error: starting ? "This character is already raging." : "This character is not raging." };
         }
         if (starting) {
+          if (input.frenzy && (!isBerserker(character) || actor.wildShape)) return { error: "Frenzy requires Path of the Berserker." };
           if (input.relentless && character.level < 11) return { error: "Relentless Rage requires barbarian level 11." };
           const updated = spendClassUse(character, "rage");
           if (!updated) return { error: "No Rage uses are available." };
           if (updated !== character) updateCharacter(updated);
         }
-        persistCombat(campaignId, {
-          ...combat,
-          turn: spent.turn,
-          combatants: combat.combatants.map((candidate) => candidate.id === actor.id
-            ? { ...candidate,
-               rage: starting ? { expiresRound: combat.round + 10, persistent: character.level >= 15,
-                 ...(input.relentless && { relentless: true as const }) } : undefined,
-               ...(starting && { concentration: undefined }),
-               ...(rageThroughSurprise && { surprised: undefined }),
-            } : candidate),
-        });
+        const changed = starting ? { ...actor,
+          rage: { expiresRound: combat.round + 10, persistent: character.level >= 15,
+            ...(input.frenzy && { frenzyFromRound: combat.round + 1 }),
+            ...(input.relentless && { relentless: true as const }) },
+          concentration: undefined,
+          ...(rageThroughSurprise && { surprised: undefined }),
+        } : endRage(actor);
+        outcomeState = { ...combat, turn: spent.turn,
+          combatants: combat.combatants.map(candidate => candidate.id === actor.id ? changed : candidate) };
+        if (!changed.hp) outcome = combatOutcome(outcomeState);
+        persistCombat(campaignId, outcome === "ongoing" ? outcomeState : { ...outcomeState, active: false });
         const description = rageThroughSurprise ? "enters a Rage and overcomes surprise"
           : starting ? "enters a Rage" : `ends ${possessive} Rage`;
-        message = dmMessage(campaignId, `${actor.name} ${description}.${starting && input.relentless ? " Relentless Rage saves enabled." : ""}`);
+        const frenzy = starting && input.frenzy ? " Frenzy grants a bonus melee attack starting next turn." :
+          actor.rage?.frenzyFromRound ? ` Frenzy ends with exhaustion level ${(actor.exhaustion ?? 0) + 1}.` : "";
+        message = dmMessage(campaignId, `${actor.name} ${description}.${frenzy}${starting && input.relentless ? " Relentless Rage saves enabled." : ""}`);
       }
      } else if (input.kind === "dismiss-mirror-image" || input.kind === "dismiss-fire-shield") {
        const mirror = input.kind === "dismiss-mirror-image";
@@ -6686,7 +6692,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       );
       const tools = buildTools(context, undefined, false, {
         weaponAttack: input.kind === "finish-inspired-attack" ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
-           : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand, thrown: input.thrown }
+           : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand, thrown: input.thrown, frenzy: input.frenzy }
             : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike,
               openHand: input.openHand, quiveringPalm: input.quiveringPalm } : undefined,
         spellAttack: { interactive: true, ...(rollingDamage && { damageId: input.id }) },

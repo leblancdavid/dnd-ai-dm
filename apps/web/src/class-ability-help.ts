@@ -30,6 +30,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
   switch (className) {
     case "barbarian":
       add("Rage", classAbilityHelp.rage(level));
+      if (character.martialTraining?.archetype === "berserker") add("Frenzy", "Choose Frenzy when entering Rage. Starting next turn, you can make one melee weapon attack as a bonus action each turn. Gain one level of exhaustion when the Rage ends.");
       if (level >= 2) add("Danger Sense", "You have advantage on Dexterity saves against effects you can see unless blinded, deafened or incapacitated.");
       if (level >= 2) add("Reckless Attack", classAbilityHelp.recklessAttack);
       if (level >= 5) add("Fast Movement", "Your walking speed increases by 10 feet.");

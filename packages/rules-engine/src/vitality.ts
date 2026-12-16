@@ -15,6 +15,7 @@ interface Vitality extends Partial<Pick<Combatant, "kind" | "monsterKind" | "dia
   supplies?: Character["supplies"];
   relentlessEnduranceSpent?: true;
   resurrectionPenalty?: number;
+  exhaustion?: number;
 }
 
 export function lifeAtZero(target: Vitality): LifeState | undefined {
@@ -78,16 +79,19 @@ export function syncHeroVitality(character: Character, actor: Combatant): Charac
   const lostTranquility = supplies.tranquility && !actor.timedEffects?.some((effect) => effect.tranquility);
   const attempts = actor.relentlessRageAttempts ?? 0;
   const triedRage = character.className === "barbarian" && character.level >= 11 && attempts > (supplies.relentlessRageAttempts ?? 0);
-  const withForm = formChanged || supplies.fiendHp !== fiendHp || lostTranquility || triedRage
-    ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm, fiendHp,
+  const fatigueChanged = actor.exhaustion !== supplies.exhaustion;
+  const maxHp = Math.max(1, character.maxHp + (supplies.exhaustionHpLoss ?? 0) - (actor.exhaustionHpLoss ?? 0));
+  const withForm = formChanged || supplies.fiendHp !== fiendHp || lostTranquility || triedRage || fatigueChanged
+    ? { ...character, maxHp, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm, fiendHp,
+      ...(fatigueChanged && { exhaustion: actor.exhaustion, exhaustionHpLoss: actor.exhaustionHpLoss }),
       ...(triedRage && { relentlessRageAttempts: attempts }),
       ...(lostTranquility && { tranquility: undefined }) } } : character;
   if (actor.wildShape) {
-    const hp = Math.min(character.maxHp, actor.wildShape.normalHp);
+    const hp = Math.min(maxHp, actor.wildShape.normalHp);
     return hp === character.hp ? withForm : { ...withForm, hp, life: lifeAtZero({ hp, maxHp: character.maxHp }) };
   }
   const enduranceSpent = actor.relentlessEnduranceSpent && !character.supplies?.relentlessEnduranceSpent;
-  const hp = actor.aid ? Math.min(character.maxHp, actor.hp) : actor.hp;
+  const hp = Math.min(maxHp, actor.hp);
   if (!enduranceSpent && character.hp === hp && equalLife(character, actor)) return withForm;
   return { ...withForm, hp, life: actor.life,
     ...(enduranceSpent && { supplies: { ...characterSupplies(withForm), revision: supplies.revision + 1, relentlessEnduranceSpent: true } }) };
@@ -114,7 +118,9 @@ export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultR
   if (life?.status !== "dying") return null;
   const penalty = target.resurrectionPenalty ?? target.supplies?.resurrectionPenalty ?? 0;
   const bonus = deathSaveProficiency(target);
-  const rolled = rollD20(modifier + bonus - penalty, advantage ? "advantage" : "normal", rng, undefined, hasHalflingLuck(target.lineage));
+  const disadvantage = (target.exhaustion ?? target.supplies?.exhaustion ?? 0) >= 3;
+  const rolled = rollD20(modifier + bonus - penalty, advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage",
+    rng, undefined, hasHalflingLuck(target.lineage));
   const { natural } = rolled;
   const faces = advantage || penalty || bonus ? { roll: rolled } : {};
   if (natural === 20) return { natural, ...faces, target: healHero(target, 1) };

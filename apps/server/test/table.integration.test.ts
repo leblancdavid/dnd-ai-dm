@@ -6108,6 +6108,48 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("restores a Frenzy hit, spends only the bonus action and charges exhaustion once", async (t) => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { hero, token } = await join("Bri", "barbarian", [], 64000);
+    assert.equal((await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "berserker" },
+    })).status, 200);
+    const dice = [0.99, 0.99, 0];
+    const combat = startCombat({ characters: (await table(token)).characters, monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => dice.shift() ?? 0 });
+    combat.combatants[0].tookDamage = true;
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0.85);
+    const act = (owner: string, state: typeof combat, body: object) => api("POST", "/api/table/combat/actions", {
+      token: owner, body: { ...body, turnId: combatTurn(state).id },
+    });
+    const attack = { kind: "attack", frenzy: true, targetId: combat.combatants[1].id };
+    assert.equal((await act(token, combat, { kind: "rage", frenzy: true })).status, 200);
+    assert.equal((await act(token, combat, attack)).status, 409);
+    assert.equal((await act(token, combat, { kind: "end-turn" })).status, 200);
+    const next = (await settled(token)).combat!;
+    assert.equal(next.round, 2);
+    assert.equal((await act(token, next, { ...attack, thrown: true })).status, 409);
+    assert.equal((await act(token, next, attack)).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Bri");
+    const saved = copy.state.combat!;
+    const pending = saved.turn!.pendingAttack!;
+    assert.equal(pending.frenzy, true);
+    const damage = { kind: "roll-attack-damage", id: pending.id };
+    assert.equal((await act(owner, saved, damage)).status, 200);
+    assert.equal((await act(owner, saved, damage)).status, 409);
+    const after = (await table(owner)).combat!;
+    assert.equal(after.turn?.action, null);
+    assert.equal(after.turn?.bonusActionUsed, true);
+    assert.equal(after.turn?.attackedHostile, true);
+    assert.equal((await act(owner, after, { ...attack, targetId: pending.targetId })).status, 409);
+    assert.equal((await api("POST", "/api/table/end-combat", { token: copy.token })).status, 200);
+    assert.equal((await api("POST", "/api/table/end-combat", { token: copy.token })).status, 409);
+    assert.equal((await table(owner)).characters[0].supplies?.exhaustion, 1);
+  });
+
   it("saves Retaliation after damage and resumes without repeating the attack", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const { hero, token } = await join("Bri", "barbarian", [], 140000);
@@ -10209,7 +10251,7 @@ describe("campaign journal", () => {
     const { character } = awardXp(priest.character, 225000);
     const corpse: Character = { ...patient.character, hp: 0, life: { status: "dead" } };
     updateCharacter({ ...character, divineDomain: "life" });
-    updateCharacter(corpse);
+    updateCharacter({ ...corpse, supplies: { ...characterSupplies(corpse), exhaustion: 2 } });
     const prepare = await api("POST", `/api/table/characters/${character.id}/prepared-spells`, { token: priest.token,
       body: { spells: ["resurrection", "true_resurrection", "speak_with_dead", "remove_curse", "greater_restoration", "dispel_magic", "water_walk"] } });
     assert.equal(prepare.status, 200);
@@ -10227,7 +10269,15 @@ describe("campaign journal", () => {
     assert.equal((await table(priest.token)).characters.find(({ id }) => id === corpse.id)?.hp, 1);
 
     const currentCombat = (await table(priest.token)).combat!;
+    assert.equal(currentCombat.combatants.find(actor => actor.id === corpse.id)?.exhaustion, 1);
     saveCombat(host.state.campaign.id, { ...currentCombat, turn: { ...combatTurn(currentCombat), action: null } });
+    const reliefSpell = { kind: "spell", spell: "greater_restoration", slotLevel: 6, targetId: corpse.id, greaterRestoration: "exhaustion" };
+    assert.equal((await action(reliefSpell)).status, 409);
+    const restoredPatient = await action({ ...reliefSpell, componentsConfirmed: true });
+    assert.equal(restoredPatient.status, 200, JSON.stringify(restoredPatient.body));
+    const recovered = await table(priest.token);
+    assert.equal(recovered.characters.find(hero => hero.id === corpse.id)?.supplies?.exhaustion, undefined);
+    saveCombat(host.state.campaign.id, { ...recovered.combat!, turn: { ...combatTurn(recovered.combat!), action: null } });
     assert.equal((await action({ kind: "spell", spell: "freedom_of_movement", targetId: corpse.id })).status, 200);
     const afterFreedom = (await table(priest.token)).combat!;
     assert.ok(afterFreedom.combatants.find(({ id }) => id === corpse.id)?.timedEffects?.some(({ spell }) => spell === "freedom_of_movement"));
@@ -10276,6 +10326,15 @@ describe("campaign journal", () => {
     } });
     assert.ok(dispelled.ok && /Water Walk ends/.test(dispelled.summary));
     assert.equal((await table(priest.token)).play.progress.explorationSpells?.length, 0);
+    const healer = (await table(priest.token)).characters.find(hero => hero.id === character.id)!;
+    updateCharacter({ ...healer, supplies: { ...characterSupplies(healer), exhaustion: 1 } });
+    const relief = { target: healer.name, sceneConfirmed: true, reduceExhaustionId: healer.id } as const;
+    assert.equal(cast({ spell: "greater_restoration", slotLevel: 8, explorationSpell: relief }).ok, false);
+    const restoredSelf = cast({ spell: "greater_restoration", slotLevel: 8, explorationSpell: { ...relief, componentAvailable: true } });
+    assert.equal(restoredSelf.ok, true, JSON.stringify(restoredSelf));
+    const refreshed = (await table(priest.token)).characters.find(hero => hero.id === character.id)!;
+    assert.equal(refreshed.supplies?.exhaustion, undefined);
+    assert.equal(refreshed.slotsUsed[7], (healer.slotsUsed[7] ?? 0) + 1);
   });
 
   it("records higher-level rituals, validates their targets, and restores their effects from a backup", async () => {

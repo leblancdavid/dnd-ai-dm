@@ -62,6 +62,7 @@ import {
   combatSaveMode,
   combatSavingThrow,
   combatTurn,
+  spendFrenzyAttack, endRage, relieveExhaustion, effectiveSpeed, withCombatantVitality,
   currentCombatant,
   damageForSavingThrow,
   consumeAttackAdvantages,
@@ -1958,6 +1959,69 @@ describe("high-level barbarian progression", () => {
       zones: ["gate", "hall", "stairs", "vault"].map(id => ({ id, name: id })),
       paths: [{ from: "gate", to: "hall", feet: 30 }, { from: "hall", to: "stairs", feet: 30 },
         { from: "stairs", to: "vault", feet: 5 }] },
+  });
+
+  it("starts Frenzy after the entry turn and spends only one bonus action", () => {
+    const state = intimidate();
+    const turn = combatTurn(state);
+    const actor = { ...state.combatants[0], rage: { expiresRound: 11, frenzyFromRound: 2 } };
+    expect(spendFrenzyAttack(turn, berserker, actor, 1).ok).toBe(false);
+    expect(spendFrenzyAttack(turn, berserker, actor, 11).ok).toBe(false);
+    expect(spendFrenzyAttack(turn, { ...berserker, martialTraining: undefined }, actor, 2).ok).toBe(false);
+    const first = spendFrenzyAttack(turn, berserker, actor, 2);
+    if (!first.ok) throw new Error(first.error);
+    expect(first.turn.action).toBeNull();
+    expect(first.turn.bonusActionUsed).toBe(true);
+    expect(spendFrenzyAttack(first.turn, berserker, actor, 2).ok).toBe(false);
+  });
+
+  it("ends an idle Frenzy immediately but lets Persistent Rage run to its expiry", () => {
+    const state = intimidate();
+    const actor = state.combatants[0];
+    actor.rage = { expiresRound: 11, frenzyFromRound: 2 };
+    const idle = advanceTurn(state).state;
+    expect(idle.combatants[0].rage).toBeUndefined();
+    expect(idle.combatants[0].exhaustion).toBe(1);
+    actor.rage.persistent = true;
+    const ongoing = advanceTurn({ ...state, round: 10 }).state;
+    expect(ongoing.combatants[0].exhaustion).toBeUndefined();
+    const expired = advanceTurn(ongoing).state;
+    expect(expired.round).toBe(11);
+    expect(expired.combatants[0].rage).toBeUndefined();
+    expect(expired.combatants[0].exhaustion).toBe(1);
+  });
+
+  it("charges Frenzy once on unconsciousness or combat end, with cumulative exhaustion", () => {
+    const state = intimidate();
+    const [actor, enemy] = state.combatants;
+    const rage = { expiresRound: 11, frenzyFromRound: 2 };
+    actor.rage = rage;
+    const down = withCombatantVitality(actor, { hp: 0, maxHp: actor.maxHp });
+    expect(down.exhaustion).toBe(1);
+    expect(endRage(down)).toBe(down);
+    const one = reconcileSpellConditions({ ...state, active: false }).combatants[0];
+    expect(combatCheckMode(one, "wis")).toBe("disadvantage");
+    const two = endRage({ ...one, rage });
+    expect(effectiveSpeed(state, two)).toBe(effectiveSpeed(state, actor) / 2);
+    expect(combatSaveMode(two, "con")).toBe("normal");
+    const three = endRage({ ...two, rage });
+    expect(combatSaveMode(three, "con")).toBe("disadvantage");
+    expect(combatAttackMode(three, enemy)).toBe("disadvantage");
+    const four = endRage({ ...three, rage, hp: 101, maxHp: 101 });
+    expect(four).toMatchObject({ hp: 50, maxHp: 50 });
+    expect(relieveExhaustion(four)).toMatchObject({ hp: 50, maxHp: 101, exhaustion: 3 });
+    const saved = syncHeroVitality({ ...berserker, maxHp: 101 }, four);
+    expect(syncHeroVitality(saved, four)).toBe(saved);
+    expect(recoverLongRestSupplies(saved, false).maxHp).toBe(50);
+    expect(recoverLongRestSupplies(saved).maxHp).toBe(101);
+    const leveled = awardXp(saved, 25000).character;
+    const healthy = awardXp(berserker, 25000).character;
+    expect(leveled.level).toBeGreaterThan(saved.level);
+    expect(leveled.maxHp).toBe(Math.floor(healthy.maxHp / 2));
+    expect(recoverLongRestSupplies(leveled).maxHp).toBe(healthy.maxHp);
+    const five = endRage({ ...four, rage });
+    expect(effectiveSpeed(state, five)).toBe(0);
+    expect(endRage({ ...five, rage })).toMatchObject({ hp: 0, life: { status: "dead" }, exhaustion: 6 });
   });
 
   it("offers Retaliation only within five feet to an eligible Berserker with a reaction", () => {

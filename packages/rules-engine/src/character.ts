@@ -5,6 +5,7 @@ import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseOpenHand, hasFightingStyle } from "./martial";
+import { progressionHp } from "./exhaustion";
 import { hasLifeDomain } from "./life-domain";
 import { startingSupplies } from "./starting-gear";
 import { characterSupplies, gearQuantity, versatileDamage } from "@dnd/shared";
@@ -566,19 +567,20 @@ export function applyLevel<T extends LevelableCharacter>(
   }
 
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(
+  const health = progressionHp(character, maxHpFor(
     preset,
     character.abilities,
     targetLevel,
     character.feats ?? [],
     character.lineage,
-  ) + (character.supplies?.heroesFeast?.extraHp ?? 0);
+  ));
+  const { maxHp } = health;
   const gained = Math.max(0, maxHp - character.maxHp);
   const next = {
     ...character,
     level: targetLevel,
     proficiencyBonus: proficiencyBonus(targetLevel),
-    maxHp,
+    ...health,
     hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
   };
   if (character.className === "warlock" && character.slotsUsed?.some((used) => used > 0)) {
@@ -813,9 +815,10 @@ export function grantPrimalChampion<T extends LevelableCharacter>(hero: T): T {
     abilities[key] = Math.max(abilities[key], Math.min(24, abilities[key] + 4));
   }
   // Preserve wounds and any existing maximum HP modifiers.
-  const gain = hero.level * (abilityModifier(abilities.con) - abilityModifier(hero.abilities.con));
-  const supplies = characterSupplies(hero);
-  return { ...hero, abilities, maxHp: hero.maxHp + gain, hp: hero.hp ? hero.hp + gain : 0,
+  const normal = hero.maxHp + (hero.supplies?.exhaustionHpLoss ?? 0) - (hero.supplies?.heroesFeast?.extraHp ?? 0);
+  const health = progressionHp(hero, normal + hero.level * (abilityModifier(abilities.con) - abilityModifier(hero.abilities.con)));
+  const supplies = health.supplies ?? characterSupplies(hero);
+  return { ...hero, abilities, maxHp: health.maxHp, hp: hero.hp ? hero.hp + health.maxHp - hero.maxHp : 0,
     ac: characterArmorClass({ ...hero, abilities }),
     supplies: { ...supplies, primalChampion: true, revision: supplies.revision + 1 } };
 }
@@ -917,8 +920,8 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
   }
 
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage) +
-    (character.supplies?.heroesFeast?.extraHp ?? 0);
+  const health = progressionHp(character, maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage));
+  const { maxHp } = health;
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {
@@ -926,7 +929,7 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
     character: normalizePreparedSpells({
       ...character,
       abilities,
-      maxHp,
+      ...health,
       hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
       ac: characterArmorClass({ ...character, abilities }),
       asiTaken: character.asiTaken + 1,
@@ -1009,8 +1012,8 @@ export function applyFeat<T extends FeatTaker>(
 
   const feats = [...ownedFeats, featKey];
   const preset = CLASS_PRESETS[character.className];
-  const maxHp = maxHpFor(preset, character.abilities, character.level, feats, character.lineage) +
-    (character.supplies?.heroesFeast?.extraHp ?? 0);
+  const health = progressionHp(character, maxHpFor(preset, character.abilities, character.level, feats, character.lineage));
+  const { maxHp } = health;
   const gained = Math.max(0, maxHp - character.maxHp);
 
   return {
@@ -1019,7 +1022,7 @@ export function applyFeat<T extends FeatTaker>(
       ...character,
       feats,
       skills,
-      maxHp,
+      ...health,
       hp: character.hp === 0 ? 0 : Math.min(maxHp, character.hp + gained),
       ac: characterArmorClass(character),
       asiTaken: character.asiTaken + 1,

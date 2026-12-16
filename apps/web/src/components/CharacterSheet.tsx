@@ -31,6 +31,7 @@ import {
   highElfCantrip,
   lineageTraitNotes,
   walkingSpeedFor,
+  exhaustedSpeed,
   wildShapeStats,
   xpForLevel,
   xpToNextLevel,
@@ -178,7 +179,7 @@ export default function CharacterSheet({
         </div>
         <div className="stat">
           <span>Speed</span>
-          <strong>{wildShape ? encounterSpeed(wildShape) : walkingSpeedFor(character)} ft.</strong>
+          <strong>{exhaustedSpeed(wildShape ? encounterSpeed(wildShape) : walkingSpeedFor(character), character.supplies?.exhaustion)} ft.</strong>
         </div>
         <div className="stat">
           <span>Proficiency</span>
@@ -186,6 +187,10 @@ export default function CharacterSheet({
         </div>
       </div>
 
+      {character.supplies?.exhaustion && <p className="small">Exhaustion {character.supplies.exhaustion} · Disadvantage on checks
+        {character.supplies.exhaustion >= 3 && ", attacks and saves"}
+        {character.supplies.exhaustion >= 4 && " · Maximum HP halved"}
+        {character.supplies.exhaustion >= 5 ? " · Speed zero" : character.supplies.exhaustion >= 2 && " · Speed halved"}.</p>}
       {(form || health || conditions.length > 0) && (
         <div className="sheet-status small">
           {form && <p>Wild Shape · {form.name}. Normal form: {character.hp}/{character.maxHp} HP.</p>}

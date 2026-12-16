@@ -38,6 +38,7 @@ import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { grantTemporaryHp } from "./spell-conditions";
 import type { OpenHandTechnique } from "@dnd/shared";
 import { isBerserker, isOpenHand } from "./martial";
+import { endRage } from "./exhaustion";
 import { hasCharmImmunity, hasFearImmunity, hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect, inPaladinAura } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
 import { hasFeyAncestry, hasHalflingLuck, lineageResists, lineageSaveAdvantage, LINEAGES, walkingSpeedFor } from "./lineages";
@@ -132,7 +133,7 @@ export function sortByInitiative(combatants: Combatant[]): Combatant[] {
 
 function rollHeroInitiative(character: Character, rng: Rng, foresight = false) {
   const advantage = foresight || hasFeralInstinct(character);
-  const disadvantage = encumbrancePenalty(character) === 20;
+  const disadvantage = encumbrancePenalty(character) === 20 || Boolean(character.supplies?.exhaustion);
   return rollD20(
     abilityModifier(character.abilities.dex) + untrainedCheckBonus(character, "dex") + initiativeBonusFor(character.feats) -
       (character.supplies?.resurrectionPenalty ?? 0),
@@ -419,6 +420,15 @@ export function dashTurn(turn: CombatTurn): CombatTurn {
   return { ...turn, dashed: true, ...(turn.dashed && { extraDashes: (turn.extraDashes ?? 0) + 1 }) };
 }
 
+export function spendFrenzyAttack(turn: CombatTurn, character: Character, actor: Combatant, round: number): ReturnType<typeof spendCombatAction> {
+  if (!isBerserker(character) || actor.id !== character.id || actor.wildShape || !actor.rage?.frenzyFromRound ||
+      round < actor.rage.frenzyFromRound || round >= actor.rage.expiresRound || turn.frenzyAttacked) {
+    return { ok: false, error: "Frenzy grants a bonus melee attack on turns after entering a frenzied Rage." };
+  }
+  const spent = spendBonusAction(turn);
+  return spent.ok ? { ok: true, turn: { ...spent.turn, frenzyAttacked: true } } : spent;
+}
+
 export function spendWeaponAttack(
   turn: CombatTurn,
   character: Pick<Character, "className" | "level" | "supplies" | "lineage">,
@@ -518,7 +528,8 @@ export function combatTargetBlocker(state: CombatState, source: Combatant, targe
     return `${spell.name} targets dying creatures it can stabilize.`;
   }
   if (spell?.resolution === "heal" && isUndeadOrConstruct(target)) return `${spell.name} cannot heal undead or constructs.`;
-  if (spell?.resolution === "restore" && !spell.restores?.some((condition) => combatConditions(target).includes(condition))) {
+  if (spell?.resolution === "restore" && !(spell.key === "greater_restoration" && target.exhaustion) &&
+    !spell.restores?.some((condition) => combatConditions(target).includes(condition))) {
     return `${target.name} has no condition ${spell.name} can remove.`;
   }
   if (spell?.condition?.humanoidOnly && (target.wildShape ||
@@ -1129,6 +1140,7 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
       ? { ...area, permanent: true, concentrationId: undefined } : area) };
   }
   const expiresRage = actor?.rage && actor.rage.expiresRound <= round;
+  const refreshedActor = expiresRage ? endRage(actor) : actor;
   const expiresShillelagh = actor?.shillelagh && actor.shillelagh.expiresRound <= round;
   const expiresSacred = actor?.sacredWeapon && actor.sacredWeapon.expiresRound <= round;
   const compulsion = actor?.concentration?.spell === "compulsion" && actor.concentration.directionZoneId ? actor.concentration : undefined;
@@ -1137,18 +1149,17 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
     ? state.combatants.map((candidate) =>
       candidate.id === actor.id
         ? {
-          ...candidate,
+          ...refreshedActor,
            reactionSpent: false,
             readiedAttack: undefined,
             readiedMove: undefined,
           ...(candidate.legendaryActionsSpent && { legendaryActionsSpent: undefined }),
           ...(candidate.shielded && { shielded: undefined }),
           ...(candidate.reckless && { reckless: undefined }),
-          ...(expiresRage && { rage: undefined }),
            ...(expiresShillelagh && { shillelagh: undefined }),
            ...(expiresSacred && { sacredWeapon: undefined }),
            ...(compulsion && { concentration: { ...compulsion, directionZoneId: undefined } }),
-          conditions: candidate.conditions.filter((condition) => condition !== "dodging"),
+          conditions: refreshedActor.conditions.filter((condition) => condition !== "dodging"),
           ...(expires && { concentration: undefined }),
         }
         : candidate)
@@ -1399,7 +1410,7 @@ function finishEndTurn(
   if (actor?.tookDamage || actor?.rage || actor?.surprised) {
     const keepRage = actor.rage?.persistent || actor.tookDamage || state.turn?.attackedHostile;
     combatants = combatants.map((candidate) => candidate.id === actor.id
-      ? { ...candidate, tookDamage: undefined, rage: keepRage ? candidate.rage : undefined, surprised: undefined }
+      ? { ...(keepRage ? candidate : endRage(candidate)), tookDamage: undefined, surprised: undefined }
       : candidate);
   }
   const blink = combatants[index];
@@ -2735,7 +2746,7 @@ export function combatSaveMode(
     (against === "prone" && (ability === "str" || ability === "dex") && stats?.sureFooted) ||
     (against === "poison" && (target.poisonProtectionExpiresRound !== undefined || Boolean(stats?.poisonResilience))) ||
     lineageSaveAdvantage(target.lineage, ability, { magical, poison: against === "poison", charm: condition === "charmed", fear: condition === "frightened" });
-  disadvantage ||= loadDisadvantage(!target.wildShape && target.heavilyEncumbered, ability) ||
+  disadvantage ||= (target.exhaustion ?? 0) >= 3 || loadDisadvantage(!target.wildShape && target.heavilyEncumbered, ability) ||
     (ability === "dex" && combatConditions(target).some((condition) => condition === "restrained" || condition === "dancing")) ||
      (ability === "str" && sizeChangeCondition(target) === "reduced") || Boolean(controlSaveDisadvantage(target, ability));
   return advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
@@ -2893,7 +2904,7 @@ export function combatAttackMode(
   }
   disadvantage ||= Boolean(target && seesAttacker && isDodging(target));
   disadvantage ||= Boolean(target && hasTimedCombatEffect(target, "foresight"));
-  disadvantage ||= Boolean(attacker && seesFearSource(attacker, state));
+  disadvantage ||= (attacker?.exhaustion ?? 0) >= 3 || Boolean(attacker && seesFearSource(attacker, state));
   disadvantage ||= Boolean(state && attacker && target && protectedFromCreature(state, target, attacker));
   disadvantage ||= Boolean(state && target && (activeWard(state, target, "holy_aura") ||
     (attacker && isConcentratingOn(target, "dispel_evil_and_good") &&
@@ -3546,8 +3557,8 @@ export function resolveRetreat(
   const after = escaped ? {
     ...reacted.state,
     combatants: reacted.state.combatants.map((combatant) =>
-      combatant.id === actor.id ? { ...revealCombatant(revertWildShape(combatant)), withdrawn: true,
-        concentration: undefined, rage: undefined, inspiration: undefined, reckless: undefined } : combatant),
+      combatant.id === actor.id ? { ...endRage(revealCombatant(revertWildShape(combatant))), withdrawn: true,
+        concentration: undefined, inspiration: undefined, reckless: undefined } : combatant),
   } : reacted.state;
   return {
     ok: true,
@@ -5388,10 +5399,11 @@ export function withCombatantVitality(
   const conditions = combatant.conditions.filter((condition) =>
     condition !== "unconscious" && condition !== "dead" && (!life || condition !== "dodging"));
   if (life) conditions.push(life.status === "dead" ? "dead" : "unconscious");
-  return {
+  const updated = {
     ...combatant, hp: health.hp, life, conditions,
-     ...(life && { rage: undefined, reckless: undefined, hiding: undefined, shillelagh: undefined, readiedAttack: undefined, readiedMove: undefined }),
+     ...(life && { reckless: undefined, hiding: undefined, shillelagh: undefined, readiedAttack: undefined, readiedMove: undefined }),
   };
+  return life ? endRage(updated) : updated;
 }
 
 export function removeAid(actor: Combatant): Combatant {

@@ -93,6 +93,9 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
     return { ok: false as const, error: "Choose a water effect only when casting Create or Destroy Water." };
   }
   const restoration = spell.key === "remove_curse" || spell.key === "greater_restoration";
+  if (cast.reduceExhaustionId && (spell.key !== "greater_restoration" || cast.effectId || cast.cureContactMadnessId)) {
+    return { ok: false as const, error: "Only Greater Restoration can reduce exhaustion, in place of another effect." };
+  }
   if ((spell.key === "dispel_magic" && !cast.effectId) || (cast.effectId && !restoration && spell.key !== "dispel_magic" && spell.key !== "knock")) {
     return { ok: false as const, error: "Select a journal effect only for Dispel Magic, Knock, or an applicable restoration spell." };
   }

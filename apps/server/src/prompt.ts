@@ -144,6 +144,7 @@ function characterSheet(character: Character, players: Player[]): string {
     `Weapon: ${weapon.name} (${weapon.damage} + ${weapon.ability.toUpperCase()})`,
     spellcasting,
     `Potions of Healing: ${supplies.healingPotions} · Hit Dice available: ${Math.max(0, character.level - supplies.hitDiceSpent)}. Players use these from their sheets.`,
+    ...(supplies.exhaustion ? [`Exhaustion ${supplies.exhaustion}. For long_rest list heroes lacking food or water in withoutFoodOrWater. Greater Restoration can remove one level using reduceExhaustionId.`] : []),
     supplies.equipment?.items.length ? `Owned gear: ${supplies.equipment.items.map(gearName).join(", ")}.` : "",
     supplies.inventory?.length
       ? `Tracked items: ${supplies.inventory.map(({ item, quantity, kitUsesSpent }) => `${quantity} × ${TRACKED_ITEMS.get(item)?.name ?? item}${kitUsesSpent ? ` (${quantity * 10 - kitUsesSpent} uses left)` : ""}`).join(", ")}. Healing potions and healer's kits are spent automatically through player controls. Other items use table adjudication; the host records quantity changes in the journal.`

@@ -8,6 +8,7 @@ import { monsterStats, wildShapeStats } from "./bestiary";
 import { combatConditions, hasFreedomOfMovement } from "./spell-conditions";
 import { isConcentratingOn } from "./combat";
 import { activeWard, creatureType, lifeShellBlocks, lifeShellCrossing, sphereAround } from "./defensive-magic";
+import { exhaustedSpeed } from "./exhaustion";
 import { compulsionDirection, handBlocksMovement } from "./battlefield-magic";
 import { stormPhase } from "./battlefield-hazards";
 
@@ -609,7 +610,7 @@ export function effectiveSpeed(state: CombatState, actor: Combatant, mode?: Path
     (conditions.includes("hasted") ? 2 : 1) / (conditions.includes("slowed") && !hasFreedomOfMovement(actor) ? 2 : 1));
   const guarded = !hasFreedomOfMovement(actor) && state.spellAreas?.some((area) => area.spell === "spirit_guardians" &&
     area.sourceId !== actor.id && !area.exemptIds?.includes(actor.id) && actor.zoneId && area.zoneIds.includes(actor.zoneId));
-  const slowed = guarded ? Math.floor(speed / 2) : speed;
+  const slowed = exhaustedSpeed(guarded ? Math.floor(speed / 2) : speed, actor.exhaustion);
   return state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id && grapple.slowsMovement)
     ? Math.floor(slowed / 2) : slowed;
 }

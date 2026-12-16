@@ -117,6 +117,7 @@ import {
   describeAmbush,
   syncHeroVitality,
   removeAid,
+  endRage, relieveExhaustion, spendFrenzyAttack,
   describeAcidArrow,
   formatModifier,
   heal,
@@ -409,7 +410,7 @@ export function resolveSkillCheck(
   const modifier = skillCheckModifier(character, skill, combatant ?? undefined, input.historySubject) + (skill === "stealth" ? stealthWard : 0);
   const dc = heroDifficultyClass(baseDc, difficulty);
    const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced,
-    disadvantage || (!combatant && loadDisadvantage(encumbrancePenalty(character) === 20, SKILL_ABILITY[skill])) ||
+    disadvantage || (!combatant && (Boolean(character.supplies?.exhaustion) || loadDisadvantage(encumbrancePenalty(character) === 20, SKILL_ABILITY[skill]))) ||
     (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)), combat);
   const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
   const check = abilityCheck({ modifier, dc, mode, minimumTotal: indomitableMight(character, SKILL_ABILITY[skill], combatant),
@@ -450,7 +451,7 @@ export function buildTools(
     freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
-    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true;
+    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true; frenzy?: true;
       stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; retaliation?: true; openHand?: OpenHandTechnique; quiveringPalm?: true;
       inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string };
@@ -726,7 +727,7 @@ export function buildTools(
           (proficient ? hero.proficiencyBonus * (expert ? 2 : 1) : untrainedCheckBonus(hero, ability));
         const favored = advantage || ctx.enhancement?.(hero, ability) ||
           ctx.heroWards?.().some(({ heroId, spell }) => heroId === hero.id && spell === "foresight");
-        const mode = combatCheckMode(null, ability, favored, disadvantage || loadDisadvantage(encumbrancePenalty(hero) === 20, ability));
+        const mode = combatCheckMode(null, ability, favored, disadvantage || Boolean(hero.supplies?.exhaustion) || loadDisadvantage(encumbrancePenalty(hero) === 20, ability));
         const minimumFace = ability === "cha" && ctx.glibness?.(hero) ? 15 :
           proficient && hero.className === "rogue" && hero.level >= 11 ? 10 : undefined;
         const dc = heroDifficultyClass(baseDc, ctx.difficulty);
@@ -803,7 +804,7 @@ export function buildTools(
          const bonus = Boolean(advantage || dangerSense || wards?.some(({ spell }) => spell === "foresight"));
          const favored = bonus || (ability === "wis" && feast) ||
            lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm, fear: againstFear });
-         const burdened = loadDisadvantage(encumbrancePenalty(character) === 20, ability);
+         const burdened = (character.supplies?.exhaustion ?? 0) >= 3 || loadDisadvantage(encumbrancePenalty(character) === 20, ability);
          const mode = target
            ? combatSaveMode(target, ability, againstPoison ? "poison" : magical ? "spell" : undefined, false,
              againstCharm ? "charmed" : againstFear ? "frightened" : undefined, magical, bonus)
@@ -1101,7 +1102,9 @@ export function buildTools(
           );
         }
          const turn = combatTurn(combat);
-          if (!reactionAttack && !controlAllows(combat, turn.pendingAttack?.damage ? "roll-attack-damage" :
+          const bonusAttack = turn.pendingAttack ? turn.pendingAttack.frenzy || turn.pendingAttack.offhand
+            : options?.weaponAttack?.frenzy || options?.weaponAttack?.offhand;
+          if (!reactionAttack && !controlAllows(combat, bonusAttack ? "bonus-action" : turn.pendingAttack?.damage ? "roll-attack-damage" :
            turn.pendingAttack ? "finish-inspired-attack" : "attack", targetId)) return fail("The spell controlling this turn prevents this attack.");
         const pending = turn.pendingAttack;
         const inspirationChoice = options?.weaponAttack?.inspiration;
@@ -1117,10 +1120,15 @@ export function buildTools(
         const character = findCharacter(attacker.id);
         if (!character) return fail("No character sheet found for that combatant.");
          const monkStrike = inspirationChoice || finishingDamage ? pending?.monkStrike : options?.weaponAttack?.monkStrike;
-         const offhand = inspirationChoice || finishingDamage ? pending?.offhand : options?.weaponAttack?.offhand;
+          const offhand = inspirationChoice || finishingDamage ? pending?.offhand : options?.weaponAttack?.offhand;
+          const frenzy = inspirationChoice || finishingDamage ? pending?.frenzy : options?.weaponAttack?.frenzy;
+          if (frenzy && (reactionAttack || offhand || monkStrike || options?.weaponAttack?.thrown || pending?.thrown)) {
+            return fail("Frenzy requires a bonus melee attack with your main weapon or an unarmed strike.");
+          }
          if (offhand && (opportunity || attacker.wildShape)) return fail("This attack cannot use an offhand weapon.");
-          const spent = reactionAttack ? { ok: true as const, turn } :
-           spendWeaponAttack(inspirationChoice || finishingDamage ? { ...turn, pendingAttack: undefined } : turn, character, monkStrike, offhand);
+          const budget = inspirationChoice || finishingDamage ? { ...turn, pendingAttack: undefined } : turn;
+          const spent = reactionAttack ? { ok: true as const, turn } : frenzy
+            ? spendFrenzyAttack(budget, character, attacker, combat.round) : spendWeaponAttack(budget, character, monkStrike, offhand);
          if (!spent.ok) return fail(spent.error);
            const focusedMelee = !reactionAttack && turn.control?.kind === "confusion" && turn.control.roll < 9;
           if (focusedMelee && !finishingDamage && !inspirationChoice && (offhand || monkStrike || turn.weaponAttacks)) {
@@ -1129,7 +1137,7 @@ export function buildTools(
           const projectile = throwableWeapon(character, attacker, offhand);
           const resumed = Boolean(inspirationChoice || finishingDamage || options?.defendedAttack);
           const requested = inspirationChoice || finishingDamage ? pending?.thrown : options?.weaponAttack?.thrown;
-          const thrown = requested || (!retaliating && !focusedMelee && !monkStrike && projectile?.automatic &&
+          const thrown = requested || (!frenzy && !retaliating && !focusedMelee && !monkStrike && projectile?.automatic &&
             projectile.remaining > 0 ? true : undefined);
           if (thrown && (!projectile || monkStrike || opportunity || focusedMelee || (!resumed && projectile.remaining < 1))) {
             return fail("Choose a throwable weapon still in hand.");
@@ -1137,7 +1145,7 @@ export function buildTools(
           if (offhand && attacker.thrownOffhand && !resumed) return fail("The offhand weapon has already been thrown.");
           const heldWeapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand, thrown);
           const needsFreeHand = heldWeapon.twoHanded && combat.combatants.some(({ grapple }) => grapple?.sourceId === attacker.id);
-          const weapon = (focusedMelee && heldWeapon.range) || (retaliating && (heldWeapon.range || needsFreeHand))
+          const weapon = (focusedMelee && heldWeapon.range) || ((frenzy || retaliating) && (heldWeapon.range || needsFreeHand))
             ? characterWeapon(character, attacker, true) : heldWeapon;
           if (weapon.net && target.net) return fail("That creature is already caught in a net.");
          const criticalThreshold = attacker.wildShape || monkStrike ? 20 : weaponCriticalThreshold(character);
@@ -1181,7 +1189,7 @@ export function buildTools(
         const longRange = distance !== null && distance > range;
         const strengthMelee = weapon.ability === "str" && !weapon.range;
         const reckless = options?.weaponAttack?.reckless;
-         if (reckless && (offhand || turn.weaponAttacks || character.className !== "barbarian" || character.level < 2 || !strengthMelee)) {
+         if (reckless && (offhand || turn.weaponAttacks || turn.frenzyAttacked || character.className !== "barbarian" || character.level < 2 || !strengthMelee)) {
           return fail("Declare Reckless Attack on your first attack as a level 2 barbarian using a Strength-based melee weapon.");
         }
         let attacking = reckless ? { ...attacker, reckless: true } : attacker;
@@ -1232,7 +1240,7 @@ export function buildTools(
          if (!reactionAttack && !pending && !defended && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
-             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand, thrown } },
+             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand, thrown, frenzy } },
              combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? breakSanctuary(clearMockery(attacking)) : candidate),
           });
           return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true, attack: rolled });
@@ -1253,7 +1261,7 @@ export function buildTools(
                ? { ...breakSanctuary(clearMockery(attacking)), ...(inspiration && { inspiration: undefined }) } : candidate),
            };
            const defense = offerAttackReaction(ready, attacking, target, attackRoll, offerDefense,
-             { heroWeapon: { interactive: Boolean(interactive), monkStrike, offhand, thrown, criticalThreshold, readied } }, criticalThreshold);
+             { heroWeapon: { interactive: Boolean(interactive), monkStrike, offhand, thrown, frenzy, criticalThreshold, readied } }, criticalThreshold);
            if (defense) {
              ctx.saveCombat(defense.state);
              return ok(defense.log!, { attack: attackRoll, pendingDefense: true, ...(inspiration && { inspiration }) });
@@ -1294,7 +1302,7 @@ export function buildTools(
           ctx.saveCombat({
             ...combat,
             turn: { ...turn, pendingAttack: {
-               id: randomId(), targetId, attack: attackRoll, monkStrike, offhand, thrown,
+               id: randomId(), targetId, attack: attackRoll, monkStrike, offhand, thrown, frenzy,
                 damage: { expression: damage, critical: naturalCritical || criticalOnHit, sneakDice: dice,
                   ...(defended?.uncannyDodge && { uncannyDodge: true }) },
             } },
@@ -1315,7 +1323,7 @@ export function buildTools(
         if (kiCost && !monk) return fail("Not enough ki points are available.");
          const outcome = resolveRolledAttack(attackRoll, ac, damage, ctx.rng, criticalOnHit,
            { criticalThreshold, rerollWeaponDice: weapon.rerollWeaponDice });
-         const label = offhand ? " (offhand)" : flurry ? " (Flurry of Blows)"
+         const label = frenzy ? " (Frenzy)" : offhand ? " (offhand)" : flurry ? " (Flurry of Blows)"
            : monkStrike === "martial-arts" ? " (Martial Arts)" : reason ? ` (${reason})` : "";
         const cleared = consumeAttackAdvantages(combat, attacker, target);
         const afterAttack = parry ? { ...cleared, reactionSpent: true } : cleared;
@@ -1369,7 +1377,7 @@ export function buildTools(
             attackerAfter.concentration = wounded.hp > 0 ? { ...attackerAfter.concentration, targetId: wounded.id } : undefined;
           }
          const readiesMartialArts = !offhand && (!monkStrike || monkStrike === "unarmed") && canUseMartialArts(character);
-         const readiesOffhand = !offhand && !monkStrike && !attacker.wildShape && !attacker.thrownOffhand &&
+         const readiesOffhand = !frenzy && !offhand && !monkStrike && !attacker.wildShape && !attacker.thrownOffhand &&
            (thrown || !projectile || projectile.remaining > 0) && canDualWield(character);
         const nextCombat: CombatState = {
           ...combat,
@@ -1934,6 +1942,7 @@ export function buildTools(
               cast.journey.summary, cast.environmentSummary,
                cast.planarSummary, cast.recoverySummary, cast.summonSummary, ...cast.chestLosses,
                explorationSpell.cureContactMadnessId && "The target recovers from Contact Other Plane.",
+               explorationSpell.reduceExhaustionId && "The target loses one level of exhaustion.",
                cast.restoredEnchantment && `${SPELLS[cast.restoredEnchantment].name} is reversed on the target.`,
               cast.journey.travelResult?.teleport?.damageRolls.length &&
                `Mishaps deal ${cast.journey.travelResult.teleport.damageRolls.map(({ total }) => total).join(" + ")} force damage to each traveler or the object.`,
@@ -2723,6 +2732,13 @@ export function buildTools(
                return fail("Confirm the diamond dust and choose one effect for Greater Restoration.");
              }
               const choice = spell.key === "remove_curse" || greaterRestoration === "curse" ? "cursed" : greaterRestoration;
+              if (choice === "exhaustion") {
+                const restored = relieveExhaustion(defender);
+                if (restored === defender || defender.life?.status === "dead") return fail("Choose a living hero with exhaustion.");
+                return finish(`${caster.name} casts ${spell.name}. ${defender.name}'s exhaustion falls to ${restored.exhaustion ?? 0}.${slotNote}`,
+                  { spell: spell.key, targetId: target, exhaustion: restored.exhaustion ?? 0 },
+                  { ...combat, combatants: combat.combatants.map(actor => actor.id === target ? restored : actor) });
+              }
               if (choice === "contact madness") {
                 const patient = findCharacter(target);
                 if (!patient?.supplies?.contactMadness || !defender.conditions.includes(choice)) return fail("Choose a hero with Contact Other Plane's madness.");
@@ -3068,9 +3084,10 @@ export function buildTools(
       description:
         "Advance 8 hours for a long rest between combats. Once per 24 hours, heroes starting with at least 1 HP recover HP, slots, and up to half their total Hit Dice (minimum one).",
       inputSchema: z.object({
-        reason: z.string().optional().describe("Where or how the party rests."),
+         reason: z.string().optional().describe("Where or how the party rests."),
+         withoutFoodOrWater: z.array(z.string()).optional().describe("Hero IDs without enough food or water to reduce exhaustion."),
       }),
-      execute: async ({ reason }) => {
+      execute: async ({ reason, withoutFoodOrWater }) => {
         if (ctx.combat?.active) {
           return fail("Finish the current combat before taking a long rest.");
         }
@@ -3094,13 +3111,14 @@ export function buildTools(
              lines.push(`${character.name}'s nightmare prevents recovery. ${notes.join(" ")}`);
              continue;
            }
-           const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
+           const recoveredHero = recoverLongRestSupplies(restoreSpellSlots(character), !withoutFoodOrWater?.includes(character.id));
+           const rested = { ...recoveredHero, hp: recoveredHero.maxHp };
            const supplies = characterSupplies(rested);
            finished.push({ ...rested, supplies: { ...supplies, lastLongRestMinute: endMinute,
              tranquility: isOpenHand(rested, 11) ? true : undefined,
              ...(supplies.preparation && { preparation: "ready" as const }), revision: characterSupplies(character).revision + 1 } });
            recovered.push(character.id);
-           lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
+           lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP${character.supplies?.exhaustion ? `, exhaustion ${supplies.exhaustion ?? 0}` : ""})`);
          }
          // A previous Tranquility ward ends even when a nightmare prevents recovery.
          for (const hero of ctx.party) {
@@ -3202,7 +3220,7 @@ export function buildTools(
            if (combatant.kind !== "pc") continue;
           const character = findCharacter(combatant.id);
            if (character) {
-             const updated = syncHeroVitality(character, removeAid(combatant));
+             const updated = syncHeroVitality(character, endRage(removeAid(combatant)));
              if (updated !== character) ctx.saveCharacter(updated);
           }
         }

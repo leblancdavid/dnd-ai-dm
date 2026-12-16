@@ -31,7 +31,7 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
     <div className="level-up-choice">
       {canChooseBerserker(character) && (
         <div>
-          <p className="small">Gain Mindless Rage at level 6, Intimidating Presence at level 10 and Retaliation at level 14. Frenzy is handled at the table. This choice is permanent.</p>
+          <p className="small">Frenzy trades a level of exhaustion for bonus melee attacks while raging. Gain Mindless Rage at level 6, Intimidating Presence at level 10 and Retaliation at level 14. This choice is permanent.</p>
           <button type="button" className="primary-button" disabled={saving}
             onClick={() => void choose({ kind: "archetype", archetype: "berserker" })}>Choose Path of the Berserker</button>
         </div>

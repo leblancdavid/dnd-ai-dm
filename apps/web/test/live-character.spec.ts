@@ -1417,6 +1417,33 @@ test("a Berserker can use Intimidating Presence without raging and keeps the res
   expect((await state()).characters[0].supplies?.rageSpent ?? 0).toBe(0);
 });
 
+test("a restored Frenzy offers a melee bonus attack on a later turn", async ({ page, request }) => {
+  await openSavedCombat(page, request, "barbarian", combat => {
+    combat.round = 2;
+    combat.combatants.find(actor => actor.kind === "pc")!.rage = { expiresRound: 11, frenzyFromRound: 2 };
+  }, 64000);
+  await page.getByRole("button", { name: "All actions", exact: true }).click();
+  await page.getByRole("button", { name: "Bonus actions", exact: true }).click();
+  await page.getByRole("combobox", { name: "Bonus spell or strike" }).selectOption("frenzy");
+  await expect(page.getByRole("button", { name: "Roll attack", exact: true }).last()).toBeEnabled();
+});
+
+test("Frenzy is opt-in and retains its start round on reload", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "barbarian", () => {}, 64000);
+  await page.getByRole("button", { name: "All actions", exact: true }).click();
+  await page.getByRole("button", { name: "Class abilities", exact: true }).click();
+  const choice = page.getByRole("checkbox", { name: /Frenzy.*Exhaustion rises to 1/ });
+  await expect(choice).not.toBeChecked();
+  await choice.check();
+  await page.getByRole("button", { name: /^Rage \(bonus action/ }).click();
+  const status = page.getByLabel("Party status").getByText("Frenzied Rage", { exact: true });
+  await expect(status).toBeVisible();
+  await page.reload();
+  await expect(status).toBeVisible();
+  const combat = (await state()).combat!;
+  expect(combat.combatants.find(actor => actor.kind === "pc")?.rage?.frenzyFromRound).toBe(combat.round + 1);
+});
+
 test("a barbarian authorizes Relentless Rage for one rage and retains the choice after reload", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "barbarian", () => {}, 85000);
   await page.getByRole("button", { name: "All actions", exact: true }).click();

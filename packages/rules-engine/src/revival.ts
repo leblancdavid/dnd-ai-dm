@@ -4,10 +4,11 @@ import { LINEAGES, lineageSkillChoices } from "./lineages";
 import type { z } from "zod";
 import type { Spell } from "./spells";
 import { lifeAtZero } from "./vitality";
+import { progressionHp, relieveExhaustion, relieveHeroExhaustion } from "./exhaustion";
 
 export type RevivalDetails = z.infer<typeof RevivalDetailsSchema>;
 
-export function reviveCreature<T extends Pick<Character, "name" | "hp" | "maxHp" | "life"> | Combatant>(
+export function reviveCreature<T extends Pick<Character, "name" | "hp" | "maxHp" | "life" | "supplies"> | Combatant>(
   target: T, spell: Spell, details: RevivalDetails,
 ) {
   const revival = spell.revival;
@@ -19,8 +20,8 @@ export function reviveCreature<T extends Pick<Character, "name" | "hp" | "maxHp"
     details.minutesSinceDeath > revival.minutesSinceDeath) {
     return { ok: false as const, error: `${target.name} has been dead too long for ${spell.name}.` };
   }
-  const hp = revival.fullHp ? target.maxHp : 1;
-  return { ok: true as const, target: { ...target, hp, life: undefined } as T };
+  const revived = "kind" in target ? relieveExhaustion(target) : relieveHeroExhaustion(target);
+  return { ok: true as const, target: { ...revived, hp: revival.fullHp ? revived.maxHp : 1, life: undefined } as T };
 }
 
 export function withRevivalPenalty(target: Character): Character {
@@ -40,9 +41,11 @@ export function reincarnateHero(target: Character, lineage: Lineage): Character 
   const skills = [...new Set([...target.skills.filter((skill) => !lostSkills.includes(skill)), ...lineageSkillChoices(lineage),
     ...(target.supplies?.background?.skills ?? [])])];
   const preset = CLASS_PRESETS[target.className];
-  const maxHp = Math.max(1, target.maxHp + maxHpFor(preset, abilities, target.level, target.feats, lineage) -
-    maxHpFor(preset, target.abilities, target.level, target.feats, old));
-  const supplies = characterSupplies(target);
+  const normal = target.maxHp + (target.supplies?.exhaustionHpLoss ?? 0) - (target.supplies?.heroesFeast?.extraHp ?? 0);
+  const health = progressionHp(target, Math.max(1, normal + maxHpFor(preset, abilities, target.level, target.feats, lineage) -
+    maxHpFor(preset, target.abilities, target.level, target.feats, old)));
+  const { maxHp } = health;
+  const supplies = health.supplies ?? characterSupplies(target);
   const reborn = { ...target, lineage, ancestry: LINEAGES[lineage.key].name, abilities, skills, maxHp, hp: maxHp,
     expertise: target.expertise?.filter((skill) => skills.includes(skill)),
     supplies: { ...supplies, revision: supplies.revision + 1, ancestryTraining: undefined,

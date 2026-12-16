@@ -335,6 +335,8 @@ export const CharacterSuppliesSchema = z.object({
   rageSpent: z.number().int().min(0).max(6).optional(),
   primalChampion: z.literal(true).optional(),
   relentlessRageAttempts: z.number().int().positive().max(1_000_000).optional(),
+  exhaustion: z.number().int().min(1).max(6).optional(),
+  exhaustionHpLoss: z.number().int().positive().safe().optional(),
   inspirationSpent: z.number().int().nonnegative().safe().optional(),
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
@@ -682,7 +684,7 @@ export const PendingShieldReactionSchema = z.object({
   heroRays: SpellRaysSchema.optional(),
   heroWeapon: z.object({
     thrown: z.literal(true).optional(),
-    monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional(), interactive: z.boolean(),
+    monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional(), frenzy: z.literal(true).optional(), interactive: z.boolean(),
     criticalThreshold: z.number().int().min(18).max(20),
     readied: z.literal(true).optional(),
   }).optional(),
@@ -878,6 +880,7 @@ export const AcidArrowSchema = AcidArrowDiceSchema.or(z.object({
 const roundNumber = z.number().int().positive().safe();
 export const RageSchema = z.object({
   expiresRound: roundNumber, persistent: z.boolean().optional(), relentless: z.literal(true).optional(),
+  frenzyFromRound: roundNumber.optional(),
 });
 export const InspirationSchema = z.object({
   sides: z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]),
@@ -1264,6 +1267,9 @@ export interface Combatant {
   lineage?: Lineage | null;
   relentlessEnduranceSpent?: true;
   relentlessRageAttempts?: number;
+  exhaustion?: number;
+  exhaustionHpLoss?: number;
+  feastHp?: number;
   passivePerception?: number;
   darkvision?: number;
   poisonProtectionExpiresRound?: number;
@@ -1487,6 +1493,7 @@ export const CombatTurnSchema = z.object({
   weaponAttacks: z.number().int().min(1).max(4).optional(),
   martialArtsReady: z.literal(true).optional(),
   offhandReady: z.literal(true).optional(),
+  frenzyAttacked: z.literal(true).optional(),
   heroSneakAttackSpent: z.literal(true).optional(),
   lifeDivineStrikeSpent: z.literal(true).optional(),
   survivorRestored: z.number().int().positive().max(10).optional(),
@@ -1499,6 +1506,7 @@ export const CombatTurnSchema = z.object({
     targetId: z.string().min(1).max(200),
     attack: AttackD20Schema,
     monkStrike: MonkStrikeSchema.optional(),
+    frenzy: z.literal(true).optional(),
     offhand: z.literal(true).optional(),
     damage: z.object({
       expression: z.string().min(1),
@@ -1521,7 +1529,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
       spell: ReadiedSpellKeySchema, slotLevel: z.number().int().min(1).max(9).optional() }),
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId,
     thrown: z.literal(true).optional(),
-    reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional() }),
+    reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional(), frenzy: z.literal(true).optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
   z.object({ kind: z.literal("roll-attack-damage"), turnId: z.string().min(1), id: reactionId,
     smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional(), openHand: OpenHandSchema.optional(),
@@ -1661,7 +1669,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     targetId: combatTargetId,
     points: z.number().int().min(1).max(100),
   }),
-  z.object({ kind: z.literal("rage"), turnId: z.string().min(1), relentless: z.boolean().optional() }),
+  z.object({ kind: z.literal("rage"), turnId: z.string().min(1), relentless: z.boolean().optional(), frenzy: z.boolean().optional() }),
   z.object({ kind: z.literal("end-rage"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("drink-potion"), turnId: z.string().min(1), tier: HealingPotionTierSchema.optional(),
     targetId: combatTargetId.optional() }),

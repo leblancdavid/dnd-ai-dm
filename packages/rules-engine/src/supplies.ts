@@ -4,6 +4,7 @@ import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { arcanumOptions, mysticArcanumSpells, restoreSpellSlots, SPELLS, spellSlotsFor, validSpellbook } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
+import { relieveHeroExhaustion } from "./exhaustion";
 import { isDevotion, isOpenHand } from "./martial";
 import { recoverableAmmunition, trade } from "./market";
 import { ancestryTrainingOptions, characterTraining, classToolOptions } from "./skills";
@@ -320,20 +321,22 @@ export function clearContactMadness(character: Character): Character {
     : character;
 }
 
-export function recoverLongRestSupplies(character: Character): Character {
-  const supplies = characterSupplies(character);
+export function recoverLongRestSupplies(character: Character, nourished = true): Character {
+  const before = characterSupplies(character);
+  const recovered = nourished && character.hp > 0 ? relieveHeroExhaustion(character) : character;
+  const supplies = characterSupplies(recovered);
   if (!supplies.wholenessSpent && !supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.cleansingTouchSpent && !supplies.arcaneRecoverySpent &&
-    !supplies.divineSenseSpent && !supplies.holyNimbusSpent && !supplies.relentlessRageAttempts &&
+    !supplies.divineSenseSpent && !supplies.holyNimbusSpent && !supplies.relentlessRageAttempts && recovered === character &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
       !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
        !supplies.auguryCasts && !supplies.communeCasts && !supplies.divinationCasts && !supplies.contactMadness) return character;
   return {
-    ...character,
+    ...recovered,
     supplies: {
       ...supplies,
-      revision: supplies.revision + 1,
+      revision: before.revision + 1,
       hitDiceSpent: Math.max(0, supplies.hitDiceSpent - Math.max(1, Math.floor(character.level / 2))),
       fiendHp: undefined, resistanceChosen: undefined,
       indomitableSpent: undefined,

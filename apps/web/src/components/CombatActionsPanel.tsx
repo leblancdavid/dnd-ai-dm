@@ -20,7 +20,7 @@ import {
   combatActionTargets,
   combatConditions,
   stillnessOptions, isOpenHand, isDevotion,
-  isBerserker, intimidationTargets,
+  isBerserker, intimidationTargets, spendFrenzyAttack,
   combatSpellSlotLevels,
   combatTargetBlocker,
   combatTurn,
@@ -256,6 +256,7 @@ export default function CombatActionsPanel({
   const actionErrorNotice = actionError && <p className="combat-action-error form-error" role="alert">{actionError}</p>;
   const [choice, setChoice] = useState("attack");
   const [relentless, setRelentless] = useState(true);
+  const [enterFrenzy, setEnterFrenzy] = useState(false);
   const [category, setCategory] = useState<typeof categories[number]>("Attacks");
   const [allActions, setAllActions] = useState(false);
   const [selectionId, setSelectionId] = useState("");
@@ -335,6 +336,9 @@ export default function CombatActionsPanel({
   const help = choice === "help";
   const martialArts = canUseMartialArts(character);
   const offhand = choice === "offhand";
+  const frenzy = choice === "frenzy";
+  const frenzyBudget = actor && isBerserker(character) && actor.rage?.frenzyFromRound
+    ? spendFrenzyAttack(turn, character, actor, combat.round) : undefined;
   const canEquipOffhand = !actor?.wildShape && !actor?.thrownOffhand && canDualWield(character);
   const flurryStrike = turn.flurryStrikes === 1 ? "flurry-follow-up" : "flurry-of-blows";
   const monkStrike = choice === "flurry-of-blows" ? flurryStrike
@@ -354,8 +358,8 @@ export default function CombatActionsPanel({
    const lostSlot = Boolean(hasPlan && spell && chosenSlot && !slots.includes(chosenSlot));
    const slotLevel = slots.includes(chosenSlot) ? chosenSlot : lostSlot ? undefined : slots[0];
   const usesTargetForm = category === "Attacks" || category === "Support & items" ||
-     (category === "Spells" && Boolean(spell)) || (bonusCategory && Boolean(spell || monkStrike || offhand));
-   const hasBonusTargetOptions = martialArts || canEquipOffhand || bonusSpells.length > 0;
+     (category === "Spells" && Boolean(spell)) || (bonusCategory && Boolean(spell || monkStrike || offhand || (frenzy && frenzyBudget)));
+   const hasBonusTargetOptions = martialArts || canEquipOffhand || frenzyBudget || bonusSpells.length > 0;
   const showTargetPicker = usesTargetForm || (bonusCategory && hasBonusTargetOptions);
   const selfSpell = spell?.range === "self";
   const groupSpell = spell?.group ? spell : undefined;
@@ -398,7 +402,7 @@ export default function CombatActionsPanel({
    const areaZones = origin && areaSpell?.areaEffect
      ? shape?.kind === "wall" ? selectedZones : spellAreaZoneIds(combat, origin.id, areaSpell, slotLevel) : [];
   const showAreaZones = areaZones.length > 0 && areaSpell?.resolution === "ward" && areaSpell.key !== "grease";
-   const budget = choice === "attack" || monkStrike || offhand || shove || grapple
+   const budget = frenzy && frenzyBudget ? frenzyBudget : choice === "attack" || monkStrike || offhand || shove || grapple
      ? spendWeaponAttack(shove || grapple ? { ...turn, hasted: undefined } : turn, character, monkStrike, offhand) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok && turn.control?.kind !== "curse";
   const readyDisabled = disabled || !actionAvailable || Boolean(combat.timeStop);
@@ -446,9 +450,11 @@ export default function CombatActionsPanel({
   const projectile = choice === "attack" || offhand ? throwableWeapon(character, actor ?? undefined, offhand) : undefined;
   const hand = offhand ? "offhand" : "main";
   const thrown = projectile && projectile.remaining > 0 && (throwHand === hand || projectile.automatic) ? true : undefined;
-  const weapon = thrown ? characterWeapon(character, actor ?? undefined, false, offhand, true)
-    : offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const heldTarget = actor && combat.combatants.find(({ grapple }) => grapple?.sourceId === actor.id);
+  const frenzyWeapon = equippedWeapon.range || (equippedWeapon.twoHanded && heldTarget)
+    ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
+  const weapon = frenzy ? frenzyWeapon : thrown ? characterWeapon(character, actor ?? undefined, false, offhand, true)
+    : offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const monsterGrapple = actor?.grapple && "escapeDc" in actor.grapple ? actor.grapple : undefined;
   const ammo = choice === "attack" ? ammunitionStatus(character, weapon, Boolean(heldTarget)) : undefined;
   const handsBlocked = Boolean(ammo?.error || (choice === "attack" && weapon.twoHanded && heldTarget));
@@ -524,8 +530,8 @@ export default function CombatActionsPanel({
     ? spell.restores?.filter((status) => combatConditions(target).includes(status)) ?? []
     : [];
   const restoreCondition = restoreChoices.find((status) => status === chosenRestoration) ?? restoreChoices[0];
-   const greaterChoices = (["charmed", "petrified", "curse", "contact madness", "feebleminded"] as const).filter((choice) => target &&
-    combatConditions(target).includes(choice === "curse" ? "cursed" : choice));
+   const greaterChoices = (["charmed", "petrified", "curse", "contact madness", "feebleminded", "exhaustion"] as const).filter((choice) => target &&
+    (choice === "exhaustion" ? target.exhaustion : combatConditions(target).includes(choice === "curse" ? "cursed" : choice)));
   const greaterRestoration = spell?.key === "greater_restoration"
     ? greaterChoices.find((choice) => choice === chosenGreater) ?? greaterChoices[0] : undefined;
    const defensiveConfirmation = spell && defensiveCastConfirmation[spell.key];
@@ -706,7 +712,8 @@ export default function CombatActionsPanel({
             restorationComponents && { componentsConfirmed: true }),
           ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
        : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown,
-         offhand: offhand ? true : undefined, reckless: reckless && canBeReckless && !turn.weaponAttacks });
+         frenzy: frenzy ? true : undefined, offhand: offhand ? true : undefined,
+         reckless: reckless && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked });
   };
 
   const partyStatus = actor && <CombatPartyStatus combat={liveCombat} hero={actor} characterLabel={characterLabel} />;
@@ -748,7 +755,17 @@ export default function CombatActionsPanel({
   }
 
   const canUseRelentless = character.className === "barbarian" && character.level >= 11;
-  const startRage = () => onAction({ kind: "rage", turnId: turn.id, ...(canUseRelentless && { relentless }) });
+  const canFrenzy = isBerserker(character) && !actor?.wildShape;
+  const startRage = () => {
+    onAction({ kind: "rage", turnId: turn.id, ...(canUseRelentless && { relentless }), ...(canFrenzy && { frenzy: enterFrenzy }) });
+    setEnterFrenzy(false);
+  };
+  const frenzyChoice = canFrenzy && !actor?.rage && <label className="small">
+    <input type="checkbox" checked={enterFrenzy} disabled={disabled || bonusUsed || !rageRemaining}
+      onChange={event => setEnterFrenzy(event.target.checked)} />
+    Frenzy · bonus melee attack from next turn. {supplies.exhaustion === 5 ? "You die when Rage ends." :
+      `Exhaustion rises to ${(supplies.exhaustion ?? 0) + 1} when Rage ends.`}
+  </label>;
   const relentlessChoice = canUseRelentless && !actor?.rage && <label className="small">
     <input type="checkbox" checked={relentless} disabled={disabled || bonusUsed || !rageRemaining}
       onChange={event => setRelentless(event.target.checked)} />
@@ -759,6 +776,7 @@ export default function CombatActionsPanel({
       <div className="combat-actions">
         {partyStatus}
         <p className="small">You are surprised. Use your bonus action to Rage and take the rest of your turn, or skip it.</p>
+        {frenzyChoice}
         {relentlessChoice}
         {rollResult}
         <div className="combat-action-buttons">
@@ -1249,6 +1267,7 @@ export default function CombatActionsPanel({
       )}
       {character.className === "barbarian" && (
         <div className="combat-action-fields">
+        {frenzyChoice}
         {relentlessChoice}
         {actor && isBerserker(character, 10) && intimidationTargets(combat, actor).map(({ target, extend }) =>
           <button key={target.id} type="button" className="ghost-button" disabled={disabled || !actionAvailable}
@@ -1447,7 +1466,10 @@ export default function CombatActionsPanel({
           <span>{bonusCategory ? "Bonus spell or strike" : category === "Spells" ? "Spell" : "Action"}</span>
             <select disabled={setupDisabled} value={choice} onChange={(event) => chooseAction(event.target.value)}>
              {category === "Spells" && !spell && !blockedSpells.some(({ key }) => key === choice) && <option value={choice}>Choose a spell</option>}
-             {bonusCategory && <option value="">Choose a bonus spell or strike</option>}
+              {bonusCategory && <option value="">Choose a bonus spell or strike</option>}
+              {bonusCategory && frenzyBudget && <option value="frenzy" disabled={!frenzyBudget.ok}>
+                Frenzy · {frenzyWeapon.name}{actor?.rage?.frenzyFromRound === combat.round + 1 ? " (from next turn)" : ""}
+              </option>}
               {category === "Attacks" && <option value="attack">Attack · {equippedWeapon.name}</option>}
               {bonusCategory && canEquipOffhand && <option value="offhand" disabled={!spendWeaponAttack(turn, character, undefined, true).ok}>
                 Offhand attack · {offhandWeapon.name}{turn.offhandReady ? "" : " (attack with your main weapon first)"}
@@ -1496,7 +1518,7 @@ export default function CombatActionsPanel({
          {category === "Attacks" && !shove && !grapple && actor && underwaterDisadvantage(combat, actor, weapon) &&
            <p className="small">Underwater: {weapon.name} has disadvantage.</p>}
          <p className="combat-action-cost small">
-            {offhand || spell?.castingTime === "bonus action" || monkStrike === "martial-arts" || monkStrike === "flurry-of-blows"
+             {frenzy || offhand || spell?.castingTime === "bonus action" || monkStrike === "martial-arts" || monkStrike === "flurry-of-blows"
              ? "Bonus action" : monkStrike === "flurry-follow-up" ? "Remaining Flurry strike"
                : spell || help || stabilize ? "Action" : "Attack action"}
          </p>
@@ -1531,7 +1553,7 @@ export default function CombatActionsPanel({
             </select>
           </label>
         )}
-        {choice === "attack" && canBeReckless && !turn.weaponAttacks && (
+        {(choice === "attack" || frenzy) && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked && (
           <div className="rule-help-row">
             <label>
                <input type="checkbox" checked={reckless} disabled={setupDisabled || !budget.ok}

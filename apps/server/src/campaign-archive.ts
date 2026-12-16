@@ -116,7 +116,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   saveReroll, indomitableUses, isOpenHand,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
-  isBerserker, isDevotion, domainSpellsFor, canRetaliate,
+  isBerserker, isDevotion, domainSpellsFor, canRetaliate, spendFrenzyAttack,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -551,6 +551,11 @@ function hasValidLinks(archive: Archive): boolean {
   })) return false;
   if (characters.some((character) => {
     const training = character.martialTraining;
+    const fatigue = character.supplies?.exhaustion ?? 0;
+    const loss = character.supplies?.exhaustionHpLoss ?? 0;
+    const base = character.maxHp - (character.supplies?.heroesFeast?.extraHp ?? 0);
+    if (fatigue >= 4 ? loss !== base && loss !== base + 1 : loss !== 0) return true;
+    if (fatigue === 6 && character.life?.status !== "dead") return true;
     if (character.supplies?.wholenessSpent && !isOpenHand(character, 6)) return true;
     if (character.supplies?.tranquility && (!isOpenHand(character, 11) || character.supplies.lastLongRestMinute === undefined)) return true;
     return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character) && !isBerserker(character)) ||
@@ -1127,7 +1132,9 @@ function hasValidLinks(archive: Archive): boolean {
           reaction.ranged || reaction.meleeOption !== undefined) return false;
          if (heroWeapon?.thrown && (heroWeapon.monkStrike || attacker.wildShape ||
            !(heroWeapon.offhand ? attacker.thrownOffhand : attacker.thrownMain))) return false;
-         if (heroWeapon?.readied ? !canReact(attacker) || attacker.readiedAttack || heroWeapon.monkStrike || heroWeapon.offhand || heroWeapon.interactive
+         if (heroWeapon?.frenzy ? heroWeapon.readied || heroWeapon.thrown || heroWeapon.offhand || heroWeapon.monkStrike ||
+           !spendFrenzyAttack(combatTurn(combat), character, attacker, combat.round).ok
+           : heroWeapon?.readied ? !canReact(attacker) || attacker.readiedAttack || heroWeapon.monkStrike || heroWeapon.offhand || heroWeapon.interactive
           : heroWeapon && !spendWeaponAttack(combatTurn(combat), character, heroWeapon.monkStrike, heroWeapon.offhand).ok) return false;
        if (heroSpell) {
          const spell = SPELLS[heroSpell.key];
@@ -1243,15 +1250,22 @@ function hasValidLinks(archive: Archive): boolean {
       (turn.lifeDivineStrikeSpent && !hasLifeDomain(character, 8)) ||
       (turn.survivorRestored && turn.survivorRestored > (combatClassFeatures(character).survivorHealing ?? 0))) return false;
   }
+  if (combat?.active && turn?.frenzyAttacked) {
+    const actor = combat.combatants[combat.turnIndex];
+    const hero = actor && charactersById.get(actor.id);
+    if (!hero || !isBerserker(hero) || !turn.bonusActionUsed) return false;
+  }
   if (combat?.turn?.pendingAttack) {
-    const { targetId, attack, spell, damage, monkStrike, offhand } = combat.turn.pendingAttack;
+    const { targetId, attack, spell, damage, monkStrike, offhand, frenzy } = combat.turn.pendingAttack;
     const attacker = combat.combatants[combat.turnIndex];
     const target = combat.combatants.find(({ id }) => id === targetId);
     const character = attacker && charactersById.get(attacker.id);
     if (!combat.active || reaction || attacker?.kind !== "pc" || !character ||
       (combat.turn.pendingAttack.thrown && (spell || monkStrike || attacker.wildShape ||
         !(offhand ? attacker.thrownOffhand : attacker.thrownMain))) ||
-      (!spell && !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character, monkStrike, offhand).ok) ||
+      (frenzy ? spell || monkStrike || offhand || combat.turn.pendingAttack.thrown ||
+        !spendFrenzyAttack({ ...combat.turn, pendingAttack: undefined }, character, attacker, combat.round).ok
+        : !spell && !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character, monkStrike, offhand).ok) ||
       (spell && (monkStrike || offhand || !damage || SPELLS[spell.key].resolution !== "attack" || Boolean(SPELLS[spell.key].group))) ||
       (!damage && (!attacker.inspiration || attacker.inspiration.expiresRound <= combat.round)) || attacker.hp <= 0 ||
       !target || target.withdrawn || target.id === attacker.id || target.life?.status === "dead" ||
@@ -1299,6 +1313,8 @@ function hasValidLinks(archive: Archive): boolean {
        (!aid || ((kind === "pc" || summoned) && aid.expiresRound > combat.round && (wildShape?.normalMaxHp ?? maxHp) > aid.amount &&
          (!combat.active || summoned || (wildShape?.normalMaxHp ?? maxHp) === (charactersById.get(id)?.maxHp ?? 0) + aid.amount))) &&
       (!rage || (kind === "pc" && hp > 0 && (!combat.active || (charactersById.get(id)?.className === "barbarian" &&
+        (!rage.frenzyFromRound || (isBerserker(charactersById.get(id)!) && rage.frenzyFromRound <= combat.round + 1 &&
+          rage.frenzyFromRound + 9 === rage.expiresRound)) &&
         (!rage.relentless || (charactersById.get(id)?.level ?? 0) >= 11))))) &&
       (!inspiration || kind === "pc"),
     ) &&
