@@ -164,7 +164,7 @@ import {
   dangerSenseAdvantage,
   describeConditionSave,
   describeAcidArrow,
-  conditionSaveName, pendingEndSave, resumeEndTurnSave,
+  conditionSaveName, pendingEndSave, pendingGreaseSave, resumeEndTurnSave, resumeGreaseSave,
   reconcileSpellConditions,
   stillnessOptions, savingThrow, saveReroll, spendSaveReroll, hasPoisonImmunity, rollDice,
   combatTurn,
@@ -5555,10 +5555,11 @@ function finishCombatCheck(state: CombatState, skill: InspiredCheck["skill"], ro
       ? `hides from ${count} ${count === 1 ? "enemy" : "enemies"}` : "fails to hide"}.` };
 }
 
-function finishTableEndSave(campaignId: string, combat: CombatState, next: CombatState, hero: Character,
+function finishTableEffectSave(campaignId: string, combat: CombatState, next: CombatState, hero: Character,
   pending: Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "save" }>, roll: D20Result,
   message: ChatMessage, spent?: Character | null) {
-  const advanced = resumeEndTurnSave(next, spent ?? hero, pending, roll, undefined,
+  const resume = pending.grease ? resumeGreaseSave : resumeEndTurnSave;
+  const advanced = resume(next, spent ?? hero, pending, roll, undefined,
     getCampaignPlay(campaignId).session.difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
   const { state, outcome } = advanced;
   const messages = [message, conditionSaveMessage(campaignId, advanced.conditionSaves),
@@ -5963,8 +5964,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "save") {
-    const endSave = pending.endTurn && pendingEndSave(combat, pending);
-    if (pending.endTurn && !endSave) return reply.code(409).send({ error: "This end-of-turn save is no longer pending." });
+    const effectSave = pending.grease ? pendingGreaseSave(combat, pending, character) : pending.endTurn && pendingEndSave(combat, pending);
+    if ((pending.endTurn || pending.grease) && !effectSave) return reply.code(409).send({ error: "This effect save is no longer pending." });
     if (pending.danceConcentrationId && !validDanceSave(combat, pending)) {
       return reply.code(409).send({ error: "This attempt to stop dancing is no longer available." });
     }
@@ -5986,10 +5987,10 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
         message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save.success, feature } }];
       }
       const cleared = { ...combat, pendingReaction: undefined };
-      if (endSave) {
+      if (effectSave) {
         const kept = { natural: pending.failed.natural, discarded: pending.failed.discarded ?? null,
           modifier, mode, total: pending.failed.natural + modifier };
-        return finishTableEndSave(campaignId, combat, cleared, character, pending, save ?? kept, message, spent);
+        return finishTableEffectSave(campaignId, combat, cleared, character, pending, save ?? kept, message, spent);
       }
       const next = pending.danceConcentrationId && save?.success ? finishDanceSave(cleared, pending) : cleared;
       if (pending.danceConcentrationId) message.content += save?.success ? " The dance ends." : " The dance continues.";
@@ -6017,7 +6018,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     if (useResistance && !rollCantripSource(combat, target.id, "resistance")) {
       return reply.code(409).send({ error: "This hero no longer has Resistance available." });
     }
-    const dc = held?.dc ?? (pending.danceConcentrationId || endSave ? pending.dc : heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty));
+    const dc = held?.dc ?? (pending.danceConcentrationId || effectSave ? pending.dc : heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty));
     const automaticFailure = automaticallyFailsCombatSave(target, pending.ability);
     const resistance = spendRollCantrip(combat, target.id, "resistance", useResistance && !automaticFailure);
     const auraBonus = auraOfProtectionBonus(combat, target);
@@ -6025,10 +6026,10 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     if (held && !die) return reply.code(409).send({ error: "Bardic Inspiration has expired." });
     const inspiration = die && input.response === "inspire-save" ? rollDice(1, die.sides) : undefined;
     const modifier = held ? held.modifier + (inspiration?.total ?? 0)
-      : (endSave?.modifier ?? (savingThrowModifier(character, pending.ability, target) + auraBonus)) + (resistance.roll?.total ?? 0);
+      : (effectSave?.modifier ?? (savingThrowModifier(character, pending.ability, target) + auraBonus)) + (resistance.roll?.total ?? 0);
     const save = held ? { ...held, modifier, total: held.natural + modifier, success: held.natural + modifier >= dc }
       : automaticFailure ? null :
-       combatSavingThrow(combat, target, { ability: pending.ability, modifier, dc, mode: endSave?.mode ?? combatSaveMode(target, pending.ability,
+       combatSavingThrow(combat, target, { ability: pending.ability, modifier, dc, mode: effectSave?.mode ?? combatSaveMode(target, pending.ability,
         pending.againstPoison ? "poison" : pending.magical ? "spell" : undefined,
         false, pending.againstCharm ? "charmed" : pending.againstFear ? "frightened" : undefined, pending.magical,
         pending.visibleEffect && dangerSenseAdvantage(combat, target, pending.ability)), lucky: hasHalflingLuck(character.lineage) });
@@ -6057,7 +6058,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     if (inspiration) next.combatants = next.combatants.map((actor) =>
       actor.id === target.id ? { ...actor, inspiration: undefined } : actor);
     if (feature) message.content += ` ${feature} can reroll this save.`;
-    if (endSave && save && !feature) return finishTableEndSave(campaignId, combat, next, character, pending, save, message);
+    if (effectSave && save && !feature) return finishTableEffectSave(campaignId, combat, next, character, pending, save, message);
     if (pending.danceConcentrationId && !feature) {
       if (save?.success) next = finishDanceSave(next, pending);
       message.content += save?.success ? " The dance ends." : " The dance continues.";

@@ -46,7 +46,7 @@ export function offerHellishRebuke(before: CombatState, after: CombatState, sour
 export type DamageReactionOffer = ((
   state: CombatState, sourceId: string, hits: readonly { targetId: string; damage?: number }[],
   continuation?: DamageReactionContinuation,
-) => CombatState) & { endTurnHero?: (id: string) => Character | null | undefined };
+) => CombatState) & { findHero?: (id: string) => Character | null | undefined };
 
 export function canRetaliate(state: CombatState, hero: Character, sourceId: string) {
   const actor = state.combatants.find(entry => entry.id === hero.id);

@@ -2525,7 +2525,7 @@ export function buildTools(
          }
          if (combat && zoneId && (spell.areaEffect || spell.resolution === "condition")) {
              const guardians = spell.key === "spirit_guardians" || spell.key === "prismatic_wall" ? { exemptIds, guardianDamageType } : undefined;
-             const effect = resolveBattlefieldSpell(combat, caster, spell, castLevel, zoneId, saveModifierFor, ctx.rng, guardians, areaPlacement);
+             const effect = resolveBattlefieldSpell(combat, caster, spell, castLevel, zoneId, saveModifierFor, ctx.rng, guardians, areaPlacement, findCharacter);
            if (!effect) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
            const zone = combat.layout?.zones.find(({ id }) => id === zoneId);
            const summaries = effect.targets.map(({ summary }) => summary).join(" ");

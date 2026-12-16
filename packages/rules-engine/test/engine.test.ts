@@ -138,7 +138,7 @@ import {
   resolveHpPoolSpell,
   resolveBreathWeapon,
   resolveHeroGrappleEscape,
-  resolvePlayerMove,
+  resolvePlayerMove, resolveReadiedMove, resumeGreaseSave, pendingGreaseSave,
   resolveRetreat,
   rollEncounterLoot,
   rollAbilitiesFor,
@@ -1350,6 +1350,38 @@ describe("Battlefield control spells", () => {
     expect(standUp(laughter.state, laughing)).toBeNull();
     expect(combatConditions(resolveCombatDamage(laughing, 1, false, seq(0, 0.99), "force", laughter.state).target))
       .not.toContain("laughing");
+  });
+
+  it("resumes only the untraveled part of a readied route after a Grease save", () => {
+    const combat = setup();
+    combat.layout!.paths[0].feet = 10;
+    combat.layout!.paths[1].feet = 10;
+    combat.combatants[1].zoneId = "far";
+    const state = resolveBattlefieldSpell(combat, caster, SPELLS.grease, 1, "middle", () => 0)!.state;
+    const mover = state.combatants[0];
+    mover.speed = 40;
+    mover.inspiration = { sides: 6, expiresRound: 51 };
+    mover.readiedMove = { trigger: "When the ogre moves" };
+    const offer = Object.assign((s: typeof state) => s, { findHero: () => caster });
+    const moved = resolveReadiedMove(state, mover, ["middle", "far"], seq(0.99), undefined, () => 0, undefined, offer);
+    if (!moved.ok) throw Error(moved.error);
+    const prompt = moved.state.pendingReaction;
+    if (prompt?.kind !== "save" || !prompt.inspired) throw Error("Missing save");
+    expect(prompt.grease).toMatchObject({ trigger: "entry", from: "near", readied: { movementSpent: 20, zoneIds: ["far"] } });
+    expect(pendingGreaseSave(moved.state, prompt, caster)?.dc).toBe(prompt.dc);
+    expect(moved.state.combatants[0]).toMatchObject({ reactionSpent: true, zoneId: "middle" });
+    const resumed = resumeGreaseSave(moved.state, caster, prompt, prompt.inspired, () => { throw Error("Unexpected roll"); });
+    expect(resumed.state.combatants[0]).toMatchObject({ reactionSpent: true, zoneId: "far" });
+    expect(resumed.state.turn).toEqual(state.turn);
+    expect(resumed.conditionSaves).toHaveLength(1);
+    const slipped = resolveReadiedMove(state, mover, ["middle", "far"], seq(0), undefined, () => 0, undefined, offer);
+    if (!slipped.ok) throw Error(slipped.error);
+    const failed = slipped.state.pendingReaction;
+    if (failed?.kind !== "save" || !failed.inspired) throw Error("Missing save");
+    const stopped = resumeGreaseSave(slipped.state, caster, failed, failed.inspired);
+    expect(stopped.state.combatants[0].conditions).toContain("prone");
+    expect(stopped.state.combatants[0].zoneId).toBe("middle");
+    expect(stopped.reactionLog).toContain("not enough movement");
   });
 
   it("makes Grease slippery on entry and end of turn, and rolls the upcast Freezing Sphere burst", () => {

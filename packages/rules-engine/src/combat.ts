@@ -32,7 +32,7 @@ import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, inspir
 import { controlAllows, controlCheckDisadvantage, controlSaveDisadvantage, curseSpellDamage, diseaseAttackDisadvantage, escapeMaze, resolveControlTurn } from "./combat-control";
 import { partySide, reconcileCombatSummons } from "./summoning";
 import { nimbusSpellAdvantage } from "./paladin";
-import { battlefieldSaves, canDualWield, canUseMartialArts, characterWeapon, weaponForEquipment } from "./character";
+import { battlefieldSaves, canDualWield, canUseMartialArts, characterWeapon, savingThrowModifier, weaponForEquipment } from "./character";
 import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { grantTemporaryHp } from "./spell-conditions";
@@ -79,7 +79,7 @@ import {
 } from "./encounter-layout";
 import { SPELLS, areaUpcastDamageTypes, counterspellSlots, spellAreaDamageExpressions, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll, spellInterruptionCheck, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesZones, spendSpellSlot, type Spell } from "./spells";
 import { monsterSpellOptions, monsterSlotsAfterCast, type MonsterSpellChoice } from "./monster-spells";
-import { breakInvisibility, clearCombatConditions, combatConditions, hasWakeableSleep, inflictMonsterAilment, reconcileSpellConditions, renewHeroism, resolveEndTurnConditionSaves, wakeCreature, type ConditionSave } from "./spell-conditions";
+import { beginEffectSave, breakInvisibility, clearCombatConditions, combatConditions, hasWakeableSleep, inflictMonsterAilment, reconcileSpellConditions, renewHeroism, resolveEndTurnConditionSaves, validSaveFace, wakeCreature, type ConditionSave } from "./spell-conditions";
 import { applyDeathSaveRoll, damageHero, deathSaveRoll, healingBlocked, healHero, isDying, lifeAtZero } from "./vitality";
 import { applyAreaHazards, applyMovementHazards, areaContains, battlefieldTurnPulse, driftSpellClouds, initialBattlefieldPulse,
   resolvePhantasmalKiller, spellAreaNeedsDc, type AreaEvent } from "./battlefield-hazards";
@@ -1515,15 +1515,22 @@ function finishEndHazards(
   const afterHazards = combatOutcome(state);
   if (afterHazards !== "ongoing") return { state: { ...state, active: false }, outcome: afterHazards };
   const endingActor = currentCombatant(state);
-  const grease = endingActor && resolveGreaseSave(state, endingActor, heroSaveModifier, rng);
+  const hero = endingActor?.kind === "pc" ? offerDamage?.findHero?.(endingActor.id) : undefined;
+  const grease = endingActor && resolveGreaseSave(state, endingActor, heroSaveModifier, rng, { trigger: "end" }, hero);
+  if (grease?.pending) return { state: { ...state, pendingReaction: grease.pending }, outcome: "ongoing" };
   if (grease) state = { ...state, combatants: state.combatants.map((actor) => actor.id === grease.target.id ? grease.target : actor) };
-  const hero = endingActor?.kind === "pc" ? offerDamage?.endTurnHero?.(endingActor.id) : undefined;
-  const end = resolveEndTurnConditionSaves(state, rng, hero);
-  if (grease?.save) end.saves.unshift({ spell: "grease", targetId: grease.target.id, name: grease.target.name,
-    save: grease.save, legendaryResistance: grease.legendaryResistance });
-  if (end.state.pendingReaction) return { state: end.state, outcome: "ongoing", conditionSaves: end.saves };
-  return { ...resolveDelayedAcid(end.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage),
-    ...(end.saves.length && { conditionSaves: end.saves }) };
+  const saves: ConditionSave[] = grease?.save ? [{ spell: "grease", targetId: grease.target.id, name: grease.target.name,
+    save: grease.save, legendaryResistance: grease.legendaryResistance }] : [];
+  return finishConditionSaves(resolveEndTurnConditionSaves(state, rng, hero), saves, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+}
+
+function finishConditionSaves(end: ReturnType<typeof resolveEndTurnConditionSaves>, earlier: ConditionSave[],
+  rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): TurnAdvanceResult {
+  const conditionSaves = [...earlier, ...end.saves];
+  const result = end.state.pendingReaction ? { state: end.state, outcome: "ongoing" as const }
+    : resolveDelayedAcid(end.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  return { ...result, ...(conditionSaves.length && { conditionSaves }) };
 }
 
 export function resumeEndTurnSave(
@@ -1536,8 +1543,7 @@ export function resumeEndTurnSave(
   const { natural, discarded, mode, total, modifier } = roll;
   const end = resolveEndTurnConditionSaves({ ...state, pendingReaction: undefined }, rng, hero,
     [...completed, { key, natural, discarded, mode, total, modifier, dc: pending.dc }]);
-  if (end.state.pendingReaction) return { state: end.state, outcome: "ongoing" };
-  return { ...resolveDelayedAcid(end.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage), conditionSaves: end.saves };
+  return finishConditionSaves(end, [], rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
 }
 
 function resolveDelayedAcid(
@@ -2663,6 +2669,7 @@ export function resolveBattlefieldSpell(
   state: CombatState, caster: Character, spell: Spell, slotLevel: number, originId: string,
   saveModifier: (target: Combatant, ability: Ability) => number, rng: Rng = defaultRng,
   guardians?: Pick<SpellArea, "exemptIds" | "guardianDamageType">, placement?: AreaPlacement,
+  findHero?: DamageReactionOffer["findHero"],
 ) {
   const source = currentCombatant(state);
   const dc = spellSaveDC(caster, spell);
@@ -2728,45 +2735,133 @@ export function resolveBattlefieldSpell(
       }
     }
   }
-  const affectedZones = new Set(spell.key === "grease" ? spellAreaZoneIds(state, originId, spell, slotLevel) : []);
-  const targets: { targetId: string; name: string; save: ReturnType<typeof savingThrow> | null; summary: string }[] = [];
-  const combatants = next.combatants.map((actor) => {
-    if (!actor.zoneId || !affectedZones.has(actor.zoneId) || !isCombatTarget(actor)) return actor;
-    const fall = resolveGreaseSave(next, actor, saveModifier, rng);
-    if (fall) targets.push({ targetId: actor.id, name: actor.name, save: fall.save, summary: fall.summary });
-    return fall?.target ?? actor;
-  });
-  return { state: reconcileSpellConditions(updateHiding({ ...next, combatants })), targets: [...targets, ...areaEvents] };
+  if (spell.key !== "grease") return { state: reconcileSpellConditions(updateHiding(next)), targets: areaEvents };
+  return castGreaseSaves(next, 0, rng, saveModifier, findHero);
 }
 
-function resolveGreaseSave(
-  state: CombatState, target: Combatant, saveModifier?: (target: Combatant, ability: Ability) => number,
-  rng: Rng = defaultRng, previousZone?: string, flying = false,
-) {
-  if (!target.zoneId || flying || encounterSpeed(target) === 0 && (monsterStats(target)?.flySpeed ?? 0) > 0 ||
+type SavePrompt = Extract<PendingCombatReaction, { kind: "save" }>;
+type GreaseTrigger = NonNullable<SavePrompt["grease"]>;
+
+function castGreaseSaves(state: CombatState, start: number, rng: Rng,
+  saveModifier?: (target: Combatant, ability: Ability) => number, findHero?: DamageReactionOffer["findHero"]) {
+  const area = state.spellAreas!.at(-1)!;
+  const targets: { targetId: string; name: string; save: ReturnType<typeof savingThrow> | null; summary: string }[] = [];
+  const combatants = [...state.combatants];
+  for (let i = start; i < combatants.length; i++) {
+    const actor = combatants[i];
+    if (!actor.zoneId || !area.zoneIds.includes(actor.zoneId) || !isCombatTarget(actor)) continue;
+    const fall = resolveGreaseSave(state, actor, saveModifier, rng, { trigger: "cast" }, actor.kind === "pc" ? findHero?.(actor.id) : undefined);
+    if (!fall) continue;
+    if (fall.pending) {
+      state = { ...state, pendingReaction: fall.pending };
+      break;
+    }
+    targets.push({ targetId: actor.id, name: actor.name, save: fall.save, summary: fall.summary });
+    combatants[i] = fall.target;
+  }
+  return { state: reconcileSpellConditions(updateHiding({ ...state, combatants })), targets };
+}
+
+function greaseCheck(state: CombatState, target: Combatant, trigger: GreaseTrigger,
+  saveModifier?: (target: Combatant, ability: Ability) => number) {
+  if (!target.zoneId || encounterSpeed(target) === 0 && (monsterStats(target)?.flySpeed ?? 0) > 0 ||
     combatConditions(target).includes("prone") || monsterStats(target)?.conditionImmunities?.includes("prone")) return null;
-  const area = spellAreaAt(state, target.zoneId, "grease");
-  if (area?.dc === undefined || (previousZone && area.zoneIds.includes(previousZone))) return null;
+  const active = spellAreaAt(state, target.zoneId, "grease");
+  const area = trigger.trigger === "cast" ? state.spellAreas?.at(-1) : active;
+  if (!active || area?.spell !== "grease" || area.dc === undefined || !area.zoneIds.includes(target.zoneId) ||
+    (trigger.trigger === "entry" && area.zoneIds.includes(trigger.from))) return null;
   const modifier = target.kind === "monster" ? monsterStats(target)?.saves?.dex ?? abilityModifier(monsterStats(target)?.dex ?? 10)
-    : saveModifier?.(target, "dex") ?? 0;
-  const roll = automaticallyFailsCombatSave(target, "dex") ? null : combatSavingThrow(state, target, {
-    ability: "dex", dc: area.dc, modifier: modifier + auraOfProtectionBonus(state, target), mode: combatSaveMode(target, "dex", "spell",
+    : saveModifier?.(target, "dex") ?? target.battlefieldSaves?.dex ?? 0;
+  return {
+    reason: "Grease", ability: "dex" as const, dc: area.dc, modifier: modifier + auraOfProtectionBonus(state, target), mode: combatSaveMode(target, "dex", "spell",
       false, undefined, true, dangerSenseAdvantage(state, target, "dex") ||
         nimbusSpellAdvantage(target, state.combatants.find(actor => actor.id === area.sourceId))),
-    rng, lucky: hasHalflingLuck(target.lineage),
-  });
+  };
+}
+
+function resolveGreaseSave(state: CombatState, target: Combatant, saveModifier: ((target: Combatant, ability: Ability) => number) | undefined,
+  rng: Rng, grease: GreaseTrigger, hero?: Character | null) {
+  const check = greaseCheck(state, target, grease, saveModifier);
+  if (!check) return null;
+  if (automaticallyFailsCombatSave(target, "dex")) return applyGrease(target, null);
+  const { pending, roll } = beginEffectSave(state, target, hero, check, { grease }, rng);
+  return pending ? { pending } : applyGrease(target, roll);
+}
+
+function applyGrease(target: Combatant, roll: ReturnType<typeof savingThrow> | null) {
   const { target: checked, save, success, legendaryResistance } = useLegendaryResistance(target, roll);
   const summary = success ? `${target.name} keeps their footing in Grease.` : `${target.name} slips on Grease and falls prone.`;
-  return { target: success ? checked : { ...checked, conditions: [...checked.conditions, "prone"] }, save, summary, legendaryResistance };
+  return { pending: undefined, target: success ? checked : { ...checked, conditions: [...checked.conditions, "prone"] }, save, summary, legendaryResistance };
 }
 
 function greaseOnEntry(
-  state: CombatState, mover: Combatant, flying: boolean, rng: Rng, saveModifier?: (target: Combatant, ability: Ability) => number,
+  state: CombatState, mover: Combatant, flying: boolean, feet: number, rng: Rng, saveModifier?: (target: Combatant, ability: Ability) => number,
+  hero?: Character | null, readied?: Extract<GreaseTrigger, { trigger: "entry" }>["readied"],
 ) {
   const target = state.combatants.find(({ id }) => id === mover.id);
-  const result = target && resolveGreaseSave(state, target, saveModifier, rng, mover.zoneId, flying);
+  const result = !flying && target && mover.zoneId && resolveGreaseSave(state, target, saveModifier, rng,
+    { trigger: "entry", from: mover.zoneId, feet, readied }, hero);
+  if (result && result.pending) return { state: { ...state, pendingReaction: result.pending }, summary: "" };
   return result ? { state: { ...state, combatants: state.combatants.map((actor) => actor.id === target.id ? result.target : actor) },
     summary: ` ${result.summary}` } : { state, summary: "" };
+}
+
+export function pendingGreaseSave(state: CombatState, prompt: SavePrompt, hero: Character) {
+  const trigger = prompt.grease;
+  const actor = state.combatants.find(entry => entry.id === prompt.targetId);
+  if (!trigger || !state.active || prompt.endTurn || prompt.danceConcentrationId || prompt.ability !== "dex" ||
+    prompt.reason !== "Grease" || !actor || actor.kind !== "pc" || actor.withdrawn || hero.id !== actor.id ||
+    automaticallyFailsCombatSave(actor, "dex")) return null;
+  if (trigger.trigger === "end" && currentCombatant(state)?.id !== actor.id) return null;
+  if (trigger.trigger === "cast" && (!isCombatTarget(actor) ||
+    state.spellAreas?.at(-1)?.expiresRound !== state.round + SPELLS.grease.areaEffect!.rounds)) return null;
+  if (trigger.trigger === "entry") {
+    const { from, feet, readied } = trigger;
+    if (readied) {
+      if (!actor.reactionSpent || readied.movementSpent < feet || readied.zoneIds.some(id =>
+        !state.layout?.zones.some(zone => zone.id === id))) return null;
+    } else if (currentCombatant(state)?.id !== actor.id || (state.turn?.movementSpent ?? 0) < feet) return null;
+    if (!state.layout?.paths.some(p => p.feet === feet && ((p.from === from && p.to === actor.zoneId) ||
+      (p.to === from && p.from === actor.zoneId)))) return null;
+  }
+  const check = greaseCheck(state, actor, trigger, target => savingThrowModifier(hero, "dex", target));
+  const held = prompt.inspired ?? prompt.failed;
+  if (!check || check.dc !== prompt.dc || (held ? held.dc !== prompt.dc || !validSaveFace(held)
+    : !rollCantripSource(state, actor.id, "resistance"))) return null;
+  return check;
+}
+
+export function resumeGreaseSave(state: CombatState, hero: Character, prompt: SavePrompt, roll: D20Result,
+  rng: Rng = defaultRng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): TurnAdvanceResult {
+  const trigger = prompt.grease!;
+  const index = state.combatants.findIndex(actor => actor.id === prompt.targetId);
+  const actor = state.combatants[index];
+  const save = { ...roll, dc: prompt.dc, success: roll.total >= prompt.dc };
+  const fall = applyGrease(actor, save);
+  state = { ...state, pendingReaction: undefined, combatants: state.combatants.map(target => target === actor ? fall.target : target) };
+  const conditionSaves: ConditionSave[] = [{ spell: "grease", targetId: actor.id, name: actor.name, save }];
+  if (trigger.trigger === "cast") {
+    const next = castGreaseSaves(state, index + 1, rng, heroSaveModifier, offerDamage?.findHero);
+    return { state: next.state, outcome: "ongoing", conditionSaves, reactionLog: next.targets.map(t => t.summary).join(" ") };
+  }
+  if (trigger.trigger === "end") {
+    return finishConditionSaves(resolveEndTurnConditionSaves(state, rng, hero), conditionSaves, rng, difficulty,
+      heroSaveModifier, offerReaction, offerDamage);
+  }
+  // The path and any departure attacks were already paid for. Reconstruct only
+  // the previous positions needed by entry hazards, including dragged creatures.
+  const previous = { ...state, combatants: state.combatants.map(target =>
+    target.id === actor.id || target.grapple?.sourceId === actor.id || target.bloodDrain?.targetId === actor.id
+      ? { ...target, zoneId: trigger.from } : target) };
+  const route: ReadiedRoute | undefined = trigger.readied?.zoneIds.length
+    ? { kind: "readied-route", moverId: actor.id, ...trigger.readied } : undefined;
+  const result = finishMovementHazards(previous, state, trigger.feet, false, route, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  if (route && !pendingCombatReaction(result.state) && result.outcome === "ongoing" && combatTurn(state).id === combatTurn(result.state).id) {
+    const moved = followReadiedRoute(result.state, route, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+    return { ...moved, conditionSaves, reactionLog: moved.log, areaEvents: [...(result.areaEvents ?? []), ...(moved.areaEvents ?? [])] };
+  }
+  return { ...result, conditionSaves: [...conditionSaves, ...(result.conditionSaves ?? [])] };
 }
 
 function resolveSpellArea(
@@ -3703,26 +3798,35 @@ function resolveHeroMovement(
   }
   const completed = reacted.state !== state ? moveCombatant(reacted.state, reacted.mover, destination, route?.movementSpent) : move;
   const flying = encounterDestinations(reacted.state, reacted.mover, Boolean(route)).find(({ zoneId }) => zoneId === destination)?.flying ?? false;
-  const crossing = completed.ok ? greaseOnEntry(completed.state, actor, flying, rng, heroSaveModifier) : null;
-  const hazards = crossing ? applyMovementHazards(reacted.state, crossing.state, move.feet, flying, rng, heroSaveModifier) : null;
-  const movedState = hazards ? updateHiding(hazards.state) : reacted.state;
-  const downed = Boolean(active && active.hp > 0 && currentCombatant(movedState)?.hp === 0);
-  const continuation = downed ? { kind: "advance" as const }
-    : completed.ok && route?.zoneIds.length ? { ...route, movementSpent: route.movementSpent + completed.cost }
-    : undefined;
-  const offered = offerDamageEvents(movedState, hazards?.events ?? [], offerDamage, continuation);
-  const advanced = downed && !pendingCombatReaction(offered) ? advanceTurn(offered, rng, difficulty, heroSaveModifier, offerReaction, offerDamage)
-    : { state: offered, outcome: "ongoing" as const, areaEvents: undefined };
-  const areaEvents = [...(hazards?.events ?? []), ...(advanced.areaEvents ?? [])];
+  const remaining = completed.ok && route ? { ...route, movementSpent: route.movementSpent + completed.cost } : undefined;
+  const crossing = completed.ok ? greaseOnEntry(completed.state, actor, flying, move.feet, rng, heroSaveModifier,
+    !flying && spellAreaAt(completed.state, destination, "grease") ? offerDamage?.findHero?.(actor.id) : undefined,
+    remaining && { movementSpent: remaining.movementSpent, zoneIds: remaining.zoneIds }) : null;
+  const advanced = crossing && !pendingCombatReaction(crossing.state)
+    ? finishMovementHazards(reacted.state, crossing.state, move.feet, flying, remaining, rng, difficulty, heroSaveModifier, offerReaction, offerDamage)
+    : { state: crossing?.state ?? reacted.state, outcome: "ongoing" as const };
   return {
     ok: true,
     ...advanced,
-    ...(areaEvents.length && { areaEvents }),
     reactions: reacted.reactions,
     ...(completed.ok && { pathCost: completed.cost }),
     log: crossing ? `${actor.name} moves ${move.feet} ft to ${move.destination}.${crossing.summary}`
       : `${actor.name} no longer has enough movement to reach ${move.destination}.`,
   };
+}
+
+function finishMovementHazards(previous: CombatState, state: CombatState, feet: number, flying: boolean, route: ReadiedRoute | undefined,
+  rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): TurnAdvanceResult {
+  const hazards = applyMovementHazards(previous, state, feet, flying, rng, heroSaveModifier);
+  const movedState = updateHiding(hazards.state);
+  const downed = (currentCombatant(previous)?.hp ?? 0) > 0 && currentCombatant(movedState)?.hp === 0;
+  const continuation = downed ? { kind: "advance" as const } : route?.zoneIds.length ? route : undefined;
+  const offered = offerDamageEvents(movedState, hazards.events, offerDamage, continuation);
+  const advanced = downed && !pendingCombatReaction(offered) ? advanceTurn(offered, rng, difficulty, heroSaveModifier, offerReaction, offerDamage)
+    : { state: offered, outcome: "ongoing" as const, areaEvents: undefined };
+  const areaEvents = [...hazards.events, ...(advanced.areaEvents ?? [])];
+  return { ...advanced, ...(areaEvents.length && { areaEvents }) };
 }
 
 export function resolveRetreat(
@@ -3830,7 +3934,7 @@ function moveMonsterAlongPaths(
     }
     const move = moveCombatant(nextState, actor, path.zoneId);
     if (!move.ok) break;
-    const crossed = applyMovementHazards(nextState, greaseOnEntry(move.state, actor, path.flying, rng).state, move.feet, path.flying, rng);
+    const crossed = applyMovementHazards(nextState, greaseOnEntry(move.state, actor, path.flying, move.feet, rng).state, move.feet, path.flying, rng);
      nextState = offerReadyAfterMovement(nextState, updateHiding(crossed.state), actor);
     hazardLog.push(...crossed.events.map(({ summary }) => summary));
     actor = nextState.combatants[nextState.turnIndex];

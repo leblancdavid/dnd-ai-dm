@@ -519,7 +519,7 @@ function* endSaveSequence(state: CombatState): Generator<EndSave, { state: Comba
   return { state: reconcileSpellConditions({ ...state, combatants }), saves };
 }
 
-function validSaveFace(roll: Pick<SavingThrowResult, "mode" | "natural" | "modifier"> & { discarded?: number | null }) {
+export function validSaveFace(roll: Pick<SavingThrowResult, "mode" | "natural" | "modifier"> & { discarded?: number | null }) {
   if (roll.modifier < -50 || roll.modifier > 60) return false;
   if (roll.mode === "normal") return roll.discarded === null;
   return roll.discarded != null && (roll.mode === "advantage" ? roll.natural >= roll.discarded : roll.natural <= roll.discarded);
@@ -547,26 +547,31 @@ export function pendingEndSave(state: CombatState, prompt: SavePrompt) {
   return step.value;
 }
 
+export function beginEffectSave(state: CombatState, actor: Combatant, hero: Character | null | undefined,
+  { reason, ability, dc, modifier, mode }: Omit<EndSave, "key">,
+  context: Pick<SavePrompt, "endTurn" | "grease">, rng: Rng) {
+  const owner = hero?.playerId && hero.id === actor.id && actor.kind === "pc" ? hero : undefined;
+  const prompt = (): SavePrompt => ({ kind: "save", id: randomId(), targetId: actor.id, ability, dc, reason, ...context });
+  if (owner && rollCantripSource(state, actor.id, "resistance")) return { pending: prompt() };
+  const roll = combatSavingThrow(state, actor, { ability, modifier, dc, mode, rng, lucky: hasHalflingLuck(actor.lineage) });
+  const { success, ...face } = roll;
+  if (owner && actor.inspiration && actor.inspiration.expiresRound > state.round) return { pending: { ...prompt(), inspired: face } };
+  if (owner && !success && saveReroll(owner)) return { pending: { ...prompt(), failed: {
+    natural: face.natural, discarded: face.discarded, mode: face.mode, dc, modifier: face.modifier,
+  } } };
+  return { roll };
+}
+
 export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng, hero?: Character | null, completed: Completed = []) {
   const { sequence, step: first } = restoreEndSaves(state, completed)!;
   let step = first;
   const actor = state.combatants[state.turnIndex];
-  const interactive = hero?.playerId && hero.id === actor?.id && actor.kind === "pc" &&
-    (saveReroll(hero) || (actor.inspiration && actor.inspiration.expiresRound > state.round) ||
-      rollCantripSource(state, actor.id, "resistance"));
   while (!step.done) {
-    const { key, reason, ability, dc, modifier, mode } = step.value;
-    const prompt: SavePrompt | undefined = interactive ? { kind: "save", id: randomId(), targetId: actor.id,
-      ability, dc, reason, endTurn: { key, completed } } : undefined;
-    const pause = (pendingReaction: SavePrompt) => ({ state: { ...state, pendingReaction }, saves: [] as ConditionSave[] });
-    if (prompt && rollCantripSource(state, actor.id, "resistance")) return pause(prompt);
-    const roll = combatSavingThrow(state, actor, { ability, modifier, dc, mode, rng, lucky: hasHalflingLuck(actor.lineage) });
+    const { key } = step.value;
+    const { pending, roll } = beginEffectSave(state, actor, hero, step.value, { endTurn: { key, completed } }, rng);
+    if (pending) return { state: { ...state, pendingReaction: pending }, saves: [] as ConditionSave[] };
     const { success, ...face } = roll;
-    if (prompt && actor.inspiration && actor.inspiration.expiresRound > state.round) return pause({ ...prompt, inspired: face });
-    if (prompt && !success && hero && saveReroll(hero)) return pause({ ...prompt, failed: {
-      natural: face.natural, discarded: face.discarded, mode: face.mode, dc, modifier: face.modifier,
-    } });
-    if (prompt) completed = [...completed, { key, ...face }];
+    if (hero?.playerId) completed = [...completed, { key, ...face }];
     step = sequence.next(roll);
   }
   return step.value;

@@ -6195,6 +6195,94 @@ describe("structured combat", () => {
     assert.equal((await start(host.token)).combat!.combatants.find(actor => actor.kind === "pc")?.inspiration, undefined);
   });
 
+  it("restores Grease between targets without recasting or revisiting the first save", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "wizard", ["grease"]);
+    const ally = await join("Ren", "fighter", []);
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [caster.hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => dice.shift()! });
+    for (const actor of combat.combatants.slice(0, 2)) actor.inspiration = { sides: 8, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(0, 0.99);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Only two saves"); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "area-spell", spell: "grease", zoneId: combat.combatants[0].zoneId, turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const first = getCombat(host.state.campaign.id)!.pendingReaction!;
+    assert.ok(first.kind === "save" && first.grease?.trigger === "cast" && first.inspired?.natural === 1);
+    assert.equal((await react(caster.token, first.id, { response: "pass" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ren");
+    const state = () => getCombat(copy.state.campaign.id)!;
+    const second = state().pendingReaction!;
+    assert.ok(second.kind === "save" && second.inspired?.natural === 20);
+    assert.equal(second.targetId, state().combatants[1].id);
+    assert.equal((await react(copy.token, second.id, { response: "inspire-save" })).status, 403);
+    assert.equal((await react(owner, second.id, { response: "pass" })).status, 200);
+    assert.equal((await react(owner, second.id, { response: "pass" })).status, 409);
+    assert.equal(state().pendingReaction, undefined);
+    assert.equal(state().turnIndex, 0);
+    assert.equal(state().spellAreas?.length, 1);
+    assert.ok(state().combatants[0].conditions.includes("prone"));
+    assert.ok(!state().combatants[1].conditions.includes("prone"));
+    assert.equal(copy.state.characters.find(hero => hero.name === "Ada")!.slotsUsed[0], 1);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores a paid Grease crossing and resolves a separate end save before poison and acid", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Ada", "fighter", []);
+    const ally = await join("Ren", "wizard", ["grease"]);
+    const dice = [0.99, 0.5, 0];
+    const layout = encounterLayout("open-approach");
+    layout.paths.find(path => path.to === "middle")!.feet = 10;
+    const combat = startCombat({ characters: [hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout, rng: () => dice.shift()! });
+    const actor = combat.combatants[0];
+    actor.inspiration = { sides: 8, expiresRound: 101 };
+    actor.repeatingPoison = { dc: 10, saveModifier: 1, expiresRound: 9 };
+    actor.acidArrows = [1];
+    combat.spellAreas = [{ spell: "grease", originId: "middle", zoneIds: ["middle"], sourceId: ally.hero.id,
+      dc: 15, expiresRound: 10, slotLevel: 1 }];
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(0.99);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "No duplicate saves or damage"); return dice.shift()!; });
+    const move = await api("POST", "/api/table/combat/actions", { token, body: {
+      kind: "move", zoneId: "middle", expectedMovementSpent: 0, turnId: combatTurn(combat).id,
+    } });
+    assert.equal(move.status, 200, JSON.stringify(move.body));
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const state = () => getCombat(copy.state.campaign.id)!;
+    const entry = state().pendingReaction!;
+    assert.ok(entry.kind === "save" && entry.grease?.trigger === "entry" && entry.inspired?.natural === 20);
+    assert.equal(state().turn?.movementSpent, 20);
+    assert.equal((await react(owner, entry.id, { response: "pass" })).status, 200);
+    assert.equal(state().turn?.movementSpent, 20);
+    assert.equal(state().combatants[0].zoneId, "middle");
+    dice.push(0);
+    assert.equal((await api("POST", "/api/table/combat/actions", { token: owner, body: {
+      kind: "end-turn", turnId: combatTurn(state()).id,
+    } })).status, 200);
+    const end = state().pendingReaction!;
+    assert.ok(end.kind === "save" && end.grease?.trigger === "end");
+    dice.push(0.99);
+    assert.equal((await react(owner, end.id, { response: "pass" })).status, 200);
+    assert.ok(state().combatants[0].conditions.includes("prone"));
+    const poison = state().pendingReaction!;
+    assert.ok(poison.kind === "save" && poison.endTurn?.key === "poison");
+    assert.equal(state().combatants[0].hp, hero.hp);
+    dice.push(0, 0);
+    assert.equal((await react(owner, poison.id, { response: "inspire-save" })).status, 200);
+    assert.equal(state().turnIndex, 1);
+    assert.equal(state().combatants[0].hp, hero.hp - 1);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores end-turn spell, poison and monster saves before delayed damage and initiative", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const { hero, token } = await join("Ada", "fighter", [], 48000);

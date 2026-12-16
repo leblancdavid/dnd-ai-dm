@@ -1440,6 +1440,32 @@ test("a recipient sees the carried inspiration die count down on the character s
   await expect(resource).toHaveCount(0);
 });
 
+test("a player can keep inspiration on Grease after reload and use it on the following poison save", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero) => {
+    combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
+      paths: [{ from: "near", to: "far", feet: 20 }] };
+    for (const entry of combat.combatants) entry.zoneId = entry.kind === "pc" ? "near" : "far";
+    const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;
+    actor.inspiration = { sides: 8, expiresRound: 101 };
+    actor.repeatingPoison = { dc: 1, saveModifier: 2, expiresRound: 10 };
+    combat.spellAreas = [{ spell: "grease", sourceId: hero.id, originId: actor.zoneId!, zoneIds: [actor.zoneId!],
+      expiresRound: combat.round + 9, dc: 1, slotLevel: 1 }];
+  });
+  const turn = (await state()).combat!.turn!.id;
+  await page.getByRole("group", { name: "Turn controls" }).getByRole("button", { name: "End turn" }).click();
+  const prompt = page.getByRole("region", { name: "Inspired saving throw" });
+  await expect(prompt).toContainText("End of turn: Grease");
+  const held = (await state()).combat!.pendingReaction;
+  await page.reload();
+  await expect(prompt).toContainText("End of turn: Grease");
+  expect((await state()).combat!.pendingReaction).toEqual(held);
+  await prompt.getByRole("button", { name: "Keep inspiration die" }).click();
+  await expect(prompt).toContainText("End of turn: poison");
+  expect((await state()).combat!.turn!.id).toBe(turn);
+  await prompt.getByRole("button", { name: "Add Bardic Inspiration (1d8)" }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.id).not.toBe(turn);
+});
+
 test("a player can spend inspiration on an automatic end-turn poison save after reload", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "cleric", (combat, hero) => {
     const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;

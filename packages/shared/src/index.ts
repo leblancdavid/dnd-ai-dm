@@ -866,6 +866,18 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save"),
     danceConcentrationId: z.string().min(1).max(200).optional(),
+    grease: z.discriminatedUnion("trigger", [
+      z.object({ trigger: z.literal("cast") }),
+      z.object({ trigger: z.literal("end") }),
+      z.object({
+        trigger: z.literal("entry"), from: MovementZoneSchema,
+        feet: z.number().int().positive().safe(),
+        readied: z.object({
+          movementSpent: z.number().int().min(1).max(100000),
+          zoneIds: z.array(MovementZoneSchema).max(MAX_READIED_PATHS - 1),
+        }).optional(),
+      }),
+    ]).optional(),
     endTurn: z.object({
       key: z.string().min(1).max(80),
       completed: z.array(AttackD20Schema.extend({
