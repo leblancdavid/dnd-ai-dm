@@ -9,6 +9,46 @@ const terms = (text: string) => keyOf(text).match(/[\p{L}\p{N}]+/gu)?.filter((wo
   !/^(the|an?|to|by|on|with|use|using|it|and|of|at|is|for|in|that|this|from|when|you|your|as|into)$/.test(word)) ?? [];
 const overlaps = (left: string, right: string) => terms(left).some((term) => terms(right).includes(term));
 
+// Compile bounded spoken aliases from the actual controls. Numbered positions
+// are equivalent to left/middle/right only on an explicitly three-way scale.
+const vocabularies = new WeakMap<Puzzle, Map<string,Set<string>>>();
+export function controlVocabulary(puzzle:Puzzle) {
+  const cached = vocabularies.get(puzzle);
+  if (cached) return cached;
+  const map = new Map<string,Set<string>>();
+  const description = command(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
+  const three = /\b(?:three|3) (?:\w+ )?sockets\b/.test(description) ||
+    /\bleft\b.*\bmiddle\b.*\bright\b/.test(description);
+  for (const move of puzzle.mechanics?.moves ?? []) {
+    if (move.effect === "bypass") continue;
+    const label = command(move.action);
+    const aliases = new Set([label]);
+    const setting = label.match(/^(?:place peg in|test) (\w+) socket$/)?.[1];
+    if (setting && /\bpreview\w*/i.test(puzzle.mechanics?.rule ?? "") &&
+        (move.effect === "test" || move.at+1 < (puzzle.mechanics?.steps?.length ?? 0))) {
+      const positions = [setting];
+      if (setting === "middle") positions.push("center","centre");
+      if (three) {
+        const index = ["left","middle","right"].indexOf(setting);
+        if (index >= 0) positions.push(["first","second","third"][index]);
+        if (index === 1) aliases.add("place peg between other two");
+      }
+      for (const position of positions) {
+        for (const noun of ["socket","hole","position",""]) {
+          const target = `${position} ${noun}`.trim();
+          for (const verb of ["put peg in","insert peg into","move peg to","place peg in","set peg in","try"])
+            aliases.add(`${verb} ${target}`);
+          if (/\bpeg\b/.test(description) && !/\b(?:two|three|several) pegs\b/.test(description))
+            for (const verb of ["insert it into","set it in","move it to"]) aliases.add(`${verb} ${target}`);
+        }
+      }
+    }
+    map.set(label,aliases);
+  }
+  vocabularies.set(puzzle,map);
+  return map;
+}
+
 function operation(intent: string, puzzle: Puzzle) {
   // Watching a known readout is part of the move. Do not discard a second
   // operation, a condition, or an inspection of an unrelated object.
@@ -24,9 +64,21 @@ function operation(intent: string, puzzle: Puzzle) {
 
 function selected(action: string, intent: string, puzzle: Puzzle) {
   const request = operation(intent,puzzle).replace(/\s+to prime (?:it|the wheel)[.!]?$/i, "");
+  // Excluding a distinct commitment is positive evidence for a preview,
+  // never permission to pull it. Match the whole request, not a substring.
+  const selector = command(action).match(/^(?:select|choose|test) ([\p{L}\p{N}]+)$/u);
+  if (selector && /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`) &&
+      puzzle.mechanics?.moves?.some(m => m.action === action && (m.effect === "test" ||
+        m.effect === "advance" && m.at + 1 < (puzzle.mechanics?.steps?.length ?? 0))) &&
+      puzzle.mechanics.moves.some(m => /^pull (?:signal )?lever$/.test(command(m.action))) &&
+      !/[?;"“”]|[.!]\s*\S/.test(intent)) {
+    const preview = command(request).match(/^(?:(?:set|turn|move) selector to |(?:select|choose) )(?:marked )?([\p{L}\p{N}]+)(?: siding)?(?: position| setting)? without pulling (?:signal )?lever$/u);
+    if (preview) return preview[1] === selector[1];
+  }
   const parsed = interpret(request);
   if (parsed.clarify || /[.!]\s*\S/.test(intent)) return false;
   const label = command(action);
+  if (controlVocabulary(puzzle).get(label)?.has(command(request))) return true;
   // A purpose clause may restate the recorded selection but never change
   // it. Require the preceding advance and the exact same named setting.
   const commit = command(request).match(/^pull (signal )?(handle|lever) to (?:commit|send) ([\p{L}\p{N}]+)(?: (socket|signal|selection|siding))?$/u);
@@ -93,7 +145,7 @@ function acceptsBypass(intent: string, action: string, cost: string) {
 // every clause in order; never cherry-pick a setting from a longer request.
 function sequence(puzzle: Puzzle, start: number, intent: string) {
   const moves = puzzle.mechanics?.moves;
-  if (!moves || /[.!]\s*\S/.test(intent)) return;
+  if (!moves || interpret(intent).excluded || /[.!]\s*\S/.test(intent)) return;
   const clauses = operation(intent,puzzle).trim().split(/\s*,\s*(?:(?:and|then)\s+)?|\s+(?:and then|and|then)\s+/i);
   if (!start && command(clauses[0]) === `reset ${command(puzzle.title)}` &&
       /\breset freely\b/i.test(puzzle.mechanics!.rule) && !interpret(clauses[0]).clarify) clauses.shift();
@@ -125,7 +177,7 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
       return;
     }
     puzzle.mechanics?.moves?.forEach((move, i) => {
-      if (move.at !== at) return;
+      if (move.at !== at && !reselect(puzzle,at,i)) return;
       const bypass = move.effect === "bypass";
       if (bypass ? !acceptsBypass(intent, move.action, move.response) : !selected(move.action, intent,puzzle)) return;
       const kind = bypass ? "bypassed" : move.effect === "advance" ? at + 1 === puzzle.mechanics?.steps?.length ? "solved" : "progress"
@@ -135,6 +187,16 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
     });
   });
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+function reselect(puzzle:Puzzle, start:number, index:number) {
+  const m = puzzle.mechanics?.moves?.[index];
+  if (start === 1 && m?.effect === "test" && m.at <= 1 && /^test \w+$/.test(command(m.action)) &&
+      /\bselector\b/i.test(puzzle.setup) && /\bcommits? (?:the )?(?:currently )?selected\b/i.test(puzzle.mechanics!.rule) &&
+      /\blamp\b/i.test(m.response)) return true;
+  return start === 1 && m?.at === 0 && m.effect === "test" &&
+    /\breset freely\b/i.test(puzzle.mechanics!.rule) &&
+    /\bpreview\w*/i.test(puzzle.mechanics!.rule) && /^test \w+ socket$/.test(command(m.action));
 }
 
 /** A bounded, ordered graph. A test loops; reset returns to zero. Every ordinary
@@ -193,6 +255,8 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
     return "Use the exact submitted move sequence.";
   for (const index of event.moves) {
     const move = moves[index];
+    const replaced = event.moves.length === 1 && reselect(puzzle,start,index);
+    if (replaced) at = move.at;
     if (!move || move.at !== at || kind === "bypassed" || kind === "solved") return `Choose an available move at step ${at}.`;
     // A common noun ("peg") cannot override the chosen setting ("fish").
     const competing = moves.filter((other) => other.at === at && other !== move);
@@ -206,6 +270,7 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
         ? !acceptsBypass(intent,other.action,other.response) : !selected(other.action,intent,puzzle));
     })) return "Use the specific move attempted. Ask for clarification if the setting is ambiguous.";
     answers.push(move.response);
+    if (replaced) at = 0;
     if (move.effect === "advance") {
       advanced.push(at++);
       kind = at === steps.length ? "solved" : "progress";

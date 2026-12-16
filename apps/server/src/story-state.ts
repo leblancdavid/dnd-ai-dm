@@ -1,7 +1,8 @@
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { command, completed, matchesAction, subjectMatch, thwarted, witnessedResult } from "./story-intent";
+import { command, completed, matchesAction, subjectMatch, thwarted, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
+import { clauses, contestedActions, recordTransfer } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
@@ -23,6 +24,9 @@ export function decisionKey(text: string) {
 }
 
 export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["outcomes"]) {
+  const disputed = contestedActions(round.actions);
+  if (entries?.some(e => disputed.has(e.action) && !["deferred","blocked","abandoned"].includes(e.status)))
+    return "Conflicting intentions must be reconciled before either change can take effect.";
   for (const entry of entries ?? []) {
     const action = round.actions[entry.action];
     if (!action) return "Use submitted action indices.";
@@ -90,6 +94,10 @@ export function objectiveError(play: CampaignPlay, areaId: string | null | undef
   const selected = plan.mainStory.climax?.routes?.filter(({objective}) => objective && outcomes?.some(o =>
     round.actions[o.action] && completed(round,o.action,o.status) && matchesAction(round.actions[o.action].text,objective.commands))) ?? [];
   if (!selected.length) return null;
+  const objective = selected[0].objective!;
+  if (!outcomes?.some(o => completed(round,o.action,o.status) &&
+      causalResult(round.actions[o.action].text,o.quote,objective)))
+    return "Quote the exact control and completed action followed by the prepared result, or leave the objective unresolved.";
   if (selected.length > 1 || narrative?.finale) return "Only one final approach can take effect. Respect any recorded result.";
   if (!won || areaId !== climaxArea(plan) || stages.slice(0,-1).some(s => s !== "resolved") ||
       !eligible?.includes(selected[0])) return "That approach is not available here yet. Show the obstacle and record blocked.";
@@ -187,11 +195,19 @@ export function withdrawIntent(memory: NarrativeMemory, playerId: string, text: 
     if (scene.location === entry.location && scene.witnesses.includes(playerId))
       scene.deferred = scene.deferred?.filter(line => line !== entry.evidence && line !== entry.intent);
   entry.status = "abandoned";
+  if (entry.conflict) {
+    const target = entry.conflict;
+    delete entry.conflict;
+    const remaining = memory.actions?.filter(a => a.location === entry.location && a.conflict === target && openAction(a)) ?? [];
+    if (remaining.length === 1) delete remaining[0].conflict;
+  }
   return entry.actionId;
 }
 export function trackActions(memory: NarrativeMemory, location: string, round: SkillCheckRound,
-  outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[]) {
+  outcomes: StoryUpdate["outcomes"], awaiting?: string, combat = false, simulated = false, witnesses?: string[],
+  actors?: string[]) {
   const records = memory.actions ?? [];
+  const contested = contestedActions(round.actions);
   for (const a of round.actions) if (!records.some(r => r.actionId === a.actionId)) withdrawIntent(memory, a.playerId, a.text);
   const current = round.actions.flatMap<Action>(({ playerId, text, actionId }, i) => {
     if (!actionId) return [];
@@ -201,13 +217,21 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     const roll = round.results.find((entry) => entry.playerId === playerId);
     const status = result?.status ?? (combat ? "interrupted" : awaiting === playerId && !roll ? "awaiting-roll"
       : simulated && !awaiting ? "resolved" : previous?.status === "deferred" ? "deferred" : "pending");
+    const parts = clauses(text);
+    const actor = actors?.[i];
+    const resolved = status === "success" || status === "resolved";
+    const steps = parts.length > 1 ? parts.map((part,j) => ({text:part, done:resolved || !!previous?.steps?.[j]?.done ||
+      !!(status === "partial" && result && actor && confirmsVerb(part,result.quote,actor))})) : undefined;
+    if (actor && result && (resolved || steps?.[0].done)) recordTransfer(memory,actor,text,result.quote,witnesses ?? []);
     return [{ actionId, playerId, location, intent: text, status, witnesses: previous?.witnesses ?? witnesses,
+      steps, conflict: resolved ? undefined : contested.get(i) ?? previous?.conflict,
       evidence: result?.quote ?? previous?.evidence, check: roll?.summary.slice(0, 400) ?? previous?.check }];
   });
   memory.actions = [...current, ...records.filter((entry) => !current.some((item) => entry.actionId === item.actionId))]
     .sort((a, b) => Number(openAction(b)) - Number(openAction(a)));
 }
-export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted", "pending-effect"].includes(entry.status);
+export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted", "pending-effect"].includes(entry.status)
+  || (entry.status === "partial" && !!entry.steps?.some(s => !s.done));
 
 export function withdrawCheck(play: CampaignPlay) {
   const check = play.session.decision?.skillCheck;

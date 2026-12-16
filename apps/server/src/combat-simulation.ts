@@ -19,6 +19,9 @@ export interface SimulationScenario {
   maxRounds?: number;
   /** Let the smart policy spend limited offensive resources without saving them for later fights. */
   spendResourcesEarly?: boolean;
+  /** Optional story recorder; bulk balance trials do not retain combat logs. */
+  observeTurn?: (actor: Combatant, before: CombatState, after: CombatState) => void;
+  observeEnd?: (party: readonly Character[], state: CombatState) => void;
 }
 
 export const DEFAULT_SIMULATION_ROUNDS = 60;
@@ -179,11 +182,16 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
     } else {
       const skipped = resolveSurprisedTurn(combat, rng);
       if (skipped) context.saveCombat(skipped.state);
-      else playHeroTurn(context, tools, policy, heroSave, rng, policy === "smart" && scenario.spendResourcesEarly);
+      else {
+        const before = combat;
+        playHeroTurn(context, tools, policy, heroSave, rng, policy === "smart" && scenario.spendResourcesEarly);
+        scenario.observeTurn?.(active,before,combat);
+      }
     }
   }
 
   const outcome = combatOutcome(combat);
+  scenario.observeEnd?.(party,combat);
   let slotsSpent = 0;
   let slotLevelsSpent = 0;
   let startingSlotLevels = 0;

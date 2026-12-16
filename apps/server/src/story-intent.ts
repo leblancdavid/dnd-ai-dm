@@ -86,16 +86,20 @@ export function confirmsVerb(intent: string, quote: string, actor?: string) {
   const { verb, object } = interpret(actionKey(intent));
   if (!verb || thwarted(quote)) return false;
   const synonyms = verb === "free" ? ["free","release","unfasten"] : verb === "rescue" ? ["rescue","save"] : [verb];
-  const head = words(object.split(/\s+(?:of|with|using|through|by|for)\s+/)[0]).at(-1);
-  return quote.replace(/“[^”]*”|"[^"]*"/g, "").split(/[.!?;\n]/).some(sentence => {
+  const target = actionKey(intent).slice(verb.length + 1);
+  return quote.replace(/“[^”]*”|"[^"]*"/g, "").split(/[.!?;,\n]|\b(?:and|but|while|then|instead|rather|without)\b/i).some(sentence => {
     const line = words(sentence);
     const start = actor ? line.lastIndexOf(words(actor).at(-1)!) : -1;
     if (actor && (start < 0 || !actorMention(sentence,actor))) return false;
     return line.some((word,i) => i > start && synonyms.some(v => [v,v+"s",v+"es",v+"d",v+"ed"].includes(word)) &&
-      (!actor || !/\b(?:watches|sees|hears|asks|lets|tells|while|as|that|says|reads|imagines|orders|helps)\b/.test(line.slice(start+1,i).join(" "))) &&
+      !/\b(?:watches|sees|hears|asks|lets|tells|while|as|that|says|reads|imagines|orders|helps)\b/.test(line.slice(start+1,i).join(" ")) &&
       !/^(?:to|will|can|may|should|might|would|must|could|does|did|please|the|a|of|for|about)$/.test(line[i-1] ?? "") &&
-      (head ? line.slice(i+1).join(" ").split(/\b(?:instead|rather|beside|near|but|while|without)\b/)[0].split(" ").includes(head)
-        : subjectMatch(intent,line.slice(i+1).join(" "))));
+      (!actor || line.slice(start+1,i).every(w => /^(?:carefully|finally|firmly|slowly|quickly|gently|successfully)$/.test(w))) &&
+      (target ? actionKey(`${verb} ${line.slice(i+1).join(" ")}`) === `${verb} ${target}` ||
+        command(line.slice(i+1).join(" ")).startsWith(`${target} `) &&
+        /^(?:with|using|until|by|as|in|at|through|to|down|up|hard|free|open|shut|once|twice|firmly|carefully)\b/.test(
+          command(line.slice(i+1).join(" ")).slice(target.length+1))
+        : !object && i === line.length-1));
   });
 }
 
@@ -108,7 +112,20 @@ export function causalResult(intent: string, quote: string, objective: { command
 
 export function inspectionResult(intent: string, quote: string) {
   if (!/^(?:inspect|investigate|check|examine|search|study|read|look)$/.test(interpret(intent).verb)) return true;
-  const observation = command(quote).replace(interpret(intent).object, "");
+  const target = command(intent).replace(/^\w+ (?:at |under |inside |over |around )?/,"").split(/ (?:for|with|and|to|before) /)[0];
+  const subject = words(target).at(-1);
+  const evidence = command(quote);
+  if (subject && /^(?:inspect|examine|check|study|read) [\p{L} -]+$/u.test(command(intent)) &&
+      !interpret(intent).clarify && !/\b(?:it|them|this|that|here|around)\b/.test(target)) {
+    const mentions = ` ${evidence} `.includes(` ${subject} `);
+    if (!mentions && !subjectMatch(intent,quote)) return false;
+    if (mentions && !` ${evidence.replace(/\b(?:beside|near|past|beyond|next to) [\p{L} ]+/gu,"")} `.includes(` ${subject} `)) return false;
+    if (new RegExp(`\\b(?:sees|spots|notices|finds) (?:[\\p{L}]+ ){0,3}${subject}$`,"u").test(evidence) &&
+        !/\b(?:broken|locked|barred|empty|sealed|frayed|open|closed|hidden)\b/.test(evidence)) return false;
+  }
+  const observation = evidence.replace(interpret(intent).object, "");
+  if (/\b(?:labels?|lists?|identifies|names|indicates|distinguishes|rules out|matches|points to|explains|confirms|reveals|records|reads|shows)\b/.test(observation)
+      && subjectMatch(intent,quote) && words(observation).length >= 5) return true;
   if (/^(?:\p{L}+ ){0,4}(?:examines?|inspects?|checks?|searches|studies|looks?|reads?)\s*(?:at|under|over|carefully)?\s*$/u.test(observation)) return false;
   return /\b(?:finds?|found|notices?|spots?|sees?|discovers?|reveals?|shows?|learns?|hears?|reads?|detects?|identifies|realizes?|confirms?|observes?|uncovers?|conceals?|hidden|tucked|lies|rests?|hangs?|wedged|unobstructed|clear|usable|nothing|no sign|visible|marked|written|carved|locked|barred|sealed|empty|missing|frayed|intact|broken|opens?|closed|says?|answers?|tells?)\b/i
     .test(observation) || /\b(?:examines?|inspects?|checks?|searches|studies|looks?)\b/i.test(observation) && /\b(?:is|are|has|have|hold|holds|worn|keeps?|runs?|leads?|there|beneath|under)\b/i
@@ -117,7 +134,7 @@ export function inspectionResult(intent: string, quote: string) {
 
 export function completedIntent(intent: string, quote: string, actor: string) {
   if (thwarted(quote) || !actorMention(quote,actor) || !subjectMatch(intent,quote)) return false;
-  if (/^(rescue|free|open|unlock|repair|pull|return|deliver|save|release|close|destroy|cut)$/.test(interpret(actionKey(intent)).verb))
+  if (/^(rescue|free|open|unlock|repair|pull|return|deliver|save|release|close|destroy|cut|brace|secure|attach|tie|place|press)$/.test(interpret(actionKey(intent)).verb))
     return confirmsVerb(intent,quote,actor);
   return inspectionResult(intent,quote);
 }

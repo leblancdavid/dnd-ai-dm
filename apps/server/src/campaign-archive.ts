@@ -1819,6 +1819,9 @@ export function importCampaign(input: unknown) {
         },
         narrative: archive.play.narrative && {
           ...archive.play.narrative,
+          custody: archive.play.narrative.custody?.map(remapWitnesses),
+          mechanisms: archive.play.narrative.mechanisms?.map(m => ({ ...m,
+            witnesses: m.witnesses?.flatMap(id => playerIds.has(id) ? [playerIds.get(id)!] : []) })),
           commitments: archive.play.narrative.commitments?.flatMap(c => playerIds.has(c.playerId)
             ? [{ ...remapWitnesses(c), playerId: playerIds.get(c.playerId)! }] : []),
           actions: archive.play.narrative.actions?.flatMap((action) => playerIds.has(action.playerId)

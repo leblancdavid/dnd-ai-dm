@@ -2064,7 +2064,11 @@ async function runTurnChain(
       return error;
     } : undefined;
     let updatedProgress: CampaignProgress | undefined;
-    const earned = () => achieved(play.plan, view, skillRound, storyUpdate?.outcomes, hostCommand, !requiredBattle || battleWon);
+    const actingNames = skillRound?.actions.map(a => {
+      const hero = party.find(h => h.playerId === a.playerId);
+      return hero ? characterNarrationName(hero,party) : "";
+    });
+    const earned = () => achieved(play.plan, view, skillRound, storyUpdate?.outcomes, hostCommand, !requiredBattle || battleWon,actingNames);
     const recordStoryCheckpoint = storyStages?.some((stage) => stage !== "resolved")
       ? (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number, evidence?: string) => {
           const previous = storyStages[index];
@@ -2508,7 +2512,8 @@ async function runTurnChain(
     const nextMemory = outgoingStory || interrupted.length || skillRound
       ? rememberScene(getCampaignPlay(campaignId).narrative, view, outgoingStory, storyUpdate, interrupted, play.plan) : undefined;
     if (nextMemory && skillRound) trackActions(nextMemory, view.location, skillRound, storyUpdate?.outcomes,
-      party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined, !!openingCombat, env.mock, restricted);
+      party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined, !!openingCombat, env.mock, view.witnesses,
+      actingNames);
     if (nextMemory && play.plan && !outcomeMissing && !openingCombat && !stagedSkillCheck) {
       branchEffects(play.plan, nextMemory, view, skillRound, storyUpdate?.outcomes);
       const condition = earned();

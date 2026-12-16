@@ -67,6 +67,7 @@ export const CAMPAIGN_SCOPE = {
 
 const monsterRoster = z.array(key).max(6);
 const skillChallenges = z.array(z.object({
+  areaId: key.optional().describe("Where the check occurs, which may differ from the milestone area."),
   trigger: detail.describe("The situation and hero's approach that make this check relevant."),
   check: SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true }),
   success: detail.describe("What the heroes gain or can do differently on success."),
@@ -258,6 +259,10 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   oneOffHours: OneOffHoursSchema.optional(),
 }).superRefine((plan, ctx) => {
   const areaIds = new Set(plan.areas.map((area) => area.id));
+  plan.mainStory.milestones.forEach((m,i) => m.skillChallenges?.forEach((s,j) => {
+    if (s.areaId && !areaIds.has(s.areaId)) ctx.addIssue({code:"custom",path:["mainStory","milestones",i,"skillChallenges",j,"areaId"],
+      message:"Use the area where this check can be attempted."});
+  }));
   const issue = (path: string | (string | number)[], message: string) =>
     ctx.addIssue({ code: "custom", path: typeof path === "string" ? [path] : path, message });
   if (plan.length === "one-off" && plan.levelRange && plan.levelRange.min !== plan.levelRange.max) {
@@ -1383,6 +1388,11 @@ const memoryLine = z.string().trim().min(1).max(400);
 export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "attempted", "deferred", "interrupted", "partial", "denied", "pending-effect", "abandoned"]);
 export const NpcFacetSchema = z.enum(["attitude", "promise", "knowledge", "grievance", "favor", "location", "objective", "availability", "suspects", "mistaken", "conceals", "disclosed", "trade", "fulfilled", "broken"]);
 const narrativeMemory = z.object({
+  custody: z.array(z.object({
+    item: z.string().min(1).max(2000), holder: memoryLine, previous: memoryLine.optional(),
+    owner: memoryLine.optional(), mode: z.enum(["possession","loan","carrying","control","use","handoff"]),
+    witnesses: z.array(key), quote: memoryLine,
+  })).optional(),
   commitments: z.array(z.object({ subject: key, playerId: key, witnesses: z.array(key),
     phase: z.enum(["accepted","dispatched","fulfilled","failed"]), quote: memoryLine })).optional(),
   branchResults: z.array(z.object({ subject: key, outcome: z.enum(["success","failure","delay","negotiation","detour"]) })).optional(),
@@ -1393,6 +1403,8 @@ const narrativeMemory = z.object({
   actions: z.array(z.object({
     actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine, witnesses: z.array(key).optional(),
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
+    conflict: z.string().max(2000).optional(),
+    steps: z.array(z.object({ text: z.string().max(2000), done: z.boolean() })).max(6).optional(),
   })).optional(),
   world: z.array(z.object({
     subject: key, quote: memoryLine, witnesses: z.array(key), history: z.array(memoryLine),
@@ -1404,6 +1416,7 @@ const narrativeMemory = z.object({
   developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
   pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),
   mechanisms: z.array(z.object({ index: entryIndex, progress: memoryLine, completedSteps: z.number().int().min(0).max(4).optional(),
+    setting: memoryLine.optional(), witnesses: z.array(key).optional(),
     cost: memoryLine.optional(), outcome: z.enum(["solved", "bypassed"]).optional() })).max(8).optional(),
   scenes: z.array(z.object({
     location: z.string().min(1).max(400), witnesses: z.array(key),

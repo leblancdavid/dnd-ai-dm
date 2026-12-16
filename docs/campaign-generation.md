@@ -10,7 +10,7 @@ The [New Campaign form](../apps/web/src/components/NewCampaign.tsx) starts with 
 
 New blueprints also prepare spoken geography, local hazards and sight lines, NPC knowledge and misconceptions, personal opportunities keyed to character aptitudes, and mysteries with at least three distinct sources. Each branch links a decision to a later area and specifies consequences for success, failure, negotiation, delay and departure. These fields are optional when loading older saves.
 
-During generation, four separate `puzzle_audit` requests solve the spoken puzzle in their own words. Two see setup, orientation and clues alone; one also gets the notice hint, and one gets both notice and compare. None receives action labels, move effects or the intended solution. A separate reviewer compares their answers with the solution and checks the evidence, cost of alternatives and hint spoilers. Defects, no successful solution, or no fair, moderate blind assessment send the draft back for repair. Set `STORY_AUDIT_METRICS=1` to log blind success rate, first successful hint level and missed reasoning. The trials use different prompts with the same configured provider.
+During generation, four separate `puzzle_audit` requests solve the spoken puzzle in their own words. Two see setup, orientation and clues alone; one also gets the notice hint, and one gets both notice and compare. None receives action labels, move effects or the intended solution. A separate reviewer compares their answers with the solution and checks the evidence, cost of alternatives and hint spoilers. All four must solve it, with at least one fair, moderate blind assessment and no confirmed defects. Otherwise the puzzle goes back for repair. Set `STORY_AUDIT_METRICS=1` to log blind success rate, first successful hint level and missed reasoning. The trials use different prompts with the same configured provider.
 
 ### What the runtime narrator receives
 
@@ -66,11 +66,30 @@ Use `-- --autonomous` for a separate player model (`STORY_PLAYER_MODEL`) choosin
 - `STORY_ENDING`: `open` (default), `failed`, `abandoned` or `partial`. The last three are directed tests: the simulated host authorizes the requested ending after a hero proposes conceding.
 - `npm run simulate:story -w apps/server -- --autonomous --generated --grade` generates a new one-hour campaign, plays it and requests an independent review. Change `STORY_SEED` for each setting. Use synthetic prompts; generation, play and grading use real provider requests.
 - `--matrix` in place of `--autonomous` runs all five profiles sequentially, each with fresh state. With `--generated` the five runs share one generated plan so their choices are comparable. The command fails if any run fails.
+- `STORY_COMBAT_SEED` (default 42) controls battle randomness. For a matrix use comma-separated `STORY_COMBAT_SEEDS` and semicolon-separated `STORY_PLAN_INPUTS` paths. Each combination runs all five personalities. The model and exploration checks remain stochastic. Combat uses the party-size roster and records HP changes during each hero's turns, end conditions and resource spending. Choosing cover requires witnessed evidence. Choosing commitment permits early spending; the combat policy controls individual actions.
+- `npm run simulate:story -w apps/server -- --live --benchmark` adds quality gates. Replace `--live` with `--autonomous` or `--matrix` for player-driven runs (default 100-decision **limit**, not a mandatory campaign length). `--grade` and `--benchmark` both run a separate listener on public narration only. The benchmark fails on violations, incomplete campaigns, any of the nine narrative ratings below 4, encountered puzzle solvability or clarity below 4, at least 10% multi-request turns, at least 1% unresolved routine actions, or all-turn median ≥3 s or p95 ≥8 s. Routine actions are recognized follow-through requests with no planned or recorded check. Deferrals and partial results count as unresolved even when the decision was valid. These are simulation thresholds, not browser measurements.
 - Set `STORY_PLAN_OUTPUT` to a new private file path with `--generated` to retain the reviewed synthetic plan before play begins. To repeat the evaluation without regenerating, set `STORY_PLAN_INPUT` to that file and omit `--generated`. The file contains hidden campaign material, including puzzle solutions.
 
 Run `npm run test:e2e -- --grep "story timing"` against the built web app. Set `STORY_AUDIO_TEST=1` for local speech synthesis and playback. `STORY_LIVE_TEST=1` uses a synthetic opening and the configured live narrator for the player's answer; otherwise the DM is mocked. `story:submission` measures submission to resolving, `story:decision` submission to the next decision frame, and `story:audio-ready` the audio request. `story:first-render` measures from click to the first frame containing new rendered DM prose. On personal devices the first validated clip is visible while audio prepares; **Sync first line to speech** restores paced reveal. The scripted 100-action test follows an evacuation, a courier and a final choice through repeated reloads. The 300-turn SQLite test reports save p95, maximum brief characters and serialized save bytes.
 
 Compare `requests`, reported token counts, `firstProviderTextMs`, `validatedMs` and `durationMs`. Each live beat lists rejected tools and reasons. The summary separates local, single-request and multi-request turns. `medianValidatedMs` includes successful local turns; `medianProviderTurnMs` excludes them. Neither includes failed validation. Provider text can arrive well before release. For real table timing, inspect `performance.getEntriesByType("measure")` in the playing browser: `story:first-text` measures receipt of released prose, `story:first-audio` the first playback start during resolution, and `story:turn` the resolving interval. These do not measure device speaker latency. Set `STORY_SYNC_TEST=1` alongside `STORY_AUDIO_TEST=1` to test synchronized reveal.
+
+`medianAllMs`, `p90Ms`, `p95Ms` and `worstMs` include failed narrated turns. `medianRecoveryMs` starts at the first rejected tool on subsequently validated turns. Requests and reported input tokens per turn exclude the autonomous player, grading, introduction and closing checkpoint. Browser runs attach `story-timing.json` with captured and missing milestones even when an assertion fails.
+
+### Interpreting a campaign evaluation
+
+Run the same synthetic plans with fresh memory per player profile. For example, in PowerShell:
+
+```powershell
+$env:STORY_PLAN_INPUTS = 'D:\private\rail.json;D:\private\glass.json'
+$env:STORY_COMBAT_SEEDS = '17,29'
+$env:STORY_PLAYER_TURNS = '100'
+npm run simulate:story -w apps/server -- --matrix --benchmark
+```
+
+This starts 20 provider-backed campaigns. Compare `playerDecisions` with `turns`: travel, combat choices and concessions are decisions but do not each generate a narrator sample. Check `reachedEnding` independently of `battleWon`. A valid defeat has a recorded outcome and a persisted closing checkpoint. Reaching the turn limit without a checkpoint fails even if every individual exchange validated.
+
+Use the listener's cited evidence to check what was knowable before each commitment. A high listener score with a stalled campaign can mean that the evidence was sufficient but the table failed to interpret a command. Keep failed transcripts in the sample. A scripted endurance test, an isolated combat trial and an autonomous campaign answer different questions.
 
 ## Build the creative seed
 

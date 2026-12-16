@@ -24,7 +24,8 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
     const kind = o.kind ?? "inspect";
     if (recall) return ["inspect","read","ask"].includes(kind) && known.some(e => e.quote === o.finding) &&
       o.subjects.some(alias => command(alias) === subject);
-    if (kind === "inspect") return /^(inspect|examine|study|look|check)$/.test(verb) && o.subjects.some(alias => command(alias) === subject);
+    if (kind === "inspect" || kind === "read") return (/^(inspect|examine|study|look|check)$/.test(verb) || kind === verb) &&
+      (o.subjects.some(alias => command(alias) === subject) || matches(intent,o.commands ?? []));
     return (verb === kind || kind === "collect" && verb === "take") && o.commands?.some(c => command(c) === command(intent));
   }) ?? [];
   if (choices.length !== 1) return;
@@ -67,12 +68,12 @@ export function climaxArea(plan: CampaignPlan) {
 
 /** Only exact player commands with confirmed outcomes or explicit host directions can set a terminal condition. */
 export function achieved(plan: CampaignPlan | null, view: View, round: SkillCheckRound | undefined,
-  outcomes: StoryUpdate["outcomes"], host: string | undefined, battleReady: boolean) {
+  outcomes: StoryUpdate["outcomes"], host: string | undefined, battleReady: boolean, actors?: string[]) {
   if (!plan || !battleReady || view.areaId !== climaxArea(plan)) return;
   const choices = plan.mainStory.climax?.routes?.flatMap(({ objective }, route) =>
     objective && ((host && matches(host, objective.commands)) || (round && outcomes?.some(o =>
       completed(round, o.action, o.status) && matches(round.actions[o.action].text, objective.commands) &&
-        causalResult(round.actions[o.action].text, o.quote, objective))))
+        (!actors || !!actors[o.action]) && causalResult(round.actions[o.action].text, o.quote, objective,actors?.[o.action]))))
       ? [{ route, condition: objective.condition }] : []);
   if (choices?.length === 1) return choices[0];
 }
@@ -144,7 +145,8 @@ export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate,
   for (const fact of update.world ?? []) record(memory, view, "choice", fact.subject, fact.quote);
   if (update.fact) record(memory, view, "discovery", view.location, update.fact);
   if (update.deduction) record(memory, view, "deduction", view.location, update.deduction);
-  for (const o of update.outcomes ?? []) if (o.status === "success" || o.status === "failure")
+  for (const o of update.outcomes ?? []) if (o.status === "success" || o.status === "failure" ||
+    o.status === "resolved" && /\b(?:helps?|rescues?|saves?|repairs?|comforts?|delivers?|warns?|tends?)\b/i.test(o.quote))
     record(memory, view, "personal", o.status, o.quote);
 }
 
@@ -157,7 +159,7 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
       "Change mode: surface an earned clue or have a local NPC initiate." : undefined;
   const area = plan.areas.find(a => a.id === view.areaId);
   const cast = party.filter(h => h.hp > 0 && h.playerId && view.witnesses.includes(h.playerId));
-  const recent = (memory?.actions ?? []).slice(0, 40);
+  const recent = (memory?.actions ?? []).filter(a => a.witnesses && shared({witnesses:a.witnesses})).slice(0, 40);
   const profiles = cast.map(h => {
     const background = h.profile?.background || h.backstory || "";
     const traits = new Set(words([h.ancestry, h.className, ...(h.skills ?? []), background].join(" ")));
@@ -195,6 +197,9 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
     pace: pace && { previous: pace.beat, streak: pace.streak, next },
     invitation: profiles[0]?.invitation,
     currentFacts: ranked,
+    earnedCallbacks: excerpts("personal",2).filter(line => !memory?.scenes[0]?.recent.some(t => t.includes(line))),
+    heroContributions: crisis ? cast.map(h => ({hero:h.name, evidence:recent.find(a => a.playerId === h.playerId &&
+      ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence))?.evidence})) : undefined,
     leadsToRevisit: excerpts("discovery", 4).filter(line =>
       !memory?.scenes.some(s => s.location === view.location && s.recent.some(t => t.includes(line)))).slice(0,2),
     deductionsNotTruth: excerpts("deduction", 3),

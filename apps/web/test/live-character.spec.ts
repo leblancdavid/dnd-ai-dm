@@ -357,7 +357,7 @@ async function openTable(page: Page, { token, state: { campaign, me } }: Session
   await page.goto("/#/table");
 }
 
-test("story timing from submitting an answer through the next playable decision", async ({ page, request }) => {
+test("story timing from submitting an answer through the next playable decision", async ({ page, request }, testInfo) => {
   const audio = process.env.STORY_AUDIO_TEST === "1";
   const live = process.env.STORY_LIVE_TEST === "1";
   const sync = audio && process.env.STORY_SYNC_TEST === "1";
@@ -396,29 +396,40 @@ test("story timing from submitting an answer through the next playable decision"
     };
     requestAnimationFrame(measureFrame);
   }, { once: true, capture: true }));
-  await submit.click();
   const timings = () => page.evaluate(() => Object.fromEntries(performance.getEntriesByType("measure")
     .filter(entry => entry.name.startsWith("story:")).map(entry => [entry.name, Math.round(entry.duration)])));
-  await expect.poll(timings, { timeout: live ? 120_000 : 10_000 }).toHaveProperty("story:decision");
-  if (live) {
-    const table = await json<TableState>(await request.get("/api/table", { headers }));
-    const delivered = table.messages.filter(m => m.role === "assistant").at(-1)?.content ?? "";
-    expect(delivered).toMatch(/Mara|crossing|old road/i);
-    expect(delivered).not.toMatch(/scene pauses|Mock DM|interrupted/i);
-    expect(table.play.session.decision?.question).not.toBe("What do you do first?");
+  const start = Date.now();
+  try {
+    await submit.click();
+    await expect.poll(timings, { timeout: live ? 120_000 : 10_000 }).toHaveProperty("story:decision");
+    if (live) {
+      const table = await json<TableState>(await request.get("/api/table", { headers }));
+      const delivered = table.messages.filter(m => m.role === "assistant").at(-1)?.content ?? "";
+      expect(delivered).toMatch(/Mara|crossing|old road/i);
+      expect(delivered).not.toMatch(/scene pauses|Mock DM|interrupted/i);
+      expect(table.play.session.decision?.question).not.toBe("What do you do first?");
+    }
+    await expect.poll(timings, { timeout: audio ? 100_000 : 5000 }).toHaveProperty("story:first-render");
+    if (audio) {
+      await expect.poll(timings, { timeout: 100_000 }).toHaveProperty("story:first-audio");
+      expect(await timings()).toHaveProperty("story:audio-ready");
+    }
+    const measured = await timings();
+    if (audio && sync) expect(measured["story:first-render"]).toBeGreaterThanOrEqual(measured["story:first-audio"] - 50);
+    if (audio && !sync) expect(measured["story:first-render"]).toBeLessThanOrEqual(measured["story:first-audio"] + 50);
+    console.log(`Story browser timings (${live ? "live" : "mock"}, ms)`, measured);
+    expect(measured["story:submission"]).toBeGreaterThanOrEqual(0);
+    expect(measured["story:turn"]).toBeGreaterThanOrEqual(measured["story:first-text"]);
+    expect(measured["story:decision"]).toBeGreaterThanOrEqual(measured["story:turn"]);
+  } finally {
+    const elapsedMs = Date.now() - start;
+    const observed = await timings().catch(() => ({} as Record<string, number>));
+    const expected = ["story:first-render", "story:decision", ...(audio ? ["story:first-audio", "story:audio-ready"] : [])];
+    await testInfo.attach("story-timing.json", {
+      contentType: "application/json",
+      body: JSON.stringify({ live, audio, sync, elapsedMs, observed, missing: expected.filter(key => observed[key] === undefined) }),
+    });
   }
-  await expect.poll(timings, { timeout: audio ? 100_000 : 5000 }).toHaveProperty("story:first-render");
-  if (audio) {
-    await expect.poll(timings, { timeout: 100_000 }).toHaveProperty("story:first-audio");
-    expect(await timings()).toHaveProperty("story:audio-ready");
-  }
-  const measured = await timings();
-  if (audio && sync) expect(measured["story:first-render"]).toBeGreaterThanOrEqual(measured["story:first-audio"] - 50);
-  if (audio && !sync) expect(measured["story:first-render"]).toBeLessThanOrEqual(measured["story:first-audio"] + 50);
-  console.log(`Story browser timings (${live ? "live" : "mock"}, ms)`, measured);
-  expect(measured["story:submission"]).toBeGreaterThanOrEqual(0);
-  expect(measured["story:turn"]).toBeGreaterThanOrEqual(measured["story:first-text"]);
-  expect(measured["story:decision"]).toBeGreaterThanOrEqual(measured["story:turn"]);
 });
 
 test("player-name labels persist across DM controls, story, initiative, and stream mode", async ({ page, request }) => {

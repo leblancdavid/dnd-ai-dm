@@ -18,7 +18,8 @@ import {
 import { BESTIARY, MONSTER_KEYS, encounterBudget, isMonsterKey } from "@dnd/rules-engine";
 import { z } from "zod";
 import { env } from "./env";
-import { puzzlePlanError } from "./story-puzzles";
+import { controlVocabulary, puzzlePlanError } from "./story-puzzles";
+import { interactions } from "./story-operations";
 import { actionKey } from "./story-intent";
 import { mockScenario } from "./mock-scenario";
 import { generateWithChatGpt } from "./chatgpt-responses";
@@ -294,6 +295,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Prepare every playable area's first visit. In description, give a brief, spoiler-free impression from the point of arrival. In discovery, give at least two distinct things the heroes can engage with from that initial view, such as a local with something to say, a job in progress, or a feature they can examine. Say what different approaches reveal about the place, its people, or the adventure. Tie each discovery to a source, action, or observable development. Let independent discoveries happen in either order. Leave room for a few meaningful decisions in substantial locations; keep small stops brief and let a direct approach earn an early answer.",
     "Vary the pace across the campaign. Most arrivals should offer time to get oriented and choose how to engage. Where it fits the tone, prepare occasional sudden events, including noncombat changes. Give each a concrete trigger and first observable sign: crossing a threatened threshold, approaching without noticing a concealed danger, or a prepared event caused by something already in motion. Say when scouting, inquiry, or caution could reveal the danger or change what happens. Do not make surprise the default payoff for entering a new location.",
     "For each battle, put a concrete, observable warning and immediate stakes in its setup. Give the DM a sensory detail distinctive to the place and a visible change in the opposition's behavior to use in the moment before initiative. In the trigger, identify the action or escalation that makes the fight begin. For a genuine ambush, distinguish signs that could be discovered beforehand from the first thing the heroes can perceive as it breaks. Give individual enemies distinguishable visible behavior or roles, and note terrain or objectives that can change as the fight develops.",
+    "Set each skillChallenge.areaId to the area of its trigger. Include practical benefits in success, including any sheltered approach earned for a later confrontation. Write success and setback as short spoken consequences with no rule terms.",
     "Put at least one puzzle or clue-based deduction on the ordinary main route. For each puzzle, use setup for the visible goal and what players can interact with. In clues, prepare at least two complementary pieces of evidence and say where or how to find them. Require comparing evidence or testing a plausible hypothesis; avoid clues that simply recite the sequence, arbitrary decoys, and outside trivia. In solution, explain why it works and what an incomplete test or wrong attempt can reveal, where the mechanism permits. Give a fallback with a different cost or benefit. Checks can reveal extra details or hints, but essential evidence must be obtainable without a successful roll and a working solution needs no validation roll.",
     "In each puzzle's solution, trace the deduction using only evidence obtainable from setup and clues. Include an observable response to a plausible near miss and explain what progress persists. In fallback, make the alternative route and its price discoverable before players commit. Solving or bypassing the puzzle should change an option, risk, or relationship in the next scene. Check that the encounter trigger and aftermath agree with both routes.",
     "Prepare hints.notice and hints.compare for every puzzle as short, natural lines a narrator could use on successive stalls. The first points to something accessible; the second suggests a comparison or reversible test. Neither line assumes a discovery the party has not made, gives the answer, or changes the rules.",
@@ -452,13 +454,15 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         const blind = answers.slice(0,2);
         // The grader above has reviewed the notes. Their mere presence is not
         // evidence of a defect (listeners also record why a puzzle is fair).
-        if (!correct.some(Boolean) || blind.every(a => !a.fair || a.difficulty !== "moderate")) {
-          const feedback = blind.map(({fair,difficulty,defects,reasoning},j) =>
+        if (!correct.every(Boolean) || blind.every(a => !a.fair || a.difficulty !== "moderate")) {
+          const feedback = answers.map(({fair,difficulty,defects,reasoning},j) =>
             `${difficulty}, ${fair ? "fair" : "unfair"}: ${defects.join("; ")}${correct[j] ? "" : ` Misinterpretation: ${reasoning}`}`);
           throw new Error(`Repair spoken evidence for ${p.title}: ${feedback.join(" | ")}`);
         }
       });
       const reviewedScenario = ScenarioSchema.parse({ ...prepared.scenario, blueprint: { ...prepared.scenario.blueprint, encounters: plan.encounters } });
+      interactions(plan);
+      puzzles.forEach(controlVocabulary);
       return { scenario: reviewedScenario, plan };
     } catch (error) {
       feedback = error instanceof z.ZodError ? describeIssues(error) : String(error);

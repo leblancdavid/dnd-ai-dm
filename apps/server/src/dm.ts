@@ -36,14 +36,15 @@ import { rollDice, type combatOutcome } from "@dnd/rules-engine";
 import { env } from "./env";
 import { buildSystemPrompt } from "./prompt";
 import type { ToolContext } from "./tools";
-import { streamWithChatGpt } from "./chatgpt-responses";
+import { correctionInstructions, streamWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
-import { adjacentExits, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
+import { adjacentExits, preparedBenefits, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
 import { decisionStorySchema, outcomesSchema, viewpoint, type StoryUpdate } from "./story-memory";
 import { openAction, settledPuzzles, superseded } from "./story-state";
 import { actorMention, followThrough, subjectMatch, thwarted, matchesAction, interpret, witnessedResult } from "./story-intent";
+import { conflict } from "./story-operations";
 import { preparedObservation } from "./story-director";
 
 export interface DmTurnResult {
@@ -148,6 +149,24 @@ export async function runDmTurn(args: SkillActions & {
     for (const name of Object.keys(offeredTools))
       if (!["ask_player","request_skill_check"].includes(name)) delete offeredTools[name];
   }
+  const contested = args.skillActions && conflict(args.skillActions);
+  if (contested && args.skillActions && args.localCheck && !args.recordedChecks?.length && !context.combat?.active &&
+      !args.aftermath && !args.conclusion && !args.skillActions.some(a => a.plannedCheck) &&
+      contested.length < 100 && offeredTools.ask_player) {
+    const names = args.skillActions.map(a => context.party.find(h => h.playerId === a.playerId))
+      .map(h => h && characterNarrationName(h,context.party));
+    if (names.every(Boolean)) {
+      const outcomes = args.skillActions.map((a,action) => ({action,status:"deferred",
+        quote:action === 0 ? `${names[action]} intends to ${interpret(a.text).verb} the ${contested}, but pauses before acting.`
+          : `${names[action]} wants to ${interpret(a.text).verb} that same ${contested}. Neither action has taken effect.`}));
+      const passage = outcomes.map(o => o.quote).join("\n\n");
+      onEvent({type:"text",value:passage});
+      const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean}>};
+      const result = await ask.execute({playerId:null,question:`Which plan for the ${contested} do you agree on, or what will you change?`,
+        suggestions:["Discuss a compromise","Look for another approach"],suggestionChecks:[null,null],story:{outcomes}});
+      return {text:passage,toolEvents:[],promptRejected:!result.ok};
+    }
+  }
   if (solo && !args.recordedChecks?.length && !context.combat?.active && !args.aftermath && !args.conclusion) {
     const check = offeredTools.request_skill_check as { execute(input: unknown): Promise<{ ok: boolean }> } | undefined;
     if (args.localCheck && solo.plannedCheck && check && (await check.execute({ characterId: solo.characterId, ...solo.plannedCheck })).ok)
@@ -156,6 +175,15 @@ export async function runDmTurn(args: SkillActions & {
     const mechanic = test && args.plan?.preparation?.puzzles[test.index]?.mechanics;
     const ask = offeredTools.ask_player as typeof check;
     const hero = context.party.find(h => h.id === solo.characterId);
+    if (hero && ask && args.localCheck && args.battleWon === false && !solo.plannedCheck &&
+        /^(?:i )?(?:claim|declare) victory(?: without fighting)?[.!]?$/i.test(solo.text.trim())) {
+      const passage = `${characterNarrationName(hero,context.party)} calls for victory, but the opposition still stands. The way ahead remains contested.`;
+      onEvent({type:"text",value:passage});
+      const result = await ask.execute({playerId:solo.playerId, question:"How will you deal with the opposition?",
+        suggestions:["Study their position","Withdraw to safety"],suggestionChecks:[null,null],
+        story:{outcomes:[{action:0,status:"blocked",quote:passage}]}});
+      return {text:passage,toolEvents:[],promptRejected:!result.ok};
+    }
     if (args.localCheck && !args.scene && !solo.plannedCheck && !test && hero && hero.hp > 0 && ask &&
         args.plan && args.progress && !args.progress.explorationSpells?.length &&
         !args.memory?.actions?.some(a => a.actionId === solo.actionId && !openAction(a))) {
@@ -167,12 +195,30 @@ export async function runDmTurn(args: SkillActions & {
         return { text: observation.text, toolEvents: [], promptRejected: !result.ok };
       }
     }
-    const attempt = mechanic?.moves?.[test?.moves?.[0] ?? -1]?.attempt;
+    const boundMove = mechanic?.moves?.[test?.moves?.[0] ?? -1];
+    const attempt = boundMove?.attempt;
+    if (test?.kind === "progress" && test.moves?.length === 1 && boundMove && mechanic?.orientation &&
+        hero && ask && hero.hp > 0 && args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length &&
+        !args.memory?.scenes.some(s => s.location === local?.name && s.danger)) {
+      const label = boundMove.action.trim().replace(/[.!]$/,"");
+      const verb = label.match(/^(place|select|press|turn|slide|move|insert|pull|reset) (.+)$/i);
+      const actor = characterNarrationName(hero,context.party);
+      const action = verb && `${actor} ${verb[1].toLowerCase()}${verb[1].toLowerCase() === "press" ? "es" : "s"} ${verb[2]}.`;
+      if (action && subjectMatch(solo.text,action) && action.length+test.quote.length < 400) {
+        const passage = `${action} ${test.quote}`;
+        onEvent({type:"text",value:passage});
+        const result = await ask.execute({playerId:null,question:`What will you do with the new setting on ${args.plan!.preparation!.puzzles[test.index].title}?`,
+          suggestions:["Compare the result with the clues","Inspect the controls"],suggestionChecks:[null,null],
+          story:{puzzle:test,outcomes:[{action:0,status:"resolved",quote:passage}]}});
+        return {text:passage,toolEvents:[],promptRejected:!result.ok};
+      }
+    }
     if (test?.kind === "test" && mechanic?.orientation && hero && ask && attempt && hero.hp > 0) {
       const retry = args.memory?.puzzles.some(p => p.index === test.index && p.attempts.length &&
         (args.scene?.playerIds ?? [solo.playerId]).every(id => p.witnesses.includes(id)));
       const action = `${characterNarrationName(hero, context.party)} ${attempt}`;
-      const passage = [!retry && mechanic.orientation, `${action} ${test.quote}`].filter(Boolean).join("\n\n");
+      const oriented = history.some(m => !m.privateTo && m.content.includes(mechanic.orientation!));
+      const passage = [!retry && !oriented && mechanic.orientation, test.reset && "The previous setting clears.", `${action} ${test.quote}`].filter(Boolean).join("\n\n");
       onEvent({ type: "text", value: passage });
       const result = await ask.execute({ playerId: null, question: retry
         ? "How do you compare the two results with the evidence nearby?" : "What does this test make you want to try next?",
@@ -201,7 +247,8 @@ export async function runDmTurn(args: SkillActions & {
         ...((!puzzleScene || args.preparedTest) && { puzzle: true as const }),
         ...(routine && !conversation && { npcs: true as const }),
         ...(routine && !args.scene && context.party.length === 1 && { knowledge:true as const }),
-        ...(routine && { pronunciations: true as const, deduction: true as const, milestone: true as const }),
+        ...(routine && { pronunciations: true as const, deduction: true as const, milestone: true as const,
+          purpose:true as const, focus:true as const }),
       }).strict();
       const schema = routine && !args.scene ? ask.inputSchema.pick({ playerId:true, question:true, suggestions:true,
         suggestionChecks:true, suggestionAudiences:true, responders:true }) : ask.inputSchema;
@@ -320,7 +367,7 @@ export async function runDmTurn(args: SkillActions & {
     (message.role === "user" || !superseded(args.memory, message.content)))
     .filter((message, i, all) => !message.combatTurn || i >= all.length - 6)
     .slice(routine ? -3 : args.memory ? -6 : -40);
-  const earlier = routine ? [] : args.earlierStory?.filter((beat) => !superseded(args.memory, beat.content) && !recent.some(({ id }) => id === beat.id)) ?? [];
+  const earlier = routine || focused ? [] : args.earlierStory?.filter((beat) => !superseded(args.memory, beat.content) && !recent.some(({ id }) => id === beat.id)) ?? [];
   const messages = [...earlier, ...recent]
     .map((message) => ({
       role: message.role,
@@ -425,7 +472,9 @@ export async function runDmTurn(args: SkillActions & {
        "Only conclude via record_story_checkpoint: resolved, questStatus completed (requires an eligible route index if prepared), failed, abandoned or partial (main goal lost but something saved), text quoted from the outcome naming the route's distinctive object or consequence, and epilogue from the closing paragraph. No ask_player at an ending. Never announce victory without evidence.",
     ].join("\n") : "",
     args.plan && args.progress && !args.conclusion
-      ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon, args.skillActions) : "",
+      ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon, args.skillActions,routine) : "",
+    local && args.plan && args.recordedChecks?.length && args.skillActions &&
+      `Show ALL earned consequences in the matching hero's paragraph, including secondary discoveries. Preserve any benefit in story.fact: ${JSON.stringify(preparedBenefits(args.plan,local.id,args.skillActions,args.recordedChecks))}`,
     args.plan && local && args.skillActions?.length && !context.combat?.active
       ? `Stay at ${local.name} until movement is recorded${offeredTools.set_party_scenes ? " with set_party_scenes or by the host" : " by the host"}. For a distant destination defer the action and offer a connecting exit. Do not bring distant people into earshot. Adjacent exits: ${adjacentExits(args.plan,local.id).map(e => e.name).join(", ")}.` : "",
     routine ? "After the spoken result resolve in a single ask_player.story batch. No travel, combat, spell effects or endings here. If danger prevents the action, show it and stop. Save changed objects under stable world subjects." :
@@ -440,8 +489,10 @@ export async function runDmTurn(args: SkillActions & {
     !routine && "Before a consequential ambiguous, excluded or conditional action ask for clarification; do not commit a change. Use explicit commands as suggestions after a route is revealed. Do not repeat orientation unless something moves. Explain how heroes get between landmarks and keep unattended objects where they were left.",
     recordStoryCheckpoint && !routine ? "Only close after a recorded condition or matching successful command in the final area; quote objective.result exactly."
       : offeredTools.ask_player ? "No closing checkpoint this turn. Finish with ask_player, including story.outcomes when actions are submitted." : "",
-    args.recordOutcomes ? "Name each hero AND object in a separate short paragraph. For all ask_player.story evidence except puzzle use paragraph numbers starting at ZERO, not sentence numbers. A single paragraph means 0 everywhere. Example outcomes:[{action:0,status:'resolved',quote:0}],fact:0. Omit optional notes unless lasting. Use exact excerpts for shared or long passages and separate record tools. Roll status exactly success/failure. Otherwise resolved=finished, denied=refused, partial=incomplete gain, pending-effect=awaiting consequence, attempted/deferred=unfinished, abandoned=explicit withdrawal. Never mark an ineffective objective resolved. Include exact requiredResult or negotiatedResult in that hero's paragraph when earned." : "",
-    "Show an obstacle acting, not a rules refusal. Name what remains possible. Never paraphrase an exact result in adjacent sentences. Use a witnessed secondary discovery when relevant; pay off the last human cost with a concrete change in someone's life before raising another. Contrast real options. On departure account for commitments. Only the acting seat confirms its own choice (target playerId).",
+    puzzleScene && !args.preparedTest ? "For a clue cite the zero-based spoken paragraph number in puzzle.quote. Only physical operations require exact prepared responses." : "",
+    routine ? "One short paragraph naming the hero and object. Cite it with story.outcomes:[{action:0,status:'resolved',quote:0}]. Use 0 for fact too. Defer anything unconfirmed." :
+      args.recordOutcomes ? "Name each hero AND object in a separate short paragraph. For all ask_player.story evidence except puzzle use paragraph numbers starting at ZERO, not sentence numbers. A single paragraph means 0 everywhere. Example outcomes:[{action:0,status:'resolved',quote:0}],fact:0. Omit optional notes unless lasting. Use exact excerpts for shared or long passages and separate record tools. Roll status exactly success/failure. Otherwise resolved=finished, denied=refused, partial=incomplete gain, pending-effect=awaiting consequence, attempted/deferred=unfinished, abandoned=explicit withdrawal. Never mark an ineffective objective resolved. Include exact requiredResult or negotiatedResult in that hero's paragraph when earned." : "",
+    "Connect each hero's action, visible change and practical consequence. Give the whole prepared benefit of a successful check. Use each speaker's distinct voice, beliefs and pressures. On repeated topics advance terms or admit ignorance; don't replay an introduction. Pay off witnessed side work. Bridge travel with companions, belongings and a landmark. Only the acting seat confirms a choice. In epilogues distinguish witnessed outcomes from possible futures; give each hero earned credit only.",
     !routine && "Acceptance, dispatch and delivery differ. Quote a dispatch.result once on departure, not when agreeing. Only a host can abandon or choose a partial ending. Do not narrate loss without host direction or confirmed final defeat.",
     instruction ? `## This turn\n${instruction}` : "",
     args.recordedChecks?.length
@@ -453,15 +504,21 @@ export async function runDmTurn(args: SkillActions & {
     .filter(Boolean)
     .join("\n\n");
 
+  let correction: string | undefined;
+  let submittedPrompt: unknown;
   const stream = env.dmMode === "chatgpt"
-    ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2], args.onRequest, args.onUsage)
+    ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2], args.onRequest, args.onUsage, () => correction)
     : streamText({
       model: openai.chat(env.model),
       system,
       messages,
       tools: tools as ToolSet,
       stopWhen: isStepCount(6),
-      prepareStep: () => { args.onRequest?.(); return {}; },
+      prepareStep: () => {
+        args.onRequest?.();
+        return correction ? {system:correctionInstructions,activeTools:["ask_player"],
+          messages:[{role:"user" as const,content:correction}]} : {};
+      },
       onStepFinish: ({ usage }) => {
         if (usage.inputTokens !== undefined && usage.outputTokens !== undefined)
           args.onUsage?.(usage.inputTokens, usage.outputTokens);
@@ -477,6 +534,7 @@ export async function runDmTurn(args: SkillActions & {
   let afterTool = false;
   let replaceRejected = false;
   let rejectedMoves = 0;
+  let rejectedPrompts = 0;
   let outcomeStart: number | undefined;
   const prose = sceneCueStream((delta) => {
     // A new response after a tool can start without leading whitespace.
@@ -522,6 +580,7 @@ export async function runDmTurn(args: SkillActions & {
           part.toolName === "record_story_checkpoint" || part.toolName === "record_character_knowledge") break;
         // Player prompts are delivered through the viewer's decision state.
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
+          if (part.toolName === "ask_player") submittedPrompt = part.args ?? part.input;
           if (part.toolCallId) promptCalls.add(part.toolCallId);
           break;
         }
@@ -558,10 +617,41 @@ export async function runDmTurn(args: SkillActions & {
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check" ||
           (part.toolCallId && promptCalls.delete(part.toolCallId))) {
           if (value && typeof value === "object" && "ok" in value && value.ok === true) {
+            promptRejected = false;
             return finish();
           }
           promptRejected = true;
           replaceRejected = part.toolName === "ask_player" && !!text && !!args.skillActions?.length;
+          // Reuse the offered public choices for a generic prompt. Re-run the
+          // entire decision validator, including evidence and witness checks.
+          if (replaceRejected && !toolEvents.length && value && typeof value === "object" &&
+              "error" in value && String(value.error).startsWith("Name the person, obstacle")) {
+            const ask = offeredTools.ask_player as {inputSchema:z.ZodType<RequestDecisionInput & {sceneHandoff?:string}>;
+              execute(input:unknown):Promise<{ok:boolean;error?:string}>};
+            const input = ask.inputSchema.safeParse(submittedPrompt).data;
+            if (input && !input.sceneHandoff && !input.suggestionAudiences?.some(Boolean) && input.suggestions.length >= 2) {
+              const [a,b] = input.suggestions.map(s => s.trim().replace(/[.!?]$/,""));
+              const question = `Which approach do you prefer: ${a}, ${b}, or something else?`;
+              const repair = ask.inputSchema.safeParse({...input,question});
+              if (repair.success) {
+                const retry = await ask.execute(repair.data);
+                if (retry.ok) {
+                  promptRejected = false;
+                  return finish();
+                }
+                if (retry.error) {
+                  value.error = retry.error;
+                  args.onToolRejection?.("ask_player",retry.error);
+                }
+              }
+            }
+          }
+          if (replaceRejected && !toolEvents.length && !context.combat?.active &&
+              value && typeof value === "object" && "error" in value) {
+            correction = JSON.stringify({draft:text, rejected:submittedPrompt, reason:value.error,
+              operation:messages.at(-1)?.content, move:args.preparedTest, location:local?.name,
+              audience:args.scene?.playerIds, previous:history.at(-1)?.content.slice(-400)});
+          }
           // Do not spend an entire turn retrying an ambiguous mechanism.
           // Only replace an unreleased draft, and never discard a bound move.
           if (replaceRejected && solo && puzzleScene && !args.preparedTest && !solo.plannedCheck &&
@@ -586,6 +676,32 @@ export async function runDmTurn(args: SkillActions & {
               promptRejected = !retry.ok;
               return finish();
             }
+          }
+          // A rejected free-play draft cannot consume all six mechanical steps.
+          // Never discard issued rolls, staged effects, or already released prose.
+          if (replaceRejected && ++rejectedPrompts >= 2 && !toolEvents.length && !args.recordedChecks?.length &&
+              !args.preparedTest && args.skillActions?.every(a => !a.plannedCheck && a.text.length <= 240) &&
+              offeredTools.ask_player && args.resetDraft?.()) {
+            const puzzle = args.plan?.preparation?.puzzles.find((p,i) => p.areaId === local?.id && !settled.has(i));
+            const outcomes = args.skillActions.map((a,action) => {
+              const hero = context.party.find(h => h.id === a.characterId);
+              const name = hero ? characterNarrationName(hero,context.party) : "The hero";
+              const subject = interpret(a.text).object.slice(0,90) || "next step";
+              return {action,status:"deferred",quote:`${name} pauses. The question of the ${subject} remains unresolved.`};
+            });
+            text = outcomes.map(o => o.quote).join("\n\n");
+            onEvent({type:"text",value:text});
+            const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean;error?:string}>};
+            const result = await ask.execute({playerId:solo?.playerId ?? null,
+              question:puzzle ? `Which source will you check for evidence about ${puzzle.title}?` :
+                conversation ? "What single question do you want answered first?" :
+                "Which object or person should the first action affect?",
+              suggestions:puzzle ? ["Compare the clues we've heard","Ask for a hint"] :
+                conversation ? ["Ask about the immediate problem","End the conversation"] :
+                ["Inspect the surroundings","Reconsider the plan"],suggestionChecks:[null,null],story:{outcomes}});
+            if (!result.ok) args.onToolRejection?.("ask_player",result.error ?? "Clarification rejected");
+            promptRejected = !result.ok;
+            return finish();
           }
           break;
         }
