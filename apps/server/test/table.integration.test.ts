@@ -6028,13 +6028,14 @@ describe("structured combat", () => {
     const { body } = await api("POST", "/api/campaigns", { body: { setting: "A ruined arena", tone: "heroic" } });
     const host = body as SessionResponse;
     await startSession(host.token);
-    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard", spells: string[], xp = 0) => {
+    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk", spells: string[], xp = 0) => {
       const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
       const { token } = joined.body as SessionResponse;
       const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
       assert.equal(created.status, 200);
       const id = (created.body as Character).id;
       if (xp) assert.equal((await api("POST", `/api/table/characters/${id}/xp`, { token: host.token, body: { amount: xp } })).status, 200);
+      if (className === "monk") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
       const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, { token, body: { spells } });
       assert.equal(prepared.status, 200);
       return { token, hero: prepared.body as Character };
@@ -6060,6 +6061,49 @@ describe("structured combat", () => {
     };
     return { host, join, restore, react, reclaim };
   }
+
+  it("saves Slow Fall choices after Feather Fall passes and lands everyone exactly once", async (t) => {
+    const { host, join, react, restore, reclaim } = await reactionTable();
+    const wizard = await join("Ada", "wizard", ["feather_fall"]);
+    const first = await join("Bri", "monk", [], 2700);
+    const second = await join("Cy", "monk", [], 2700);
+    const party = [wizard.hero, first.hero, second.hero];
+    const dice = [0.99, 0.7, 0.5, 0];
+    const combat = startCombat({ characters: party, monsters: [{ kind: "ogre", count: 1 }], rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    saveCombat(host.state.campaign.id, combat);
+    const state = await table(host.token);
+    const tools = buildTools(createToolContext(state.campaign, state.players, party, state.me, null));
+    const fall = tools.request_feather_fall.resolve({ falling: [first.hero, second.hero].map(({ id }) => ({ targetId: id, feet: 30 })) });
+    assert.ok(fall.ok);
+    const prompt = (await table(host.token)).combat!.pendingReaction!;
+    assert.equal(prompt.kind, "feather-fall");
+    assert.equal((await react(wizard.token, prompt.id, { response: "pass" })).status, 200);
+    const slow = (await table(host.token)).combat!.pendingReaction!;
+    assert.equal(slow.kind, "slow-fall");
+    assert.equal((await react(second.token, slow.id, { response: "slow-fall" })).status, 403);
+    assert.equal((await react(first.token, slow.id, { response: "slow-fall" })).status, 200);
+    const copy = await restore();
+    const next = copy.state.combat!.pendingReaction!;
+    if (next.kind !== "slow-fall") return assert.fail("Expected a second Slow Fall prompt");
+    const monks = copy.state.combat!.combatants.filter(({ name }) => name === "Bri" || name === "Cy");
+    assert.deepEqual(next.accepted, [monks[0].id]);
+    assert.equal(next.targetId, monks[1].id);
+    const owner = await reclaim(copy, "Cy");
+    t.mock.method(Math, "random", () => 0);
+    assert.equal((await react(owner, next.id, { response: "pass" })).status, 200);
+    assert.equal((await react(owner, next.id, { response: "pass" })).status, 409);
+    const landed = (await table(copy.token)).combat!;
+    const [safe, hurt] = monks.map((monk) => landed.combatants.find(({ id }) => id === monk.id)!);
+    assert.equal(safe.reactionSpent, true);
+    assert.equal(safe.hp, first.hero.hp);
+    assert.ok(!safe.conditions.includes("prone"));
+    assert.equal(hurt.hp, second.hero.hp - 3);
+    assert.ok(hurt.conditions.includes("prone"));
+    assert.ok(!hurt.reactionSpent);
+  });
 
   it("charges the giver once when administering a healing potion to a dying ally", async (t) => {
     const { host, join, restore } = await reactionTable();

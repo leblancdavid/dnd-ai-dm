@@ -91,23 +91,88 @@ export function offerDamageEvents(
 export function offerFeatherFall(state: CombatState, caster: Character, falling: Extract<MagicReaction, { kind: "feather-fall" }>["falling"]) {
   const reactor = state.combatants.find(({ id }) => id === caster.id);
   const fallingIds = new Set(falling.map(({ targetId }) => targetId));
-  if (!state.active || state.pendingReaction || state.pendingShield || state.turn?.pendingAttack || !caster.playerId || !reactor ||
-    fallingIds.size !== falling.length || falling.some(({ targetId }) => !state.combatants.some((actor) => actor.id === targetId && isCombatTarget(actor))) ||
+  if (state.pendingReaction || !validFalls(state, falling) || !caster.playerId || !reactor ||
     !spellReactionSlots(state, reactor, caster, "feather_fall").length ||
     !state.combatants.some((actor) => fallingIds.has(actor.id) && canReachReactionTarget(state, reactor, actor))) return fail("Choose an eligible Feather Fall caster and falling creatures in the encounter.");
   return { ok: true as const, state: { ...state, pendingReaction: { kind: "feather-fall" as const, id: randomId(), targetId: reactor.id, falling } } };
 }
 
-export function landCreature(state: CombatState, target: Combatant, feet: number, rng: Rng) {
+export function landCreature(state: CombatState, target: Combatant, feet: number, rng: Rng, reduction = 0) {
   const dice = Math.min(20, Math.floor(feet / 10));
   if (!dice) return { target, damage: 0 };
-  const impact = resolveCombatDamage(target, rollDice(dice, 6, 0, rng).total, false, rng, "bludgeoning", state);
-  const prone = monsterProneImmune(target) ? impact.target.conditions : [...new Set([...impact.target.conditions, "prone"])];
+  const amount = Math.max(0, rollDice(dice, 6, 0, rng).total - reduction);
+  if (!amount) return { target, damage: 0 };
+  const impact = resolveCombatDamage(target, amount, false, rng, "bludgeoning", state);
+  const prone = !impact.damage || monsterProneImmune(target) ? impact.target.conditions : [...new Set([...impact.target.conditions, "prone"])];
   return { target: { ...impact.target, conditions: prone }, damage: impact.damage };
 }
 
 function monsterProneImmune(target: Combatant) {
   return monsterStats(target)?.conditionImmunities?.includes("prone");
+}
+
+type SlowFall = Extract<PendingCombatReaction, { kind: "slow-fall" }>;
+type FindHero = (id: string) => Character | null | undefined;
+
+function slowFallEligible(state: CombatState, fall: SlowFall["falling"][number], find: FindHero) {
+  const actor = state.combatants.find(({ id }) => id === fall.targetId);
+  const hero = actor?.kind === "pc" && actor.playerId ? find(actor.id) : undefined;
+  return Boolean(fall.feet >= 10 && actor && hero?.playerId === actor.playerId && hero?.className === "monk" &&
+    hero.level >= 4 && !actor.wildShape && canReact(actor));
+}
+
+function validFalls(state: CombatState, falling: SlowFall["falling"]) {
+  return state.active && !state.timeStop && !state.turn?.pendingAttack && !state.turn?.proposal && !state.pendingShield &&
+    new Set(falling.map(({ targetId }) => targetId)).size === falling.length &&
+    falling.every(({ targetId }) => state.combatants.some((actor) => actor.id === targetId && isCombatTarget(actor)));
+}
+
+export function validSlowFall(state: CombatState, prompt: SlowFall, find: FindHero) {
+  const { falling, accepted, targetId } = prompt;
+  const index = falling.findIndex((entry) => entry.targetId === targetId);
+  return index >= 0 && validFalls(state, falling) && slowFallEligible(state, falling[index], find) &&
+    new Set(accepted).size === accepted.length && accepted.every((id) =>
+      falling.slice(0, index).some((fall) => fall.targetId === id && slowFallEligible(state, fall, find)));
+}
+
+// Collect all reaction choices before rolling any damage. The current target is the saved cursor.
+function landGroup(state: CombatState, falling: SlowFall["falling"], find: FindHero, rng: Rng,
+  start = 0, accepted: string[] = []) {
+  const waiting = falling.slice(start).find((fall) => slowFallEligible(state, fall, find));
+  if (waiting) {
+    const pendingReaction: SlowFall = { kind: "slow-fall", id: randomId(), targetId: waiting.targetId, falling, accepted };
+    return { state: { ...state, pendingReaction }, summary: "Waiting for a Slow Fall reaction." };
+  }
+  const lines: string[] = [];
+  let next = state;
+  for (const { targetId, feet } of falling) {
+    const actor = next.combatants.find(({ id }) => id === targetId)!;
+    const reduction = accepted.includes(targetId) ? 5 * find(targetId)!.level : 0;
+    const result = landCreature(next, reduction ? { ...actor, reactionSpent: true } : actor, feet, rng, reduction);
+    next = replace(next, result.target);
+    lines.push(`${actor.name} ${reduction ? "uses Slow Fall and " : ""}takes ${result.damage} falling damage.`);
+  }
+  return { state: reconcileSpellConditions(next), summary: lines.join(" ") };
+}
+
+export function resolveFall(state: CombatState, falling: SlowFall["falling"], find: FindHero, rng: Rng = defaultRng) {
+  if (state.pendingReaction || !validFalls(state, falling)) return fail("Choose falling creatures between combat rolls.");
+  for (const actor of state.combatants) {
+    const hero = actor.kind === "pc" && find(actor.id);
+    if (!hero) continue;
+    const offered = offerFeatherFall(state, hero, falling);
+    if (offered.ok) return { ...offered, summary: `${hero.name} can cast Feather Fall or pass.` };
+  }
+  return { ok: true as const, ...landGroup(state, falling, find, rng) };
+}
+
+export function respondSlowFall(state: CombatState, input: CombatReactionInput, find: FindHero, rng: Rng = defaultRng) {
+  const prompt = state.pendingReaction;
+  if (prompt?.kind !== "slow-fall" || input.id !== prompt.id || !validSlowFall(state, prompt, find) ||
+    (input.response !== "slow-fall" && input.response !== "pass")) return fail("Choose Slow Fall or pass.");
+  const start = prompt.falling.findIndex(({ targetId }) => targetId === prompt.targetId) + 1;
+  const accepted = input.response === "slow-fall" ? [...prompt.accepted, prompt.targetId] : prompt.accepted;
+  return { ok: true as const, caster: undefined, ...landGroup({ ...state, pendingReaction: undefined }, prompt.falling, find, rng, start, accepted) };
 }
 
 export function prepareMagicReaction(state: CombatState, caster: Character, prompt: MagicReaction, input: CombatReactionInput) {
@@ -138,6 +203,7 @@ export function prepareMagicReaction(state: CombatState, caster: Character, prom
 
 export function resolveMagicReaction(state: CombatState, caster: Character, prompt: MagicReaction, input: CombatReactionInput,
   dexteritySave: (target: Combatant) => number, rng: Rng = defaultRng, interrupted = false,
+  find: FindHero = () => undefined,
 ) {
   const prepared = prepareMagicReaction(state, caster, prompt, input);
   if (!prepared.ok) return prepared;
@@ -148,17 +214,19 @@ export function resolveMagicReaction(state: CombatState, caster: Character, prom
   if (updatedCaster) next = replace(next, { ...revealCombatant(breakInvisibility(actor)),
     reactionSpent: prompt.kind === "feather-fall" || !prompt.refresh });
   if (prompt.kind === "feather-fall") {
-    for (const { targetId, feet } of prompt.falling) {
-      const recipient = next.combatants.find(({ id }) => id === targetId);
-      if (!recipient) continue;
-      if (!interrupted && protectedIds?.has(targetId)) {
-        summary.push(`${recipient.name} lands safely.`);
-        continue;
+    const falling = prompt.falling.flatMap(({ targetId, feet }) => {
+      if (interrupted || !protectedIds?.has(targetId)) return [{ targetId, feet }];
+      const name = next.combatants.find(({ id }) => id === targetId)?.name;
+      if (feet > 600) {
+        summary.push(`Feather Fall expires with ${feet - 600} feet left for ${name}.`);
+        return [{ targetId, feet: feet - 600 }];
       }
-      const result = landCreature(next, recipient, feet, rng);
-      next = replace(next, result.target);
-      summary.push(`${recipient.name} takes ${result.damage} falling damage.`);
-    }
+      summary.push(`${name} lands safely.`);
+      return [];
+    });
+    const landed = landGroup(next, falling, find, rng);
+    next = landed.state;
+    if (landed.summary) summary.push(landed.summary);
   } else if (rebuke && !interrupted) {
     const { target, dc, slotLevel } = rebuke;
     if (globeBlocks(state, actor.zoneId, target.zoneId, 1)) summary.push(`${target.name} is protected by Globe of Invulnerability.`);

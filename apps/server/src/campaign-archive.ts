@@ -108,6 +108,7 @@ import { applyAttackReaction, canCounterMonsterCast, canReleaseReadiedSpell, can
   counterspellResponseSlots, partySide, pendingMonsterSpellChoice, prepareMagicReaction, readiedAction } from "@dnd/rules-engine";
 import { canEquipArmor, hasLifeDomain, maxSpellLevelFor } from "@dnd/rules-engine";
 import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells, combatSpellSlotLevels, combatTargetBlocker, combatTurn,
+  validSlowFall,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -960,6 +961,8 @@ function hasValidLinks(archive: Archive): boolean {
         (reaction.automatic === "enemy-finished-spell" && !spentMonsterSpell) ||
         (reaction.automatic === "enemy-finished-attack" && !fromOffTurnAttack && !normalAttackReady) ||
         (reaction.automatic && !canTriggerAutomaticReady(combat, actor, reaction.automatic, reaction.triggerSourceId))) return false;
+    } else if (combat && reaction?.kind === "slow-fall") {
+      if (!validSlowFall(combat, reaction, (id) => charactersById.get(id))) return false;
     } else if (combat && reaction?.kind === "save") {
     if (!combat.active || !combat.combatants.some(({ id, kind, withdrawn }) =>
       id === reaction.targetId && kind === "pc" && !withdrawn)) return false;
@@ -1496,6 +1499,10 @@ export function importCampaign(input: unknown) {
            ...("triggerSourceId" in archive.combat.pendingReaction && archive.combat.pendingReaction.triggerSourceId && {
              triggerSourceId: combatantIds.get(archive.combat.pendingReaction.triggerSourceId)!,
            }),
+           } : archive.combat.pendingReaction.kind === "slow-fall" ? {
+             ...archive.combat.pendingReaction, id: newId(), targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
+             accepted: archive.combat.pendingReaction.accepted.map((id) => combatantIds.get(id)!),
+             falling: archive.combat.pendingReaction.falling.map(({ targetId, feet }) => ({ targetId: combatantIds.get(targetId)!, feet })),
            } : archive.combat.pendingReaction.kind === "feather-fall" || archive.combat.pendingReaction.kind === "hellish-rebuke"
              ? remapMagicPrompt(archive.combat.pendingReaction)
             : archive.combat.pendingReaction.kind === "counterspell" ? {

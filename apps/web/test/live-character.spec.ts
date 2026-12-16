@@ -1188,6 +1188,47 @@ test("a readied attack can be confirmed by the host and answered after reload", 
   expect(after.combat?.combatants.find(({ id }) => id === ogre.id)).toBeDefined();
 });
 
+test("a host confirms a fall and the monk reacts after reload without replaying the landing", async ({ page, browser, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A ruined tower", tone: "heroic" },
+  }));
+  const monk = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${monk.token}` }, data: { name: "Ada", className: "monk", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: 2700 } }));
+  await json(await request.post("/api/table/combat/start", {
+    headers, data: { monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+  }));
+  const state = async () => json<TableState>(await request.get("/api/table", { headers }));
+  await expect.poll(async () => (await state()).turn.activeCombatantId).toBe(hero.id);
+  const before = await state();
+  const player = await browser.newPage();
+  try {
+    await Promise.all([openTable(page, host), openTable(player, monk)]);
+    await page.getByText("Resolve a fall", { exact: true }).click();
+    await page.getByLabel("Ada · fall distance (ft)").fill("30");
+    const confirmation = page.waitForRequest((req) => req.url().endsWith("/combat/falls"));
+    await page.getByRole("button", { name: "Confirm fall" }).click();
+    const data = (await confirmation).postDataJSON();
+    const slow = player.getByRole("button", { name: "Use Slow Fall" });
+    await expect(slow).toBeVisible();
+    await player.reload();
+    await slow.click();
+    await expect(slow).toBeHidden();
+    expect((await request.post("/api/table/combat/falls", { headers, data })).status()).toBe(409);
+    const after = await state();
+    expect(after.characters[0].hp).toBe(before.characters[0].hp);
+    expect(after.combat?.combatants.find(({ id }) => id === hero.id)?.reactionSpent).toBe(true);
+  } finally {
+    await player.close();
+  }
+});
+
 for (const trigger of ["custom", "turn start", "range crossing", "teleport arrival", "spell completion", "weapon attack"]) test(`a player can answer a ${trigger} Ready trigger after reloading`, async ({ page, request }) => {
   const automatic = trigger !== "custom";
   const onEntry = trigger === "range crossing" || trigger === "teleport arrival";

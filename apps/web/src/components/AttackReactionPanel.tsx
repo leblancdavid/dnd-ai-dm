@@ -42,6 +42,16 @@ export default function AttackReactionPanel({
       "enemy-finished-spell": "finished casting a spell.",
       "enemy-finished-attack": "finished a weapon attack.",
     }[automatic]}`;
+  if (reaction.kind === "slow-fall") {
+    const feet = reaction.falling.find(({ targetId }) => targetId === target.id)?.feet;
+    return <section className="combat-actions" aria-label="Slow Fall">
+      <p>{target.name} is falling {feet} feet. Spend a reaction to reduce falling damage by {5 * target.level}?</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "slow-fall" })}>Use Slow Fall</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
+    </section>;
+  }
   if (reaction.kind === "ready-move") {
     const paths = combat && combatant && isOwner ? readiedMovementPaths(combat, combatant, route) : null;
     const canAdd = Boolean(paths?.length && route.length < MAX_READIED_PATHS);

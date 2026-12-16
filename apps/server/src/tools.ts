@@ -276,7 +276,7 @@ import { breakSanctuary, defensiveCastConfirmation, globeBlocks, lifeShellBlocks
 import { DefensiveMagicUseSchema } from "@dnd/shared";
 import { BattlefieldMagicSchema } from "@dnd/shared";
 import { FallingCreaturesSchema, FormSpellInputSchema, PrismaticLayerEvidenceSchema } from "@dnd/shared";
-import { antimagicAt, formSpells, offerFeatherFall, prismaticBarrier, removePrismaticLayer, resolveFormSpell, wishCanDuplicate } from "@dnd/rules-engine";
+import { antimagicAt, formSpells, offerFeatherFall, prismaticBarrier, removePrismaticLayer, resolveFall, resolveFormSpell, wishCanDuplicate } from "@dnd/rules-engine";
 import { defaultRng, prismaticSpray, resolveBattlefieldMagic, rollDie, settleStoppedTime, startTimeStop } from "@dnd/rules-engine";
 import type { resolveSummonJournal } from "./summon-journal";
 import type { resolvePlanarAction } from "./planar-spells";
@@ -1522,11 +1522,18 @@ export function buildTools(
       },
     }),
     request_feather_fall: combatTool({
-      description: "Offer Feather Fall before resolving a confirmed fall. Supply the eligible reactor and real falling creatures with distance to landing.",
-      inputSchema: z.object({ casterId: z.string().min(1), falling: FallingCreaturesSchema }),
+      description: "Resolve a confirmed fall once, including Feather Fall, Slow Fall, damage and landing. Omit casterId for automatic selection. Never apply the damage separately.",
+      inputSchema: z.object({ casterId: z.string().min(1).optional(), falling: FallingCreaturesSchema }),
       resolve: ({ casterId, falling }) => {
+        if (!ctx.combat?.active) return fail("Choose an active encounter.");
+        if (!casterId) {
+          const result = resolveFall(ctx.combat, falling, findCharacter, ctx.rng);
+          if (!result.ok) return fail(result.error);
+          ctx.saveCombat(result.state);
+          return ok(result.summary);
+        }
         const caster = findCharacter(casterId);
-        if (!ctx.combat?.active || !caster) return fail("Choose a caster in an active encounter.");
+        if (!caster) return fail("Choose a caster in an active encounter.");
         const result = offerFeatherFall(ctx.combat, caster, falling);
         if (!result.ok) return fail(result.error);
         ctx.saveCombat(result.state);

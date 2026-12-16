@@ -473,6 +473,22 @@ describe("cast_spell tool", () => {
     assert.equal(result.caster?.slotsUsed[2], 1);
   });
 
+  it("caps an unprotected fall at twenty dice and applies no damage below ten feet", async (t) => {
+    t.mock.method(Math, "random", () => 0);
+    const fighter = makeCharacter("fighter", "fighter");
+    const fight = battlefield(fighter);
+    const table = harness([fighter], { actingId: fighter.id, combat: fight });
+    const fall = await run(table.tools, "request_feather_fall", { falling: [
+      { targetId: fighter.id, feet: 9 }, { targetId: "mon-1", feet: 500 },
+    ] });
+    assert.ok(fall.ok);
+    const [hero, monster] = table.combat()!.combatants;
+    assert.equal(hero.hp, fighter.hp);
+    assert.ok(!hero.conditions.includes("prone"));
+    assert.equal(monster.hp, 80);
+    assert.ok(monster.conditions.includes("prone"));
+  });
+
   it("lets Feather Fall protect selected creatures without preventing the rest from taking falling damage", async () => {
     const wizard = makeCharacter("wizard", "wizard", { level: 17, preparedSpells: ["feather_fall"] });
     const fight = battlefield(wizard);
@@ -489,6 +505,10 @@ describe("cast_spell tool", () => {
     assert.equal(saved.state.combatants[0].hp, wizard.hp);
     assert.equal(saved.state.combatants[1].hp, 96);
     assert.ok(combatConditions(saved.state.combatants[1]).includes("prone"));
+    const high = resolveMagicReaction(table.combat()!, wizard, { ...pending, falling: [{ targetId: wizard.id, feet: 625 }] },
+      { id: pending.id, response: "cast", slotLevel: 1 }, () => 0, () => 0);
+    assert.ok(high.ok);
+    assert.equal(high.state.combatants[0].hp, wizard.hp - 2);
   });
 
   it("moves Antimagic Field with the caster, suppresses ongoing spell effects, and restores them when it ends", async () => {

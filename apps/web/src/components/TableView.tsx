@@ -81,6 +81,7 @@ import { GrantWrittenSpell } from "./FoundSpells";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
 import RequestCombatSave from "./RequestCombatSave";
+import ConfirmFall from "./ConfirmFall";
 import RollResults from "./RollResults";
 import SeatManager from "./SeatManager";
 import SpellPreparationPanel from "./SpellPreparationPanel";
@@ -2011,6 +2012,9 @@ export default function TableView({ session, onLeave }: Props) {
                   disabled={combatInputDisabled || Boolean(pendingReaction || pendingAttack)}
                   onRequest={(input) => void runControl(() => api.requestCombatSave(session.token, input))} />
               )}
+              {isDm && <ConfirmFall key={`${combatTurn(combat).id}:${combat.turn?.fallRevision ?? 0}`} combat={combat}
+                disabled={combatInputDisabled || travelPending || Boolean(pendingReaction || pendingAttack)}
+                onConfirm={(input) => void runControl(() => api.confirmFall(session.token, input))} />}
               {isDm && (
                 <CombatVulnerabilities
                   turnId={combatTurn(combat).id}

@@ -713,6 +713,10 @@ export type HeroCounterspellCast = z.infer<typeof HeroCounterspellCastSchema>;
 export const FallingCreaturesSchema = z.array(z.object({
   targetId: PendingShieldReactionSchema.shape.targetId, feet: z.number().int().min(5).max(2000),
 })).min(1).max(100);
+export const CombatFallSchema = z.object({
+  turnId: z.string().min(1), revision: z.number().int().nonnegative().safe(), falling: FallingCreaturesSchema,
+});
+export type CombatFallInput = z.infer<typeof CombatFallSchema>;
 const SpellGroupProtectionSchema = z.array(z.object({
   targetId: PendingShieldReactionSchema.shape.targetId,
   blockedBy: z.enum(["Sanctuary", "Globe of Invulnerability"]),
@@ -799,6 +803,8 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
    ReadyReactionPromptSchema.extend({ kind: z.literal("ready-spell") }),
    HellishRebukePromptSchema,
    FeatherFallPromptSchema,
+   FeatherFallPromptSchema.extend({ kind: z.literal("slow-fall"),
+     accepted: z.array(PendingShieldReactionSchema.shape.targetId).max(99) }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
     kind: z.literal("opportunity"),
     hit: z.object({ attack: AttackD20Schema, critical: z.boolean() }).optional(),
@@ -818,6 +824,7 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
 ).or(z.object({ response: z.literal("roll-save"), id: reactionId, useResistance: z.boolean().optional() }))
   .or(z.object({ response: z.literal("counterspell"), id: reactionId, slotLevel: z.number().int().min(3).max(9) }))
    .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
+   .or(z.object({ response: z.literal("slow-fall"), id: reactionId }))
    .or(z.object({ response: z.literal("ready-attack"), id: reactionId, targetId: PendingShieldReactionSchema.shape.targetId }))
    .or(z.object({ response: z.literal("ready-spell"), id: reactionId }).and(z.union([
      z.object({ targetId: PendingShieldReactionSchema.shape.targetId, targetIds: z.never().optional() }),
@@ -1370,6 +1377,7 @@ export type CombatRulingInput = z.infer<typeof CombatRulingInputSchema>;
 export type MonkStrike = z.infer<typeof MonkStrikeSchema>;
 
 export const CombatTurnSchema = z.object({
+  fallRevision: z.number().int().nonnegative().safe().optional(),
   hasted: z.literal(true).optional(),
   hasteActionUsed: z.literal(true).optional(),
   slowed: z.literal(true).optional(),

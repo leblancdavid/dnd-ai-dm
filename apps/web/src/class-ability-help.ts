@@ -49,6 +49,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 2) add("Action Surge", classAbilityHelp.actionSurge);
       break;
     case "monk":
+      if (level >= 4) add("Slow Fall", "Use your reaction when falling to reduce the damage by five times your monk level. Avoid all falling damage to land without being knocked prone.");
       add("Martial Arts", classAbilityHelp.martialArts);
       if (level >= 2) {
         add("Ki", classAbilityHelp.ki);

@@ -37,6 +37,7 @@ import type {
   SessionStatus,
   CombatReactionInput,
   RequestCombatSaveInput,
+  CombatFallInput,
   StartCombatInput,
   CombatTravelInput,
   StoryDetail,
@@ -534,6 +535,8 @@ export const api = {
 
   requestCombatSave: (token: string, input: RequestCombatSaveInput) =>
     request<{ ok: boolean }>("/api/table/combat/saves", { method: "POST", body: JSON.stringify(input) }, token),
+  confirmFall: (token: string, input: CombatFallInput) =>
+    request<{ ok: boolean }>("/api/table/combat/falls", { method: "POST", body: JSON.stringify(input) }, token),
   confirmReadyTrigger: (token: string, targetId: string) =>
     request<{ ok: boolean }>("/api/table/combat/ready-trigger", { method: "POST", body: JSON.stringify({ targetId }) }, token),
 

@@ -43,6 +43,7 @@ import {
   PrepareSpellsSchema,
   RequestDecisionSchema,
   RequestCombatSaveSchema,
+  CombatFallSchema,
   ReplyToMessageSpellSchema,
   RecoveryInputSchema,
   RULESET,
@@ -321,6 +322,7 @@ import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
   offerCounterspellPrompt, offerDamageEvents, offerDamageReactions, offerQueuedReady, prepareMagicReaction, readiedAction, resolveMagicReaction, resolveSpellRays,
+  resolveFall, respondSlowFall,
   resumeDamageStep, resumeLegendaryTurn, resumePlayerDeparture } from "@dnd/rules-engine";
 import { automaticReadyDistance, hasMultipleAutomaticReadyTriggers, readyTriggerDescription, type MagicReactionPrompt, type SpellRays } from "@dnd/shared";
 import type { PendingAttackReaction, ShieldCastPrompt } from "@dnd/shared";
@@ -1278,7 +1280,7 @@ function persistMonsterTurn(
   campaignId: string,
   combat: CombatState,
   result: MonsterTurnResult,
-  reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge" | "counterspell" | "hellish-rebuke" | "feather-fall";
+  reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall";
     updatedCaster?: Character; reactionSpellCaster?: Character },
 ): void {
   if (result.outcome === "ongoing") result = { ...result, state: offerQueuedReady(result.state) };
@@ -1433,7 +1435,7 @@ function resumeHeroRays(
 }
 
 function resumeMagicResponse(
-  state: CombatState, prompt: MagicReactionPrompt, difficulty: ReturnType<typeof getCampaignPlay>["session"]["difficulty"],
+  state: CombatState, prompt: MagicReactionPrompt | { kind: "slow-fall" }, difficulty: ReturnType<typeof getCampaignPlay>["session"]["difficulty"],
 ): MonsterTurnResult {
   const continuation = prompt.kind === "hellish-rebuke" ? prompt.continuation : undefined;
   const sourceId = prompt.kind === "hellish-rebuke" ? prompt.attackerId : "";
@@ -4986,6 +4988,33 @@ app.post("/api/table/combat/vulnerabilities", async (request, reply) => {
   return { ok: true };
 });
 
+app.post("/api/table/combat/falls", async (request, reply) => {
+  const auth = authenticate(request);
+  if (!auth) return unauthorized(reply);
+  if (auth.player.role !== "dm") return reply.code(403).send({ error: "Only the host can confirm a fall." });
+  const campaignId = auth.campaign.id;
+  const blocked = playBlocked(campaignId);
+  if (blocked) return reply.code(409).send({ error: blocked });
+  const input = CombatFallSchema.parse(request.body);
+  const combat = getCombat(campaignId);
+  if (!combat?.active || resolving.has(campaignId) || pendingCombatTravel(combat).length ||
+    combatTurn(combat).id !== input.turnId || (combat.turn?.fallRevision ?? 0) !== input.revision ||
+    input.revision >= Number.MAX_SAFE_INTEGER) {
+    return reply.code(409).send({ error: "Confirm the fall from the current turn." });
+  }
+  const result = resolveFall({ ...combat, turn: { ...combatTurn(combat), fallRevision: input.revision + 1 } },
+    input.falling, getCharacterById);
+  if (!result.ok) return reply.code(409).send({ error: result.error });
+  const resolved = result.state.pendingReaction
+    ? { state: result.state, outcome: "ongoing" as const, action: null }
+    : resumeDamageStep(result.state, undefined);
+  persistMonsterTurn(campaignId, combat, { ...resolved, log: result.summary });
+  void runAutomaticTurns(campaignId, input.turnId);
+  broadcastState(campaignId);
+  broadcastTurn(campaignId);
+  return { ok: true };
+});
+
 app.post("/api/table/combat/saves", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth || auth.player.role !== "dm") return unauthorized(reply);
@@ -5133,8 +5162,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId),
       rollMessage: toolEvents.length ? { id, toolEvents: toolEvents.map((event) => playerToolEvent(event)) } : undefined };
   }
-  if (pending.kind === "hellish-rebuke" || pending.kind === "feather-fall") {
-    if (input.response === "cast") {
+  if (pending.kind === "hellish-rebuke" || pending.kind === "feather-fall" || pending.kind === "slow-fall") {
+    if (input.response === "cast" && pending.kind !== "slow-fall") {
       const prepared = prepareMagicReaction(combat, character, pending, input);
       if (!prepared.ok) return reply.code(409).send({ error: prepared.error });
       const offered = offerCounterspellPrompt(combat, prepared.actor, {
@@ -5148,7 +5177,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
         return { ok: true, turn: computeTurn(campaignId) };
       }
     }
-    const resolved = resolveMagicReaction(combat, character, pending, input, reactionDexteritySave);
+    const resolved = pending.kind === "slow-fall" ? respondSlowFall(combat, input, getCharacterById)
+      : resolveMagicReaction(combat, character, pending, input, reactionDexteritySave, undefined, false, getCharacterById);
     if (!resolved.ok) return reply.code(409).send({ error: resolved.error });
     const difficulty = getCampaignPlay(campaignId).session.difficulty;
     const result = resumeMagicResponse(resolved.state, pending, difficulty);
@@ -5190,7 +5220,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       const { prompt, protectedIds } = root.magicCast;
       if (!caster) return reply.code(409).send({ error: "The original reaction caster is unavailable." });
       const resolved = resolveMagicReaction({ ...state, pendingReaction: prompt }, caster, prompt,
-        { id: prompt.id, response: "cast", slotLevel: root.slotLevel, protectedIds }, reactionDexteritySave, undefined, counterspell.interrupted);
+        { id: prompt.id, response: "cast", slotLevel: root.slotLevel, protectedIds }, reactionDexteritySave, undefined, counterspell.interrupted, getCharacterById);
       if (!resolved.ok) return reply.code(409).send({ error: resolved.error });
       const result = resumeMagicResponse(resolved.state, prompt, difficulty);
       persistMonsterTurn(campaignId, combat, { ...result, log: [log, resolved.summary, result.log].filter(Boolean).join(" "), counterspell },
