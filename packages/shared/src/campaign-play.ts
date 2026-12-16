@@ -72,7 +72,7 @@ const skillChallenges = z.array(z.object({
   coverAt: key.optional().describe("Area ID where success grants a sheltered approach for one encounter. Omit unless explicitly earned."),
   areaId: key.optional().describe("Where the check occurs, which may differ from the milestone area."),
   trigger: detail.describe("The situation and hero's approach that make this check relevant."),
-  check: SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true }),
+  check: SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true, withDragon: true }),
   success: detail.describe("What the heroes gain or can do differently on success."),
   setback: detail.describe("A concrete cost or complication on failure and a way play can continue."),
 })).min(2).max(4).describe("Distinct opportunities for consequential skill checks on the act's main route.");
@@ -434,7 +434,7 @@ export const DEFAULT_DECISION_LEADER_LIMIT = 3;
 export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().safe(), z.literal("all")]);
 export type DecisionLeaderLimit = z.infer<typeof DecisionLeaderLimitSchema>;
 
-const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true });
+const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true, withDragon: true });
 
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),

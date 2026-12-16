@@ -102,6 +102,29 @@ test("a level 3 Life cleric previews domain spells and keeps all six regular pre
   expect(hero.preparedSpells).toContain("healing_word");
 });
 
+test("guided level 3 creation previews and saves Draconic Resilience", async ({ page, request }) => {
+  await joinBuilder(page, request, 3);
+  await page.getByLabel("Name", { exact: true }).fill("Vale");
+  await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("female");
+  await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("human");
+  await page.getByRole("combobox", { name: "Class", exact: true }).selectOption("sorcerer");
+  for (let step = 0; step < 3; step++) await page.getByRole("button", { name: "Next", exact: true }).click();
+  const score = (label: string) => page.locator(".preview-stats div").filter({ hasText: label }).locator("dd");
+  const hp = Number(await score("Hit points").innerText());
+  const ac = Number(await score("Armor class").innerText());
+  await page.getByLabel("Sorcerer dragon ancestor").selectOption("silver");
+  await expect(score("Hit points")).toHaveText(String(hp + 3));
+  await expect(score("Armor class")).toHaveText(String(ac + 3));
+  const created = page.waitForResponse(r => r.url().endsWith("/api/table/characters") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Enter the story" }).click();
+  expect(await (await created).json()).toMatchObject({
+    level: 3, hp: hp + 3, maxHp: hp + 3, ac: ac + 3, supplies: { draconicBloodline: "silver" },
+  });
+  await page.reload();
+  await page.getByRole("tab", { name: "Character" }).click();
+  await expect(page.locator(".sheet").getByRole("button", { name: "About Draconic Resilience" })).toBeVisible();
+});
+
 test("quick build saves a higher-level caster without manual choices", async ({ page, request }) => {
   await joinBuilder(page, request, 5);
   await page.getByRole("button", { name: "Quick build", exact: true }).click();

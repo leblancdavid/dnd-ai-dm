@@ -9,6 +9,7 @@ import { gearQuantity, ownedHealingPotions, remainingKitUses, usableInventoryIte
 import MarketPanel from "./MarketPanel";
 import WarlockChoices from "./WarlockChoices";
 import LandCircleChoices from "./LandCircleChoices";
+import DraconicBloodlineChoices from "./DraconicBloodlineChoices";
 import BackgroundChoices from "./BackgroundChoices";
 import { CopyWrittenSpell } from "./FoundSpells";
 import { isOpenHand, recoverableAmmunition, relentlessRageDC, songOfRestDie } from "@dnd/rules-engine";
@@ -61,6 +62,7 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
       <CopyWrittenSpell character={character} disabled={disabled} onUse={onUse} />
       {character.className === "warlock" && <WarlockChoices character={character} disabled={disabled} onUse={onUse} />}
       {character.className === "druid" && character.level >= 2 && <LandCircleChoices character={character} disabled={disabled} onUse={onUse} />}
+      {character.className === "sorcerer" && <DraconicBloodlineChoices character={character} disabled={disabled} onUse={onUse} />}
       <MarketPanel character={character} open={marketOpen} disabled={disabled} onUse={onUse} />
       {recoverable.length > 0 && <button className="ghost-button" type="button" disabled={disabled || !character.hp}
         onClick={() => onUse({ kind: "recover-ammunition", revision })}>

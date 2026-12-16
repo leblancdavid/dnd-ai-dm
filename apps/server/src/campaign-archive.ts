@@ -629,6 +629,7 @@ function hasValidLinks(archive: Archive): boolean {
     if (learnedAtLevel && (!learnsSpells(character.className) || learnedAtLevel > character.level)) return true;
     if (spellbook && (!validSpellbook(character, spellbook) || character.preparedSpells.some((key) => !spellbook.includes(key)))) return true;
     if (!validInvocations(character)) return true;
+    if (character.supplies?.draconicBloodline && character.className !== "sorcerer") return true;
     const land = landCircleFor(character);
     if ((character.supplies?.naturalRecoverySpent && !land) || (character.supplies?.landCircle &&
         (!land || !cantripOptions("druid", character.lineage).some(spell => spell.key === land.cantrip) ||

@@ -23,6 +23,7 @@ export function characterTraining(character: Pick<Character, "className" | "line
   })[ancestry];
   const languages = new Set<string>(["Common"]);
   if (native) languages.add(native);
+  if (character.className === "sorcerer" && character.supplies?.draconicBloodline) languages.add("Draconic");
   const tools = new Set<string>();
   if (character.className === "rogue") {
     languages.add("Thieves’ Cant");
@@ -114,10 +115,12 @@ export function skillCheckModifier(
   skill: Skill,
   actor?: Pick<Combatant, "wildShape" | "spellConditions">,
   subject?: SkillCheck["historySubject"],
+  withDragon = false,
 ): number {
   const ability = SKILL_ABILITY[skill];
+  const dragonAffinity = withDragon && ability === "cha" && character.className === "sorcerer" && character.supplies?.draconicBloodline;
   const proficiency = ancestryHistory(character, skill, subject) ? 2 * character.proficiencyBonus : character.skills.includes(skill)
-    ? character.proficiencyBonus * (character.expertise?.includes(skill) ? 2 : 1)
+    ? character.proficiencyBonus * (dragonAffinity || character.expertise?.includes(skill) ? 2 : 1)
     : untrainedCheckBonus(character, ability);
   const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
   return (feebleminded ? -5 : wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) + proficiency -

@@ -800,7 +800,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"], ro
         scene: canSeeQuestion ? decision.scene : undefined,
         skillCheck: pendingCheck && checkingHero ? {
           skill: pendingCheck.check.skill,
-          modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill, undefined, pendingCheck.check.historySubject) +
+          modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill, undefined, pendingCheck.check.historySubject, pendingCheck.check.withDragon) +
             (pendingCheck.check.skill === "stealth" ? passWithoutTraceBonus(play, checkingHero, getCharacters(checkingHero.campaignId)) : 0),
           advantage: pendingCheck.check.advantage,
           disadvantage: pendingCheck.check.disadvantage || (pendingCheck.check.skill === "stealth" &&
@@ -2386,7 +2386,8 @@ async function runTurnChain(
               return "This hero already rolled this skill for the submitted action. Use the recorded result.";
             }
             const historySubject = !changedCircumstances && action.plannedCheck?.historySubject;
-            stagedSkillCheck = { characterId, check: historySubject ? { ...check, historySubject } : check, round: skillRound };
+            const withDragon = !changedCircumstances && action.plannedCheck?.withDragon;
+            stagedSkillCheck = { characterId, check: { ...check, ...(historySubject && { historySubject }), ...(withDragon && { withDragon }) }, round: skillRound };
             return null;
           },
         }),

@@ -203,6 +203,7 @@ import {
   spellRollModifier,
   skillCheckModifier,
   characterTraining,
+  characterArmorClass,
   spellAttackBonus,
   spellAreaOrigins,
   spellAreaTargets,
@@ -2781,6 +2782,44 @@ describe("Jack of All Trades", () => {
     expect(skillCheckModifier({ ...bard, level: 1, proficiencyBonus: 2 }, "perception")).toBe(abilityModifier(bard.abilities.wis));
     const [actor] = startCombat({ characters: [bard], monsters: [], rng: seq(0) }).combatants;
     expect(actor.initiative).toBe(3 + abilityModifier(bard.abilities.dex));
+  });
+});
+
+describe("Draconic Bloodline", () => {
+  it("tracks resilience through level-ups, ability increases and Tough without stacking armor formulas", () => {
+    const base = createCharacterDraft({ name: "Vale", ancestry: "Human", className: "sorcerer", level: 3 });
+    const selection = startingTraining({ ...base, hp: base.hp - 4 }, { startingDraconicBloodline: "silver" });
+    if (!selection.ok) throw Error(selection.error);
+    const hero = { ...character, ...selection.character };
+    expect(hero).toMatchObject({ ac: base.ac + 3, hp: base.hp - 1, maxHp: base.maxHp + 3 });
+    expect(characterTraining(hero).languages).toContain("Draconic");
+    expect(useSupplies(hero, { kind: "draconic-bloodline", revision: 1, dragon: "red" }).ok).toBe(false);
+    const leveled = awardXp(hero, 1800).character;
+    const regular = awardXp(base, 1800).character;
+    expect(leveled.maxHp - regular.maxHp).toBe(4);
+    const con = applyAbilityIncrease(leveled, [{ ability: "con", amount: 2 }]);
+    const tough = applyFeat(leveled, "tough");
+    expect(con).toMatchObject({ ok: true, character: { maxHp: leveled.maxHp + 4 } });
+    expect(tough).toMatchObject({ ok: true, character: { maxHp: leveled.maxHp + 8 } });
+    expect(characterArmorClass({ ...hero, supplies: { ...hero.supplies!, equipment: { ...hero.supplies!.equipment!, armor: "leather_armor" } } }))
+      .toBe(base.ac + 1);
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const actor = combat.combatants[0];
+    expect(actor.ac).toBe(hero.ac);
+    const warded = { ...actor, timedEffects: [{ spell: "mage_armor" as const, sourceId: actor.id, expiresRound: 2, armorClass: hero.ac }] };
+    expect(combatArmorClass(combat, warded)).toBe(hero.ac);
+  });
+
+  it("doubles existing Charisma proficiency when speaking with a dragon and never stacks Expertise", () => {
+    const draft = createCharacterDraft({ name: "Vale", ancestry: "Human", className: "sorcerer", level: 3 });
+    const choice = startingTraining(draft, { startingDraconicBloodline: "black" });
+    if (!choice.ok) throw Error(choice.error);
+    const hero = { ...character, ...choice.character };
+    const dragonCheck = (skill: "persuasion" | "deception" | "arcana") => skillCheckModifier(hero, skill, undefined, undefined, true);
+    expect(dragonCheck("persuasion")).toBe(skillCheckModifier(hero, "persuasion") + hero.proficiencyBonus);
+    expect(dragonCheck("deception")).toBe(skillCheckModifier(hero, "deception"));
+    expect(dragonCheck("arcana")).toBe(skillCheckModifier(hero, "arcana"));
+    expect(skillCheckModifier({ ...hero, expertise: ["persuasion"] }, "persuasion", undefined, undefined, true)).toBe(dragonCheck("persuasion"));
   });
 });
 

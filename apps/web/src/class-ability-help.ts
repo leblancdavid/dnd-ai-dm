@@ -135,6 +135,8 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 18) add("Elusive", "Attack rolls against you can’t have advantage while you aren’t incapacitated.");
       break;
     case "sorcerer":
+      if (character.supplies?.draconicBloodline) add("Draconic Resilience", "Your maximum HP increases by 1 per sorcerer level. When unarmored, your Armor Class is 13 + Dexterity modifier.");
+      if (character.supplies?.draconicBloodline) add("Dragon Ancestor", "You know Draconic and double your proficiency bonus on Charisma checks when interacting with dragons, if the check already uses your proficiency.");
       if (level >= 2) {
         add("Font of Magic", "You have sorcery points equal to your sorcerer level. A long rest restores all spent points.");
         add("Flexible Casting", "As a bonus action in combat, spend sorcery points to create a spell slot of level 1–5, or spend a slot to regain points equal to its level, up to your maximum. Created slots vanish on a long rest.");

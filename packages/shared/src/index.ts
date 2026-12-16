@@ -330,6 +330,7 @@ export type Invocation = z.infer<typeof InvocationSchema>;
 export const LandTerrainSchema = z.enum(["arctic", "coast", "desert", "forest", "grassland", "mountain", "swamp", "underdark"]);
 export type LandTerrain = z.infer<typeof LandTerrainSchema>;
 export const CharacterSuppliesSchema = z.object({
+  draconicBloodline: DragonAncestrySchema.optional(),
   landCircle: z.object({ terrain: LandTerrainSchema, cantrip: SpellKeySchema }).optional(),
   naturalRecoverySpent: z.literal(true).optional(),
   invocations: z.object({
@@ -420,6 +421,8 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("fiend-patron"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("land-circle"), revision: CharacterSuppliesSchema.shape.revision,
     terrain: LandTerrainSchema, cantrip: SpellKeySchema }),
+  z.object({ kind: z.literal("draconic-bloodline"), revision: CharacterSuppliesSchema.shape.revision,
+    dragon: DragonAncestrySchema }),
   z.object({ kind: z.literal("invocation"), revision: CharacterSuppliesSchema.shape.revision,
     invocation: InvocationSchema, replace: InvocationSchema.optional() }),
   z.object({ kind: z.literal("fiend-resistance"), revision: CharacterSuppliesSchema.shape.revision, damageType: DamageTypeSchema }),
@@ -2161,6 +2164,7 @@ export const NewCharacterSchema = z.object({
   startingLoadout: z.string().min(1).max(32).optional(),
   startingStyle: FightingStyleSchema.optional(),
   startingPath: z.enum([...MartialArchetypeSchema.options, "life"]).optional(),
+  startingDraconicBloodline: DragonAncestrySchema.optional(),
   startingMultiattack: HunterMultiattackSchema.optional(),
   startingDefensiveTactics: DefensiveTacticsSchema.optional(),
   startingSuperiorDefense: SuperiorDefenseSchema.optional(),

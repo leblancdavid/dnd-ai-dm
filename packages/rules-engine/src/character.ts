@@ -1,4 +1,4 @@
-import { SKILLS, type Ability, type Character, type ChooseMartialTrainingInput, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
+import { SKILLS, type Ability, type Character, type ChooseMartialTrainingInput, type ClassName, type CharacterSupplies, type Combatant, type DamageType, type DragonAncestry, type Equipment, type FeatKey, type GearKey, type Lineage, type Skill, type SpellKey } from "@dnd/shared";
 import { abilityModifier, parseDice, proficiencyBonus, rollDice, type Rng, defaultRng } from "./dice";
 import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells, prepareCapFor, selectableSpellsFor } from "./spells";
@@ -543,6 +543,7 @@ export function maxHpFor(
   level: number,
   feats: FeatKey[] = [],
   lineage?: Lineage,
+  draconicBloodline?: DragonAncestry,
 ): number {
   const conMod = abilityModifier(abilities.con);
   const safeLevel = Math.max(1, Math.floor(level));
@@ -553,6 +554,7 @@ export function maxHpFor(
       conMod +
       (safeLevel - 1) * gainPerLevel +
       featHpBonus(feats, safeLevel) +
+      (preset.key === "sorcerer" && draconicBloodline ? safeLevel : 0) +
       (lineage ? LINEAGES[lineage.key].hpPerLevel ?? 0 : 0) * safeLevel,
   );
 }
@@ -593,6 +595,7 @@ export function applyLevel<T extends LevelableCharacter>(
     targetLevel,
     character.feats ?? [],
     character.lineage,
+    character.supplies?.draconicBloodline,
   ));
   const { maxHp } = health;
   const gained = Math.max(0, maxHp - character.maxHp);
@@ -682,6 +685,9 @@ export function characterArmorClass(character: Pick<Character, "className" | "ab
   const preset = CLASS_PRESETS[character.className];
   const { abilities, lineage } = character;
   const equipment = character.supplies?.equipment;
+  if (character.className === "sorcerer" && character.supplies?.draconicBloodline && !equipment?.armor) {
+    return 13 + abilityModifier(abilities.dex) + (equipment?.shield ? 2 : 0);
+  }
   if (equipment?.startingKit && !equipment.armor && !preset.armor.addCon && !preset.armor.addWis) {
     return 10 + abilityModifier(abilities.dex) + (equipment.shield ? 2 : 0);
   }
@@ -739,9 +745,26 @@ function withStarterSpells(draft: CharacterDraft): CharacterDraft {
   return { ...draft, preparedSpells: [...ranked].slice(0, prepareCapFor(draft)) };
 }
 
+export function chooseDraconicBloodline<T extends CharacterDraft>(character: T, dragon: DragonAncestry) {
+  const supplies = characterSupplies(character);
+  if (character.className !== "sorcerer" || supplies.draconicBloodline) {
+    return { ok: false as const, error: "Choose a Draconic Bloodline once as a sorcerer." };
+  }
+  const trained = { ...character, supplies: { ...supplies, draconicBloodline: dragon, revision: supplies.revision + 1 } };
+  const normal = character.maxHp + (supplies.exhaustionHpLoss ?? 0) - (supplies.heroesFeast?.extraHp ?? 0);
+  const health = progressionHp(trained, normal + character.level);
+  const hp = character.hp > 0 ? character.hp + health.maxHp - character.maxHp : 0;
+  return { ok: true as const, character: { ...trained, ...health, hp, ac: characterArmorClass(trained) } };
+}
+
 export function startingTraining(draft: CharacterDraft, input: Pick<NewCharacterInput,
-  "startingPath" | "startingStyle" | "startingMultiattack" | "startingDefensiveTactics" | "startingSuperiorDefense">) {
-  const { startingPath, startingStyle, startingMultiattack, startingDefensiveTactics, startingSuperiorDefense } = input;
+  "startingPath" | "startingStyle" | "startingMultiattack" | "startingDefensiveTactics" | "startingSuperiorDefense" | "startingDraconicBloodline">) {
+  const { startingPath, startingStyle, startingMultiattack, startingDefensiveTactics, startingSuperiorDefense, startingDraconicBloodline } = input;
+  if (startingDraconicBloodline) {
+    const result = chooseDraconicBloodline(draft, startingDraconicBloodline);
+    if (!result.ok) return result;
+    draft = result.character;
+  }
   if (startingPath === "life") {
     if (!canChooseLifeDomain(draft)) return { ok: false as const, error: "Only clerics can choose the Life Domain." };
     draft = withStarterSpells({ ...draft, divineDomain: startingPath });
@@ -1005,7 +1028,8 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
   }
 
   const preset = CLASS_PRESETS[character.className];
-  const health = progressionHp(character, maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage));
+  const health = progressionHp(character, maxHpFor(preset, abilities, character.level, character.feats ?? [], character.lineage,
+    character.supplies?.draconicBloodline));
   const { maxHp } = health;
   const gained = Math.max(0, maxHp - character.maxHp);
 
@@ -1097,7 +1121,8 @@ export function applyFeat<T extends FeatTaker>(
 
   const feats = [...ownedFeats, featKey];
   const preset = CLASS_PRESETS[character.className];
-  const health = progressionHp(character, maxHpFor(preset, character.abilities, character.level, feats, character.lineage));
+  const health = progressionHp(character, maxHpFor(preset, character.abilities, character.level, feats, character.lineage,
+    character.supplies?.draconicBloodline));
   const { maxHp } = health;
   const gained = Math.max(0, maxHp - character.maxHp);
 

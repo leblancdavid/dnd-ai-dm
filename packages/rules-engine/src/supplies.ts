@@ -1,5 +1,5 @@
 import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
-import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
+import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, chooseDraconicBloodline, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { alwaysPreparedSpells, arcanumOptions, cantripOptions, characterSpells, landCircleFor, mysticArcanumSpells,
   normalizePreparedSpells, restoreSpellSlots, SPELLS, spellSlotsFor, validSpellbook } from "./spells";
@@ -106,6 +106,11 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (input.revision !== supplies.revision) return { ok: false as const, error: "Supplies changed. Try again from the updated sheet." };
   if (character.hp === 0) return { ok: false as const, error: "A hero at 0 HP cannot use supplies." };
   if (input.kind === "trade") return trade(character, input);
+  if (input.kind === "draconic-bloodline") {
+    const trained = chooseDraconicBloodline(character, input.dragon);
+    if (!trained.ok) return trained;
+    return { ok: true as const, target: trained.character, roll: null, action: `chooses a ${input.dragon} dragon ancestor` };
+  }
   if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
   if (input.kind === "land-circle") {

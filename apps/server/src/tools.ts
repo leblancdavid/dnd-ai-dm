@@ -412,7 +412,7 @@ export function resolveSkillCheck(
 ) {
   const { skill, dc: baseDc, reason, advantage, disadvantage } = input;
   const lore = ancestryHistory(character, skill, input.historySubject);
-  const modifier = skillCheckModifier(character, skill, combatant ?? undefined, input.historySubject) + (skill === "stealth" ? stealthWard : 0);
+  const modifier = skillCheckModifier(character, skill, combatant ?? undefined, input.historySubject, input.withDragon) + (skill === "stealth" ? stealthWard : 0);
   const dc = heroDifficultyClass(baseDc, difficulty);
    const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced,
     disadvantage || (!combatant && (Boolean(character.supplies?.exhaustion) || loadDisadvantage(encumbrancePenalty(character) === 20, SKILL_ABILITY[skill]))) ||

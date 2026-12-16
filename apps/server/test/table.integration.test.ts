@@ -347,6 +347,44 @@ it("validates class and level before saving a combat-ready kit, style and subcla
   assert.equal(hero.ac, 19);
 });
 
+it("applies a deferred Draconic Bloodline once, including after restoring the character", async () => {
+  const host = (await api("POST", "/api/campaigns", {
+    body: { setting: "A dragon's court", tone: "heroic", levelRange: { min: 3, max: 3 } },
+  })).body as SessionResponse;
+  const { token } = (await api("POST", "/api/join", {
+    body: { code: host.state.campaign.joinCode, name: "Vale" },
+  })).body as SessionResponse;
+  const create = (choices: object) => api("POST", "/api/table/characters", {
+    token, body: { name: "Vale", ancestry: "Human", className: "sorcerer", ...choices },
+  });
+  assert.equal((await create({ className: "wizard", startingDraconicBloodline: "red" })).status, 400);
+  const created = await create({});
+  assert.equal(created.status, 200);
+  const hero = created.body as Character;
+  await startSession(host.token);
+  const choose = (owner: string, revision: number) => api("POST", `/api/table/characters/${hero.id}/supplies`, {
+    token: owner, body: { kind: "draconic-bloodline", dragon: "gold", revision },
+  });
+  const selected = await choose(token, characterSupplies(hero).revision);
+  assert.equal(selected.status, 200);
+  const trained = selected.body as Character;
+  assert.equal(trained.maxHp, hero.maxHp + 3);
+  assert.equal(trained.ac, hero.ac + 3);
+  assert.equal((await choose(token, characterSupplies(trained).revision)).status, 409);
+  const { resolveSkillCheck } = await import("../src/tools");
+  const social = { skill: "persuasion", dc: 15, reason: "Negotiate with the dragon" } as const;
+  assert.equal(resolveSkillCheck(trained, { ...social, withDragon: true }).modifier,
+    resolveSkillCheck(trained, social).modifier + trained.proficiencyBonus);
+  const backup = await api("GET", "/api/table/export", { token: host.token });
+  const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+  assert.equal(imported.status, 201);
+  const copy = (imported.body as SessionResponse).state.characters[0];
+  assert.equal(copy.supplies?.draconicBloodline, "gold");
+  assert.equal(copy.hp, trained.hp);
+  assert.equal(copy.maxHp, trained.maxHp);
+  assert.equal(copy.ac, trained.ac);
+});
+
 it("validates and restores ancestry and class choices for a new SRD character", async () => {
   const created = await api("POST", "/api/campaigns", {
     body: { name: "The Moonlit Archive", setting: "a forest city", tone: "hopeful" },

@@ -53,6 +53,7 @@ import { mod, signed } from "../format";
 import { CharacterProfileDetails, CharacterProfileFields } from "./CharacterProfile";
 import { CharacterGenderField } from "./CharacterGenderField";
 import { SpellHelp } from "./RuleHelp";
+import { DraconicBloodlineField } from "./DraconicBloodlineChoices";
 import { characterClassAbilityHelp } from "../class-ability-help";
 
 const HALF_ELF_ABILITIES = ["str", "dex", "con", "int", "wis"] as const;
@@ -106,6 +107,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [startingLoadout, setStartingLoadout] = useState("");
   const [style, setStyle] = useState<FightingStyle>();
   const [takePath, setTakePath] = useState(false);
+  const [bloodline, setBloodline] = useState<NewCharacterInput["startingDraconicBloodline"]>();
   const [multiattack, setMultiattack] = useState<NewCharacterInput["startingMultiattack"]>();
   const [tactics, setTactics] = useState<NewCharacterInput["startingDefensiveTactics"]>();
   const [defense, setDefense] = useState<NewCharacterInput["startingSuperiorDefense"]>();
@@ -165,6 +167,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     startingLoadout: quick ? undefined : startingLoadout || undefined,
     startingStyle: !quick && style && styles.includes(style) ? style : undefined,
     startingPath: !quick && takePath ? path?.key : undefined,
+    startingDraconicBloodline: !quick && className === "sorcerer" ? bloodline : undefined,
     startingDefensiveTactics: hunter && level >= 7 ? tactics : undefined,
     startingMultiattack: hunter && level >= 11 ? multiattack : undefined,
     startingSuperiorDefense: hunter && level >= 15 ? defense : undefined,
@@ -201,6 +204,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     setStartingLoadout("");
     setStyle(undefined);
     setTakePath(false);
+    setBloodline(undefined);
     setMultiattack(undefined);
     setTactics(undefined);
     setDefense(undefined);
@@ -543,6 +547,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
             <option value={path.key}>{path.label}</option>
           </select>
         </label>}
+        {!quick && className === "sorcerer" && <DraconicBloodlineField dragon={bloodline} onChange={setBloodline} />}
         {hunter && level >= 7 && <label className="field">
           <span>Defensive Tactics (permanent)</span>
           <select value={tactics ?? ""} onChange={event => setTactics(event.target.value === "steel_will" ? "steel_will" : event.target.value === "escape_the_horde" ? "escape_the_horde" : undefined)}>
