@@ -5,6 +5,7 @@ import {
 import { characterSpells } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
+import { availableRoutes, openAction, settledPuzzles } from "./story-state";
 
 type Progress = CampaignPlayView["progress"];
 
@@ -19,11 +20,10 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     : id === progress.currentAreaId);
   const quest = quests.find(({ id, status }) => id === progress.pinnedQuestId && status === "active")
     ?? quests.find(({ status }) => status === "active");
-  const recalled = memory && recallScene(memory, viewpoint(plan, progress.currentAreaId, party, scene));
-  const resolved = [...new Set([
-    ...exploration.filter(({ kind }) => kind === "puzzle").map(({ index }) => index),
-    ...memory?.puzzles.filter(({ outcome }) => outcome).map(({ index }) => index) ?? [],
-  ])];
+  const view = viewpoint(plan, progress.currentAreaId, party, scene);
+  const recalled = memory && recallScene(memory, view);
+  const resolved = [...settledPuzzles(memory, progress)];
+  const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
   const puzzles = plan.preparation?.puzzles.flatMap((puzzle, index) =>
     puzzle.areaId === area?.id && !resolved.includes(index) ? [{ index, title: puzzle.title }] : []);
   if (recalled) {
@@ -39,6 +39,19 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         ? "Won. Carry the victory forward. Do not start it again."
         : "Not won. No successful ending yet. Failure or abandonment remains possible.",
       remembered: recalled,
+      currentFacts: memory?.world?.slice(0, 12).map(({ subject, quote, witnesses }) => ({ subject, quote, known: visible(witnesses) })),
+      people: memory?.relationships?.filter(({ npc, facet }) => plan.npcs[npc]?.areaId === area?.id ||
+        ["availability", "location", "promise"].includes(facet)).slice(0, 12)
+        .map(({ witnesses, ...entry }) => ({ ...entry, known: visible(witnesses) })),
+      mechanisms: memory?.mechanisms?.filter(({ index }) => plan.preparation?.puzzles[index]?.areaId === area?.id),
+      due: memory?.developments?.flatMap(({ index, shown }) => {
+        const change = plan.preparation?.developments?.[index];
+        return !shown && change?.areaId === area?.id ? [{ index, change: change?.change, npc: change?.npc }] : [];
+      }),
+      outstanding: memory?.actions?.filter((action) => openAction(action) && view.witnesses.includes(action.playerId) &&
+        (action.location === view.location || action.status === "interrupted")).slice(0, 12),
+      eligibleEndings: availableRoutes(plan, memory, storyStages ?? [], progress)?.map((route) =>
+        ({ index: plan.mainStory.climax?.routes?.indexOf(route), ...route })),
       journal: quest && { title: quest.title, lastUpdate: quest.updates?.at(-1)?.text },
       milestone: act && { index, stage: storyStages?.[index], objective: act.objective,
         evidenceSource: !storyStages?.[index] || storyStages[index] === "lead" ? act.clue?.discovery : undefined },
@@ -78,6 +91,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
     sideStories: plan.sideStories.filter(({ areaId }) => focus.has(areaId)),
     preparation: prep && {
       ...prep,
+      developments: undefined,
       puzzles: prep.puzzles.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
       traps: prep.traps.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
       rewards: prep.rewards.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
@@ -92,10 +106,11 @@ export function roundBrief(
   party: Character[],
 ) {
   return JSON.stringify({
-    actions: actions.map((action) => {
+    actions: actions.map((action, index) => {
       const checks = recordedChecks.filter(({ playerId }) => playerId === action.playerId);
       const planned = action.plannedCheck;
       return {
+        index,
         ...action,
         hero: party.find(({ id }) => id === action.characterId)?.name,
         recordedChecks: checks.map(({ summary }) => summary),

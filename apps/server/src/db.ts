@@ -1,4 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
+import { advanceDevelopments } from "./story-state";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -409,7 +410,9 @@ export function getCampaignPlay(id: string): CampaignPlay {
 export function saveCampaignPlay(id: string, play: CampaignPlay): void {
   const write = () => {
     if (play.progress) {
-      const before = getCampaignPlay(id).progress;
+      const previous = getCampaignPlay(id);
+      const before = previous.progress;
+      if (previous.session.storyRun === play.session.storyRun) advanceDevelopments(play, before);
       const now = play.progress.elapsedMinutes + (play.progress.activityMinutes ?? 0);
       if (before && now > before.elapsedMinutes + (before.activityMinutes ?? 0)) {
         for (const hero of getCharacters(id)) {

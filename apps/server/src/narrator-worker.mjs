@@ -30,8 +30,10 @@ parentPort.on("message", async ({ text, voice }) => {
     model ??= await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
       dtype: "q8", device: "cpu",
     });
-    const audio = await model.generate(text, { voice });
-    const pause = /[.!?][”"]$/.test(text) ? 0.16 : /[!?…]$/.test(text) ? 0.1 : 0;
+    // A small change in cadence separates quoted speech without switching narrators.
+    const dialogue = /^[“"]/.test(text.trim());
+    const audio = await model.generate(text, { voice, speed: dialogue ? 0.96 : 1 });
+    const pause = /[.!?][”"]$/.test(text) ? 0.24 : /[!?…]$/.test(text) ? 0.16 : /\.$/.test(text) ? 0.09 : 0;
     const samples = pause ? new Float32Array(audio.audio.length + Math.round(audio.sampling_rate * pause)) : audio.audio;
     if (pause) samples.set(audio.audio);
     const wav = pcmWav(samples, audio.sampling_rate);

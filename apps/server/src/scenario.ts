@@ -63,6 +63,13 @@ function preparePlan(input: CampaignBrief, scenario: Scenario) {
   if (input.length === "one-off" && !plan.mainStory.climax?.requiredBattle) {
     throw new Error("Fill mainStory.climax.requiredBattle for a one-off: describe the opposition, leverage, and escalation.");
   }
+  if (plan.preparation?.puzzles.some(({ mechanics }) => !mechanics?.steps?.length)) {
+    throw new Error("Supply mechanics.steps in order for every puzzle.");
+  }
+  if (!plan.preparation?.developments?.length || (plan.mainStory.climax?.routes?.length ?? 0) < 2 ||
+      !plan.mainStory.climax?.routes?.some((route) => route.blockedByEvent === undefined && route.puzzle === undefined)) {
+    throw new Error("Supply background developments and two ending routes, including one independent of optional puzzles or expired events.");
+  }
   if (input.oneOffHours === 1 && plan.oneOffRoute?.[0].kind !== "investigation") {
     throw new Error("Prepare the one-hour route in order: investigation (an exploration encounter), puzzle, then climax combat.");
   }
@@ -131,6 +138,9 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Use encounter aftermath and detourGuidance to prepare observable escalations when time passes or players pursue another goal. Establish what different people stand to lose and have them act on their priorities. Give the party at least two viable plans with different costs or benefits; avoid a single obviously safe answer that NPCs carry out for them. Make endings reachable without completing routine work, side quests, or optional puzzles.",
     "If winning the climax only clears the way to make a consequential choice, state what remains unsettled and where players make that choice. In the payoff and endings, prepare both the immediate result of the heroes' actions and a later scene that shows what that result means for someone or someplace from earlier play. Pay off the original stakes, including the cost of a mixed result or failure. Give substantial side quests a smaller version of that closure. Leave the heroes' future choices open.",
     "Use stable, unique area IDs and connected two-way routes. All area references must exist. Establish environmental constraints, NPC motives, optional side quests and their outcomes, and triggers and aftermath for encounters.",
+    "In mechanics, give each puzzle a fixed rule, steps (1–4 ordered, observable actions needed for the standard solution), plausible misconception, safe distinguishing test, partial feedback, alternate solution and bypass cost. Keep each field to a short clause.",
+    "Supply 2-4 preparation.developments: observable background changes triggered by departure from areaId, return to it, a settled puzzle (puzzle index), or a previously signaled deadline in elapsed campaign minutes (minutes). Never punish mere conversation. Use stable subject names. Optional preventedByPuzzle cancels the change if solved first. Use zero-based indices throughout.",
+    "In climax.routes prepare at least two approaches and consequences. Only specify a discovery (milestone index), puzzle (solved or bypassed), or blockedByEvent (development index) where logically necessary. Leave a viable alternate route without optional requirements. All still require any requiredBattle.",
     "For every area, fill atmosphere with two contrasting sensory details grounded in local life. For every NPC, fill portrayal with a distinct speech pattern, a visible habit, what they actually know, and a specific kindness or setback that could change how they treat the heroes later. In encounter aftermath, give a later callback to a player choice. For unusual area or NPC names add pronunciation using plain English sound-alike syllables for the whole name. Leave ordinary names alone.",
     "Prepare every playable area's first visit. In description, give a brief, spoiler-free impression from the point of arrival. In discovery, give at least two distinct things the heroes can engage with from that initial view, such as a local with something to say, a job in progress, or a feature they can examine. Say what different approaches reveal about the place, its people, or the adventure. Tie each discovery to a source, action, or observable development. Let independent discoveries happen in either order. Leave room for a few meaningful decisions in substantial locations; keep small stops brief and let a direct approach earn an early answer.",
     "Vary the pace across the campaign. Most arrivals should offer time to get oriented and choose how to engage. Where it fits the tone, prepare occasional sudden events, including noncombat changes. Give each a concrete trigger and first observable sign: crossing a threatened threshold, approaching without noticing a concealed danger, or a prepared event caused by something already in motion. Say when scouting, inquiry, or caution could reveal the danger or change what happens. Do not make surprise the default payoff for entering a new location.",
@@ -200,7 +210,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
           // The campaign schema has optional fields. Validate the returned draft locally.
           providerOptions: { openai: { strictJsonSchema: false } },
           temperature: 0.7,
-          maxOutputTokens: 12_000,
+          maxOutputTokens: 16_000,
           system,
           prompt,
         })).object;

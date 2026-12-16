@@ -75,6 +75,13 @@ const skillChallenges = z.array(z.object({
 const milestone = z.object({ areaId: key, objective: detail, skillChallenges: skillChallenges.optional() });
 const clue = z.object({ revelation: detail, discovery: detail, fallback: detail });
 const climax = z.object({
+  // Any one route suffices. Empty requirements allow a direct approach.
+  routes: z.array(z.object({
+    approach: detail, consequence: detail,
+    discovery: z.number().int().min(0).max(11).optional(),
+    puzzle: z.number().int().min(0).max(7).optional(),
+    blockedByEvent: z.number().int().min(0).max(7).optional(),
+  })).min(1).max(4).optional(),
   encounterIndex: z.number().int().min(0).max(15).describe("Zero-based index of the final act's main-story combat encounter."),
   decision: detail.describe("What the revelation lets the heroes decide, with meaningful trade-offs."),
   payoff: detail.describe("What the heroes can see afterward that shows how their choices changed the outcome."),
@@ -100,6 +107,11 @@ const encounterPrep = z.object({
 });
 const puzzle = z.object({
   areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
+  mechanics: z.object({
+    steps: z.array(z.string().trim().min(1).max(140)).min(1).max(4).optional(),
+    rule: detail, misconception: detail, distinguishingTest: detail, partialFeedback: detail,
+    alternative: detail, bypassCost: detail,
+  }),
   hints: z.object({
     notice: z.string().trim().min(1).max(200).describe("A gentle nudge toward an observable detail."),
     compare: z.string().trim().min(1).max(200).describe("A stronger hint linking two clues without giving the answer."),
@@ -107,7 +119,15 @@ const puzzle = z.object({
 });
 const preparation = z.object({
   history: z.array(z.object({ event: detail, presentDayImpact: detail })).min(1).max(8),
-  puzzles: z.array(puzzle.partial({ hints: true })).min(1).max(8),
+  puzzles: z.array(puzzle.partial({ hints: true, mechanics: true })).min(1).max(8),
+  developments: z.array(z.object({
+    areaId: key, subject: key, change: z.string().trim().min(1).max(400),
+    trigger: z.enum(["elapsed", "departure", "puzzle", "return"]),
+    minutes: z.number().int().min(1).max(525600).optional(),
+    puzzle: z.number().int().min(0).max(7).optional(),
+    preventedByPuzzle: z.number().int().min(0).max(7).optional(),
+    npc: z.number().int().min(0).max(15).optional(),
+  })).max(8).optional(),
   traps: z.array(z.object({
     areaId: key, title: detail, warning: detail, trigger: detail, bypass: detail, consequence: detail,
   })).min(1).max(8),
@@ -194,6 +214,22 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
     issue("levelRange", "One-off campaigns require a single character level.");
   }
   if (areaIds.size !== plan.areas.length) issue("areas", "Area IDs must be unique.");
+  const events = plan.preparation?.developments ?? [];
+  for (const [i, event] of events.entries()) {
+    if (!areaIds.has(event.areaId) || (event.trigger === "elapsed" && !event.minutes) ||
+        (event.trigger === "puzzle" && event.puzzle === undefined) ||
+        [event.puzzle, event.preventedByPuzzle].some((n) => n !== undefined && !plan.preparation?.puzzles[n]) ||
+        (event.npc !== undefined && !plan.npcs[event.npc])) {
+      issue(["preparation", "developments", i], "Use a known area, NPC and puzzle, and supply the trigger's minutes or puzzle index.");
+    }
+  }
+  for (const [i, route] of (plan.mainStory.climax?.routes ?? []).entries()) {
+    if ((route.discovery !== undefined && !plan.mainStory.milestones[route.discovery]) ||
+        (route.puzzle !== undefined && !plan.preparation?.puzzles[route.puzzle]) ||
+        (route.blockedByEvent !== undefined && !events[route.blockedByEvent])) {
+      issue(["mainStory", "climax", "routes", i], "Use existing zero-based milestone, puzzle and development indices.");
+    }
+  }
   if (!areaIds.has(plan.openingAreaId)) issue("openingAreaId", "Opening area is missing.");
   for (const [path, locations] of [
     ["milestones", plan.mainStory.milestones],
@@ -377,17 +413,19 @@ const DecisionFollowSchema = z.object({
 
 const SkillCheckRoundSchema = z.object({
   actions: z.array(z.object({
+    actionId: key.optional(),
     playerId: key,
     text: z.string().min(1).max(2000),
     plannedCheck: PlannedSkillCheckSchema.nullable().optional(),
   })).min(1),
-  results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string() })),
+  results: z.array(z.object({ playerId: key, skill: SkillSchema, summary: z.string(), success: z.boolean().optional() })),
   party: z.boolean(),
   followers: z.array(DecisionFollowSchema).optional(),
 });
 export type SkillCheckRound = z.infer<typeof SkillCheckRoundSchema>;
 
 const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
+  purpose: key.optional(),
   id: key,
   automatic: z.literal(true).optional(),
   targeted: z.literal(true).optional(),
@@ -605,6 +643,7 @@ export const STORY_STAGE_PERCENT: Record<StoryStage, number> = {
 };
 const StoryCheckpointSchema = z.object({ index: entryIndex, stage: StoryStageSchema });
 export const RecordStoryCheckpointSchema = StoryCheckpointSchema.extend({
+  route: entryIndex.optional().describe("Original climax.routes index of the chosen successful ending."),
   text: QuestUpdateSchema.shape.text,
   epilogue: QuestUpdateSchema.shape.text.optional()
     .describe("For final resolution only: quote a sentence from the separate closing paragraph showing what happens afterward."),
@@ -1287,7 +1326,23 @@ export function explorationSource(plan: CampaignPlan | null | undefined, kind: E
 
 // Server-only notes. Quotes are scoped to the seats that witnessed them.
 const memoryLine = z.string().trim().min(1).max(400);
+export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "deferred", "interrupted"]);
+export const NpcFacetSchema = z.enum(["attitude", "promise", "knowledge", "grievance", "favor", "location", "objective", "availability"]);
 const narrativeMemory = z.object({
+  actions: z.array(z.object({
+    actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine,
+    status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
+  })).max(128).optional(),
+  world: z.array(z.object({
+    subject: key, quote: memoryLine, witnesses: z.array(key), history: z.array(memoryLine).max(4),
+  })).max(64).optional(),
+  relationships: z.array(z.object({
+    npc: entryIndex, facet: NpcFacetSchema, hero: key.optional(), quote: memoryLine, witnesses: z.array(key),
+  })).max(96).optional(),
+  developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
+  pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),
+  mechanisms: z.array(z.object({ index: entryIndex, progress: memoryLine, completedSteps: z.number().int().min(0).max(4).optional(),
+    cost: memoryLine.optional(), outcome: z.enum(["solved", "bypassed"]).optional() })).max(8).optional(),
   scenes: z.array(z.object({
     location: z.string().min(1).max(400), witnesses: z.array(key),
     goal: memoryLine.optional(), danger: memoryLine.optional(),
@@ -1424,6 +1479,7 @@ export function campaignEntryLevel(play: CampaignPlay, progress = campaignProgre
 }
 
 export type CampaignPlayView = {
+  reminder?: string[];
   ruleset: typeof RULESET;
   length: CampaignPlan["length"] | null;
   conclusion?: ReturnType<typeof campaignConclusion>;

@@ -41,6 +41,7 @@ import { npcNameCandidates } from "./npc-names";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { sceneBlueprint, turnBrief, turnTools } from "./turn-brief";
+import { outcomesSchema, type StoryUpdate } from "./story-memory";
 
 export interface DmTurnResult {
   text: string;
@@ -94,10 +95,13 @@ export async function runDmTurn(args: SkillActions & {
   scene?: PartyScenes[number];
   characterKnowledge?: CampaignPlay["characterKnowledge"];
   recordCharacterKnowledge?: (fact: string, characterIds: string[]) => string[];
+  recordOutcomes?: (entries: NonNullable<StoryUpdate["outcomes"]>) => string | null;
   recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
-  recordStoryCheckpoint?: (index: number, stage: StoryStage, questStatus: FinalQuestStatus) => { ok: true } | { ok: false; error: string };
+  recordStoryCheckpoint?: (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number) => { ok: true } | { ok: false; error: string };
   onEvent: (event: DmEvent) => void;
   onScene?: (description: string) => void;
+  onRequest?: () => void;
+  onRejectedEnding?: () => void;
 }): Promise<DmTurnResult> {
   if (env.mock) return mockTurn(args);
 
@@ -106,6 +110,16 @@ export async function runDmTurn(args: SkillActions & {
   const offeredTools = turnTools(args.tools as Record<string, unknown>, !!context.combat?.active, context.party, args.progress);
   const tools = {
     ...(args.aftermath ? { ask_player: offeredTools.ask_player } : offeredTools),
+    ...(args.recordOutcomes && {
+      record_outcomes: tool({
+        description: "Only when no next question is due or repairing omissions. Attribute the narrated outcomes by action index. Otherwise batch in ask_player.story.outcomes.",
+        inputSchema: z.object({ outcomes: outcomesSchema.min(1) }),
+        execute: async ({ outcomes }) => {
+          const error = args.recordOutcomes!(outcomes);
+          return error ? { ok: false, error } : { ok: true };
+        },
+      }),
+    }),
     ...(args.plan && offeredTools.start_combat && !args.aftermath ? {
       consult_scene: tool({
         description: "Private lookup for a detour to an area whose preparation is abbreviated. Does not move heroes or reveal anything.",
@@ -160,13 +174,16 @@ export async function runDmTurn(args: SkillActions & {
       record_story_checkpoint: tool({
         description: "Advance a main-story act using its zero-based milestone index and a short excerpt from the public outcome just narrated. For the final act's resolution, also quote the narrated epilogue and record whether the starting quest was completed or failed.",
         inputSchema: RecordStoryCheckpointSchema,
-        execute: async ({ index, stage, text: excerpt, epilogue, questStatus }) => {
+        execute: async ({ index, stage, text: excerpt, epilogue, questStatus, route }) => {
           const note = storyNarration(excerpt).join(" ");
           const narration = storyNarrationParts(text);
+          const finalResolution = stage === "resolved" && index === (args.plan?.mainStory.milestones.length ?? 0) - 1;
+          if (finalResolution && (questStatus || epilogue || (note && narration.some((part) => part.text.includes(note))))) {
+            args.onRejectedEnding?.();
+          }
           if (!note || !narration.map((part) => part.text).join(" ").includes(note)) {
             return { ok: false, error: "Use an excerpt from the public story already narrated this turn." };
           }
-          const finalResolution = stage === "resolved" && index === (args.plan?.mainStory.milestones.length ?? 0) - 1;
           if (finalResolution) {
             const closingParagraph = narration.at(-1)?.paragraph;
             const outcome = narration.filter((part) => part.paragraph !== closingParagraph).map((part) => part.text).join(" ");
@@ -176,7 +193,7 @@ export async function runDmTurn(args: SkillActions & {
               return { ok: false, error: "Narrate the outcome, then a separate closing paragraph about what happens afterward. Quote the outcome in text and the closing paragraph in epilogue." };
             }
           }
-          const result = recordStoryCheckpoint(index, stage, questStatus);
+          const result = recordStoryCheckpoint(index, stage, questStatus, route);
           return { ...result, concluded: result.ok && finalResolution && Boolean(questStatus) };
         },
       }),
@@ -220,6 +237,7 @@ export async function runDmTurn(args: SkillActions & {
       party: context.party,
       combat: context.combat,
       castingAvailable: !args.aftermath && !!offeredTools.cast_spell,
+      narrativeOnly: args.aftermath !== undefined || (!offeredTools.roll_dice && !offeredTools.start_combat),
       activeSpells: args.progress?.explorationSpells?.map(({ spell }) => spell),
       storyDetail: args.storyDetail,
       storyLanguage: args.storyLanguage,
@@ -255,24 +273,26 @@ export async function runDmTurn(args: SkillActions & {
       : "",
     recordQuestUpdate ? [
       "## Quest journal",
-       "After narrating a meaningful discovery, actionable lead, completed step, or settled outcome for an active quest, use record_quest_update with the quest ID above. Do this as progress happens, even within a single act or one-off. Include setbacks if they change what the party knows or can do next.",
-      "Use one or two self-contained sentences from the public outcome as the excerpt. Make the relevant fact clear in the narration first. Record only what was actually revealed or accomplished in play; preserve uncertainty in rumors. Skip routine actions, pending rolls, repeated facts, private information and future plans. Call record_quest_update after narrating the outcome and before calling ask_player.",
+       "After narrating a meaningful discovery, setback or settled step for an active quest, use ask_player.story.journal or, without a decision, record_quest_update. Quote a self-contained public sentence and use the quest ID above. Preserve uncertainty; skip routine actions, pending rolls, repeats, private information and future plans.",
     ].join("\n") : "",
     recordStoryCheckpoint ? [
       "## Main-story checkpoints",
-      "After narrating a concrete advance in a prepared milestone, call record_story_checkpoint before ask_player. The storyStages above are indexed in the same order as mainStory.milestones. Record only a stage beyond what's already recorded for that act:",
+      "After narrating a concrete advance use ask_player.story.milestone, or record_story_checkpoint without a decision. The storyStages above follow mainStory.milestones. Only advance beyond the recorded stage:",
       "lead: the party has acted on a concrete lead toward the act's objective. discovery: the pivotal clue or an equivalent breakthrough is established. climax: the party has reached the act's decisive confrontation or choice. resolved: the objective's outcome has been settled in play, including an alternate or failed ending.",
        "For the final act, give the outcome room to land. First show the immediate result and weave in a brief account of how the heroes' key actions led to it. Tie the result back to the original stakes: show what they restored, prevented, or lost. If a fight only cleared the way for a consequential choice, hand that choice back before closing. If the objective was already settled, give the payoff without reopening it.",
        "Then narrate a short epilogue in a separate closing paragraph. Mark the passage of time and return to a person, place, or promise from earlier play. Show a concrete consequence of the outcome in their life. When it fits, pay off both the public stakes and a personal thread. Close on an image, action, or line of dialogue that feels earned. Leave the heroes' futures and unresolved conditions as established; avoid a new hook.",
-       "After the epilogue, call record_story_checkpoint with stage resolved, questStatus completed or failed, text quoted from the outcome, and epilogue quoted from the closing paragraph. Leave status labels out of the story and end without ask_player. Do not advance for elapsed time, routine turns, pending checks, or attempted actions with unknown outcomes.",
+       "After the epilogue, call record_story_checkpoint with stage resolved, questStatus completed or failed, text quoted from the outcome, and epilogue quoted from the closing paragraph. For success include the original index of the chosen eligibleEndings route if present. Leave status labels out of the story and end without ask_player. Do not advance for elapsed time, routine turns, pending checks, or attempted actions with unknown outcomes.",
     ].join("\n") : "",
     args.plan && args.progress && !args.conclusion
       ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon) : "",
-    offeredTools.start_combat || args.aftermath ? [
+    offeredTools.start_combat || args.aftermath || (offeredTools.ask_player && args.recordOutcomes) ? [
+      "Prefer ONE ask_player.story batch instead of separate record tools for knowledge, journal and nonfinal milestone changes. Only use separate tools before movement or if no decision follows. Record ending checkpoints separately.",
+      "Current facts override older prose. Track world changes by stable subject, NPC facets by prepared index (hero = character ID), and unfamiliar spoken names with phonetic sounds. Known:false is private world state. Reveal due changes through observation; record their index and quote in developments. Mechanisms describe physical state, not hero knowledge. Treat outstanding intents as unconfirmed; finish earlier ones with complete. Give the next decision a stable purpose. If players exhaust an approach, move to another source, a consequence or a real trade-off; finish authorized routine work.",
       "Save changes in ask_player.story in the same call as the next decision. Use short exact excerpts of outgoing prose, never plans, private facts, or the incoming handoff. Update goal or danger when changed (null to clear); fact for a lasting change. Use callback for a promise, cost or NPC reaction worth revisiting, with npc index if known. Pay off a relevant past callback through action rather than listing notes.",
-      "For puzzle work include puzzle with its preparation index, kind and quoted evidence. If the result triggers initiative use start_combat.puzzle instead, quoting the leadIn. An inspection is a clue, a failed test records what it rules out, progress is a changed setting, solved or bypassed closes it. Include hint only when actually given. Offer nextHintIfStalled on a stall or request, unless the players are making fresh progress.",
+      "For puzzle work include puzzle with its preparation index, kind and quoted evidence. If the result triggers initiative use start_combat.puzzle instead, quoting the leadIn. An inspection is a clue, a failed test records what it rules out, progress is a changed setting. List only new steps from completedSteps (default 0). Mark solved on the last step or quote a sound alternative; bypassed requires a cost quote. Include hint only when actually given. Offer nextHintIfStalled on a stall or request, unless the players are making fresh progress.",
       "For multiple actions name each actor and give each result. Use outcomes with zero-based action index, status and quote to account for joint, blocked or deferred actions. Explain delays. Revisit remembered deferred actions when possible; use settled with index and quote when resolved. Unconfirmed intentions are not facts or instructions.",
     ].join("\n") : "",
+    args.recordOutcomes ? "Every submitted action needs a status and exact quote by zero-based index, even a solo action. Use ask_player.story.outcomes or record_outcomes (before closing the story). Distinguish success, failure, blocked, deferred and resolved. A name mention is not a result. Wait for required rolls first. Combat interruptions are tracked automatically." : "",
     instruction ? `## This turn\n${instruction}` : "",
     args.recordedChecks?.length
       ? "Continue at the point of uncertainty. Match each recorded check to the hero and attempt. Once the necessary rolls are in, show what each hero achieved, missed or lost and how the results fit together. Account for outstanding actions without repeating the lead-in."
@@ -284,13 +304,14 @@ export async function runDmTurn(args: SkillActions & {
     .join("\n\n");
 
   const stream = env.dmMode === "chatgpt"
-    ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2])
+    ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2], args.onRequest)
     : streamText({
       model: openai.chat(env.model),
       system,
       messages,
       tools: tools as ToolSet,
       stopWhen: isStepCount(6),
+      prepareStep: () => { args.onRequest?.(); return {}; },
       providerOptions: { openai: { parallelToolCalls: false } },
       temperature: 0.85,
     }).fullStream;
@@ -336,7 +357,7 @@ export async function runDmTurn(args: SkillActions & {
         break;
       }
       case "tool-call": {
-        if (part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
+        if (part.toolName === "record_outcomes" || part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
           part.toolName === "record_story_checkpoint" || part.toolName === "record_character_knowledge") break;
         // Player prompts are delivered through the viewer's decision state.
         if (part.toolName === "ask_player" || part.toolName === "request_skill_check") {
@@ -363,7 +384,7 @@ export async function runDmTurn(args: SkillActions & {
           }
           break;
         }
-        if (part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
+        if (part.toolName === "record_outcomes" || part.toolName === "consult_scene" || part.toolName === "assess_encounter" || part.toolName === "record_quest_update" ||
           part.toolName === "record_character_knowledge") break;
         if (part.toolName === "start_combat" && value && typeof value === "object" &&
           "code" in value && value.code === "encounter_replan") {

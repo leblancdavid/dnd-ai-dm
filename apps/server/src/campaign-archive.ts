@@ -1646,6 +1646,13 @@ export function importCampaign(input: unknown) {
            })),
         },
         narrative: archive.play.narrative && {
+          ...archive.play.narrative,
+          actions: archive.play.narrative.actions?.flatMap((action) => playerIds.has(action.playerId)
+            ? [{ ...action, playerId: playerIds.get(action.playerId)! }] : []),
+          world: archive.play.narrative.world?.map(remapWitnesses),
+          relationships: archive.play.narrative.relationships?.flatMap((item) =>
+            item.hero && !characterIds.has(item.hero) ? [] :
+              [{ ...remapWitnesses(item), hero: item.hero && characterIds.get(item.hero) }]),
           scenes: archive.play.narrative.scenes.map(remapWitnesses),
           puzzles: archive.play.narrative.puzzles.map(remapWitnesses),
           callbacks: archive.play.narrative.callbacks.map(remapWitnesses),

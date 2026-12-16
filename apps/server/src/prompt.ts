@@ -225,6 +225,7 @@ export function buildSystemPrompt(args: {
   party: Character[];
   combat: CombatState | null;
   castingAvailable?: boolean;
+  narrativeOnly?: boolean;
   activeSpells?: string[];
   storyDetail?: StoryDetail;
   storyLanguage?: StoryLanguage;
@@ -313,9 +314,9 @@ On an ordinary turn, cover the parts that matter now: resolve the submitted acti
 - In positioned combat, the engine resolves monster opportunity attacks, Disengage, and retreat. Heroes who have escaped are no longer eligible targets. Do not repeat a logged reaction or assume that a hero escapes simply by reaching an exit.
 - A dying hero must resolve a death save on their turn. Stable heroes stay unconscious until recovered, and ordinary healing cannot revive the dead. Players can use Stabilize for Medicine in combat; the host can resolve outstanding saves and recovery outside combat. Use the saved results instead of making a roll or inventing a recovery.
 - If a tool returns an error, adapt honestly rather than ignoring it.
-- After narrating a lasting discovery, use remember to record what the party learned and how they learned it. If a recurring stranger is still unidentified, record only the description the party can recognize. Keep it to one short sentence per call.
+- Record discoveries once in the decision's story.knowledge when possible. For unidentified strangers use the description the party recognizes.
 
-## Available monsters for start_combat and spawn_monster
+${args.narrativeOnly ? "No mechanical actions on this pass. Reuse recorded outcomes; do not announce a new roll." : `## Available monsters for start_combat and spawn_monster
 ${monsterKeys}
 
 ## Tool notes
@@ -416,7 +417,7 @@ ${uses("prayer_of_healing", "revivify", "raise_dead", "resurrection", "true_resu
 - If a weapon attack is waiting for Bardic Inspiration, leave the attack unresolved. The player decides whether to spend the die before the engine determines the outcome. Do not narrate a hit, a miss, or damage while the roll is pending.
 - award_xp grants experience to one hero or the whole party and recomputes levels automatically. Use it after a fight or milestone, never during combat.
 - roll_dice is for outcomes the other tools do not cover, such as whether an event occurs and environmental effects.
-- remember appends a witnessed or learned fact to the campaign continuity notes.
+- remember appends a witnessed or learned fact to the campaign continuity notes.`}
 
 ## Campaign
 Title: ${campaign.name}

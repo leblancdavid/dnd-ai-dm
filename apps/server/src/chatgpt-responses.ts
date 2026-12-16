@@ -185,6 +185,7 @@ export async function* streamWithChatGpt(
   instructions: string,
   history: Message[],
   tools: Record<string, DmTool>,
+  onRequest?: () => void,
 ) {
   const connection = await resolveConnection();
   const allowed = new Map(Object.entries(tools));
@@ -198,6 +199,7 @@ export async function* streamWithChatGpt(
   const completedCalls = new Set<string>();
 
   for (let step = 0; step < 6; step++) {
+    onRequest?.();
     let output: Item[] = [];
     for await (const event of responseEvents(connection, {
       instructions, input, include: ["reasoning.encrypted_content"],

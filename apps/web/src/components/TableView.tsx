@@ -1722,6 +1722,17 @@ export default function TableView({ session, onLeave }: Props) {
         ) : <section id="view-Story" role="tabpanel" aria-labelledby="tab-Story" hidden={tab !== "Story"} ref={storyLayoutRef}
           className={`table-layout${combat ? " table-layout-combat" : ""}${isDm ? "" : " player-story-layout"}${transcriptExpanded ? " player-story-reading" : ""}${storyInFocus ? " player-story-following" : ""}`}>
           <div className="story-column" tabIndex={-1}>
+            {!!state.play.reminder?.length && !resolving && !narrating && (
+              <details className="session-opening-recap" key={campaignSession.storyRun}>
+                <summary>Remind me what’s happening</summary>
+                {state.play.reminder.map((line) => <p key={line}>{line}</p>)}
+                {decision?.question && <p>{decision.question}</p>}
+                {!sharedAudio && narrationSupported() && <button type="button" className="ghost-button"
+                  disabled={preparingNarration} onClick={() => playNarration(session.token, narratorVoice,
+                    state.play.reminder!.map((_, part) => ({ reminder: true, part })),
+                    { onPreparing: setPreparingNarration, onError: setNarrationError })}>Read reminder aloud</button>}
+              </details>
+            )}
              {isDm && <div className="dm-table-controls">
              {hostCombatAttention && (pendingReaction || pendingAttack || proposal) && (
                <header className="host-story-attention">

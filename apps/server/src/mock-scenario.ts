@@ -29,6 +29,9 @@ const openingAreas = [
 const approachPuzzles: Blueprint["preparation"]["puzzles"] = [
   {
     areaId: "inn", title: "The watchman's lanterns",
+    mechanics: { steps: ["Match white above green", "Identify the split willow crossing"], rule: "Read the lights vertically.", misconception: "Two panes of the right colors suffice.",
+      distinguishingTest: "Sing the verse with the panes reversed.", partialFeedback: "The lower color alone matches two paths.",
+      alternative: "Trace the posts on foot to the split willow.", bypassCost: "The lanterns reveal the approach." },
     hints: { notice: "The chart has two dots at each crossing. What comes in pairs outside?", compare: "Which pair of lights matches the verse about the raised road?" },
     setup: "A chart behind the shutters marks three marsh paths. Its legend is gone. Mara still has the colored lantern panes her brother took out of the watch lamps.",
     clues: "The chart shows two lights at each crossing. A ferry song names white over green as the raised road. Matching the old light posts outside to the chart puts that crossing on the path with the split willow.",
@@ -37,6 +40,9 @@ const approachPuzzles: Blueprint["preparation"]["puzzles"] = [
   },
   {
     areaId: "marsh", title: "The counterflow gate",
+    mechanics: { steps: ["Open the lower spillway", "Release the upper gate"], rule: "Give the water an outlet first.", misconception: "Open both together.",
+      distinguishingTest: "Nudge each wheel and watch the bank.", partialFeedback: "The lower wheel alone drops the float.",
+      alternative: "Hold the spillway open with a brace.", bypassCost: "The current takes the punt." },
     hints: { notice: "The float knocks against the top of its post.", compare: "Watch the float as you ease each wheel a little. Which way does the water go?" },
     setup: "Two half-submerged gate wheels can be turned independently. A stranded punt is caught on the downstream grille.",
     clues: "A float shows the upper channel is full. Painted arrows point away from town along the lower spillway. Nudge the upper wheel and water laps over the town bank. Nudge the lower one and the float drops. Both spring back when released.",
@@ -45,6 +51,9 @@ const approachPuzzles: Blueprint["preparation"]["puzzles"] = [
   },
   {
     areaId: "marsh", title: "The flood watch signals",
+    mechanics: { steps: ["Signal the high-water post with one long flash", "Receive two short flashes"], rule: "Identify the post, then confirm.", misconception: "Two short flashes name a post.",
+      distinguishingTest: "Compare the flash lengths to the slate.", partialFeedback: "One long flash draws the lookout's attention.",
+      alternative: "Use a hooded lantern instead of the shutters.", bypassCost: "The lower route lacks cover." },
     hints: { notice: "The brass heron's beak points across the water.", compare: "When the water falls, which post lines up with the beak? What signal names a post?" },
     setup: "The flooded lock leaves two hand-operated signal shutters and three marked landing posts. There is a dry, defensible landing somewhere beyond the reeds.",
     clues: "A signal slate shows that one long flash names a post and two short flashes confirm it. A brass heron on the bank points toward the high-water post, visible only when the water briefly falls.",
@@ -55,6 +64,9 @@ const approachPuzzles: Blueprint["preparation"]["puzzles"] = [
 
 const reliefWheelPuzzle = {
   areaId: "bell", title: "Three water marks",
+  mechanics: { steps: ["Slide the peg to the reed"], rule: "Match the actual peak, not the highest symbol.", misconception: "Choose the boat.",
+    distinguishingTest: "Compare debris height with the symbols.", partialFeedback: "Only a full pipe without overflow clicks.",
+    alternative: "Transfer the debris height with a length of cord.", bypassCost: "The slow emergency lever floods the mill yard." },
   setup: "Outside the chamber a brass pipe leads to the relief wheel. To prime it, slide a peg to one of three marks: a fish, a reed or a boat. A little window shows how much water enters the pipe.",
   clues: "A scratched instruction reads, ‘Match the river at its highest.’ Beside the peg, a fish is carved low on the wall, a reed halfway up, a boat near the top. A fresh line of twigs runs halfway up the opposite wall.",
   hints: {
@@ -368,6 +380,10 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         ],
         climax: {
           encounterIndex: 0,
+          routes: [
+            { approach: "Free the bell", consequence: "The seal holds." },
+            { approach: "Divert the surge", consequence: "The mill yard floods instead." },
+          ],
           decision: oneOff
             ? "From outside the chamber, the party can see both controls before the dead close in. Approach along the stone rail to defend the bell fitting and spare the mill, or take the upper landing to fight near the relief wheel and divert the surge into the mill yard."
             : "The party can protect the bell and restore its seal, or open the relief channel from the upper landing at the cost of flooding the mill yard.",
@@ -413,6 +429,10 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           : "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
       ].join(" "),
       preparation: {
+        developments: [
+          { areaId: "inn", trigger: "departure", subject: "Inn shutters", change: "Mara hangs a second lamp to guide returning travelers.", npc: 0 },
+          { areaId: "marsh", trigger: "elapsed", minutes: 30, subject: "Causeway", change: "Water covers the lower stones. The raised path stays dry." },
+        ],
         history: [
           { event: "A prior flood buried the town's bronze warning bell beneath the marsh.", presentDayImpact: "Its builders turned the buried bell into a seal, and Ansel's order still maintains it." },
           ...activeChapters.map(({ history }) => history),
@@ -421,7 +441,12 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           { ...reliefWheelPuzzle, fallback: "A sign marks an emergency lever. It opens the channel slowly, giving the mill less time to get clear." },
           { areaId: "hall", title: "The sluice charter", setup: "Find the lower streets' charter in an index written before the streets were renamed.", clues: "The lower streets run between the mill and the bridge. On the old map, Reed Row runs between those landmarks.", hints: { notice: "The mill is older than the street signs.", compare: "Which road on the old map connects the same two landmarks?" }, solution: "Look for the lower streets under their old name, Reed Row.", fallback: "Wait for Ivo to search or borrow Ansel's copy." },
           { areaId: "ferry", title: "The towpath signs", setup: "Three mooring signs point in different directions. Which path reaches the higher landing?", clues: "Sella's high-water ferry has a carved heron on its bow. Each sign bears a different bird.", hints: { notice: "The paint has worn off the signs, but the carvings are deep.", compare: "Which carving matches the ferry used during floods?" }, solution: "Follow the heron post to the higher landing.", fallback: "Wait for Sella to guide the party or take the longer route along the high bank." },
-        ].slice(0, scope.puzzles),
+        ].slice(0, scope.puzzles).map((item) => ({
+          mechanics: item.areaId === "hall"
+            ? { steps: ["Find the charter under Reed Row"], rule: "Landmarks survive renaming.", misconception: "Search under today's street name.", distinguishingTest: "Compare the mill and bridge.", partialFeedback: "The mill borders several streets.", alternative: "Ask the clerk for the old name.", bypassCost: "Wait for Ivo." }
+            : { steps: ["Follow the heron post"], rule: "Match the high-water ferry emblem.", misconception: "Follow the brightest paint.", distinguishingTest: "Check the bow against the carvings.", partialFeedback: "The faded colors are unreliable.", alternative: "Trail the ferry.", bypassCost: "Take the longer path." },
+          ...item,
+        })),
         traps: [
           { areaId: "bell", title: "Counterweight step", warning: "A dry tread sits proud of the others, with chain marks overhead.", trigger: "The raised tread is pressed.", bypass: "Step over it or brace the descending gate.", consequence: "The gate cuts off the short exit; use the upper landing until it can be reset." },
           { areaId: "hall", title: "Archive alarm", warning: "A cord runs from the cabinet door to a brass chime.", trigger: "The cabinet opens with the cord still attached.", bypass: "Ask Ivo for access or hold the chime steady.", consequence: "A steward arrives and asks the party to explain their search." },

@@ -130,12 +130,13 @@ test("quoted joint outcomes cover both actors; unresolved work survives the next
   const party = [{ id: "1", playerId: "a", name: "Scout" }, { id: "2", playerId: "b", name: "Lookout" }] as Character[];
   const actions = [{ playerId: "a", text: "Tie the rope" }, { playerId: "b", text: "Cross" }];
   const text = "Scout secures the rope. The crossing must wait until the tide turns.";
-  assert.deepEqual(uncoveredActions(actions, party, text), ["Lookout"]);
-  const update = { outcomes: [{ action: 1, quote: "The crossing must wait until the tide turns.", status: "deferred" as const }] };
+  assert.deepEqual(uncoveredActions(actions, party, "Scout secures the rope beside Lookout."), ["Scout", "Lookout"]);
+  const update = { outcomes: [{ action: 0, quote: "Scout secures the rope.", status: "success" as const },
+    { action: 1, quote: "The crossing must wait until the tide turns.", status: "deferred" as const }] };
   assert.deepEqual(uncoveredActions(actions, party, text, update), []);
   const view = { location: "Dock", witnesses: ["a", "b"] };
   const memory = rememberScene(undefined, view, text, update);
-  assert.deepEqual(memory.scenes[0].deferred, [update.outcomes[0].quote]);
+  assert.deepEqual(memory.scenes[0].deferred, [update.outcomes[1].quote]);
   assert.equal(rememberScene(memory, view, "Lookout crosses.", { settled: [{ index: 0, quote: "Lookout crosses." }] }).scenes[0].deferred, undefined);
 });
 
@@ -428,13 +429,23 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             }),
           }] } });
         }
+         const disposition = body.input.find((item: { call_id?: string; output?: string }) =>
+           item.call_id === "outcomes" && "output" in item);
+         if (disposition) {
+           assert.equal(JSON.parse(disposition.output).ok, true);
+           return events({ type: "response.completed", response: { output: [] } });
+         }
+         const outcomes = (...quotes: string[]) => ({
+           type: "function_call", name: "record_outcomes", call_id: "outcomes",
+           arguments: JSON.stringify({ outcomes: quotes.map((quote, action) => ({ action, quote, status: "resolved" })) }),
+         });
          const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
            item.call_id === "unnecessary-check" && "output" in item);
         if (unnecessaryCheck) {
           assert.equal(JSON.parse(unnecessaryCheck.output).ok, false);
-          assert.match(unnecessaryCheck.output, /planned without a skill roll/);
-          return events({ type: "response.output_text.delta", delta: "The ferryman braces the rope against the rail." },
-            { type: "response.completed", response: { output: [] } });
+           assert.match(unnecessaryCheck.output, /planned without a skill roll/);
+           return events({ type: "response.output_text.delta", delta: "The ferryman braces the rope against the rail." },
+             { type: "response.completed", response: { output: [outcomes("The ferryman braces the rope against the rail.")] } });
          }
          const scarfNote = body.input.find((item: { call_id?: string; output?: string }) =>
            item.call_id === "scarf-discovery" && "output" in item);
@@ -445,7 +456,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
          ++narrationRequests;
          if (narrationRequests === 5) {
            assert.deepEqual(body.input[0].tools.map(({ name }: { name: string }) => name),
-             ["record_character_knowledge", "record_quest_update", "record_story_checkpoint"]);
+             ["record_outcomes", "record_character_knowledge", "record_quest_update", "record_story_checkpoint"]);
            assert.match(body.instructions, /Write the missing public narrative outcome/);
            assert.match(body.instructions, /Supply only the missing consequences/);
            assert.match(body.instructions, /You reach for the loose rope/);
@@ -454,7 +465,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           assert.match(body.instructions, /Warn the ferryman/);
           assert.match(body.instructions, /Account for Scout, Lookout by name/);
           return events({ type: "response.output_text.delta", delta: "Lookout warns the ferryman. Together he and Scout secure the rope." },
-            { type: "response.completed", response: { output: [] } });
+            { type: "response.completed", response: { output: [outcomes("Together he and Scout secure the rope.", "Lookout warns the ferryman.")] } });
          }
         if (narrationRequests === 5 + ferryRounds) {
           assert.match(body.instructions, /A cut to \{"location":"the wharf"/);
@@ -465,6 +476,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
               type: "function_call", name: "ask_player", call_id: "test-wharf-prompt",
               arguments: JSON.stringify({
                 playerId: null, scene: "the wharf", question: "What do you do by the mooring post?",
+                story: { outcomes: [{ action: 0, status: "resolved", quote: "The ferryman braces the rope against the rail." }] },
                 sceneHandoff: "You're still watching the mooring post. The rope draws tight against it.",
                   suggestions: ["Inspect the scarf for clues", "Call to the ferryman", "Read the current from the wharf"], timed: true,
                   suggestionChecks: [
@@ -601,7 +613,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
              { type: "response.completed", response: { output: [{
                type: "function_call", name: "record_character_knowledge", call_id: "scarf-discovery",
                arguments: JSON.stringify({ fact: scarfDiscovery, characterIds: [lookoutId] }),
-             }] } });
+             }, outcomes(scarfDiscovery)] } });
          }
          if (narrationRequests === 8 + ferryRounds) {
            assert.match(body.instructions, /use the bystander argument/);
@@ -661,7 +673,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             send({ type: "response.output_text.delta", delta: "ene: A foggy ferry deck.]]\nYou f" });
             send({ type: "response.output_text.delta", delta: "ind the missing rope." });
             await responseGate;
-            send({ type: "response.completed", response: { output: [] } });
+            send({ type: "response.completed", response: { output: [outcomes("You find the missing rope.")] } });
             controller.close();
           },
         }));
@@ -825,6 +837,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
       const frame = await reader.read();
       assert.ok(!frame.done, "Expected damaged HP on the live feed");
       const event: TableEvent = JSON.parse(frame.value.data);
+      assert.ok(!["text", "narration-draft", "scene-image"].includes(event.type), "Wait for validated outcomes");
       if (event.type === "tool-call" || event.type === "tool-result") {
         assert.notEqual(event.name, "assess_encounter");
         assert.notEqual(event.name, "start_combat");
@@ -836,18 +849,14 @@ test("connects a local host, refreshes the plan token, and generates and narrate
       break;
     }
     finishNarration();
+    finishResponse();
     for (;;) {
       const frame = await reader.read();
       assert.ok(!frame.done, "Expected narration to continue after the tool call");
       const event: TableEvent = JSON.parse(frame.value.data);
-      assert.notEqual(event.type, "message", "Expected a text delta before the completed message");
-      if (event.type === "text") assert.match(event.value, /^( You f|ind the missing rope\.)$/);
+      if (event.type === "text") assert.equal(event.value, ferryOutcome);
       if (event.type === "scene-image") {
-        assert.equal(event.draft, true);
         illustratedMessageId = event.messageId;
-        const during = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
-        assert.equal(during.turn.mode, "resolving");
-        assert.ok(!during.messages.some(({ id }) => id === event.messageId));
         const image = await app.inject({ url: `/api/table/scene-images/${event.messageId}`, headers: playerHeaders });
         assert.equal(image.statusCode, 200);
         break;
@@ -1105,6 +1114,8 @@ test("connects a local host, refreshes the plan token, and generates and narrate
    const copiedScout = copied.players.find(({ characterId }) => characterId &&
      copied.characters.some(({ id, name }) => id === characterId && name === "Scout"))!;
     const copiedPlay = getCampaignPlay(copied.campaign.id);
+    assert.ok(copiedPlay.narrative?.actions?.some((entry) => entry.playerId === copiedLookout.id &&
+      entry.check?.includes("Investigation") && entry.evidence === scarfDiscovery));
     assert.deepEqual(new Set(copiedPlay.narrative?.callbacks[0].witnesses), new Set([copiedScout.id, copiedLookout.id]));
     assert.deepEqual(copiedPlay.characterKnowledge?.[0], { fact: scarfDiscovery, characterIds: [copiedLookout.characterId] });
     assert.equal(copiedPlay.characterKnowledge?.[1]?.fact, ropeDiscovery);
@@ -1119,6 +1130,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     payload: { content: "Check the unanswered threat at the bell." },
   })).statusCode, 202);
   const unfinished = await settled();
+  assert.ok(!unfinished.messages.some(({ content }) => content.includes("The last fitting rattles.")));
   assert.equal(unfinished.play.conclusion, undefined);
   assert.equal(unfinished.play.progress.quests[0].status, "active");
   assert.equal(wonStoryClimax(host.state.campaign.id), false);

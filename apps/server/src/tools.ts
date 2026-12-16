@@ -440,6 +440,7 @@ export function buildTools(
 ) {
   const preparedRosters = new Set(options?.preparedRosters?.map((keys) => [...keys].sort().join(",")));
   const climaxRosters = new Set(options?.climaxRosters?.map((keys) => [...keys].sort().join(",")));
+  let revisingFinale = false;
   const findCombatant = (id: string) =>
     ctx.combat?.combatants.find((combatant) => combatant.id === id && !combatant.withdrawn) ?? null;
 
@@ -838,6 +839,9 @@ export function buildTools(
         const position = layout ? encounterLayout(layout) : undefined;
         const rosterKey = roster.flatMap(({ kind, count }) => Array<string>(count).fill(kind)).sort().join(",");
         const checkClimax = oneOffClimax ?? climaxRosters.has(rosterKey);
+        if (oneOffClimax && !climaxRosters.has(rosterKey) && !(revisingFinale && !fixedRoster)) {
+          return { ...fail("Use the prepared final encounter roster first. Only a requested rebalance can replace it."), code: "encounter_replan" };
+        }
         const checkPrepared = !fixedRoster && !bystander && (checkClimax || preparedRoster || preparedRosters.has(rosterKey));
         const reviewed = checkPrepared
           ? (await import("./campaign-encounter-review")).reviewEncounterRoster(
@@ -846,6 +850,7 @@ export function buildTools(
           : null;
         if (reviewed && ctx.combat?.active) return fail("Combat is already active.");
         if (reviewed && !reviewed.monsters) {
+          if (checkClimax && climaxRosters.has(rosterKey)) revisingFinale = true;
           return {
             ...fail(reviewed.issue === "too-easy"
               ? `This finale is too easy for the current party (${reviewed.reason}). Choose a sturdier foe or modest supporting enemy that fits the scene, preserve any leverage the heroes earned, and retry with oneOffClimax: true.`

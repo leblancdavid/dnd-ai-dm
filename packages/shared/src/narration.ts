@@ -44,7 +44,7 @@ export function isNarratorVoice(value: unknown): value is NarratorVoice {
     && Object.values(narratorVoiceGroups).some((group) => Object.hasOwn(group, value));
 }
 
-export type NarrationSource = { messageId: string; part: number } | { preview: true };
+export type NarrationSource = { messageId: string; part: number } | { preview: true } | { reminder: true; part: number };
 export type NarrationClip = Extract<NarrationSource, { messageId: string }> & { durationMs: number };
 
 const statusHeading = /^(?:session \d+\s+(?:paused|resumed|started|ended)\b|previously\b|last in the story\b)/i;

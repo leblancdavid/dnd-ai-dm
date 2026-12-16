@@ -57,10 +57,10 @@ export function draftNarration(content: string): string[] {
 }
 
 /** Pronunciation substitutions are audio-only; the visible story keeps the exact spelling. */
-export function spokenNames(text: string, plan: CampaignPlan | null): string {
-  if (!plan) return text;
+export function spokenNames(text: string, plan: CampaignPlan | null, learned: { name: string; sounds: string }[] = []): string {
   const names = new Map<string, string>();
-  for (const { name, pronunciation } of [...plan.areas, ...plan.npcs]) {
+  for (const { name, pronunciation } of [...plan?.areas ?? [], ...plan?.npcs ?? [],
+    ...learned.map(({ name, sounds }) => ({ name, pronunciation: sounds }))]) {
     if (pronunciation && /^[\p{L}\p{M} '’-]+$/u.test(pronunciation)) {
       names.set(name.toLowerCase().replace(/\s+/g, " "), pronunciation);
     }

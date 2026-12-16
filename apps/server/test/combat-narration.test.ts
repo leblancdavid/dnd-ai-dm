@@ -13,10 +13,17 @@ const state = (...combatants: Combatant[]): CombatState => ({ active: true, roun
 
 test("fallback reports visible consequences without rolls, hidden opponents or invented deaths", () => {
   const prose = combatFallback(state(hero, foe), state({ ...hero, hp: 0 }, foe),
-    ["Goblin attacks Aster: 19 vs AC 12 — hit for 8 damage."]);
+    [{ name: "attack", input: { attackerId: foe.id, targetId: hero.id }, result: { attack: { hit: true } } }]);
   assert.equal(prose, "Goblin hits Aster. Aster falls and needs help.");
   const hidden = { ...foe, hiding: { from: [hero.id], stealth: 20 } };
   assert.doesNotMatch(combatFallback(state(hero, hidden), state(hero, { ...hidden, hp: 0 }), []), /Goblin/);
+});
+
+test("a reaction cannot change the target in a fallback beat", () => {
+  const second = { ...foe, id: "other", name: "Goblin 2" };
+  const fight = state(hero, { ...foe, name: "Goblin 1" }, second);
+  assert.equal(combatFallback(fight, fight, [{ name: "attack", input: { attackerId: hero.id, targetId: second.id },
+    result: { attack: { hit: false }, summary: "Goblin 1 reacts." } }]), "Aster misses Goblin 2.");
 });
 
 test("narration distinguishes a hero going down from a later death and does not repeat either", () => {
