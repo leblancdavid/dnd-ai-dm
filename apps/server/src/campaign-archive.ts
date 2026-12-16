@@ -63,6 +63,7 @@ import {
   type Character,
   type CounterspellPrompt,
   type MagicReactionPrompt,
+  type RetaliationPrompt,
   type ShieldCastPrompt,
   type Player,
   type SpellRays,
@@ -115,7 +116,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   saveReroll, indomitableUses, isOpenHand,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
-  isBerserker, isDevotion, domainSpellsFor,
+  isBerserker, isDevotion, domainSpellsFor, canRetaliate,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -949,19 +950,20 @@ function hasValidLinks(archive: Archive): boolean {
        !applyAttackReaction({ ...combat, pendingReaction: shieldCast }, "shield")) return false;
    }
    const reaction = magicCast?.prompt ?? shieldCast ?? root ?? outerReaction;
-   if (combat && (reaction?.kind === "feather-fall" || reaction?.kind === "hellish-rebuke")) {
+   if (combat && (reaction?.kind === "feather-fall" || reaction?.kind === "hellish-rebuke" || reaction?.kind === "retaliation")) {
      const actor = combat.combatants.find(({ id }) => id === reaction.targetId);
      const character = charactersById.get(reaction.targetId);
-     if (!combat.active || !actor || !character?.playerId || !spellReactionSlots(combat, actor, character,
-       reaction.kind === "feather-fall" ? "feather_fall" : "hellish_rebuke").length) return false;
-      if (reaction.kind === "hellish-rebuke") {
+     if (!combat.active || !actor || !character?.playerId) return false;
+     if (reaction.kind === "retaliation" ? !canRetaliate(combat, character, reaction.attackerId) :
+       !spellReactionSlots(combat, actor, character, reaction.kind === "feather-fall" ? "feather_fall" : "hellish_rebuke").length) return false;
+      if (reaction.kind !== "feather-fall") {
         const source = combat.combatants.find(({ id }) => id === reaction.attackerId);
         const active = combat.combatants[combat.turnIndex];
          const remaining = reaction.remainingTargets ?? [];
          const damage = reaction.remainingDamage ?? [];
          const continuation = reaction.continuation;
         if (!source || source.id === actor.id || !isCombatTarget(source) ||
-          !canSeeCombatant(combat, actor, source) || !canReachReactionTarget(combat, actor, source) ||
+          (reaction.kind === "hellish-rebuke" && (!canSeeCombatant(combat, actor, source) || !canReachReactionTarget(combat, actor, source))) ||
            new Set(remaining).size !== remaining.length || remaining.some((id) => id === actor.id || id === source.id ||
              !combat.combatants.some((entry) => entry.id === id && entry.kind === "pc")) ||
            (remaining.length > 0 && damage.length > 0) ||
@@ -1484,7 +1486,10 @@ export function importCampaign(input: unknown) {
      const remapRays = (rays: SpellRays | undefined) => rays && {
        ...rays, targetIds: rays.targetIds.map((id) => combatantIds.get(id)!),
      };
-     const remapMagicPrompt = (prompt: MagicReactionPrompt): MagicReactionPrompt => prompt.kind === "feather-fall" ? {
+     function remapMagicPrompt(prompt: MagicReactionPrompt): MagicReactionPrompt;
+     function remapMagicPrompt(prompt: MagicReactionPrompt | RetaliationPrompt): MagicReactionPrompt | RetaliationPrompt;
+     function remapMagicPrompt(prompt: MagicReactionPrompt | RetaliationPrompt): MagicReactionPrompt | RetaliationPrompt {
+       return prompt.kind === "feather-fall" ? {
        ...prompt, id: newId(), targetId: combatantIds.get(prompt.targetId)!,
        falling: prompt.falling.map(({ targetId, feet }) => ({ targetId: combatantIds.get(targetId)!, feet })),
      } : {
@@ -1498,7 +1503,8 @@ export function importCampaign(input: unknown) {
           : prompt.continuation?.kind === "readied-route"
             ? { ...prompt.continuation, moverId: combatantIds.get(prompt.continuation.moverId)! }
             : prompt.continuation,
-     };
+       };
+     }
      const remapShieldCast = (prompt: ShieldCastPrompt): ShieldCastPrompt => {
        const ids = { id: newId(), attackerId: combatantIds.get(prompt.attackerId)!, targetId: combatantIds.get(prompt.targetId)! };
        if (prompt.kind === "shield") return { ...prompt, ...ids, heroRays: remapRays(prompt.heroRays) };
@@ -1592,7 +1598,8 @@ export function importCampaign(input: unknown) {
              ...archive.combat.pendingReaction, id: newId(), targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
              accepted: archive.combat.pendingReaction.accepted.map((id) => combatantIds.get(id)!),
              falling: archive.combat.pendingReaction.falling.map(({ targetId, feet }) => ({ targetId: combatantIds.get(targetId)!, feet })),
-           } : archive.combat.pendingReaction.kind === "feather-fall" || archive.combat.pendingReaction.kind === "hellish-rebuke"
+           } : archive.combat.pendingReaction.kind === "feather-fall" || archive.combat.pendingReaction.kind === "hellish-rebuke" ||
+             archive.combat.pendingReaction.kind === "retaliation"
              ? remapMagicPrompt(archive.combat.pendingReaction)
             : archive.combat.pendingReaction.kind === "counterspell" ? {
              ...remapCounterspell(archive.combat.pendingReaction),

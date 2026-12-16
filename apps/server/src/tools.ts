@@ -451,7 +451,7 @@ export function buildTools(
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true;
-      stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; openHand?: OpenHandTechnique; quiveringPalm?: true;
+      stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; retaliation?: true; openHand?: OpenHandTechnique; quiveringPalm?: true;
       inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string };
     defendedAttack?: { attack: D20Result; uncannyDodge: boolean };
@@ -1081,14 +1081,15 @@ export function buildTools(
         const current = currentCombatant(combat);
          const opportunity = options?.weaponAttack?.opportunity;
          const readied = options?.weaponAttack?.readied;
-         const reactionAttack = opportunity || readied;
+         const retaliating = options?.weaponAttack?.retaliation;
+         const reactionAttack = opportunity || readied || retaliating;
         const prompt = combat.pendingReaction;
         if (!opportunity && pendingCombatReaction(combat)) return fail("Resolve the pending combat prompt first.");
         if (opportunity && (prompt?.kind !== "opportunity" || prompt.targetId !== attacker.id ||
           prompt.attackerId !== target.id || current?.id !== target.id)) {
           return fail("That opportunity attack is no longer pending.");
         }
-         if (readied && (!canReact(attacker) || combat.timeStop)) return fail("That hero can no longer use their reaction.");
+         if ((readied || retaliating) && (!canReact(attacker) || combat.timeStop)) return fail("That hero can no longer use their reaction.");
          if (!reactionAttack && current && current.id !== attacker.id) {
           return fail(
             `It is ${current.name}'s turn (${current.id}), not ${attacker.name}'s. Continue the current turn or call next_turn.`,
@@ -1128,14 +1129,16 @@ export function buildTools(
           const projectile = throwableWeapon(character, attacker, offhand);
           const resumed = Boolean(inspirationChoice || finishingDamage || options?.defendedAttack);
           const requested = inspirationChoice || finishingDamage ? pending?.thrown : options?.weaponAttack?.thrown;
-          const thrown = requested || (!focusedMelee && !monkStrike && projectile?.automatic &&
+          const thrown = requested || (!retaliating && !focusedMelee && !monkStrike && projectile?.automatic &&
             projectile.remaining > 0 ? true : undefined);
           if (thrown && (!projectile || monkStrike || opportunity || focusedMelee || (!resumed && projectile.remaining < 1))) {
             return fail("Choose a throwable weapon still in hand.");
           }
           if (offhand && attacker.thrownOffhand && !resumed) return fail("The offhand weapon has already been thrown.");
           const heldWeapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand, thrown);
-          const weapon = focusedMelee && heldWeapon.range ? characterWeapon(character, attacker, true) : heldWeapon;
+          const needsFreeHand = heldWeapon.twoHanded && combat.combatants.some(({ grapple }) => grapple?.sourceId === attacker.id);
+          const weapon = (focusedMelee && heldWeapon.range) || (retaliating && (heldWeapon.range || needsFreeHand))
+            ? characterWeapon(character, attacker, true) : heldWeapon;
           if (weapon.net && target.net) return fail("That creature is already caught in a net.");
          const criticalThreshold = attacker.wildShape || monkStrike ? 20 : weaponCriticalThreshold(character);
         const flurryCost = monkStrike === "flurry-of-blows" ? 1 : 0;
@@ -1182,7 +1185,7 @@ export function buildTools(
           return fail("Declare Reckless Attack on your first attack as a level 2 barbarian using a Strength-based melee weapon.");
         }
         let attacking = reckless ? { ...attacker, reckless: true } : attacker;
-        const hasAdvantage = advantage || downedHero || (strengthMelee && attacking.reckless);
+        const hasAdvantage = advantage || downedHero || (strengthMelee && attacking.reckless && current?.id === attacker.id);
         const threatened = Boolean(weapon.range && rangedAttackThreatened(combat, attacker));
          const mode = combatAttackMode(attacker, target, hasAdvantage,
            longRange || weapon.heavyDisadvantage || threatened || underwaterDisadvantage(combat, attacker, weapon) ||

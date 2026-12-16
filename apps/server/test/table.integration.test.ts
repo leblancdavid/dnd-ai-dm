@@ -6108,6 +6108,46 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("saves Retaliation after damage and resumes without repeating the attack", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Bri", "barbarian", [], 140000);
+    assert.equal((await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "berserker" },
+    })).status, 200);
+    const dice = [0.99, 0.99, 0];
+    const combat = startCombat({ characters: (await table(token)).characters, monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0.85);
+    const turnId = combatTurn(combat).id;
+    assert.equal((await api("POST", "/api/table/combat/actions", { token, body: { kind: "end-turn", turnId } })).status, 200);
+    const waiting = await settled(token);
+    const prompt = waiting.combat?.pendingReaction;
+    assert.equal(prompt?.kind, "retaliation");
+    assert.ok(waiting.characters[0].hp < hero.hp);
+    assert.equal((await react(host.token, prompt.id, { response: "retaliate" })).status, 403);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Bri");
+    const saved = copy.state.combat!.pendingReaction;
+    assert.equal(saved?.kind, "retaliation");
+    assert.notEqual(saved.id, prompt.id);
+    assert.equal((await react(owner, saved.id, { response: "retaliate" })).status, 200);
+    const after = await settled(owner);
+    assert.equal(after.characters[0].hp, waiting.characters[0].hp);
+    const { getCombat } = await import("../src/db");
+    const remaining = getCombat(copy.state.campaign.id)!.combatants[1].hp;
+    assert.ok(remaining < combat.combatants[1].hp);
+    assert.equal(after.combat?.round, 2);
+    assert.equal(after.combat?.turnIndex, 0);
+    assert.equal((await react(owner, saved.id, { response: "retaliate" })).status, 409);
+    assert.equal(getCombat(copy.state.campaign.id)!.combatants[1].hp, remaining);
+    assert.equal((await react(token, prompt.id, { response: "pass" })).status, 200);
+    const passed = await settled(token);
+    assert.equal(getCombat(host.state.campaign.id)!.combatants[1].hp, combat.combatants[1].hp);
+    assert.equal(passed.characters[0].hp, waiting.characters[0].hp);
+  });
+
   it("remaps Intimidating Presence on restore and preserves its spent action", async (t) => {
     const { host, join, restore, reclaim } = await reactionTable();
     const { hero, token } = await join("Bri", "barbarian", [], 64000);

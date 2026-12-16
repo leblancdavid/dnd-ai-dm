@@ -752,6 +752,8 @@ const HellishRebukePromptSchema = PendingShieldReactionSchema.pick({ id: true, a
     sourceId: PendingShieldReactionSchema.shape.attackerId, targetId: PendingShieldReactionSchema.shape.targetId,
   })).max(100).optional(),
 });
+const RetaliationPromptSchema = HellishRebukePromptSchema.omit({ refresh: true }).extend({ kind: z.literal("retaliation") });
+export type RetaliationPrompt = z.infer<typeof RetaliationPromptSchema>;
 const FeatherFallPromptSchema = z.object({
   kind: z.literal("feather-fall"), id: PendingShieldReactionSchema.shape.id, targetId: PendingShieldReactionSchema.shape.targetId,
   falling: FallingCreaturesSchema,
@@ -827,6 +829,7 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
    ReadyReactionPromptSchema.extend({ kind: z.literal("ready-move") }),
    ReadyReactionPromptSchema.extend({ kind: z.literal("ready-spell") }),
    HellishRebukePromptSchema,
+   RetaliationPromptSchema,
    FeatherFallPromptSchema,
    FeatherFallPromptSchema.extend({ kind: z.literal("slow-fall"),
      accepted: z.array(PendingShieldReactionSchema.shape.targetId).max(99) }),
@@ -852,6 +855,7 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   .or(z.object({ response: z.literal("inspire-save"), id: reactionId }))
   .or(z.object({ response: z.literal("counterspell"), id: reactionId, slotLevel: z.number().int().min(3).max(9) }))
    .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
+   .or(z.object({ response: z.literal("retaliate"), id: reactionId }))
    .or(z.object({ response: z.literal("slow-fall"), id: reactionId }))
    .or(z.object({ response: z.literal("ready-attack"), id: reactionId, targetId: PendingShieldReactionSchema.shape.targetId }))
    .or(z.object({ response: z.literal("ready-spell"), id: reactionId }).and(z.union([

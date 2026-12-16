@@ -51,6 +51,15 @@ export default function AttackReactionPanel({
         onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Decline" : `Decline for ${target.name}`}</button>
     </section>;
   }
+  if (reaction.kind === "retaliation") {
+    return <section className="combat-actions" aria-label="Retaliation">
+      <p>{attackerName} damaged {target.name} within 5 feet. Spend a reaction to make one melee attack?</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "retaliate" })}>Retaliate</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
+    </section>;
+  }
   if (reaction.kind === "slow-fall") {
     const feet = reaction.falling.find(({ targetId }) => targetId === target.id)?.feet;
     return <section className="combat-actions" aria-label="Slow Fall">

@@ -331,9 +331,9 @@ import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
   offerCounterspellPrompt, offerDamageEvents, offerDamageReactions, offerQueuedReady, prepareMagicReaction, readiedAction, resolveMagicReaction, resolveSpellRays,
   resolveFall, respondSlowFall, resolveQuiveringPalm,
-  resolveIntimidatingPresence,
+  resolveIntimidatingPresence, canRetaliate, updateGrapples,
   resumeDamageStep, resumeLegendaryTurn, resumePlayerDeparture } from "@dnd/rules-engine";
-import { automaticReadyDistance, hasMultipleAutomaticReadyTriggers, readyTriggerDescription, type MagicReactionPrompt, type SpellRays } from "@dnd/shared";
+import { automaticReadyDistance, hasMultipleAutomaticReadyTriggers, readyTriggerDescription, type MagicReactionPrompt, type RetaliationPrompt, type SpellRays } from "@dnd/shared";
 import type { PendingAttackReaction, ShieldCastPrompt } from "@dnd/shared";
 import { combatDamageOffer, heroAttackReaction } from "./combat-reactions";
 import { magicJarEffect } from "./planar-spells";
@@ -1337,7 +1337,8 @@ function persistMonsterTurn(
   campaignId: string,
   combat: CombatState,
   result: MonsterTurnResult,
-  reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall";
+  reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation";
+    attack?: ChatMessage["toolEvents"][number];
     updatedCaster?: Character; reactionSpellCaster?: Character },
 ): void {
   if (result.outcome === "ongoing") result = { ...result, state: offerQueuedReady(result.state) };
@@ -1404,6 +1405,7 @@ function persistMonsterTurn(
       });
     }
     if (reaction) {
+      if (reaction.attack) message.toolEvents.push(reaction.attack);
       message.toolEvents.push({
         name: `${reaction.kind.replaceAll("-", "_")}_reaction`,
         input: reaction.input,
@@ -1492,12 +1494,13 @@ function resumeHeroRays(
 }
 
 function resumeMagicResponse(
-  state: CombatState, prompt: MagicReactionPrompt | { kind: "slow-fall" }, difficulty: ReturnType<typeof getCampaignPlay>["session"]["difficulty"],
+  state: CombatState, prompt: MagicReactionPrompt | RetaliationPrompt | { kind: "slow-fall" }, difficulty: ReturnType<typeof getCampaignPlay>["session"]["difficulty"],
 ): MonsterTurnResult {
-  const continuation = prompt.kind === "hellish-rebuke" ? prompt.continuation : undefined;
-  const sourceId = prompt.kind === "hellish-rebuke" ? prompt.attackerId : "";
+  const damage = prompt.kind === "hellish-rebuke" || prompt.kind === "retaliation";
+  const continuation = damage ? prompt.continuation : undefined;
+  const sourceId = damage ? prompt.attackerId : "";
   let next = state;
-  if (prompt.kind === "hellish-rebuke") {
+  if (damage) {
     if (prompt.remainingTargets?.length) next = offerDamageReactions(state, sourceId, prompt.remainingTargets, getCharacterById, continuation);
     else if (prompt.remainingDamage?.length) next = offerDamageEvents(state,
       prompt.remainingDamage.map((event) => ({ ...event, damage: 1 })), offerHeroDamageReaction, continuation);
@@ -5454,6 +5457,32 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const { id, toolEvents } = applied.message;
     return { ok: true, turn: computeTurn(campaignId),
       rollMessage: toolEvents.length ? { id, toolEvents: toolEvents.map((event) => playerToolEvent(event)) } : undefined };
+  }
+  if (pending.kind === "retaliation") {
+    if (input.response !== "pass" && input.response !== "retaliate") return reply.code(409).send({ error: "Retaliate or pass." });
+    const difficulty = getCampaignPlay(campaignId).session.difficulty;
+    let next: CombatState = { ...combat, pendingReaction: undefined };
+    let summary = `${character.name} passes on Retaliation.`;
+    let attack: ChatMessage["toolEvents"][number] | undefined;
+    if (input.response === "retaliate") {
+      if (!canRetaliate(next, character, pending.attackerId)) return reply.code(409).send({ error: "Retaliation is no longer available." });
+      const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player,
+        character.id, difficulty, undefined, next);
+      // Commit the melee attack and its interrupted turn together, never the intermediate state.
+      context.saveCombat = state => { if (state) next = updateGrapples(reconcileSpellConditions(state)); };
+      const action = { attackerId: character.id, targetId: pending.attackerId, reason: "Retaliation" };
+      const result = buildTools(context, undefined, false, { weaponAttack: { retaliation: true } }).attack.resolve(action);
+      if (!result.ok) return reply.code(409).send({ error: result.error });
+      summary = `Retaliation: ${result.summary}`;
+      attack = { name: "attack", input: action, result };
+    }
+    const resumed = resumeMagicResponse(next, pending, difficulty);
+    persistMonsterTurn(campaignId, combat, { ...resumed, log: [summary, resumed.log].filter(Boolean).join(" ") },
+      { input, kind: pending.kind, attack });
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "hellish-rebuke" || pending.kind === "feather-fall" || pending.kind === "slow-fall") {
     if (input.response === "cast" && pending.kind !== "slow-fall") {

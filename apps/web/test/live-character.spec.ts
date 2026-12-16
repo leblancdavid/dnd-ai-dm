@@ -1368,6 +1368,26 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
 
+test("a Berserker can answer a saved Retaliation once without spending the turn's action", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "barbarian", combat => {
+    combat.pendingReaction = { kind: "retaliation", id: "saved-retaliation",
+      targetId: combat.combatants.find(actor => actor.kind === "pc")!.id,
+      attackerId: combat.combatants.find(actor => actor.kind === "monster")!.id };
+  }, 140000);
+  const action = page.getByRole("button", { name: "Retaliate", exact: true });
+  await expect(action).toBeVisible();
+  await page.reload();
+  await action.click();
+  await expect(action).toHaveCount(0);
+  const after = (await state()).combat!;
+  expect(after.combatants.find(actor => actor.kind === "pc")?.reactionSpent).toBe(true);
+  expect(after.pendingReaction).toBeUndefined();
+  expect(after.turn?.weaponAttacks ?? 0).toBe(0);
+  await page.reload();
+  await expect(page.getByLabel("Party status")).toBeVisible();
+  await expect(action).toHaveCount(0);
+});
+
 test("a Berserker can use Intimidating Presence without raging and keeps the result on reload", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "barbarian", () => {}, 64000);
   await page.getByRole("button", { name: "All actions", exact: true }).click();

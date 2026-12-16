@@ -1960,6 +1960,26 @@ describe("high-level barbarian progression", () => {
         { from: "stairs", to: "vault", feet: 5 }] },
   });
 
+  it("offers Retaliation only within five feet to an eligible Berserker with a reaction", () => {
+    const hero = { ...berserker, level: 14 };
+    const state = intimidate();
+    const [actor, source] = state.combatants;
+    const offer = (pc = hero) => offerDamageReactions(state, source.id, [actor.id], () => pc).pendingReaction;
+    expect(offer()).toBeUndefined();
+    source.zoneId = actor.zoneId;
+    expect(offer({ ...hero, level: 13 })).toBeUndefined();
+    expect(offer({ ...hero, martialTraining: undefined })).toBeUndefined();
+    expect(offer()).toMatchObject({ kind: "retaliation", attackerId: source.id, targetId: actor.id });
+    actor.rage = { expiresRound: 11 };
+    actor.conditions.push("blinded");
+    expect(offer()?.kind).toBe("retaliation");
+    actor.reactionSpent = true;
+    expect(offer()).toBeUndefined();
+    actor.reactionSpent = undefined;
+    actor.conditions.push("stunned");
+    expect(offer()).toBeUndefined();
+  });
+
   it("spends an action to frighten, restricts voluntary approach and extends without another save", () => {
     const state = intimidate();
     const id = state.combatants[1].id;

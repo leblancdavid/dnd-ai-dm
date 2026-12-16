@@ -1,6 +1,6 @@
 import type { Character, Combatant, CombatReactionInput, CombatState, DamageReactionContinuation, PendingCombatReaction } from "@dnd/shared";
 import {
-  auraOfProtectionBonus, automaticallyFailsCombatSave, canReact, combatSavingThrow, combatTurn, damageForSavingThrow,
+  auraOfProtectionBonus, automaticallyFailsCombatSave, canReact, canTargetCombatant, combatSavingThrow, combatTurn, damageForSavingThrow,
   damageSaveMode, describeDamageEffects, isCombatTarget, randomId, resolveCombatDamage, useLegendaryResistance,
 } from "./combat";
 import { antimagicAt, canSeeCombatant, encounterEffectDistance, isSilenced, prismaticBarrier } from "./encounter-layout";
@@ -8,10 +8,11 @@ import { breakInvisibility, combatConditions, reconcileSpellConditions } from ".
 import { defaultRng, rollDice, type Rng } from "./dice";
 import { characterSpells, SPELLS, spellSaveDC, spendSpellSlot } from "./spells";
 import { combatSpellSlotLevels } from "./combat-options";
-import { globeBlocks, sphereAround } from "./defensive-magic";
+import { globeBlocks, lifeShellBlocks, sphereAround } from "./defensive-magic";
 import { hasHalflingLuck } from "./lineages";
 import { monsterStats } from "./bestiary";
 import { revealCombatant } from "./stealth";
+import { isBerserker } from "./martial";
 
 type MagicReaction = Extract<PendingCombatReaction, { kind: "hellish-rebuke" | "feather-fall" }>;
 const fail = (error: string) => ({ ok: false as const, error });
@@ -47,6 +48,16 @@ export type DamageReactionOffer = (
   continuation?: DamageReactionContinuation,
 ) => CombatState;
 
+export function canRetaliate(state: CombatState, hero: Character, sourceId: string) {
+  const actor = state.combatants.find(entry => entry.id === hero.id);
+  const source = state.combatants.find(entry => entry.id === sourceId);
+  return Boolean(state.active && !state.timeStop && !state.turn?.pendingAttack && hero.playerId && isBerserker(hero, 14) &&
+    actor?.kind === "pc" && !actor.wildShape && canReact(actor) && source?.kind === "monster" &&
+    source.hp > 0 && isCombatTarget(source) && canTargetCombatant(state, actor, source) &&
+    !(actor.zoneId && source.zoneId && lifeShellBlocks(state, actor, actor.zoneId, source.zoneId)) &&
+    (encounterEffectDistance(state, actor, source) ?? 5) <= 5);
+}
+
 export function offerDamageReactions(
   state: CombatState, sourceId: string, targets: readonly string[], findCharacter: (id: string) => Character | null | undefined,
   continuation?: DamageReactionContinuation,
@@ -56,6 +67,10 @@ export function offerDamageReactions(
   for (const [index, targetId] of recipients.entries()) {
     const character = findCharacter(targetId);
     if (!character) continue;
+    if (!state.pendingReaction && !state.pendingShield && canRetaliate(state, character, sourceId)) {
+      return { ...state, pendingReaction: { kind: "retaliation", id: randomId(), attackerId: sourceId, targetId,
+        continuation, remainingTargets: recipients.slice(index + 1) } };
+    }
     const offered = offerHellishRebuke(state, state, sourceId, targetId, character);
     if (offered !== state && offered.pendingReaction?.kind === "hellish-rebuke") {
       return { ...offered, pendingReaction: {
@@ -81,7 +96,7 @@ export function offerDamageEvents(
   }
   for (const [index, { sourceId, targetId }] of pairs.entries()) {
     const next = offer(state, sourceId, [{ targetId, damage: 1 }], continuation);
-    if (next !== state && next.pendingReaction?.kind === "hellish-rebuke") return {
+    if (next !== state && (next.pendingReaction?.kind === "hellish-rebuke" || next.pendingReaction?.kind === "retaliation")) return {
       ...next, pendingReaction: { ...next.pendingReaction, remainingDamage: pairs.slice(index + 1) },
     };
   }
