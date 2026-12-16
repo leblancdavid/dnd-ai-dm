@@ -19,8 +19,10 @@ import type {
   LifeState,
   Player,
   PlayerRole,
+  RequestDecisionInput,
   SeatInfo,
   Skill,
+  SkillCheckRound,
   SpellKey,
   ToolEvent,
 } from "@dnd/shared";
@@ -97,6 +99,9 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS story_turns (
+    campaign_id TEXT PRIMARY KEY, data TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
     campaign_id TEXT NOT NULL,
@@ -428,6 +433,7 @@ export function saveCampaignPlay(id: string, play: CampaignPlay): void {
 }
 
 export function deleteCampaign(id: string): void {
+  clearStoryTurn(id);
   deleteCampaignMessages(id);
   db.prepare("DELETE FROM characters WHERE campaign_id = ?").run(id);
   db.prepare("DELETE FROM players WHERE campaign_id = ?").run(id);
@@ -708,6 +714,7 @@ export const sceneImageLifetimeMs = 24 * 60 * 60 * 1000;
 const sceneImageSavedAt = "coalesce(scene_image_saved_at, unixepoch(created_at) * 1000, 0)";
 
 export function deleteCampaignMessages(campaignId: string): void {
+  clearStoryTurn(campaignId);
   db.prepare("DELETE FROM messages WHERE campaign_id = ?").run(campaignId);
 }
 
@@ -790,7 +797,7 @@ export function getMessage(campaignId: string, id: string): ChatMessage | null {
 
 export function wonStoryClimax(campaignId: string): boolean {
   return !!db.prepare(`SELECT 1 FROM messages
-    WHERE campaign_id = ? AND role = 'assistant' AND private_to_json IS NULL
+    WHERE campaign_id = ? AND role = 'assistant'
       AND instr(tool_events_json, '"storyClimax"') > 0 AND EXISTS (
       SELECT 1 FROM json_each(tool_events_json) WHERE json_extract(value, '$.name') = 'encounter_aftermath'
         AND json_extract(value, '$.result.outcome') = 'victory'
@@ -800,7 +807,7 @@ export function wonStoryClimax(campaignId: string): boolean {
 
 export function getLootMessages(campaignId: string): ChatMessage[] {
   const rows = db.prepare(
-    `SELECT ${messageColumns} FROM messages WHERE campaign_id = ? AND private_to_json IS NULL AND role = 'assistant'
+    `SELECT ${messageColumns} FROM messages WHERE campaign_id = ? AND role = 'assistant'
       AND EXISTS (SELECT 1 FROM json_each(tool_events_json) WHERE json_extract(value, '$.name') = 'encounter_loot')
       ORDER BY created_at DESC, rowid DESC`,
   ).all(campaignId) as unknown as Row[];
@@ -866,6 +873,23 @@ export function insertMessage(message: ChatMessage, sceneImage?: Buffer): void {
 
 export function newId(): string {
   return randomUUID();
+}
+
+export type PendingStoryTurn = {
+  id: string; round?: SkillCheckRound; privateTo?: string[]; operations: ToolEvent[];
+  direction?: string; phase: "submitted" | "executed" | "validated";
+  message?: ChatMessage; play?: CampaignPlay; handoff?: ChatMessage;
+  next?: { input: RequestDecisionInput; automatic: boolean; purpose?: string; focus?: string; situation?: string };
+};
+export function saveStoryTurn(id: string, turn: PendingStoryTurn) {
+  db.prepare("INSERT OR REPLACE INTO story_turns(campaign_id,data) VALUES (?,?)").run(id, JSON.stringify(turn));
+}
+export function pendingStoryTurn(id: string): PendingStoryTurn | undefined {
+  const row = db.prepare("SELECT data FROM story_turns WHERE campaign_id=?").get(id);
+  return row && JSON.parse(String(row.data));
+}
+export function clearStoryTurn(id: string) {
+  db.prepare("DELETE FROM story_turns WHERE campaign_id=?").run(id);
 }
 
 export function inTransaction<T>(write: () => T): T {

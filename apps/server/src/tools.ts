@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { storyUpdateSchema, type StoryUpdate } from "./story-memory";
+import { decisionStorySchema, expandEvidence, storyUpdateSchema, type StoryUpdate } from "./story-memory";
+import { decisionKey } from "./story-state";
 import { combatantReadiness, MinorIllusionInputSchema } from "@dnd/shared";
 import {
   characterSupplies,
@@ -434,8 +435,11 @@ export function buildTools(
     partyScenes?: () => PartyScenes | undefined;
     manualInitiative?: boolean;
     preparedRosters?: readonly (readonly string[])[];
+    storyEncounter?: (rosterKey: string) => number | undefined;
     climaxRosters?: readonly (readonly string[])[];
     storyMemory?: boolean;
+    outgoingProse?: () => string;
+    evidenceActors?: { name: string; text: string }[];
     stagePuzzle?: (puzzle: NonNullable<StoryUpdate["puzzle"]>, leadIn: string) => string | null;
     redirectDisruptiveActions?: boolean;
     freePlayCasterIds?: readonly string[];
@@ -639,7 +643,7 @@ export function buildTools(
     ask_player: tool({
       description: "After resolving a free-play action, ask a scene-specific question and offer up to four concrete actions. Ground the question in what all recipients know. Use suggestionAudiences for options only some recipients can take, including recounting an experience or acting on a clue they haven't shared. Plan each suggestion's skill check or no-roll outcome. Target one seat or group in the same scene, then wait.",
       inputSchema: RequestDecisionSchema.omit({ timeLimitSeconds: true }).extend({
-        story: storyUpdateSchema.optional(),
+        story: (options?.outgoingProse ? decisionStorySchema : storyUpdateSchema).optional(),
         suggestionChecks: RequestDecisionSchema.shape.suggestionChecks.unwrap(),
         sceneHandoff: z.string().trim().min(1).max(600).optional()
           .describe("Only for a scheduled cut: brief narration from the incoming group's perspective, before its question."),
@@ -647,12 +651,14 @@ export function buildTools(
       execute: async ({ sceneHandoff, story, ...input }) => {
         if (ctx.combat?.active) return fail("Directed decisions are only available in free play.");
         if (!stageDecision) return fail("No decision can be opened right now.");
-        if (/^what do you do(?: next| now)?\??$/i.test(input.question)) {
+        if (!decisionKey(input.question)) {
           return fail("Name the person, obstacle, or choice these heroes are responding to in the question.");
         }
         if (!input.suggestions.length) return fail("Offer at least one concrete action grounded in what these heroes know and can do now.");
         if (input.suggestionChecks.length !== input.suggestions.length) return fail("Provide one suggestionChecks entry per suggestion.");
-        const error = stageDecision(input, sceneHandoff, options?.storyMemory ? story : undefined);
+        const note = options?.storyMemory && story ? expandEvidence(story, options.outgoingProse?.() ?? "", options.evidenceActors) : undefined;
+        if (options?.storyMemory && story && !note) return fail("Use an existing spoken paragraph of at most 400 characters or quote a shorter excerpt.");
+        const error = stageDecision(input, sceneHandoff, note);
         return error ? fail(error) : ok("The table will wait for the requested answers.");
       },
     }),
@@ -940,6 +946,7 @@ export function buildTools(
         });
         const ambush = ambushBy ? resolveAmbush(initiative, combatParty, ambushBy) : null;
         const opening = { ...(ambush?.state ?? initiative), ...travel,
+          ...(!bystander && !oneOffClimax && preparedRoster && { storyEncounter: options?.storyEncounter?.(rosterKey) }),
           ...(oneOffClimax && !bystander && options?.climaxRosters?.length && { storyClimax: true as const }) };
         const combat = ctx.deploySummons?.(opening) ?? opening;
         const recovery = combatParty.map(recoverOnInitiative).filter((entry) => entry !== null);

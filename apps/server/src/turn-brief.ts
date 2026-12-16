@@ -6,12 +6,16 @@ import { characterSpells } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
 import { availableRoutes, openAction, settledPuzzles, superseded } from "./story-state";
+import { directorBrief } from "./story-director";
+import { command, interpret } from "./story-intent";
 
 type Progress = CampaignPlayView["progress"];
 
 /** Index the existing prep, without inferring an arrival, discovery or puzzle attempt. */
 export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyScenes[number],
-  memory?: NarrativeMemory, party: Character[] = [], battleWon?: boolean) {
+  memory?: NarrativeMemory, party: Character[] = [], battleWon?: boolean, actions: SkillCheckRound["actions"] = []) {
+  const submissions = actions.map(a => a.text).join(" ");
+  const submitted = new Set(actions.map(a => a.actionId));
   const { storyStages, quests, exploration } = progress;
   const index = storyStages?.findIndex((stage) => stage !== "resolved") ?? -1;
   const act = plan.mainStory.milestones[index];
@@ -23,10 +27,21 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const view = viewpoint(plan, progress.currentAreaId, party, scene);
   const recalled = memory && recallScene(memory, view);
   const resolved = [...settledPuzzles(memory, progress)];
+  const routes = battleWon === false || storyStages?.slice(0, -1).some(stage => stage !== "resolved")
+    ? [] : availableRoutes(plan, memory, storyStages ?? [], progress) ?? [];
+  const choiceDue = area && area.id === plan.mainStory.milestones.at(-1)?.areaId && !memory?.finale &&
+    routes.length > 1 && !routes.some(r => r.objective?.commands.some(c => command(c) === command(submissions)));
   const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
   const puzzles = plan.preparation?.puzzles.flatMap((puzzle, index) =>
     puzzle.areaId === area?.id && !resolved.includes(index) ? [{ index, title: puzzle.title }] : []);
   if (recalled) {
+    // A previous visit establishes discoveries, not where people are standing now.
+    if (recalled.scene) {
+      const returning = memory?.scenes.find(s => visible(s.witnesses)) !== recalled.scene;
+      recalled.scene = { ...recalled.scene, recent: returning ? [] : recalled.scene.recent.filter(s => !superseded(memory, s)),
+        facts: recalled.scene.facts.filter(s => !superseded(memory, s)) };
+    }
+    recalled.callbacks = recalled.callbacks.filter(c => !superseded(memory, c.quote));
     // Keep detailed evidence local; resolved indices above apply across the whole world.
     recalled.puzzles = recalled.puzzles.filter(({ index }) => puzzles?.some((item) => item.index === index));
   }
@@ -42,9 +57,10 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         ? "Won. Carry the victory forward. Do not start it again."
         : "Not won. No successful ending yet. Failure or abandonment remains possible.",
       remembered: recalled,
-      currentFacts: memory?.world?.slice(0, 12).map(({ subject, version, quote, witnesses }) => ({ subject, version, quote, known: visible(witnesses) })),
-      people: memory?.relationships?.filter(({ npc, facet }) => plan.npcs[npc]?.areaId === area?.id ||
-        ["availability", "location", "promise"].includes(facet)).slice(0, 12)
+      ...directorBrief(plan, memory, view, party, battleWon === true || storyStages?.at(-1) === "climax", submissions),
+      people: memory?.relationships?.filter(({ npc, facet, witnesses }) => (!witnesses.length || visible(witnesses)) &&
+        (plan.npcs[npc]?.areaId === area?.id || ["availability", "location", "promise"].includes(facet)))
+        .sort((a,b) => Number(b.facet === "promise") - Number(a.facet === "promise")).slice(0, 12)
         .map(({ witnesses, ...entry }) => ({ ...entry, known: visible(witnesses), outdatedBelief: superseded(memory, entry.quote) || undefined })),
       mechanisms: memory?.mechanisms?.filter(({ index }) => plan.preparation?.puzzles[index]?.areaId === area?.id)
         .map((item) => superseded(memory, item.progress) ? { ...item, progress: undefined } : item),
@@ -53,9 +69,11 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         return !shown && change && change.areaId === area?.id && !superseded(memory, change.change)
           ? [{ index, change: change.change, npc: change.npc }] : [];
       }),
-      outstanding: memory?.actions?.filter((action) => openAction(action) && view.witnesses.includes(action.playerId) &&
+      outstanding: memory?.actions?.filter((action) => !submitted.has(action.actionId) && openAction(action) && view.witnesses.includes(action.playerId) &&
         (action.location === view.location || action.status === "interrupted")).slice(0, 12),
-      eligibleEndings: battleWon === false || storyStages?.slice(0, -1).some((stage) => stage !== "resolved") ? [] : availableRoutes(plan, memory, storyStages ?? [], progress)?.map((route) =>
+      achieved: memory?.finale,
+      choiceDue: choiceDue ? "Before asking, show the observable alternatives side by side: what each action can protect and what it risks. Use only available evidence. Do not choose for the heroes." : undefined,
+      eligibleEndings: routes.map((route) =>
         ({ index: plan.mainStory.climax?.routes?.indexOf(route), ...route })),
       journal: quest && { title: quest.title, lastUpdate: quest.updates?.filter(({ text }) => !superseded(memory, text)).at(-1)?.text },
       milestone: act && { index, stage: storyStages?.[index], objective: act.objective,
@@ -75,29 +93,28 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   const focus = new Set([local?.id, plan.mainStory.milestones[act]?.areaId]);
   const text = recent.toLowerCase();
   for (const area of plan.areas) if (text.includes(area.name.toLowerCase())) focus.add(area.id);
-  for (const { from, to } of plan.routes) {
-    if (from === local?.id) focus.add(to);
-    if (to === local?.id) focus.add(from);
-  }
   if (!local && act < 0) return { ...plan, encounters };
   const prep = plan.preparation;
   return {
     ...plan,
-    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, ...area }) => focus.has(id) ? { id, name, ...area } : { id, name }),
-    npcs: plan.npcs.map(({ areaId, name, role, pronunciation, agenda, ...npc }) =>
-      focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc } : { areaId, name, role }),
+    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, observations: _observations, geography, ...area }) => focus.has(id) ? { id, name, ...area, geography: id === local?.id ? geography : undefined } : { id, name }),
+    npcs: plan.npcs.map(({ areaId, name, role, pronunciation, agenda, conversation, ...npc }) =>
+      focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc, conversation: areaId === local?.id ? conversation : undefined } : { areaId, name, role }),
     mainStory: {
       ...plan.mainStory,
       milestones: plan.mainStory.milestones.map((item, i) =>
         i === act || focus.has(item.areaId) ? item : { areaId: item.areaId, objective: item.objective }),
     },
-    encounters: plan.encounters.map((item, i) => focus.has(item.areaId) || i === plan.mainStory.climax?.encounterIndex
-      ? encounters[i] : { areaId: item.areaId, kind: item.kind, objective: item.objective, trigger: item.prep?.trigger }),
+    encounters: plan.encounters.map((item, i) => item.areaId === local?.id
+      ? encounters[i] : { areaId: item.areaId, kind: item.kind, objective: item.objective, trigger: item.prep?.trigger,
+        monsterKeys: i === plan.mainStory.climax?.encounterIndex ? (encounters[i] as typeof item)?.monsterKeys : undefined }),
     sideStories: plan.sideStories.filter(({ areaId }) => focus.has(areaId)),
     preparation: prep && {
       ...prep,
       developments: undefined,
-      puzzles: prep.puzzles.map((item) => item.areaId === local?.id ? item : { areaId: item.areaId, title: item.title }),
+      branches: undefined, mysteries: undefined, invitations: undefined, history: prep.history.slice(0, 2),
+      puzzles: prep.puzzles.map((item) => item.areaId === local?.id ? { ...item, solution: item.mechanics?.moves ? undefined : item.solution }
+        : { areaId: item.areaId, title: item.title }),
       traps: prep.traps.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
       rewards: prep.rewards.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
     },
@@ -121,8 +138,10 @@ export function roundBrief(
         ruling: "Already complete. Do not repeat or record.", evidence: previous.evidence };
       const checks = recordedChecks.filter(({ playerId }) => playerId === action.playerId);
       const planned = action.plannedCheck;
+      const parsed = interpret(action.text, action.playerId);
       return {
         index,
+        interpretation: parsed.clarify || parsed.destination ? parsed : undefined,
         ...action,
         hero: party.find(({ id }) => id === action.characterId)?.name,
         recordedChecks: checks.map(({ summary }) => summary),

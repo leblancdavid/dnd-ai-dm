@@ -2,18 +2,25 @@ import { playerToolEvent, privateConstruction, privateEnvironment, privateRecove
   type ChatMessage, type CombatState, type ExplorationSpellEffect } from "@dnd/shared";
 import { monsterStats, partySide } from "@dnd/rules-engine";
 
-export function playerCombat(combat: CombatState | null): CombatState | null {
+export function playerCombat(combat: CombatState | null, heroId?: string | null): CombatState | null {
   if (!combat) return null;
+  if (heroId !== undefined && combat.travel?.some(t => t.characterId === heroId && !t.aware)) return null;
   return {
     ...combat,
     storyClimax: undefined,
-    travel: combat.travel?.filter(({ aware }) => aware),
+    storyEncounter: undefined,
+    travel: combat.travel?.filter(({ aware, characterId }) => aware && (heroId === undefined || heroId === characterId)),
     combatants: combat.combatants.map((fighter) => {
        if (partySide(fighter)) {
         const grapple = fighter.grapple;
         return grapple && "escapeDc" in grapple ? { ...fighter, grapple: { ...grapple, escapeDc: 0 } } : fighter;
       }
       const stats = monsterStats(fighter);
+      if (fighter.hiding && (!heroId || fighter.hiding.from.includes(heroId))) {
+        // Keep the initiative slot stable without revealing identity, position or condition.
+        return { id: fighter.id, kind: fighter.kind, name: "Hidden foe", hp: 1, maxHp: 1, ac: 0, initiative: 0,
+          conditions: [], hiding: { stealth: 0, from: heroId ? [heroId] : [] } };
+      }
       // Keep eligibility and the readiness band available to the client-side action picker.
       const hp = fighter.hp <= 0 ? 0 : fighter.hp >= fighter.maxHp ? 4 : fighter.hp <= fighter.maxHp / 4 ? 1 : 2;
       return {

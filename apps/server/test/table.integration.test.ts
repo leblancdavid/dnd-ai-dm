@@ -2258,7 +2258,9 @@ describe("structured combat", () => {
     const lootMessage = ended.messages.find(({ toolEvents }) => toolEvents.includes(loot[0]!))!;
     const lootEntry = { messageId: lootMessage.id, createdAt: lootMessage.createdAt, silverValue: 10, recipient: null, revision: 0 };
     const ledger = async (token: string) => (await api("GET", "/api/table/loot", { token })).body;
-    assert.deepEqual(await ledger(lookout.token), [lootEntry]);
+    assert.deepEqual(await ledger(lookout.token), []);
+    assert.deepEqual(await ledger(scout.token), [lootEntry]);
+    assert.ok(!(await table(lookout.token)).messages.some(m => m.id === lootMessage.id));
     const assign = (token: string, characterId: string | null, revision: number) => api(
       "PATCH", `/api/table/loot/${lootEntry.messageId}`, { token, body: { characterId, revision } },
     );
@@ -2267,7 +2269,8 @@ describe("structured combat", () => {
     assert.equal((await assign(host.token, "missing-character", 0)).status, 400);
     assert.equal((await assign(host.token, recipient.id, 0)).status, 200);
     assert.equal((await assign(host.token, null, 0)).status, 409);
-    assert.deepEqual(await ledger(lookout.token), [{ ...lootEntry, recipient: "Ada", revision: 1 }]);
+    assert.deepEqual(await ledger(lookout.token), []);
+    assert.deepEqual(await ledger(scout.token), [{ ...lootEntry, recipient: "Ada", revision: 1 }]);
     assert.equal((await table(host.token)).characters.find(({ id }) => id === recipient.id)?.supplies?.copper, 100);
     const exported = await api("GET", "/api/table/export", { token: host.token });
     const restored = (await api("POST", "/api/campaigns/import", { body: exported.body })).body as SessionResponse;
@@ -3205,6 +3208,9 @@ describe("structured combat", () => {
 
     const loaded = await table(token);
     assert.ok(loaded.combat?.combatants.find((actor) => actor.id === id)?.blindsense);
+    const unseen = loaded.combat?.combatants.find(actor => actor.id === enemy.id);
+    assert.equal(unseen?.name, "Hidden foe");
+    assert.doesNotMatch(JSON.stringify(unseen), /passage|ogre/i);
     assert.ok(loaded.combat?.combatants.find((actor) => actor.id === id)?.elusive);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });

@@ -4,6 +4,8 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, type Campaig
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
 import { puzzleTransition } from "./story-puzzles";
+import { actorMention, subjectMatch } from "./story-intent";
+import { direct } from "./story-director";
 
 const quote = z.string().trim().min(1).max(400);
 const index = z.number().int().min(0).max(15);
@@ -11,9 +13,11 @@ const hints = ["notice", "compare", "fallback"] as const;
 const label = z.string().trim().min(1).max(80);
 export const outcomesSchema = z.array(z.object({
   action: z.number().int().nonnegative(), quote,
-  status: z.enum(["success", "failure", "resolved", "blocked", "deferred"]),
+  together: z.array(index).min(2).optional().describe("Only for joint work: all cooperating action indices, including this one."),
+  status: z.enum(["success", "failure", "resolved", "blocked", "attempted", "deferred"]),
 })).max(32);
 export const storyUpdateSchema = z.object({
+  deduction: quote.optional().describe("A hypothesis voiced by a player, not established truth."),
   world: z.array(z.object({ subject: label, quote })).max(6).optional(),
   npcs: z.array(z.object({ npc: index, facet: NpcFacetSchema, hero: label.optional(), quote })).max(6).optional(),
   developments: z.array(z.object({ index, quote })).max(4).optional(),
@@ -41,6 +45,37 @@ export const storyUpdateSchema = z.object({
 }).describe("Private memory for this beat. Use exact quotes from the prose; null clears a goal or danger. Indices are zero-based.");
 export type StoryUpdate = z.infer<typeof storyUpdateSchema> & { puzzle?: { reset?: boolean } };
 
+// The wire format can point into the current draft. Only resolved, verbatim evidence is persisted.
+export const decisionStorySchema = storyUpdateSchema.extend({
+  outcomes: z.array(outcomesSchema.element.extend({
+    quote: z.union([quote, index]).describe("Zero-based spoken paragraph number, or exact shorter excerpt for a shared or long paragraph."),
+  })).max(32).optional(),
+});
+
+export function expandEvidence(note: z.infer<typeof decisionStorySchema>, draft: string,
+  actors: { name: string; text: string }[] = []): StoryUpdate | undefined {
+  const { outcomes: references, ...rest } = note;
+  if (!references) return rest;
+  const paragraphs = storyNarration(draft);
+  const outcomes: StoryUpdate["outcomes"] = [];
+  for (const entry of references) {
+    const reference = typeof entry.quote === "number" || /^\d{1,2}$/.test(entry.quote) ? Number(entry.quote) : undefined;
+    let quote = reference === undefined ? String(entry.quote) : paragraphs[reference];
+    const actor = actors[entry.action];
+    if (reference !== undefined && actor && !entry.together) {
+      const supports = (line: string) => actorMention(line, actor.name) && subjectMatch(actor.text, line);
+      if (!quote || !supports(quote)) {
+        const candidates = paragraphs.filter(supports);
+        if (candidates.length === 1) quote = candidates[0];
+        else return;
+      }
+    }
+    if (!quote || quote.length > 400) return;
+    outcomes.push({ ...entry, quote });
+  }
+  return { ...rest, outcomes };
+}
+
 export function viewpoint(plan: CampaignPlan | null, areaId: string | null, party: Character[], scene?: PartyScenes[number]) {
   return {
     areaId: scene ? plan?.areas.find((area) => keyOf(area.name) === keyOf(scene.location))?.id ?? null : areaId,
@@ -61,7 +96,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   memory: NarrativeMemory | undefined, view: View, resolved: number[], party: Character[] = [], intents: string[] = []) {
   const { callback, puzzle } = update;
   const spoken = storyNarration(text).join(" ");
-  const quotes = [update.goal, update.danger, update.fact, callback?.quote, puzzle?.quote, puzzle?.alternative, puzzle?.cost,
+  const quotes = [update.deduction, update.goal, update.danger, update.fact, callback?.quote, puzzle?.quote, puzzle?.alternative, puzzle?.cost,
     update.journal?.text, update.milestone?.quote, ...update.knowledge?.map(({ fact }) => fact) ?? [],
     ...[...update.world ?? [], ...update.npcs ?? [], ...update.developments ?? [], ...update.complete ?? []].map(({ quote }) => quote),
     ...(update.settled ?? []).map(({ quote }) => quote),
@@ -78,14 +113,25 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     return !event || event.areaId !== view.areaId || superseded(memory, event.change) ||
       !memory?.developments?.some((entry) => entry.index === index && !entry.shown);
   })) return "Choose a local, current, unseen development.";
-  if (update.complete?.some(({ actionId }) => !memory?.actions?.some((a) => a.actionId === actionId && openAction(a) &&
-    view.witnesses.includes(a.playerId)))) return "Choose an outstanding action in this group.";
+  if (update.complete?.some(({ actionId, quote }) => !memory?.actions?.some((a) => {
+    const hero = party.find(h => h.playerId === a.playerId);
+    return a.actionId === actionId && openAction(a) && a.status !== "awaiting-roll" && view.witnesses.includes(a.playerId) &&
+      (a.location === view.location || a.status === "interrupted") && !!hero &&
+      actorMention(quote, characterNarrationName(hero, party)) && subjectMatch(a.intent, quote);
+  }))) return "Choose an outstanding action in this group and quote its actor and result.";
   if (update.settled?.length) {
     const prior = memory && recallScene(memory, view).scene;
     if (update.settled.some(({ index }) => !prior?.deferred?.[index])) return "Choose an outstanding deferred action.";
   }
   if (update.outcomes && new Set(update.outcomes.map(({ action }) => action)).size !== update.outcomes.length) {
     return "Give each action only one outcome.";
+  }
+  for (const entry of update.outcomes ?? []) {
+    const duplicates = update.outcomes!.filter(o => keyOf(o.quote) === keyOf(entry.quote));
+    if ((duplicates.length > 1 || entry.together) && (!entry.together || entry.together.length !== duplicates.length ||
+        duplicates.some(o => !entry.together!.includes(o.action) || o.status !== entry.status ||
+          !intents[o.action] || !subjectMatch(intents[o.action], entry.quote))))
+      return "Give separate results unless the named heroes worked together on the same task.";
   }
   if (callback?.npc !== undefined && !plan?.npcs[callback.npc]) return "Use an existing NPC index or omit npc.";
   if (!puzzle) return null;
@@ -143,16 +189,16 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
   const next: NarrativeMemory = {
     ...memory,
     scenes: [scene, ...scenes.filter((item) => !samePlace(item.location, view.location) ||
-      !sameGroup(item.witnesses, view.witnesses))].slice(0, 16),
+      !sameGroup(item.witnesses, view.witnesses))],
     callbacks: update.callback ? [{ ...view, ...update.callback },
-      ...callbacks.filter((item) => item.quote !== update.callback?.quote || !sameGroup(item.witnesses, view.witnesses))].slice(0, 16) : callbacks,
+      ...callbacks.filter((item) => item.quote !== update.callback?.quote || !sameGroup(item.witnesses, view.witnesses))] : callbacks,
     puzzles,
   };
   for (const { subject, quote } of update.world ?? []) currentFact(next, subject, quote, view.witnesses);
   for (const entry of update.npcs ?? []) {
     next.relationships = [{ ...entry, witnesses: view.witnesses }, ...(next.relationships ?? []).filter((item) =>
       item.npc !== entry.npc || item.facet !== entry.facet || item.hero !== entry.hero ||
-      (["knowledge", "favor", "grievance", "promise"].includes(item.facet) && entry.quote !== item.quote))].slice(0, 96);
+      (["knowledge", "favor", "grievance", "promise", "disclosed"].includes(item.facet) && entry.quote !== item.quote))];
   }
   for (const entry of update.pronunciations ?? []) {
     next.pronunciations = [entry, ...(next.pronunciations ?? []).filter((old) => keyOf(old.name) !== keyOf(entry.name))].slice(0, 48);
@@ -198,6 +244,15 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
     next.puzzles = [record, ...puzzles.filter((item) => item.index !== event.index || !sameGroup(item.witnesses, view.witnesses))]
       .sort((a, b) => Number(!!b.outcome) - Number(!!a.outcome)).slice(0, 32);
   }
+  if (text.trim()) {
+    direct(next, view, update, !prior);
+    next.ledger = next.ledger?.map(item => {
+      if (item.kind !== "branch" || item.areaId !== view.areaId || !spoken.includes(item.quote)) return item;
+      const fact = next.world?.find(f => f.subject === item.subject);
+      if (fact?.quote === item.quote) currentFact(next, item.subject, item.quote, view.witnesses);
+      return { ...item, witnesses: [...new Set([...item.witnesses, ...view.witnesses])] };
+    });
+  }
   return next;
 }
 
@@ -227,11 +282,15 @@ export function recallScene(memory: NarrativeMemory, view: View) {
 
 export function uncoveredActions(actions: SkillCheckRound["actions"], party: Character[], text: string, update?: StoryUpdate, memory?: NarrativeMemory) {
   const spoken = storyNarration(text).join(" ");
-  return actions.flatMap(({ playerId, actionId }, index) => {
+  return actions.flatMap(({ playerId, actionId, text: intent }, index) => {
     if (actionId && memory?.actions?.some((a) => a.actionId === actionId && !openAction(a))) return [];
     const hero = party.find((item) => item.playerId === playerId);
     const name = hero ? characterNarrationName(hero, party) : playerId;
     return update?.outcomes?.some((entry) => entry.action === index && spoken.includes(entry.quote) &&
+      (actions.length === 1 && !party.some(h => h !== hero && actorMention(entry.quote, characterNarrationName(h, party))) ||
+        (actorMention(entry.quote, name) && (entry.status === "deferred" || subjectMatch(intent, entry.quote)))) &&
+      !update.outcomes?.some(other => other !== entry && keyOf(other.quote) === keyOf(entry.quote) &&
+        (!entry.together?.includes(other.action) || other.status !== entry.status)) &&
       meaningfulOutcome(entry.quote, party.map(({ name }) => name))) ? [] : [name];
   });
 }

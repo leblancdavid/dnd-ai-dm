@@ -9,6 +9,7 @@ import SceneIllustration, { IllustratePassage } from "./SceneIllustration";
 import ToolChip from "./ToolChip";
 
 export interface DraftTurn {
+  publicTable?: boolean;
   messageId?: string;
   narration?: string[];
   hasSceneImage?: boolean;

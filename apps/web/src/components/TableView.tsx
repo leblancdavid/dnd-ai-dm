@@ -600,6 +600,7 @@ export default function TableView({ session, onLeave }: Props) {
           setDraft((previous) => ({
             ...previous,
             text: (previous?.text ?? "") + event.value,
+            publicTable: event.publicTable === true && (!previous?.text || previous.publicTable === true),
             tools: previous?.tools ?? [],
           }));
           break;
@@ -1601,7 +1602,8 @@ export default function TableView({ session, onLeave }: Props) {
           )}
           {inLobby ? inviteCard : (
             <StreamStory key={campaignSession.storyRun} messages={state.messages}
-               combat={combat} characterLabel={characterLabel} draft={draft} playback={storyPlayback}
+               combat={campaignSession.partyScenes?.length ? null : combat} characterLabel={characterLabel}
+               draft={draft?.publicTable ? draft : null} playback={storyPlayback}
                token={session.token} highlights={highlights} footer={campaignResult}>
               {narrationControls}
             </StreamStory>

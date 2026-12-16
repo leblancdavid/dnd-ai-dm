@@ -1301,6 +1301,7 @@ export type CombatTravelInput = z.infer<typeof CombatTravelInputSchema>;
 export interface CombatState {
   /** Internal link to the prepared final encounter, preserved across combat saves. */
   storyClimax?: true;
+  storyEncounter?: number;
   active: boolean;
   round: number;
   turnIndex: number;
@@ -1978,7 +1979,7 @@ export interface ChatGptModelSettings {
 /* ------------------------------------------------------------------ */
 
 export type DmEvent =
-  | { type: "text"; value: string }
+  | { type: "text"; value: string; publicTable?: boolean }
   | { type: "tool-call"; name: string; input: unknown }
   | { type: "tool-result"; name: string; result: unknown }
   | {

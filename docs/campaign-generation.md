@@ -8,6 +8,10 @@ The [New Campaign form](../apps/web/src/components/NewCampaign.tsx) starts with 
 
 [`generateScenario`](../apps/server/src/scenario.ts) sends the brief, length-specific scope, and party-size requirements alongside system instructions for writing a public introduction and opening and a complete private blueprint. The system instructions also supply the supported monster catalog. The server checks the structured output and can request one fresh draft with validation feedback before reporting an error. The campaign and pending opening are saved after generation succeeds. There is no separate creative seed today; repeated live requests with the same brief rely on model variation. [Mock mode](../apps/server/src/mock-scenario.ts) uses the fixed Drowned Lantern adventure for repeatable tests.
 
+New blueprints also prepare spoken geography, local hazards and sight lines, NPC knowledge and misconceptions, personal opportunities keyed to character aptitudes, and mysteries with at least three distinct sources. Each branch links a decision to a later area and specifies consequences for success, failure, negotiation, delay and departure. These fields are optional when loading older saves.
+
+The separate `puzzle_audit` request gets the spoken setup, orientation, clues and sorted action labels. It must reconstruct the ordered solution and report that the evidence is fair without seeing the move effects or intended solution. A mismatch sends the draft back for repair. This check runs during generation, not on player turns.
+
 ### What the runtime narrator receives
 
 New plans include a dramatic purpose per area (goal, obstacle, pressure, evidence, choice, departure, completion and consequence), sensory details, and an NPC agenda (fear, belief, offstage action and leverage). The runtime packet includes local agendas and mechanisms, nearby places, the active milestone and recent references. A private `consult_scene` lookup handles detours. Older plans still load without these fields.
@@ -26,13 +30,29 @@ New puzzles have a spoken orientation and an ordered [move table](../apps/server
 
 The server builds a [private turn brief](../apps/server/src/turn-brief.ts) from the current viewpoint, journal, milestone and puzzle records. It pairs submitted actions with their recorded checks and selects tools for the current phase, prepared spells and ongoing effects. This needs no extra model request. The brief is a reference: a prepared clue or encounter is not evidence that the heroes have found it. After a long fight, the DM also receives the last two public story beats outside combat if they have fallen out of recent history.
 
+The [local director](../apps/server/src/story-director.ts) ranks current facts, recent setbacks, contributions and personal opportunities. It distinguishes player deductions from confirmed discoveries and selects witnessed consequences for the epilogue. World versions, character discoveries, actions, relationships and callbacks persist beyond the recent conversation window. A previous visit is not evidence of anyone's current position. Branch effects start as private world changes until observed.
+
+For a new prepared ending, a confirmed direct player action or explicit host command in the final area must match a route objective. Quoting the result alone cannot unlock it. Combat challenges (escape, protection or holding out) have separate outcomes from victory. The engine supplies consequential combat prose. Split-scene messages, combat logs and treasure follow their audiences; only public drafts can reach the shared stream.
+
+Unambiguous solo reversible tests with prepared narration and eligible preplanned checks can skip the narrator request. New areas can also prepare `observations`: fixed, visible landmark details with aliases and a follow-up decision. A matching first inspection can run locally. A changed landmark, an active danger, a split party, an outstanding action in the scene or a repeated inspection goes back to normal adjudication. The private observation list is omitted from ordinary scene packets.
+
+Alternative puzzle solutions must connect the submitted method to the required physical elements and exact observable result. A local priced bypass requires a commitment to the specific alternative and its cost. Quoted, negated or conditional commands should be clarified before a consequential change. These checks use language heuristics; the separate review remains useful for missed implications and continuity errors.
+
+For a short turn the narrator can point `ask_player.story.outcomes[].quote` at a zero-based spoken paragraph instead of copying it. The server expands the reference against this turn's outgoing narration before checking attribution and roll results. It saves the spoken text, not a reference that could change across reloads. Exact excerpts are still supported for longer paragraphs or separate results in one paragraph.
+
+### Interrupted turns
+
+SQLite records pending story turns alongside submissions, then records reported tool results and the validated delivery. On startup or after an interruption the server checks the message ID, delivers saved validated narration once, or preserves the action and available roll history with a pause notice. An outstanding planned check may reopen. Recovery does not replay mechanical tools to reconstruct missing prose. Restarting the story clears its pending turn.
+
 ### Replay a story
 
 Run `npm run simulate:story -w apps/server` from the repository root. This replays fixed, adjudicated beats in memory and prints JSON lines. A failed check, a split party, a changed promise or object, a bypass, a premature victory claim and a long combat exercise continuity. The summary counts missing actions, contradictory or disclosed facts, unauthorized endings, repeated puzzle prompts, rules jargon and repeated decisions. A violation sets a nonzero exit code.
 
 Add `-- --live` to send synthetic player intentions through the configured ChatGPT or OpenAI provider. The model chooses how to resolve them, requests checks and records evidence. The harness supplies locations, prepared physical responses, the requested die result and the long battle outcome. It restores between puzzle attempts and checks four ending branches separately. Add `-- --live --grade` for a separate model review of clarity, fairness, engagement and continuity. Both options make real provider requests; `-- --table` instead runs the HTTP and event-stream scenario with a scripted provider and isolated database.
 
-Compare `requests`, reported token counts, `firstProviderTextMs`, `validatedMs` and `durationMs`. Provider text can arrive well before release. For real table timing, inspect `performance.getEntriesByType("measure")` in the playing browser: `story:first-text` measures receipt of released prose, `story:first-audio` the first playback start during resolution, and `story:turn` the resolving interval. These do not measure device speaker latency.
+The grader also scores intent, participation, agency, uncertainty, payoff and spoken solvability, with examples and unsupported facts. Set `STORY_GRADER_MODEL` to choose a different model for this separate request. The simulated narrator has a narrower tool set than a full table; check the HTTP scenario separately.
+
+Compare `requests`, reported token counts, `firstProviderTextMs`, `validatedMs` and `durationMs`. Each live beat lists rejected tools and reasons. The summary separates local, single-request and multi-request turns. `medianValidatedMs` includes successful local turns; `medianProviderTurnMs` excludes them. Neither includes failed validation. Provider text can arrive well before release. For real table timing, inspect `performance.getEntriesByType("measure")` in the playing browser: `story:first-text` measures receipt of released prose, `story:first-audio` the first playback start during resolution, and `story:turn` the resolving interval. These do not measure device speaker latency.
 
 ## Build the creative seed
 

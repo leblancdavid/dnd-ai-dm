@@ -275,6 +275,7 @@ import {
   getCharacters,
   getCombat,
   getMessage,
+  pendingStoryTurn, saveStoryTurn, clearStoryTurn, type PendingStoryTurn,
   getLootMessages,
   getMessages,
   getPublicStoryBeats,
@@ -336,6 +337,7 @@ import { roundBrief } from "./turn-brief";
 import { checkStoryUpdate, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { endingError, checkDisposition, decisionKey, emptyMemory, openAction, settledPuzzles, storyReminder, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
 import { preparedMove } from "./story-puzzles";
+import { achieved, branchEffects, combatChallenge, record } from "./story-director";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
 import { narratorPreview, renderNarration } from "./narrator";
@@ -540,8 +542,11 @@ function broadcast(campaignId: string, event: TableEvent | ((client: ClientConne
     try {
       let frame = typeof event === "function" ? event(client) : event;
       if (!frame) continue;
+      if (frame.type === "message" && !canReadMessage(client.playerId, client.role, frame.message.privateTo)) continue;
       if (client.role !== "dm") {
-        if (frame.type === "state") frame = { ...frame, combat: playerCombat(frame.combat) };
+        if (frame.type === "state") frame = { ...frame, combat: playerCombat(frame.combat,
+          frame.combat?.travel?.length || frame.combat?.combatants.some(f => f.hiding)
+            ? getPlayerById(client.playerId)?.characterId ?? null : undefined) };
         if (frame.type === "message") frame = { ...frame, message: playerMessage(frame.message) };
         if (frame.type === "tool-call" && frame.name === "spawn_monster") frame = { ...frame, input: {} };
         if (frame.type === "tool-result") frame = { ...frame, result: playerToolEvent({ name: frame.name, input: {}, result: frame.result }).result };
@@ -668,7 +673,7 @@ function buildState(player: Player): TableState {
     campaign: me.role === "dm" ? campaign : { ...campaign, summary: "" },
     players,
     characters: getCharacters(campaign.id),
-    combat: me.role === "dm" ? getCombat(campaign.id) : playerCombat(getCombat(campaign.id)),
+    combat: me.role === "dm" ? getCombat(campaign.id) : playerCombat(getCombat(campaign.id), me.characterId),
     messages: getStoryPage(campaign.id, me, STORY_PAGE_SIZE).messages.map((message) => me.role === "dm" ? message : playerMessage(message)),
     turn: computeTurn(campaign.id),
     onlinePlayerIds: onlinePlayerIds(campaign.id),
@@ -748,6 +753,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"], ro
     openingArea: area && !hideOpening ? { name: area.name, description: area.description } : null,
     session: {
       ...session,
+      partyScenes: role === "dm" ? session.partyScenes : session.partyScenes?.filter(group => group.playerIds.includes(viewerId)),
       recaps: role === "dm" ? recaps : recaps?.map((recap) =>
         recap.partyDecision ? recap : { ...recap, pendingDecision: null }),
       decision: decision ? {
@@ -775,7 +781,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"], ro
           passedByHost: ownAnswer.passedByHost === true,
         },
         automatic: decision.automatic,
-        scene: decision.scene,
+        scene: canSeeQuestion ? decision.scene : undefined,
         skillCheck: pendingCheck && checkingHero ? {
           skill: pendingCheck.check.skill,
           modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill, undefined, pendingCheck.check.historySubject) +
@@ -864,12 +870,20 @@ function dmMessage(campaignId: string, content: string, narration: string[] = []
   };
 }
 
-function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessage | ChatMessage[], character?: Character) {
+function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessage | ChatMessage[], character?: Character, round?: SkillCheckRound) {
   const messages = Array.isArray(log) ? log : [log];
   inTransaction(() => {
     if (character) updateCharacter(character);
     saveCampaignPlay(campaignId, play);
     for (const message of messages) insertStoryMessage(message);
+    const turn = pendingStoryTurn(campaignId);
+    if (turn && messages.some(message => message.id === turn.id)) {
+      // Shared speech can outlive the database commit. Keep the next question until it opens.
+      if (turn.next && !play.session.decision) saveStoryTurn(campaignId, { ...turn, message: undefined, play: undefined, handoff: undefined });
+      else clearStoryTurn(campaignId);
+    }
+    if (round) saveStoryTurn(campaignId, { id: newId(), round, operations: [], phase: "submitted",
+      privateTo: play.session.partyScenes?.[0]?.playerIds });
   });
   scheduleDecisionTimer(campaignId, play);
   const roster = getPlayers(campaignId);
@@ -1129,16 +1143,25 @@ function combatLogTurn(combat: CombatState): ChatMessage["combatTurn"] {
   const actor = currentCombatant(combat);
   if (actor) return {
     id: combatTurn(combat).id, actor: actor.name, round: combat.round,
-    enemyNames: combat.combatants.filter(({ kind, monsterKind }) => kind === "monster" && monsterKind !== "bystander")
+    enemyNames: combat.combatants.filter(({ kind, monsterKind, hiding }) => kind === "monster" && monsterKind !== "bystander" && !hiding)
       .map(({ name }) => name),
   };
 }
 
 function insertCombatMessage(message: ChatMessage, combat: CombatState, narrate = true): void {
+  const play = getCampaignPlay(message.campaignId);
+  message.privateTo ??= play.session.partyScenes?.[0]?.playerIds;
   message.combatTurn = combatLogTurn(combat);
-  const outcome = message.toolEvents.some(({ name }) => name === "encounter_aftermath");
+  const outcome = message.toolEvents.find(({ name }) => name === "encounter_aftermath");
+  const challenge = (outcome?.result as { challenge?: ReturnType<typeof combatChallenge> } | undefined)?.challenge;
+  if (challenge) {
+    const witnesses = message.privateTo ?? rosterIds(getPlayers(message.campaignId));
+    record(play.narrative ??= emptyMemory(), { areaId: challenge.areaId, location: challenge.areaId, witnesses },
+      "combat", challenge.subject, challenge.quote);
+    saveCampaignPlay(message.campaignId, play);
+  }
   message.narration = !narrate || outcome ? [] : env.mock &&
-    !hasSharedNarrator(message.campaignId, getCampaignPlay(message.campaignId))
+    !hasSharedNarrator(message.campaignId, play)
     ? storyNarration(message.content) : undefined;
   // An unanalyzed combat log should not be treated as legacy spoken prose on reload.
   insertMessage({ ...message, narration: message.narration ?? [] });
@@ -1205,7 +1228,7 @@ async function drainCombatNarration(campaignId: string, queue: CombatBeat[]): Pr
       const results = batch.map((beats) => beats.map(({ message }) => message.content));
       const events = batch.map((beats) => beats.flatMap(({ message }) => message.toolEvents));
       let prose = new Map<number, string>();
-      if (!env.mock) {
+      if (!env.mock && events.some(group => group.length && group.every(event => ["dodge","dash","disengage"].includes(event.name)))) {
         const party = getCharacters(campaignId);
         const actions = batch.map((beats, index) => ({
           results: results[index],
@@ -1214,7 +1237,7 @@ async function drainCombatNarration(campaignId: string, queue: CombatBeat[]): Pr
           scene: combatScene(beats.at(-1)!.combat, party),
         }));
         const recentStory = getStoryPage(campaignId, null, 30, batch[0][0].message.id).messages
-          .filter(({ narration }) => narration?.length)
+          .filter(({ narration, privateTo }) => !privateTo && narration?.length)
           .slice(-5).map(({ narration }) => narration!.join(" ").slice(0, 300));
         const play = getCampaignPlay(campaignId);
         const language = play.session.storyLanguage;
@@ -1245,7 +1268,8 @@ async function drainCombatNarration(campaignId: string, queue: CombatBeat[]): Pr
           }
           broadcastTurn(campaignId);
         }
-        broadcast(campaignId, { type: "message", message: updated, updated: true });
+        broadcast(campaignId, ({ playerId, role }) => canReadMessage(playerId, role, updated.privateTo)
+          ? { type: "message", message: updated, updated: true } : null);
         if (playback) {
           await playback;
           broadcastTurn(campaignId);
@@ -1268,11 +1292,16 @@ function combatOutcomeMessage(campaignId: string, outcome: CombatAftermath, stat
     : outcome === "ended" ? "**Combat ends.** The host ended the encounter."
     : bystandersOnly ? "The confrontation ends." : "**Victory.** No enemies remain in the fight.";
   const message = dmMessage(campaignId, content);
+  const play = getCampaignPlay(campaignId);
+  message.privateTo = play.session.partyScenes?.[0]?.playerIds;
+  const challenge = play.plan && combatChallenge(play.plan, campaignProgress(play), state, outcome);
+  if (challenge) message.content += ` ${challenge.quote}`;
   const downedHeroes = state.combatants.filter(({ kind, hp, withdrawn }) => kind === "pc" && hp <= 0 && !withdrawn)
     .map(({ name }) => name);
   message.toolEvents.push({
     name: "encounter_aftermath", input: {},
     result: { outcome: bystandersOnly ? "ended" : outcome, downedHeroes,
+      ...(challenge && { challenge }),
       ...(state.storyClimax && !bystandersOnly && outcome === "victory" && { storyClimax: true }) },
   });
   const loot = outcome === "victory" && !bystandersOnly ? rollEncounterLoot(state) : null;
@@ -1770,11 +1799,49 @@ async function resolveSecretAction(campaign: Campaign, play: CampaignPlay, playe
   broadcastMessage(message);
 }
 
-/**
- * Resolves one submitted action with the DM, then hands every following enemy
- * turn to the deterministic engine. The chain stops when it reaches a living
- * player character or combat ends.
- */
+// Never re-execute a mechanical operation to recover narration. The saved message ID is the delivery receipt.
+function recoverStoryTurn(campaignId: string) {
+  const turn = pendingStoryTurn(campaignId);
+  if (!turn) return;
+  const delivered = getMessage(campaignId, turn.id);
+  const play = delivered ? getCampaignPlay(campaignId) : turn.play ?? getCampaignPlay(campaignId);
+  if (turn.next && play.session.status === "active" && !campaignConclusion(play) && !getCombat(campaignId)?.active &&
+      !play.session.decision && openDecision(play, turn.next.input, getPlayers(campaignId), turn.next.automatic)) {
+    const { purpose, focus, situation } = turn.next;
+    Object.assign(play.session.decision!, { purpose, focus, situation });
+    if (delivered) commitPlayUpdate(campaignId, play, []);
+  }
+  if (delivered) return clearStoryTurn(campaignId);
+  let message = turn.message;
+  if (!message) {
+    const lines = ["The scene pauses here. Recorded actions and rolls still stand."];
+    if (turn.round) {
+      const heroes = getCharacters(campaignId);
+      const view = viewpoint(play.plan, campaignProgress(play).currentAreaId, heroes, play.session.partyScenes?.[0]);
+      trackActions(play.narrative ??= emptyMemory(), view.location, turn.round, undefined, undefined, true);
+      for (const roll of turn.round.results) {
+        const hero = heroes.find(h => h.playerId === roll.playerId);
+        if (hero && roll.success !== undefined) lines.push(`${hero.name} ${roll.success ? "succeeded" : "failed"} at ${SKILL_LABELS[roll.skill]}.`);
+      }
+      const pending = turn.round.actions.find(a => a.plannedCheck && !turn.round!.results.some(r => r.playerId === a.playerId) &&
+        !play.narrative?.actions?.some(entry => entry.actionId === a.actionId && !openAction(entry)) &&
+        heroes.some(h => h.playerId === a.playerId && h.hp > 0));
+      const hero = heroes.find(h => h.playerId === pending?.playerId);
+      if (pending?.plannedCheck && hero && !play.session.decision && !getCombat(campaignId)?.active &&
+          openDecision(play, { playerId: pending.playerId, question: pending.plannedCheck.reason, suggestions: [] }, getPlayers(campaignId))) {
+        play.session.decision!.skillCheck = { round: turn.round, check: pending.plannedCheck, characterId: hero.id };
+      }
+    }
+    if (turn.operations.length) lines.push("The recorded effects are in the action log.");
+    const text = lines.join(" ");
+    message = { ...dmMessage(campaignId, text, storyNarration(text)), id: turn.id, privateTo: turn.privateTo,
+      toolEvents: turn.operations };
+  }
+  commitPlayUpdate(campaignId, play, turn.handoff ? [message, turn.handoff] : message);
+  if (turn.next) clearStoryTurn(campaignId);
+}
+
+/** Resolve the submitted actions, then run automatic turns up to the next player decision. */
 async function runTurnChain(
   campaignId: string,
   request: string | CombatEnd | null,
@@ -1786,6 +1853,7 @@ async function runTurnChain(
   skillRound?: SkillCheckRound,
   partyResponses?: PartyDecisionResponse[],
   followers = skillRound?.followers,
+  hostCommand?: string,
 ): Promise<void> {
   if (resolving.has(campaignId)) return;
   const aftermath = typeof request === "object" ? request?.outcome : undefined;
@@ -1841,7 +1909,7 @@ async function runTurnChain(
         const message = combatOutcomeMessage(campaignId, "victory", state);
         inTransaction(() => {
           persistCombat(campaignId, { ...state, active: false });
-          insertMessage(message);
+          insertCombatMessage(message, state);
         });
         broadcast(campaignId, { type: "message", message });
       },
@@ -1851,9 +1919,12 @@ async function runTurnChain(
     let stagedSkillCheck: PlayerDecision["skillCheck"];
 
     let stagedScenes: PartyScenes | undefined;
-    const messageId = newId();
+    const messageId = pendingStoryTurn(campaignId)?.id ?? newId();
     const currentScene = play.session.partyScenes?.[0];
     const restricted = currentScene && rosterIds(players).some((id) => !currentScene.playerIds.includes(id)) ? currentScene.playerIds : undefined;
+    const journal: PendingStoryTurn = { id: messageId, privateTo: restricted, round: skillRound,
+      direction: initialInstruction ?? undefined, operations: [], phase: "submitted" };
+    if (initialInstruction) saveStoryTurn(campaignId, journal);
     const autoIllustrate = !restricted && env.sceneImageAutoGenerate && sceneImagesConfigured();
     const illustrateScene = (description: string, source: "cue" | "draft") => {
       if (draftSceneImages.has(campaignId)) return;
@@ -1879,7 +1950,7 @@ async function runTurnChain(
         if (event.type === "text") draftText += event.value;
         return;
       }
-      broadcast(campaignId, event);
+      broadcast(campaignId, event.type === "text" ? { ...event, publicTable: true } : event);
       if (event.type !== "text") return;
       draftText += event.value;
       const draft = narrationDrafts.get(campaignId);
@@ -1909,7 +1980,7 @@ async function runTurnChain(
       characterKnowledge = [
         { fact, characterIds: knownBy },
         ...(characterKnowledge ?? []).filter((entry) => entry !== recorded),
-      ].slice(0, 48);
+      ];
       return knownBy;
     };
     const progress = campaignProgress(play);
@@ -1933,6 +2004,14 @@ async function runTurnChain(
     let rejectedEnding = false;
     let heldCue: string | undefined;
     const onEvent = (event: DmEvent) => {
+      if (event.type === "tool-call") journal.operations.push({ name: event.name, input: event.input, result: null });
+      if (event.type === "tool-result") {
+        const operation = journal.operations.find(o => o.name === event.name && o.result === null);
+        if (operation) operation.result = event.result;
+        else journal.operations.push({ name: event.name, input: {}, result: event.result });
+        journal.phase = "executed";
+        saveStoryTurn(campaignId, journal);
+      }
       if (hold && event.type === "text") {
         draftText += event.value;
         // Only stream an opening that is already public, current, and verbatim.
@@ -1954,11 +2033,13 @@ async function runTurnChain(
       const merged = [...storyUpdate?.outcomes?.filter((prior) => !entries.some((entry) => entry.action === prior.action)) ?? [], ...entries];
       const mismatch = checkDisposition(skillRound, merged);
       if (mismatch) return mismatch;
-      const error = checkStoryUpdate({ outcomes: merged }, draftText, play.plan, play.narrative, view, resolvedPuzzles, party);
+      const error = checkStoryUpdate({ outcomes: merged }, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
+        skillRound.actions.map(a => a.text));
       if (!error) storyUpdate = { ...storyUpdate, outcomes: merged };
       return error;
     } : undefined;
     let updatedProgress: CampaignProgress | undefined;
+    const earned = () => achieved(play.plan, view, skillRound, storyUpdate?.outcomes, hostCommand, !requiredBattle || battleWon);
     const recordStoryCheckpoint = storyStages?.some((stage) => stage !== "resolved")
       ? (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number, evidence?: string) => {
           const previous = storyStages[index];
@@ -1979,7 +2060,10 @@ async function runTurnChain(
           const endingStatus = startingQuest?.status === "active" ? questStatus : startingQuest?.status;
           if (finalResolution) {
             if (restricted) return { ok: false as const, error: "Reunite the party before narrating a public ending." };
-            const error = endingError(getCampaignPlay(campaignId), current, storyStages, endingStatus, route, evidence,
+            const snapshot = getCampaignPlay(campaignId);
+            const condition = earned();
+            if (condition) (snapshot.narrative ??= emptyMemory()).finale = condition;
+            const error = endingError(snapshot, current, storyStages, endingStatus, route, evidence,
               !!battleWon || (toolVictory && wonStoryClimax(campaignId)));
             if (error) return { ok: false as const, error };
           }
@@ -2013,7 +2097,9 @@ async function runTurnChain(
       : undefined;
     const sceneHistory = (group?: PartyScenes[number], memory = play.narrative) => getStoryPage(campaignId,
       group ? { id: group.playerIds[0], role: "player" } : null, STORY_PAGE_SIZE).messages.filter((message) =>
-      !message.privateTo || (message.role === "assistant" && message.narration?.length &&
+        !message.privateTo || (message.role === "assistant" && message.combatTurn &&
+          group?.playerIds.every(id => message.privateTo!.includes(id))) ||
+        (message.role === "assistant" && message.narration?.length &&
         group?.playerIds.every((id) => message.privateTo!.includes(id)) &&
         memory?.scenes.some((s) => s.location === group.location && group.playerIds.every((id) => s.witnesses.includes(id)) &&
           s.recent.includes(message.narration!.at(-1)!.slice(0, 400).trimEnd()))));
@@ -2058,6 +2144,8 @@ async function runTurnChain(
     let stagedHandoff: string | undefined;
     const result = initialInstruction && await runDmTurn({
       recordOutcomes,
+      localCheck: !currentScene && !secretActions.length && !followers?.length,
+      preparedTest: !scheduledHandoff && !followers?.length && !secretActions.length ? move : undefined,
       ...turn,
       aftermath,
       recordQuestUpdate,
@@ -2142,6 +2230,11 @@ async function runTurnChain(
         return null;
       }, decisionScope === "party", {
         storyMemory: true,
+        outgoingProse: () => draftText,
+        evidenceActors: skillActions?.map(a => {
+          const hero = party.find(h => h.id === a.characterId);
+          return { name: hero ? characterNarrationName(hero, party) : a.name, text: a.text };
+        }),
         stagePuzzle: (puzzle, leadIn) => {
           const error = checkStoryUpdate({ puzzle }, leadIn, play.plan, play.narrative, view, resolvedPuzzles, party, skillActions?.map((a) => a.text));
           if (!error) storyUpdate = { ...storyUpdate, puzzle };
@@ -2150,6 +2243,12 @@ async function runTurnChain(
          combatParty: () => encounterSceneParty(stagedScenes ?? play.session.partyScenes, party),
          partyScenes: () => stagedScenes ?? play.session.partyScenes,
         manualInitiative: play.session.manualInitiative,
+        storyEncounter: (key) => {
+          const matches = play.plan?.encounters.flatMap((e, i) => e.kind === "combat" && e.areaId === view.areaId &&
+            [e.monsterKeys, ...(e.prep?.partyVariants ?? []).map(v => v.monsterKeys)]
+              .some(keys => [...keys].sort().join(",") === key) ? [i] : []);
+          return matches?.length === 1 ? matches[0] : undefined;
+        },
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
         climaxRosters: climax?.kind === "combat"
@@ -2362,6 +2461,14 @@ async function runTurnChain(
       ? rememberScene(getCampaignPlay(campaignId).narrative, view, outgoingStory, storyUpdate, interrupted, play.plan) : undefined;
     if (nextMemory && skillRound) trackActions(nextMemory, view.location, skillRound, storyUpdate?.outcomes,
       party.find(({ id }) => id === stagedSkillCheck?.characterId)?.playerId ?? undefined, !!openingCombat, env.mock);
+    if (nextMemory && play.plan && !outcomeMissing && !openingCombat && !stagedSkillCheck) {
+      branchEffects(play.plan, nextMemory, view, skillRound, storyUpdate?.outcomes);
+      const condition = earned();
+      if (condition && !restricted) {
+        nextMemory.finale = condition;
+        record(nextMemory, view, "objective", condition.condition, play.plan.mainStory.climax!.routes![condition.route].objective!.result);
+      }
+    }
     if (hold && finalResult.text) {
       if (heldCue && !unverifiedEnding(heldCue)) illustrateScene(heldCue, "cue");
       draftText = released;
@@ -2479,9 +2586,14 @@ async function runTurnChain(
         }
         // Timestamp ties preserve insertion order in paginated history.
         if (handoffMessage) handoffMessage.createdAt = message.createdAt;
+        const next = stagedDecision && !justConcluded && !conclusion && !stagedSkillCheck && !openingCombat
+          ? { input: stagedDecision, automatic: !!aftermath, purpose: storyUpdate?.purpose, focus: storyUpdate?.focus, situation }
+          : undefined;
+        saveStoryTurn(campaignId, { ...journal, phase: "validated", message, handoff: handoffMessage, play: updatedPlay, next });
         commitPlayUpdate(campaignId, updatedPlay, handoffMessage ? [message, handoffMessage] : message);
       } else {
         insertStoryMessage(message);
+        clearStoryTurn(campaignId);
         broadcastMessage(message);
       }
       draftSceneImages.delete(campaignId);
@@ -2489,6 +2601,7 @@ async function runTurnChain(
       const current = scenePlay ?? getCampaignPlay(campaignId);
       if (nextMemory) current.narrative = nextMemory;
       commitPlayUpdate(campaignId, current, []);
+      if (!outcomeMissing) clearStoryTurn(campaignId);
     }
     touchCampaign(campaignId);
     broadcastState(campaignId);
@@ -2556,10 +2669,12 @@ async function runTurnChain(
       const opening = dmMessage(campaignId, openingCombat, storyNarration(openingCombat));
       opening.privateTo = getCampaignPlay(campaignId).session.partyScenes?.[0]?.playerIds;
       insertMessage(opening);
+      clearStoryTurn(campaignId);
       await runAutomaticTurns(campaignId, null, opening);
     }
     broadcast(campaignId, { type: "error", message: errorMessage(error) });
   } finally {
+    try { recoverStoryTurn(campaignId); } catch (error) { app.log.error(error, "Story recovery pending"); }
     draftSceneImages.delete(campaignId);
     narrationDrafts.delete(campaignId);
     sharedNarration.get(campaignId)?.finish();
@@ -2780,7 +2895,7 @@ const partyLootResult = z.object({
 });
 
 function partyLootEntry(message: ChatMessage) {
-  if (message.privateTo || message.role !== "assistant") return null;
+  if (message.role !== "assistant") return null;
   const parsed = partyLootResult.safeParse(message.toolEvents.find(({ name }) => name === "encounter_loot")?.result);
   if (!parsed.success) return null;
   const { silverValue, assignment } = parsed.data;
@@ -2793,7 +2908,8 @@ function partyLootEntry(message: ChatMessage) {
 app.get("/api/table/loot", async (request, reply) => {
   const auth = authenticate(request);
   if (!auth) return unauthorized(reply);
-  return getLootMessages(auth.campaign.id).map(partyLootEntry).filter((entry) => entry !== null);
+  return getLootMessages(auth.campaign.id).filter(m => canReadMessage(auth.player.id, auth.player.role, m.privateTo))
+    .map(partyLootEntry).filter((entry) => entry !== null);
 });
 
 app.patch("/api/table/loot/:messageId", async (request, reply) => {
@@ -2830,7 +2946,7 @@ app.patch("/api/table/loot/:messageId", async (request, reply) => {
     touchCampaign(campaignId);
   });
   broadcastState(campaignId);
-  broadcast(campaignId, () => ({ type: "party-loot" }));
+  broadcast(campaignId, ({ playerId, role }) => canReadMessage(playerId, role, message.privateTo) ? { type: "party-loot" } : null);
   return { ...entry, ...assignment };
 });
 
@@ -2852,6 +2968,9 @@ app.get("/api/table/scene-images/:messageId", async (request, reply) => {
   const { messageId } = sceneImageParams.parse(request.params);
   const campaignId = auth.campaign.id;
   const draft = draftSceneImages.get(campaignId);
+  const saved = getMessage(campaignId, messageId);
+  if (saved?.privateTo && !canReadMessage(auth.player.id, auth.player.role, saved.privateTo))
+    return reply.code(404).send({ error: "There is no illustration for this passage." });
   const image = getSceneImage(campaignId, messageId) ?? (draft?.messageId === messageId ? draft.image : undefined);
   if (!image) return reply.code(404).send({ error: "There is no illustration for this passage." });
   return reply.type("image/webp").header("Cache-Control", "private, no-store").send(image);
@@ -3333,6 +3452,7 @@ app.post("/api/table/story/restart", async (request, reply) => {
   };
   inTransaction(() => {
     deleteCampaignMessages(campaignId);
+    clearStoryTurn(campaignId);
     saveCombat(campaignId, null);
     for (const hero of getCharacters(campaignId)) {
       const supplies = characterSupplies(hero);
@@ -3622,7 +3742,7 @@ function collectDecisionAnswer(auth: Auth, reply: FastifyReply, id: string, play
       trackActions(play.narrative ??= emptyMemory(), location, continued, undefined);
     }
     play.session.decision = null;
-    commitPlayUpdate(campaignId, play, message);
+    commitPlayUpdate(campaignId, play, message, undefined, continued);
     broadcastPlayerRoll(message);
     void runTurnChain(
       campaignId,
@@ -3748,7 +3868,9 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
     const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
     trackActions(play.narrative ??= emptyMemory(), location, { actions, party: group, results: [] }, undefined);
   }
-  commitPlayUpdate(campaignId, play, messages);
+  const audience = play.session.partyScenes?.find(s => s.location === decision.scene)?.playerIds;
+  if (audience) for (const message of messages) message.privateTo ??= audience;
+  commitPlayUpdate(campaignId, play, messages, undefined, actions.length ? { actions, results: [], party: group, followers } : undefined);
   const narrate = group || timeExpired || responses.some(({ kind }) => kind !== "pass");
   if (narrate || decision.scene) {
     void runTurnChain(
@@ -4608,6 +4730,7 @@ app.post("/api/table/combat/start", async (request, reply) => {
     ...recovery.map(({ summary }) => summary),
   ].join(" ");
   const opening = dmMessage(auth.campaign.id, announcement, storyNarration(leadIn));
+  opening.privateTo = session.partyScenes?.[0]?.playerIds;
   if (ambush) opening.toolEvents = [{
     name: "ambush", input: { side: input.ambushBy }, result: { checks: ambush.checks, defenders: ambush.defenders },
   }];
@@ -4645,6 +4768,7 @@ app.post("/api/table/combat/initiative", async (request, reply) => {
   if (!result) return reply.code(409).send({ error: "That hero does not have an initiative roll pending." });
   const { roll, state } = result;
   const message = dmMessage(campaign.id, `${character.name} rolls **${roll.total}** for initiative.`);
+  message.privateTo = getCampaignPlay(campaign.id).session.partyScenes?.[0]?.playerIds;
   message.playerRollBy = character.name;
   message.toolEvents = [{ name: "initiative", input: { characterId: character.id }, result: { roll } }];
   const order = awaitingInitiative(state) ? null : dmMessage(campaign.id,
@@ -4653,7 +4777,10 @@ app.post("/api/table/combat/initiative", async (request, reply) => {
   inTransaction(() => {
     persistCombat(campaign.id, state);
     insertMessage(message);
-    if (order) insertMessage(order);
+    if (order) {
+      order.privateTo = message.privateTo;
+      insertMessage(order);
+    }
   });
   broadcastMessage(message);
   broadcastPlayerRoll(message);
@@ -4729,6 +4856,7 @@ app.post("/api/table/combat/travel", async (request, reply) => {
     ].filter(Boolean).join(" "));
     const scenes = play.session.partyScenes;
     if (scenes?.length) {
+      arrival.privateTo = [...scenes[0].playerIds, hero.playerId];
       setPartyScenes(play.session, scenes.map((scene, index) => ({
         ...scene,
         playerIds: index === 0 ? [...new Set([...scene.playerIds, hero.playerId!])]
@@ -4918,6 +5046,8 @@ app.post("/api/table/actions", async (request, reply) => {
     toolEvents: [],
     createdAt: new Date().toISOString(),
   };
+  const play = getCampaignPlay(campaignId);
+  message.privateTo = play.session.partyScenes?.[0]?.playerIds;
   if (pendingCombat?.active && turn.mode === "combat" && auth.player.role === "player") {
     const combat = pendingCombat;
     const actor = currentCombatant(combat);
@@ -4936,7 +5066,6 @@ app.post("/api/table/actions", async (request, reply) => {
     return reply.code(202).send({ ok: true, turn });
   }
 
-  const play = getCampaignPlay(campaignId);
   if (emptyAutomaticDecision(play.session.decision) || play.pendingOpeningDecision) {
     play.session.decision = null;
     delete play.pendingOpeningDecision;
@@ -4953,6 +5082,7 @@ app.post("/api/table/actions", async (request, reply) => {
     campaignId,
     instruction,
     auth.player.id,
+    undefined, [], undefined, undefined, undefined, undefined, undefined, content,
   );
   return reply.code(202).send({ ok: true, turn: computeTurn(campaignId) });
 });
@@ -6741,7 +6871,10 @@ if (existsSync(webDist)) {
 
 let sceneImageCleanup: ReturnType<typeof setInterval>;
 app.addHook("onReady", async () => {
-  for (const { id } of listCampaigns()) scheduleDecisionTimer(id, getCampaignPlay(id));
+  for (const { id } of listCampaigns()) {
+    recoverStoryTurn(id);
+    scheduleDecisionTimer(id, getCampaignPlay(id));
+  }
   cleanUpSceneImages();
   sceneImageCleanup = setInterval(cleanUpSceneImages, 60_000).unref();
 });

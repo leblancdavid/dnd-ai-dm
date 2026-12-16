@@ -642,8 +642,8 @@ Auth is a bearer token (or `?token=` for SSE, which cannot set headers).
 
 - [Gameplay and campaign plan](docs/gameplay-and-campaign-plan.md) — rules
   coverage, campaign lengths and generation, session continuity, and player actions.
-- [New campaign prompts and seeds](docs/campaign-generation.md) — proposed
-  approach to more varied settings and opening decisions.
+- [Campaign preparation and replay](docs/campaign-generation.md) — puzzle audits,
+  story continuity, recovery, and scripted or live narration evaluation.
 - Optional Postgres persistence.
 - Host-authenticated LAN access and HTTPS guidance for mobile voice.
 

@@ -18,6 +18,11 @@ interface Props {
 }
 
 export default function StreamStory({ messages, combat, characterLabel, token, playback, draft, highlights, children, footer }: Props) {
+  if (combat) {
+    const acting = combat.combatants[combat.turnIndex];
+    const combatants = combat.combatants.filter(f => f.kind === "pc" || !f.hiding);
+    combat = acting && combatants.includes(acting) ? { ...combat, combatants, turnIndex: combatants.indexOf(acting) } : null;
+  }
   // The shared screen uses saved read-aloud prose and public player rolls.
   const story = messages.flatMap((message) =>
     message.role === "assistant" && !message.privateTo && (message.narration?.length || message.playerRollBy)

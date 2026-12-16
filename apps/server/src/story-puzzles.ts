@@ -1,6 +1,7 @@
 import type { CampaignPlan } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { keyOf } from "./story-state";
+import { command, interpret } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
 type Event = NonNullable<StoryUpdate["puzzle"]>;
@@ -8,24 +9,62 @@ const terms = (text: string) => keyOf(text).match(/[\p{L}\p{N}]+/gu)?.filter((wo
   !/^(the|an?|to|by|on|with|use|using|it|and|of|at|is|for|in|that|this|from|when|you|your|as|into)$/.test(word)) ?? [];
 const overlaps = (left: string, right: string) => terms(left).some((term) => terms(right).includes(term));
 
-/** Recognize only an explicit, unambiguous manipulation. Observations and creative
- * methods still go through normal adjudication. Never choose a bypass for a player. */
+function selected(action: string, intent: string) {
+  const parsed = interpret(intent);
+  if (parsed.clarify) return false;
+  const label = command(action);
+  const target = parsed.destination ?? parsed.object;
+  if (terms(action).length === 1) {
+    if (parsed.destination && !/^(peg|dial|switch|lever|slider|pointer|wheel|marker)$/.test(parsed.object)) return false;
+    if (!parsed.destination && !/\b(mark|setting|button|symbol|lever|slot|dial|wheel)\b/.test(target)) return false;
+    return /^(slide|move|push|pull|set|turn|try|press|match|select|choose)$/.test(parsed.verb) &&
+      target.replace(/ instead$/, "").replace(/ (mark|setting|button|symbol|lever|slot|dial|wheel)$/, "") === label;
+  }
+  return command(intent) === label || (/^(slide|move|push|pull|set|turn|try|press|open|release|match|select|choose|follow|compare|nudge|signal|find|identify|sing|check)$/.test(parsed.verb) &&
+    (target === label || terms(action).every(word => terms(intent).includes(word))));
+}
+
+/** A priced alternative needs an explicit commitment mentioning the specific cost.
+ * A future consequence ("after …") is distinct from a condition on the choice. */
+function acceptsBypass(intent: string, action: string, cost: string) {
+  const [request, price, extra] = intent.split(/\b(?:accept|accepting|pay|paying)\b/i);
+  if (!price || extra !== undefined) return false;
+  if (interpret(intent).excluded || /[?;"“”‘’']/.test(intent)) return false;
+  const choice = request.trim().replace(/(?:\s+and|,|\.)\s*(?:I|we)?$/i, "").trim();
+  const label = command(action);
+  // A later use is not a present activation. Only bind a separate commitment
+  // clause when it names the prepared alternative, not an unrelated action.
+  const commitment = choice.match(/^bypass ([\w ]+)\. leave ([\w ]+) and commit to using ([\w ]+?)(?: after [\w]+)?$/i);
+  if (commitment) {
+    if (interpret(commitment[1]).clarify || interpret(commitment[2]).clarify ||
+        interpret(commitment[3]).clarify || label !== `bypass with ${command(commitment[3])}`) return false;
+  } else if (interpret(choice).clarify || command(choice) !== label) return false;
+  if (command(price) === command(cost)) return true;
+  const payment = command(price);
+  if (interpret(price).clarify || /[.!]\s*\S/.test(price)) return false;
+  const affected = payment.match(/^cost to (.+)$/)?.[1];
+  if (affected) return terms(affected).length >= 2 && command(cost).endsWith(` ${affected}`);
+  // Allow a shortened description of the actual harm ("flooding the mill yard").
+  const harm = payment.replace(/^(\w+)ing /, "$1 ");
+  return terms(harm).length >= 3 && command(cost).endsWith(` ${harm}`);
+}
+
+/** Recognize only explicit, unambiguous choices. Observations and creative
+ * methods still go through normal adjudication. */
 export function preparedMove(plan: CampaignPlan | null, areaId: string | null, intent: string,
   settled: Set<number>, mechanisms: { index: number; completedSteps?: number }[] = []) {
-  if (!areaId || !plan?.preparation || /\?|\b(?:not|don't|never|if|unless|or|then|instead of|without|before|after|and|catch)\b/i.test(intent) ||
-      !/^(?:(?:I|we)\s+)?(?:slide|move|push|pull|set|turn|try|press|open|release|match|select|choose)\b/i.test(intent)) return;
-  const words = new Set(terms(intent));
+  if (!areaId || !plan?.preparation) return;
   const candidates: Event[] = [];
   plan.preparation.puzzles.forEach((puzzle, index) => {
     if (puzzle.areaId !== areaId || settled.has(index)) return;
     const at = mechanisms.find((item) => item.index === index)?.completedSteps ?? 0;
     puzzle.mechanics?.moves?.forEach((move, i) => {
-      const required = terms(move.action);
-      if (move.at !== at || move.effect === "bypass" || !required.every((word) => words.has(word))) return;
-      if (required.length === 1 && !/\b(?:mark|peg|setting|button|switch|symbol|lever|slot|dial|wheel)\b/i.test(intent)) return;
-      const kind = move.effect === "advance" ? at + 1 === puzzle.mechanics?.steps?.length ? "solved" : "progress"
+      if (move.at !== at) return;
+      const bypass = move.effect === "bypass";
+      if (bypass ? !acceptsBypass(intent, move.action, move.response) : !selected(move.action, intent)) return;
+      const kind = bypass ? "bypassed" : move.effect === "advance" ? at + 1 === puzzle.mechanics?.steps?.length ? "solved" : "progress"
         : move.effect === "test" ? "test" : "progress";
-      const result: Event = { index, moves: [i], kind, quote: move.response };
+      const result: Event = { index, moves: [i], kind, quote: move.response, ...(bypass && { cost: move.response }) };
       if (!puzzleTransition(puzzle, at, result, [intent])) candidates.push(result);
     });
   });
@@ -41,6 +80,9 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
     `${puzzle.setup} ${puzzle.clues} ${puzzle.mechanics.orientation}`))
     return "Describe all visual evidence in words.";
   if (moves.some((move) => move.at >= steps.length)) return "A move references an unreachable state.";
+  const proof = puzzle.mechanics.proof;
+  if (proof && !`${puzzle.mechanics.orientation} ${puzzle.clues}`.includes(proof.evidence))
+    return "The spoken evidence must contain the distinguishing observation.";
   let evidence = `${puzzle.setup} ${puzzle.clues}`;
   for (const [i, step] of steps.entries()) {
     const local = moves.filter((move) => move.at === i);
@@ -62,8 +104,14 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
   if (!moves || !steps) return null;
   if (!event.moves?.length) {
     if (event.kind === "clue" && !event.steps && !event.reset) return null;
-    if (event.kind === "solved" && event.alternative && !event.steps && intents.some((intent) => overlaps(intent, event.alternative!)) &&
-        overlaps(event.alternative, `${rule} ${alternative} ${steps.join(" ")}`)) return null;
+    const proof = puzzle.mechanics?.proof;
+    const method = event.alternative;
+    if (event.kind === "solved" && method && !event.steps && !interpret(method).excluded && !interpret(method).condition &&
+        intents.some(intent => !interpret(intent).clarify &&
+          !/^(look|ask|inspect|read|say|describe|think|examine|watch|study|notice|discuss)$/.test(interpret(intent).verb) &&
+          (proof ? proof.requirements.every(group => group.some(term => terms(intent).includes(keyOf(term)) && terms(method).includes(keyOf(term))))
+            : terms(alternative).filter(term => terms(intent).includes(term) && terms(method).includes(term)).length >= 2)) &&
+        (proof ? event.quote === proof.result : overlaps(event.quote, `${rule} ${steps.join(" ")}`))) return null;
     return "Use the local move indices or quote an attempted alternative that meets the prepared rule.";
   }
   let at = start;
@@ -79,7 +127,10 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
       const words = new Set(terms(intent));
       const score = (action: string) => terms(action).filter((word) => words.has(word)).length;
       const match = score(move.action);
-      return match > 0 && competing.every((other) => score(other.action) < match);
+      const choice = move.effect === "bypass"
+        ? acceptsBypass(intent, move.action, move.response)
+        : selected(move.action, intent);
+      return choice && match > 0 && competing.every((other) => score(other.action) < match);
     })) return "Use the specific move attempted. Ask for clarification if the setting is ambiguous.";
     answers.push(move.response);
     if (move.effect === "advance") {

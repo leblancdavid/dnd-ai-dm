@@ -160,9 +160,10 @@ export async function generateWithChatGpt<T extends z.ZodTypeAny>(
   instructions: string,
   prompt: string,
   schema: T,
-  options?: { signal: AbortSignal; schemaName: string; lowReasoning?: boolean },
+  options?: { signal: AbortSignal; schemaName: string; lowReasoning?: boolean; model?: string },
 ): Promise<z.infer<T>> {
   const connection = await resolveConnection(options?.signal);
+  if (options?.model) connection.model = options.model;
   let text = "";
   for await (const event of responseEvents(connection, {
     instructions,

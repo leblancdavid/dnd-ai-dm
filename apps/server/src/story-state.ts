@@ -1,9 +1,12 @@
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
+import { subjectMatch } from "./story-intent";
+import { branchEffects } from "./story-director";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
 export function unverifiedEnding(text: string) {
+  if (/\b(?:every (?:home|family|villager)|all (?:homes|families|villagers)|everyone|the (?:town|village|city|kingdom)) (?:is|are) (?:now |finally )?(?:safe|saved|out of danger)\b/i.test(text)) return true;
   return /\b(?:(?:the |your )?(?:campaign|adventure|quest|main objective|journey) (?:is (?:now )?(?:complete[d]?|over|accomplished|won|lost)|ends here|comes to an end)|(?:you|the heroes|the party) (?:have |has )?(?:won|completed|failed) (?:the|your) (?:campaign|quest|adventure)|the town is saved|and so ends (?:your|the) (?:story|adventure))\b|^the end[.!]?$/im.test(text);
 }
 export const keyOf = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -27,6 +30,11 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
     if (!roll && action.plannedCheck && entry.status !== "blocked") return "Request the planned skill check first.";
     if (roll?.success !== undefined && entry.status !== (roll.success ? "success" : "failure"))
       return "The outcome contradicts the recorded check. Use its exact success or failure status.";
+    if (entries?.some(other => other !== entry && keyOf(other.quote) === keyOf(entry.quote) &&
+        (!entry.together?.includes(other.action) || other.status !== entry.status))) return "Use distinct evidence for unrelated actions.";
+    if (entry.status === "failure" && (!subjectMatch(action.text, entry.quote) ||
+        !/\b(?:no|not|nothing|cannot|can’t|can't|fails?|unable|still|remains?|slips?|slides?|falls?|loses?|refuses?|resists?|eludes?|too|blocked|back|out of reach|unclear|unresolved|without|misses|breaks?|won't|doesn't|doesn’t)\b/i.test(entry.quote)))
+      return "Name the attempted object and explain the failure or what remains unresolved.";
   }
   return null;
 }
@@ -34,12 +42,12 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
 export function currentFact(memory: NarrativeMemory, subject: string, quote: string, witnesses: string[]) {
   const other = memory.world ?? [];
   const prior = other.find((entry) => keyOf(entry.subject) === keyOf(subject));
-  const history = prior && prior.quote !== quote ? [...prior.history, prior.quote].slice(-4) : prior?.history ?? [];
+  const history = prior && prior.quote !== quote ? [...prior.history, prior.quote] : prior?.history ?? [];
   const unchanged = prior?.quote === quote;
   const version = unchanged ? prior.version ?? 1 : (prior?.version ?? (prior ? 1 : 0)) + 1;
   const audience = unchanged ? [...new Set([...prior.witnesses, ...witnesses])] : witnesses;
   memory.world = [{ subject, quote, version, witnesses: audience, history: history.filter((line) => line !== quote) },
-    ...other.filter((entry) => entry !== prior)].slice(0, 64);
+    ...other.filter((entry) => entry !== prior)];
   if (prior && !unchanged) {
     const stale = (line?: string) => !!line?.includes(prior.quote);
     memory.scenes = memory.scenes.map((scene) => ({ ...scene,
@@ -82,7 +90,12 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
     const selected = route === undefined ? undefined : climax.routes[route];
     if (!selected || !availableRoutes(play.plan, play.narrative, stages, progress)?.includes(selected))
       return "Choose an eligible route by original index. Resolve its requirements first.";
-    if (!evidence || !meaningfulOutcome(evidence)) return "Quote the observable result of the chosen route.";
+    if (!evidence || !meaningfulOutcome(evidence) || /\b(?:fails?|failed|trapped|not|never|cannot|unable|remains? (?:closed|shut|locked))\b/i.test(evidence)) return "Quote the observable result of the chosen route.";
+    if (selected.objective) {
+      if (play.narrative?.finale?.route !== route || play.narrative?.finale?.condition !== selected.objective.condition ||
+          !evidence.includes(selected.objective.result)) return "Resolve the chosen approach in play first, then quote its exact recorded result.";
+      return null;
+    }
     const words = (line: string) => keyOf(line).match(/[\p{L}\p{N}]{4,}/gu)?.filter((word) =>
       !/^(?:from|into|their|that|this|with|then|they|have|will|your|them|through|party|heroes|instead|after)$/.test(word)) ?? [];
     const anchors = words(`${selected.approach} ${selected.consequence}`);
@@ -102,10 +115,14 @@ export function meaningfulOutcome(quote: string, names: string[] = []) {
 /** Run inside the save transaction. A prompt, roll or chat message never ticks a clock. */
 export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgress) {
   const events = play.plan?.preparation?.developments;
-  if (!events?.length || !before || !play.progress || play.session.status !== "active" || campaignConclusion(play)) return;
+  if (!play.plan || !before || !play.progress || play.session.status !== "active" || campaignConclusion(play)) return;
   const progress = play.progress;
   const minute = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
   const moved = before.currentAreaId !== progress.currentAreaId;
+  if (play.plan.preparation?.branches?.length && before.currentAreaId)
+    branchEffects(play.plan, play.narrative ??= emptyMemory(), { areaId: before.currentAreaId, location: before.currentAreaId, witnesses: [] },
+      undefined, undefined, { minute, departed: moved });
+  if (!events?.length) return;
   const puzzles = settledPuzzles(play.narrative, progress);
   events.forEach(({ trigger, areaId, minutes, puzzle, preventedByPuzzle, subject, change }, index) => {
     if (play.narrative?.developments?.some((event) => event.index === index) ||
@@ -120,7 +137,7 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
     currentFact(memory, subject, change, []);
     const npc = events[index].npc;
     if (npc !== undefined) memory.relationships = [{ npc, facet: "objective" as const, quote: change, witnesses: [] },
-      ...(memory.relationships ?? []).filter((entry) => entry.npc !== npc || entry.facet !== "objective")].slice(0, 96);
+      ...(memory.relationships ?? []).filter((entry) => entry.npc !== npc || entry.facet !== "objective")];
   });
 }
 
@@ -139,9 +156,9 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     return [{ actionId, playerId, location, intent: text, status, evidence: result?.quote ?? previous?.evidence, check: roll?.summary.slice(0, 400) ?? previous?.check }];
   });
   memory.actions = [...current, ...records.filter((entry) => !current.some((item) => entry.actionId === item.actionId))]
-    .sort((a, b) => Number(openAction(b)) - Number(openAction(a))).slice(0, 128);
+    .sort((a, b) => Number(openAction(b)) - Number(openAction(a)));
 }
-export const openAction = (entry: Action) => ["pending", "awaiting-roll", "deferred", "interrupted"].includes(entry.status);
+export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted"].includes(entry.status);
 
 export function withdrawCheck(play: CampaignPlay) {
   const check = play.session.decision?.skillCheck;
@@ -160,7 +177,9 @@ export function storyReminder(play: CampaignPlay, seat: string, host: boolean, r
   const progress = campaignProgress(play);
   const group = play.session.partyScenes?.find(({ playerIds }) => playerIds.includes(seat)) ??
     (host ? play.session.partyScenes?.[0] : undefined);
-  const location = group?.location ?? play.plan?.areas.find(({ id }) => id === progress.currentAreaId)?.name;
+  const location = play.session.partyScenes?.length
+    ? group && (!host || (roster.length && roster.every(id => group.playerIds.includes(id)))) ? group.location : undefined
+    : play.plan?.areas.find(({ id }) => id === progress.currentAreaId)?.name;
   // A host may play this aloud to the whole table, even during a split.
   const audience = host ? roster : [seat];
   const shared = ({ witnesses }: { witnesses: string[] }) => audience.length > 0 && audience.every((id) => witnesses.includes(id));

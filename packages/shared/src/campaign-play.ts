@@ -78,6 +78,7 @@ const climax = z.object({
   // Any one route suffices. Empty requirements allow a direct approach.
   routes: z.array(z.object({
     approach: detail, consequence: detail,
+    objective: z.object({ condition: key, commands: z.array(key).min(1).max(6), result: z.string().trim().min(4).max(200) }).optional(),
     discovery: z.number().int().min(0).max(11).optional(),
     puzzle: z.number().int().min(0).max(7).optional(),
     blockedByEvent: z.number().int().min(0).max(7).optional(),
@@ -100,6 +101,10 @@ const encounter = z.object({
   alternatives: detail,
 });
 const encounterPrep = z.object({
+  challenge: z.object({
+    kind: z.enum(["hold", "escape", "protect"]),
+    rounds: z.number().int().min(1).max(20), goal: detail, success: detail, failure: detail,
+  }).optional(),
   act: z.number().int().min(1).max(12),
   trigger: detail,
   aftermath: detail,
@@ -108,9 +113,14 @@ const encounterPrep = z.object({
 const puzzle = z.object({
   areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
   mechanics: z.object({
+    proof: z.object({
+      evidence: detail, condition: detail, result: z.string().trim().min(3).max(180),
+      requirements: z.array(z.array(key).min(1).max(8)).min(2).max(5),
+    }).optional(),
     orientation: z.string().trim().min(12).max(360).optional().describe("Read-aloud controls, goal and relative positions. No solution or hidden evidence."),
     moves: z.array(z.object({
       at: z.number().int().min(0).max(3), action: key, response: z.string().trim().min(3).max(180),
+      attempt: z.string().trim().min(4).max(120).optional().describe("Reversible test only: present-tense verb phrase following a hero name, no result."),
       effect: z.enum(["advance", "test", "reset", "bypass"]),
     })).min(2).max(12).optional(),
     steps: z.array(z.string().trim().min(1).max(140)).min(1).max(4).optional(),
@@ -123,6 +133,19 @@ const puzzle = z.object({
   }),
 });
 const preparation = z.object({
+  invitations: z.array(z.object({
+    areaId: key, aptitudes: z.array(key).min(1).max(8), opportunity: detail, dilemma: detail,
+    payoff: detail, npc: z.number().int().nonnegative().optional(),
+  })).max(16).optional(),
+  branches: z.array(z.object({
+    areaId: key, subject: key, commands: z.array(key).min(1).max(6),
+    success: detail, failure: detail, delay: detail, negotiation: detail, detour: detail,
+    affects: key, minutes: z.number().int().positive(), npc: z.number().int().nonnegative().optional(),
+  })).max(16).optional(),
+  mysteries: z.array(z.object({
+    truth: detail, timeline: detail, motive: detail, contradiction: detail,
+    leads: z.array(z.object({ areaId: key, source: key, clue: detail })).min(3).max(6),
+  })).max(8).optional(),
   history: z.array(z.object({ event: detail, presentDayImpact: detail })).min(1).max(8),
   puzzles: z.array(puzzle.partial({ hints: true, mechanics: true })).min(1).max(8),
   developments: z.array(z.object({
@@ -149,6 +172,14 @@ export const CampaignBlueprintSchema = z.object({
     id: key,
     name: detail,
     description: detail,
+    observations: z.array(z.object({
+      subjects: z.array(key).min(1).max(4),
+      finding: z.string().trim().min(10).max(300),
+      question: z.string().trim().min(8).max(160),
+      suggestions: z.array(z.string().trim().min(3).max(120)).length(2),
+    })).max(3).optional(),
+    geography: z.object({ entry: detail, distances: detail, elevation: detail, sight: detail, concealed: detail,
+      objects: detail, hazards: detail }).optional(),
     discovery: detail.optional().describe("Private first-visit preparation: what heroes can interact with on arrival and what different approaches reveal"),
     atmosphere: z.string().trim().min(1).max(200).optional().describe("Two sensory anchors from everyday life here, not extra clues."),
     scene: z.object({ goal: detail, obstacle: detail, pressure: detail, evidence: detail, choice: detail,
@@ -173,6 +204,7 @@ export const CampaignBlueprintSchema = z.object({
     name: detail,
     role: detail,
     motive: detail,
+    conversation: z.object({ knows: detail, suspects: detail, mistaken: detail, conceals: detail, trade: detail, initiates: detail }).optional(),
     agenda: z.object({ fear: detail, belief: detail, offstage: detail, leverage: detail }).optional(),
     areaId: key,
     portrayal: z.string().trim().min(1).max(300).optional().describe("Voice, habit, limits of firsthand knowledge and what could change their attitude."),
@@ -1337,20 +1369,24 @@ export function explorationSource(plan: CampaignPlan | null | undefined, kind: E
 
 // Server-only notes. Quotes are scoped to the seats that witnessed them.
 const memoryLine = z.string().trim().min(1).max(400);
-export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "deferred", "interrupted"]);
-export const NpcFacetSchema = z.enum(["attitude", "promise", "knowledge", "grievance", "favor", "location", "objective", "availability"]);
+export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "attempted", "deferred", "interrupted"]);
+export const NpcFacetSchema = z.enum(["attitude", "promise", "knowledge", "grievance", "favor", "location", "objective", "availability", "suspects", "mistaken", "conceals", "disclosed", "trade", "fulfilled", "broken"]);
 const narrativeMemory = z.object({
+  finale: z.object({ route: entryIndex, condition: key }).optional(),
+  ledger: z.array(z.object({ subject: key, quote: memoryLine, witnesses: z.array(key), areaId: key.optional(),
+    kind: z.enum(["branch", "combat", "choice", "discovery", "deduction", "personal", "obligation", "objective"]) })).optional(),
+  pace: z.array(z.object({ witnesses: z.array(key), beat: key, streak: z.number().int().positive() })).optional(),
   actions: z.array(z.object({
     actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine,
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),
-  })).max(128).optional(),
+  })).optional(),
   world: z.array(z.object({
-    subject: key, quote: memoryLine, witnesses: z.array(key), history: z.array(memoryLine).max(4),
+    subject: key, quote: memoryLine, witnesses: z.array(key), history: z.array(memoryLine),
     version: z.number().int().positive().optional(),
-  })).max(64).optional(),
+  })).optional(),
   relationships: z.array(z.object({
     npc: entryIndex, facet: NpcFacetSchema, hero: key.optional(), quote: memoryLine, witnesses: z.array(key),
-  })).max(96).optional(),
+  })).optional(),
   developments: z.array(z.object({ index: entryIndex, minute: z.number().int().nonnegative(), shown: z.boolean() })).max(8).optional(),
   pronunciations: z.array(z.object({ name: key, sounds: key })).max(48).optional(),
   mechanisms: z.array(z.object({ index: entryIndex, progress: memoryLine, completedSteps: z.number().int().min(0).max(4).optional(),
@@ -1360,11 +1396,11 @@ const narrativeMemory = z.object({
     goal: memoryLine.optional(), danger: memoryLine.optional(),
     facts: z.array(memoryLine).max(6), recent: z.array(memoryLine).max(3),
     deferred: z.array(memoryLine).max(8).optional(),
-  })).max(16),
+  })),
   callbacks: z.array(z.object({
     witnesses: z.array(key), location: z.string().min(1).max(400),
     quote: memoryLine, npc: entryIndex.optional(),
-  })).max(16),
+  })),
   puzzles: z.array(z.object({
     index: entryIndex, witnesses: z.array(key),
     clues: z.array(memoryLine).max(6), attempts: z.array(memoryLine).max(6),
@@ -1386,7 +1422,7 @@ export const CampaignPlaySchema = z.object({
   characterKnowledge: z.array(z.object({
     fact: z.string().trim().min(1).max(400),
     characterIds: z.array(key).min(1),
-  })).max(48).optional(),
+  })).optional(),
   recentSceneChoices: z.array(z.object({
     areaId: key.nullable(),
     scene: RequestDecisionSchema.shape.scene,

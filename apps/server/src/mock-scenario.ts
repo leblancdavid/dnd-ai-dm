@@ -13,7 +13,7 @@ function withMoves(item: PreparedPuzzle): PreparedPuzzle {
     marsh: item.title.includes("gate")
       ? "The upper wheel controls the full channel. The lower wheel controls the spillway away from town. You can nudge either and watch the float."
       : "You need the dry landing. The heron points toward the high-water post. One long flash names a post; two short flashes confirm it.",
-    bell: "To prime the wheel, match the peg to the river’s peak. The fish is low, the reed halfway up, the boat high. Across from them, flood debris clings halfway up the wall.",
+    bell: "To prime the wheel, slide the peg to the mark that matches the river’s peak. The fish is low, the reed halfway up, the boat high. Across from them, flood debris clings halfway up the wall.",
     hall: "Find the old street name in the charter. The lower streets lie between the bridge and the mill. The old map puts Reed Row between them.",
     ferry: "You need the path to the high landing. Compare the ferry’s bow with the carvings on the three posts.",
   };
@@ -28,13 +28,17 @@ function withMoves(item: PreparedPuzzle): PreparedPuzzle {
   for (const [at, action] of mechanics.steps!.entries()) {
     moves.push({ at, action: item.areaId === "bell" ? "reed" : action, effect: "advance", response: feedback[item.areaId][at] });
     if (item.areaId === "bell") {
-      moves.push({ at, action: "fish", effect: "test", response: "Water trickles into the pipe." },
-        { at, action: "boat", effect: "test", response: "Water spills over the rim." });
+      moves.push({ at, action: "fish", effect: "test", attempt: "slides the peg to the fish mark.", response: "Water trickles into the pipe." },
+        { at, action: "boat", effect: "test", attempt: "slides the peg to the boat mark.", response: "Water spills over the rim." });
     } else moves.push({ at, action: mechanics.distinguishingTest, effect: "test", response: mechanics.partialFeedback });
     moves.push({ at, action: item.areaId === "bell" ? "Bypass with emergency lever" : item.fallback.slice(0, 80),
       effect: "bypass", response: mechanics.bypassCost });
   }
-  return { ...item, mechanics: { ...mechanics, moves, orientation: orientation[item.areaId] } };
+  return { ...item, mechanics: { ...mechanics, moves, orientation: orientation[item.areaId],
+    proof: item.areaId === "bell" ? { condition: "Fill the pipe without overflow by matching the debris height.",
+      evidence: "flood debris clings halfway up the wall", requirements: [["debris","twigs","flood"],["height","level","line"],["peg","inlet"]],
+      result: feedback.bell[0] } : { condition: mechanics.rule, evidence: item.clues.split(".")[0],
+      requirements: mechanics.alternative.toLowerCase().match(/[a-z]{4,}/g)!.slice(-2).map(word => [word]), result: feedback[item.areaId].at(-1)! } } };
 }
 type Encounter = Blueprint["encounters"][number];
 type Milestone = Blueprint["mainStory"]["milestones"][number];
@@ -43,6 +47,12 @@ type Scene = Omit<Encounter, "prep" | "monsterKeys"> & Pick<Encounter["prep"], "
 const openingAreas = [
   {
     id: "inn", name: "Drowned Lantern", description: "A warm inn with rain hammering the shutters.",
+    observations: [{
+      subjects: ["window lamp", "painted lamp", "lamp"],
+      finding: "Two grooves in the lamp frame hold painted panes, one above the other. The top groove is worn smooth from years of swapping the glass.",
+      question: "Whose use of the lamp do you want to trace?",
+      suggestions: ["Ask Mara who changes the panes", "Watch how the ferrymen use the lamp"],
+    }],
     atmosphere: "Peat smoke clings to damp wool. A netting needle taps against a clay mug.",
     discovery: "Ask Mara about the painted window lamp to learn how locals mark safe landings. Talk to the ferrymen at the net to hear where the old road crosses the water.",
   },
@@ -371,7 +381,12 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
       openingAreaId: "inn",
       areas: [...openingAreas, ...activeChapters.map(({ area }) => area)].map((area) => {
         const encounter = encounters.find((entry) => entry.areaId === area.id);
-        return { ...area, scene: {
+        return { ...area, geography: area.id === "bell" ? {
+          entry: "South threshold; stairs return to the marsh.", distances: "Bell thirty feet ahead, wheel fifteen feet left, rail along the right.",
+          elevation: "Upper landing ten feet above the floor.", sight: "The bell and both stairs are visible from the threshold.",
+          objects: "Rail, fitting, wheel, peg and emergency lever.", hazards: "Water covers the lower stair.", concealed: "Chain over the raised tread.",
+        } : { entry: area.name, distances: "The near side is a few steps from the entrance.", elevation: "Level approach.",
+          sight: area.description, objects: area.description, hazards: "Rising water on low ground.", concealed: "No extra hidden features." }, scene: {
           goal: encounter?.objective ?? "Find a safe route through the flood.",
           obstacle: encounter?.setup ?? "The road markers are disappearing.",
           pressure: "Water rises with each toll.", evidence: ("discovery" in area && typeof area.discovery === "string") ? area.discovery : area.description,
@@ -423,8 +438,10 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         climax: {
           encounterIndex: 0,
           routes: [
-            { approach: "Free the bell", consequence: "The seal holds." },
-            { approach: "Divert the surge", consequence: "The mill yard floods instead." },
+            { approach: "Free the bell", consequence: "The seal holds.", objective: {
+              condition: "bell-released", commands: ["Free the bell","Release the bell","Free the clapper"], result: "The bell rings." } },
+            { approach: "Divert the surge", consequence: "The mill yard floods instead.", objective: {
+              condition: "channel-open", commands: ["Divert the surge","Pull the emergency lever","Open the relief channel"], result: "The surge floods the mill yard instead." } },
           ],
           decision: oneOff
             ? "From outside the chamber, the party can see both controls before the dead close in. Approach along the stone rail to defend the bell fitting and spare the mill, or take the upper landing to fight near the relief wheel and divert the surge into the mill yard."
@@ -461,12 +478,18 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         { name: "Brother Ansel", role: "Priest", motive: "Keep the bell's seal intact.", areaId: "inn",
           portrayal: "Measures his words between breaths, rubbing a bronze token. Knows the seal, not the flood's path. Offers the stair key to those who promise to warn the mill." },
         ...activeChapters.map(({ npc }) => npc),
-      ].map((npc) => ({ ...npc, agenda: {
+      ].map((npc) => ({ ...npc, conversation: {
+        knows: npc.portrayal, suspects: "The surge will return.", mistaken: "Believes the lower road is still dry until corrected.",
+        conceals: "None.", trade: npc.motive, initiates: "Ask about the last promise when the party returns.",
+      }, agenda: {
         fear: npc.name === "Mara Vell" ? "Her brother is stranded." : "The low streets will flood.",
         belief: npc.motive, offstage: npc.name === "Mara Vell" ? "Signal for returning travelers." : "Warn nearby households.",
         leverage: npc.portrayal,
       } })),
-      encounters,
+      encounters: encounters.map((e,i) => i ? e : { ...e, prep: { ...e.prep, challenge: {
+        kind: "hold" as const, rounds: 3, goal: "Hold the passage for three rounds or win sooner.",
+        success: "Travelers reach the upper landing.", failure: "The last travelers are stranded below.",
+      } } }),
       oneOffRoute,
       detourGuidance: [
         "The ferrymen explain which lights mark dry land; if asked about the crossing, one recalls a bell toll from the old road. At the roadside, the current briefly reverses when the bell tolls. Either lead can come first. If asked who took the road, Mara says her brother went to look for the bell. If the party lingers or goes elsewhere, a ferryman returns to warn that water has reached the lowest road marker.",
@@ -475,6 +498,24 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           : "Let the flood advance if the party leaves town. Travelers can carry warnings and debris from the chamber can reveal its old diagram. Let evacuation be a valid outcome.",
       ].join(" "),
       preparation: {
+        invitations: [
+          { areaId: "marsh", aptitudes: ["sailor","survival","nature"], npc: 0,
+            opportunity: "Read the drift of the stranded punt.", dilemma: "Use it to approach unseen or send a warning?",
+            payoff: "Let Mara respond to news of her brother." },
+          { areaId: "bell", aptitudes: ["religion","history","cleric"], npc: 1,
+            opportunity: "Compare the markings on the fittings to Ansel's token if seen.",
+            dilemma: "Trust the old seal or divert the water?", payoff: "Show which warning the town will rely on next year." },
+        ],
+        branches: [{ areaId: "marsh", subject: "Mill warning", affects: "bell", minutes: 60, npc: 0,
+          commands: ["Rescue Mara's brother","Pull him ashore","Ask the ferryman to warn the mill"],
+          success: "Mara's brother warns the workers; the yard is clear.", failure: "The punt drifts away before a warning can be sent.",
+          delay: "The flood cuts off the path to the mill.", negotiation: "The ferryman carries the warning to the mill.",
+          detour: "The workers have no warning from the causeway." }],
+        mysteries: [{ truth: "The bell maintains the flood seal.", timeline: "The builders adapted it after the previous flood.",
+          motive: "Protect the lower streets.", contradiction: "The warning sounds dangerous because the toll coincides with a surge.",
+          leads: [{ areaId: "inn", source: "Ansel", clue: "His order tends the seal." },
+            { areaId: "marsh", source: "current", clue: "The current reverses at a toll." },
+            { areaId: "bell", source: "masonry", clue: "The cracks close when it rings." }] }],
         developments: [
           { areaId: "inn", trigger: "departure", subject: "Inn shutters", change: "Mara hangs a second lamp to guide returning travelers.", npc: 0 },
           { areaId: "marsh", trigger: "elapsed", minutes: 30, subject: "Causeway", change: "Water covers the lower stones. The raised path stays dry." },

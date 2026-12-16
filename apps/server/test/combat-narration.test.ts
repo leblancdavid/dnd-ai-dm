@@ -24,6 +24,7 @@ test("reject reversed attacks, incorrect hits, false deaths and hidden names", (
   const events = [{ name: "attack", input: { attackerId: hero.id, targetId: foe.id }, result: { hit: false } }];
   assert.ok(consistentCombatProse("Aster misses the Goblin.", fight, fight, events));
   for (const text of ["Goblin misses Aster.", "Aster hits the Goblin.", "Aster misses the Goblin. It dies.",
+    "Aster drives her blade into the Goblin’s chest.", "Aster watches Ben strike the Goblin.", "Aster kills the Goblin.",
     "Aster misses the Goblin. The Spy watches."]) assert.ok(!consistentCombatProse(text, fight, fight, events));
 });
 

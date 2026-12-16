@@ -149,6 +149,10 @@ export function consistentCombatProse(text: string, before: CombatState, after: 
   const { actions, changes } = combatEvents(before, after, events);
   const visible = visibleCombatants(after, before);
   const lower = text.toLowerCase();
+  if (changes.length || actions.some(a => !["dodge", "dash", "disengage"].includes(a.kind))) {
+    const normalize = (s: string) => s.toLowerCase().replace(/\bthe\s+/g, "").trim();
+    return normalize(text) === normalize(combatFallback(before, after, events));
+  }
   if (after.combatants.some((actor) => !visible.includes(actor) && lower.includes(actor.name.toLowerCase()))) return false;
   if (/\b(dead|dies|killed|slain|lifeless|last breath)\b/i.test(text) && !changes.some((c) => c.status === "dead")) return false;
   if (/\b(heals?|recovers?|mends?|revives?)\b/i.test(text) && !changes.some((c) => c.health === "recovery")) return false;

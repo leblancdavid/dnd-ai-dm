@@ -181,6 +181,7 @@ const ArchiveSchema = z.object({
   combat: z.object({
     active: z.boolean(),
     storyClimax: z.literal(true).optional(),
+    storyEncounter: z.number().int().min(0).max(15).optional(),
     round: nonnegative,
     turnIndex: nonnegative,
     turn: CombatTurnSchema.optional(),
@@ -1728,6 +1729,8 @@ export function importCampaign(input: unknown) {
           actions: archive.play.narrative.actions?.flatMap((action) => playerIds.has(action.playerId)
             ? [{ ...action, playerId: playerIds.get(action.playerId)! }] : []),
           world: archive.play.narrative.world?.map(remapWitnesses),
+          ledger: archive.play.narrative.ledger?.map(remapWitnesses),
+          pace: archive.play.narrative.pace?.map(remapWitnesses),
           relationships: archive.play.narrative.relationships?.flatMap((item) =>
             item.hero && !characterIds.has(item.hero) ? [] :
               [{ ...remapWitnesses(item), hero: item.hero && characterIds.get(item.hero) }]),
