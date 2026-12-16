@@ -202,6 +202,8 @@ import {
   skillCheckModifier,
   ancestryHistory,
   reliableTalentMinimum,
+  indomitableMight,
+  dangerSenseAdvantage,
   rageDamage,
   brutalCriticalDice,
   auraOfProtectionBonus,
@@ -409,14 +411,15 @@ export function resolveSkillCheck(
     disadvantage || (!combatant && loadDisadvantage(encumbrancePenalty(character) === 20, SKILL_ABILITY[skill])) ||
     (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)));
   const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
-  const check = abilityCheck({ modifier, dc, mode, minimumFace: glibCheck ? 15 :
+  const check = abilityCheck({ modifier, dc, mode, minimumTotal: indomitableMight(character, SKILL_ABILITY[skill], combatant),
+    minimumFace: glibCheck ? 15 :
     reliableTalentMinimum(character, skill, input.historySubject),
     lucky: hasHalflingLuck(character.lineage) });
   const natural = check.effectiveFace !== undefined ? ` (${glibCheck ? "Glibness" : "Reliable Talent"}: ${check.effectiveFace})`
     : check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
   return {
     ok: true,
-    summary: `${character.name} — ${SKILL_LABELS[skill]} check for "${reason}": d20 ${check.natural}${natural}${formatModifier(modifier)} = ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
+    summary: `${character.name} — ${SKILL_LABELS[skill]} check for "${reason}": d20 ${check.natural}${natural}${formatModifier(modifier)} = ${check.rolledTotal !== undefined ? `${check.rolledTotal} → Indomitable Might: ` : ""}${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
     check,
     modifier,
     proficient: lore || character.skills.includes(skill),
@@ -724,7 +727,8 @@ export function buildTools(
         const minimumFace = ability === "cha" && ctx.glibness?.(hero) ? 15 :
           proficient && hero.className === "rogue" && hero.level >= 11 ? 10 : undefined;
         const dc = heroDifficultyClass(baseDc, ctx.difficulty);
-        const check = abilityCheck({ modifier, dc, mode, minimumFace, lucky: hasHalflingLuck(hero.lineage), rng: ctx.rng });
+        const check = abilityCheck({ modifier, dc, mode, minimumFace, minimumTotal: indomitableMight(hero, ability),
+          lucky: hasHalflingLuck(hero.lineage), rng: ctx.rng });
         return ok(`${hero.name} — ${ABILITY_LABELS[ability]} (${tool}) for ${reason}: ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
           { check, modifier, proficient });
       },
@@ -748,8 +752,9 @@ export function buildTools(
           magical: z.boolean().optional().describe("True against a spell or another magical effect."),
            againstCharm: z.boolean().optional().describe("True when resisting the charmed condition."),
            againstFear: z.boolean().optional().describe("True when resisting the frightened condition."),
+           visibleEffect: z.boolean().optional().describe("True when the hero can see the effect forcing a Dexterity save (Danger Sense)."),
       }),
-        execute: async ({ characterId, ability, dc: baseDc, reason, advantage, againstPoison, magical, againstCharm, againstFear }) => {
+        execute: async ({ characterId, ability, dc: baseDc, reason, advantage, againstPoison, magical, againstCharm, againstFear, visibleEffect }) => {
         const character = checkCharacter(characterId);
         if (!character) {
           return fail(resolvingPartyDecision ? "Use a valid party character ID for the save." : "No eligible character for this save; use the acting character.");
@@ -787,7 +792,9 @@ export function buildTools(
           return ok(`${character.name} automatically fails the ${ABILITY_LABELS[ability]} save for "${reason}" (DC ${dc}).`,
             { save: null, dc, success: false, modifier, proficient });
         }
-         const bonus = Boolean(advantage || wards?.some(({ spell }) => spell === "foresight"));
+         const dangerSense = visibleEffect && ability === "dex" && (target ? dangerSenseAdvantage(ctx.combat, target, ability)
+           : character.className === "barbarian" && character.level >= 2 && character.hp > 0 && !character.supplies?.contactMadness);
+         const bonus = Boolean(advantage || dangerSense || wards?.some(({ spell }) => spell === "foresight"));
          const favored = bonus || (ability === "wis" && feast) ||
            lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm, fear: againstFear });
          const burdened = loadDisadvantage(encumbrancePenalty(character) === 20, ability);
@@ -2279,7 +2286,7 @@ export function buildTools(
            const hostile = partySide(source) !== partySide(recipient);
            const save = hostile && !automaticallyFailsCombatSave(recipient, "dex") ? combatSavingThrow(combat, recipient, {
              ability: "dex", dc, modifier: saveModifierFor(recipient, "dex") + auraOfProtectionBonus(combat, recipient),
-             mode: combatSaveMode(recipient, "dex", "spell"), rng: ctx.rng,
+             mode: damageSaveMode(recipient, "dex", undefined, true, false, source, combat), rng: ctx.rng,
            }) : null;
            const result = hostile ? useLegendaryResistance(recipient, save) : { target: recipient, success: false };
            const concentration = { id: randomId(), spell: "resilient_sphere" as const, targetId: target, expiresRound: combat.round + 10,
@@ -2375,7 +2382,7 @@ export function buildTools(
             const save = bearer.kind !== source.kind && !automaticallyFailsCombatSave(bearer, "dex") ? combatSavingThrow(combat, bearer, {
               ability: "dex",
             modifier: targetSaveModifier(target, "dex") + encounterCoverBonus(combat, source, bearer) + auraOfProtectionBonus(combat, bearer),
-             dc, mode: combatSaveMode(bearer, "dex", "spell"), rng: ctx.rng, lucky: hasHalflingLuck(bearer.lineage),
+             dc, mode: damageSaveMode(bearer, "dex", undefined, true, false, source, combat), rng: ctx.rng, lucky: hasHalflingLuck(bearer.lineage),
           }) : null;
           const effect = holdingFlame ? { produceFlameExpiresRound: expiresRound }
             : { lightSpell: save?.success ? undefined : { targetId: target, expiresRound } };
@@ -2932,7 +2939,7 @@ export function buildTools(
             ability,
             modifier: targetSaveModifier(target, ability) + cover + auraOfProtectionBonus(combat, defender),
             dc,
-            mode: blightsPlant ? "disadvantage" : damageSaveMode(defender, ability, spell.damageType, true),
+            mode: blightsPlant ? "disadvantage" : damageSaveMode(defender, ability, spell.damageType, true, false, attacker ?? undefined, combat),
             rng: ctx.rng,
             lucky: hasHalflingLuck(defender?.lineage),
           });

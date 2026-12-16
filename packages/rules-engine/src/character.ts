@@ -7,7 +7,7 @@ import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 import { availableFightingStyles, canChooseChampion, canChooseDevotion, canChooseOpenHand, hasFightingStyle } from "./martial";
 import { hasLifeDomain } from "./life-domain";
 import { startingSupplies } from "./starting-gear";
-import { gearQuantity, versatileDamage } from "@dnd/shared";
+import { characterSupplies, gearQuantity, versatileDamage } from "@dnd/shared";
 
 export interface WeaponPreset {
   name: string;
@@ -588,7 +588,7 @@ export function applyLevel<T extends LevelableCharacter>(
       index + 1 === newRank ? character.slotsUsed?.[oldRank - 1] ?? 0 : 0);
   }
   return {
-    character: normalizePreparedSpells(next),
+    character: grantPrimalChampion(normalizePreparedSpells(next)),
     levelsGained: targetLevel - character.level,
   };
 }
@@ -753,7 +753,7 @@ export function createCharacterDraft(input: {
     (armor) => armorClassFor(preset, draft.abilities, armor, lineage));
   const equipped = { ...draft, supplies };
   // Pick starting spells after improvements have set the final casting ability.
-  return normalizePreparedSpells({ ...equipped, ac: characterArmorClass(equipped), preparedSpells: [] });
+  return grantPrimalChampion(normalizePreparedSpells({ ...equipped, ac: characterArmorClass(equipped), preparedSpells: [] }));
 }
 
 /** The fields a saving throw needs from a character sheet. */
@@ -797,8 +797,28 @@ export function savingThrowModifier(
 /* Ability Score Improvements                                           */
 /* ------------------------------------------------------------------ */
 
-/** The hard cap on a raised ability score. */
+/** Normal ASI cap, before Primal Champion. */
 export const ABILITY_SCORE_MAX = 20;
+
+export function abilityScoreCap(hero: Pick<Character, "className" | "level" | "supplies">, ability: Ability) {
+  return hero.className === "barbarian" && hero.level === 20 && hero.supplies?.primalChampion &&
+    (ability === "str" || ability === "con") ? 24 : ABILITY_SCORE_MAX;
+}
+
+/** Apply once, including to sheets created before the capstone was tracked. */
+export function grantPrimalChampion<T extends LevelableCharacter>(hero: T): T {
+  if (hero.className !== "barbarian" || hero.level !== 20 || hero.supplies?.primalChampion) return hero;
+  const abilities = { ...hero.abilities };
+  for (const key of ["str", "con"] as const) {
+    abilities[key] = Math.max(abilities[key], Math.min(24, abilities[key] + 4));
+  }
+  // Preserve wounds and any existing maximum HP modifiers.
+  const gain = hero.level * (abilityModifier(abilities.con) - abilityModifier(hero.abilities.con));
+  const supplies = characterSupplies(hero);
+  return { ...hero, abilities, maxHp: hero.maxHp + gain, hp: hero.hp ? hero.hp + gain : 0,
+    ac: characterArmorClass({ ...hero, abilities }),
+    supplies: { ...supplies, primalChampion: true, revision: supplies.revision + 1 } };
+}
 
 /** Levels that grant an Ability Score Improvement for a class. */
 export function asiLevelsFor(className: ClassName): number[] {
@@ -850,7 +870,7 @@ export type AbilityIncreaseResult<T> =
 
 /**
  * Spends one pending Ability Score Improvement: either +2 to one ability or +1
- * to two different abilities, capped at 20. CON raises max/current HP and DEX
+ * to two different abilities, subject to their caps. CON raises max/current HP and DEX
  * or CON can raise AC, so those derived stats are recomputed.
  */
 export function applyAbilityIncrease<T extends AbilityIncreasable>(
@@ -886,10 +906,11 @@ export function applyAbilityIncrease<T extends AbilityIncreasable>(
   const abilities = { ...character.abilities };
   for (const choice of choices) {
     const next = abilities[choice.ability] + choice.amount;
-    if (next > ABILITY_SCORE_MAX) {
+    const cap = abilityScoreCap(character, choice.ability);
+    if (next > cap) {
       return {
         ok: false,
-        error: `${choice.ability.toUpperCase()} cannot be raised above ${ABILITY_SCORE_MAX}.`,
+        error: `${choice.ability.toUpperCase()} cannot be raised above ${cap}.`,
       };
     }
     abilities[choice.ability] = next;

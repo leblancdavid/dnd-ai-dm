@@ -1,5 +1,5 @@
 import { ABILITIES, characterSupplies, type Ability, type Character, type Combatant, type Lineage, type RevivalDetailsSchema } from "@dnd/shared";
-import { characterArmorClass, CLASS_PRESETS, maxHpFor } from "./character";
+import { abilityScoreCap, characterArmorClass, CLASS_PRESETS, maxHpFor } from "./character";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import type { z } from "zod";
 import type { Spell } from "./spells";
@@ -34,7 +34,8 @@ export function reincarnateHero(target: Character, lineage: Lineage): Character 
     (race ? LINEAGES[race.key].bonuses[ability] ?? 0 : 0) +
     Number(race?.key === "half_elf" && race.abilityChoices.some((choice) => choice === ability));
   const abilities = { ...target.abilities };
-  for (const ability of ABILITIES) abilities[ability] = Math.max(1, Math.min(20, abilities[ability] + bonus(lineage, ability) - bonus(old, ability)));
+  for (const ability of ABILITIES) abilities[ability] = Math.max(1,
+    Math.min(abilityScoreCap(target, ability), abilities[ability] + bonus(lineage, ability) - bonus(old, ability)));
   const lostSkills = lineageSkillChoices(old);
   const skills = [...new Set([...target.skills.filter((skill) => !lostSkills.includes(skill)), ...lineageSkillChoices(lineage),
     ...(target.supplies?.background?.skills ?? [])])];

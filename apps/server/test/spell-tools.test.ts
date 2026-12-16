@@ -322,6 +322,18 @@ it("applies ancestry lore only to matching History checks, including Reliable Ta
   }
 });
 
+it("uses Indomitable Might on Strength skill and tool checks only", async (t) => {
+  t.mock.method(Math, "random", () => 0);
+  const hero = makeCharacter("barbarian", "builder", { level: 18 });
+  const { tools } = harness([hero], { actingId: hero.id });
+  const check = { dc: hero.abilities.str, reason: "raise the gate" };
+  const result = await run(tools, "ability_check", { ...check, skill: "athletics" });
+  assert.match(result.summary ?? "", /Indomitable Might.*SUCCESS/);
+  const tool = { ...check, available: true, tool: "Smith’s tools" };
+  assert.match((await run(tools, "tool_check", { ...tool, ability: "str" })).summary ?? "", /SUCCESS/);
+  assert.match((await run(tools, "tool_check", { ...tool, ability: "dex" })).summary ?? "", /FAILURE/);
+});
+
 it("uses tool proficiency and Reliable Talent without stacking a skill", async (t) => {
   const hero = makeCharacter("rogue", "locksmith", { level: 11, proficiencyBonus: 4 });
   t.mock.method(Math, "random", () => 0.05);

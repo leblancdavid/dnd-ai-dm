@@ -10,6 +10,7 @@ import {
 } from "./encounter-layout";
 import { abilityModifier, defaultRng, rollAttack, rollD20, rollDice, type Rng } from "./dice";
 import { characterWeapon } from "./character";
+import { physicalCheckResult } from "./skills";
 import { loadDisadvantage } from "./load";
 import { monsterStats, wildShapeStats } from "./bestiary";
 import {
@@ -127,7 +128,8 @@ export function resolveBattlefieldMagic(state: CombatState, character: Character
     const hand = owner && activeArcaneHand(owner);
     if (!hand || hand.mode !== "grip" || hand.targetId !== actor.id || !actor.spellConditions?.some(({ spell, sourceId }) =>
       spell === "arcane_hand" && sourceId === owner.id)) return fail("That hand is not holding you.");
-    const check = rollD20(physicalCheck(actor, use.skill), combatCheckMode(actor, use.skill === "athletics" ? "str" : "dex"), rng);
+    const ability = use.skill === "athletics" ? "str" : "dex";
+    const check = physicalCheckResult(actor, ability, rollD20(physicalCheck(actor, use.skill), combatCheckMode(actor, ability), rng));
     const opposed = rollD20(8, sizeOf(actor) <= 2 ? "advantage" : "normal", rng);
     const next = check.total > opposed.total ? replace(replace(state, { ...actor,
       spellConditions: actor.spellConditions.filter(({ spell, sourceId }) => spell !== "arcane_hand" || sourceId !== owner.id),
@@ -202,7 +204,8 @@ export function resolveBattlefieldMagic(state: CombatState, character: Character
       detail = ` ${target.name} takes ${hit.damage} damage.`;
       if (!hit.target.hp) held = undefined;
     } else if (forced || command === "grasp") {
-      const defender = rollD20(physicalCheck(recipient, use.kind === "arcane-hand" ? "athletics" : undefined), combatCheckMode(recipient, "str"), rng);
+      const defender = physicalCheckResult(recipient, "str",
+        rollD20(physicalCheck(recipient, use.kind === "arcane-hand" ? "athletics" : undefined), combatCheckMode(recipient, "str"), rng));
       const attacker = rollD20(use.kind === "telekinesis" ? power : 8, use.kind === "arcane-hand" && sizeOf(recipient) <= 2 ? "advantage" : "normal", rng);
       if (attacker.total > defender.total) {
         if (use.destinationId) next = placeCombatant(next, recipient, use.destinationId);

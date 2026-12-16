@@ -18,6 +18,7 @@ export default function RequestCombatSave({ targets, disabled, onRequest }:
           magical: fields.has("magical"),
           againstCharm: fields.has("againstCharm"),
           againstFear: fields.has("againstFear"),
+          visibleEffect: fields.has("visibleEffect"),
         });
         if (input.success) onRequest(input.data);
       }}>
@@ -49,6 +50,7 @@ export default function RequestCombatSave({ targets, disabled, onRequest }:
           <label><input name="magical" type="checkbox" /> Magical effect</label>
           <label><input name="againstCharm" type="checkbox" /> Resist being charmed</label>
           <label><input name="againstFear" type="checkbox" /> Resist being frightened</label>
+          <label><input name="visibleEffect" type="checkbox" /> Hero can see the effect (Danger Sense on Dexterity saves)</label>
           <button className="primary-button" type="submit">Send saving throw</button>
         </fieldset>
       </form>

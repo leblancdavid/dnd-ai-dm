@@ -328,7 +328,7 @@ export function resolveSpellGroup(
       const cover = ability === "dex" ? encounterCoverBonus(next, primary ?? source, target) : 0;
       const rolled = automaticallyFailsCombatSave(target, ability) ? null : combatSavingThrow(next, target, {
          ability, modifier: saveModifier(target, ability) + cover + auraOfProtectionBonus(next, target),
-        dc, mode: damageSaveMode(target, ability, spell.damageType, true), rng, lucky: hasHalflingLuck(target.lineage),
+         dc, mode: damageSaveMode(target, ability, spell.damageType, true, false, source, next), rng, lucky: hasHalflingLuck(target.lineage),
       });
        const resisted = useLegendaryResistance(target, rolled,
          !spell.damageType || !monsterStats(target)?.damageImmunities?.includes(spell.damageType));

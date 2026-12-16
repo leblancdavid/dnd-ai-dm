@@ -233,7 +233,7 @@ export function resolveMagicReaction(state: CombatState, caster: Character, prom
     else {
       const rolled = automaticallyFailsCombatSave(target, "dex") ? null : combatSavingThrow(state, target, {
         ability: "dex", dc, modifier: dexteritySave(target) + auraOfProtectionBonus(state, target),
-        mode: damageSaveMode(target, "dex", "fire", true), rng, lucky: hasHalflingLuck(target.lineage),
+        mode: damageSaveMode(target, "dex", "fire", true, false, actor, state), rng, lucky: hasHalflingLuck(target.lineage),
       });
       const check = useLegendaryResistance(target, rolled);
       const damage = damageForSavingThrow(target, "dex", rollDice(1 + slotLevel, 10, 0, rng).total, check.success, true);

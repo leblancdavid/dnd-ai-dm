@@ -1226,6 +1226,33 @@ test("a fighter can reload a failed save and use Indomitable only once", async (
   expect(after.combat?.pendingReaction).toBeUndefined();
 });
 
+test("Primal Champion allows deferred Strength increases above 20 without reapplying after reload", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A mountain temple", tone: "heroic" },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Bri" },
+  }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  const hero = await json<Character>(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${player.token}` }, data: { name: "Bri", className: "barbarian", ancestry: "Human" },
+  }));
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  for (const amount of [100000, 100000, 100000, 55000]) {
+    await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount } }));
+  }
+  await openTable(page, player);
+  await page.getByRole("tab", { name: "Character" }).click();
+  const choice = page.locator(".asi-panel select");
+  await choice.selectOption("str");
+  await expect(page.locator(".asi-preview")).toContainText(`Strength ${hero.abilities.str + 4} → ${hero.abilities.str + 6}`);
+  await page.getByRole("button", { name: "Spend increase" }).click();
+  await expect(page.getByText(/4 level-up choices available/).first()).toBeVisible();
+  await page.reload();
+  await page.getByRole("tab", { name: "Character" }).click();
+  await expect(choice.locator("option[value=str]")).toHaveText(`Strength — ${hero.abilities.str + 6} → ${hero.abilities.str + 8}`);
+});
+
 for (const [className, title, path] of [["monk", "Monk", "Way of the Open Hand"], ["paladin", "Paladin", "Oath of Devotion"]]) {
 test(`a ${className} chooses ${path} and retains the choice after reload`, async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {

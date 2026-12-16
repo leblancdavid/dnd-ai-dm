@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { CampaignSessionSchema, CharacterGenderSchema, CombatLogTurnSchema, fixSentenceSpacing, upgradeEquipment } from "@dnd/shared";
 import { clearCombatConditions, combatClassFeatures, encumbrancePenalty, walkingSpeedFor, updateGrapples, reconcileDevotion } from "@dnd/rules-engine";
+import { battlefieldSaves, grantPrimalChampion } from "@dnd/rules-engine";
 import type {
   AbilityScores,
   Campaign,
@@ -578,6 +579,7 @@ export function getCombat(campaignId: string): CombatState | null {
     (actor.heavilyEncumbered || actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
       actor.purityOfBody === undefined || actor.divineHealth === undefined || actor.auraOfCourage === undefined ||
       actor.devotionLevel === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined ||
+      actor.strengthCheckFloor === undefined || actor.dangerSense === undefined ||
       actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return reconcileDevotion(combat);
   const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
   return reconcileDevotion({ ...combat, combatants: combat.combatants.map((actor) => {
@@ -905,3 +907,37 @@ export function inTransaction<T>(write: () => T): T {
     throw error;
   }
 }
+
+/** Called within the database upgrade or archive import transaction. */
+export function upgradePrimalChampions(campaignId: string) {
+  const upgrades = getCharacters(campaignId).filter(hero =>
+    hero.className === "barbarian" && hero.level === 20 && !hero.supplies?.primalChampion);
+  if (!upgrades.length) return;
+  const combat = getCombat(campaignId);
+  for (const hero of upgrades) {
+    const updated = grantPrimalChampion(hero);
+    updateCharacter(updated);
+    const actor = combat?.active && combat.combatants.find(entry => entry.id === hero.id);
+    if (!actor) continue;
+    const gain = updated.maxHp - hero.maxHp;
+    actor.strengthScore = actor.strengthCheckFloor = updated.abilities.str;
+    const form = actor.wildShape;
+    if (form) {
+      if (form.normalHp) form.normalHp += gain;
+      form.normalMaxHp += gain;
+      form.normalAc = updated.ac;
+      form.normalBattlefieldSaves = battlefieldSaves(updated);
+    } else {
+      if (actor.hp) actor.hp += gain;
+      actor.maxHp += gain;
+      actor.ac = updated.ac;
+      actor.battlefieldSaves = battlefieldSaves(updated);
+    }
+  }
+  if (combat?.active) saveCombat(campaignId, combat);
+}
+
+inTransaction(() => {
+  const rows = db.prepare("SELECT DISTINCT campaign_id FROM characters WHERE class_name = 'barbarian' AND level = 20").all();
+  for (const row of rows) upgradePrimalChampions(str(row, "campaign_id"));
+});

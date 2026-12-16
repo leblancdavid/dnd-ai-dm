@@ -80,6 +80,7 @@ import {
   inTransaction,
   insertCampaign,
   insertCharacter,
+  upgradePrimalChampions,
   insertMessage,
   insertPlayer,
   newId,
@@ -587,6 +588,7 @@ function hasValidLinks(archive: Archive): boolean {
   if (characters.some(({ className, level, supplies, abilities, martialTraining }) => supplies &&
     (supplies.hitDiceSpent > level || (supplies.secondWindSpent && className !== "fighter") ||
       (supplies.rageSpent && className !== "barbarian") ||
+      (supplies.primalChampion && (className !== "barbarian" || level !== 20)) ||
       (supplies.inspirationSpent && className !== "bard") ||
       (supplies.arcaneRecoverySpent && className !== "wizard") ||
       (supplies.eldritchMasterSpent && (className !== "warlock" || level < 20)) ||
@@ -1853,6 +1855,7 @@ export function importCampaign(input: unknown) {
         playerId: playerIds.get(character.playerId ?? "") ?? null,
       });
     }
+    upgradePrimalChampions(campaignId);
     for (const { sceneImage, ...message } of archive.messages) {
       for (const event of message.toolEvents) {
         if (event.name !== "encounter_loot") continue;

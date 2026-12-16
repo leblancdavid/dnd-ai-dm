@@ -2,7 +2,7 @@ import type { Ability, Combatant, CombatState, SpellArea } from "@dnd/shared";
 import { monsterStats } from "./bestiary";
 import {
   applySpellCondition, auraOfProtectionBonus, automaticallyFailsCombatSave, combatSavingThrow, combatSaveMode,
-  combatTurn, damageForSavingThrow, damageSaveMode, isCombatTarget, resolveCombatDamage, spellAreaZoneIds,
+  combatTurn, damageForSavingThrow, damageSaveMode, dangerSenseAdvantage, isCombatTarget, resolveCombatDamage, spellAreaZoneIds,
   spendCombatAction, useLegendaryResistance,
 } from "./combat";
 import { abilityModifier, defaultRng, rollDice, type Rng, type Roll } from "./dice";
@@ -67,7 +67,7 @@ export function areaContains(area: SpellArea, target: Combatant): boolean {
 
 export function saveAgainstArea(state: CombatState, target: Combatant, ability: Ability, dc: number, rng: Rng,
   sourceId: string, heroSave?: HeroAreaSave, mode = combatSaveMode(target, ability, "spell", false, undefined, true,
-    nimbusSpellAdvantage(target, state.combatants.find(actor => actor.id === sourceId)))) {
+    dangerSenseAdvantage(state, target, ability) || nimbusSpellAdvantage(target, state.combatants.find(actor => actor.id === sourceId)))) {
   const stats = monsterStats(target);
   const base = ability === "dex" || ability === "con" || ability === "wis" ? target.battlefieldSaves?.[ability] : undefined;
   const modifier = target.kind === "pc" ? heroSave?.(target, ability) ?? base ?? 0
@@ -124,7 +124,7 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
   const automatic = (area.spell === "wall_of_fire" && trigger !== "cast") || (alreadyBound && trigger === "start");
   const caster = state.combatants.find(actor => actor.id === area.sourceId);
   const mode = area.spell === "stinking_cloud" ? combatSaveMode(target, "con", "poison", false, "poisoned", true, nimbusSpellAdvantage(target, caster))
-    : damageSaveMode(target, ability, damageType, true, shapechanged, caster);
+    : damageSaveMode(target, ability, damageType, true, shapechanged, caster, state);
   const resisted = automatic ? { target, save: undefined, success: false } : saveAgainstArea(state, target, ability, area.dc, rng, area.sourceId, heroSave, mode);
   let updated = resisted.target;
   let retching = false;
@@ -200,7 +200,7 @@ function specialHazard(state: CombatState, target: Combatant, area: SpellArea, t
     } else {
       const dex = saveAgainstArea(state, updated, "dex", dc, rng, area.sourceId, heroSave,
         combatSaveMode(updated, "dex", "prone", false, "prone", true,
-          nimbusSpellAdvantage(updated, state.combatants.find(actor => actor.id === area.sourceId))));
+          dangerSenseAdvantage(state, updated, "dex") || nimbusSpellAdvantage(updated, state.combatants.find(actor => actor.id === area.sourceId))));
       save = dex.save;
       updated = dex.success || monsterStats(updated)?.conditionImmunities?.includes("prone") ? dex.target :
         { ...dex.target, conditions: [...new Set([...dex.target.conditions, "prone"])] };

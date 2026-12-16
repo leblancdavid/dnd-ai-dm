@@ -35,6 +35,7 @@ import {
   asiSlotsFor,
   assumeWildShape,
   awardXp,
+  grantPrimalChampion, indomitableMight,
   BESTIARY,
   CLASS_PRESETS,
   combatAttackMode,
@@ -1943,6 +1944,75 @@ describe("High-level rogue defenses", () => {
     expect(combatAttackMode(attacker, target, true)).toBe("normal");
     expect(combatAttackMode(attacker, target, true, true)).toBe("disadvantage");
     expect(combatAttackMode(attacker, { ...target, conditions: ["stunned"] })).toBe("advantage");
+  });
+});
+
+describe("high-level barbarian progression", () => {
+  const input = { name: "Bri", ancestry: "Human", className: "barbarian" as const };
+
+  it("requires a visible hazard and working senses for Danger Sense, cancelling restraint rather than overriding it", () => {
+    const encounter = (level: number) => startCombat({
+      characters: [{ ...character, ...createCharacterDraft({ ...input, level }) }],
+      layout: encounterLayout("close-quarters"), monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0),
+    });
+    const state = encounter(2);
+    const [actor] = state.combatants;
+    const mode = (target: Combatant, combat = state) => damageSaveMode(target, "dex", "fire", true, false, undefined, combat);
+    expect(mode(encounter(1).combatants[0])).toBe("normal");
+    expect(mode(actor)).toBe("advantage");
+    for (const condition of ["blinded", "deafened", "incapacitated", "stunned", "restrained"]) {
+      expect(mode({ ...actor, conditions: [condition] })).toBe("normal");
+    }
+    expect(mode(actor, { ...state, layout: { ...state.layout!, zones: state.layout!.zones.map(zone =>
+      ({ ...zone, darkness: "magical" as const })) } })).toBe("normal");
+    expect(damageSaveMode(actor, "con", "fire", true, false, undefined, state)).toBe("normal");
+    expect(damageSaveMode(actor, "dex", "fire", true)).toBe("normal");
+  });
+
+  it("applies Primal Champion once to starters and leveled heroes, preserving wounds and deferred improvements", () => {
+    const starter = createCharacterDraft({ ...input, level: 20 });
+    const veteran = createCharacterDraft({ ...input, level: 19 });
+    const levelled = awardXp({ ...veteran, hp: veteran.maxHp - 9 }, 60000).character;
+    expect(levelled.abilities).toEqual(starter.abilities);
+    expect(levelled.abilities.str).toBe(24);
+    expect(levelled.abilities.con).toBe(veteran.abilities.con + 4);
+    expect(levelled.maxHp).toBe(starter.maxHp);
+    expect(levelled.hp).toBe(starter.maxHp - 9);
+    expect(levelled.ac).toBe(veteran.ac + 2);
+    expect(grantPrimalChampion(levelled)).toBe(levelled);
+    expect(awardXp({ ...veteran, hp: 0 }, 60000).character.hp).toBe(0);
+    const fresh = createCharacterDraft(input);
+    const jumped = awardXp(fresh, xpForLevel(20)).character;
+    expect(jumped.abilities.str).toBe(19);
+    expect(jumped.abilities.con).toBe(18);
+    expect(pendingAbilityIncreases(jumped)).toBe(5);
+    const raised = applyAbilityIncrease(jumped, [{ ability: "str", amount: 2 }]);
+    if (!raised.ok) throw Error(raised.error);
+    expect(raised.character.abilities.str).toBe(21);
+    const capped = { ...jumped, abilities: { ...jumped.abilities, str: 23, dex: 19 } };
+    expect(applyAbilityIncrease(capped, [{ ability: "str", amount: 2 }]).ok).toBe(false);
+    expect(applyAbilityIncrease(capped, [{ ability: "dex", amount: 2 }]).ok).toBe(false);
+    expect(applyAbilityIncrease(capped, [{ ability: "str", amount: 1 }, { ability: "dex", amount: 1 }]))
+      .toMatchObject({ ok: true, character: { abilities: { str: 24, dex: 20 } } });
+  });
+
+  it("replaces low Strength totals without changing the d20, higher checks, other abilities or saves", () => {
+    const hero: Character = { ...character, ...createCharacterDraft({ ...input, level: 20 }) };
+    expect(indomitableMight({ ...hero, level: 17 }, "str")).toBeUndefined();
+    expect(indomitableMight({ ...hero, level: 18 }, "str")).toBe(24);
+    expect(indomitableMight(hero, "dex")).toBeUndefined();
+    const args = { modifier: 7, dc: 24, minimumTotal: indomitableMight(hero, "str") };
+    expect(abilityCheck({ ...args, rng: seq(0) })).toMatchObject({
+      natural: 1, rolledTotal: 8, total: 24, criticalFailure: false, success: true,
+    });
+    expect(abilityCheck({ ...args, rng: seq(0.9) }).total).toBe(26);
+    expect(savingThrow({ modifier: savingThrowModifier(hero, "str"), dc: 24, rng: seq(0) }).success).toBe(false);
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0.99, 0) });
+    const [actor, ogre] = combat.combatants;
+    ogre.zoneId = actor.zoneId;
+    expect(resolveManeuver(combat, actor, hero, "shove", ogre.id, undefined, seq(0, 0.8)))
+      .toMatchObject({ ok: true, success: true, check: { natural: 1, total: 24 } });
   });
 });
 

@@ -163,6 +163,7 @@ import {
   combatCheckMode,
   combatOutcome,
   combatSaveMode,
+  dangerSenseAdvantage,
   describeConditionSave,
   describeAcidArrow,
   conditionSaveName,
@@ -5596,7 +5597,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       : automaticFailure ? null :
        combatSavingThrow(combat, target, { ability: pending.ability, modifier, dc, mode: combatSaveMode(target, pending.ability,
         pending.againstPoison ? "poison" : pending.magical ? "spell" : undefined,
-        false, pending.againstCharm ? "charmed" : pending.againstFear ? "frightened" : undefined, pending.magical), lucky: hasHalflingLuck(character.lineage) });
+        false, pending.againstCharm ? "charmed" : pending.againstFear ? "frightened" : undefined, pending.magical,
+        pending.visibleEffect && dangerSenseAdvantage(combat, target, pending.ability)), lucky: hasHalflingLuck(character.lineage) });
     if (!held && save && die) {
       const { natural, discarded, modifier, total, mode } = save;
       saveCombat(campaignId, { ...resistance.state, pendingReaction: {

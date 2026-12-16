@@ -28,6 +28,7 @@ import {
   heroDifficultyClass,
   jackOfAllTradesBonus,
   reliableTalentMinimum,
+  indomitableMight,
   resolveCombatDamage,
   savingThrowModifier,
   skillCheckModifier,
@@ -98,7 +99,8 @@ export function resolveCombatRuling(
          : (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
            jackOfAllTradesBonus(character) - (character.supplies?.resurrectionPenalty ?? 0);
       const minimumFace = skill ? reliableTalentMinimum(character, skill) : undefined;
-      roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability), minimumFace, lucky: hasHalflingLuck(character.lineage) });
+      roll = abilityCheck({ modifier, dc, mode: combatCheckMode(actor, ability), minimumFace,
+        minimumTotal: indomitableMight(character, ability, actor), lucky: hasHalflingLuck(character.lineage) });
     } else if (!automaticallyFailsCombatSave(actor, ability)) {
        roll = combatSavingThrow(combat, actor, { ability, modifier: savingThrowModifier(character, ability, actor) + auraOfProtectionBonus(combat, actor),
         dc, mode: combatSaveMode(actor, ability), lucky: hasHalflingLuck(character.lineage) });
@@ -106,7 +108,8 @@ export function resolveCombatRuling(
     success = roll?.success ?? false;
     const label = skill ? SKILL_LABELS[skill] : ABILITY_LABELS[ability];
     const adjustment = roll?.effectiveFace !== undefined ? ` (Reliable Talent: ${roll.effectiveFace})` : "";
-    const result = roll ? `d20 ${roll.natural}${adjustment}${formatModifier(roll.modifier)} = ${roll.total}` : "automatically fails";
+    const replaced = roll?.rolledTotal !== undefined ? `${roll.rolledTotal} → Indomitable Might: ` : "";
+    const result = roll ? `d20 ${roll.natural}${adjustment}${formatModifier(roll.modifier)} = ${replaced}${roll.total}` : "automatically fails";
     summary = `${actor.name} — ${label} ${input.kind}: ${result} vs DC ${dc} — ${success ? "SUCCESS" : "FAILURE"}.`;
   }
 

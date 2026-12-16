@@ -6,7 +6,7 @@ import {
   type Character,
 } from "@dnd/shared";
 import {
-  ABILITY_SCORE_MAX,
+  abilityScoreCap,
   CLASS_PRESETS,
   characterArmorClass,
   maxHpFor,
@@ -34,10 +34,10 @@ export default function AbilityIncreasePanel({
 }: Props) {
   // A +2 needs room below the cap; a split needs room for +1 on two abilities.
   const plusTwoAbilities = ABILITIES.filter(
-    (ability) => character.abilities[ability] <= ABILITY_SCORE_MAX - 2,
+    (ability) => character.abilities[ability] <= abilityScoreCap(character, ability) - 2,
   );
   const plusOneAbilities = ABILITIES.filter(
-    (ability) => character.abilities[ability] < ABILITY_SCORE_MAX,
+    (ability) => character.abilities[ability] < abilityScoreCap(character, ability),
   );
 
   const [mode, setMode] = useState<Mode>(
@@ -55,7 +55,8 @@ export default function AbilityIncreasePanel({
 
   // Level-ups and past increases change which options are legal.
   useEffect(() => {
-    const nextFirst = plusOneAbilities.includes(first)
+    const eligible = mode === "plus2" && plusTwoAbilities.length ? plusTwoAbilities : plusOneAbilities;
+    const nextFirst = eligible.includes(first)
       ? first
       : (plusTwoAbilities[0] ?? plusOneAbilities[0] ?? "str");
     setFirst(nextFirst);
@@ -67,7 +68,7 @@ export default function AbilityIncreasePanel({
       );
     }
     if (plusTwoAbilities.length === 0) setMode("split");
-  }, [character.id, character.level, character.asiTaken]);
+  }, [character.id, character.level, character.asiTaken, mode]);
 
   const pending = pendingAbilityIncreases(character);
   const preset = CLASS_PRESETS[character.className];
@@ -83,10 +84,8 @@ export default function AbilityIncreasePanel({
   const valid =
     pending > 0 &&
     (mode === "plus2"
-      ? character.abilities[first] <= ABILITY_SCORE_MAX - 2
-      : first !== second &&
-        character.abilities[first] < ABILITY_SCORE_MAX &&
-        character.abilities[second] < ABILITY_SCORE_MAX);
+      ? plusTwoAbilities.includes(first)
+      : first !== second && plusOneAbilities.includes(first) && plusOneAbilities.includes(second));
 
   const previewAbilities = { ...character.abilities };
   for (const increase of increases) {
@@ -97,7 +96,8 @@ export default function AbilityIncreasePanel({
     previewAbilities,
     character.level,
     character.feats,
-  );
+    character.lineage,
+  ) + (character.supplies?.heroesFeast?.extraHp ?? 0);
   const previewAc = characterArmorClass({ ...character, abilities: previewAbilities });
   const hpDelta = previewMaxHp - character.maxHp;
   const acDelta = previewAc - character.ac;
@@ -121,7 +121,7 @@ export default function AbilityIncreasePanel({
     <form className="asi-panel" onSubmit={(event) => void submit(event)}>
       <p className="muted small">
         {pending} level-up choice{pending === 1 ? "" : "s"} available. Raise one
-        ability by 2, or two abilities by 1, up to {ABILITY_SCORE_MAX}.
+        ability by 2, or two abilities by 1, up to 20{character.supplies?.primalChampion && " (24 for Strength and Constitution)"}.
       </p>
 
       <div className="asi-modes">

@@ -17,10 +17,11 @@ function RollEquation({ roll }: { roll: DiceResult }) {
       <span className="dice-equation">
         {effectiveFace === undefined ? faces.join(" + ") : `${faces[0]} → ${effectiveFace}`}
         <span className="dice-modifier">{modifier < 0 ? " − " : " + "}{Math.abs(modifier)}</span>
-        {" = "}<strong>{total}</strong>
+        {" = "}{roll.rolledTotal !== undefined && `${roll.rolledTotal} → `}<strong>{total}</strong>
       </span>
       {discarded !== undefined && <span className="dice-discarded">{mode} · {discarded} discarded</span>}
       {effectiveFace !== undefined && <span className="dice-discarded">Reliable Talent</span>}
+      {roll.rolledTotal !== undefined && <span className="dice-discarded">Indomitable Might</span>}
     </>
   );
 }

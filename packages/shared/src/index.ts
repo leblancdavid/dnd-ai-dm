@@ -333,6 +333,7 @@ export const CharacterSuppliesSchema = z.object({
   hitDiceSpent: z.number().int().min(0).max(20),
   secondWindSpent: z.boolean().optional(),
   rageSpent: z.number().int().min(0).max(6).optional(),
+  primalChampion: z.literal(true).optional(),
   inspirationSpent: z.number().int().nonnegative().safe().optional(),
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
@@ -705,6 +706,7 @@ export const RequestCombatSaveSchema = z.object({
   magical: z.boolean().optional(),
   againstCharm: z.boolean().optional(),
   againstFear: z.boolean().optional(),
+  visibleEffect: z.boolean().optional(),
 });
 export type RequestCombatSaveInput = z.infer<typeof RequestCombatSaveSchema>;
 
@@ -1245,6 +1247,8 @@ export interface Combatant {
   feralSenses?: boolean;
   protectionAura?: { bonus: number; radius: 10 | 30 } | null;
   survivorHealing?: number;
+  strengthCheckFloor?: number;
+  dangerSense?: boolean;
   lineage?: Lineage | null;
   relentlessEnduranceSpent?: true;
   passivePerception?: number;

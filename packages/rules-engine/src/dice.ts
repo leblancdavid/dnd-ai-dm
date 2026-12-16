@@ -88,6 +88,8 @@ export interface D20Result {
   natural: number;
   discarded: number | null;
   effectiveFace?: number;
+  /** The unadjusted total when a feature replaces the result of a check. */
+  rolledTotal?: number;
   modifier: number;
   total: number;
   mode: RollMode;
@@ -118,18 +120,24 @@ export interface CheckResult extends D20Result {
   criticalFailure: boolean;
 }
 
+export function applyCheckFloor(roll: D20Result, minimumTotal?: number): D20Result {
+  return minimumTotal !== undefined && roll.total < minimumTotal
+    ? { ...roll, rolledTotal: roll.total, total: minimumTotal } : roll;
+}
+
 export function abilityCheck(args: {
   modifier: number;
   dc: number;
   mode?: RollMode;
   rng?: Rng;
   minimumFace?: number;
+  minimumTotal?: number;
   lucky?: boolean;
 }): CheckResult {
   const { modifier, dc, mode = "normal", rng = defaultRng, minimumFace } = args;
-  const roll = rollD20(modifier, mode, rng, minimumFace, args.lucky);
+  const roll = applyCheckFloor(rollD20(modifier, mode, rng, minimumFace, args.lucky), args.minimumTotal);
   const criticalSuccess = roll.natural === 20;
-  const criticalFailure = (roll.effectiveFace ?? roll.natural) === 1;
+  const criticalFailure = roll.rolledTotal === undefined && (roll.effectiveFace ?? roll.natural) === 1;
   const success = criticalSuccess || (!criticalFailure && roll.total >= dc);
   return { ...roll, dc, success, criticalSuccess, criticalFailure };
 }

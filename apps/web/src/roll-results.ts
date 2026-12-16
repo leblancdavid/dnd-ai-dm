@@ -11,6 +11,7 @@ export interface DiceResult {
   outcome?: string;
   discarded?: number;
   effectiveFace?: number;
+  rolledTotal?: number;
   mode?: "advantage" | "disadvantage";
 }
 
@@ -75,6 +76,7 @@ function diceResult(label: string, value: unknown): DiceResult | undefined {
     total: roll.total,
     discarded,
     effectiveFace: typeof roll.effectiveFace === "number" ? roll.effectiveFace : undefined,
+    rolledTotal: typeof roll.rolledTotal === "number" ? roll.rolledTotal : undefined,
     mode,
   };
 }

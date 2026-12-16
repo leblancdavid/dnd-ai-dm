@@ -1,8 +1,19 @@
 import type { Ability, Character, Combatant, Skill, SkillCheck } from "@dnd/shared";
 import { wildShapeAbilityModifier } from "./bestiary";
-import { abilityModifier } from "./dice";
+import { abilityModifier, applyCheckFloor, type D20Result } from "./dice";
 import { remarkableAthleteBonus } from "./martial";
 import { characterSupplies, LanguageSchema, ToolProficiencySchema } from "@dnd/shared";
+
+export function indomitableMight(hero: Pick<Character, "className" | "level" | "abilities">, ability: Ability,
+  actor?: Combatant | null) {
+  return ability === "str" && hero.className === "barbarian" && hero.level >= 18 && !actor?.wildShape
+    ? hero.abilities.str : undefined;
+}
+
+export function physicalCheckResult(actor: Combatant, ability: Ability, roll: D20Result) {
+  return ability === "str" && !actor.wildShape && actor.strengthCheckFloor
+    ? applyCheckFloor(roll, actor.strengthCheckFloor) : roll;
+}
 
 export function characterTraining(character: Pick<Character, "className" | "lineage" | "supplies">) {
   const ancestry = character.lineage?.key;

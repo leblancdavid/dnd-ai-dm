@@ -5,6 +5,7 @@ import { combatConditions, removeHarmReduction } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
 import { isChampion, isDevotion } from "./martial";
+import { indomitableMight } from "./skills";
 
 export function rageUses(level: number): number {
   if (level >= 20) return Infinity;
@@ -83,6 +84,8 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     diamondSoulBonus: className === "monk" && level >= 14 ? proficiencyBonus(level) : 0,
     landsStride: className === "ranger" && level >= 8,
     feralSenses: className === "ranger" && level >= 18,
+    strengthCheckFloor: indomitableMight(character, "str") ?? 0,
+    dangerSense: className === "barbarian" && level >= 2,
     protectionAura: protectionAuraFor(character),
     survivorHealing: isChampion(character, 18) ? 5 + abilityModifier(character.abilities.con) : undefined,
   };

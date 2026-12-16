@@ -6070,7 +6070,7 @@ describe("structured combat", () => {
     const { body } = await api("POST", "/api/campaigns", { body: { setting: "A ruined arena", tone: "heroic" } });
     const host = body as SessionResponse;
     await startSession(host.token);
-    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin", spells: string[], xp = 0) => {
+    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin" | "barbarian", spells: string[], xp = 0) => {
       const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
       const { token } = joined.body as SessionResponse;
       const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
@@ -6081,7 +6081,7 @@ describe("structured combat", () => {
           token: host.token, body: { amount: Math.min(remaining, 100_000) },
         })).status, 200);
       }
-      if (className === "monk" || className === "fighter" || className === "paladin") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
+      if (className === "monk" || className === "fighter" || className === "paladin" || className === "barbarian") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
       const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, { token, body: { spells } });
       assert.equal(prepared.status, 200);
       return { token, hero: prepared.body as Character };
@@ -6107,6 +6107,62 @@ describe("structured combat", () => {
     };
     return { host, join, restore, react, reclaim };
   }
+
+  it("retains the host's Danger Sense visibility ruling through restore and rolls once for the hero's owner", async () => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero } = await join("Bri", "barbarian", [], 300);
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => 0.5 }));
+    const asked = await api("POST", "/api/table/combat/saves", { token: host.token,
+      body: { targetId: hero.id, ability: "dex", dc: 13, reason: "falling stones", visibleEffect: true } });
+    assert.equal(asked.status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Bri");
+    const pending = copy.state.combat!.pendingReaction!;
+    assert.ok(pending.kind === "save" && pending.visibleEffect);
+    const rolled = await react(owner, pending.id, { response: "roll-save" });
+    assert.equal(rolled.status, 200);
+    const event = (rolled.body as { rollMessage: ChatMessage }).rollMessage.toolEvents[0];
+    assert.equal((event.result as { save: { mode: string } }).save.mode, "advantage");
+    assert.equal((await react(owner, pending.id, { response: "roll-save" })).status, 409);
+  });
+
+  it("upgrades legacy Primal Champion sheets and active combat once across successive backups", async () => {
+    const { host, join } = await reactionTable();
+    const { hero } = await join("Bri", "barbarian", [], 355000);
+    assert.equal(hero.supplies?.primalChampion, true);
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => 0.5 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const backup = (await api("GET", "/api/table/export", { token: host.token })).body as { characters: Character[]; combat: CombatState };
+    const legacy = backup.characters[0];
+    delete legacy.supplies!.primalChampion;
+    legacy.abilities.str -= 4;
+    legacy.abilities.con -= 4;
+    const oldActor = backup.combat.combatants.find(actor => actor.id === hero.id)!;
+    for (const record of [legacy, oldActor]) {
+      record.hp -= 47;
+      record.maxHp -= 40;
+      record.ac -= 2;
+    }
+    let body: unknown = backup;
+    for (let i = 0; i < 2; i++) {
+      const imported = await api("POST", "/api/campaigns/import", { body });
+      assert.equal(imported.status, 201, JSON.stringify(imported.body));
+      const { state, token } = imported.body as SessionResponse;
+      const restored = state.characters[0];
+      assert.deepEqual(restored.abilities, hero.abilities);
+      assert.equal(restored.supplies?.primalChampion, true);
+      const actor = state.combat!.combatants.find(entry => entry.id === restored.id)!;
+      assert.equal(actor.strengthCheckFloor, hero.abilities.str);
+      for (const record of [restored, actor]) {
+        assert.equal(record.maxHp, hero.maxHp);
+        assert.equal(record.hp, hero.hp - 7);
+        assert.equal(record.ac, hero.ac);
+      }
+      body = (await api("GET", "/api/table/export", { token })).body;
+    }
+  });
 
   it("keeps Divine Sense private and recomputes it after restoring a hidden foe", async () => {
     const { host, join, restore, reclaim } = await reactionTable();

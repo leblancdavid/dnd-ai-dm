@@ -58,7 +58,8 @@ export function resolveBreathWeapon(
     const modifier = target.kind === "pc" ? heroSave(target, ability) : monsterStats(target)?.saves?.[ability] ?? 0;
     const cover = ability === "dex" ? encounterCoverBonus(state, actor, target) : 0;
     const rolled = automaticallyFailsCombatSave(target, ability) ? null : combatSavingThrow(state, target, {
-      modifier: modifier + cover + auraOfProtectionBonus(state, target), dc, mode: damageSaveMode(target, ability, ancestry.damageType),
+      modifier: modifier + cover + auraOfProtectionBonus(state, target), dc,
+      mode: damageSaveMode(target, ability, ancestry.damageType, false, false, undefined, state),
       rng, lucky: hasHalflingLuck(target.lineage),
     });
     const resisted = useLegendaryResistance(target, rolled,
