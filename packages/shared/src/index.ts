@@ -818,6 +818,10 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
+    kind: z.literal("death-save-inspiration"), roll: AttackD20Schema,
+    auraBonus: z.number().int().min(0).max(10), spellBonus: z.number().int().min(-4).max(5),
+  }),
+  PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
     kind: z.literal("check-inspiration"), skill: z.enum(["stealth", "perception"]),
     budget: z.enum(["action", "bonus", "haste"]),
     roll: AttackD20Schema.extend({ effectiveFace: z.number().int().min(1).max(20).optional() }),

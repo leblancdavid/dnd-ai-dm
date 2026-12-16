@@ -6118,6 +6118,50 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  for (const starter of ["host", "owner"]) it(`restores the ${starter}'s death save before inspiration and advances once`, async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { token, hero } = await join("Rio", "fighter", []);
+    const ally = await join("Ada", "monk", []);
+    const fallen: Character = { ...hero, hp: 0, life: { status: "dying", successes: 1, failures: 1 } };
+    const initiative = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [fallen, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift() ?? 0 });
+    combat.combatants[0].inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat, updateCharacter } = await import("../src/db");
+    updateCharacter(fallen);
+    saveCombat(host.state.campaign.id, combat);
+    const rolls = [0.3, 0.5];
+    t.mock.method(Math, "random", () => { assert.ok(rolls.length, "unexpected reroll"); return rolls.shift()!; });
+    const advance = () => api("POST", "/api/table/advance", { token: host.token });
+    const roll = () => api("POST", "/api/table/combat/actions", { token, body: { kind: "death-save", turnId: combatTurn(combat).id } });
+    assert.equal((await (starter === "host" ? advance() : roll())).status, 200);
+    assert.equal((await advance()).status, 409);
+    assert.equal((await roll()).status, 409);
+    const original = (await table(token)).combat!.pendingReaction!;
+    assert.equal(original.kind, "death-save-inspiration");
+    assert.equal(original.roll.natural, 7);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Rio");
+    const prompt = copy.state.combat!.pendingReaction!;
+    assert.equal(prompt.kind, "death-save-inspiration");
+    assert.deepEqual(prompt.roll, original.roll);
+    assert.deepEqual(copy.state.combat!.combatants[0].life, fallen.life);
+    const spend = { response: "inspire-save" };
+    assert.equal((await react(copy.token, prompt.id, spend)).status, 403);
+    assert.equal((await react(owner, prompt.id, spend)).status, 200);
+    assert.equal((await react(owner, prompt.id, spend)).status, 409);
+    const after = await table(owner);
+    assert.equal(after.combat?.turnIndex, 1);
+    assert.equal(after.combat?.combatants[0].inspiration, undefined);
+    assert.deepEqual(after.characters.find(h => h.name === "Rio")?.life, { status: "dying", successes: 2, failures: 1 });
+    assert.equal(after.messages.flatMap(m => m.toolEvents).filter(event => event.name === "death_save").length, 1);
+    assert.equal((await react(host.token, original.id, { response: "pass" })).status, 200);
+    const passed = (await table(token)).combat!;
+    assert.deepEqual(passed.combatants[0].life, { status: "dying", successes: 1, failures: 2 });
+    assert.equal(passed.combatants[0].inspiration?.sides, 6);
+    assert.equal(rolls.length, 0);
+  });
+
   it("reserves Cunning Action and Search separately and restores the inspiration choice before revealing anyone", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const { hero, token } = await join("Rio", "rogue", [], 300);

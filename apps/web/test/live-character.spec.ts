@@ -1356,7 +1356,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 }
 
 async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock",
-  setup: (combat: NonNullable<TableState["combat"]>) => void, xp = className === "monk" ? 225000 : 300,
+  setup: (combat: NonNullable<TableState["combat"]>, hero: Character) => void, xp = className === "monk" ? 225000 : 300,
   monster: "ogre" | "bandit" = "ogre") {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
@@ -1383,8 +1383,8 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
     headers, data: { monsters: [{ kind: monster, count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
   }));
   await expect.poll(async () => (await json<TableState>(await request.get("/api/table", { headers }))).turn.activeCombatantId).toBe(hero.id);
-  const backup = await json<{ combat: NonNullable<TableState["combat"]> }>(await request.get("/api/table/export", { headers }));
-  setup(backup.combat);
+  const backup = await json<{ combat: NonNullable<TableState["combat"]>; characters: Character[] }>(await request.get("/api/table/export", { headers }));
+  setup(backup.combat, backup.characters[0]);
   const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", { data: backup }));
   const restoredHeaders = { authorization: `Bearer ${restored.token}` };
   const { seats } = await json<{ seats: { playerId: string; seatCode: string }[] }>(await request.get("/api/table/seats", { headers: restoredHeaders }));
@@ -1395,6 +1395,25 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
+
+test("an inspired death save survives reload and a natural 20 keeps the hero's turn", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", (combat, hero) => {
+    const actor = combat.combatants.find(candidate => candidate.kind === "pc")!;
+    actor.hp = hero.hp = 0;
+    actor.life = hero.life = { status: "dying", successes: 0, failures: 2 };
+    actor.conditions.push("unconscious");
+    actor.inspiration = { sides: 6, expiresRound: 101 };
+    combat.pendingReaction = { kind: "death-save-inspiration", id: "death-roll", attackerId: hero.id, targetId: hero.id,
+      auraBonus: 0, spellBonus: 0, roll: { natural: 20, modifier: 0, total: 20, mode: "normal", discarded: null } };
+  });
+  await expect(page.getByText(/Death save: 20 \(natural 20\)/)).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Keep the die" }).click();
+  await expect.poll(async () => (await state()).characters[0].hp).toBe(1);
+  const after = await state();
+  expect(after.turn.activeCombatantId).toBe(after.characters[0].id);
+  expect(after.combat!.combatants.find(actor => actor.kind === "pc")!.inspiration?.sides).toBe(6);
+});
 
 test("a saved Search lets the player keep inspiration without refunding the action", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "paladin", combat => {

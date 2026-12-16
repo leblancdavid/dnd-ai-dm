@@ -1,5 +1,5 @@
 import { characterSupplies, type Character, type Combatant, type LifeState, type Lineage } from "@dnd/shared";
-import { defaultRng, rollD20, rollDie, type Rng, type RollMode } from "./dice";
+import { defaultRng, rollD20, rollDie, type D20Result, type Rng, type RollMode } from "./dice";
 import { monsterStats } from "./bestiary";
 import { reliableTalentMinimum, skillCheckModifier, type SkilledCharacter } from "./skills";
 import { hasHalflingLuck } from "./lineages";
@@ -113,16 +113,24 @@ function deathSaveProficiency(target: Vitality) {
   return target.diamondSoulBonus ?? (target.className === "monk" && (target.level ?? 0) >= 14 ? target.proficiencyBonus ?? 0 : 0);
 }
 
-export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultRng, modifier = 0, advantage = false) {
-  const life = lifeAtZero(target);
-  if (life?.status !== "dying") return null;
+export function deathSaveRoll(target: Vitality, rng: Rng = defaultRng, modifier = 0, advantage = false) {
   const penalty = target.resurrectionPenalty ?? target.supplies?.resurrectionPenalty ?? 0;
   const bonus = deathSaveProficiency(target);
   const disadvantage = (target.exhaustion ?? target.supplies?.exhaustion ?? 0) >= 3;
-  const rolled = rollD20(modifier + bonus - penalty, advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage",
+  return rollD20(modifier + bonus - penalty, advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage",
     rng, undefined, hasHalflingLuck(target.lineage));
+}
+
+export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultRng, modifier = 0, advantage = false) {
+  if (!isDying(target)) return null;
+  return applyDeathSaveRoll(target, deathSaveRoll(target, rng, modifier, advantage));
+}
+
+export function applyDeathSaveRoll<T extends Vitality>(target: T, rolled: D20Result) {
+  const life = lifeAtZero(target);
+  if (life?.status !== "dying") return null;
   const { natural } = rolled;
-  const faces = advantage || penalty || bonus ? { roll: rolled } : {};
+  const faces = { roll: rolled };
   if (natural === 20) return { natural, ...faces, target: healHero(target, 1) };
   if (natural === 1 || rolled.total < 10) {
     return { natural, ...faces, target: { ...target, life: addFailures(life, natural === 1 ? 2 : 1) } };
@@ -132,7 +140,7 @@ export function rollDeathSave<T extends Vitality>(target: T, rng: Rng = defaultR
   return { natural, ...faces, target: { ...target, life: next } };
 }
 
-export function describeDeathSave(name: string, natural: number, target: Vitality, auraBonus = 0, spellBonus = 0): string {
+export function describeDeathSave(name: string, natural: number, target: Vitality, auraBonus = 0, spellBonus = 0, inspiration = 0): string {
   const life = lifeAtZero(target);
   const result = !life ? "regains 1 HP"
     : life.status === "dead" ? "dies"
@@ -142,8 +150,8 @@ export function describeDeathSave(name: string, natural: number, target: Vitalit
   const bonus = deathSaveProficiency(target);
   const modifiers = (bonus ? ` + ${bonus} from Diamond Soul` : "") + (auraBonus ? ` + ${auraBonus} from Aura of Protection` : "") +
     (spellBonus > 0 ? ` + ${spellBonus} from spell effects` : spellBonus < 0 ? ` − ${-spellBonus} from spell effects` : "") +
-    (penalty ? ` − ${penalty} from resurrection recovery` : "");
-  const roll = modifiers ? `${natural}${modifiers} = ${natural + bonus + auraBonus + spellBonus - penalty}` : String(natural);
+    (inspiration ? ` + ${inspiration} from Bardic Inspiration` : "") + (penalty ? ` − ${penalty} from resurrection recovery` : "");
+  const roll = modifiers ? `${natural}${modifiers} = ${natural + bonus + auraBonus + spellBonus + inspiration - penalty}` : String(natural);
   return `${name} rolls ${roll} on a death saving throw — ${result}.`;
 }
 

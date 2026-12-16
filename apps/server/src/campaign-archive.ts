@@ -117,7 +117,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, domainSpellsFor, canRetaliate, spendFrenzyAttack,
-  canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers,
+  canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -1104,6 +1104,13 @@ function hasValidLinks(archive: Archive): boolean {
           skipped.some((id) => !targetIds.includes(id))) return false;
       } else if (!caster?.prepared.includes("magic_missile") ||
         (!caster.atWill?.includes("magic_missile") && !(attacker.monsterSlotsUsed?.[reaction.slotLevel - 1] ?? 0))) return false;
+   } else if (combat && reaction?.kind === "death-save-inspiration") {
+     const { targetId, attackerId, roll, auraBonus, spellBonus } = reaction;
+     const actor = combat.combatants[combat.turnIndex];
+     if (!combat.active || actor?.id !== targetId || targetId !== attackerId || !charactersById.get(targetId)?.playerId ||
+       actor.withdrawn || !isDying(actor) || !actor.inspiration || actor.inspiration.expiresRound <= combat.round ||
+       roll.total !== roll.natural + roll.modifier || (roll.mode === "normal") !== (roll.discarded === null) ||
+       roll.modifier !== auraBonus + spellBonus + (actor.diamondSoulBonus ?? 0) - (actor.resurrectionPenalty ?? 0)) return false;
    } else if (combat && reaction?.kind === "check-inspiration") {
      const { targetId, attackerId, skill, roll, budget } = reaction;
      const hero = charactersById.get(targetId);

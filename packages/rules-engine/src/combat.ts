@@ -80,7 +80,7 @@ import {
 import { SPELLS, areaUpcastDamageTypes, counterspellSlots, spellAreaDamageExpressions, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll, spellInterruptionCheck, spellRangeFeet, spellSaveDC, spellTargetCount, spellUsesZones, spendSpellSlot, type Spell } from "./spells";
 import { monsterSpellOptions, monsterSlotsAfterCast, type MonsterSpellChoice } from "./monster-spells";
 import { breakInvisibility, clearCombatConditions, combatConditions, hasWakeableSleep, inflictMonsterAilment, reconcileSpellConditions, renewHeroism, resolveEndTurnConditionSaves, wakeCreature, type ConditionSave } from "./spell-conditions";
-import { damageHero, healingBlocked, healHero, isDying, lifeAtZero, rollDeathSave } from "./vitality";
+import { applyDeathSaveRoll, damageHero, deathSaveRoll, healingBlocked, healHero, isDying, lifeAtZero } from "./vitality";
 import { applyAreaHazards, applyMovementHazards, areaContains, battlefieldTurnPulse, driftSpellClouds, initialBattlefieldPulse,
   resolvePhantasmalKiller, spellAreaNeedsDc, type AreaEvent } from "./battlefield-hazards";
 import { validAreaPlacement } from "./area-placement";
@@ -1081,21 +1081,44 @@ export function stabilizationTargets(state: CombatState, actor: Combatant): Comb
   );
 }
 
-export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng, advance = (next: CombatState) => advanceTurn(next, rng)) {
-  const actor = currentCombatant(state);
-  if (actor?.kind !== "pc" || actor.withdrawn) return null;
+function combatDeathRoll(state: CombatState, actor: Combatant, rng: Rng) {
   const auraBonus = auraOfProtectionBonus(state, actor);
-  const spellBonus = spellRollModifier(state, actor, rng);
-  const save = rollDeathSave(actor, rng, auraBonus + spellBonus + Number(Boolean(activeWard(state, actor, "warding_bond"))),
+  const spellBonus = spellRollModifier(state, actor, rng) + Number(Boolean(activeWard(state, actor, "warding_bond")));
+  const roll = deathSaveRoll(actor, rng, auraBonus + spellBonus,
     hasBeaconOfHope(actor) || Boolean(activeWard(state, actor, "holy_aura")));
+  return { roll, auraBonus, spellBonus };
+}
+
+export function offerDeathSaveInspiration(state: CombatState, rng: Rng = defaultRng) {
+  const actor = currentCombatant(state);
+  if (!state.active || pendingCombatReaction(state) || actor?.kind !== "pc" || actor.withdrawn || !isDying(actor) ||
+    !actor.inspiration || actor.inspiration.expiresRound <= state.round) return null;
+  const saved = combatDeathRoll(state, actor, rng);
+  return { state: { ...state, pendingReaction: { kind: "death-save-inspiration" as const, id: randomId(),
+    attackerId: actor.id, targetId: actor.id, ...saved } },
+    summary: `${actor.name} rolls ${saved.roll.total} on a death save. Choose whether to spend Bardic Inspiration.` };
+}
+
+export function resolveCombatDeathSave(state: CombatState, rng: Rng = defaultRng,
+  advance = (next: CombatState) => advanceTurn(next, rng), spend?: boolean) {
+  const actor = currentCombatant(state);
+  if (actor?.kind !== "pc" || actor.withdrawn || !isDying(actor)) return null;
+  const pending = pendingCombatReaction(state);
+  if (pending && (pending.kind !== "death-save-inspiration" || pending.targetId !== actor.id || spend === undefined ||
+    !actor.inspiration || actor.inspiration.expiresRound <= state.round)) return null;
+  if (!pending && spend !== undefined) return null;
+  const { roll, auraBonus, spellBonus } = pending ?? combatDeathRoll(state, actor, rng);
+  const inspiration = spend && actor.inspiration ? rollDice(1, actor.inspiration.sides, 0, rng) : undefined;
+  const save = applyDeathSaveRoll(actor, inspiration ? { ...roll, modifier: roll.modifier + inspiration.total,
+    total: roll.total + inspiration.total } : roll);
   if (!save) return null;
-  const target = withCombatantVitality(actor, save.target);
+  const target = withCombatantVitality(inspiration ? { ...actor, inspiration: undefined } : actor, save.target);
   const next = {
-    ...state,
+    ...state, pendingReaction: undefined,
     combatants: state.combatants.map((candidate) => candidate.id === actor.id ? target : candidate),
   };
   const advanced: TurnAdvanceResult = target.hp > 0 ? { state: next, outcome: "ongoing" } : advance(next);
-  return { ...advanced, natural: save.natural, ...(save.roll && { roll: save.roll }), target, auraBonus, spellBonus };
+  return { ...advanced, natural: save.natural, roll: save.roll, target, auraBonus, spellBonus, inspiration };
 }
 
 export function applyTimedEffect(

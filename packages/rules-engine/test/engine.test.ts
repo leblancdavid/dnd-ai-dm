@@ -134,7 +134,7 @@ import {
   resolveTurnUndead,
   resolveTurnUnholy, resolveSacredWeapon,
   resolveCombatDamage,
-  resolveCombatDeathSave,
+  offerDeathSaveInspiration, resolveCombatDeathSave,
   resolveHpPoolSpell,
   resolveBreathWeapon,
   resolveHeroGrappleEscape,
@@ -1789,6 +1789,31 @@ describe("Aura of Protection", () => {
     target.deathWardExpiresRound = 80;
     target.zoneId = "far";
     expect(cleansingTouchOptions(state, source, target)).toEqual([]);
+  });
+
+  it("keeps death save faces, aura and exhaustion through the inspiration decision", () => {
+    const state = startCombat({ characters: [character, paladin], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0.3, 0) });
+    const actor = state.combatants[0];
+    actor.hp = 0;
+    actor.exhaustion = 3;
+    actor.inspiration = { sides: 12, expiresRound: 2 };
+    const held = offerDeathSaveInspiration(state, seq(0.15, 0.9))!.state;
+    expect(held.pendingReaction).toMatchObject({ roll: { natural: 4, discarded: 19, mode: "disadvantage", total: 8 }, auraBonus: 4 });
+    expect(offerDeathSaveInspiration(held)).toBeNull();
+    expect(resolveCombatDeathSave(held)).toBeNull();
+    const saved = resolveCombatDeathSave(held, seq(0.99), undefined, true)!;
+    expect(saved.roll).toMatchObject({ natural: 4, total: 20 });
+    expect(saved.target.life).toMatchObject({ successes: 1 });
+    expect(saved.target.inspiration).toBeUndefined();
+    expect(saved.state.turnIndex).toBe(1);
+    const one = offerDeathSaveInspiration(state, seq(0, 0.9))!.state;
+    expect(resolveCombatDeathSave(one, seq(0.99), undefined, true)?.target.life).toMatchObject({ failures: 2 });
+    const twenty = offerDeathSaveInspiration(state, seq(0.99, 0.99))!.state;
+    const awake = resolveCombatDeathSave(twenty, () => { throw Error("Unexpected reroll"); }, undefined, false)!;
+    expect(awake.target).toMatchObject({ hp: 1, inspiration: actor.inspiration });
+    expect(awake.state.turnIndex).toBe(0);
+    actor.inspiration.expiresRound = state.round;
+    expect(offerDeathSaveInspiration(state)).toBeNull();
   });
 
   it("applies to death and concentration saves at the time of the roll", () => {

@@ -96,6 +96,7 @@ export function toolDice({ name, input, result }: ToolEvent): DiceResult[] {
   if (name === "death_save" && typeof data.natural === "number") {
     if (data.roll) {
       add("Death save", data.roll);
+      add("Inspiration", data.inspiration);
       return dice;
     }
     const modifier = (typeof data.auraBonus === "number" ? data.auraBonus : 0) +

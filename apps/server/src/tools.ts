@@ -198,7 +198,7 @@ import {
   describeConditionSave,
   areaUpcastDamageTypes,
   resolveAmbush,
-  resolveCombatDeathSave,
+  offerDeathSaveInspiration, resolveCombatDeathSave,
   savingThrowModifier,
   skillCheckModifier,
   ancestryHistory,
@@ -3166,6 +3166,12 @@ export function buildTools(
           );
         }
 
+         const offer = currentCombatantResult && findCharacter(currentCombatantResult.id)?.playerId &&
+           offerDeathSaveInspiration(combat, ctx.rng);
+         if (offer) {
+           ctx.saveCombat(offer.state);
+           return ok(offer.summary, { pendingInspiration: true });
+         }
          const deathSave = resolveCombatDeathSave(combat, ctx.rng, (next) =>
            advanceTurn(next, ctx.rng, ctx.difficulty, saveModifierFor, offerDefense, offerDamage));
         if (deathSave) {

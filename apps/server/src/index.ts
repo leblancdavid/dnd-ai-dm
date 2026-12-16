@@ -203,7 +203,7 @@ import {
   removeCombatant,
   resolveMonsterTurn,
   resolveAmbush,
-  resolveCombatDeathSave,
+  offerDeathSaveInspiration, resolveCombatDeathSave,
   resolvePlayerMove,
   resolveReadiedMove,
   resolveRetreat,
@@ -1324,13 +1324,13 @@ function combatOutcomeMessage(campaignId: string, outcome: CombatAftermath, stat
 }
 
 function deathSaveMessage(campaignId: string, save: NonNullable<ReturnType<typeof resolveCombatDeathSave>>): ChatMessage {
-  const { target, natural, auraBonus, spellBonus, roll } = save;
+  const { target, natural, auraBonus, spellBonus, roll, inspiration } = save;
   return {
-    ...dmMessage(campaignId, describeDeathSave(target.name, natural, target, auraBonus, spellBonus)),
+    ...dmMessage(campaignId, describeDeathSave(target.name, natural, target, auraBonus, spellBonus, inspiration?.total)),
     toolEvents: [{
       name: "death_save",
       input: { characterId: target.id },
-      result: { natural, ...(auraBonus && { auraBonus }), ...(spellBonus && { spellBonus }), ...(roll && { roll }), hp: target.hp, life: target.life },
+      result: { natural, ...(auraBonus && { auraBonus }), ...(spellBonus && { spellBonus }), roll, inspiration, hp: target.hp, life: target.life },
     }],
   };
 }
@@ -5370,6 +5370,34 @@ app.post("/api/table/combat/ready-trigger", async (request, reply) => {
   return { ok: true };
 });
 
+function tableDeathSave(campaignId: string, combat: CombatState, spend?: boolean) {
+  const current = currentCombatant(combat);
+  const offer = spend === undefined && current && getCharacterById(current.id)?.playerId && offerDeathSaveInspiration(combat);
+  if (offer) return { state: offer.state, message: dmMessage(campaignId, offer.summary), outcome: "ongoing" as const, waiting: true };
+  const saved = resolveCombatDeathSave(combat, undefined, next => advanceTableTurn(campaignId, next), spend);
+  if (!saved) return null;
+  const message = deathSaveMessage(campaignId, saved);
+  const hazards = areaHazardMessage(campaignId, saved.areaEvents);
+  if (hazards) {
+    message.content += ` ${hazards.content}`;
+    message.toolEvents.push(...hazards.toolEvents);
+  }
+  return { state: saved.state, message, outcome: saved.outcome, waiting: false };
+}
+
+function persistTableDeathSave(campaignId: string, combat: CombatState, spend?: boolean) {
+  const save = tableDeathSave(campaignId, combat, spend);
+  if (!save) return false;
+  const messages = [save.message];
+  if (save.outcome !== "ongoing") messages.push(combatOutcomeMessage(campaignId, save.outcome, save.state));
+  inTransaction(() => {
+    persistCombat(campaignId, save.state);
+    for (const message of messages) insertCombatMessage(message, combat, !save.waiting);
+  });
+  publishCombatMessages(campaignId, messages, combat, save.state, save.outcome);
+  return true;
+}
+
 type StealthCheck = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "check-inspiration" }>;
 
 function finishStealthCheck(state: CombatState, skill: StealthCheck["skill"], roll: StealthCheck["roll"]) {
@@ -5410,6 +5438,16 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       input.smiteSlot === undefined && !input.stunningStrike));
    if (character.playerId !== auth.player.id && !hostResponse) {
     return reply.code(403).send({ error: "Only this hero's owner can choose a response. The host can pass on reactions or roll required saves." });
+  }
+  if (pending.kind === "death-save-inspiration") {
+    if ((input.response !== "inspire-save" && input.response !== "pass") ||
+      !persistTableDeathSave(campaignId, combat, input.response === "inspire-save")) {
+      return reply.code(409).send({ error: "Choose whether to use Bardic Inspiration on the death save." });
+    }
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "check-inspiration") {
     const actor = currentCombatant(combat);
@@ -6023,17 +6061,13 @@ app.post("/api/table/combat/actions", async (request, reply) => {
     let outcomeState = combat;
     let outcome = combatOutcome(combat);
     if (input.kind === "death-save") {
-       const saved = resolveCombatDeathSave(combat, undefined, (next) => advanceTableTurn(campaignId, next));
+      const saved = tableDeathSave(campaignId, combat);
       if (!saved) return { error: "This character does not need a death saving throw." };
       outcome = saved.outcome;
       outcomeState = saved.state;
       persistCombat(campaignId, saved.state);
-       message = deathSaveMessage(campaignId, saved);
-       const hazards = areaHazardMessage(campaignId, saved.areaEvents);
-       if (hazards) {
-         message.content += ` ${hazards.content}`;
-         message.toolEvents.push(...hazards.toolEvents);
-       }
+      message = saved.message;
+      narrateAction = !saved.waiting;
     } else if (input.kind === "wake-venom") {
       const target = venomSleepTargets(combat, actor).find(({ id }) => id === input.targetId);
       if (!target) return { error: "Choose a creature within 5 feet that can be shaken awake." };
@@ -7036,18 +7070,7 @@ app.post("/api/table/advance", async (request, reply) => {
     const result = resolveAutomaticTurn(auth.campaign.id, combat);
     if (result) persistMonsterTurn(auth.campaign.id, combat, result);
   } else if (current && isDying(current)) {
-    const save = resolveCombatDeathSave(combat, undefined, (next) => advanceTableTurn(auth.campaign.id, next));
-    if (save) {
-      const messages = [deathSaveMessage(auth.campaign.id, save)];
-      const hazards = areaHazardMessage(auth.campaign.id, save.areaEvents);
-      if (hazards) messages.push(hazards);
-      if (save.outcome !== "ongoing") messages.push(combatOutcomeMessage(auth.campaign.id, save.outcome, save.state));
-      inTransaction(() => {
-        persistCombat(auth.campaign.id, save.state);
-        for (const message of messages) insertCombatMessage(message, combat);
-      });
-      publishCombatMessages(auth.campaign.id, messages, combat, save.state, save.outcome);
-    }
+    persistTableDeathSave(auth.campaign.id, combat);
   } else {
     const campaignId = auth.campaign.id;
       const { state, outcome, conditionSaves, legendaryAttacks, acidArrow, areaEvents, reactionLog } = advanceTableTurn(campaignId, combat);
