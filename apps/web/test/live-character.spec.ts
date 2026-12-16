@@ -1406,6 +1406,24 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
 
+test("a dance save reserves the action and offers Resistance after reload", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero, [ally]) => {
+    const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;
+    const caster = combat.combatants.find(candidate => candidate.id === ally.id)!;
+    actor.concentration = { id: "help", spell: "resistance", targetId: actor.id, expiresRound: 10, saveModifier: 2 };
+    caster.concentration = { id: "dance", spell: "irresistible_dance", targetId: actor.id, expiresRound: 11, saveModifier: 2 };
+    actor.spellConditions = [{ spell: "irresistible_dance", condition: "dancing", sourceId: caster.id, concentrationId: "dance", dc: 15 }];
+  }, 300, "ogre", true);
+  await page.getByRole("button", { name: "Try to stop dancing (action)" }).click();
+  const resistance = page.getByRole("button", { name: "Roll with Resistance (1d4)" });
+  await expect(resistance).toBeVisible();
+  expect((await state()).combat?.turn?.action).toBe("other");
+  await page.reload();
+  await resistance.click();
+  await expect.poll(async () => (await state()).combat?.pendingReaction).toBeUndefined();
+  expect((await state()).combat?.combatants.find(actor => actor.name === "Ada")?.concentration).toBeUndefined();
+});
+
 test("a trapped hero can apply Guidance and resume the Maze check after reload", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "cleric", (combat, hero, [ally]) => {
     const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;

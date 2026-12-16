@@ -293,14 +293,14 @@ export default function AttackReactionPanel({
     return (
       <section className="combat-actions" aria-label="Saving throw details">
         <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save</strong>
-        <p>{reaction.reason} · DC {heroDifficultyClass(reaction.dc, difficulty)}</p>
+        <p>{reaction.reason} · DC {reaction.danceConcentrationId ? reaction.dc : heroDifficultyClass(reaction.dc, difficulty)}</p>
         <p>Your character sheet: d20 {formatModifier(savingThrowModifier(target, reaction.ability, combatant))}
           {auraBonus > 0 && ` · Aura of Protection +${auraBonus}`}</p>
         <button className="primary-button" type="button" disabled={disabled}
           onClick={() => onRespond({ id: reaction.id, response: "roll-save" })}>
           {isOwner ? "Roll saving throw" : `Roll for ${target.name}`}
         </button>
-        {resistanceAvailable && (
+        {isOwner && resistanceAvailable && (
           <button className="ghost-button" type="button" disabled={disabled}
             onClick={() => onRespond({ id: reaction.id, response: "roll-save", useResistance: true })}>
             Roll with Resistance (1d4)

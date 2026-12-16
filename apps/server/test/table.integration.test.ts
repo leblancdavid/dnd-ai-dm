@@ -6138,6 +6138,58 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("resumes a dance save through Resistance, inspiration and Indomitable without repeating the action", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Ada", "fighter", [], 48000);
+    const caster = await join("Ren", "wizard", ["magic_missile"]);
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [hero, caster.hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => dice.shift()! });
+    const [actor, mage] = combat.combatants;
+    actor.inspiration = { sides: 6, expiresRound: 101 };
+    actor.concentration = { id: "help", spell: "resistance", targetId: actor.id, expiresRound: 10, saveModifier: 2 };
+    mage.concentration = { id: "dance", spell: "irresistible_dance", targetId: actor.id, expiresRound: 11, saveModifier: 2 };
+    actor.spellConditions = [{ spell: "irresistible_dance", condition: "dancing", sourceId: mage.id, concentrationId: "dance", dc: 15 }];
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected roll"); return dice.shift()!; });
+    const attempt = () => api("POST", "/api/table/combat/actions", { token, body: {
+      kind: "escape-dance", turnId: combatTurn(combat).id,
+    } });
+    assert.equal((await attempt()).status, 200);
+    const current = () => getCombat(host.state.campaign.id)!;
+    const first = current().pendingReaction!;
+    assert.equal(current().turn?.action, "other");
+    const roll = { response: "roll-save", useResistance: true };
+    assert.equal((await react(host.token, first.id, roll)).status, 403);
+    dice.push(0.99, 0);
+    assert.equal((await react(token, first.id, roll)).status, 200);
+    const inspired = current().pendingReaction!;
+    assert.ok(inspired.kind === "save" && inspired.inspired?.natural === 1);
+    assert.equal(current().combatants[0].concentration, undefined);
+    dice.push(0);
+    assert.equal((await react(token, inspired.id, { response: "inspire-save" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const held = copy.state.combat!.pendingReaction!;
+    assert.ok(held.kind === "save" && held.failed?.dc === 15);
+    assert.notEqual(held.danceConcentrationId, "dance");
+    assert.equal(held.danceConcentrationId, copy.state.combat!.combatants[1].concentration?.id);
+    assert.equal(held.failed.modifier, inspired.inspired.modifier + 1);
+    assert.equal(copy.state.combat!.combatants[0].inspiration, undefined);
+    assert.equal(copy.state.combat!.combatants[0].spellConditions?.[0].condition, "dancing");
+    dice.push(0.99);
+    assert.equal((await react(owner, held.id, { response: "reroll-save" })).status, 200);
+    assert.equal((await react(owner, held.id, { response: "reroll-save" })).status, 409);
+    const after = getCombat(copy.state.campaign.id)!;
+    assert.ok(!after.combatants[0].spellConditions?.length);
+    assert.equal(after.combatants[1].concentration, undefined);
+    assert.equal(after.turn?.action, "other");
+    assert.equal((await react(host.token, current().pendingReaction!.id, { response: "pass" })).status, 200);
+    assert.equal(current().combatants[0].spellConditions?.[0].condition, "dancing");
+    assert.equal((await attempt()).status, 409);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores a guided Maze check before spending inspiration or returning from the maze", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const { hero, token } = await join("Ada", "cleric", ["guiding_bolt"]);

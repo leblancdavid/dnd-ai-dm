@@ -237,7 +237,7 @@ import {
   spendCombatAction,
   spendHasteAction,
   moveMoonbeam,
-  escapeIrresistibleDance,
+  validDanceSave, finishDanceSave,
   huntersMarkTargets,
   spendBonusAction,
   spendKi,
@@ -5905,6 +5905,9 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "save") {
+    if (pending.danceConcentrationId && !validDanceSave(combat, pending)) {
+      return reply.code(409).send({ error: "This attempt to stop dancing is no longer available." });
+    }
     if (pending.failed) {
       if (input.response !== "reroll-save" && input.response !== "pass") {
         return reply.code(409).send({ error: "Choose whether to reroll the failed save." });
@@ -5922,7 +5925,9 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
         message.playerRollBy = character.name;
         message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save.success, feature } }];
       }
-      const next = { ...combat, pendingReaction: undefined };
+      const cleared = { ...combat, pendingReaction: undefined };
+      const next = pending.danceConcentrationId && save?.success ? finishDanceSave(cleared, pending) : cleared;
+      if (pending.danceConcentrationId) message.content += save?.success ? " The dance ends." : " The dance continues.";
       inTransaction(() => {
         if (spent) updateCharacter(spent);
         saveCombat(campaignId, next);
@@ -5941,10 +5946,13 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const target = combat.combatants.find(({ id }) => id === pending.targetId);
     if (!target || target.withdrawn) return reply.code(409).send({ error: "That hero is no longer in this encounter." });
     const useResistance = input.response === "roll-save" && input.useResistance;
+    if (useResistance && character.playerId !== auth.player.id) {
+      return reply.code(403).send({ error: "Only the hero's owner can spend Resistance." });
+    }
     if (useResistance && !rollCantripSource(combat, target.id, "resistance")) {
       return reply.code(409).send({ error: "This hero no longer has Resistance available." });
     }
-    const dc = held?.dc ?? heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty);
+    const dc = held?.dc ?? (pending.danceConcentrationId ? pending.dc : heroDifficultyClass(pending.dc, getCampaignPlay(campaignId).session.difficulty));
     const automaticFailure = automaticallyFailsCombatSave(target, pending.ability);
     const resistance = spendRollCantrip(combat, target.id, "resistance", useResistance && !automaticFailure);
     const auraBonus = auraOfProtectionBonus(combat, target);
@@ -5978,12 +5986,16 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     message.toolEvents = [{ name: "saving_throw", input: pending, result: { save, dc, modifier, success: save?.success ?? false,
       resistance: resistance.roll, inspiration, ...(save && auraBonus && { auraBonus }) } }];
     const feature = save && !save.success && saveReroll(character);
-    const next: CombatState = { ...resistance.state, pendingReaction: feature && save ? {
+    let next: CombatState = { ...resistance.state, pendingReaction: feature && save ? {
       ...pending, inspired: undefined, id: newId(), failed: { natural: save.natural, modifier: save.modifier, mode: save.mode, dc },
     } : undefined };
     if (inspiration) next.combatants = next.combatants.map((actor) =>
       actor.id === target.id ? { ...actor, inspiration: undefined } : actor);
     if (feature) message.content += ` ${feature} can reroll this save.`;
+    if (pending.danceConcentrationId && !feature) {
+      if (save?.success) next = finishDanceSave(next, pending);
+      message.content += save?.success ? " The dance ends." : " The dance continues.";
+    }
     inTransaction(() => {
       saveCombat(campaignId, next);
       insertCombatMessage(message, combat);
@@ -6745,13 +6757,17 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         }
         persistCombat(campaignId, outcomeState);
       } else if (input.kind === "escape-dance") {
-       const escape = escapeIrresistibleDance(combat, actor, heroCombatSave(actor, "wis"));
-       if (!escape.ok) return { error: escape.error };
-       persistCombat(campaignId, escape.state);
-       message = {
-         ...dmMessage(campaignId, `${actor.name} ${escape.success ? "stops dancing" : "fails to stop dancing"}.`),
-         toolEvents: [{ name: "saving_throw", input: { ability: "wis", spell: "irresistible_dance" }, result: { save: escape.save } }],
-       };
+        const effect = actor.spellConditions?.find(({ spell }) => spell === "irresistible_dance");
+        if (!effect?.dc || !effect.concentrationId || !combatConditions(actor).includes("dancing")) return { error: "This hero is not dancing." };
+        const spent = spendCombatAction(combatTurn(combat));
+        if (!spent.ok) return { error: spent.error };
+        outcomeState = { ...combat, turn: spent.turn, pendingReaction: {
+          kind: "save", id: newId(), targetId: actor.id, ability: "wis", dc: effect.dc, magical: true, againstCharm: true,
+          reason: "Irresistible Dance", danceConcentrationId: effect.concentrationId,
+        } };
+        narrateAction = false;
+        persistCombat(campaignId, outcomeState);
+        message = dmMessage(campaignId, `${actor.name} spends an action to stop dancing. Roll a Wisdom saving throw.`);
       } else if (input.kind === "free-net") {
         const result = resolveNetEscape(combat, actor, character, input.targetId, input.method);
         if (!result.ok) return { error: result.error };

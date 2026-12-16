@@ -95,7 +95,7 @@ import { explorationDurationMinutes, explorationTargetError, permanentMajorImage
 import { influenceError, validInfluenceState } from "./influence-spells";
 import { enduringEnchantment } from "./scene-enchantments";
 import { validSceneMagic } from "./scene-magic";
-import { validControlCondition } from "@dnd/rules-engine";
+import { validControlCondition, validDanceSave } from "@dnd/rules-engine";
 import { SummonedCombatantSchema } from "@dnd/shared";
 import { summonProfileOptions, turnsHostile, undeadSummon } from "@dnd/rules-engine";
 import { TimeStopSchema } from "@dnd/shared";
@@ -1027,6 +1027,7 @@ function hasValidLinks(archive: Archive): boolean {
       if (!hero || reaction.attackerId === reaction.targetId || !prepareCleansingTouch(combat, hero, reaction).ok) return false;
     } else if (combat && reaction?.kind === "save") {
     const hero = charactersById.get(reaction.targetId);
+    if (reaction.danceConcentrationId && (!hero?.playerId || !validDanceSave(combat, reaction))) return false;
     if (reaction.inspired) {
       const die = combat.combatants.find(({ id }) => id === reaction.targetId)?.inspiration;
       const { natural, modifier, total } = reaction.inspired;
@@ -1658,6 +1659,9 @@ export function importCampaign(input: unknown) {
            ...archive.combat.pendingReaction,
            id: newId(),
            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
+           ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.danceConcentrationId && {
+             danceConcentrationId: concentrationIds.get(archive.combat.pendingReaction.danceConcentrationId)!,
+           }),
            ...(archive.combat.pendingReaction.kind === "ready-attack" && archive.combat.pendingReaction.hit && {
              hit: { ...archive.combat.pendingReaction.hit, victimId: combatantIds.get(archive.combat.pendingReaction.hit.victimId)! },
            }),

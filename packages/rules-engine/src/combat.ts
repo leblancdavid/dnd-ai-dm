@@ -956,6 +956,25 @@ export function resolveEntangleEscape(state: CombatState, actor: Combatant, modi
   return { ok: true as const, state: { ...state, turn: spent.turn, combatants }, check, success, dc: effect.dc };
 }
 
+type DanceSave = Extract<PendingCombatReaction, { kind: "save" }>;
+
+export function validDanceSave(state: CombatState, save: DanceSave) {
+  const actor = currentCombatant(state);
+  return state.active && actor?.id === save.targetId && canTakeCombatAction(actor) && combatConditions(actor).includes("dancing") &&
+    controlAllows(state, "escape-dance") &&
+    (state.turn?.surgeAction ?? state.turn?.action) === "other" && save.ability === "wis" && save.magical && save.againstCharm &&
+    !save.againstPoison && !save.againstFear && (save.inspired?.dc ?? save.failed?.dc ?? save.dc) === save.dc &&
+    actor.spellConditions?.some(effect => effect.spell === "irresistible_dance" &&
+      effect.concentrationId === save.danceConcentrationId && effect.dc === save.dc);
+}
+
+export function finishDanceSave(state: CombatState, save: DanceSave) {
+  return reconcileSpellConditions({ ...state, combatants: state.combatants.map(actor => actor.id !== save.targetId ? actor : {
+    ...actor, spellConditions: actor.spellConditions?.filter(effect =>
+      effect.spell !== "irresistible_dance" || effect.concentrationId !== save.danceConcentrationId),
+  }) });
+}
+
 export function escapeIrresistibleDance(state: CombatState, actor: Combatant, modifier: number, rng: Rng = defaultRng) {
   const effect = actor.spellConditions?.find(({ spell }) => spell === "irresistible_dance");
   if (!effect?.dc || currentCombatant(state)?.id !== actor.id || !canTakeCombatAction(actor)) {
