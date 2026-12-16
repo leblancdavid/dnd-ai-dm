@@ -69,6 +69,7 @@ import {
   FEATS,
   createCharacterDraft,
   canDualWield,
+  changeCombatWeapon,
   startingTraining,
   damageHero,
   encounterLayout,
@@ -1154,6 +1155,60 @@ describe("Martial training", () => {
       .toMatchObject({ target: { supplies: { copper: 1000 } } });
     expect(trade(hero, { ...purchase, item: "trade-wheat", quantity: 500 }).ok).toBe(false);
     expect(carriedLoad(hero)).toEqual({ weight: 1.02, capacity: hero.abilities.str * 15 });
+  });
+
+  it("charges one free interaction per turn, preserves reach and never moves Sacred Weapon onto the new weapon", () => {
+    const hero: Character = { ...fighter, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0,
+      equipment: { startingKit: true, items: ["longsword", "glaive"], weapon: "longsword", armor: null } } };
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    state.combatants[0].sacredWeapon = { offhand: false, expiresRound: 11 };
+    const swap = changeCombatWeapon(state, hero, "weapon", "glaive");
+    if (!swap.ok) throw Error(swap.error);
+    expect(swap.spendAction).toBe(true);
+    expect(swap.state.turn).toMatchObject({ action: "other", objectInteractionUsed: true });
+    expect(swap.state.combatants[0].weaponReach).toBe(10);
+    expect(swap.state.combatants[0].sacredWeapon).toBeUndefined();
+    expect(changeCombatWeapon(swap.state, swap.character, "weapon", null).ok).toBe(false);
+    const stow = changeCombatWeapon(state, hero, "weapon", null);
+    if (!stow.ok) throw Error(stow.error);
+    expect(stow.state.turn?.action).toBeNull();
+    expect(characterWeapon(stow.character).name).toBe("Unarmed Strike");
+    const draw = changeCombatWeapon(stow.state, stow.character, "weapon", "glaive");
+    expect(draw.ok && draw.spendAction).toBe(true);
+    state.combatants[1].grapple = { sourceId: hero.id, athletics: 4, slowsMovement: true };
+    expect(changeCombatWeapon(state, hero, "weapon", "glaive").ok).toBe(false);
+    expect(changeCombatWeapon(state, hero, "weapon", "rapier").ok).toBe(false);
+  });
+
+  it("accounts for both thrown daggers when drawing a bow and rejects an unavailable copy next turn", () => {
+    const hero: Character = { ...fighter, ...createCharacterDraft({ name: "Ash", className: "rogue", ancestry: "Human", startingLoadout: "knives" }) };
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    state.combatants[0].thrownMain = 1;
+    expect(changeCombatWeapon(state, hero, "weapon", "shortbow").ok).toBe(false);
+    state.combatants[0].thrownOffhand = true;
+    const bow = changeCombatWeapon(state, hero, "weapon", "shortbow");
+    if (!bow.ok) throw Error(bow.error);
+    expect(bow.spendAction).toBe(false);
+    expect(bow.character.supplies?.equipment?.offhand).toBeNull();
+    expect(bow.state.combatants[0].thrownStowed).toEqual({ dagger: 2 });
+    expect(changeCombatWeapon({ ...bow.state, turn: undefined }, bow.character, "weapon", "dagger").ok).toBe(false);
+  });
+
+  it("lets an empty hand draw after throwing a net without reopening Extra Attack", () => {
+    const hero: Character = { ...fighter, level: 5, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0,
+      equipment: { startingKit: true, items: ["net", "longsword"], weapon: "net", armor: null } } };
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const thrown = spendWeaponAttack(combatTurn(state), hero);
+    if (!thrown.ok) throw Error(thrown.error);
+    state.combatants[0].thrownMain = 1;
+    const draw = changeCombatWeapon({ ...state, turn: thrown.turn }, hero, "weapon", "longsword");
+    if (!draw.ok) throw Error(draw.error);
+    expect(draw.spendAction).toBe(false);
+    expect(draw.state.combatants[0].thrownStowed).toEqual({ net: 1 });
+    expect(spendWeaponAttack(combatTurn(draw.state), draw.character).ok).toBe(false);
+    const surged = spendWeaponAttack({ ...combatTurn(draw.state), actionSurged: true }, draw.character);
+    expect(surged.ok && surged.turn.surgeWeaponAttacks).toBe(1);
+    expect(changeCombatWeapon({ ...draw.state, turn: undefined }, draw.character, "weapon", "net").ok).toBe(false);
   });
 
   it("limits loading to one shot per action and recovers half the ammunition once", () => {

@@ -19,7 +19,7 @@ import {
   type CampaignPlayView,
 } from "./campaign-play";
 import type { EncounterLayout, EncounterPreset } from "./encounter-layout";
-import { EquipmentSchema, GearKeySchema } from "./equipment";
+import { EquipmentSchema, GearKeySchema, WeaponKeySchema } from "./equipment";
 import { STARTING_LOADOUTS } from "./starting-loadouts";
 export { STARTING_LOADOUTS };
 import { HealingPotionTierSchema, ItemInventorySchema } from "./item-inventory";
@@ -1352,6 +1352,8 @@ export interface Combatant {
   grapple?: z.infer<typeof GrappleSchema>;
   pinning?: true;
   weaponReach?: 10;
+  /** Thrown copies no longer accounted for by the equipped hands. */
+  thrownStowed?: Partial<Record<z.infer<typeof WeaponKeySchema>, number>>;
   thrownMain?: number;
   thrownOffhand?: true;
   net?: { sourceId: string; hp: number };
@@ -1596,6 +1598,9 @@ export type CombatRulingInput = z.infer<typeof CombatRulingInputSchema>;
 export type MonkStrike = z.infer<typeof MonkStrikeSchema>;
 
 export const CombatTurnSchema = z.object({
+  objectInteractionUsed: z.literal(true).optional(),
+  netAttack: z.literal(true).optional(),
+  surgeNetAttack: z.literal(true).optional(),
   fallRevision: z.number().int().nonnegative().safe().optional(),
   hasted: z.literal(true).optional(),
   hasteActionUsed: z.literal(true).optional(),
@@ -1808,6 +1813,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pin"), turnId: z.string().min(1), targetId: combatTargetId, useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("release-grapple"), turnId: z.string().min(1), targetId: combatTargetId }),
   GripSchema.extend({ turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("change-weapon"), turnId: z.string().min(1), revision: CharacterSuppliesSchema.shape.revision,
+    hand: z.enum(["weapon", "offhand"]), item: WeaponKeySchema.nullable(), spendAction: z.boolean() }),
   z.object({ kind: z.literal("escape-entangle"), turnId: z.string().min(1), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("escape-grapple"), turnId: z.string().min(1), skill: z.enum(["athletics", "acrobatics"]),
     useGuidance: z.boolean().optional() }),

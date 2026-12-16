@@ -220,6 +220,7 @@ import {
   wildShapeStats,
   resolveHeroGrappleEscape,
   resolveNetEscape,
+  changeCombatWeapon,
   moveDancingLights,
   attachedStirgesInReach,
   venomSleepTargets,
@@ -6876,14 +6877,20 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         if (!result.ok) return { error: result.error };
         if (result.destroyedBy) {
           const owner = getCharacterById(result.destroyedBy);
-          if (owner?.campaignId === campaignId && owner.supplies?.equipment?.weapon === "net") {
+          if (owner?.campaignId === campaignId && gearQuantity(owner.supplies?.equipment, "net")) {
             const supplies = characterSupplies(owner);
             const count = gearQuantity(supplies.equipment, "net") - 1;
             const equipment = setGearQuantity(supplies.equipment, "net", count);
-            if (!count) equipment.weapon = null;
+            if (!count && equipment.weapon === "net") equipment.weapon = null;
             updateCharacter({ ...owner, supplies: { ...supplies, equipment, revision: supplies.revision + 1 } });
-            result.state.combatants = result.state.combatants.map((entry) => entry.id !== owner.id ? entry :
-              { ...entry, thrownMain: (entry.thrownMain ?? 1) > 1 ? entry.thrownMain! - 1 : undefined });
+            result.state.combatants = result.state.combatants.map(entry => {
+              if (entry.id !== owner.id) return entry;
+              if (!entry.thrownStowed?.net) return { ...entry, thrownMain: (entry.thrownMain ?? 1) > 1 ? entry.thrownMain! - 1 : undefined };
+              const thrownStowed = { ...entry.thrownStowed };
+              if (entry.thrownStowed.net > 1) thrownStowed.net = entry.thrownStowed.net - 1;
+              else delete thrownStowed.net;
+              return { ...entry, thrownStowed: Object.keys(thrownStowed).length ? thrownStowed : undefined };
+            });
           }
         }
         persistCombat(campaignId, result.state);
@@ -6894,6 +6901,16 @@ app.post("/api/table/combat/actions", async (request, reply) => {
        if (!escaped) return { error: "Escaping requires an active Freedom of Movement spell, a grapple, and 5 feet of movement." };
        persistCombat(campaignId, escaped);
        message = dmMessage(campaignId, `${actor.name} spends 5 feet of movement to escape the grapple with Freedom of Movement.`);
+    } else if (input.kind === "change-weapon") {
+      if (input.revision !== characterSupplies(character).revision) return { error: "Your equipment has changed. Try again." };
+      const changed = changeCombatWeapon(combat, character, input.hand, input.item);
+      if (!changed.ok) return { error: changed.error };
+      if (changed.spendAction !== input.spendAction) return { error: "The interaction cost changed. Review your turn." };
+      updateCharacter(changed.character);
+      outcomeState = changed.state;
+      persistCombat(campaignId, outcomeState);
+      narrateAction = false;
+      message = dmMessage(campaignId, `${actor.name}: ${changed.label} (${changed.spendAction ? "action" : "free interaction"}).`);
     } else if (input.kind === "change-grip") {
       if (actor.wildShape) return { error: "Return to your own form to change grip." };
       if (input.twoHanded && combat.combatants.some(({ grapple }) => grapple?.sourceId === actor.id)) {

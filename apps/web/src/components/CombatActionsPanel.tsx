@@ -16,6 +16,10 @@ import {
   channelDivinityUses,
   characterSpells,
   characterWeapon,
+  changeCombatWeapon,
+  gearName,
+  isGearWeapon,
+  isLightMeleeWeapon,
   shillelaghWeapon,
   combatActionTargets,
   combatConditions,
@@ -255,6 +259,7 @@ export default function CombatActionsPanel({
   };
   const actionErrorNotice = actionError && <p className="combat-action-error form-error" role="alert">{actionError}</p>;
   const [choice, setChoice] = useState("attack");
+  const [showWeapons, setShowWeapons] = useState(false);
   const [relentless, setRelentless] = useState(true);
   const [enterFrenzy, setEnterFrenzy] = useState(false);
   const [category, setCategory] = useState<typeof categories[number]>("Attacks");
@@ -563,8 +568,8 @@ export default function CombatActionsPanel({
      : null;
   const zone = combat.layout?.zones.find(({ id }) => id === actor?.zoneId);
   const attacksPerAction = weapon.loading || equippedWeapon.net ? 1 : weaponAttacksPerAction(character);
-  const attacksLeft = !turn.slowed && !turn.flurryStrikes && turn.weaponAttacks ? attacksPerAction - turn.weaponAttacks : 0;
-  const surgeAttacksLeft = turn.surgeWeaponAttacks ? attacksPerAction - turn.surgeWeaponAttacks : 0;
+  const attacksLeft = !turn.netAttack && !turn.slowed && !turn.flurryStrikes && turn.weaponAttacks ? Math.max(0, attacksPerAction - turn.weaponAttacks) : 0;
+  const surgeAttacksLeft = !turn.surgeNetAttack && turn.surgeWeaponAttacks ? Math.max(0, attacksPerAction - turn.surgeWeaponAttacks) : 0;
   const bonusMovement = zone && (cunningAction || expeditiousDash);
     const hasBonusOptions = canCastWeapon || spiritualWeapon || hasBonusTargetOptions || bonusHide || bonusMovement || actor?.concentration?.dancingLights ||
       (actor && (activeArcaneHand(actor) || actor.concentration?.spell === "compulsion")) ||
@@ -889,6 +894,36 @@ export default function CombatActionsPanel({
           onConvert={(conversion) => onAction({ kind: "flexible-casting", turnId: turn.id, conversion })} />
       )}
       {category !== "Spells" && category !== "Class abilities" && (!bonusCategory || bonusHide) && guidanceChoice}
+        {category === "Attacks" && actor && !actor.wildShape && supplies.equipment?.startingKit &&
+          <details className="combat-action-fields" onToggle={event => setShowWeapons(event.currentTarget.open)}>
+            <summary>Change weapons · {turn.objectInteractionUsed ? "free interaction used" : "free interaction available"}</summary>
+            {showWeapons && <>
+              <p className="small">Draw or stow once for free each turn. A second interaction costs an action.</p>
+              {(actor.shillelagh || actor.sacredWeapon) && <p className="small">Putting away an imbued weapon ends its effect.</p>}
+              {(["weapon", "offhand"] as const).map(hand => {
+                const gear = supplies.equipment!;
+                const current = gear[hand];
+                const options = gear.items.filter(isGearWeapon).filter(item => item !== current &&
+                  (hand === "weapon" || isLightMeleeWeapon(item)));
+                if (hand === "offhand" && !current && (gear.shield || !gear.weapon || !isLightMeleeWeapon(gear.weapon) || !options.length)) return null;
+                return <div key={hand}>
+                  <strong>{hand === "weapon" ? "Main hand" : "Offhand"}</strong>
+                  <div className="combat-action-buttons">
+                    {[...options, ...(current && (throwableWeapon(character, actor, hand === "offhand")?.remaining ?? 1) > 0 ? [null] : [])].map(item => {
+                      const result = changeCombatWeapon(combat, character, hand, item);
+                      const key = item ?? "stow";
+                      if (!result.ok) return <span className="small muted" key={key}>{item ? gearName(item) : "Stow"}: {result.error}</span>;
+                      return <button type="button" key={key} className="ghost-button" disabled={disabled}
+                        onClick={() => void onAction({ kind: "change-weapon", turnId: turn.id, revision: supplies.revision,
+                          hand, item, spendAction: result.spendAction })}>
+                        {result.label} · {result.spendAction ? "action" : "free"}
+                      </button>;
+                    })}
+                  </div>
+                </div>;
+              })}
+            </>}
+          </details>}
         {category === "Attacks" && !actor?.wildShape && supplies.equipment && versatileDamage(supplies.equipment.weapon) &&
           !supplies.equipment.shield && !supplies.equipment.offhand && (
           <button type="button" className="ghost-button" disabled={disabled || Boolean(heldTarget && !supplies.equipment.twoHandedGrip)}

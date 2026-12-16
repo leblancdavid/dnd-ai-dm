@@ -1,0 +1,67 @@
+import { characterSupplies, gearQuantity, type Character, type CombatActionInput, type Combatant, type CombatState, type Equipment } from "@dnd/shared";
+import { canDualWield, canUseMartialArts, gearName, throwableWeapon, weaponForEquipment } from "./character";
+import { canTakeCombatAction, combatTurn, currentCombatant, pendingCombatReaction, spendCombatAction } from "./combat";
+import { controlAllows } from "./combat-control";
+
+type Change = Extract<CombatActionInput, { kind: "change-weapon" }>;
+type Weapon = NonNullable<Equipment["weapon"]>;
+
+function thrownCopies(actor: Combatant, gear: Equipment, key: Weapon) {
+  return (actor.thrownStowed?.[key] ?? 0) + (gear.weapon === key ? actor.thrownMain ?? 0 : 0)
+    + Number(gear.offhand === key && !!actor.thrownOffhand);
+}
+
+/** A thrown copy remains on the battlefield when its slot is reused. */
+export function changeCombatWeapon(state: CombatState, hero: Character, hand: Change["hand"], item: Change["item"]) {
+  const actor = currentCombatant(state);
+  const turn = combatTurn(state);
+  const supplies = characterSupplies(hero);
+  const gear = supplies.equipment;
+  const fail = (error: string) => ({ ok: false as const, error });
+  if (!state.active || !actor || actor.id !== hero.id || !canTakeCombatAction(actor) || actor.wildShape ||
+      !controlAllows(state, "change-weapon") || !gear?.startingKit) return fail("You cannot change weapons now.");
+  if (turn.pendingAttack || pendingCombatReaction(state) || actor.readiedAttack || turn.flurryStrikes === 1)
+    return fail("Finish the pending or readied attack first.");
+  const main = hand === "weapon";
+  const old = gear[hand];
+  if ((old ?? null) === item) return fail("That hand is already set.");
+  if (main && actor.spellConditions?.some(effect => effect.spell === "magic_weapon"))
+    return fail("End Magic Weapon before changing the enchanted weapon.");
+  if (main && !item && gear.offhand && !actor.thrownOffhand) return fail("Stow your offhand weapon first.");
+  const empty = !old || (main ? throwableWeapon(hero, actor)?.remaining === 0 : actor.thrownOffhand);
+  if (empty && !item) return fail("That hand is empty.");
+  const swap = !empty && !!item;
+  if (swap && turn.objectInteractionUsed) return fail("Stowing and drawing requires two interactions. Stow first.");
+  const spendAction = swap || !!turn.objectInteractionUsed;
+  const spent = spendAction ? spendCombatAction(turn) : { ok: true as const, turn };
+  if (!spent.ok) return fail(spent.error);
+
+  const equipment: Equipment = { ...gear, [hand]: item, ...(main && { twoHandedGrip: undefined }),
+    ...(main && actor.thrownOffhand && { offhand: null }) };
+  const character = { ...hero, supplies: { ...supplies, equipment, revision: supplies.revision + 1 } };
+  const reserved = main ? gear.offhand === item && !actor.thrownOffhand : gear.weapon === item;
+  if (item && gearQuantity(gear, item) <= thrownCopies(actor, gear, item) + Number(reserved))
+    return fail("No spare copy of that weapon is available.");
+  if (equipment.offhand && (!equipment.weapon || !canDualWield(character))) return fail("Use two light melee weapons without a shield.");
+  const weapon = weaponForEquipment(character, equipment.weapon);
+  if (weapon.twoHanded && equipment.shield) return fail("Your shield occupies the other hand.");
+  if ((weapon.twoHanded || equipment.offhand) && state.combatants.some(t => t.grapple?.sourceId === actor.id))
+    return fail("Release your grapple first.");
+  if (turn.flurryStrikes && !canUseMartialArts(character)) return fail("Finish this turn before equipping a non-monk weapon.");
+
+  const stowed = { ...actor.thrownStowed };
+  if (gear.weapon && actor.thrownMain) stowed[gear.weapon] = actor.thrownMain;
+  if (gear.offhand && actor.thrownOffhand) stowed[gear.offhand] = (stowed[gear.offhand] ?? 0) + 1;
+  const thrownMain = equipment.weapon ? stowed[equipment.weapon] : undefined;
+  if (equipment.weapon) delete stowed[equipment.weapon];
+  const changed: Combatant = { ...actor, thrownMain, thrownStowed: Object.keys(stowed).length ? stowed : undefined,
+    thrownOffhand: undefined, weaponReach: weapon.reach === 10 ? 10 : undefined,
+    shillelagh: main ? undefined : actor.shillelagh,
+    sacredWeapon: actor.sacredWeapon?.offhand === !main || (actor.sacredWeapon?.offhand && actor.thrownOffhand)
+      ? undefined : actor.sacredWeapon };
+  const next: CombatState = { ...state, combatants: state.combatants.map(t => t.id === actor.id ? changed : t),
+    turn: { ...spent.turn, objectInteractionUsed: true, offhandReady: undefined, flurryReady: undefined,
+      martialArtsReady: canUseMartialArts(character) ? turn.martialArtsReady : undefined } };
+  const label = [!empty && old && `Stow ${gearName(old)}`, item && `Draw ${gearName(item)}`].filter(Boolean).join(" + ");
+  return { ok: true as const, state: next, character, spendAction, label };
+}

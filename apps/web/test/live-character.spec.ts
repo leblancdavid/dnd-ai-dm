@@ -1832,6 +1832,23 @@ test("a barbarian authorizes Relentless Rage for one rage and retains the choice
   expect((await state()).characters[0].supplies?.rageSpent).toBe(1);
 });
 
+test("a paladin stows for free and draws a javelin after reload using the action", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", () => {});
+  const open = async () => {
+    await page.getByRole("button", { name: "All actions", exact: true }).click();
+    await page.getByText(/^Change weapons ·/).click();
+  };
+  await open();
+  await page.getByRole("button", { name: /^Stow Longsword.* · free$/ }).click();
+  await expect(page.getByText("Change weapons · free interaction used")).toBeVisible();
+  expect((await state()).combat?.turn?.action).toBeNull();
+  await page.reload();
+  await open();
+  await page.getByRole("button", { name: "Draw Javelin · action", exact: true }).click();
+  await expect.poll(async () => (await state()).characters[0].supplies?.equipment?.weapon).toBe("javelin");
+  expect((await state()).combat?.turn).toMatchObject({ action: "other", objectInteractionUsed: true });
+});
+
 for (const ability of ["Divine Sense", "Holy Nimbus"]) {
   test(`a paladin retains ${ability} after reloading combat`, async ({ page, request }) => {
     const sense = ability === "Divine Sense";

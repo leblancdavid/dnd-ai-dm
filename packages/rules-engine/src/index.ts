@@ -18,6 +18,7 @@ export * from "./combat-options";
 export * from "./vitality";
 export * from "./exhaustion";
 export * from "./supplies";
+export * from "./weapon-changes";
 export * from "./market";
 export * from "./load";
 export * from "./encounter-layout";

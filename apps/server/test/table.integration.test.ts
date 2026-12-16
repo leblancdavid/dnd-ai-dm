@@ -12333,6 +12333,9 @@ describe("campaign journal", () => {
     const joined = (await api("POST", "/api/join", { body: { code: copy.state.campaign.joinCode, name: "Pip",
       seatCode: seats.find(({ playerId }) => playerId === copy.state.characters[0].playerId)!.seatCode } })).body as SessionResponse;
     const damage = { kind: "roll-attack-damage", turnId: combatTurn(saved).id, id: saved.turn!.pendingAttack!.id };
+    const draw = { kind: "change-weapon", hand: "weapon", item: "longsword", revision: 1,
+      turnId: combatTurn(saved).id, spendAction: false };
+    assert.equal((await act(joined.token, draw)).status, 409);
     const before = rng.mock.callCount();
     assert.equal((await act(joined.token, damage)).status, 200);
     assert.equal((await act(joined.token, damage)).status, 409);
@@ -12341,6 +12344,21 @@ describe("campaign journal", () => {
     assert.equal(characterWeapon(copy.state.characters[0], after.combatants[0]).name, "Unarmed Strike");
     assert.equal(after.combatants[1].hp, saved.combatants[1].hp - 5 - Math.floor((hero.abilities.str - 10) / 2));
     assert.equal(rng.mock.callCount(), before + 1);
+    assert.equal((await act(copy.token, draw)).status, 403);
+    assert.equal((await act(joined.token, { ...draw, spendAction: true })).status, 409);
+    assert.equal((await act(joined.token, draw)).status, 200);
+    assert.equal((await act(joined.token, draw)).status, 409);
+    const secondBackup = await api("GET", "/api/table/export", { token: copy.token });
+    const secondCopy = await api("POST", "/api/campaigns/import", { body: secondBackup.body });
+    assert.equal(secondCopy.status, 201);
+    const recovered = (secondCopy.body as SessionResponse).state;
+    assert.equal(recovered.characters[0].supplies?.equipment?.weapon, "longsword");
+    assert.equal(recovered.combat?.turn?.objectInteractionUsed, true);
+    assert.equal(recovered.combat?.turn?.weaponAttacks, 1);
+    assert.deepEqual(recovered.combat?.combatants[0].thrownStowed, { javelin: 1 });
+    assert.equal(recovered.combat?.combatants[0].thrownMain, undefined);
+    (secondBackup.body as { combat: CombatState }).combat.combatants[0].thrownStowed = { javelin: 2 };
+    assert.equal((await api("POST", "/api/campaigns/import", { body: secondBackup.body })).status, 400);
   });
 
   it("trades at catalog prices only while open and spends one bolt across a restored hit", async (t) => {

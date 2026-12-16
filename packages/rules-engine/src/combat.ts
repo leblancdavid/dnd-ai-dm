@@ -475,18 +475,18 @@ export function spendWeaponAttack(
   const attacks = turn.slowed || loading ? 1 : weaponAttacksPerAction(character);
   const flurryReady = canUseMartialArts(character) && kiRemaining(character) > 0 && !turn.bonusSpell && !turn.bonusActionUsed
     ? true : undefined;
-  if (turn.action === "other" && turn.weaponAttacks && turn.weaponAttacks < attacks) {
+  if (!turn.netAttack && turn.action === "other" && turn.weaponAttacks && turn.weaponAttacks < attacks) {
     return { ok: true, turn: { ...turn, weaponAttacks: turn.weaponAttacks + 1, flurryReady } };
   }
-  if (turn.actionSurged && turn.surgeAction === "other" && turn.surgeWeaponAttacks && turn.surgeWeaponAttacks < attacks) {
+  if (!turn.surgeNetAttack && turn.actionSurged && turn.surgeAction === "other" && turn.surgeWeaponAttacks && turn.surgeWeaponAttacks < attacks) {
     return { ok: true, turn: { ...turn, surgeWeaponAttacks: turn.surgeWeaponAttacks + 1 } };
   }
   const spent = spendCombatAction(turn);
   if (!spent.ok) return !monkStrike && !turn.slowed && turn.hasted && !turn.hasteActionUsed ? spendHasteAction(turn) : spent;
-  return {
-    ok: true,
-    turn: { ...spent.turn, ...(turn.action ? { surgeWeaponAttacks: 1 } : { weaponAttacks: 1 }), flurryReady },
-  };
+  const net = !monkStrike && character.supplies?.equipment?.weapon === "net";
+  return { ok: true, turn: { ...spent.turn, flurryReady, ...(turn.action
+    ? { surgeWeaponAttacks: 1, ...(net && { surgeNetAttack: true }) }
+    : { weaponAttacks: 1, ...(net && { netAttack: true }) }) } };
 }
 
 /** Includes Shield prompts saved before attack reactions had a kind. */

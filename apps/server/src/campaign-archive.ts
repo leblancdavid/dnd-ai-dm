@@ -9,6 +9,8 @@ import {
   CharacterSuppliesSchema,
   DamageTypeSchema,
   upgradeEquipment,
+  WeaponKeySchema,
+  gearQuantity,
   ClassNameSchema,
   CombatConcentrationSchema,
   BattlefieldSavesSchema,
@@ -216,6 +218,7 @@ const ArchiveSchema = z.object({
       grapple: GrappleSchema.optional(),
       pinning: z.literal(true).optional(),
       weaponReach: z.literal(10).optional(),
+      thrownStowed: z.partialRecord(WeaponKeySchema, z.number().int().min(1).max(9999)).optional(),
       thrownMain: z.number().int().min(1).max(9999).optional(),
       thrownOffhand: z.literal(true).optional(),
       net: z.object({ sourceId: z.string().min(1), hp: z.number().int().min(1).max(5) }).optional(),
@@ -380,10 +383,21 @@ function hasValidLinks(archive: Archive): boolean {
         (actor.temporaryHp?.fiend ? actor.temporaryHp.amount : undefined) !== hero?.supplies?.fiendHp) return false;
       if (actor.thrownMain && (!hero || (throwableWeapon(hero)?.remaining ?? 0) < actor.thrownMain)) return false;
       if (actor.thrownOffhand && (!hero || !throwableWeapon(hero, undefined, true))) return false;
+      if (actor.thrownStowed) {
+        const gear = hero?.supplies?.equipment;
+        if (!gear || !hero) return false;
+        for (const key of WeaponKeySchema.options) {
+          const count = actor.thrownStowed[key];
+          if (!count) continue;
+          if (key === gear.weapon || count + Number(key === gear.offhand) > gearQuantity(gear, key) ||
+            !throwableWeapon({ supplies: { ...hero.supplies!, equipment: { ...gear, weapon: key } } })) return false;
+        }
+      }
       if (actor.net) {
         const owner = combat.combatants.find(({ id }) => id === actor.net?.sourceId);
-        if (owner && (charactersById.get(owner.id)?.supplies?.equipment?.weapon !== "net" ||
-          combat.combatants.filter(({ net }) => net?.sourceId === owner.id).length > (owner.thrownMain ?? 0))) return false;
+        const nets = owner && (charactersById.get(owner.id)?.supplies?.equipment?.weapon === "net"
+          ? owner.thrownMain : owner.thrownStowed?.net);
+        if (!owner || combat.combatants.filter(({ net }) => net?.sourceId === owner.id).length > (nets ?? 0)) return false;
       }
     }
   }
