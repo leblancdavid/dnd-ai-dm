@@ -6,7 +6,8 @@ import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseOpenHand, hasFightingStyle } from "./martial";
 import { progressionHp } from "./exhaustion";
-import { hasLifeDomain } from "./life-domain";
+import { canChooseLifeDomain, hasLifeDomain } from "./life-domain";
+import type { NewCharacterInput } from "@dnd/shared";
 import { startingSupplies } from "./starting-gear";
 import { characterSupplies, gearQuantity, versatileDamage } from "@dnd/shared";
 
@@ -475,6 +476,8 @@ export function defaultClassSkills(className: ClassName, lineage?: Lineage): Ski
 }
 
 export interface CharacterDraft {
+  martialTraining?: Character["martialTraining"];
+  divineDomain?: Character["divineDomain"];
   name: string;
   ancestry: string;
   lineage?: Lineage;
@@ -684,7 +687,7 @@ export function characterArmorClass(character: Pick<Character, "className" | "ab
   return armorClassFor(preset, abilities, equipment?.armor, lineage, equipment?.shield, hasFightingStyle(character, "defense"));
 }
 
-export function chooseMartialTraining(character: Character, input: ChooseMartialTrainingInput) {
+export function chooseMartialTraining<T extends CharacterDraft>(character: T, input: ChooseMartialTrainingInput) {
   const training = character.martialTraining ?? { styles: [] };
   if (input.kind === "archetype") {
     const eligible = { champion: canChooseChampion, open_hand: canChooseOpenHand, devotion: canChooseDevotion, berserker: canChooseBerserker };
@@ -701,8 +704,22 @@ export function chooseMartialTraining(character: Character, input: ChooseMartial
   return { ok: true as const, character: { ...trained, ac: input.style === "defense" ? characterArmorClass(trained) : character.ac } };
 }
 
+export function startingTraining(draft: CharacterDraft, { startingPath, startingStyle }: Pick<NewCharacterInput, "startingPath" | "startingStyle">) {
+  if (startingPath === "life") {
+    if (!canChooseLifeDomain(draft)) return { ok: false as const, error: "Only clerics can choose the Life Domain." };
+    draft = normalizePreparedSpells({ ...draft, divineDomain: startingPath });
+  } else if (startingPath) {
+    const result = chooseMartialTraining(draft, { kind: "archetype", archetype: startingPath });
+    if (!result.ok) return result;
+    draft = result.character;
+  }
+  if (startingStyle) return chooseMartialTraining(draft, { kind: "style", style: startingStyle });
+  return { ok: true as const, character: draft };
+}
+
 export function createCharacterDraft(input: {
   name: string;
+  startingLoadout?: string;
   ancestry: string;
   className: ClassName;
   level?: number;
@@ -768,7 +785,7 @@ export function createCharacterDraft(input: {
   }
 
   const supplies = startingSupplies(draft, Boolean(lineage && LINEAGES[lineage.key].size === "Small"),
-    (armor) => armorClassFor(preset, draft.abilities, armor, lineage));
+    (armor) => armorClassFor(preset, draft.abilities, armor, lineage), input.startingLoadout);
   const equipped = { ...draft, supplies };
   // Pick starting spells after improvements have set the final casting ability.
   return grantPrimalChampion(normalizePreparedSpells({ ...equipped, ac: characterArmorClass(equipped), preparedSpells: [] }));

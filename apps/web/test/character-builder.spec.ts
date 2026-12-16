@@ -61,6 +61,26 @@ test("guided build preserves choices when going back and saves the reviewed char
   await expect(sheet.getByText("Looking for a missing sibling.")).toBeVisible();
 });
 
+test("review previews the equipped shield and fighting style and saves both with the subclass", async ({ page, request }) => {
+  await joinBuilder(page, request, 3);
+  await page.getByLabel("Name", { exact: true }).fill("Vale");
+  await page.getByRole("combobox", { name: "Gender", exact: true }).selectOption("female");
+  await page.getByRole("combobox", { name: "Ancestry", exact: true }).selectOption("human");
+  const next = page.getByRole("button", { name: "Next", exact: true });
+  for (let step = 0; step < 3; step++) await next.click();
+  const ac = page.locator(".preview-stats div").filter({ hasText: "Armor class" }).locator("dd");
+  await expect(ac).toHaveText("16");
+  await page.getByLabel("Starting equipment").selectOption("guard");
+  await expect(ac).toHaveText("18");
+  await page.getByLabel("Fighting style").selectOption("defense");
+  await expect(ac).toHaveText("19");
+  await page.getByLabel("Subclass").selectOption("champion");
+  const created = page.waitForResponse(r => r.url().endsWith("/api/table/characters") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Enter the story" }).click();
+  expect(await (await created).json()).toMatchObject({ ac: 19, supplies: { equipment: { shield: "shield" } },
+    martialTraining: { archetype: "champion", styles: ["defense"] } });
+});
+
 test("quick build saves a higher-level caster without manual choices", async ({ page, request }) => {
   await joinBuilder(page, request, 5);
   await page.getByRole("button", { name: "Quick build", exact: true }).click();

@@ -173,6 +173,7 @@ import {
   combatTurn,
   classSkillOptions,
   createCharacterDraft,
+  startingTraining,
   awaitingInitiative,
   currentCombatant,
   hasInitiative,
@@ -4242,12 +4243,13 @@ app.post("/api/table/characters", async (request, reply) => {
       return reply.code(400).send({ error: `Choose ${count} different eligible class skills.` });
     }
   }
-  const draft = createCharacterDraft({ ...input, level: input.level ?? entryLevel });
+  const trained = startingTraining(createCharacterDraft({ ...input, level: input.level ?? entryLevel }), input);
+  if (!trained.ok) return reply.code(400).send({ error: trained.error });
   const character: Character = {
     id: newId(),
     campaignId: auth.campaign.id,
     playerId: auth.player.id,
-    ...draft,
+    ...trained.character,
     ...(input.gender && { gender: input.gender }),
     ...(input.profile && { profile: input.profile }),
     createdAt: new Date().toISOString(),

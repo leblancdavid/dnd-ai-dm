@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLASS_NAMES, CharacterSuppliesSchema, type Character, type Combatant, type CombatState, type SustainedSpellInput } from "@dnd/shared";
+import { CLASS_NAMES, CharacterSuppliesSchema, STARTING_LOADOUTS, gearQuantity, type Character, type Combatant, type CombatState, type SustainedSpellInput } from "@dnd/shared";
 import {
   ABILITY_SCORE_MAX,
   abilityCheck,
@@ -68,6 +68,8 @@ import {
   consumeAttackAdvantages,
   FEATS,
   createCharacterDraft,
+  canDualWield,
+  startingTraining,
   damageHero,
   encounterLayout,
   encounterIllumination,
@@ -1243,6 +1245,53 @@ describe("Martial training", () => {
     expect(characterWeapon(armed.target)).toMatchObject({ damage: "1d8", range: 150, longRange: 600, attackBonus: 7 });
     expect(characterWeapon({ ...armed.target, className: "rogue" }).attackBonus).toBe(3);
     expect(useSupplies(armed.target, { kind: "equip", slot: "shield", item: "shield", revision: 2 }).ok).toBe(false);
+  });
+
+  it("starts each alternate kit proficient, with usable hands and ammunition even for Small heroes", () => {
+    for (const className of CLASS_NAMES) for (const choice of STARTING_LOADOUTS[className]) {
+      for (const key of ["human", "lightfoot_halfling"] as const) {
+        const hero = createCharacterDraft({ name: "Vale", ancestry: key, lineage: { key }, className, startingLoadout: choice.id });
+        const { equipment, inventory } = CharacterSuppliesSchema.parse(hero.supplies);
+        const attack = characterWeapon(hero);
+        expect(attack.heavyDisadvantage).toBe(false);
+        expect(attack.attackBonus).toBe(abilityModifier(hero.abilities[attack.ability]) + hero.proficiencyBonus);
+        if (attack.ammunition) expect(inventory).toContainEqual({ item: `equipment:${attack.ammunition}`, quantity: 20 });
+        if (attack.twoHanded) expect(equipment?.shield || equipment?.offhand).toBeFalsy();
+        if (choice.offhand) expect(canDualWield(hero)).toBe(true);
+      }
+    }
+  });
+
+  it("applies starting training at the class level gates and leaves deferred picks available", () => {
+    const hero = (className: Character["className"], level: number) =>
+      createCharacterDraft({ name: "Vale", ancestry: "Human", className, level });
+    expect(startingTraining(hero("ranger", 1), { startingStyle: "archery" }).ok).toBe(false);
+    const ranger = hero("ranger", 2);
+    const trained = startingTraining(ranger, { startingStyle: "archery" });
+    if (!trained.ok) throw new Error(trained.error);
+    expect(characterWeapon(trained.character).attackBonus).toBe(characterWeapon(ranger).attackBonus + 2);
+    expect(startingTraining(hero("paladin", 2), { startingPath: "devotion" }).ok).toBe(false);
+    const paladin = startingTraining(hero("paladin", 3), { startingPath: "devotion", startingStyle: "dueling" });
+    if (!paladin.ok) throw new Error(paladin.error);
+    expect(characterSpells(paladin.character).map(s => s.key)).toEqual(expect.arrayContaining(["sanctuary", "protection_from_evil_and_good"]));
+    const fighter = hero("fighter", 3);
+    expect(startingTraining(fighter, {})).toEqual({ ok: true, character: fighter });
+    expect(startingTraining(fighter, { startingPath: "champion" }).ok).toBe(true);
+  });
+
+  it("reserves an offhand copy and exhausts only the thrown copies of starter gear", () => {
+    const draft = (className: Character["className"], startingLoadout?: string) =>
+      createCharacterDraft({ name: "Vale", ancestry: "Human", className, startingLoadout });
+    const monk = draft("monk", "darts");
+    expect(throwableWeapon(monk, { thrownMain: 9 })?.remaining).toBe(1);
+    expect(characterWeapon(monk, { thrownMain: 10 }).name).toBe("Unarmed Strike");
+    const rogue = draft("rogue", "knives");
+    expect(throwableWeapon(rogue)?.remaining).toBe(1);
+    expect(throwableWeapon(rogue, { thrownMain: 1 }, true)?.remaining).toBe(1);
+    expect(gearQuantity(draft("paladin").supplies?.equipment, "javelin")).toBe(5);
+    expect(gearQuantity(draft("barbarian").supplies?.equipment, "javelin")).toBe(4);
+    const cleric = startingTraining(draft("cleric", "guard"), { startingPath: "life" });
+    expect(cleric.ok && characterSpells(cleric.character).map(s => s.key)).toEqual(expect.arrayContaining(["bless", "cure_wounds"]));
   });
 
   it("creates valid class kits at each starting tier and applies the equipped gear", () => {

@@ -20,6 +20,8 @@ import {
 } from "./campaign-play";
 import type { EncounterLayout, EncounterPreset } from "./encounter-layout";
 import { EquipmentSchema, GearKeySchema } from "./equipment";
+import { STARTING_LOADOUTS } from "./starting-loadouts";
+export { STARTING_LOADOUTS };
 import { HealingPotionTierSchema, ItemInventorySchema } from "./item-inventory";
 import type { NarrationClip } from "./narration";
 import { SkillSchema, type Skill } from "./skills";
@@ -2085,11 +2087,16 @@ export const NewCharacterSchema = z.object({
   level: CharacterLevelSchema.optional(),
   abilities: AbilityScoresSchema.optional(),
   abilityMethod: z.enum(["standard", "rolled", "point-buy"]).optional(),
+  startingLoadout: z.string().min(1).max(32).optional(),
+  startingStyle: FightingStyleSchema.optional(),
+  startingPath: z.enum([...MartialArchetypeSchema.options, "life"]).optional(),
   lineage: LineageSchema.optional(),
   classSkills: z.array(SkillSchema).optional(),
   backstory: z.string().trim().max(2000).optional(),
   profile: CharacterProfileSchema.optional(),
-});
+}).refine(({ startingLoadout, className }) => startingLoadout === undefined ||
+  STARTING_LOADOUTS[className].some(option => option.id === startingLoadout),
+  { path: ["startingLoadout"], message: "Choose starting equipment for this class." });
 export type NewCharacterInput = z.input<typeof NewCharacterSchema>;
 
 export const UpdateCharacterSchema = z.object({

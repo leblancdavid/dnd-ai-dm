@@ -12,12 +12,16 @@ import {
   SKILLS,
   SKILL_LABELS,
   TRACKED_ITEMS,
+  STARTING_LOADOUTS,
+  gearQuantity,
   randomCharacterName,
   type Ability,
   type AbilityScores,
   type CharacterGender,
   type CharacterProfile,
   type ClassName,
+  type FightingStyle,
+  type NewCharacterInput,
   type Lineage,
   type Skill,
 } from "@dnd/shared";
@@ -31,6 +35,9 @@ import {
   SPELLS,
   characterSpells,
   characterWeapon,
+  availableFightingStyles,
+  startingTraining,
+  FIGHTING_STYLES,
   classSkillOptions,
   createCharacterDraft,
   defaultClassSkills,
@@ -60,6 +67,13 @@ const STARTER_ABILITIES: Partial<Record<ClassName, string>> = {
   barbarian: "Rage", bard: "Bardic Inspiration", druid: "Wild Shape", fighter: "Second Wind",
   monk: "Martial Arts", paladin: "Lay on Hands", rogue: "Sneak Attack",
 };
+const PATHS: Partial<Record<ClassName, { key: NonNullable<NewCharacterInput["startingPath"]>; label: string }>> = {
+  cleric: { key: "life", label: "Life Domain — stronger healing and domain spells" },
+  fighter: { key: "champion", label: "Champion — improved weapon criticals" },
+  barbarian: { key: "berserker", label: "Path of the Berserker — Frenzy during Rage" },
+  monk: { key: "open_hand", label: "Way of the Open Hand — techniques on Flurry hits" },
+  paladin: { key: "devotion", label: "Oath of Devotion — oath spells and Channel Divinity" },
+};
 
 interface Props {
   token: string;
@@ -87,6 +101,9 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [halfElfSkills, setHalfElfSkills] = useState<[Skill, Skill]>(["perception", "persuasion"]);
   const [skillPicks, setSkillPicks] = useState<Skill[]>();
   const [className, setClassName] = useState<ClassName>("fighter");
+  const [startingLoadout, setStartingLoadout] = useState("");
+  const [style, setStyle] = useState<FightingStyle>();
+  const [takePath, setTakePath] = useState(false);
   const [method, setMethod] = useState<"standard" | "rolled" | "point-buy">("standard");
   const [pointBuy, setPointBuy] = useState<AbilityScores>({ str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8 });
   const [rolls, setRolls] = useState<Partial<Record<ClassName, AbilityScores>>>({});
@@ -130,6 +147,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const ancestry = lineage ? LINEAGES[lineage.key].name : ancestryChoice === "custom" ? customAncestry.trim() : "";
   const classSkills = (quick ? undefined : skillPicks) ?? defaultClassSkills(className, lineage);
   const skillOptions = classSkillOptions(className, lineage);
+  const styles = availableFightingStyles({ className, level });
+  const path = level >= 3 || className === "cleric" ? PATHS[className] : undefined;
   const input = {
     name: displayName.trim(),
     gender,
@@ -137,13 +156,18 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     className,
     level,
     abilities: quick ? undefined : abilities,
+    startingLoadout: quick ? undefined : startingLoadout || undefined,
+    startingStyle: !quick && style && styles.includes(style) ? style : undefined,
+    startingPath: !quick && takePath ? path?.key : undefined,
     abilityMethod: quick ? undefined : method,
     lineage,
     classSkills,
     backstory: backstory.trim() || undefined,
     profile,
   };
-  const preview = createCharacterDraft(input);
+  const draft = createCharacterDraft(input);
+  const trained = startingTraining(draft, input);
+  const preview = trained.ok ? trained.character : draft;
   const weapon = characterWeapon(preview);
   const reviewSpells = characterSpells(preview);
   const starterSpells = [
@@ -151,7 +175,11 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     reviewSpells.find(({ level }) => level > 0),
   ].flatMap((spell) => spell ? [spell] : []);
   const starterAbility = characterClassAbilityHelp(preview).find(({ name }) => name === STARTER_ABILITIES[className]);
-  const startingGear = preview.supplies?.equipment?.items.map(gearName) ?? [];
+  const equipment = preview.supplies?.equipment;
+  const startingGear = equipment?.items.map(item => {
+    const count = gearQuantity(equipment, item);
+    return `${count > 1 ? `${count} × ` : ""}${gearName(item)}`;
+  }) ?? [];
   const startingItems = preview.supplies?.inventory?.map(({ item, quantity }) =>
     `${quantity > 1 ? `${quantity} × ` : ""}${TRACKED_ITEMS.get(item)?.name ?? item}`) ?? [];
   const startingPotions = preview.supplies?.healingPotions ?? 0;
@@ -161,6 +189,9 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const chooseClass = (next: ClassName) => {
     if (next === className) return;
     setClassName(next);
+    setStartingLoadout("");
+    setStyle(undefined);
+    setTakePath(false);
     setSkillPicks(undefined);
     setAssigned(undefined);
     if (method === "rolled" && !rolls[next]) setMethod("standard");
@@ -478,6 +509,28 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
       {((quick && ancestryChoice) || atReview) && <section className="creator-review" aria-label="Starting hero">
         <h4>Ready for the table</h4>
         <p>{preview.name && <><strong>{preview.name}</strong> · </>}Level {preview.level} {ancestry} {preset.label}{gender && ` · ${CHARACTER_GENDERS[gender].label}`}</p>
+        {!quick && <label className="field">
+          <span>Starting equipment</span>
+          <select value={startingLoadout} onChange={event => setStartingLoadout(event.target.value)}>
+            <option value="">Standard {preset.label.toLowerCase()} kit</option>
+            {STARTING_LOADOUTS[className].map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+          </select>
+        </label>}
+        {!quick && styles.length > 0 && <label className="field">
+          <span>Fighting style (permanent)</span>
+          <select value={input.startingStyle ?? ""} onChange={event => setStyle(styles.find(s => s === event.target.value))}>
+            <option value="">Choose later on my sheet</option>
+            {styles.map(s => <option key={s} value={s}>{FIGHTING_STYLES[s].name}</option>)}
+          </select>
+          {input.startingStyle && <small>{FIGHTING_STYLES[input.startingStyle].description}</small>}
+        </label>}
+        {!quick && path && <label className="field">
+          <span>Subclass (permanent)</span>
+          <select value={input.startingPath ?? ""} onChange={event => setTakePath(Boolean(event.target.value))}>
+            <option value="">Choose later on my sheet</option>
+            <option value={path.key}>{path.label}</option>
+          </select>
+        </label>}
         <dl className="preview-stats">
           <div><dt>Hit points</dt><dd>{preview.maxHp}</dd></div>
           <div><dt>Armor class</dt><dd>{preview.ac}</dd></div>
@@ -490,6 +543,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           <h4>Actions to try</h4>
           <ul>
             <li><strong>Attack with {weapon.name}</strong> · {signed(weapon.attackBonus)} to hit</li>
+            {equipment?.offhand && <li>After attacking, use a bonus action to attack with your offhand {gearName(equipment.offhand)}.</li>}
+            {equipment?.shield && <li>Your equipped shield adds 2 to the armor class shown above.</li>}
             {starterAbility && <li><strong>{starterAbility.name}</strong> · {starterAbility.description}</li>}
             {starterSpells.map((spell) => <li key={spell.key}><strong>{spell.name}</strong> · {spell.level === 0 ? "Cantrip" : "Prepared spell"} <SpellHelp spell={spell} /></li>)}
           </ul>

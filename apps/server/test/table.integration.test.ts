@@ -321,6 +321,31 @@ it("keeps local scene generation on demand when automatic rendering is off and r
   }
 });
 
+it("validates class and level before saving a combat-ready kit, style and subclass together", async () => {
+  const host = (await api("POST", "/api/campaigns", {
+    body: { setting: "Training yard", tone: "heroic", levelRange: { min: 3, max: 3 } },
+  })).body as SessionResponse;
+  const { token } = (await api("POST", "/api/join", {
+    body: { code: host.state.campaign.joinCode, name: "Ash" },
+  })).body as SessionResponse;
+  const create = (choices: object) => api("POST", "/api/table/characters", { token, body: {
+    name: "Ash", ancestry: "Human", className: "fighter", ...choices,
+  } });
+  assert.equal((await create({ startingLoadout: "knives" })).status, 400);
+  assert.equal((await create({ startingPath: "devotion" })).status, 400);
+  assert.equal((await create({ className: "paladin", startingPath: "devotion", startingStyle: "archery" })).status, 400);
+  assert.equal((await table(token)).characters.length, 0);
+  const made = await create({ startingLoadout: "guard", startingStyle: "defense", startingPath: "champion" });
+  assert.equal(made.status, 200);
+  const backup = await api("GET", "/api/table/export", { token: host.token });
+  const restored = await api("POST", "/api/campaigns/import", { body: backup.body });
+  assert.equal(restored.status, 201);
+  const hero = (restored.body as SessionResponse).state.characters[0];
+  assert.deepEqual(hero.martialTraining, { archetype: "champion", styles: ["defense"] });
+  assert.equal(hero.supplies?.equipment?.shield, "shield");
+  assert.equal(hero.ac, 19);
+});
+
 it("validates and restores ancestry and class choices for a new SRD character", async () => {
   const created = await api("POST", "/api/campaigns", {
     body: { name: "The Moonlit Archive", setting: "a forest city", tone: "hopeful" },
