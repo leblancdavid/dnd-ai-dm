@@ -193,6 +193,7 @@ export async function* streamWithChatGpt(
   onRequest?: () => void,
   onUsage?: (input: number, output: number) => void,
   correction?: () => string | undefined,
+  onPacket?: (sizes:{system:number;tools:number;messages:number}) => void,
 ) {
   const connection = await resolveConnection();
   const allowed = new Map(Object.entries(tools));
@@ -214,6 +215,8 @@ export async function* streamWithChatGpt(
       ]},{role:"user",content:repair});
     }
     onRequest?.();
+    if (onPacket) onPacket({system:(repair ? correctionInstructions : instructions).length,
+      tools:JSON.stringify(input[0]).length,messages:JSON.stringify(input.slice(1)).length});
     let output: Item[] = [];
     for await (const event of responseEvents(connection, {
       instructions: repair ? correctionInstructions : instructions, input, include: ["reasoning.encrypted_content"],

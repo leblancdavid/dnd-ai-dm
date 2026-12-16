@@ -362,6 +362,7 @@ export default function TableView({ session, onLeave }: Props) {
     let firstText = false;
     let firstAudio = false;
     let audioStart: number | undefined;
+    let narratorPrepared = false;
     const markStory = (name: string) => {
       if (resolvingSince === undefined) return;
       performance.clearMeasures(name);
@@ -563,6 +564,11 @@ export default function TableView({ session, onLeave }: Props) {
             if (resolvingSince === undefined) {
               resolvingSince = performance.now();
               audioStart = resolvingSince;
+              if (!narratorPrepared && readAloudRef.current && !sharedAudioRef.current) {
+                narratorPrepared = true;
+                void api.prefetchNarration(session.token, narratorVoiceRef.current, { warm: true })
+                  .catch(() => { narratorPrepared = false; });
+              }
               if (submittedAt.current !== undefined) {
                 performance.measure("story:submission", { start: submittedAt.current, end: resolvingSince });
                 submittedAt.current = undefined;

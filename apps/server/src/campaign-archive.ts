@@ -1854,7 +1854,9 @@ export function importCampaign(input: unknown) {
         },
         narrative: archive.play.narrative && {
           ...archive.play.narrative,
-          custody: archive.play.narrative.custody?.map(remapWitnesses),
+          custody: archive.play.narrative.custody?.map(c => ({...remapWitnesses(c),
+            holderId:c.holderId && characterIds.get(c.holderId), ownerId:c.ownerId && characterIds.get(c.ownerId)})),
+          benefits: archive.play.narrative.benefits?.map(remapWitnesses),
           mechanisms: archive.play.narrative.mechanisms?.map(m => ({ ...m,
             witnesses: m.witnesses?.flatMap(id => playerIds.has(id) ? [playerIds.get(id)!] : []) })),
           commitments: archive.play.narrative.commitments?.flatMap(c => playerIds.has(c.playerId)

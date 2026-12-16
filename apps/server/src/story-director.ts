@@ -198,8 +198,9 @@ export function directorBrief(plan: CampaignPlan, memory: NarrativeMemory | unde
     invitation: profiles[0]?.invitation,
     currentFacts: ranked,
     earnedCallbacks: excerpts("personal",2).filter(line => !memory?.scenes[0]?.recent.some(t => t.includes(line))),
-    heroContributions: crisis ? cast.map(h => ({hero:h.name, evidence:recent.find(a => a.playerId === h.playerId &&
-      ["resolved","success"].includes(a.status) && a.evidence && !superseded(memory,a.evidence))?.evidence})) : undefined,
+    heroContributions: crisis ? party.filter(h => h.playerId && view.witnesses.includes(h.playerId)).map(h =>
+      ({hero:h.name, evidence:recent.find(a => a.playerId === h.playerId &&
+      ["resolved","success","failure"].includes(a.status) && a.evidence && !superseded(memory,a.evidence))?.evidence})) : undefined,
     leadsToRevisit: excerpts("discovery", 4).filter(line =>
       !memory?.scenes.some(s => s.location === view.location && s.recent.some(t => t.includes(line)))).slice(0,2),
     deductionsNotTruth: excerpts("deduction", 3),

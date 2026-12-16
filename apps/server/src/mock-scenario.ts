@@ -93,7 +93,7 @@ const approachPuzzles: Blueprint["preparation"]["puzzles"] = [
   {
     areaId: "marsh", title: "The counterflow gate",
     mechanics: { steps: ["Open the lower spillway", "Release the upper gate"], rule: "Give the water an outlet first.", misconception: "Open both together.",
-      distinguishingTest: "Nudge each wheel and watch the bank.", partialFeedback: "The lower wheel alone drops the float.",
+      distinguishingTest: "Nudge the lower wheel.", partialFeedback: "The lower wheel alone drops the float.",
       alternative: "Hold the spillway open with a brace.", bypassCost: "The current takes the punt." },
     hints: { notice: "The float knocks against the top of its post.", compare: "Watch the float as you ease each wheel a little. Which way does the water go?" },
     setup: "Two half-submerged gate wheels can be turned independently. A stranded punt is caught on the downstream grille.",
@@ -557,7 +557,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           { areaId: "ferry", title: "The towpath signs", setup: "Three mooring signs point in different directions. Which path reaches the higher landing?", clues: "Sella's high-water ferry has a carved heron on its bow. Each sign bears a different bird.", hints: { notice: "The paint has worn off the signs, but the carvings are deep.", compare: "Which carving matches the ferry used during floods?" }, solution: "Follow the heron post to the higher landing.", fallback: "Wait for Sella to guide the party or take the longer route along the high bank." },
         ].slice(0, scope.puzzles).map((item) => ({
           mechanics: item.areaId === "hall"
-            ? { steps: ["Find the charter under Reed Row"], rule: "Landmarks survive renaming.", misconception: "Search under today's street name.", distinguishingTest: "Compare the mill and bridge.", partialFeedback: "The mill borders several streets.", alternative: "Ask the clerk for the old name.", bypassCost: "Wait for Ivo." }
+            ? { steps: ["Find the charter under Reed Row"], rule: "Landmarks survive renaming.", misconception: "Search under today's street name.", distinguishingTest: "Compare the mill with the bridge.", partialFeedback: "The mill borders several streets.", alternative: "Ask the clerk for the old name.", bypassCost: "Wait for Ivo." }
             : { steps: ["Follow the heron post"], rule: "Match the high-water ferry emblem.", misconception: "Follow the brightest paint.", distinguishingTest: "Check the bow against the carvings.", partialFeedback: "The faded colors are unreliable.", alternative: "Trail the ferry.", bypassCost: "Take the longer path." },
           ...item,
         }))).map(withMoves),

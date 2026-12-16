@@ -7,7 +7,8 @@ import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
 import { availableRoutes, openAction, settledPuzzles, superseded } from "./story-state";
 import { climaxArea, directorBrief } from "./story-director";
-import { command, interpret, matchesAction, words } from "./story-intent";
+import { command, interpret, matchesAction } from "./story-intent";
+import { challengeArea } from "./story-benefits";
 import { clauses, interactions, transfer } from "./story-operations";
 
 type Progress = CampaignPlayView["progress"];
@@ -36,7 +37,7 @@ export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][numb
       [{ index:i, name:n.name, role:n.role, voice:conversation ? n.portrayal : undefined,
         conversation: conversation ? n.conversation : undefined }] : []),
     challenges: plan.mainStory.milestones.flatMap(m => m.skillChallenges?.filter(c =>
-      (c.areaId ?? plan.areas.find(a => command(c.trigger).includes(command(a.name)))?.id ?? m.areaId) === local) ?? []),
+      challengeArea(plan,m.areaId,c) === local) ?? []),
     traps: conversation ? undefined : plan.preparation?.traps.filter(t => t.areaId === local),
     routes: mode === "travel" ? plan.routes.filter(r => r.from === local || r.to === local) : undefined,
     aftermath: mode === "aftermath" ? plan.encounters.filter(e => e.areaId === local).map(e => e.prep?.aftermath) : undefined,
@@ -44,23 +45,6 @@ export function scenePacket(plan: CampaignPlan, area: CampaignPlan["areas"][numb
   cache.set(key,packet);
   packets.set(plan,cache);
   return packet;
-}
-
-/** Older plans group checks by act, even when the object is in another room.
- * Never select a benefit by skill alone or infer that a roll took place. */
-export function preparedBenefits(plan:CampaignPlan, area:string, actions:SkillCheckRound["actions"], rolls:SkillCheckRound["results"]) {
-  return rolls.flatMap(roll => {
-    const action = actions.find(a => a.playerId === roll.playerId);
-    if (!action || roll.success === undefined) return [];
-    const terms = new Set(words(action.text).filter(w => w.length > 3 && !/^(this|that|with|from|what|look|find|help|check|inspect|examine|open|gently|about|into|without)$/.test(w)));
-    const choices = plan.mainStory.milestones.flatMap(m => m.skillChallenges?.filter(c =>
-      c.check.skill === roll.skill && (!c.areaId || c.areaId === area) &&
-      (action.plannedCheck?.reason === c.check.reason ||
-        words(`${c.trigger} ${c.check.reason}`).some(w => terms.has(w)))) ?? []);
-    if (choices.length !== 1) return [];
-    const challenge = choices[0];
-    return [{playerId:roll.playerId, consequence:roll.success ? challenge.success : challenge.setback}];
-  });
 }
 
 /** Index the existing prep, without inferring an arrival, discovery or puzzle attempt. */
@@ -132,9 +116,12 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     JSON.stringify({
       location: scene?.location ?? area?.name,
       proposedOnly: operations.some(o => o.target || o.ordered || o.requestedTransfer) ? operations : undefined,
-      custody: memory?.custody?.filter(c => visible(c.witnesses)).slice(0,8)
+      benefits: memory?.benefits?.filter(b => !b.spent && b.areaId === view.areaId && visible(b.witnesses)).map(b => b.consequence),
+      custody: memory?.custody?.filter(c => visible(c.witnesses))
+        .sort((a,b) => Number(command(submissions).includes(b.item))-Number(command(submissions).includes(a.item))).slice(0,8)
         .map(({item,holder,mode,owner}) => ({item,holder,mode,owner})),
-      alreadyDiscussed: /^(ask|speak|talk|offer|tell|negotiate|discuss)$/.test(interpret(submissions).verb) ? topics : undefined,
+      alreadyDiscussed: topics?.length && /^(ask|speak|talk|offer|tell|negotiate|discuss)$/.test(interpret(submissions).verb)
+        ? {topics, followUp:"Build on the last answer. If nothing changed, identify who can help or what evidence would change their mind. A belief may be wrong."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
       pressure: pressure && { opposition: pressure.opposition, escalation: pressure.escalation,

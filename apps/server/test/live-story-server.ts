@@ -6,7 +6,11 @@ delete process.env.PORT;
 const { env } = await import("../src/env");
 if (env.mock) throw new Error("Configure a live story provider before using STORY_LIVE_TEST.");
 const { app } = await import("../src/index");
-env.mock = true;
+// Each serial timing sample needs the same synthetic opening. The provider
+// handles only the submitted turn, including on a warm-server repeat.
+app.addHook("onRequest", async request => {
+  if (request.method === "POST" && request.url === "/api/campaigns") env.mock = true;
+});
 app.addHook("onSend", async (request, _reply, payload) => {
   if (request.method === "POST" && request.url === "/api/campaigns") env.mock = false;
   return payload;

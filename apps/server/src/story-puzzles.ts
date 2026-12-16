@@ -1,7 +1,7 @@
 import type { CampaignPlan } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { keyOf } from "./story-state";
-import { command, interpret } from "./story-intent";
+import { command, interpret, words } from "./story-intent";
 
 type Puzzle = NonNullable<CampaignPlan["preparation"]>["puzzles"][number];
 type Event = NonNullable<StoryUpdate["puzzle"]>;
@@ -62,8 +62,26 @@ function operation(intent: string, puzzle: Puzzle) {
   return intent;
 }
 
-function selected(action: string, intent: string, puzzle: Puzzle) {
-  const request = operation(intent,puzzle).replace(/\s+to prime (?:it|the wheel)[.!]?$/i, "");
+function namedControl(text:string,puzzle:Puzzle) {
+  const title = command(puzzle.title);
+  if (!title || /[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).clarify) return text;
+  const request = command(text);
+  const prefix = `pull ${title} `;
+  return request.startsWith(prefix) && /^(handle|lever)\b/.test(request.slice(prefix.length))
+    ? `pull ${request.slice(prefix.length)}` : text;
+}
+
+function selected(action: string, intent: string, puzzle: Puzzle): boolean {
+  const request = namedControl(operation(intent,puzzle),puzzle).replace(/\s+to prime (?:it|the wheel)[.!]?$/i, "");
+  const previewOnly = request.match(/^([^.!?;"“”]+?)\s*,?\s+(?:without pulling|but (?:do not|don['’]t) pull) (?:the )?(signal lever|lever|handle)[.!]?$/i);
+  if (previewOnly) {
+    const control = command(previewOnly[2]).replace(/^signal /,"");
+    const choice = previewOnly[1].replace(/,$/,"");
+    return !interpret(choice).clarify && /^(?:put|place|set|move|turn|insert|select|choose|try|test) /.test(command(choice)) &&
+      !!puzzle.mechanics?.moves?.some(m => m.action === action && m.at === 0 && ["advance","test"].includes(m.effect)) &&
+      puzzle.mechanics.moves.some(m => m.at === 1 && command(m.action).replace("signal ","") === `pull ${control}`) &&
+      selected(action,choice,puzzle);
+  }
   // Excluding a distinct commitment is positive evidence for a preview,
   // never permission to pull it. Match the whole request, not a substring.
   const selector = command(action).match(/^(?:select|choose|test) ([\p{L}\p{N}]+)$/u);
@@ -78,6 +96,8 @@ function selected(action: string, intent: string, puzzle: Puzzle) {
   const parsed = interpret(request);
   if (parsed.clarify || /[.!]\s*\S/.test(intent)) return false;
   const label = command(action);
+  if (/^(?:lift|remove|withdraw) peg$/.test(label) && /\breset freely\b/i.test(puzzle.mechanics?.rule ?? "") &&
+      (command(request) === `reset ${command(puzzle.title)}` || command(request) === "reset peg")) return true;
   if (controlVocabulary(puzzle).get(label)?.has(command(request))) return true;
   // A purpose clause may restate the recorded selection but never change
   // it. Require the preceding advance and the exact same named setting.
@@ -99,7 +119,7 @@ function selected(action: string, intent: string, puzzle: Puzzle) {
   }
   const selection = label.match(/^(?:select|choose|test) ([\p{L}\p{N}]+)$/u);
   if (selection && /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)) {
-    const setting = command(request).match(/^(?:(?:set|turn|move) selector to |(?:select|choose) )([\p{L}\p{N}]+)$/u);
+    const setting = command(request).match(/^(?:(?:set|turn|move) selector to |(?:select|choose) )(?:marked )?([\p{L}\p{N}]+)(?: siding)?(?: position| setting)?$/u);
     if (setting) return setting[1] === selection[1];
   }
   if (label === "pull lever" && command(request) === "pull signal lever" &&
@@ -180,7 +200,7 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
       if (move.at !== at && !reselect(puzzle,at,i)) return;
       const bypass = move.effect === "bypass";
       if (bypass ? !acceptsBypass(intent, move.action, move.response) : !selected(move.action, intent,puzzle)) return;
-      const kind = bypass ? "bypassed" : move.effect === "advance" ? at + 1 === puzzle.mechanics?.steps?.length ? "solved" : "progress"
+      const kind = bypass ? "bypassed" : move.effect === "advance" ? move.at + 1 === puzzle.mechanics?.steps?.length ? "solved" : "progress"
         : move.effect === "test" ? "test" : "progress";
       const result: Event = { index, moves: [i], kind, quote: move.response, ...(bypass && { cost: move.response }) };
       if (!puzzleTransition(puzzle, at, result, [intent])) candidates.push(result);
@@ -191,6 +211,10 @@ export function preparedMove(plan: CampaignPlan | null, areaId: string | null, i
 
 function reselect(puzzle:Puzzle, start:number, index:number) {
   const m = puzzle.mechanics?.moves?.[index];
+  if (start === 1 && m?.at === 0 && m.effect === "advance" && puzzle.mechanics?.steps?.length === 2 &&
+      /^(?:select \w+|place peg in \w+ socket)$/.test(command(m.action))) return true;
+  if (start === 1 && m?.at === start && m.effect === "test" &&
+      /^(?:lift|remove|withdraw) (?:the )?peg\b/i.test(m.action)) return true;
   if (start === 1 && m?.effect === "test" && m.at <= 1 && /^test \w+$/.test(command(m.action)) &&
       /\bselector\b/i.test(puzzle.setup) && /\bcommits? (?:the )?(?:currently )?selected\b/i.test(puzzle.mechanics!.rule) &&
       /\blamp\b/i.test(m.response)) return true;
@@ -228,7 +252,83 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
     evidence += ` ${advance[0].response}`;
   }
   if (!moves.some((move) => move.effect === "bypass")) return "Prepare a bypass and observable cost.";
+  // Check the spoken command path, not just reachability by array index.
+  // Existing saves remain playable even if their preparation is incomplete.
+  for (const [i,m] of moves.entries()) {
+    if (m.effect === "bypass") continue;
+    const intent = terms(m.action).length === 1 ? `Try the ${m.action} mark` : m.action;
+    const event:Event = {index:0, moves:[i], quote:m.response, kind:m.effect === "test" ? "test" :
+      m.effect === "advance" && m.at+1 === steps.length ? "solved" : "progress"};
+    if (puzzleTransition(puzzle,m.at,event,[intent])) return `Use an unambiguous spoken command for ${m.action} at step ${m.at}.`;
+  }
+  const controls = `${puzzle.setup} ${puzzle.mechanics.orientation}`;
+  if (steps.length === 2 && /\b(?:selector|sockets?)\b/i.test(controls)) {
+    const positions = /\bselector\b/i.test(controls) ? ["north","middle","south"] : ["left","middle","right"];
+    for (const position of positions) {
+      if (!new RegExp(`\\b${position}\\b`,"i").test(controls)) continue;
+      const choice = moves.find(m => m.at === 0 && /^(test|advance)$/.test(m.effect) && terms(m.action).includes(position));
+      if (!choice || !reselect(puzzle,1,moves.indexOf(choice)) &&
+          !moves.some(m => m.at === 1 && m.effect === "reset"))
+        return `Prepare a reversible ${position} selection at step zero and allow reselection or reset after choosing.`;
+    }
+    if (/\breset freely\b/i.test(puzzle.mechanics.rule) && !moves.some(m => m.at === 1 &&
+        (m.effect === "reset" || /^(?:lift|remove|withdraw) peg$/.test(command(m.action)))))
+      return "Supply an explicit reset move at step one for the advertised free reset.";
+  }
   return null;
+}
+
+/** Feedback alone is not the player's action. Keep the subject attached to
+ * the active verb; a bystander, a quotation or an unsuccessful attempt cannot
+ * supply a missing physical operation. */
+export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quote:string) {
+  const moves = puzzle.mechanics?.moves ?? [];
+  const assertion = (event.moves ?? []).reduce((line,i) => line.replace(moves[i]?.response ?? "",""),quote)
+    .replace(/“[^”]*”|"[^"]*"/g,"").trim();
+  if (!assertion || /\b(?:cannot|unable|never|fails?|pretends?|imagines?|dream|did not|does not|doesn['’]t|can['’]t|before)\b/i.test(assertion)) return false;
+  const subject = words(actor);
+  if (event.moves && event.moves.length > 1) {
+    // A coordinated verb can inherit the actor within one sentence only.
+    let next = 0;
+    for (const sentence of assertion.split(/[.!?;]+/)) {
+      let inherited = false;
+      for (const clause of sentence.trim().split(/\s*,\s*|\s+(?:and then|and|then)\s+/i)) {
+        const tokens = words(clause.replace(/^(?:and then|then|and) /i,""));
+        const named = subject.every((w,i) => w === tokens[i]);
+        if (!named && !inherited) break;
+        const line = named ? tokens.join(" ") : `${actor} ${tokens.join(" ")}`;
+        if (!puzzleActionEvidence(puzzle,{...event,moves:[event.moves[next]]},actor,line)) break;
+        if (++next === event.moves.length) return true;
+        inherited = true;
+      }
+    }
+    return false;
+  }
+  const operation = event.moves?.length === 1 ? moves[event.moves[0]] : undefined;
+  if (operation?.effect === "test" && operation.at > 0 && /^(lift|remove|withdraw) peg$/.test(command(operation.action)))
+    return assertion.split(/[.!?;]+/).some(s => {
+      const tokens = words(s);
+      return subject.every((w,i) => w === tokens[i]) &&
+        /^(lifts?|removes?|withdraws?|takes? out) peg\b/.test(command(tokens.slice(subject.length).join(" ")));
+    });
+  if (event.kind !== "solved" && event.kind !== "progress" && event.kind !== "test") return true;
+  const target = operation && command(operation.action).match(/^pull (?:signal )?(lever|handle)$/)?.[1];
+  return assertion.split(/[.!?;]\s*/).some(sentence => {
+    const tokens = words(sentence);
+    if (!subject.every((w,i) => w === tokens[i])) return false;
+    const action = tokens.slice(subject.length).join(" ").replace(/^(?:carefully|slowly|firmly|finally|gently) /,"");
+    if (target) return new RegExp(`^pull (?:the )?(?:signal )?${target}\\b`).test(
+      namedControl(action.replace(/^pull(?:s|ed) /,"pull "),puzzle));
+    if (operation && terms(operation.action).length === 1)
+      return /^(?:slides?|moves?|sets?|turns?|presses|selects?|chooses?|tries|pushes?|matches|pulls?) /.test(action) &&
+        tokens.includes(command(operation.action));
+    if (operation && /^(?:select|place peg in|test (?:north|middle|south|left|right)\b)/.test(command(operation.action))) {
+      const request = action.replace(/^([a-z]+)s /,"$1 ");
+      return selected(operation.action,request,puzzle);
+    }
+    return !/^(?:sees?|watches?|hears?|asks?|tells?|considers?|thinks?|tries|attempts?|wants?|plans?|might|would|could|will|looks?|reads?|says?|discusses?|notices?)\b/.test(action)
+      && action.split(" ").length >= 2;
+  });
 }
 
 export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, intents: string[]) {
@@ -240,7 +340,9 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
     const method = event.alternative;
     if (event.kind === "solved" && method && !event.steps && !interpret(method).excluded && !interpret(method).condition &&
         intents.some(intent => !interpret(intent).clarify &&
-          !/^(look|ask|inspect|read|say|describe|think|examine|watch|study|notice|discuss)$/.test(interpret(intent).verb) &&
+          /^(match|align|connect|fit|wedge|brace|pin|turn|push|pull|hold|tie|secure|attach|press|place|insert|lift|slide|set|move|use)$/.test(interpret(intent).verb) &&
+          !/\b(?:beside|next to|above|below|opposite|outside|pretend|mention|picture|dream)\b/i.test(intent) &&
+          (steps.length === 1 || start === steps.length-1 && selected(moves.find(m => m.at === start && m.effect === "advance")?.action ?? "",intent,puzzle)) &&
           (proof ? proof.requirements.every(group => group.some(term => terms(intent).includes(keyOf(term)) && terms(method).includes(keyOf(term))))
             : terms(alternative).filter(term => terms(intent).includes(term) && terms(method).includes(term)).length >= 2)) &&
         (proof ? event.quote === proof.result : overlaps(event.quote, `${rule} ${steps.join(" ")}`))) return null;
@@ -251,6 +353,7 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
   const advanced: number[] = [];
   const answers: string[] = [];
   const chain = intents.length === 1 && event.moves.length > 1 ? sequence(puzzle,start,intents[0]) : undefined;
+  if (event.moves.length > 1 && !chain) return "Use one explicit ordered sequence from the acting hero.";
   if (chain && (event.moves.length !== chain.length || event.moves.some((m,i) => m !== chain[i])))
     return "Use the exact submitted move sequence.";
   for (const index of event.moves) {
@@ -272,7 +375,8 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
     answers.push(move.response);
     if (replaced) at = 0;
     if (move.effect === "advance") {
-      advanced.push(at++);
+      if (replaced) at = start; // Repeating the active selection is idempotent.
+      else advanced.push(at++);
       kind = at === steps.length ? "solved" : "progress";
     } else if (move.effect === "bypass") {
       if (!event.cost || !overlaps(event.cost, bypassCost) || !event.cost.includes(move.response)) return "Quote the prepared bypass consequence.";

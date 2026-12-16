@@ -11,8 +11,9 @@ import type { Character, CombatState } from "@dnd/shared";
 import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, unverifiedEnding,
   storyReminder, trackActions, withdrawIntent } from "../src/story-state";
 import { spokenNames } from "../src/story-narration";
-import { preparedMove, puzzlePlanError } from "../src/story-puzzles";
-import { conflict, interactions, transfer } from "../src/story-operations";
+import { preparedMove, puzzleActionEvidence, puzzlePlanError } from "../src/story-puzzles";
+import { bindCustody, clauses, conflict, interactions, transfer } from "../src/story-operations";
+import { availableCover, preparedBenefits, saveBenefits } from "../src/story-benefits";
 
 function fixture() {
   const brief = { length: "one-off", oneOffHours: 1, partyRange: { min: 2, max: 2 } } as const;
@@ -27,6 +28,16 @@ test("objective proof requires the cause as well as the result, including paraph
   const view = { location: "Bell", areaId: "bell", witnesses: ["a"] };
   const party = [{name:"Ada",playerId:"a"}] as Character[];
   for (const [intent,quote] of [
+    ["Pull the emergency lever","In a dream Ada pulls the emergency lever. The surge floods the mill yard instead."],
+    ["Pull the emergency lever","Before Ada pulls the emergency lever, the floor collapses. The surge floods the mill yard instead."],
+    ["Take the ring","Ada looks at the ring. It remains with Ben."],
+    ["Take the ring","Ada uses the ring."],
+    ["Give the ring to Ben","Ada shows the ring to Ben. It stays with Ada."],
+    ["Return the ring to Ben","Ada returns the ring to Mara."],
+    ["Borrow the ring from Mara","Ada buys the ring from Mara."],
+    ["Inspect the ring","Ada slips the ring into her pocket. The ring is marked."],
+    ["Inspect the north door","Ada finds the south door locked."],
+    ["Take the wedge and brace the snowbank","Ada braces the snowbank. Ada takes the wedge."],
     ["Pull the emergency lever","Ada pulls the ordinary lever. The surge floods the mill yard instead."],
     ["Pull the emergency lever","Ada pulls a rope and Ben touches the emergency lever. The surge floods the mill yard instead."],
     ["Pull the emergency lever","Ada watches Ben pull the emergency lever. The surge floods the mill yard instead."],
@@ -109,6 +120,27 @@ test("objective proof requires the cause as well as the result, including paraph
   ]) assert.equal(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},quote,plan,memory,view,[],party,[intent],["a"]),null);
 });
 
+test("embedded questions discuss operations without performing them", () => {
+  for (const text of ["Ask Rowan how to brace the snowbank and open the gate under his control.",
+    "Promise Adela we'll help and ask what she knows about safely opening the railway gate."]) {
+    assert.deepEqual(clauses(text),[text]);
+    assert.ok(followThrough(text));
+  }
+  assert.equal(clauses("Ask Rowan about the gate and then open the gate").length,2);
+});
+
+test("a resemblance to a prepared route calls for confirmation, not a narrated commitment", () => {
+  const {plan,memory} = fixture();
+  const objective = plan.mainStory.climax!.routes![0].objective!;
+  objective.commands = ["Brace the bank"];
+  objective.result = "The wedge holds the snowbank above the homes.";
+  const quote = "Ada, the wedge holds the snowbank in place above the homes.";
+  const view = {areaId:"bell",location:"Bell",witnesses:["a"]};
+  const party = [{name:"Ada",playerId:"a",hp:10}] as Character[];
+  assert.match(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},quote,plan,memory,view,[],party,
+    ["Set the wedge against the snowbank before opening the gate."],["a"])!,/exact approach/);
+});
+
 test("custody and compound actions survive reload without transferring ownership on a loan", () => {
   const {plan,play,memory} = fixture();
   const view = {location:"Inn",areaId:"inn",witnesses:["a"]};
@@ -121,8 +153,21 @@ test("custody and compound actions survive reload without transferring ownership
   };
   apply("Collect the promised boat","Ada unties the boat and takes possession of it.");
   apply("Borrow the silver ring from Ben","Ada borrows the silver ring from Ben.");
+  const unauthorizedSale = "Ada sells the silver ring to Mara.";
+  assert.ok(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:unauthorizedSale}]},
+    unauthorizedSale,plan,memory,view,[],party,["Sell the silver ring to Mara"],["a"]));
   apply("Hand Ben the red lamp","Ada hands Ben the red lamp.");
   apply("Collect the key from Mara","Mara hands Ada the key.");
+  const wrongSource = "Ada takes the book from Mara Vale.";
+  assert.ok(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:wrongSource}]},
+    wrongSource,plan,memory,view,[],party,["Take the book from Mara"],["a"]));
+  const contested = "Ada takes the peg from Ben. The shutter is still shut.";
+  assert.match(checkStoryUpdate({outcomes:[{action:0,status:"partial",quote:contested}]},
+    contested,plan,memory,{...view,witnesses:["a","b"]},[],[...party,{name:"Ben",playerId:"b",hp:10} as Character],
+    ["Take the peg from Ben and open the shutter"],["a"])!,/authorize/);
+  apply("Take the ruby","Ada smiles. Ada takes the ruby.");
+  assert.equal(memory.custody?.find(c => c.item === "ruby")?.holder,"ada");
+  apply("Sell the ruby to Ben","Ada sells the ruby to Ben.");
   const gift = "Mara gives Ada the emerald.";
   for (const intent of ["Ask Mara about the emerald","Take the emerald from Ben"])
     assert.ok(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:gift}]},gift,plan,memory,view,[],party,[intent],["a"]));
@@ -133,6 +178,17 @@ test("custody and compound actions survive reload without transferring ownership
   assert.equal(saved.custody?.find(c => c.item === "boat")?.holder,"ada");
   assert.equal(saved.custody?.find(c => c.item === "red lamp")?.holder,"ben");
   assert.equal(saved.custody?.find(c => c.item === "key")?.previous,"mara");
+  assert.equal(saved.custody?.find(c => c.item === "ruby")?.owner,"ben");
+  const ben = {id:"pc-b",name:"Ben"} as Character;
+  bindCustody(saved,[ben],plan,"inn",saved.custody);
+  bindCustody(saved,[{...ben,name:"Tomas"}]);
+  assert.equal(saved.custody?.find(c => c.item === "ruby")?.holder,"tomas");
+  const carried = structuredClone(saved);
+  carried.custody!.push({item:"lamp",holder:"ada",mode:"possession",objectId:"object:bell:0",
+    witnesses:["a"],quote:"Ada takes the lamp."});
+  const duplicate = "Ada takes the lamp.";
+  assert.match(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:duplicate}]},
+    duplicate,plan,carried,view,[],party,["Take the lamp"],["a"])!,/specific item/);
   const quote = "Ada takes the wedge. The snowbank still needs bracing.";
   assert.ok(checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote}]},quote,plan,memory,view,[],party,
     ["Take the wedge and brace the snowbank"],["a"]));
@@ -147,6 +203,10 @@ test("custody and compound actions survive reload without transferring ownership
 });
 
 test("conflicting plans stay open until their owners withdraw; unrelated controls do not conflict", () => {
+  for (const pair of [["Cut the rope","Keep the rope intact"],["Untie the boat","Tie the boat"],
+    ["Give the ring to Mara","Take the ring"],["Open the gate","Keep the gate closed"],
+    ["Set the selector to north","Turn the selector to south"]])
+    assert.ok(conflict(pair.map((text,i) => ({text,playerId:String(i)}))),pair.join(" / "));
   const {memory} = fixture();
   const actions = [{actionId:"cut",playerId:"a",text:"Cut our boat's only mooring line"},
     {actionId:"moor",playerId:"b",text:"Use the same line to moor our boat"}];
@@ -423,6 +483,9 @@ test("spoken selector positions match prepared moves without committing another 
   ];
   const move = (text:string, completedSteps=0) => preparedMove(plan,p.areaId,text,new Set(),[{index:0,completedSteps}]);
   assert.equal(move("Turn the selector to north.")?.kind,"progress");
+  assert.equal(move("Set the selector to the north siding.")?.kind,"progress");
+  assert.equal(move("Turn the selector to north but do not pull the lever.")?.kind,"progress");
+  assert.equal(move("Select north",1)?.steps,undefined);
   assert.equal(move("Turn the selector to the marked north setting without pulling the lever.")?.kind,"progress");
   assert.equal(move("Set the selector to the north siding setting without pulling the lever.")?.kind,"progress");
   assert.equal(move("Turn the selector to north without pulling the lever and pull the lever."),undefined);
@@ -438,7 +501,12 @@ test("spoken selector positions match prepared moves without committing another 
   assert.equal(move("Test north."),undefined);
   assert.equal(move("Pull the signal lever to commit the middle selection.",1),undefined);
   assert.equal(move("Turn the other selector to north."),undefined);
-  assert.deepEqual(move("Turn the selector to north, then pull the signal lever.")?.moves,[0,2]);
+  const sequence = move("Turn the selector to north, then pull the signal lever.")!;
+  assert.deepEqual(sequence.moves,[0,2]);
+  assert.ok(puzzleActionEvidence(p,sequence,"Ada","Ada turns the selector to north, then pulls the signal lever."));
+  for (const line of ["Ada turns the selector to north.", "Ada selects north and Ben pulls the lever.",
+    "Ada pulls the lever, then selects north.", "Ada turns the selector to middle and pulls the lever."])
+    assert.equal(puzzleActionEvidence(p,sequence,"Ada",`${line} ${sequence.quote}`),false,line);
   assert.equal(move("Turn the selector to middle and pull the signal lever."),undefined);
   assert.equal(move("Pull the signal lever and turn the selector to north."),undefined);
   assert.equal(move("Turn the selector to north and pull the lever if safe."),undefined);
@@ -449,6 +517,16 @@ test("spoken selector positions match prepared moves without committing another 
   p.mechanics!.moves[0].action = "Place peg in middle socket";
   p.mechanics!.moves[1].action = "Test left socket";
   p.mechanics!.moves[2].action = "Pull handle";
+  p.mechanics!.moves.push({at:1,action:"Lift peg",effect:"test",response:"The peg comes free."});
+  assert.equal(move("Put the peg in the middle socket without pulling the handle")?.kind,"progress");
+  const lifted = move("Lift peg",1)!;
+  assert.equal(puzzleActionEvidence(p,lifted,"Ada","Ada watches Ben lift the peg. The peg comes free."),false);
+  assert.ok(lifted.reset);
+  assert.ok(move("Reset the practice shutter",1)?.reset);
+  const cleared = rememberScene({...emptyMemory(),mechanisms:[{index:0,progress:"Middle",completedSteps:1}]},
+    {areaId:p.areaId,location:"Workshop",witnesses:["a"]},lifted.quote,{puzzle:lifted},[],plan);
+  assert.equal(cleared.mechanisms?.[0].setting,undefined);
+  assert.equal(preparedMove(plan,p.areaId,"Pull handle",new Set(),cleared.mechanisms),undefined);
   const request = "Reset the practice shutter, place the peg in the middle socket, and pull the handle.";
   assert.deepEqual(move(request)?.steps,[0,1]);
   assert.equal(move("Move the peg to the middle socket to preview its channel.")?.kind,"progress");
@@ -476,6 +554,12 @@ test("spoken selector positions match prepared moves without committing another 
   assert.equal(move("Pull the handle to commit the middle socket."),undefined);
   assert.equal(move("Pull the handle to commit the left socket.",1),undefined);
   assert.equal(move("Pull the handle to commit the middle socket.",1)?.kind,"solved");
+  const commit = move("Pull the practice shutter handle to commit the middle socket.",1)!;
+  assert.equal(commit.kind,"solved");
+  assert.ok(puzzleActionEvidence(p,commit,"Ada","Ada pulls the practice shutter handle."));
+  assert.equal(move("Pull the full-sized shutter handle.",1),undefined);
+  assert.equal(move("Pull the practice shutter handle if safe.",1),undefined);
+  assert.equal(move("Pull the practice shutter handle."),undefined);
   assert.equal(move("Move the peg to the middle socket to preview its channel if safe."),undefined);
   assert.equal(move("Move the peg to the middle socket to preview its channel and leave."),undefined);
   p.mechanics!.rule = "The reset costs a tool.";
@@ -564,6 +648,41 @@ test("a completed action survives another player's check; mentions cannot settle
   const outcomes = [result, { action: 1, quote: "Ben", status: "resolved" as const }];
   assert.match(checkDisposition(round, outcomes)!, /contradicts/);
   assert.match(checkStoryUpdate({ outcomes }, text, plan, memory, { location: "Inn", witnesses: ["a", "b"] }, [])!, /observable/);
+});
+
+test("only the acting hero's effective outcome can commit the prepared response", () => {
+  const {plan,memory} = fixture();
+  const view = {areaId:"bell",location:"Bell",witnesses:["a","b"]};
+  const party = [{name:"Ada",playerId:"a",hp:10},{name:"Ben",playerId:"b",hp:10}] as Character[];
+  const intent = "Slide the peg to reed";
+  const puzzle = preparedMove(plan,"bell",intent,new Set())!;
+  for (const status of ["denied","deferred","blocked","resolved"] as const) {
+    const quote = `Ada cannot reach the peg. ${puzzle.quote}`;
+    const outcomes = [{action:0,status,quote}];
+    assert.ok(checkStoryUpdate({puzzle,outcomes},quote,plan,memory,view,[],party,[intent],["a"]));
+  }
+  const quote = `Ada slides the peg to reed. ${puzzle.quote}`;
+  const outcomes = [{action:0,status:"resolved" as const,quote}];
+  assert.ok(checkStoryUpdate({puzzle,outcomes},quote,plan,memory,view,[],party,[intent],["b"]));
+  assert.equal(checkStoryUpdate({puzzle,outcomes},quote,plan,memory,view,[],party,[intent],["a"]),null);
+});
+
+test("check benefits are local, witnessed and single-use across saves", () => {
+  const {plan,memory,play} = fixture();
+  const challenge = plan.mainStory.milestones[0].skillChallenges![0];
+  challenge.areaId = "inn";
+  challenge.coverAt = "bell";
+  const round:SkillCheckRound = {party:true, actions:[{playerId:"a",text:challenge.trigger,plannedCheck:challenge.check}],
+    results:[{playerId:"a",skill:challenge.check.skill,success:true,summary:"Succeeded"}]};
+  assert.deepEqual(preparedBenefits(plan,"marsh",round.actions,round.results),[]);
+  saveBenefits(plan,memory,"inn",round,["a"]);
+  const restored = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play))).narrative!;
+  assert.equal(availableCover(restored,"bell",["a","b"]),undefined);
+  const cover = availableCover(restored,"bell",["a"])!;
+  assert.equal(cover.consequence,challenge.success);
+  cover.spent = true;
+  saveBenefits(plan,restored,"inn",round,["a"]);
+  assert.equal(availableCover(restored,"bell",["a"]),undefined);
 });
 
 test("a move requires a local mechanism, matching player selection and prepared feedback", () => {

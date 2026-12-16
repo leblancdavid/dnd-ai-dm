@@ -36,8 +36,29 @@ export function matchesAction(text: string, commands: string[]) {
   return !!key && commands.some(c => actionKey(c) === key);
 }
 
+/** For clarification only. A proposed operation may refer to the mechanism
+ * by its parts instead of using an authored command. Never authorize by overlap. */
+export function resemblesObjective(text:string, objective:{commands:string[];result:string}) {
+  const parsed = interpret(text);
+  if (!/^(?:place|put|set|insert|move|lift|turn|open|shut|close|brace|secure|wedge|release|free|press|push|pull|raise|lower|slide|attach|fit)$/.test(parsed.verb)) return false;
+  const submitted = new Set(words(text.split(/\b(?:before|after|without|unless|if|then)\b/i)[0]));
+  const distinctive = words(objective.result).filter(w => w.length > 3 &&
+    !/^(?:from|that|this|into|against|with|under|over|above|through|after|before|only|have|will|their|there|holds|opens|shuts|turns|goes|then|they|when|where)$/.test(w));
+  return objective.commands.some(c => command(text).startsWith(`${command(c)} `)) ||
+    new Set(distinctive.filter(w => submitted.has(w))).size >= 2;
+}
+
 /** A direction for the narrator, not authorization for a state change or a free success. */
+export function spokenQuestion(text:string) {
+  // Coordinated verbs inside a question are topics, not player operations.
+  return /^(?:(?:i|we) )?ask [^.!?;,“”"]{1,60} (?:how|what|whether|why|when|where|who|if|about|to explain|to describe|to direct)\b[^.!?;“”"]+[.!?]?$/i.test(text.trim()) &&
+    !/\b(?:then|afterwards|and (?:i|we))\b/i.test(text);
+}
+
 export function followThrough(text: string) {
+  if (spokenQuestion(text)) return "Answer the question in the speaker's voice. Explain what they know or need. The actions being discussed have not happened.";
+  if (/^(?:I )?(?:promise|thank|greet) [^.!?;,]+ and ask [^.!?;,]+[.!?]?$/i.test(text))
+    return "Acknowledge the opening words and answer the question. A promise is not performance.";
   // Declining a distraction is not a condition on the action that follows.
   const request = text.replace(/^(?:(?:i|we) )?(?:ignore|leave aside|set aside) [^.!?;,]+?\s+and\s+/i, "");
   const action = interpret(request);
@@ -107,7 +128,17 @@ export function causalResult(intent: string, quote: string, objective: { command
   if (!matchesAction(intent, objective.commands) || !witnessedResult(quote, objective.result)) return false;
   const cause = quote.slice(0, quote.indexOf(objective.result));
   // A shared result does not make different controls interchangeable.
-  return confirmsVerb(intent, cause, actor);
+  // Require an asserted, independent clause. Stripping the lead-in would turn
+  // "Before Ada pulls..." and "In a dream, Ada pulls..." into real actions.
+  const assertion = cause.trim().split(/(?<=[.!?])\s+/).at(-1) ?? "";
+  const subject = words(actor ?? assertion.match(/^\p{Lu}[\p{L}'’-]*(?: \p{Lu}[\p{L}'’-]*){0,2}(?= )/u)?.[0] ?? "");
+  const line = words(assertion);
+  const verb = interpret(intent).verb;
+  const verbs = /^(free|release|unfasten)$/.test(verb) ? ["free","release","unfasten"] : [verb];
+  return !!subject.length && subject.every((word,i) => line[i] === word) &&
+    verbs.some(v => [v+"s",v+"es",v+"d",v+"ed"].includes(line[subject.length])) &&
+    !/\b(?:dream|vision|imagines?|pretends?|before|unless|hypothetically|would|almost|nearly|halfway|fails?|breaks?|snaps?)\b/i.test(assertion) &&
+    confirmsVerb(intent, assertion, actor ?? subject.join(" "));
 }
 
 export function inspectionResult(intent: string, quote: string) {
@@ -115,6 +146,8 @@ export function inspectionResult(intent: string, quote: string) {
   const target = command(intent).replace(/^\w+ (?:at |under |inside |over |around )?/,"").split(/ (?:for|with|and|to|before) /)[0];
   const subject = words(target).at(-1);
   const evidence = command(quote);
+  const modifier = target.match(/\b(north|south|west|east|left|right|middle|upper|lower|first|second|third|red|blue|green|silver|gold|brass|emergency|ordinary)\b/);
+  if (modifier && !` ${evidence} `.includes(` ${target} `)) return false;
   if (subject && /^(?:inspect|examine|check|study|read) [\p{L} -]+$/u.test(command(intent)) &&
       !interpret(intent).clarify && !/\b(?:it|them|this|that|here|around)\b/.test(target)) {
     const mentions = ` ${evidence} `.includes(` ${subject} `);

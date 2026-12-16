@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SUMMONING_SPELLS, SummonCastSchema, SummonJournalActionSchema, SummonMemberSchema } from "./summoning";
 import { GearKeySchema } from "./equipment";
+import { EncounterPresetSchema } from "./encounter-layout";
 import { TrackedItemStackSchema } from "./item-inventory";
 import { SkillCheckSchema, SkillSchema, type Skill } from "./skills";
 
@@ -67,6 +68,7 @@ export const CAMPAIGN_SCOPE = {
 
 const monsterRoster = z.array(key).max(6);
 const skillChallenges = z.array(z.object({
+  coverAt: key.optional().describe("Area ID where success grants a sheltered approach for one encounter. Omit unless explicitly earned."),
   areaId: key.optional().describe("Where the check occurs, which may differ from the milestone area."),
   trigger: detail.describe("The situation and hero's approach that make this check relevant."),
   check: SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true }),
@@ -103,6 +105,7 @@ const encounter = z.object({
   alternatives: detail,
 });
 const encounterPrep = z.object({
+  layout: EncounterPresetSchema.optional(),
   challenge: z.object({
     kind: z.enum(["hold", "escape", "protect"]),
     rounds: z.number().int().min(1).max(20), goal: detail, success: detail, failure: detail,
@@ -260,6 +263,8 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
 }).superRefine((plan, ctx) => {
   const areaIds = new Set(plan.areas.map((area) => area.id));
   plan.mainStory.milestones.forEach((m,i) => m.skillChallenges?.forEach((s,j) => {
+    if (s.coverAt && !areaIds.has(s.coverAt)) ctx.addIssue({code:"custom",path:["mainStory","milestones",i,"skillChallenges",j,"coverAt"],
+      message:"Use an existing encounter area."});
     if (s.areaId && !areaIds.has(s.areaId)) ctx.addIssue({code:"custom",path:["mainStory","milestones",i,"skillChallenges",j,"areaId"],
       message:"Use the area where this check can be attempted."});
   }));
@@ -1388,7 +1393,11 @@ const memoryLine = z.string().trim().min(1).max(400);
 export const ActionStatusSchema = z.enum(["pending", "awaiting-roll", "success", "failure", "resolved", "blocked", "attempted", "deferred", "interrupted", "partial", "denied", "pending-effect", "abandoned"]);
 export const NpcFacetSchema = z.enum(["attitude", "promise", "knowledge", "grievance", "favor", "location", "objective", "availability", "suspects", "mistaken", "conceals", "disclosed", "trade", "fulfilled", "broken"]);
 const narrativeMemory = z.object({
+  benefits: z.array(z.object({
+    id:key, areaId:key, witnesses:z.array(key), consequence:detail, cover:z.boolean(), spent:z.boolean(),
+  })).optional(),
   custody: z.array(z.object({
+    holderId:key.optional(), ownerId:key.optional(), objectId:memoryLine.optional(),
     item: z.string().min(1).max(2000), holder: memoryLine, previous: memoryLine.optional(),
     owner: memoryLine.optional(), mode: z.enum(["possession","loan","carrying","control","use","handoff"]),
     witnesses: z.array(key), quote: memoryLine,

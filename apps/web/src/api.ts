@@ -93,7 +93,7 @@ async function checkResponse(response: Response): Promise<void> {
 async function requestNarration(
   token: string,
   voice: NarratorVoice,
-  source: NarrationSource | { opening: true },
+  source: NarrationSource | { opening: true } | { warm: true },
   options: { prefetch?: true; signal?: AbortSignal } = {},
 ): Promise<Response> {
   const response = await fetch("/api/table/narration", {
@@ -210,7 +210,7 @@ export const api = {
       method: "PATCH", body: JSON.stringify({ characterId, revision }),
     }, token),
 
-  prefetchNarration: async (token: string, voice: NarratorVoice, source: NarrationSource | { opening: true }) => {
+  prefetchNarration: async (token: string, voice: NarratorVoice, source: NarrationSource | { opening: true } | { warm: true }) => {
     await requestNarration(token, voice, source, { prefetch: true });
   },
 

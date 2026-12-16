@@ -16,6 +16,14 @@ function startRenderer(): Worker {
   return worker;
 }
 
+// Load the model while a turn is being adjudicated, without supplying any draft.
+export function prepareNarrator() {
+  if (renderer) return;
+  renderer = startRenderer();
+  renderer.unref();
+  renderer.postMessage({ warm: true });
+}
+
 function renderOnWorker(text: string, voice: NarratorVoice): Promise<Buffer> {
   const worker = renderer ??= startRenderer();
   worker.ref();

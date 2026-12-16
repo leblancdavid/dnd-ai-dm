@@ -231,7 +231,7 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     .sort((a, b) => Number(openAction(b)) - Number(openAction(a)));
 }
 export const openAction = (entry: Action) => ["pending", "attempted", "awaiting-roll", "deferred", "interrupted", "pending-effect"].includes(entry.status)
-  || (entry.status === "partial" && !!entry.steps?.some(s => !s.done));
+  || (entry.status === "partial" && (!entry.steps?.length || entry.steps.some(s => !s.done)));
 
 export function withdrawCheck(play: CampaignPlay) {
   const check = play.session.decision?.skillCheck;

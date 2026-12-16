@@ -10,6 +10,8 @@ import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, 
 import { mockScenario } from "../src/mock-scenario";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { checkStoryUpdate, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
+import { emptyMemory } from "../src/story-state";
+import { preparedMove } from "../src/story-puzzles";
 import { draftNarration, spokenNames, storyNarration } from "../src/story-narration";
 
 const directory = mkdtempSync(path.join(tmpdir(), "lorekeeper-chatgpt-"));
@@ -57,7 +59,7 @@ function events(...items: object[]) {
   });
 }
 
-test("a prepared inspection opens a validated decision with no provider connection", async () => {
+test("a prepared inspection and eligible post-battle command open validated decisions without a provider", async () => {
   const { runDmTurn } = await import("../src/dm");
   const { buildTools } = await import("../src/tools");
   const { benchmarkParty } = await import("../src/combat-benchmark-party");
@@ -74,11 +76,14 @@ test("a prepared inspection opens a validated decision with no provider connecti
   const actions = [{ playerId: players[0].id, characterId: hero.id, text: "Inspect the painted lamp" }];
   const view = { areaId: "inn", location: "Drowned Lantern", witnesses: players.map(p => p.id) };
   let draft = "", prompts = 0;
+  let memory = emptyMemory();
   const tools = buildTools(context, (input, _, update) => {
     prompts++;
     assert.deepEqual(input.suggestionChecks, [null, null]);
     assert.deepEqual(uncoveredActions(actions, party, draft, update), []);
-    return checkStoryUpdate(update!, draft, plan, undefined, view, [], party, actions.map(a => a.text));
+    const error = checkStoryUpdate(update!, draft, plan, memory, view, [], party, actions.map(a => a.text),actions.map(a => a.playerId));
+    if (!error && update?.puzzle) memory = rememberScene(memory,view,draft,update,[],plan);
+    return error;
   }, true, { storyMemory: true, outgoingProse: () => draft });
   const result = await runDmTurn({ context, history: [], plan, tools, localCheck: true, skillActions: actions,
     progress: { currentAreaId: "inn", quests: [], revision: 1, areas: [], paths: [], elapsedMinutes: 0, exploration: [] },
@@ -87,6 +92,36 @@ test("a prepared inspection opens a validated decision with no provider connecti
   assert.equal(prompts, 1);
   assert.equal(result.promptRejected, false);
   assert.match(result.text, /painted panes/);
+  draft = "";
+  actions[0].text = "Pull the emergency lever";
+  view.areaId = "bell";
+  view.location = plan.areas.find(a => a.id === view.areaId)!.name;
+  const aftermath = await runDmTurn({context,history:[],plan,tools,localCheck:true,skillActions:actions,battleWon:true,
+    progress:{currentAreaId:"bell",quests:[],revision:2,areas:[],paths:[],elapsedMinutes:10,exploration:[],storyStages:["climax"]},
+    onRequest:() => assert.fail("Unexpected provider request"),
+    onEvent:e => { if (e.type === "text") draft += e.value; }});
+  assert.equal(prompts,2);
+  assert.equal(aftermath.promptRejected,false);
+  assert.match(aftermath.text,/pulls the emergency lever\. The surge floods the mill yard instead\./);
+  const puzzle = plan.preparation!.puzzles[0];
+  puzzle.title = "The Practice Shutter";
+  puzzle.areaId = "bell";
+  puzzle.mechanics!.steps = ["Place peg in middle socket","Pull handle"];
+  puzzle.mechanics!.moves = [
+    {at:0,action:"Place peg in middle socket",effect:"advance",response:"The peg sits in the middle socket."},
+    {at:1,action:"Pull handle",effect:"advance",response:"The strip glows green and the shutter clicks open."},
+  ];
+  for (const text of ["Place the peg in the middle socket.","Pull the practice shutter handle."]) {
+    draft = "";
+    actions[0].text = text;
+    const result = await runDmTurn({context,history:[],plan,tools,memory,localCheck:true,skillActions:actions,
+      preparedTest:preparedMove(plan,view.areaId,text,new Set(),memory.mechanisms),
+      progress:{currentAreaId:"bell",quests:[],revision:3,areas:[],paths:[],elapsedMinutes:10,exploration:[]},
+      onRequest:() => assert.fail("Unexpected provider request"),
+      onEvent:e => { if (e.type === "text") draft += e.value; }});
+    assert.equal(result.promptRejected,false,text);
+  }
+  assert.equal(memory.mechanisms?.[0].outcome,"solved");
 });
 
 test("the turn brief respects puzzle progress and the current group's location", () => {
@@ -540,8 +575,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         if (unnecessaryCheck) {
           assert.equal(JSON.parse(unnecessaryCheck.output).ok, false);
            assert.match(unnecessaryCheck.output, /planned without a skill roll/);
-           return events({ type: "response.output_text.delta", delta: "The ferryman braces the rope against the rail." },
-             { type: "response.completed", response: { output: [outcomes("The ferryman braces the rope against the rail.")] } });
+           const handoff = "Scout hands the loose end to the ferryman.";
+           return events({ type: "response.output_text.delta", delta: handoff },
+             { type: "response.completed", response: { output: [outcomes(handoff)] } });
          }
          const scarfNote = body.input.find((item: { call_id?: string; output?: string }) =>
            item.call_id === "scarf-discovery" && "output" in item);
@@ -1078,6 +1114,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
      assert.equal(outcome.play.session.decision?.skillCheck, undefined);
   }
   assert.equal(narrationRequests, 5 + ferryRounds);
+  assert.equal(getCampaignPlay(host.state.campaign.id).narrative?.custody?.find(c => c.item === "loose end")?.holder,"ferryman");
   assert.equal(outcome.play.session.partyScenes?.[0].location, "the wharf");
   assert.equal(outcome.play.session.decision?.question, "What do you do by the mooring post?");
   assert.deepEqual(outcome.play.session.decision?.suggestions, [

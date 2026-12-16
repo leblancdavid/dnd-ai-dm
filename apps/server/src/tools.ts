@@ -442,6 +442,7 @@ export function buildTools(
     manualInitiative?: boolean;
     preparedRosters?: readonly (readonly string[])[];
     storyEncounter?: (rosterKey: string) => number | undefined;
+    storyPosition?: (key:string, finale:boolean) => {layout?:z.infer<typeof EncounterPresetSchema>; cover:boolean};
     climaxRosters?: readonly (readonly string[])[];
     storyMemory?: boolean;
     outgoingProse?: () => string;
@@ -916,9 +917,12 @@ export function buildTools(
           };
         }
         const budget = encounterBudget(combatParty, ctx.difficulty);
-        const position = layout ? encounterLayout(layout) : undefined;
         const rosterKey = roster.flatMap(({ kind, count }) => Array<string>(count).fill(kind)).sort().join(",");
         const checkClimax = oneOffClimax ?? climaxRosters.has(rosterKey);
+        const prepared = options?.storyPosition?.(rosterKey,checkClimax);
+        const preset = prepared?.layout ?? layout ?? (prepared?.cover ? "close-quarters" : undefined);
+        const position = preset ? encounterLayout(preset) : undefined;
+        if (position && prepared?.cover) position.zones.find(z => z.id === position.partyStart)!.halfCover = true;
         if (oneOffClimax && !climaxRosters.has(rosterKey) && !(revisingFinale && !fixedRoster)) {
           return { ...fail("Use the prepared final encounter roster first. Only a requested rebalance can replace it."), code: "encounter_replan" };
         }
