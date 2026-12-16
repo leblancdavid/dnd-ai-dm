@@ -2559,6 +2559,21 @@ export function normalizePreparedSpells<T extends SpellPreparer>(
   return { ...character, preparedSpells: chosen };
 }
 
+export function blastInvocationActive(character: Pick<SpellPreparer, "supplies">) {
+  return character.supplies?.invocations?.known.some(key => key === "agonizing_blast" || key === "eldritch_spear");
+}
+
+/** Apply to the base spell, including when a saved beam resumes from its key. */
+export function spellForCaster(character: SpellPreparer, spell: Spell): Spell {
+  if (spell.key !== "eldritch_blast" || character.className !== "warlock" || character.level < 2) return spell;
+  const known = character.supplies?.invocations?.known;
+  if (!known) return spell;
+  return { ...spell,
+    range: known.includes("eldritch_spear") ? "300 feet" : SPELLS.eldritch_blast.range,
+    damage: SPELLS.eldritch_blast.damage! + (known.includes("agonizing_blast") ? formatModifier(abilityModifier(character.abilities.cha)) : ""),
+  };
+}
+
 /** Cantrips plus the prepared leveled spells, ready to display or cast. */
 export function characterSpells(character: SpellPreparer): Spell[] {
   const highElf = highElfCantrip(character.lineage);
@@ -2575,7 +2590,7 @@ export function characterSpells(character: SpellPreparer): Spell[] {
     const replacement = options.find(({ key }) => !cantrips.some((cantrip) => cantrip.key === key));
     if (replacement) cantrips.push(replacement);
   }
-  return [...racial, ...cantrips, ...leveled, ...domainSpellsFor(character), ...mysticArcanumSpells(character)];
+  return [...racial, ...cantrips.map(spell => spellForCaster(character, spell)), ...leveled, ...domainSpellsFor(character), ...mysticArcanumSpells(character)];
 }
 
 const MYSTIC_ARCANUM_SPELLS = ["circle_of_death", "finger_of_death", "power_word_stun", "power_word_kill"] as const;
@@ -2641,6 +2656,9 @@ export function prepareSpells<T extends SpellPreparer>(
   }
   if (spells.length === 0 && cap > 0) {
     return { ok: false, error: "Prepare at least one spell." };
+  }
+  if (cantrips && blastInvocationActive(character) && !cantrips.includes("eldritch_blast")) {
+    return { ok: false, error: "Keep Eldritch Blast while you have an invocation that requires it." };
   }
   if (cantrips !== undefined && !validCantripSelection(character, cantrips)) {
     return { ok: false, error: `Choose up to ${cantripLimit(character.className, character.level)} different cantrips available to this character.` };

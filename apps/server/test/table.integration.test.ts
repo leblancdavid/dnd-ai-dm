@@ -8806,6 +8806,48 @@ describe("structured combat", () => {
     assert.equal(after.characters.find(({ id }) => id === second.hero.id)?.hp, second.hero.hp - 2);
   });
 
+  it("restores Agonizing Blast between level 5 beams without repeating damage or spending slots", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "warlock", ["shatter"], 6500, ["eldritch_blast"]);
+    const learn = { kind: "invocation", invocation: "agonizing_blast", revision: characterSupplies(caster.hero).revision };
+    const url = `/api/table/characters/${caster.hero.id}/supplies`;
+    const result = await api("POST", url, { token: caster.token, body: learn });
+    assert.equal(result.status, 200);
+    assert.equal((await api("POST", url, { token: caster.token, body: learn })).status, 409);
+    const hero = result.body as Character;
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const invalid = backup.body as { characters: Character[] };
+    invalid.characters[0].cantrips = ["poison_spray"];
+    assert.equal((await api("POST", "/api/campaigns/import", { body: invalid })).status, 400);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => initiative.shift()! });
+    combat.combatants[0].inspiration = { sides: 6, expiresRound: 101 };
+    const enemy = combat.combatants[1];
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [0.9];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "unexpected beam roll"); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", spell: "eldritch_blast", turnId: combatTurn(combat).id, targetIds: [enemy.id, enemy.id],
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const first = (await table(caster.token)).combat!.pendingReaction!;
+    dice.push(0, 0.9);
+    assert.equal((await react(caster.token, first.id, { response: "pass" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const second = copy.state.combat!.pendingReaction!;
+    assert.equal(second.kind, "ray-inspiration");
+    const damage = 1 + Math.floor((hero.abilities.cha - 10) / 2);
+    assert.equal(copy.state.combat!.combatants[1].hp, enemy.hp - damage);
+    dice.push(0);
+    assert.equal((await react(owner, second.id, { response: "pass" })).status, 200);
+    assert.equal((await react(owner, second.id, { response: "pass" })).status, 409);
+    assert.equal(getCombat(copy.state.campaign.id)!.combatants[1].hp, enemy.hp - 2 * damage);
+    assert.deepEqual((await table(owner)).characters[0].slotsUsed, hero.slotsUsed);
+    assert.equal(dice.length, 0);
+  });
+
   it("keeps inspiration for a later ray, restores it before Shield and never repeats the first hit", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const caster = await join("Ada", "wizard", ["scorching_ray"], 900);

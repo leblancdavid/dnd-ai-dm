@@ -1,4 +1,5 @@
 import type { Character } from "@dnd/shared";
+import { INVOCATIONS } from "@dnd/rules-engine";
 import { brutalCriticalDice, hasEvasion, hasFeralInstinct, hasImprovedDivineSmite, hasUncannyDodge, hunterTactics, inspirationDie, protectionAuraFor, rageDamage, weaponAttacksPerAction } from "@dnd/rules-engine";
 
 export const classAbilityHelp = {
@@ -22,7 +23,7 @@ export const classAbilityHelp = {
   secondWind: (level: number) => `Regain 1d10 + ${level} HP (your fighter level) as a bonus action in combat. Recharges after a short or long rest.`,
 };
 
-export function characterClassAbilityHelp(character: Pick<Character, "className" | "level" | "abilities" | "martialTraining">) {
+export function characterClassAbilityHelp(character: Pick<Character, "className" | "level" | "abilities" | "martialTraining" | "supplies">) {
   const { className, level } = character;
   const entries: { name: string; description: string }[] = [];
   const add = (name: string, description: string) => entries.push({ name, description });
@@ -139,6 +140,8 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 20) add("Sorcerous Restoration", "A short rest restores up to 4 spent sorcery points.");
       break;
     case "warlock":
+      if (level >= 2) add("Eldritch Invocations", "Choose two invocations in Supplies. You can replace one when you level up and choose a third at level 5.");
+      for (const key of character.supplies?.invocations?.known ?? []) add(INVOCATIONS[key].name, INVOCATIONS[key].description);
       add("Pact Magic", "Your Pact Magic spell slots all share the same level. You regain them after a short or long rest.");
       if (level >= 11) add("Mystic Arcanum", "Cast each of your granted 6th–9th-level arcanum spells once per long rest without spending a Pact Magic slot. A new rank unlocks at levels 11, 13, 15, and 17.");
       if (level >= 20) add("Eldritch Master", classAbilityHelp.eldritchMaster);

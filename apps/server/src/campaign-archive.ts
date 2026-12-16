@@ -120,7 +120,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, isThief, isHunter, spendVolleyShot, domainSpellsFor, canRetaliate, spendFrenzyAttack,
-  hasUncannyDodge, hunterMultiattack, hunterTactics, spendWhirlwindStrike,
+  hasUncannyDodge, hunterMultiattack, hunterTactics, spendWhirlwindStrike, validInvocations,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
@@ -627,6 +627,7 @@ function hasValidLinks(archive: Archive): boolean {
       foundSpells.some((key) => !SPELLS[key].level || !SPELLS[key].classes.includes("wizard") || spellbook?.includes(key)))) return true;
     if (learnedAtLevel && (!learnsSpells(character.className) || learnedAtLevel > character.level)) return true;
     if (spellbook && (!validSpellbook(character, spellbook) || character.preparedSpells.some((key) => !spellbook.includes(key)))) return true;
+    if (!validInvocations(character)) return true;
     const { arcana = [], fiendPatron, fiendHp, fiendResistance, resistanceChosen } = character.supplies ?? {};
     if ((fiendPatron && character.className !== "warlock") || (fiendHp && (!fiendPatron ||
       fiendHp > Math.max(1, character.level + Math.floor((character.abilities.cha - 10) / 2)))) ||

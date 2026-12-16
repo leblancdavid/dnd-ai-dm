@@ -5,7 +5,7 @@ import { ABILITY_LABELS, MAX_READIED_PATHS, type CampaignDifficulty, type Charac
 import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, combatSpellSlotLevels, counterspellResponseSlots, formatModifier,
   canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
   weaponDistanceLimit, saveReroll, missileTargets, abilityModifier,
-  readiedMovementPaths, remainingSlots, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
+  readiedMovementPaths, remainingSlots, spellForCaster, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
    pendingEndSave, pendingGreaseSave, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
@@ -156,7 +156,7 @@ export default function AttackReactionPanel({
   }
   if (reaction.kind === "ready-attack" || reaction.kind === "ready-spell") {
     const holding = reaction.kind === "ready-spell" ? combatant?.concentration : undefined;
-    const spell = holding?.readiedTrigger ? SPELLS[holding.spell] : undefined;
+    const spell = holding?.readiedTrigger ? spellForCaster(target, SPELLS[holding.spell]) : undefined;
     const spellReaction = reaction.kind === "ready-spell";
     const weapon = characterWeapon(target, combatant);
     const canRespond = combat && combatant && isOwner && (!spellReaction || (spell && canReleaseReadiedSpell(combat, combatant)));

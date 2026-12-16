@@ -325,7 +325,14 @@ export const BackgroundSchema = z.object({
 export type Background = z.infer<typeof BackgroundSchema>;
 
 const InspirationSides = z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]);
+export const InvocationSchema = z.enum(["agonizing_blast", "eldritch_spear", "beguiling_influence"]);
+export type Invocation = z.infer<typeof InvocationSchema>;
 export const CharacterSuppliesSchema = z.object({
+  invocations: z.object({
+    known: z.array(InvocationSchema).min(1).max(3),
+    trainedAt: z.number().int().min(2).max(20),
+    grantedSkills: z.array(z.enum(["deception", "persuasion"])).max(2),
+  }).optional(),
   background: BackgroundSchema.optional(),
   ancestryTraining: LanguageSchema.or(ToolProficiencySchema).optional(),
   classTools: z.array(ToolProficiencySchema).min(1).max(3).optional(),
@@ -407,6 +414,8 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("background"), revision: CharacterSuppliesSchema.shape.revision, background: BackgroundSchema }),
   z.object({ kind: z.literal("choose-arcanum"), revision: CharacterSuppliesSchema.shape.revision, spell: SpellKeySchema }),
   z.object({ kind: z.literal("fiend-patron"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("invocation"), revision: CharacterSuppliesSchema.shape.revision,
+    invocation: InvocationSchema, replace: InvocationSchema.optional() }),
   z.object({ kind: z.literal("fiend-resistance"), revision: CharacterSuppliesSchema.shape.revision, damageType: DamageTypeSchema }),
   z.object({ kind: z.literal("recover-ammunition"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("trade"), revision: CharacterSuppliesSchema.shape.revision,

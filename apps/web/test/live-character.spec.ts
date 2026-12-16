@@ -1759,6 +1759,34 @@ test("a saved Search lets the player keep inspiration without refunding the acti
   expect(after.combatants.find(actor => actor.kind === "pc")!.inspiration?.sides).toBe(6);
 });
 
+test("a level 3 warlock learns two invocations and sees the extended spell range after reload", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A mountain temple", tone: "heroic", levelRange: { min: 3, max: 3 } },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Ada" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  await json(await request.post("/api/table/characters", { headers, data: { name: "Ada", className: "warlock", ancestry: "Human" } }));
+  await json(await request.patch("/api/table/session", { headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" } }));
+  await openTable(page, player);
+  await page.getByRole("tab", { name: "Character" }).click();
+  await page.getByText("Inventory, supplies and short rest", { exact: true }).click();
+  await page.getByText("Warlock · Patron and invocations", { exact: true }).click();
+  for (const name of ["Agonizing Blast", "Eldritch Spear"]) {
+    const button = page.getByRole("button", { name: `Learn ${name}` });
+    await button.click();
+    await expect(button).toBeHidden();
+  }
+  await expect(page.getByText("Eldritch Invocations · 2/2")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Learn Beguiling Influence" })).toHaveCount(0);
+  await page.reload();
+  await page.getByRole("tab", { name: "Character" }).click();
+  const sheet = page.locator(".sheet");
+  await sheet.getByRole("button", { name: "About Eldritch Blast", exact: true }).click();
+  await expect(sheet.getByText(/Range: 300 feet/)).toBeVisible();
+});
+
 test("a warlock can keep inspiration for the last beam and spend it after reloading", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "warlock", combat => {
     const hero = combat.combatants.find(actor => actor.kind === "pc")!;

@@ -243,6 +243,7 @@ import {
   spellTargetCount,
   spellTemporaryHpExpression,
   spellRangeFeet,
+  spellForCaster,
   spellUsesZones,
   spellcastingModifier,
   spendSpellSlot,
@@ -1844,7 +1845,7 @@ export function buildTools(
              return fail("Wish duplicates a supported combat spell of 8th level or lower using a ninth-level slot.");
            }
            const spellKey = wishDuplicate ?? castKey;
-           const spell = SPELLS[spellKey];
+           const spell = spellForCaster(character, SPELLS[spellKey]);
             const castSpell = SPELLS[castKey];
             const readyTrigger = options?.readySpell?.trigger;
             const readyDistance = options?.readySpell?.enemyTurnWithinFeet;

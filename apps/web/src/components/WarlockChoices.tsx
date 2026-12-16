@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { characterSupplies, DamageTypeSchema, type Character, type SpellKey, type UseSuppliesInput } from "@dnd/shared";
-import { arcanumOptions, mysticArcanumSpells, SPELLS } from "@dnd/rules-engine";
+import { characterSupplies, DamageTypeSchema, InvocationSchema, type Character, type Invocation, type SpellKey, type UseSuppliesInput } from "@dnd/shared";
+import { arcanumOptions, characterSpells, INVOCATIONS, invocationLimit, mysticArcanumSpells, SPELLS } from "@dnd/rules-engine";
 
 export default function WarlockChoices({ character, disabled, onUse }: {
   character: Character; disabled: boolean; onUse: (input: UseSuppliesInput) => void;
@@ -10,8 +10,35 @@ export default function WarlockChoices({ character, disabled, onUse }: {
   const { revision, fiendPatron, fiendResistance, resistanceChosen } = supplies;
   const [damageType, setDamageType] = useState(fiendResistance ?? "fire" as const);
   const ranks = mysticArcanumSpells(character);
+  const [replacement, setReplacement] = useState<Invocation>();
+  const limit = invocationLimit(character.level);
+  const known = supplies.invocations?.known ?? [];
+  const canReplace = supplies.invocations && supplies.invocations.trainedAt < character.level && known.length < InvocationSchema.options.length;
+  const replace = canReplace && replacement && known.includes(replacement) ? replacement : undefined;
+  const blast = characterSpells(character).some(spell => spell.key === "eldritch_blast");
   return <details className="sheet-supplies">
-    <summary>Warlock · Patron and Mystic Arcanum</summary>
+    <summary>Warlock · Patron{limit > 0 && " and invocations"}{ranks.length > 0 && " · Mystic Arcanum"}</summary>
+    {limit > 0 && <fieldset disabled={disabled || !character.hp} className="combat-action-fields">
+      <legend>Eldritch Invocations · {known.length}/{limit}</legend>
+      {canReplace && <label className="field">Level-up replacement
+        <select value={replace ?? ""} onChange={event => setReplacement(InvocationSchema.safeParse(event.target.value).data)}>
+          <option value="">Keep known invocations</option>
+          {known.map(key => <option key={key} value={key}>Replace {INVOCATIONS[key].name}</option>)}
+        </select>
+      </label>}
+      {InvocationSchema.options.map(key => {
+        const info = INVOCATIONS[key];
+        const needsBlast = key !== "beguiling_influence" && !blast;
+        return <div key={key}>
+          <p className="small"><strong>{info.name}{known.includes(key) && " · learned"}</strong> — {info.description}</p>
+          {needsBlast && <p className="small">Learn Eldritch Blast first.</p>}
+          {!known.includes(key) && (known.length < limit || replace) && <button type="button" className="ghost-button"
+            disabled={needsBlast} onClick={() => onUse({ kind: "invocation", revision, invocation: key, replace })}>
+            {replace ? `Replace ${INVOCATIONS[replace].name} with` : "Learn"} {info.name}
+          </button>}
+        </div>;
+      })}
+    </fieldset>}
     <fieldset disabled={disabled || !character.hp} className="combat-action-fields">
       <legend>{fiendPatron ? "The Fiend" : "Otherworldly patron"}</legend>
       <p className="small">The Fiend adds ten spells to your class list as you level. Dark One’s Blessing grants temporary HP

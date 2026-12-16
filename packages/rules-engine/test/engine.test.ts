@@ -1772,6 +1772,47 @@ describe("Mystic Arcanum and Eldritch Master", () => {
     expect(useSupplies(rested, { ...input, revision: rested.supplies!.revision, spell: "eyebite" }).ok).toBe(false);
   });
 
+  it("grants only missing social skills and allows one invocation replacement after leveling", () => {
+    const hero = { ...character, ...createCharacterDraft({ name: "Vale", className: "warlock", ancestry: "Human", level: 2 }) };
+    const learn = { kind: "invocation", revision: 0, invocation: "beguiling_influence" } as const;
+    expect(useSupplies({ ...hero, level: 1 }, learn).ok).toBe(false);
+    expect(useSupplies({ ...hero, className: "bard" }, learn).ok).toBe(false);
+    const social = useSupplies(hero, learn);
+    if (!social.ok) throw Error(social.error);
+    expect(skillCheckModifier(social.target, "persuasion")).toBe(skillCheckModifier(hero, "persuasion") + 2);
+    expect(skillCheckModifier(social.target, "deception")).toBe(skillCheckModifier(hero, "deception"));
+    const swap = { ...learn, revision: 1, invocation: "agonizing_blast", replace: "beguiling_influence" } as const;
+    expect(useSupplies(social.target, swap).ok).toBe(false);
+    const changed = useSupplies({ ...social.target, level: 3 }, swap);
+    if (!changed.ok) throw Error(changed.error);
+    expect(changed.target.skills).toEqual(hero.skills);
+    expect(useSupplies(changed.target, { ...learn, revision: 2, replace: "agonizing_blast" }).ok).toBe(false);
+    expect(learnSpells(changed.target, ["hellish_rebuke"], ["poison_spray"]).ok).toBe(false);
+    expect(useSupplies({ ...hero, cantrips: ["poison_spray"] }, { ...learn, invocation: "eldritch_spear" }).ok).toBe(false);
+  });
+
+  it("extends only the trained caster's blast and adds Charisma once even on critical hits", () => {
+    const hero = { ...character, ...createCharacterDraft({ name: "Vale", className: "warlock", ancestry: "Human", level: 3 }) };
+    hero.abilities.cha = 16;
+    const first = useSupplies(hero, { kind: "invocation", revision: 0, invocation: "agonizing_blast" });
+    if (!first.ok) throw Error(first.error);
+    const second = useSupplies(first.target, { kind: "invocation", revision: 1, invocation: "eldritch_spear" });
+    if (!second.ok) throw Error(second.error);
+    const social = { kind: "invocation", revision: 2, invocation: "beguiling_influence" } as const;
+    expect(useSupplies(second.target, social).ok).toBe(false);
+    expect(useSupplies({ ...second.target, level: 5 }, social).ok).toBe(true);
+    const layout = encounterLayout("open-approach");
+    const cast = (caster: Character, feet: number) => {
+      const combat = startCombat({ characters: [caster], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0),
+        layout: { ...layout, paths: layout.paths.map(path => path.to === "enemy" ? { ...path, feet: feet - 20 } : path) } });
+      return resolveSpellGroup(combat, caster, SPELLS.eldritch_blast, 0, [combat.combatants[1].id], () => 0, false, seq(0.99, 0, 0));
+    };
+    expect(cast(first.target, 125).ok).toBe(false);
+    expect(cast(second.target, 300)).toMatchObject({ ok: true, targets: [{ damage: 5, attack: { critical: true } }] });
+    expect(cast(second.target, 305).ok).toBe(false);
+    expect(SPELLS.eldritch_blast).toMatchObject({ range: "120 feet", damage: "1d10" });
+  });
+
   it("applies Fiend spells, resistance and nonstacking temporary HP across encounters", () => {
     const patron = useSupplies(warlock, { kind: "fiend-patron", revision: 0 });
     if (!patron.ok) throw Error(patron.error);

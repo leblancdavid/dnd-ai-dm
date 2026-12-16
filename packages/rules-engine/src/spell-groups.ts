@@ -15,7 +15,7 @@ import { defaultRng, resolveRolledAttack, rollD20, savingThrow, type D20Result, 
 import { encounterCoverBonus, encounterEffectDistance, isSilenced } from "./encounter-layout";
 import {
   spellAttackBonus, spellcastingModifier, spellDamageExpression, spellDamageRoll, spellDartRolls, spellHealingRoll,
-  spellRangeFeet, spellSaveDC, spellTargetCount, SPELLS, type Spell,
+  spellForCaster, spellRangeFeet, spellSaveDC, spellTargetCount, SPELLS, type Spell,
 } from "./spells";
 import { revealCombatant } from "./stealth";
 import { combatConditions, reconcileSpellConditions } from "./spell-conditions";
@@ -55,7 +55,7 @@ export function validateSpellGroupTargets(
   }
   if (!spell.areaRadiusFeet && zoneId !== undefined) return `${spell.name} does not target a zone.`;
   const area = zoneId === undefined ? undefined : new Set(spellAreaTargets(state, zoneId, spell).map(({ id }) => id));
-  const range = spellRangeFeet(spell);
+  const range = spellRangeFeet(spellForCaster(caster, spell));
   if (range === null) return "This spell has no supported range.";
   const primary = spell.group.kind === "chain" ? state.combatants.find(({ id }) => id === targetIds[0]) : undefined;
   const secondary = primary ? new Set(spellChainSecondaryTargets(state, spell, primary).map(({ id }) => id)) : undefined;
@@ -115,7 +115,7 @@ export function resolveSpellRays(
   rng: Rng = defaultRng, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
   resumed?: { attack: D20Result; uncannyDodge: boolean } | { attack: D20Result; beforeDefense: true },
 ) {
-  const spell = SPELLS[cast.spell];
+  const spell = spellForCaster(caster, SPELLS[cast.spell]);
   const damage = spellDamageExpression(spell, caster.level, cast.slotLevel)!;
   const bonus = spellAttackBonus(caster, spell)!;
   const targets: TargetResult[] = [];

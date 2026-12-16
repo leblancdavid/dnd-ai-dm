@@ -4,6 +4,8 @@ import {
   SPELLS,
   cantripLimit,
   cantripOptions,
+  blastInvocationActive,
+  spellForCaster,
   characterSpells,
   prepareCapFor,
   preparationMinutes,
@@ -35,7 +37,8 @@ export default function PreparedSpellsPanel({
   const domain = domainSpellsFor(character);
   const cap = prepareCapFor(character);
   const cantripCap = cantripLimit(character.className, character.level);
-  const availableCantrips = cantripOptions(character.className, character.lineage);
+  const availableCantrips = cantripOptions(character.className, character.lineage).map(spell => spellForCaster(character, spell));
+  const requiresBlast = blastInvocationActive(character);
   const cantrips = characterSpells(character).filter(({ key, level }) =>
     level === 0 && availableCantrips.some((spell) => spell.key === key));
   const cantripKeys = cantrips.map(({ key }) => key).join(",");
@@ -75,7 +78,7 @@ export default function PreparedSpellsPanel({
   useEffect(() => {
     setSelectedCantrips(cantrips.map(({ key }) => key));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [character.id, cantripKeys]);
+  }, [character.id, cantripKeys, requiresBlast]);
 
   const toggle = (key: SpellKey) => {
     setSelected((current) =>
@@ -155,6 +158,7 @@ export default function PreparedSpellsPanel({
                 <div key={spell.key} className={`prepared-option${checked ? " chosen" : ""}`}>
                   <label>
                     <input type="checkbox" checked={checked} disabled={character.cantrips && cantrips.some(({ key }) => key === spell.key)
+                      || (spell.key === "eldritch_blast" && requiresBlast)
                       || (!checked && selectedCantrips.length >= cantripCap)}
                       onChange={() => setSelectedCantrips((current) => checked
                         ? current.filter((key) => key !== spell.key) : [...current, spell.key])} />

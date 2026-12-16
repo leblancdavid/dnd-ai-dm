@@ -6,6 +6,7 @@ import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
 import { relieveHeroExhaustion } from "./exhaustion";
 import { isDevotion, isOpenHand } from "./martial";
+import { chooseInvocation } from "./invocations";
 import { recoverableAmmunition, trade } from "./market";
 import { ancestryTrainingOptions, characterTraining, classToolOptions } from "./skills";
 import { BackgroundSchema, ItemInventorySchema } from "@dnd/shared";
@@ -153,6 +154,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     return { ok: true as const, target: { ...character, supplies: next }, roll: null,
       action: `chooses ${spell.name} as a level ${spell.level} Mystic Arcanum` };
   }
+  if (input.kind === "invocation") return chooseInvocation(character, next, input.invocation, input.replace);
   if (input.kind === "fiend-patron") {
     if (character.className !== "warlock" || supplies.fiendPatron) return { ok: false as const, error: "Only an unpledged warlock may choose a patron." };
     next.fiendPatron = true;
