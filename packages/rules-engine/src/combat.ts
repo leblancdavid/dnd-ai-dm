@@ -31,6 +31,7 @@ import { initiativeBonusFor, meetsFeatPrerequisite, passiveSkillScore } from "./
 import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, kiRemaining, rageUses, weaponAttacksPerAction } from "./class-features";
 import { controlCheckDisadvantage, controlSaveDisadvantage, curseSpellDamage, diseaseAttackDisadvantage, escapeMaze, resolveControlTurn } from "./combat-control";
 import { partySide, reconcileCombatSummons } from "./summoning";
+import { nimbusSpellAdvantage } from "./paladin";
 import { battlefieldSaves, canDualWield, canUseMartialArts, characterWeapon, weaponForEquipment } from "./character";
 import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
@@ -55,6 +56,7 @@ import {
   encounterMovementDistance,
   encounterSightDistance,
   encounterIllumination,
+  nimbusSource,
   encounterSpeed,
   effectiveSpeed,
   canSeeCombatant,
@@ -1102,16 +1104,19 @@ function expireTimedEffects(target: Combatant, sourceId: string, round: number, 
     effect.sourceId !== sourceId || effect.expiresRound > round) : target.openHandBlocks;
   const emptyBodyExpiresRound = !turnEnded && target.id === sourceId && (target.emptyBodyExpiresRound ?? Infinity) <= round
     ? undefined : target.emptyBodyExpiresRound;
+  const endSense = turnEnded && target.id === sourceId && !!target.divineSenseEndsRound && target.divineSenseEndsRound <= round;
+  const endNimbus = !turnEnded && target.id === sourceId && !!target.holyNimbusExpiresRound && target.holyNimbusExpiresRound <= round;
   if (remaining?.length === target.timedEffects?.length && ailments?.length === target.monsterAilments?.length &&
     blocks?.length === target.openHandBlocks?.length && stuns?.length === target.kiStuns?.length &&
-    emptyBodyExpiresRound === target.emptyBodyExpiresRound) return target;
+    !endSense && !endNimbus && emptyBodyExpiresRound === target.emptyBodyExpiresRound) return target;
   const conditions = target.conditions.includes("blink ethereal") && !remaining?.some(({ spell }) => spell === "blink")
     ? target.conditions.filter((value) => value !== "blink ethereal") : target.conditions;
   return { ...target, conditions, timedEffects: remaining?.length ? remaining : undefined, monsterAilments: ailments?.length ? ailments : undefined,
+    ...(endSense && { divineSenseEndsRound: undefined }), ...(endNimbus && { holyNimbusExpiresRound: undefined }),
     kiStuns: stuns?.length ? stuns : undefined, openHandBlocks: blocks?.length ? blocks : undefined, emptyBodyExpiresRound };
 }
 
-function beginTurn(state: CombatState, turnIndex: number, round = state.round, rng: Rng = defaultRng): CombatState {
+function beginTurn(state: CombatState, turnIndex: number, round = state.round, rng: Rng = defaultRng, events?: AreaEvent[]): CombatState {
   const actor = state.combatants[turnIndex];
   const expires = actor?.concentration && actor.concentration.spell !== "true_polymorph" && (actor.concentration.spell === "true_strike"
     ? actor.concentration.expiresRound < round : actor.concentration.expiresRound <= round);
@@ -1223,6 +1228,18 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
     else if (!suppressed && (current.hp > 0 || stats?.regeneration)) current = heal(current, regeneration);
     if (current.hp === 0 && stats?.regeneration) current = killCombatant(current);
     ready.combatants = ready.combatants.map((actor, index) => index === turnIndex ? current : actor);
+  }
+  const nimbus = current && current.hp > 0 && !partySide(current) && !sphereAround(ready, current) &&
+    nimbusSource(ready, current.zoneId);
+  if (nimbus) {
+    const hit = resolveCombatDamage(current, 10, false, rng, "radiant", ready);
+    const name = current.hiding ? "A hidden foe" : current.name;
+    events?.push({ spell: "holy_nimbus", sourceId: nimbus.id, targetId: current.id, name, damage: hit.damage,
+      summary: `${name} takes ${hit.damage} radiant damage from Holy Nimbus.` });
+    current = hit.target;
+    ready.combatants = ready.combatants.map((entry, index) => index === turnIndex ? current :
+      entry.id === nimbus.id && hit.damage > 0 ? breakSanctuary(entry) : entry);
+    if (current.hp <= 0) return updateHiding(updateGrapples(reconcileSpellConditions(ready)));
   }
   const renewed = current?.heroism?.length ? {
     ...ready, combatants: ready.combatants.map((target) => target.id === current.id ? renewHeroism(target) : target),
@@ -1453,9 +1470,9 @@ function startNextTurn(
   }
 
   const returning = combatants[index]?.conditions.includes("blink ethereal") ? combatants[index] : undefined;
-  let next = beginTurn({ ...state, combatants, difficultAreas: difficultAreas?.length ? difficultAreas : undefined }, index, round, rng);
   const returns: AreaEvent[] = returning ? [{ spell: "blink", targetId: returning.id, name: returning.name,
     summary: `${returning.name} returns from the Ethereal Plane.` }] : [];
+  let next = beginTurn({ ...state, combatants, difficultAreas: difficultAreas?.length ? difficultAreas : undefined }, index, round, rng, returns);
   const starter = currentCombatant(next);
   if (starter) next = driftSpellClouds(next, starter);
   const dawn = battlefieldTurnPulse(next, starter, "start", rng, heroSaveModifier);
@@ -2481,7 +2498,8 @@ function resolveGreaseSave(
   const modifier = target.kind === "monster" ? monsterStats(target)?.saves?.dex ?? abilityModifier(monsterStats(target)?.dex ?? 10)
     : saveModifier?.(target, "dex") ?? 0;
   const roll = automaticallyFailsCombatSave(target, "dex") ? null : combatSavingThrow(state, target, {
-    ability: "dex", dc: area.dc, modifier: modifier + auraOfProtectionBonus(state, target), mode: combatSaveMode(target, "dex", "spell"),
+    ability: "dex", dc: area.dc, modifier: modifier + auraOfProtectionBonus(state, target), mode: combatSaveMode(target, "dex", "spell",
+      false, undefined, true, nimbusSpellAdvantage(target, state.combatants.find(actor => actor.id === area.sourceId))),
     rng, lucky: hasHalflingLuck(target.lineage),
   });
   const { target: checked, save, success, legendaryResistance } = useLegendaryResistance(target, roll);
@@ -2528,7 +2546,7 @@ function resolveSpellArea(
       target, modifier,
       save: automaticallyFailsCombatSave(target, ability) ? null
         : combatSavingThrow(state, target, { modifier: modifier + cover + auraOfProtectionBonus(state, target),
-           ability, dc, mode: damageSaveMode(target, ability, damageType, true, disadvantage), rng, lucky: hasHalflingLuck(target.lineage) }),
+           ability, dc, mode: damageSaveMode(target, ability, damageType, true, disadvantage, actor), rng, lucky: hasHalflingLuck(target.lineage) }),
     };
   });
   const updated = new Map<string, Combatant>();
@@ -2651,9 +2669,11 @@ export function combatSaveMode(
   return advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
 }
 
-export function damageSaveMode(target: Combatant | null, ability: Ability, type: DamageType | undefined, magical = false, disadvantage = false): RollMode {
+export function damageSaveMode(target: Combatant | null, ability: Ability, type: DamageType | undefined, magical = false, disadvantage = false,
+  spellCaster?: Combatant): RollMode {
   const poison = type === "poison" && target?.lineage?.key === "hill_dwarf";
-  return combatSaveMode(target, ability, poison ? "poison" : magical ? "spell" : undefined, disadvantage, undefined, magical);
+  return combatSaveMode(target, ability, poison ? "poison" : magical ? "spell" : undefined, disadvantage, undefined, magical,
+    magical && nimbusSpellAdvantage(target, spellCaster));
 }
 
 export function applySpellCondition(target: Combatant, effect: SpellCondition): Combatant {
@@ -2703,7 +2723,8 @@ export function resolveConditionSpell(
     const saves = ability && !(spell.key === "enlarge_reduce" && target.kind === caster.kind);
     const rolled = !saves || saveModifier === undefined || immune || hpLimit !== undefined || automaticallyFailsCombatSave(target, ability) ? null :
       combatSavingThrow(ready, target, { modifier: saveModifier + auraOfProtectionBonus(ready, target),
-         ability, dc, mode: combatSaveMode(target, ability, "spell", false, saveCondition), rng, lucky: hasHalflingLuck(target.lineage) });
+         ability, dc, mode: combatSaveMode(target, ability, "spell", false, saveCondition, true, nimbusSpellAdvantage(target, caster)),
+         rng, lucky: hasHalflingLuck(target.lineage) });
     const resisted = saves && !immune && hpLimit === undefined ? useLegendaryResistance(target, rolled) : undefined;
     const save = resisted?.save ?? rolled;
     const applied = !immune && !overLimit && !resisted?.success;
@@ -3773,7 +3794,7 @@ function chooseMonsterAction(
         const ability = spell.saveAbility;
         const saveChance = !ability || spell.condition.startingHpLimit !== undefined || automaticallyFailsCombatSave(target, ability)
           ? 0 : d20SuccessChance(casting.dc - (heroSaveModifier?.(target, ability) ?? 0) - auraOfProtectionBonus(state, target),
-            combatSaveMode(target, ability, "spell", false, condition));
+            combatSaveMode(target, ability, "spell", false, condition, true, nimbusSpellAdvantage(target, monster)));
         const score = (1 - saveChance) * (tactics.control * value + (target.concentration ? tactics.concentration : 0));
         if (score > (best?.score ?? 0)) best = { target, cast, score };
         continue;
@@ -3788,7 +3809,7 @@ function chooseMonsterAction(
         for (const affected of area) {
           const modifier = breathSaveModifier(state, center, affected, ability, heroSaveModifier);
           const saved = automaticallyFailsCombatSave(affected, ability) ? 0 :
-            d20SuccessChance(casting.dc - modifier, combatSaveMode(affected, ability, "spell"));
+            d20SuccessChance(casting.dc - modifier, damageSaveMode(affected, ability, spell.damageType, true, false, monster));
           const full = parts.reduce((total, { expression, type }) =>
             total + damageAfterResistance(affected, averageMonsterDamage(expression, difficulty), type, state), 0);
           const expected = full * (1 - saved * (spell.halfOnSave ? 0.5 : 1));
@@ -3822,7 +3843,7 @@ function chooseMonsterAction(
         const ability = spell.saveAbility;
         const modifier = monsterSpellSaveModifier(state, monster, target, spell, ability, heroSaveModifier);
         const saveChance = automaticallyFailsCombatSave(target, ability) ? 0 :
-          d20SuccessChance(casting.dc - modifier, combatSaveMode(target, ability, "spell"));
+          d20SuccessChance(casting.dc - modifier, damageSaveMode(target, ability, spell.damageType, true, false, monster));
         const half = spell.halfOnSave
           ? damageValue(target, damageAfterResistance(target, Math.floor(damage / 2), spell.damageType, state), tactics) : 0;
         score = (1 - saveChance) * full + saveChance * half;
@@ -4378,7 +4399,7 @@ function resolveMonsterSpell(
     if (!damageRoll) return null;
     const rolledSave = automaticallyFailsCombatSave(target, ability) ? null : combatSavingThrow(state, target, {
       modifier: monsterSpellSaveModifier(state, caster, target, spell, ability, heroSaveModifier),
-      ability, dc: casting.dc, mode: damageSaveMode(target, ability, spell.damageType, true), rng, lucky: hasHalflingLuck(target.lineage),
+      ability, dc: casting.dc, mode: damageSaveMode(target, ability, spell.damageType, true, false, caster), rng, lucky: hasHalflingLuck(target.lineage),
     });
     const resisted = useLegendaryResistance(target, rolledSave,
       spell.key === "vicious_mockery" || damageAfterResistance(target, damageRoll.total, spell.damageType, state) > 0);

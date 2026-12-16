@@ -211,6 +211,7 @@ import {
   resolveManeuver,
   resolveTurnUndead,
   resolveTurnUnholy, resolveSacredWeapon,
+  activatePaladinAura,
   assumeWildShape,
   revertWildShape,
   wildShapeStats,
@@ -548,7 +549,7 @@ function broadcast(campaignId: string, event: TableEvent | ((client: ClientConne
       if (frame.type === "message" && !canReadMessage(client.playerId, client.role, frame.message.privateTo)) continue;
       if (client.role !== "dm") {
         if (frame.type === "state") frame = { ...frame, combat: playerCombat(frame.combat,
-          frame.combat?.travel?.length || frame.combat?.combatants.some(f => f.hiding)
+          frame.combat?.travel?.length || frame.combat?.combatants.some(f => f.hiding || f.divineSenseEndsRound)
             ? getPlayerById(client.playerId)?.characterId ?? null : undefined) };
         if (frame.type === "message") frame = { ...frame, message: playerMessage(frame.message) };
         if (frame.type === "tool-call" && frame.name === "spawn_monster") frame = { ...frame, input: {} };
@@ -6121,6 +6122,14 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ...dmMessage(campaignId, `${actor.name} uses Breath Weapon. ${effects.join(" ")}`),
         toolEvents: [{ name: "breath-weapon", input, result: { damageRoll: result.damageRoll, dc: result.dc, targets: result.affected } }],
       };
+    } else if (input.kind === "divine-sense" || input.kind === "holy-nimbus") {
+      const result = activatePaladinAura(combat, character, input.kind);
+      if (!result.ok) return { error: result.error };
+      updateCharacter(result.character);
+      outcomeState = result.state;
+      persistCombat(campaignId, outcomeState);
+      message = dmMessage(campaignId, input.kind === "divine-sense" ? `${actor.name} uses Divine Sense.`
+        : `${actor.name} radiates sunlight with Holy Nimbus.`);
     } else if (input.kind === "sacred-weapon" || input.kind === "end-sacred-weapon") {
       const result = resolveSacredWeapon(combat, character, input.kind === "sacred-weapon" ? input.offhand : null);
       if (!result.ok) return { error: result.error };

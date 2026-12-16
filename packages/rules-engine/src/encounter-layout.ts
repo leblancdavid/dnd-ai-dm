@@ -171,14 +171,21 @@ export function encounterLayout(preset: EncounterPreset): EncounterLayout {
   };
 }
 
+export function nimbusSource(state: CombatState, zoneId?: string) {
+  if (!state.active || (zoneId && zoneDarkness(state, zoneId) === "magical") || antimagicAt(state, zoneId)) return;
+  return state.combatants.find(source => source.holyNimbusExpiresRound && !source.withdrawn &&
+    !source.conditions.includes("blink ethereal") && !combatConditions(source).includes("banished") &&
+    !antimagicAt(state, source.zoneId) && (encounterEffectDistance(state, source, { zoneId }) ?? 0) <= 30);
+}
+
 export function suffersSunlightSensitivity(state: CombatState, actor: Combatant): boolean {
   const { layout } = state;
   const target = actor.zoneId;
-  return Boolean(monsterStats(actor)?.sunlightSensitivity && layout && target &&
+  return Boolean(monsterStats(actor)?.sunlightSensitivity && (nimbusSource(state, target) || layout && target &&
     (layout.zones.some(({ id, sunlight, darkness }) => id === target && sunlight && !darkness) ||
       state.combatants.some((source) => source.zoneId && source.hp > 0 && !source.conditions.includes("blink ethereal") &&
         source.concentration?.spell === "sunbeam" &&
-        source.concentration.expiresRound > state.round && zoneDistance(layout, source.zoneId, target, true) <= 30)));
+        source.concentration.expiresRound > state.round && zoneDistance(layout, source.zoneId, target, true) <= 30))));
 }
 
 function adjacentPaths(layout: EncounterLayout, zoneId: string, clearPath = false) {
@@ -478,6 +485,12 @@ export function encounterIllumination(state: CombatState, zoneId: string): "brig
     const sunbeam = actor.concentration?.spell === "sunbeam" && actor.concentration.expiresRound > state.round;
     const light = actor.lightSpell;
     const sacred = actor.sacredWeapon && !actor.antimagicSuppressed && actor.hp > 0;
+    if (actor.holyNimbusExpiresRound && !actor.withdrawn && !combatConditions(actor).includes("banished") &&
+      !antimagicAt(state, actor.zoneId) && !antimagicAt(state, zoneId)) {
+      const distance = encounterEffectDistance(state, actor, { zoneId });
+      if (distance !== null && distance <= 30) return "bright";
+      dim ||= distance !== null && distance <= 60;
+    }
     const bearer = light && light.expiresRound > state.round ? state.combatants.find(({ id }) => id === light.targetId) : undefined;
      if (actor.zoneId && !actor.withdrawn && actor.hp > 0 && combatConditions(actor).includes("outlined")) {
        dim ||= zoneDistance(layout, actor.zoneId, zoneId, true) <= 10;

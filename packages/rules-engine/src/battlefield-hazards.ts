@@ -13,6 +13,7 @@ import { SPELLS, spellDamageRoll } from "./spells";
 import { revertWildShape } from "./wild-shape";
 import { globeBlocks, reconcileDefensiveMagic, sphereAround } from "./defensive-magic";
 import { landCreature } from "./spell-reactions";
+import { nimbusSpellAdvantage } from "./paladin";
 
 type Trigger = "cast" | "entry" | "start" | "end";
 export function stormPhase(state: CombatState, area: SpellArea) {
@@ -45,7 +46,7 @@ const gasHazards = new Set<SpellArea["spell"]>(["cloudkill", "incendiary_cloud",
 
 export type HeroAreaSave = (target: Combatant, ability: Ability) => number;
 export type AreaEvent = {
-  spell: SpellArea["spell"] | "phantasmal_killer" | "weird" | "blink" | "prismatic_spray" | "acid_arrow";
+  spell: SpellArea["spell"] | "phantasmal_killer" | "weird" | "blink" | "prismatic_spray" | "acid_arrow" | "holy_nimbus";
   sourceId?: string;
   targetId: string;
   name: string;
@@ -65,7 +66,8 @@ export function areaContains(area: SpellArea, target: Combatant): boolean {
 }
 
 export function saveAgainstArea(state: CombatState, target: Combatant, ability: Ability, dc: number, rng: Rng,
-  heroSave?: HeroAreaSave, mode = combatSaveMode(target, ability, "spell")) {
+  sourceId: string, heroSave?: HeroAreaSave, mode = combatSaveMode(target, ability, "spell", false, undefined, true,
+    nimbusSpellAdvantage(target, state.combatants.find(actor => actor.id === sourceId)))) {
   const stats = monsterStats(target);
   const base = ability === "dex" || ability === "con" || ability === "wis" ? target.battlefieldSaves?.[ability] : undefined;
   const modifier = target.kind === "pc" ? heroSave?.(target, ability) ?? base ?? 0
@@ -83,13 +85,13 @@ function resolveSleet(state: CombatState, target: Combatant, area: SpellArea, tr
   const summary: string[] = [];
   let save: AreaEvent["save"];
   if (trigger !== "cast" && !target.conditions.includes("prone") && !monsterStats(target)?.conditionImmunities?.includes("prone")) {
-    const footing = saveAgainstArea(state, updated, "dex", area.dc, rng, heroSave);
+    const footing = saveAgainstArea(state, updated, "dex", area.dc, rng, area.sourceId, heroSave);
     save = footing.save;
     updated = footing.success ? footing.target : { ...footing.target, conditions: [...footing.target.conditions, "prone"] };
     summary.push(footing.success ? "keeps their footing" : "falls prone");
   }
   if (updated.concentration) {
-    const focus = saveAgainstArea(state, updated, "con", area.dc, rng, heroSave);
+    const focus = saveAgainstArea(state, updated, "con", area.dc, rng, area.sourceId, heroSave);
     save ??= focus.save;
     updated = focus.success ? focus.target : { ...focus.target, concentration: undefined };
     summary.push(focus.success ? "keeps concentration" : "loses concentration");
@@ -120,9 +122,10 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
   const alreadyBound = area.spell === "black_tentacles" && target.spellConditions?.some(({ spell, concentrationId }) =>
     spell === area.spell && concentrationId === area.concentrationId);
   const automatic = (area.spell === "wall_of_fire" && trigger !== "cast") || (alreadyBound && trigger === "start");
-  const mode = area.spell === "stinking_cloud" ? combatSaveMode(target, "con", "poison", false, "poisoned", true)
-    : damageSaveMode(target, ability, damageType, true, shapechanged);
-  const resisted = automatic ? { target, save: undefined, success: false } : saveAgainstArea(state, target, ability, area.dc, rng, heroSave, mode);
+  const caster = state.combatants.find(actor => actor.id === area.sourceId);
+  const mode = area.spell === "stinking_cloud" ? combatSaveMode(target, "con", "poison", false, "poisoned", true, nimbusSpellAdvantage(target, caster))
+    : damageSaveMode(target, ability, damageType, true, shapechanged, caster);
+  const resisted = automatic ? { target, save: undefined, success: false } : saveAgainstArea(state, target, ability, area.dc, rng, area.sourceId, heroSave, mode);
   let updated = resisted.target;
   let retching = false;
   const damageRoll = spellDamageRoll(spell, 1, area.slotLevel, rng) ?? undefined;
@@ -187,7 +190,7 @@ function specialHazard(state: CombatState, target: Combatant, area: SpellArea, t
   if (area.spell === "earthquake") {
     if (airborne(target)) return null;
     if (target.concentration && target.concentration.id !== area.concentrationId) {
-      const focus = saveAgainstArea(state, target, "con", dc, rng, heroSave);
+      const focus = saveAgainstArea(state, target, "con", dc, rng, area.sourceId, heroSave);
       save = focus.save;
       updated = focus.success ? focus.target : { ...focus.target, concentration: undefined };
     }
@@ -195,7 +198,9 @@ function specialHazard(state: CombatState, target: Combatant, area: SpellArea, t
       if (updated.concentration === target.concentration) return null;
       outcome = "loses concentration";
     } else {
-      const dex = saveAgainstArea(state, updated, "dex", dc, rng, heroSave, combatSaveMode(updated, "dex", "prone", false, "prone", true));
+      const dex = saveAgainstArea(state, updated, "dex", dc, rng, area.sourceId, heroSave,
+        combatSaveMode(updated, "dex", "prone", false, "prone", true,
+          nimbusSpellAdvantage(updated, state.combatants.find(actor => actor.id === area.sourceId))));
       save = dex.save;
       updated = dex.success || monsterStats(updated)?.conditionImmunities?.includes("prone") ? dex.target :
         { ...dex.target, conditions: [...new Set([...dex.target.conditions, "prone"])] };
@@ -204,7 +209,7 @@ function specialHazard(state: CombatState, target: Combatant, area: SpellArea, t
   } else if (area.spell === "reverse_gravity") {
     if (airborne(target) || !area.concentrationId) return null;
     if (area.anchorIds?.includes(target.id)) {
-      const grab = saveAgainstArea(state, target, "dex", dc, rng, heroSave);
+      const grab = saveAgainstArea(state, target, "dex", dc, rng, area.sourceId, heroSave);
       updated = grab.target;
       save = grab.save;
       if (grab.success) return { updated, retching: false, event: { spell: area.spell, targetId: target.id, name: target.name,
@@ -221,7 +226,7 @@ function specialHazard(state: CombatState, target: Combatant, area: SpellArea, t
   } else if (area.spell === "wall_of_ice") {
     if (trigger !== "cast" && (!target.zoneId || area.panelDamage?.[target.zoneId] !== 30)) return null;
     const ability = trigger === "cast" ? "dex" : "con";
-    const check = saveAgainstArea(state, target, ability, dc, rng, heroSave);
+    const check = saveAgainstArea(state, target, ability, dc, rng, area.sourceId, heroSave);
     const dice = trigger === "cast" ? 10 + 2 * (area.slotLevel - 6) : 5 + area.slotLevel - 6;
     const hit = resolveCombatDamage(check.target, damageForSavingThrow(check.target, ability, rollDice(dice, 6, 0, rng).total,
       check.success, true), false, rng, "cold", state);
@@ -233,7 +238,7 @@ function specialHazard(state: CombatState, target: Combatant, area: SpellArea, t
     const phase = stormPhase(state, area);
     if (phase === 3 && !area.lightningIds?.includes(target.id)) return null;
     const ability = phase === 1 ? "con" : phase === 3 ? "dex" : undefined;
-    const check = ability ? saveAgainstArea(state, target, ability, dc, rng, heroSave) : undefined;
+    const check = ability ? saveAgainstArea(state, target, ability, dc, rng, area.sourceId, heroSave) : undefined;
     const type = phase === 1 ? "thunder" : phase === 2 ? "acid" : phase === 3 ? "lightning" : phase === 4 ? "bludgeoning" : "cold";
     const total = rollDice(phase === 3 ? 10 : phase === 1 || phase === 4 ? 2 : 1, 6, 0, rng).total;
     const amount = ability ? damageForSavingThrow(check!.target, ability, total, check!.success, phase === 3) : total;
@@ -245,7 +250,7 @@ function specialHazard(state: CombatState, target: Combatant, area: SpellArea, t
       updated = applySpellCondition(updated, { spell: "storm_of_vengeance", condition: "deafened", sourceId: area.sourceId, expiresRound: state.round + 50 });
     }
     if (phase >= 5 && updated.concentration && damage === 0) {
-      const focus = saveAgainstArea(state, updated, "con", dc, rng, heroSave);
+      const focus = saveAgainstArea(state, updated, "con", dc, rng, area.sourceId, heroSave);
       if (!focus.success) updated = { ...focus.target, concentration: undefined };
     }
     outcome = `takes ${damage} ${type} damage`;
@@ -287,7 +292,7 @@ export function detonateBead(state: CombatState, area: SpellArea, zoneId = area.
   const events: AreaEvent[] = [];
   for (const target of next.combatants) {
     if (!target.zoneId || !zones.has(target.zoneId) || !isCombatTarget(target) || sphereAround(next, target)) continue;
-    const check = saveAgainstArea(next, target, "dex", area.dc!, rng, heroSave);
+    const check = saveAgainstArea(next, target, "dex", area.dc!, rng, area.sourceId, heroSave);
     const hit = resolveCombatDamage(check.target, damageForSavingThrow(check.target, "dex", total, check.success, true), false, rng, "fire", next);
     next = replaceActor(next, hit.target);
     events.push({ spell: area.spell, sourceId: area.sourceId, targetId: target.id, name: target.name, save: check.save, damage: hit.damage,
@@ -335,7 +340,7 @@ export function battlefieldTurnPulse(state: CombatState, actor: Combatant | null
         (spell === "prismatic_spray" || spell === "prismatic_wall") && dc !== undefined &&
         condition === "blinded" && (sourceId === actor.id || !next.combatants.some((entry) => entry.id === sourceId && entry.hp > 0 && !entry.withdrawn)));
       if (violet?.dc === undefined || (violet.expiresRound ?? Infinity) > state.round) continue;
-      const resisted = saveAgainstArea(next, target, "wis", violet.dc, rng, heroSave);
+      const resisted = saveAgainstArea(next, target, "wis", violet.dc, rng, violet.sourceId, heroSave);
       next = replaceActor(next, { ...resisted.target, spellConditions: resisted.target.spellConditions?.filter((effect) => effect !== violet),
         ...(resisted.success ? {} : { withdrawn: true, concentration: undefined }) });
       events.push({ spell: violet.spell === "prismatic_wall" ? "prismatic_wall" : "prismatic_spray", targetId: target.id, name: target.name,
@@ -364,7 +369,7 @@ export function prismaticSpray(state: CombatState, caster: Combatant, originId: 
   for (const target of state.combatants) {
     if (target.id === caster.id || !target.zoneId || !zones.has(target.zoneId) || !isCombatTarget(target) ||
       sphereAround(state, target) || globeBlocks(state, caster.zoneId, target.zoneId, 7)) continue;
-    const check = saveAgainstArea(state, target, "dex", dc, rng, heroSave);
+    const check = saveAgainstArea(state, target, "dex", dc, rng, caster.id, heroSave);
     let updated = check.target;
     const first = rollDice(1, 8, 0, rng).total;
     const rays = first === 8 ? [rollDice(1, 7, 0, rng).total, rollDice(1, 7, 0, rng).total] : [first];
@@ -409,7 +414,7 @@ function prismaticWallImpact(state: CombatState, target: Combatant, area: SpellA
     { ...target, id: "prismatic-wall", zoneId, conditions: [], spellConditions: undefined, hiding: undefined }));
   if (visible && (trigger === "start" || !options.previousZone || !near(options.previousZone)) &&
     !combatConditions(target).includes("blinded") && !monsterStats(target)?.conditionImmunities?.includes("blinded")) {
-    const check = saveAgainstArea(state, updated, "con", dc, rng, options.heroSave);
+    const check = saveAgainstArea(state, updated, "con", dc, rng, area.sourceId, options.heroSave);
     updated = check.success ? check.target : applySpellCondition(check.target, { spell: "prismatic_wall", condition: "blinded",
       sourceId: area.sourceId, expiresRound: state.round + 10 });
     events.push({ spell: "prismatic_wall", targetId: target.id, name: target.name, save: check.save,
@@ -421,7 +426,7 @@ function prismaticWallImpact(state: CombatState, target: Combatant, area: SpellA
   const types = ["fire", "acid", "lightning", "poison", "cold"] as const;
   const colors = ["Red", "Orange", "Yellow", "Green", "Blue", "Indigo", "Violet"];
   for (let i = area.layersRemoved ?? 0; i < colors.length && isCombatTarget(updated); i++) {
-    const check = saveAgainstArea(state, updated, "dex", dc, rng, options.heroSave);
+    const check = saveAgainstArea(state, updated, "dex", dc, rng, area.sourceId, options.heroSave);
     updated = check.target;
     let damage: number | undefined;
     let result = "resists the layer";
@@ -603,7 +608,8 @@ export function resolvePhantasmalKiller(state: CombatState, target: Combatant, r
     (key === "weird" && !combatConditions(target, state).includes("frightened"))) return { state, events: [] as AreaEvent[] };
   const save = combatSavingThrow(state, target, { ability: "wis", dc: effect.dc, rng,
     modifier: effect.saveModifier + auraOfProtectionBonus(state, target),
-    mode: combatSaveMode(target, "wis", "spell", false, "frightened"), lucky: hasHalflingLuck(target.lineage) });
+    mode: combatSaveMode(target, "wis", "spell", false, "frightened", true,
+      nimbusSpellAdvantage(target, state.combatants.find(actor => actor.id === effect.sourceId))), lucky: hasHalflingLuck(target.lineage) });
   const result = useLegendaryResistance(target, save);
   const spell = SPELLS[key];
   if (result.success) {

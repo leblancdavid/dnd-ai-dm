@@ -45,6 +45,7 @@ import {
   layOnHandsTargets,
   layOnHandsCures,
   cleansingTouchOptions, cleansingTouchRemaining, SPELLS,
+  divineSenseRemaining,
   maneuverTargets,
   minorIllusionOptions,
   moonbeamDestinations,
@@ -1168,6 +1169,16 @@ export default function CombatActionsPanel({
       )}
       {classCategory && character.className === "paladin" && actor && (
         <div className="combat-action-detail">
+            {!actor.wildShape && <button type="button" className="ghost-button"
+              disabled={disabled || !actionAvailable || !divineSenseRemaining(character)}
+              onClick={() => onAction({ kind: "divine-sense", turnId: turn.id })}>
+              Divine Sense · {divineSenseRemaining(character)} left (action)
+            </button>}
+            {isDevotion(character, 20) && !actor.wildShape && <button type="button" className="ghost-button"
+              disabled={disabled || !actionAvailable || actor.antimagicSuppressed || supplies.holyNimbusSpent}
+              onClick={() => onAction({ kind: "holy-nimbus", turnId: turn.id })}>
+              Holy Nimbus {supplies.holyNimbusSpent ? "(spent)" : "(action)"}
+            </button>}
             {isDevotion(character) && !actor.wildShape && <fieldset className="combat-action-fields"
               disabled={disabled || !actionAvailable}>
               <legend>Channel Divinity · {channelDivinity}/1</legend>

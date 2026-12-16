@@ -12,6 +12,7 @@ import { reconcileSpellForms } from "./form-spells";
 import { countedControlSave } from "./combat-control";
 import { reconcileCombatSummons } from "./summoning";
 import { reconcileDefensiveMagic } from "./defensive-magic";
+import { nimbusSpellAdvantage } from "./paladin";
 
 export function hasFreedomOfMovement(actor: Pick<Combatant, "timedEffects" | "antimagicSuppressed">): boolean {
   return hasTimedCombatEffect(actor, "freedom_of_movement");
@@ -454,7 +455,8 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
     }
     if (automaticallyFailsCombatSave(actor, ability)) return [effect];
     const result = resolveSave(combatSavingThrow(state, actor, {
-      ability, modifier: effect.saveModifier + aura, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition), rng, lucky,
+      ability, modifier: effect.saveModifier + aura, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition, true,
+        nimbusSpellAdvantage(actor, state.combatants.find(source => source.id === effect.sourceId))), rng, lucky,
     }));
     const counted = countedControlSave(effect, result.save.success);
     if (counted?.condition === "petrified") updated = { ...updated, concentration: undefined };

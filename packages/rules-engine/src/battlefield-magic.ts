@@ -116,7 +116,7 @@ export function resolveBattlefieldMagic(state: CombatState, character: Character
     const bead = state.spellAreas?.find(({ spell, sourceId }) => spell === "delayed_blast_fireball" && sourceId === use.sourceId);
     if (!bead?.dc || !reachable(state, actor.zoneId, bead.originId, 5)) return fail("Choose a glowing bead within reach.");
     if (use.destinationId && !reachable(state, bead.originId, use.destinationId, 40)) return fail("Choose a place to throw the bead within 40 feet.");
-    const caught = saveAgainstArea(state, actor, "dex", bead.dc, rng, saveModifier);
+    const caught = saveAgainstArea(state, actor, "dex", bead.dc, rng, bead.sourceId, saveModifier);
     if (caught.success && !use.destinationId) return finish(replace(state, caught.target), `${actor.name} touches the bead without detonating it.`);
     const burst = detonateBead(replace(state, caught.target), bead, caught.success ? use.destinationId : undefined, rng, saveModifier);
     const done = finish(burst.state, `${actor.name} ${caught.success && use.destinationId ? "throws the bead" : "touches the bead"}. ${burst.events.map(({ summary }) => summary).join(" ")}`);

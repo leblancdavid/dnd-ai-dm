@@ -5,6 +5,7 @@ import {
   abilityCheck,
   abilityModifier,
   advanceTurn,
+  activatePaladinAura, divineSenseReadings, divineSenseRemaining, damageSaveMode, suffersSunlightSensitivity,
   applyAbilityIncrease,
   applyDamage,
   applyFeat,
@@ -1624,6 +1625,59 @@ describe("Aura of Protection", () => {
     const unconscious = { ...state, combatants: [{ ...source, conditions: ["unconscious"] }, target, second] };
     expect(auraOfProtectionBonus(unconscious, target)).toBe(1);
     expect(auraOfProtectionBonus(unconscious, { ...target, zoneId: "far" })).toBe(0);
+  });
+
+  it("tracks hidden presences without sight, respects total cover and ends Divine Sense after the next turn", () => {
+    const state = startCombat({ characters: [paladin], layout, monsters: [{ kind: "imp", count: 1 }, { kind: "ogre", count: 1 }],
+      rng: seq(0.99, 0.5, 0) });
+    const activated = activatePaladinAura(state, paladin, "divine-sense");
+    if (!activated.ok) throw Error(activated.error);
+    const [source, imp] = activated.state.combatants;
+    imp.conditions = ["invisible"];
+    imp.hiding = { stealth: 23, from: [source.id] };
+    expect(canSeeCombatant(activated.state, source, imp)).toBe(false);
+    expect(divineSenseReadings(activated.state, source.id)).toEqual([{ type: "fiend", zoneId: "far" }]);
+    expect(divineSenseRemaining(activated.character)).toBe(4);
+    expect(divineSenseRemaining(recoverLongRestSupplies(activated.character))).toBe(5);
+    const blocked = { ...activated.state, layout: { ...layout, paths: [{ ...layout.paths[0], blocksLineOfEffect: true }] } };
+    expect(divineSenseReadings(blocked, source.id)).toEqual([]);
+    const distant = { ...activated.state, layout: { ...layout, paths: [{ ...layout.paths[0], feet: 65 }] } };
+    expect(divineSenseReadings(distant, source.id)).toEqual([]);
+    let next: CombatState = activated.state;
+    for (let i = 0; i < 3; i++) next = advanceTurn(next).state;
+    expect(next.round).toBe(2);
+    expect(divineSenseReadings(next, source.id)).toHaveLength(1);
+    expect(divineSenseReadings(advanceTurn(next).state, source.id)).toBeUndefined();
+  });
+
+  it("applies Holy Nimbus sunlight and start-of-turn radiant damage and distinguishes spells from other effects", () => {
+    const hero: Character = { ...paladin, level: 20, martialTraining: { styles: [], archetype: "devotion" } };
+    const state = startCombat({ characters: [hero], layout, monsters: [{ kind: "skeleton", count: 1 }, { kind: "ogre", count: 1 }],
+      rng: seq(0.99, 0.5, 0) });
+    expect(activatePaladinAura(state, { ...hero, level: 19 }, "holy-nimbus").ok).toBe(false);
+    expect(activatePaladinAura(state, { ...hero, martialTraining: undefined }, "holy-nimbus").ok).toBe(false);
+    const activated = activatePaladinAura(state, hero, "holy-nimbus");
+    if (!activated.ok) throw Error(activated.error);
+    const [source, skeleton, ogre] = activated.state.combatants;
+    expect(encounterIllumination(activated.state, "far")).toBe("bright");
+    expect(suffersSunlightSensitivity(activated.state, { ...skeleton, monsterKind: "vampire_spawn" })).toBe(true);
+    expect(damageSaveMode(source, "dex", "fire", true, false, skeleton)).toBe("advantage");
+    expect(damageSaveMode(source, "dex", "fire", true, true, skeleton)).toBe("normal");
+    expect(damageSaveMode(source, "dex", "fire", true, false, ogre)).toBe("normal");
+    expect(damageSaveMode(source, "dex", "fire", true)).toBe("normal");
+    const cast = resolveConditionSpell(activated.state, skeleton, SPELLS.hold_person, [source], 16, () => 0, 0, seq(0, 0.99))!;
+    expect(cast.targets[0].save?.mode).toBe("advantage");
+    const first = advanceTurn(activated.state);
+    expect(first.state.combatants[1].hp).toBe(skeleton.hp - 10);
+    expect(first.areaEvents?.[0]).toMatchObject({ spell: "holy_nimbus", damage: 10 });
+    const far = { ...first.state, layout: { ...layout, paths: [{ ...layout.paths[0], feet: 35 }] } };
+    expect(encounterIllumination(far, "far")).toBe("dim");
+    const second = advanceTurn(far);
+    expect(second.state.combatants[2].hp).toBe(ogre.hp);
+    const expired = advanceTurn({ ...second.state, round: 10 }).state;
+    expect(expired.combatants[0].holyNimbusExpiresRound).toBeUndefined();
+    expect(activatePaladinAura(expired, activated.character, "holy-nimbus").ok).toBe(false);
+    expect(activatePaladinAura(expired, recoverLongRestSupplies(activated.character), "holy-nimbus").ok).toBe(true);
   });
 
   it("grants the Devotion oath once and keeps each unlocked pair outside the daily preparation limit", () => {

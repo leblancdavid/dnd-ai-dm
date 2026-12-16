@@ -75,6 +75,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       break;
     case "paladin": {
       add("Lay on Hands", classAbilityHelp.layOnHands);
+      add("Divine Sense", "Use an action to sense the type and location of celestials, fiends and undead within 60 feet unless behind total cover. Lasts through your next turn. Uses equal 1 + your Charisma modifier per long rest.");
       if (level >= 3) add("Divine Health", "You are immune to disease. This does not protect you from poison.");
       if (level >= 2) add("Divine Smite", classAbilityHelp.divineSmite);
       const aura = protectionAuraFor(character);
@@ -84,6 +85,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
         add("Turn the Unholy", "Use an action and Channel Divinity to turn fiends and undead within 30 feet that can see or hear you. On a failed Wisdom save they flee for 1 minute or until damaged. Channel Divinity recharges on a short or long rest.");
         if (aura && level >= 7) add("Aura of Devotion", `While you are conscious, you and allies within ${aura.radius} feet cannot be charmed.`);
         if (level >= 15) add("Purity of Spirit", "You have continuous Protection from Evil and Good without concentrating or spending a spell slot.");
+        if (level >= 20) add("Holy Nimbus", "Once per long rest, use an action to radiate sunlight for 1 minute. Enemies starting their turns within the 30-foot bright light take 10 radiant damage. You have advantage on saves against spells cast by fiends and undead.");
       }
       if (aura) add("Aura of Protection", `While you are conscious, you and allies within ${aura.radius} feet gain +${aura.bonus} to saving throws. Only the strongest nearby Aura of Protection applies.`);
       if (aura && level >= 10) add("Aura of Courage", `While you are conscious, you and allies within ${aura.radius} feet cannot be frightened. Existing fear is suppressed within the aura.`);

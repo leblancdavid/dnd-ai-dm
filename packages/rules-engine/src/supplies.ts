@@ -321,6 +321,7 @@ export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
   if (!supplies.wholenessSpent && !supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.cleansingTouchSpent && !supplies.arcaneRecoverySpent &&
+    !supplies.divineSenseSpent && !supplies.holyNimbusSpent &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
       !supplies.relentlessEnduranceSpent && !supplies.breathWeaponSpent && !supplies.resurrectionPenalty &&
@@ -335,6 +336,7 @@ export function recoverLongRestSupplies(character: Character): Character {
       indomitableSpent: undefined,
       wholenessSpent: undefined,
       cleansingTouchSpent: undefined,
+      divineSenseSpent: undefined, holyNimbusSpent: undefined,
       ...(supplies.secondWindSpent && { secondWindSpent: false }),
       ...(supplies.rageSpent && { rageSpent: 0 }),
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),

@@ -36,6 +36,7 @@ export * from "./feats";
 export * from "./lineages";
 export * from "./class-features";
 export * from "./turn-undead";
+export * from "./paladin";
 export * from "./wild-shape";
 export * from "./sorcery";
 export * from "./breath-weapon";

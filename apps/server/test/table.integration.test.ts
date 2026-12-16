@@ -6108,6 +6108,55 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("keeps Divine Sense private and recomputes it after restoring a hidden foe", async () => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { token, hero } = await join("Bri", "paladin", []);
+    const ally = await join("Ada", "fighter", []);
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [hero, ally.hero], monsters: [{ kind: "imp", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => dice.shift() ?? 0 });
+    const enemy = combat.combatants.find(actor => actor.kind === "monster")!;
+    enemy.hiding = { stealth: 25, from: [hero.id, ally.hero.id] };
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = () => api("POST", "/api/table/combat/actions", { token,
+      body: { kind: "divine-sense", turnId: combatTurn(combat).id } });
+    assert.equal((await act()).status, 200);
+    assert.equal((await act()).status, 409);
+    const view = (await table(token)).combat!;
+    assert.deepEqual(view.divineSenseReadings, [{ type: "fiend", zoneId: enemy.zoneId }]);
+    assert.equal(view.combatants.find(actor => actor.id === enemy.id)?.name, "Hidden foe");
+    assert.equal((await table(ally.token)).combat?.divineSenseReadings, undefined);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Bri");
+    const loaded = await table(owner);
+    assert.deepEqual(loaded.combat?.divineSenseReadings, view.divineSenseReadings);
+    assert.equal(loaded.characters.find(actor => actor.name === "Bri")?.supplies?.divineSenseSpent, 1);
+  });
+
+  it("does not repeat Holy Nimbus damage on restore", async () => {
+    const { host, join, restore } = await reactionTable();
+    const { token, hero } = await join("Bri", "paladin", [], 355000);
+    const trained = await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "devotion" },
+    });
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [trained.body as Character], monsters: [{ kind: "ogre", count: 1 }],
+      surprise: { heroIds: [], monsterIndices: [0] }, rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (kind: string) => api("POST", "/api/table/combat/actions", { token,
+      body: { kind, turnId: combatTurn(combat).id } });
+    assert.equal((await act("holy-nimbus")).status, 200);
+    assert.equal((await act("holy-nimbus")).status, 409);
+    assert.equal((await act("end-turn")).status, 200);
+    const copy = await restore();
+    const after = (await table(copy.token)).combat!;
+    assert.equal(after.combatants[0].holyNimbusExpiresRound, 11);
+    assert.equal(after.combatants[1].hp, combat.combatants[1].hp - 10);
+    assert.equal(copy.state.characters[0].supplies?.holyNimbusSpent, true);
+  });
+
   for (const kind of ["sacred-weapon", "turn-unholy"]) it(`restores ${kind} with one spent Devotion channel`, async (t) => {
     const { host, join, restore } = await reactionTable();
     const { hero, token } = await join("Bri", "paladin", [], 900);

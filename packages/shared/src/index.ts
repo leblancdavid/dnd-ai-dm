@@ -337,6 +337,8 @@ export const CharacterSuppliesSchema = z.object({
   actionSurgeSpent: z.number().int().min(0).max(2).optional(),
   layOnHandsSpent: z.number().int().min(0).max(100).optional(),
   cleansingTouchSpent: z.number().int().min(1).max(10).optional(),
+  divineSenseSpent: z.number().int().min(1).max(11).optional(),
+  holyNimbusSpent: z.literal(true).optional(),
   kiSpent: z.number().int().min(0).max(20).optional(),
   indomitableSpent: z.number().int().min(0).max(3).optional(),
   wholenessSpent: z.literal(true).optional(),
@@ -1253,6 +1255,8 @@ export interface Combatant {
   produceFlameExpiresRound?: number;
   shillelagh?: z.infer<typeof ShillelaghEffectSchema>;
   sacredWeapon?: { offhand: boolean; expiresRound: number };
+  divineSenseEndsRound?: number;
+  holyNimbusExpiresRound?: number;
   minorIllusion?: z.infer<typeof MinorIllusionEffectSchema>;
   speed?: number;
   hp: number;
@@ -1310,6 +1314,8 @@ export const CombatTravelInputSchema = z.object({
 export type CombatTravelInput = z.infer<typeof CombatTravelInputSchema>;
 
 export interface CombatState {
+  /** Computed for the sensing player's view only. No creature identifiers. */
+  divineSenseReadings?: { type: "celestial" | "fiend" | "undead"; zoneId?: string }[];
   /** Internal link to the prepared final encounter, preserved across combat saves. */
   storyClimax?: true;
   storyEncounter?: number;
@@ -1605,6 +1611,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("turn-undead"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("turn-unholy"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("sacred-weapon"), turnId: z.string().min(1), offhand: z.boolean() }),
+  z.object({ kind: z.literal("divine-sense"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("holy-nimbus"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("end-sacred-weapon"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("flexible-casting"), turnId: z.string().min(1), conversion: FlexibleCastingSchema }),
   z.object({ kind: z.literal("wild-shape"), turnId: z.string().min(1), form: WildShapeFormSchema }),

@@ -112,6 +112,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   validSlowFall,
   saveReroll, indomitableUses, isOpenHand,
   cleansingTouchUses, prepareCleansingTouch,
+  divineSenseUses,
   isDevotion, domainSpellsFor,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
@@ -281,6 +282,8 @@ const ArchiveSchema = z.object({
       produceFlameExpiresRound: z.number().int().positive().safe().optional(),
       shillelagh: ShillelaghEffectSchema.optional(),
       sacredWeapon: z.object({ offhand: z.boolean(), expiresRound: z.number().int().positive().safe() }).optional(),
+      divineSenseEndsRound: z.number().int().positive().safe().optional(),
+      holyNimbusExpiresRound: z.number().int().positive().safe().optional(),
       minorIllusion: MinorIllusionEffectSchema.optional(),
       speed: z.number().int().positive().optional(),
       ...health,
@@ -590,6 +593,8 @@ function hasValidLinks(archive: Archive): boolean {
        (supplies.kiSpent && (className !== "monk" || level < 2 || supplies.kiSpent > level)) ||
        (supplies.indomitableSpent && supplies.indomitableSpent > indomitableUses({ className, level })) ||
        (supplies.cleansingTouchSpent && supplies.cleansingTouchSpent > cleansingTouchUses({ className, level, abilities })) ||
+       (supplies.divineSenseSpent && supplies.divineSenseSpent > divineSenseUses({ className, abilities })) ||
+       (supplies.holyNimbusSpent && !isDevotion({ className, level, martialTraining }, 20)) ||
        (supplies.channelDivinitySpent && supplies.channelDivinitySpent > (className === "cleric" ? channelDivinityUses(level)
          : isDevotion({ className, level, martialTraining }) ? 1 : 0)) ||
        (supplies.wildShapeSpent && (className !== "druid" || level < 2)) ||
@@ -680,6 +685,15 @@ function hasValidLinks(archive: Archive): boolean {
     (!combat.layout?.zones.some((zone) => zone.id === minorIllusion.zoneId) ||
       new Set(minorIllusion.discernedBy).size !== minorIllusion.discernedBy.length ||
       minorIllusion.discernedBy.some((observer) => observer === id || !combat.combatants.some((actor) => actor.id === observer))))) return false;
+  if (combat?.active && combat.combatants.some(({ id, kind, divineSenseEndsRound: sense, holyNimbusExpiresRound: nimbus }, index) => {
+    if (!sense && !nimbus) return false;
+    const hero = charactersById.get(id);
+    if (kind !== "pc" || !hero) return true;
+    if (sense && (!hero.supplies?.divineSenseSpent || sense < combat.round || sense > combat.round + 1 ||
+      (sense === combat.round && index < combat.turnIndex))) return true;
+    return !!nimbus && (!hero.supplies?.holyNimbusSpent || nimbus < combat.round || nimbus > combat.round + 10 ||
+      (nimbus === combat.round && index <= combat.turnIndex));
+  })) return false;
   if (combat?.active && combat.combatants.some(({ id, kind, hp, wildShape, sacredWeapon }) => {
     if (!sacredWeapon) return false;
     const hero = charactersById.get(id);

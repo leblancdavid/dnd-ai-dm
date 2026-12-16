@@ -12,6 +12,8 @@ export function combatEffectLabels(combat: CombatState, actor: Combatant): strin
     actor.withdrawn && "Retreated",
     actor.kind === "pc" && actor.hp === 0 && lifeLabel(lifeAtZero(actor)),
     actor.shielded && "Shield",
+    actor.divineSenseEndsRound && "Divine Sense",
+    actor.holyNimbusExpiresRound && !actor.antimagicSuppressed && "Holy Nimbus",
     actor.sacredWeapon && !actor.antimagicSuppressed && `Sacred Weapon (${actor.sacredWeapon.offhand ? "offhand" : "main hand"})`,
     hasAuraOfCourage(combat, actor) && "Aura of Courage",
     actor.devotionProtected && "Aura of Devotion",
@@ -67,6 +69,12 @@ export default function CombatPartyStatus({ combat, hero, characterLabel = ({ na
               <div className="combat-party-effects small">
                 {effects.length ? effects.map((effect) => <span key={effect}>{effect}</span>) : <span className="muted">No active effects</span>}
               </div>
+              {mine && combat.divineSenseReadings && <p className="small" role="status">
+                Divine Sense: {combat.divineSenseReadings.map(({ type, zoneId }) => {
+                  const zone = combat.layout?.zones.find(entry => entry.id === zoneId);
+                  return zone ? `${type} in ${zone.name}` : `${type} nearby`;
+                }).join("; ") || "No celestials, fiends or undead detected."}
+              </p>}
               {mine && combatConditions(actor).includes("poisoned") && <p className="small muted">
                 Poisoned gives disadvantage on attack rolls and ability checks.
               </p>}

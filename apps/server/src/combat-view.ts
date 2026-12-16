@@ -1,6 +1,6 @@
 import { playerToolEvent, privateConstruction, privateEnvironment, privateRecovery,
   type ChatMessage, type CombatState, type ExplorationSpellEffect } from "@dnd/shared";
-import { monsterStats, partySide } from "@dnd/rules-engine";
+import { divineSenseReadings, monsterStats, partySide } from "@dnd/rules-engine";
 
 export function playerCombat(combat: CombatState | null, heroId?: string | null): CombatState | null {
   if (!combat) return null;
@@ -9,6 +9,7 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
     ...combat,
     storyClimax: undefined,
     storyEncounter: undefined,
+    divineSenseReadings: divineSenseReadings(combat, heroId),
     travel: combat.travel?.filter(({ aware, characterId }) => aware && (heroId === undefined || heroId === characterId)),
     combatants: combat.combatants.map((fighter) => {
        if (partySide(fighter)) {

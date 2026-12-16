@@ -1269,8 +1269,8 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   for (let remaining = xp; remaining > 0; remaining -= 100000) {
     await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: Math.min(remaining, 100000) } }));
   }
-  if (className === "monk") await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
-    headers: playerHeaders, data: { kind: "archetype", archetype: "open_hand" },
+  if (className === "monk" || xp >= 355000) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
+    headers: playerHeaders, data: { kind: "archetype", archetype: className === "monk" ? "open_hand" : "devotion" },
   }));
   await json(await request.post("/api/table/combat/start", {
     headers, data: { monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
@@ -1287,6 +1287,22 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   }));
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
+}
+
+for (const ability of ["Divine Sense", "Holy Nimbus"]) {
+  test(`a paladin retains ${ability} after reloading combat`, async ({ page, request }) => {
+    const sense = ability === "Divine Sense";
+    const state = await openSavedCombat(page, request, "paladin", () => {}, sense ? 300 : 355000);
+    await page.getByRole("button", { name: "All actions", exact: true }).click();
+    await page.getByRole("button", { name: "Class abilities", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp(`^${ability} `) }).click();
+    const active = page.getByText(sense ? /Divine Sense: No celestials/ : "Holy Nimbus", { exact: true }).first();
+    await expect(active).toBeVisible();
+    await page.reload();
+    await expect(active).toBeVisible();
+    const supplies = (await state()).characters[0].supplies;
+    expect(sense ? supplies?.divineSenseSpent : supplies?.holyNimbusSpent).toBe(sense ? 1 : true);
+  });
 }
 
 test("a paladin can end a selected spell with Cleansing Touch", async ({ page, request }) => {
