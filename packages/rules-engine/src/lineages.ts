@@ -1,5 +1,6 @@
 import type { Ability, Character, DamageType, DragonAncestry, Lineage, Skill, SpellKey } from "@dnd/shared";
 import { HEAVY_ARMOR_STRENGTH } from "@dnd/shared";
+import { encumbrancePenalty } from "./load";
 
 interface LineagePreset {
   name: string;
@@ -93,15 +94,17 @@ export function lineageSkillChoices(lineage?: Lineage): Skill[] {
 
 export function walkingSpeedFor(character: Pick<Character, "className" | "level" | "lineage" | "supplies"> &
   Partial<Pick<Character, "abilities">>): number {
-  const speed = character.lineage ? LINEAGES[character.lineage.key].speed : 30;
-  if (character.className === "barbarian" && character.level >= 5) {
-    // The current Barbarian gear list contains only light and medium armor.
-    return speed + 10;
-  }
-  if (character.className === "monk" && character.level >= 2 && !character.supplies?.equipment?.armor) {
-    return speed + 10 + 5 * [6, 10, 14, 18].filter((level) => character.level >= level).length;
-  }
+  let speed = character.lineage ? LINEAGES[character.lineage.key].speed : 30;
   const armor = character.supplies?.equipment?.armor;
+  if (character.className === "barbarian" && character.level >= 5 && !(armor && armor in HEAVY_ARMOR_STRENGTH)) {
+    speed += 10;
+  }
+  if (character.className === "monk" && character.level >= 2 && !armor && !character.supplies?.equipment?.shield) {
+    speed += 10 + 5 * [6, 10, 14, 18].filter((level) => character.level >= level).length;
+  }
+  if (character.supplies?.variantEncumbrance && character.abilities) {
+    return Math.max(0, speed - encumbrancePenalty({ abilities: character.abilities, supplies: character.supplies }));
+  }
   const minimum = armor && armor in HEAVY_ARMOR_STRENGTH ? HEAVY_ARMOR_STRENGTH[armor as keyof typeof HEAVY_ARMOR_STRENGTH] : 0;
   return character.lineage?.key !== "hill_dwarf" && (character.abilities?.str ?? 10) < minimum ? speed - 10 : speed;
 }

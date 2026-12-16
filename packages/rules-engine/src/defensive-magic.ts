@@ -12,6 +12,7 @@ import { hasHalflingLuck } from "./lineages";
 import { controlAllows } from "./combat-control";
 import { breakInvisibility, combatConditions, reconcileSpellConditions } from "./spell-conditions";
 import { characterWeapon } from "./character";
+import { loadDisadvantage } from "./load";
 import { revealCombatant } from "./stealth";
 import { SPELLS, spellAttackBonus, spellSaveDC } from "./spells";
 
@@ -106,7 +107,9 @@ export function resolveDefensiveMagicUse(
     const ice = panel.area.spell === "wall_of_ice";
     const attack = rollAttack({ attackBonus: weapon.attackBonus + spellRollModifier(state, source, rng), targetAc: ice ? 12 : 15,
       damage: weapon.damage, mode: combatAttackMode(source, null, false,
-        weapon.heavyDisadvantage || panel.distance > (weapon.range ?? 5), panel.distance, state),
+        weapon.heavyDisadvantage || loadDisadvantage(!source.wildShape && source.heavilyEncumbered, weapon.ability) ||
+        panel.distance > (weapon.range ?? weapon.reach ?? 5) ||
+        Boolean(weapon.closeDisadvantage && panel.distance <= 5), panel.distance, state),
       rng, lucky: hasHalflingLuck(source.lineage) });
     const damage = (attack.damage?.total ?? 0) * (ice && weapon.damageType === "fire" ? 2 : 1);
     const hp = Math.max(0, panel.hp - damage);
@@ -171,7 +174,8 @@ export function wallPanelTargets(state: CombatState, actor: Combatant, character
   const layout = state.layout;
   if (!layout || !actor.zoneId || sphereAround(state, actor)) return [];
   const weapon = characterWeapon(character, actor);
-  const range = weapon.longRange ?? weapon.range ?? 5;
+  if (weapon.alwaysThrown) return [];
+  const range = weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
   return (state.spellAreas ?? []).flatMap((area) => area.spell !== "wall_of_stone" && area.spell !== "wall_of_ice" ? [] : area.zoneIds.flatMap((id) => {
     const maxHp = wallPanelMax(area.spell);
     const hp = maxHp - (area.panelDamage?.[id] ?? 0);

@@ -49,7 +49,8 @@ export function armorImposesStealthDisadvantage(character: Character, actor?: Pi
 }
 
 export function rollHeroStealth(actor: Combatant, character: Character, rng?: Rng, bonus = 0) {
-  const disadvantaged = armorImposesStealthDisadvantage(character, actor) || impairedStealth(actor);
+  const disadvantaged = armorImposesStealthDisadvantage(character, actor) || impairedStealth(actor) ||
+    Boolean(!actor.wildShape && actor.heavilyEncumbered);
   const advantaged = Boolean(actor.timedEffects?.some(({ spell }) => spell === "foresight"));
   const mode = advantaged === disadvantaged ? "normal" : advantaged ? "advantage" : "disadvantage";
   return rollD20(skillCheckModifier(character, "stealth", actor) + bonus, mode,

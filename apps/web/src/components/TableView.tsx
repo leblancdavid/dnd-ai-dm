@@ -1038,7 +1038,7 @@ export default function TableView({ session, onLeave }: Props) {
   const damageDice = pendingDamage && parseDice(pendingDamage.expression);
   const multiplier = pendingDamage?.critical ? 2 : 1;
   const pendingWeapon = myCharacter && pendingAttack && !pendingAttack.spell
-    ? characterWeapon(myCharacter, myCombatant, Boolean(pendingAttack.monkStrike), pendingAttack.offhand) : undefined;
+    ? characterWeapon(myCharacter, myCombatant, Boolean(pendingAttack.monkStrike), pendingAttack.offhand, pendingAttack.thrown) : undefined;
   const meleeWeaponHit = myCharacter && pendingWeapon && !pendingWeapon.range ? myCharacter : undefined;
   const brutalDice = pendingDamage?.critical && meleeWeaponHit ? brutalCriticalDice(meleeWeaponHit) : 0;
   const damageExpression = damageDice ? `${damageDice.count * multiplier}d${damageDice.sides}${formatModifier(damageDice.modifier)}`
@@ -2381,6 +2381,7 @@ export default function TableView({ session, onLeave }: Props) {
                  concentration={concentration ? SPELLS[concentration]?.name : undefined}
                  onChoosePinnedAction={openPinnedAction}
                 wildShape={myCombatant?.wildShape ? myCombatant : undefined}
+                combatant={combat?.active ? myCombatant : undefined}
                 armorClass={combat && myCombatant ? combatArmorClass(combat, myCombatant) : myCharacter.ac}
                  conditions={combat && myCombatant ? [
                    ...combatConditions(myCombatant), ...(isSilenced(combat, myCombatant) ? ["silenced"] : []),
@@ -2394,6 +2395,7 @@ export default function TableView({ session, onLeave }: Props) {
                 supplies={
                   <SuppliesPanel
                     key={myCharacter.id}
+                    marketOpen={Boolean(state.play.progress.marketOpen)}
                     character={myCharacter}
                     party={state.characters.filter((hero) => samePartyScene(myCharacter, hero, campaignSession.partyScenes))}
                     disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}

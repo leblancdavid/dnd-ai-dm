@@ -189,7 +189,8 @@ export default function CampaignJournal({ progress, plan, characters, recaps, di
         </section>}
       </div>
       {onUpdate && characters.length > 0 && (
-        <InventoryJournalControls characters={characters} revision={revision} disabled={disabled} onUpdate={onUpdate} />
+        <InventoryJournalControls characters={characters} revision={revision} marketOpen={Boolean(progress.marketOpen)}
+          disabled={disabled} onUpdate={onUpdate} />
       )}
       {onUpdate && (
         <form className="journal-controls" onSubmit={(event) => void addQuest(event)}>

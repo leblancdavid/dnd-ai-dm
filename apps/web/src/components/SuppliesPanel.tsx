@@ -5,17 +5,21 @@ import FlexibleCastingControls from "./FlexibleCastingControls";
 import LayOnHandsControls from "./LayOnHandsControls";
 import RuleHelp from "./RuleHelp";
 import { classAbilityHelp } from "../class-ability-help";
-import { ownedHealingPotions, remainingKitUses, usableInventoryItem } from "@dnd/shared";
+import { gearQuantity, ownedHealingPotions, remainingKitUses, usableInventoryItem } from "@dnd/shared";
+import MarketPanel from "./MarketPanel";
+import { recoverableAmmunition } from "@dnd/rules-engine";
 
 interface Props {
   character: Character;
   party: Character[];
+  marketOpen: boolean;
   disabled: boolean;
   onUse: (input: UseSuppliesInput) => void;
 }
 
-export default function SuppliesPanel({ character, party, disabled, onUse }: Props) {
+export default function SuppliesPanel({ character, party, marketOpen, disabled, onUse }: Props) {
   const [dice, setDice] = useState(1);
+  const recoverable = recoverableAmmunition(characterSupplies(character));
   const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, actionSurgeSpent, kiSpent, channelDivinitySpent, wildShapeSpent, equipment, inventory } = characterSupplies(character);
   const trackedItems = (inventory ?? []).filter(({ item }) => !usableInventoryItem(item)).map(({ item, quantity }) => ({
     item, quantity, name: TRACKED_ITEMS.get(item)?.name ?? item,
@@ -38,6 +42,11 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
   return (
     <details className="sheet-supplies">
       <summary>Inventory, supplies and short rest</summary>
+      <MarketPanel character={character} open={marketOpen} disabled={disabled} onUse={onUse} />
+      {recoverable.length > 0 && <button className="ghost-button" type="button" disabled={disabled || !character.hp}
+        onClick={() => onUse({ kind: "recover-ammunition", revision })}>
+        Search battlefield (1 min) · Recover {recoverable.map(({ quantity, name }) => `${quantity} × ${name}`).join(", ")}
+      </button>}
       <p className="small">Potions of Healing: {healingPotions} · Hit Dice: {remaining}/{character.level}d{CLASS_PRESETS[character.className].hitDie}</p>
       {remainingKitUses(inventory) > 0 && <p className="small">Healer’s kit: {remainingKitUses(inventory)} uses left · stabilize a dying ally in combat</p>}
       {ownedHealingPotions(inventory).map(({ tier, name, dice, bonus, quantity }) => (
@@ -46,7 +55,10 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
           Drink {name} ({dice}d4 + {bonus} HP) · {quantity} left
         </button>
       ))}
-      {!!equipment?.items.length && <p className="small"><strong>Owned gear:</strong> {equipment.items.map(gearName).join(", ")}</p>}
+      {!!equipment?.items.length && <p className="small"><strong>Owned gear:</strong> {equipment.items.map((key) => {
+        const count = gearQuantity(equipment, key);
+        return count > 1 ? `${count} × ${gearName(key)}` : gearName(key);
+      }).join(", ")}</p>}
       {trackedItems.length > 0 && (
         <>
           <p className="small"><strong>Tracked items</strong> · use adjudicated at the table</p>
@@ -72,7 +84,7 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
               onUse({ kind: "equip", revision, slot, item: event.target.value ? GearKeySchema.parse(event.target.value) : null })
             }>
               {equipment.startingKit ? (
-                slot === "armor" && <option value="">Unarmored</option>
+                slot === "armor" ? <option value="">Unarmored</option> : !equipment.weapon && <option value="">Unarmed</option>
               ) : (
                 <option value="" disabled={slot === "weapon" && Boolean(equipment.shield && weaponForEquipment(character).twoHanded)}>Starting {slot}</option>
               )}
@@ -103,7 +115,7 @@ export default function SuppliesPanel({ character, party, disabled, onUse }: Pro
                {gearName(item)}
              </option>)}
            </select>
-           <span className="muted small">Requires a different light melee weapon in your main hand and no shield.</span>
+            <span className="muted small">Requires two light melee weapons and no shield. Matching weapons need two copies.</span>
          </label>
        )}
        {equipment?.items.includes("shield") && canEquipShield(character.className) && (

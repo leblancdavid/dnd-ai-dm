@@ -7,6 +7,7 @@ import {
   CharacterGenderSchema,
   CharacterProfileSchema,
   CharacterSuppliesSchema,
+  upgradeEquipment,
   ClassNameSchema,
   CombatConcentrationSchema,
   BattlefieldSavesSchema,
@@ -64,7 +65,7 @@ import {
   type SpellRays,
   type ToolEvent,
 } from "@dnd/shared";
-import { EMPTY_BODY_KI_COST, FLEXIBLE_CASTING_COSTS, SPELLS, allowedFightingStyles, attackHits, canDualWield, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, combatClassFeatures, divineSmiteSlots, expertiseLimit, fightingStyleLimit, isChampion, kiRemaining, monsterStats, mysticArcanumSpells, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, sorceryPointLimit, spellAreaZoneIds, spellSlotCapacity, spendWeaponAttack, stunningStrikeDC, validCantripSelection, weaponForEquipment, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
+import { EMPTY_BODY_KI_COST, FLEXIBLE_CASTING_COSTS, SPELLS, allowedFightingStyles, attackHits, canDualWield, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, combatClassFeatures, divineSmiteSlots, expertiseLimit, fightingStyleLimit, isChampion, kiRemaining, monsterStats, mysticArcanumSpells, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, sorceryPointLimit, spellAreaZoneIds, spellSlotCapacity, spendWeaponAttack, stunningStrikeDC, throwableWeapon, validCantripSelection, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
 import { z } from "zod";
 import { directionalAreaZoneIds, encounterDistance, isSustainedConcentration, spellAreaNeedsDc, validStoredWall } from "@dnd/rules-engine";
 import {
@@ -161,7 +162,7 @@ const ArchiveSchema = z.object({
     abilities: AbilityScoresSchema,
     ...health,
     life: LifeStateSchema.optional(),
-    supplies: CharacterSuppliesSchema.optional(),
+    supplies: z.preprocess(upgradeEquipment, CharacterSuppliesSchema).optional(),
     proficiencyBonus: nonnegative,
     skills: z.array(SkillSchema),
     expertise: z.array(SkillSchema).max(4).optional(),
@@ -200,6 +201,11 @@ const ArchiveSchema = z.object({
       helpedBy: z.array(id).optional(),
       grapple: GrappleSchema.optional(),
       pinning: z.literal(true).optional(),
+      weaponReach: z.literal(10).optional(),
+      thrownMain: z.number().int().min(1).max(9999).optional(),
+      thrownOffhand: z.literal(true).optional(),
+      net: z.object({ sourceId: z.string().min(1), hp: z.number().int().min(1).max(5) }).optional(),
+      heavilyEncumbered: z.literal(true).optional(),
   size: z.enum(["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"]).optional(),
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
       battlefieldSaves: BattlefieldSavesSchema.optional(),
@@ -342,6 +348,18 @@ function hasValidLinks(archive: Archive): boolean {
   if ((archive.version > 1) !== Boolean(archive.play)) return false;
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
   if (archive.play?.session.status === "lobby" && (combat || messages.length > 0)) return false;
+  if (combat?.active) {
+    for (const actor of combat.combatants) {
+      const hero = charactersById.get(actor.id);
+      if (actor.thrownMain && (!hero || (throwableWeapon(hero)?.remaining ?? 0) < actor.thrownMain)) return false;
+      if (actor.thrownOffhand && (!hero || !throwableWeapon(hero, undefined, true))) return false;
+      if (actor.net) {
+        const owner = combat.combatants.find(({ id }) => id === actor.net?.sourceId);
+        if (owner && (charactersById.get(owner.id)?.supplies?.equipment?.weapon !== "net" ||
+          combat.combatants.filter(({ net }) => net?.sourceId === owner.id).length > (owner.thrownMain ?? 0))) return false;
+      }
+    }
+  }
   if (combat?.combatants.some((fighter) => fighter.awaitingInitiative &&
     (!combat.active || combat.round !== 1 || !combat.turn || combat.turn.pendingAttack ||
       combat.pendingReaction || combat.pendingShield || fighter.kind !== "pc" || fighter.withdrawn ||
@@ -496,7 +514,7 @@ function hasValidLinks(archive: Archive): boolean {
   if (characters.some((character) => {
     const equipment = character.supplies?.equipment;
     return character.feats.some((feat) => !meetsFeatPrerequisite(character, feat)) ||
-      (equipment?.shield && (!canEquipShield(character.className) || weaponForEquipment(character, equipment.weapon).twoHanded)) ||
+      (equipment?.shield && (!canEquipShield(character.className) || characterWeapon(character).twoHanded)) ||
       (equipment?.offhand && !canDualWield(character)) ||
       (equipment?.armor && equipment.armor in HEAVY_ARMOR_STRENGTH && !canEquipArmor(character, equipment.armor)) ||
       (character.divineDomain && !hasLifeDomain(character));
@@ -895,7 +913,7 @@ function hasValidLinks(archive: Archive): boolean {
          (!divineSmiteSlots(character).length && (stunningStrikeDC(character) === null || !kiRemaining(character))) ||
          (uncannyDodge && (victim.kind !== "pc" || !victim.reactionSpent))) return false;
        const distance = encounterEffectDistance(combat, actor, victim) ?? 5;
-       if (distance > 5 || attack.total !== attack.natural + attack.modifier ||
+       if (distance > (characterWeapon(character, actor).reach ?? 5) || attack.total !== attack.natural + attack.modifier ||
          !attackHits(attack, combatArmorClass(combat, victim, actor)) ||
          critical !== (attack.natural === 20 || conditionCriticalOnHit(victim, distance))) return false;
      } else if (combat && (reaction?.kind === "ready-attack" || reaction?.kind === "ready-move" || reaction?.kind === "ready-spell")) {
@@ -1008,7 +1026,9 @@ function hasValidLinks(archive: Archive): boolean {
         const character = charactersById.get(attackerId);
          if ((!heroWeapon?.readied && !heroSpell?.readied && active?.id !== attackerId) || attacker.kind !== "pc" || !character || !hero?.playerId || reaction.monsterSpell ||
           reaction.ranged || reaction.meleeOption !== undefined) return false;
-        if (heroWeapon?.readied ? !canReact(attacker) || attacker.readiedAttack || heroWeapon.monkStrike || heroWeapon.offhand || heroWeapon.interactive
+         if (heroWeapon?.thrown && (heroWeapon.monkStrike || attacker.wildShape ||
+           !(heroWeapon.offhand ? attacker.thrownOffhand : attacker.thrownMain))) return false;
+         if (heroWeapon?.readied ? !canReact(attacker) || attacker.readiedAttack || heroWeapon.monkStrike || heroWeapon.offhand || heroWeapon.interactive
           : heroWeapon && !spendWeaponAttack(combatTurn(combat), character, heroWeapon.monkStrike, heroWeapon.offhand).ok) return false;
        if (heroSpell) {
          const spell = SPELLS[heroSpell.key];
@@ -1130,6 +1150,8 @@ function hasValidLinks(archive: Archive): boolean {
     const target = combat.combatants.find(({ id }) => id === targetId);
     const character = attacker && charactersById.get(attacker.id);
     if (!combat.active || reaction || attacker?.kind !== "pc" || !character ||
+      (combat.turn.pendingAttack.thrown && (spell || monkStrike || attacker.wildShape ||
+        !(offhand ? attacker.thrownOffhand : attacker.thrownMain))) ||
       (!spell && !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character, monkStrike, offhand).ok) ||
       (spell && (monkStrike || offhand || !damage || SPELLS[spell.key].resolution !== "attack" || Boolean(SPELLS[spell.key].group))) ||
       (!damage && (!attacker.inspiration || attacker.inspiration.expiresRound <= combat.round)) || attacker.hp <= 0 ||
@@ -1505,6 +1527,7 @@ export function importCampaign(input: unknown) {
            damageTurnId: combatant.hydra.damageTurnId && combatant.hydra.damageTurnId === archive.combat?.turn?.id ? turnId : undefined,
          } : undefined,
         helpedBy: combatant.helpedBy?.map((id) => combatantIds.get(id)).filter((id): id is string => id !== undefined),
+        net: combatant.net ? { ...combatant.net, sourceId: combatantIds.get(combatant.net.sourceId) ?? "departed" } : undefined,
         grapple: combatant.grapple
           ? { ...combatant.grapple, sourceId: combatantIds.get(combatant.grapple.sourceId)! }
           : undefined,
@@ -1697,6 +1720,14 @@ export function importCampaign(input: unknown) {
       });
     }
     for (const { sceneImage, ...message } of archive.messages) {
+      for (const event of message.toolEvents) {
+        if (event.name !== "encounter_loot") continue;
+        const result = z.object({ assignment: z.object({ creditedTo: z.string() }).passthrough() }).passthrough().safeParse(event.result);
+        if (result.success) {
+          const { assignment } = result.data;
+          event.result = { ...result.data, assignment: { ...assignment, creditedTo: characterIds.get(assignment.creditedTo) ?? "missing" } };
+        }
+      }
       const window = messageSpellWindow(message);
       const marker = window?.kind === "combat" ? combatantIds.get(window.marker) : undefined;
       insertMessage({

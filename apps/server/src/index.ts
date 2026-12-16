@@ -67,6 +67,8 @@ import {
   campaignStoryStages,
   STORY_STAGE_PERCENT,
   characterSupplies,
+  gearQuantity,
+  setGearQuantity,
   decisionPlayerIds,
   canChooseSuggestion,
   validSuggestionAudiences,
@@ -206,6 +208,7 @@ import {
   revertWildShape,
   wildShapeStats,
   resolveHeroGrappleEscape,
+  resolveNetEscape,
   moveDancingLights,
   attachedStirgesInReach,
   venomSleepTargets,
@@ -249,6 +252,7 @@ import {
   stabilizeHero,
   spendHealersKit,
   useSupplies,
+  changeCoins,
   useFlexibleCasting,
   validateEncounterSurprise,
   withCombatantVitality,
@@ -772,6 +776,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
         ? progress.pinnedQuestId : undefined,
       elapsedMinutes: progress.elapsedMinutes,
       activityMinutes: progress.activityMinutes,
+      marketOpen: progress.marketOpen,
       explorationSpells: hideOpening ? undefined : role === "dm" ? progress.explorationSpells : progress.explorationSpells?.map(playerExplorationSpell),
       recallSanctuaries: hideOpening ? undefined : progress.recallSanctuaries,
       demiplanes: hideOpening || role !== "dm" ? undefined : progress.demiplanes,
@@ -2489,7 +2494,8 @@ app.get("/api/table/story/history", async (request, reply) => {
 
 const partyLootResult = z.object({
   silverValue: z.number().int().positive().safe(),
-  assignment: z.object({ recipient: z.string().nullable(), revision: z.number().int().positive().safe() }).optional(),
+  assignment: z.object({ recipient: z.string().nullable(), revision: z.number().int().positive().safe(),
+    creditedTo: z.string().optional() }).optional(),
 });
 
 function partyLootEntry(message: ChatMessage) {
@@ -2527,9 +2533,22 @@ app.patch("/api/table/loot/:messageId", async (request, reply) => {
     return reply.code(400).send({ error: "Choose a character from this campaign." });
   }
   const loot = message.toolEvents.find(({ name }) => name === "encounter_loot")!;
+  const previousId = partyLootResult.parse(loot.result).assignment?.creditedTo;
+  if (previousId && previousId === characterId) return reply.code(409).send({ error: "That hero already received this treasure." });
+  const previous = previousId ? getCharacterById(previousId) : null;
+  const debit = previous?.campaignId === campaignId && changeCoins(previous, -entry.silverValue * 10);
+  if (previousId && !debit) return reply.code(409).send({ error: "The original recipient must have enough coins to return this treasure." });
+  const credit = recipient && changeCoins(recipient, entry.silverValue * 10);
+  if (recipient && !credit) return reply.code(409).send({ error: "That award exceeds the purse limit." });
   const assignment = { recipient: recipient?.name ?? null, revision: revision + 1 };
-  loot.result = { ...partyLootResult.passthrough().parse(loot.result), assignment };
-  updateMessageToolEvents(message);
+  loot.result = { ...partyLootResult.passthrough().parse(loot.result), assignment: { ...assignment, creditedTo: recipient?.id } };
+  inTransaction(() => {
+    if (debit) updateCharacter(debit);
+    if (credit) updateCharacter(credit);
+    updateMessageToolEvents(message);
+    touchCampaign(campaignId);
+  });
+  broadcastState(campaignId);
   broadcast(campaignId, () => ({ type: "party-loot" }));
   return { ...entry, ...assignment };
 });
@@ -5709,6 +5728,24 @@ app.post("/api/table/combat/actions", async (request, reply) => {
           toolEvents: [{ name: `escape_${spell}`, input,
            result: { check: escape.check, dc: escape.dc, success: escape.success } }],
        };
+      } else if (input.kind === "free-net") {
+        const result = resolveNetEscape(combat, actor, character, input.targetId, input.method);
+        if (!result.ok) return { error: result.error };
+        if (result.destroyedBy) {
+          const owner = getCharacterById(result.destroyedBy);
+          if (owner?.campaignId === campaignId && owner.supplies?.equipment?.weapon === "net") {
+            const supplies = characterSupplies(owner);
+            const count = gearQuantity(supplies.equipment, "net") - 1;
+            const equipment = setGearQuantity(supplies.equipment, "net", count);
+            if (!count) equipment.weapon = null;
+            updateCharacter({ ...owner, supplies: { ...supplies, equipment, revision: supplies.revision + 1 } });
+            result.state.combatants = result.state.combatants.map((entry) => entry.id !== owner.id ? entry :
+              { ...entry, thrownMain: (entry.thrownMain ?? 1) > 1 ? entry.thrownMain! - 1 : undefined });
+          }
+        }
+        persistCombat(campaignId, result.state);
+        message = { ...dmMessage(campaignId, result.summary), toolEvents: [{ name: "free_net", input,
+          result: { attack: result.attack, check: result.check, damage: result.damage } }] };
       } else if (input.kind === "freedom-escape") {
        const escaped = escapeWithFreedom(combat, actor);
        if (!escaped) return { error: "Escaping requires an active Freedom of Movement spell, a grapple, and 5 feet of movement." };
@@ -5892,7 +5929,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       );
       const tools = buildTools(context, undefined, false, {
         weaponAttack: input.kind === "finish-inspired-attack" ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
-           : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand }
+           : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand, thrown: input.thrown }
             : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike } : undefined,
         spellAttack: { interactive: true, ...(rollingDamage && { damageId: input.id }) },
       });
@@ -5968,6 +6005,9 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     return reply.code(409).send({ error: "Use supplies during free play." });
   }
   const input = UseSuppliesSchema.parse(request.body);
+  if (input.kind === "trade" && !getCampaignPlay(campaignId).progress?.marketOpen) {
+    return reply.code(409).send({ error: "The market is closed." });
+  }
   if (input.kind === "lay-on-hands") {
     if (input.revision !== characterSupplies(character).revision) {
       return reply.code(409).send({ error: "Supplies changed. Try again from the updated sheet." });
@@ -5995,6 +6035,12 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   }
   const result = useSupplies(character, input);
   if (!result.ok) return reply.code(409).send({ error: result.error });
+  const play = getCampaignPlay(campaignId);
+  if (input.kind === "recover-ammunition") {
+    const advance = applyProgressCommand(play, { kind: "advance-time", revision: campaignProgress(play).revision, minutes: 1 }, []);
+    if (!advance.ok) return reply.code(409).send({ error: advance.error });
+    play.progress = advance.progress;
+  }
   const hpRestored = result.target.hp - character.hp;
   const regainedWind = "regainedSecondWind" in result && result.regainedSecondWind;
   const regainedPact = "regainedPactSlots" in result && result.regainedPactSlots;
@@ -6019,7 +6065,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     regainedSorceryPoints && ` Sorcerous Restoration restores ${regainedSorceryPoints} sorcery ${regainedSorceryPoints === 1 ? "point" : "points"}.`,
     recoveredSlotLevels ? ` Arcane Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
   ].filter(Boolean).join("");
-  const healing = input.kind !== "equip" && input.kind !== "change-grip" && input.kind !== "flexible-casting" && input.kind !== "eldritch-master" &&
+  const healing = input.kind !== "recover-ammunition" && input.kind !== "trade" && input.kind !== "equip" && input.kind !== "change-grip" && input.kind !== "flexible-casting" && input.kind !== "eldritch-master" &&
     (hpRestored > 0 || !recovery) ? ` and regains ${hpRestored} HP` : "";
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
@@ -6027,6 +6073,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored, recoveredSlotLevels, pointsChanged } }],
   };
   inTransaction(() => {
+    if (input.kind === "recover-ammunition") saveCampaignPlay(campaignId, play);
     updateCharacter(result.target);
     insertMessage(message);
     touchCampaign(campaignId);

@@ -600,6 +600,25 @@ test("party treasure assignments update the player's journal and survive reconne
     await expect(playerLoot).toContainText("Assigned to Scout");
     await hostLoot.getByRole("button", { name: "Mark unclaimed" }).click();
     await expect(playerLoot).toContainText("Unclaimed");
+    await hostLoot.getByLabel("Give to").selectOption({ label: "Scout" });
+    await hostLoot.getByRole("button", { name: "Assign treasure" }).click();
+    await expect(playerLoot).toContainText("Assigned to Scout");
+    await page.getByText("Market and purses · Host only", { exact: true }).click();
+    await page.getByRole("button", { name: "Open market" }).click();
+    await playerPage.getByRole("tab", { name: "Character", exact: true }).click();
+    await playerPage.getByText("Inventory, supplies and short rest", { exact: true }).click();
+    await playerPage.getByText("Market · Buy and sell", { exact: true }).click();
+    await playerPage.getByLabel("Filter market").fill("arrow");
+    await playerPage.getByLabel("Market item").selectOption("arrow");
+    await playerPage.getByRole("button", { name: "Buy for 1 gp", exact: true }).click();
+    await expect(playerPage.getByText(/Purse: 7 sp/)).toBeVisible();
+    await expect(playerPage.getByText("20 × Arrow", { exact: true })).toBeVisible();
+    await page.getByText("Adjust tracked inventory · Host only", { exact: true }).click();
+    await page.getByText("Variant encumbrance", { exact: true }).click();
+    await page.getByRole("checkbox", { name: /Scout · .* lb/ }).check();
+    await expect(playerPage.getByText(/Penalties start above/)).toBeVisible();
+    await hostLoot.getByRole("button", { name: "Mark unclaimed" }).click();
+    await expect(hostLoot.getByRole("alert")).toContainText("enough coins");
   } finally {
     await playerPage.close();
   }

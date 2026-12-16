@@ -2259,7 +2259,16 @@ describe("structured combat", () => {
     assert.equal((await assign(host.token, recipient.id, 0)).status, 200);
     assert.equal((await assign(host.token, null, 0)).status, 409);
     assert.deepEqual(await ledger(lookout.token), [{ ...lootEntry, recipient: "Ada", revision: 1 }]);
+    assert.equal((await table(host.token)).characters.find(({ id }) => id === recipient.id)?.supplies?.copper, 100);
+    const exported = await api("GET", "/api/table/export", { token: host.token });
+    const restored = (await api("POST", "/api/campaigns/import", { body: exported.body })).body as SessionResponse;
+    const [copied] = await ledger(restored.token) as { messageId: string }[];
+    assert.equal((await api("PATCH", `/api/table/loot/${copied.messageId}`, {
+      token: restored.token, body: { characterId: null, revision: 1 },
+    })).status, 200);
+    assert.equal((await table(restored.token)).characters.find(({ name }) => name === "Ada")?.supplies?.copper, 0);
     assert.equal((await assign(host.token, null, 1)).status, 200);
+    assert.equal((await table(host.token)).characters.find(({ id }) => id === recipient.id)?.supplies?.copper, 0);
     assert.deepEqual(await ledger(scout.token), [{ ...lootEntry, revision: 2 }]);
     assert.match(ended.messages.at(-2)?.content ?? "", /^\*\*Victory\.\*\*/);
     assert.match(ended.messages.at(-1)?.narration?.join(" ") ?? "", /last enemy is out of the fight/);
@@ -9885,6 +9894,142 @@ describe("campaign journal", () => {
     assert.equal(rested.status, 200);
     assert.equal((rested.body as Character).hp, hero.hp);
     assert.equal((rested.body as Character).supplies?.hitDiceSpent, 1);
+  });
+
+  it("restrains without damage and remaps net ownership when restoring an encounter", async (t) => {
+    const host = (await api("POST", "/api/campaigns", { body: { setting: "The arena", tone: "heroic" } })).body as SessionResponse;
+    await startSession(host.token);
+    const player = (await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name: "Pip" } })).body as SessionResponse;
+    const hero = (await api("POST", "/api/table/characters", { token: player.token,
+      body: { name: "Pip", className: "fighter", ancestry: "Human" } })).body as Character;
+    const { saveCombat, updateCharacter } = await import("../src/db");
+    hero.supplies!.equipment = { weapon: "net", armor: null, items: ["net"] };
+    updateCharacter(hero);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => dice.shift() ?? 0 });
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0.85);
+    const attack = { kind: "attack", turnId: combatTurn(combat).id, targetId: combat.combatants[1].id };
+    const act = () => api("POST", "/api/table/combat/actions", { token: player.token, body: attack });
+    assert.equal((await act()).status, 200);
+    assert.equal((await act()).status, 409);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const saved = (imported.body as SessionResponse).state.combat!;
+    assert.equal(saved.turn?.pendingAttack, undefined);
+    assert.equal(saved.combatants[0].thrownMain, 1);
+    assert.deepEqual(saved.combatants[1].net, { sourceId: saved.combatants[0].id, hp: 5 });
+    assert.equal(saved.combatants[1].hp, combat.combatants[1].hp);
+    const enemyTurn = advanceTurn(saved).state;
+    const escaped = resolveMonsterTurn(enemyTurn, () => 0.9)!;
+    assert.equal(escaped.state.combatants[1].net, undefined);
+    assert.equal(escaped.state.combatants[0].hp, hero.hp);
+  });
+
+  it("keeps a thrown javelin unavailable across a restored damage prompt and spends no second copy", async (t) => {
+    const host = (await api("POST", "/api/campaigns", { body: { setting: "The pass", tone: "heroic" } })).body as SessionResponse;
+    await startSession(host.token);
+    const player = (await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name: "Pip" } })).body as SessionResponse;
+    const hero = (await api("POST", "/api/table/characters", { token: player.token,
+      body: { name: "Pip", className: "fighter", ancestry: "Human" } })).body as Character;
+    const equip = await api("POST", `/api/table/characters/${hero.id}/supplies`, { token: player.token,
+      body: { kind: "equip", slot: "weapon", revision: 0, item: "javelin" } });
+    assert.equal(equip.status, 200);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [equip.body as Character], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("barricaded-approach"), rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (token: string, body: object) => api("POST", "/api/table/combat/actions", { token, body });
+    const attack = { kind: "attack", turnId: combatTurn(combat).id, targetId: combat.combatants[1].id };
+    const rng = t.mock.method(Math, "random", () => 0.75);
+    assert.equal((await act(player.token, attack)).status, 409);
+    assert.equal((await act(player.token, { ...attack, thrown: true })).status, 200);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const copy = imported.body as SessionResponse;
+    const saved = copy.state.combat!;
+    assert.equal(saved.turn?.pendingAttack?.thrown, true);
+    assert.equal(saved.combatants[0].thrownMain, 1);
+    assert.match(saved.turn!.pendingAttack!.damage!.expression, /^1d6/);
+    await startSession(copy.token);
+    const { seats } = (await api("GET", "/api/table/seats", { token: copy.token })).body as { seats: SeatInfo[] };
+    const joined = (await api("POST", "/api/join", { body: { code: copy.state.campaign.joinCode, name: "Pip",
+      seatCode: seats.find(({ playerId }) => playerId === copy.state.characters[0].playerId)!.seatCode } })).body as SessionResponse;
+    const damage = { kind: "roll-attack-damage", turnId: combatTurn(saved).id, id: saved.turn!.pendingAttack!.id };
+    const before = rng.mock.callCount();
+    assert.equal((await act(joined.token, damage)).status, 200);
+    assert.equal((await act(joined.token, damage)).status, 409);
+    const after = (await table(copy.token)).combat!;
+    assert.equal(after.combatants[0].thrownMain, 1);
+    assert.equal(characterWeapon(copy.state.characters[0], after.combatants[0]).name, "Unarmed Strike");
+    assert.equal(after.combatants[1].hp, saved.combatants[1].hp - 5 - Math.floor((hero.abilities.str - 10) / 2));
+    assert.equal(rng.mock.callCount(), before + 1);
+  });
+
+  it("trades at catalog prices only while open and spends one bolt across a restored hit", async (t) => {
+    const host = (await api("POST", "/api/campaigns", { body: { setting: "A market", tone: "heroic" } })).body as SessionResponse;
+    await startSession(host.token);
+    const player = (await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name: "Ada" } })).body as SessionResponse;
+    const hero = (await api("POST", "/api/table/characters", {
+      token: player.token, body: { name: "Ada", className: "fighter", ancestry: "Human" },
+    })).body as Character;
+    const progress = (body: object, token = host.token) => api("PATCH", "/api/table/progress", { token, body });
+    const shop = (body: object) => api("POST", `/api/table/characters/${hero.id}/supplies`, { token: player.token, body });
+    const funds = { kind: "coins", recipientId: hero.id, operation: "add", copper: 3000, revision: 0 };
+    assert.equal((await progress(funds, player.token)).status, 403);
+    assert.equal((await progress(funds)).status, 200);
+    assert.equal((await progress(funds)).status, 409);
+    const buy = { kind: "trade", operation: "buy", item: "crossbow-light", quantity: 1, revision: 1, price: 1 };
+    assert.equal((await shop(buy)).status, 409);
+    assert.equal((await progress({ kind: "market", open: true, revision: 1 })).status, 200);
+    assert.equal((await shop({ ...buy, item: "plate-armor" })).status, 409);
+    assert.equal((await shop({ ...buy, item: "not-a-product" })).status, 409);
+    assert.equal((await shop(buy)).status, 200);
+    assert.equal((await shop(buy)).status, 409);
+    const bolts = await shop({ ...buy, item: "crossbow-bolt", revision: 2 });
+    assert.equal((bolts.body as Character).supplies?.copper, 400);
+    const equipped = await shop({ kind: "equip", slot: "weapon", item: "crossbow_light", revision: 3 });
+    assert.equal(equipped.status, 200);
+    assert.equal((await shop({ ...buy, operation: "sell", revision: 4 })).status, 409);
+    const variant = { kind: "encumbrance", enabled: true, recipientId: hero.id, revision: 2 };
+    assert.equal((await progress(variant, player.token)).status, 403);
+    assert.equal((await progress(variant)).status, 200);
+    assert.equal((await progress({ kind: "inventory", recipientId: hero.id, revision: 3, operation: "add",
+      item: "equipment:trade-wheat", quantity: 60 })).status, 200);
+    const loaded = (await table(host.token)).characters[0];
+    const dice = [0.99, 0.99, 0];
+    const combat = startCombat({ characters: [loaded], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("barricaded-approach"), rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const attack = { kind: "attack", targetId: combat.combatants[1].id, turnId: combatTurn(combat).id };
+    const rng = t.mock.method(Math, "random", () => 0.75);
+    const act = (token: string, body: object) => api("POST", "/api/table/combat/actions", { token, body });
+    assert.equal((await act(player.token, attack)).status, 200);
+    assert.equal((await act(player.token, attack)).status, 409);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const copy = imported.body as SessionResponse;
+    const saved = copy.state.combat!;
+    const remaining = (hero: Character) => hero.supplies?.inventory?.find(({ item }) => item === "equipment:crossbow-bolt")?.quantity;
+    assert.equal(remaining(copy.state.characters[0]), 19);
+    assert.equal(copy.state.characters[0].supplies?.variantEncumbrance, true);
+    assert.equal(saved.combatants[0].heavilyEncumbered, true);
+    assert.equal(saved.turn?.pendingAttack?.attack.mode, "disadvantage");
+    assert.equal(copy.state.characters[0].supplies?.copper, 400);
+    await startSession(copy.token);
+    const { seats } = (await api("GET", "/api/table/seats", { token: copy.token })).body as { seats: SeatInfo[] };
+    const joined = (await api("POST", "/api/join", { body: { code: copy.state.campaign.joinCode, name: "Ada",
+      seatCode: seats.find(({ playerId }) => playerId === copy.state.characters[0].playerId)!.seatCode } })).body as SessionResponse;
+    const damage = { kind: "roll-attack-damage", turnId: combatTurn(saved).id, id: saved.turn!.pendingAttack!.id };
+    assert.equal((await act(joined.token, damage)).status, 200);
+    assert.equal((await act(joined.token, damage)).status, 409);
+    assert.equal(remaining((await table(copy.token)).characters[0]), 19);
+    assert.equal(rng.mock.callCount(), 3);
   });
 
   it("awards tracked SRD items, adjusts quantities, and preserves inventory in backups", async () => {

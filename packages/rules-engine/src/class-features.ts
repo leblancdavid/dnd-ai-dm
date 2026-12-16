@@ -37,6 +37,10 @@ export function inspirationDie(level: number): 6 | 8 | 10 | 12 {
 
 /** Recover exhausted resources when an eligible hero rolls initiative. */
 export function recoverOnInitiative(character: Character): { character: Character; summary: string } | null {
+  if (character.supplies?.fired) {
+    const fresh = { ...character, supplies: { ...character.supplies, fired: undefined, revision: character.supplies.revision + 1 } };
+    return recoverOnInitiative(fresh) ?? { character: fresh, summary: `${character.name} leaves the last battlefield's ammunition behind.` };
+  }
   if (character.level < 20 || (character.hp <= 0 && !isDying(character))) return null;
   const supplies = characterSupplies(character);
   const revision = supplies.revision + 1;

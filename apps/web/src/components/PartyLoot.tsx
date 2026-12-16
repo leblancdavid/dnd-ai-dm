@@ -36,7 +36,7 @@ export default function PartyLoot({ token, characters, isDm, live, version }: {
   return (
     <section id="party-treasure" className="panel party-loot" aria-label="Party treasure" tabIndex={-1}>
       <header className="panel-head"><h2>Party treasure</h2></header>
-      <p className="muted small">Track who received treasure recorded after encounters.</p>
+      <p className="muted small">Assigning treasure credits the hero’s purse. Reassigning it takes the same amount back first.</p>
       {loadError && <div>
         <p className="form-error" role="alert">{loadError}</p>
         <button type="button" className="ghost-button" onClick={refresh}>Retry treasure list</button>

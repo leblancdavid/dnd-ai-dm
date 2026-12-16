@@ -31,9 +31,10 @@ export default function BattlefieldMagicControl({ actor, character, combat, cate
     </select></label>;
   if (category === "Attacks") {
     const weapon = characterWeapon(character, actor);
+    if (weapon.alwaysThrown) return null;
     const targets = combat.combatants.filter((owner) => {
       const object = activeArcaneHand(owner);
-      return object && (encounterEffectDistance(combat, actor, { zoneId: object.zoneId }) ?? Infinity) <= (weapon.longRange ?? weapon.range ?? 5);
+      return object && (encounterEffectDistance(combat, actor, { zoneId: object.zoneId }) ?? Infinity) <= (weapon.longRange ?? weapon.range ?? weapon.reach ?? 5);
     });
     return targets.length > 0 && <fieldset disabled={disabled || !spendWeaponAttack(turn, character).ok} className="combat-action-fields">
       <legend>Arcane hands</legend>

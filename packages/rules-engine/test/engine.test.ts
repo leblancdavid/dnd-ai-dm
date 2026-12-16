@@ -152,6 +152,9 @@ import {
   cantripsFor,
   characterSpells,
   characterWeapon,
+  netCanRestrain,
+  resolveNetEscape,
+  throwableWeapon,
   chooseExpertise,
   expertiseLimit,
   reliableTalentMinimum,
@@ -185,6 +188,9 @@ import {
   sorceryPointsRemaining,
   useFlexibleCasting,
   spendWeaponAttack,
+  carriedLoad,
+  spendAmmunition,
+  trade,
   useSupplies,
   spendHealersKit,
   type Rng,
@@ -1026,6 +1032,104 @@ describe("Martial training", () => {
     const turn = { id: "turn", action: null, bonusSpell: false } as const;
     expect(spendWeaponAttack(turn, pair, undefined, true).ok).toBe(false);
     expect(spendWeaponAttack({ ...turn, offhandReady: true }, pair, undefined, true)).toMatchObject({ ok: true, turn: { bonusActionUsed: true } });
+  });
+
+  it("uses strict load thresholds, replaces armor Strength limits, and cancels physical disadvantage only with advantage", () => {
+    const loaded = (pounds: number): Character => ({ ...fighter, lineage: undefined,
+      abilities: { ...fighter.abilities, str: 10 }, supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0,
+        variantEncumbrance: true, inventory: [{ item: "equipment:trade-wheat", quantity: pounds }] } });
+    expect([50, 51, 100, 101].map((n) => walkingSpeedFor(loaded(n)))).toEqual([30, 20, 20, 10]);
+    const hero = loaded(101);
+    const armored = { ...hero, supplies: { ...hero.supplies!, inventory: [],
+      equipment: { items: ["chain_mail" as const], weapon: null, armor: "chain_mail" as const } } };
+    expect(walkingSpeedFor(armored)).toBe(20);
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => 0.45 });
+    const actor = state.combatants.find(({ kind }) => kind === "pc")!;
+    expect(encounterSpeed(actor)).toBe(10);
+    expect(combatCheckMode(actor, "dex")).toBe("disadvantage");
+    expect(combatCheckMode(actor, "str", true)).toBe("normal");
+    expect(combatSaveMode(actor, "con")).toBe("disadvantage");
+    expect(combatSaveMode(actor, "wis")).toBe("normal");
+  });
+
+  it("reserves the second matching dagger and uses one-handed damage when throwing a spear", () => {
+    const hero: Character = { ...fighter, supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0,
+      equipment: { items: ["dagger"], quantities: { dagger: 2 }, weapon: "dagger", offhand: "dagger", armor: null } } };
+    expect(throwableWeapon(hero, { thrownMain: 1 })?.remaining).toBe(0);
+    expect(throwableWeapon(hero, { thrownMain: 1 }, true)?.remaining).toBe(1);
+    expect(characterWeapon(hero, { thrownMain: 1 }).name).toBe("Unarmed Strike");
+    expect(characterWeapon(hero, { thrownMain: 1 }, false, true).name).toBe("Dagger");
+    hero.supplies!.equipment = { items: ["spear"], weapon: "spear", armor: null, twoHandedGrip: true };
+    expect(characterWeapon(hero).damage).toBe("1d8");
+    expect(characterWeapon(hero, undefined, false, false, true)).toMatchObject({ damage: "1d6", range: 20, longRange: 60 });
+  });
+
+  it("nets restrain eligible targets; failed escapes cost an action and slashing frees only the net", () => {
+    const hero: Character = { ...fighter, supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0,
+      equipment: { items: ["longsword"], weapon: "longsword", armor: null } } };
+    const dice = [0.99, 0];
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => dice.shift() ?? 0 });
+    const [actor, ogre] = state.combatants;
+    expect(netCanRestrain(ogre)).toBe(true);
+    expect(netCanRestrain({ ...ogre, size: "Huge" })).toBe(false);
+    expect(netCanRestrain({ ...ogre, monsterKind: "air_elemental" })).toBe(false);
+    actor.net = { sourceId: ogre.id, hp: 5 };
+    expect(combatConditions(actor)).toContain("restrained");
+    const failed = resolveNetEscape(state, actor, hero, actor.id, "strength", () => 0);
+    if (!failed.ok) throw new Error(failed.error);
+    expect(resolveNetEscape(failed.state, actor, hero, actor.id, "strength").ok).toBe(false);
+    const cut = resolveNetEscape(state, actor, hero, actor.id, "cut", () => 0.8);
+    if (!cut.ok) throw new Error(cut.error);
+    expect(cut.destroyedBy).toBe(ogre.id);
+    expect(cut.state.combatants[0].net).toBeUndefined();
+    expect(cut.state.combatants[0].hp).toBe(actor.hp);
+    expect(cut.state.turn?.weaponAttacks).toBe(1);
+  });
+
+  it("prices lots, reserves equipped copies, and permits two matching light weapons", () => {
+    const hero: Character = { ...fighter, supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0, copper: 1000,
+      equipment: { items: ["dagger"], weapon: "dagger", armor: null } } };
+    const purchase = { kind: "trade", operation: "buy", revision: 0, item: "dagger", quantity: 1 } as const;
+    const bought = trade(hero, purchase);
+    if (!bought.ok) throw new Error(bought.error);
+    expect(bought.target.supplies.copper).toBe(800);
+    const paired = useSupplies(bought.target, { kind: "equip", revision: 1, slot: "offhand", item: "dagger" });
+    if (!paired.ok) throw new Error(paired.error);
+    expect(CharacterSuppliesSchema.safeParse(paired.target.supplies).success).toBe(true);
+    expect(trade(paired.target, { ...purchase, operation: "sell", revision: 2 }).ok).toBe(false);
+    const sold = trade(bought.target, { ...purchase, operation: "sell", revision: 1 });
+    if (!sold.ok) throw new Error(sold.error);
+    expect(sold.target.supplies.copper).toBe(900);
+    expect(sold.target.supplies.equipment?.quantities).toBeUndefined();
+    const wheat = trade(hero, { ...purchase, item: "trade-wheat", quantity: 3 });
+    if (!wheat.ok) throw new Error(wheat.error);
+    expect(trade(wheat.target, { ...purchase, item: "trade-wheat", quantity: 3, operation: "sell", revision: 1 }))
+      .toMatchObject({ target: { supplies: { copper: 1000 } } });
+    expect(trade(hero, { ...purchase, item: "trade-wheat", quantity: 500 }).ok).toBe(false);
+    expect(carriedLoad(hero)).toEqual({ weight: 1.02, capacity: hero.abilities.str * 15 });
+  });
+
+  it("limits loading to one shot per action and recovers half the ammunition once", () => {
+    let hero: Character = { ...fighter, level: 5, supplies: { revision: 0, healingPotions: 0, hitDiceSpent: 0,
+      inventory: [{ item: "equipment:crossbow-bolt", quantity: 3 }],
+      equipment: { items: ["crossbow_hand"], weapon: "crossbow_hand", armor: null } } };
+    const weapon = characterWeapon(hero);
+    const turn = { id: "attack", action: null, bonusSpell: false };
+    const first = spendWeaponAttack(turn, hero);
+    if (!first.ok) throw new Error(first.error);
+    expect(spendWeaponAttack(first.turn, hero).ok).toBe(false);
+    expect(spendWeaponAttack({ ...first.turn, actionSurged: true }, hero).ok).toBe(true);
+    expect(spendAmmunition(hero, weapon, true).ok).toBe(false);
+    for (let i = 0; i < 3; i++) {
+      const used = spendAmmunition(hero, weapon, false);
+      if (!used.ok || !used.character) throw new Error("Expected to fire");
+      hero = used.character;
+    }
+    expect(spendAmmunition(hero, weapon, false).ok).toBe(false);
+    const searched = useSupplies(hero, { kind: "recover-ammunition", revision: 3 });
+    if (!searched.ok) throw new Error(searched.error);
+    expect(searched.target.supplies?.inventory).toEqual([{ item: "equipment:crossbow-bolt", quantity: 1 }]);
+    expect(useSupplies(searched.target, { kind: "recover-ammunition", revision: 4 }).ok).toBe(false);
   });
 
   it("uses ten charges per kit and removes the last empty stack", () => {

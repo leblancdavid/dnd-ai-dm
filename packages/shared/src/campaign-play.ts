@@ -1091,6 +1091,7 @@ export function isExplorationSpellActive(effect: Pick<ExplorationSpellEffect, "e
 }
 
 export const CampaignProgressSchema = z.object({
+  marketOpen: z.literal(true).optional(),
   revision: progressRevision,
   currentAreaId: key.nullable(),
   visitedAreaIds: z.array(key).max(16),
@@ -1196,6 +1197,10 @@ export const InfluenceActionSchema = z.discriminatedUnion("kind", [
 export const CampaignProgressCommandSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("travel"), revision: progressRevision, areaId: key, minutes: z.number().int().min(1).max(43_200).optional() }),
   z.object({ kind: z.literal("advance-time"), revision: progressRevision, minutes: z.number().int().min(1).max(43_200) }),
+  z.object({ kind: z.literal("market"), revision: progressRevision, open: z.boolean() }),
+  z.object({ kind: z.literal("encumbrance"), revision: progressRevision, recipientId: key, enabled: z.boolean() }),
+  z.object({ kind: z.literal("coins"), revision: progressRevision, recipientId: key,
+    operation: z.enum(["add", "remove"]), copper: z.number().int().positive().safe() }),
   z.object({ kind: z.literal("end-exploration-spell"), revision: progressRevision, effectId: key }),
   z.object({ kind: z.literal("switch-clairvoyance-sense"), revision: progressRevision, effectId: key, sense: ClairvoyanceSenseSchema }),
   ArcaneEyeMoveSchema.extend({ kind: z.literal("move-arcane-eye"), revision: progressRevision }),
@@ -1400,6 +1405,7 @@ export type CampaignPlayView = {
     pinnedQuestId?: string;
     elapsedMinutes: number;
     activityMinutes?: number;
+    marketOpen?: true;
     explorationSpells?: ExplorationSpellEffect[];
     recallSanctuaries?: CampaignProgress["recallSanctuaries"];
     demiplanes?: CampaignProgress["demiplanes"];

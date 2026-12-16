@@ -103,7 +103,7 @@ export default function AttackReactionPanel({
     const spellReaction = reaction.kind === "ready-spell";
     const weapon = characterWeapon(target, combatant);
     const canRespond = combat && combatant && isOwner && (!spellReaction || (spell && canReleaseReadiedSpell(combat, combatant)));
-    const range = spell ? spellRangeFeet(spell) ?? 0 : weapon.longRange ?? weapon.range ?? 5;
+    const range = spell ? spellRangeFeet(spell) ?? 0 : weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
     const targets = canRespond ? combat.combatants.filter((candidate) =>
       (candidate.id !== combatant.id || spell?.resolution === "heal") && !combatTargetBlocker(combat, combatant, candidate, spell) &&
       (encounterEffectDistance(combat, combatant, candidate) ?? 0) <= range) : [];

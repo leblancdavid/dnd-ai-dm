@@ -60,6 +60,8 @@ import {
   spellAreaOrigins,
   spellAreaTargets,
   canDualWield,
+  throwableWeapon,
+  netTargets,
   hasLifeDomain,
   hasFreedomOfMovement,
   spellAreaZoneIds,
@@ -83,6 +85,7 @@ import {
   huntersMarkTargets,
   hasTimedCombatEffect,
   spendWeaponAttack,
+  ammunitionStatus,
   stabilizationTargets,
   potionRecipients,
   standUp,
@@ -173,7 +176,9 @@ function actionDice(
   if (!spell) {
     const damage = parseDice(weapon.damage);
     const rageBonus = raging && weapon.ability === "str" && !weapon.range ? rageDamage(character.level) : 0;
-    const onHit = damage ? ` · ${damage.count}d${damage.sides}${formatModifier(weapon.modifier + rageBonus)} damage on hit` : "";
+    const onHit = weapon.net ? " · restrains a Large or smaller creature with a physical form; no damage"
+      : weapon.fixedDamage !== undefined ? ` · ${Math.max(0, weapon.fixedDamage + weapon.modifier)} damage on hit`
+      : damage ? ` · ${damage.count}d${damage.sides}${formatModifier(weapon.modifier + rageBonus)} damage on hit` : "";
     return `d20${formatModifier(weapon.attackBonus)} to hit${onHit}`;
   }
   const healing = spellHealingExpression(spell, slotLevel, spellcastingModifier(character) ?? 0);
@@ -271,6 +276,7 @@ export default function CombatActionsPanel({
   const [pushZone, setPushZone] = useState("");
   const [inspirationTarget, setInspirationTarget] = useState("");
   const [reckless, setReckless] = useState(false);
+  const [throwHand, setThrowHand] = useState<"main" | "offhand">();
   const [selectedGuidance, setSelectedGuidance] = useState<string>();
   const [illusionKind, setIllusionKind] = useState<"image" | "sound">("image");
   const [illusionDescription, setIllusionDescription] = useState("");
@@ -317,7 +323,7 @@ export default function CombatActionsPanel({
   const help = choice === "help";
   const martialArts = canUseMartialArts(character);
   const offhand = choice === "offhand";
-  const canEquipOffhand = !actor?.wildShape && canDualWield(character);
+  const canEquipOffhand = !actor?.wildShape && !actor?.thrownOffhand && canDualWield(character);
   const flurryStrike = turn.flurryStrikes === 1 ? "flurry-follow-up" : "flurry-of-blows";
   const monkStrike = choice === "flurry-of-blows" ? flurryStrike
     : choice === "unarmed" || choice === "martial-arts" ? choice : undefined;
@@ -425,10 +431,15 @@ export default function CombatActionsPanel({
   </>;
   const equippedWeapon = characterWeapon(character, actor ?? undefined);
    const offhandWeapon = characterWeapon(character, actor ?? undefined, false, true);
-   const weapon = offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
+  const projectile = choice === "attack" || offhand ? throwableWeapon(character, actor ?? undefined, offhand) : undefined;
+  const hand = offhand ? "offhand" : "main";
+  const thrown = projectile && projectile.remaining > 0 && (throwHand === hand || projectile.automatic) ? true : undefined;
+  const weapon = thrown ? characterWeapon(character, actor ?? undefined, false, offhand, true)
+    : offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const heldTarget = actor && combat.combatants.find(({ grapple }) => grapple?.sourceId === actor.id);
   const monsterGrapple = actor?.grapple && "escapeDc" in actor.grapple ? actor.grapple : undefined;
-  const handsBlocked = Boolean(choice === "attack" && weapon.twoHanded && heldTarget);
+  const ammo = choice === "attack" ? ammunitionStatus(character, weapon, Boolean(heldTarget)) : undefined;
+  const handsBlocked = Boolean(ammo?.error || (choice === "attack" && weapon.twoHanded && heldTarget));
    const canBeReckless = !offhand && character.className === "barbarian" && character.level >= 2 && weapon.ability === "str" && !weapon.range;
   const bonusHide = bonusHideFeature(character);
   const cunningAction = bonusHide === "Cunning Action";
@@ -444,7 +455,7 @@ export default function CombatActionsPanel({
   const druidWildShape = character.className === "druid" && character.level >= 2;
   const channelDivinity = channelDivinityRemaining(character);
   const destroyUndead = clericChanneling ? destroyUndeadThreshold(character.level) : undefined;
-  const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? 5;
+  const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
   const targetOptions = useMemo(() => {
     const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
       : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
@@ -530,7 +541,7 @@ export default function CombatActionsPanel({
        ? "One or more planned targets are no longer eligible. Review your targets."
      : null;
   const zone = combat.layout?.zones.find(({ id }) => id === actor?.zoneId);
-  const attacksPerAction = weaponAttacksPerAction(character);
+  const attacksPerAction = weapon.loading || equippedWeapon.net ? 1 : weaponAttacksPerAction(character);
   const attacksLeft = !turn.slowed && !turn.flurryStrikes && turn.weaponAttacks ? attacksPerAction - turn.weaponAttacks : 0;
   const surgeAttacksLeft = turn.surgeWeaponAttacks ? attacksPerAction - turn.surgeWeaponAttacks : 0;
   const bonusMovement = zone && (cunningAction || expeditiousDash);
@@ -679,7 +690,7 @@ export default function CombatActionsPanel({
           greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&
             restorationComponents && { componentsConfirmed: true }),
           ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
-       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike,
+       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown,
          offhand: offhand ? true : undefined, reckless: reckless && canBeReckless && !turn.weaponAttacks });
   };
 
@@ -946,6 +957,20 @@ export default function CombatActionsPanel({
           Release {heldTarget.name}
         </button>
       )}
+      {category === "Defense & movement" && actor && netTargets(combat, actor).map((victim) => (
+        <div className="combat-action-buttons" key={victim.id}>
+          <span className="small">{victim.name} · Restrained by net ({victim.net?.hp}/5 HP)</span>
+          <button type="button" className="ghost-button" disabled={disabled || !actionAvailable}
+            onClick={() => onAction({ kind: "free-net", method: "strength", turnId: turn.id, targetId: victim.id })}>
+            Free with Strength · DC 10 (action)
+          </button>
+          {equippedWeapon.damageType === "slashing" && <button type="button" className="ghost-button"
+            disabled={disabled || !spendWeaponAttack(turn, character).ok}
+            onClick={() => onAction({ kind: "free-net", method: "cut", turnId: turn.id, targetId: victim.id })}>
+            Cut net · AC 10 (attack)
+          </button>}
+        </div>
+      ))}
       {category === "Defense & movement" && monsterGrapple && (
         <div className="combat-action-buttons">
           <span className="small">{monsterGrapple.engulfed ? "Escape Engulf" : "Escape grapple"} · uses an action</span>
@@ -1354,6 +1379,12 @@ export default function CombatActionsPanel({
            </select>
          </label>
          {usesTargetForm && <>
+         {projectile && projectile.remaining > 0 && <label className="small">
+           {!projectile.automatic && <input type="checkbox" checked={Boolean(thrown)}
+             onChange={(event) => setThrowHand(event.target.checked ? hand : undefined)} />}
+           {" "}Throw · {projectile.range}/{projectile.longRange} ft. · {projectile.remaining} available until combat ends
+         </label>}
+         {projectile && projectile.remaining <= 0 && <p className="small">All copies thrown. Using an unarmed strike until combat ends.</p>}
          <p className="combat-action-cost small">
             {offhand || spell?.castingTime === "bonus action" || monkStrike === "martial-arts" || monkStrike === "flurry-of-blows"
              ? "Bonus action" : monkStrike === "flurry-follow-up" ? "Remaining Flurry strike"
@@ -1668,7 +1699,9 @@ export default function CombatActionsPanel({
         {groupError && <p className="muted small" aria-live="polite">{groupError}</p>}
         {lightsError && <p className="muted small" aria-live="polite">{lightsError}</p>}
         {spellBlocker && <p className="muted small">{spell?.name} · {spellBlocker}.</p>}
-      {handsBlocked && <p className="muted small">Release your grapple to attack with {weapon.name}.</p>}
+      {ammo && <p className="muted small">{ammo.error ?? `${ammo.name} × ${ammo.quantity} remaining.`}
+        {weapon.loading && " Loading: one shot per action."}</p>}
+      {handsBlocked && !ammo && <p className="muted small">Release your grapple to attack with {weapon.name}.</p>}
         {!areaSpell && !hasTargetInRange && targetOptions.length > 0 && zone && category !== "Support & items" && (
           <div className="combat-range-notice">
             <p className="small">No targets in range. Move closer or choose another action.</p>

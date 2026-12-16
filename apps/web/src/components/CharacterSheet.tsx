@@ -44,6 +44,7 @@ interface Props {
   character: Character;
   armorClass?: number;
   wildShape?: Combatant;
+  combatant?: Combatant;
   conditions?: string[];
   concentration?: string;
   onChoosePinnedAction?: (action: string) => void;
@@ -54,7 +55,7 @@ interface Props {
 }
 
 export default function CharacterSheet({
-  character, armorClass = character.ac, wildShape, conditions = [], concentration, onChoosePinnedAction,
+  character, armorClass = character.ac, wildShape, combatant, conditions = [], concentration, onChoosePinnedAction,
   ownerName, onEdit, supplies, visible = true,
 }: Props) {
   const preset = CLASS_PRESETS[character.className];
@@ -65,7 +66,7 @@ export default function CharacterSheet({
     0,
     Math.min(100, Math.round((activeHealth.hp / Math.max(1, activeHealth.maxHp)) * 100)),
   );
-  const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod } = characterWeapon(character, wildShape);
+  const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod, fixedDamage, net } = characterWeapon(character, combatant ?? wildShape);
 
   const spells = characterSpells(character);
   const slots = spellSlotCapacity(character);
@@ -196,7 +197,8 @@ export default function CharacterSheet({
           <h3>Basic attack</h3>
           <p className="sheet-weapon-name">{weaponName}</p>
           <p><strong>{signed(attackBonus)}</strong> to hit <span aria-hidden="true">·</span>{" "}
-            <strong>{weaponDamage}{signed(weaponMod)}</strong> damage</p>
+            {net ? "Restrains · 5/15 ft." : <><strong>{fixedDamage === undefined ? `${weaponDamage}${signed(weaponMod)}` :
+              Math.max(0, fixedDamage + weaponMod)}</strong> damage</>}</p>
         </div>
         {spellDc !== null && (
           <div className="sheet-quick-card">

@@ -7,7 +7,7 @@ import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
 import { availableFightingStyles, canChooseChampion, hasFightingStyle } from "./martial";
 import { hasLifeDomain } from "./life-domain";
 import { startingSupplies } from "./starting-gear";
-import { versatileDamage } from "@dnd/shared";
+import { gearQuantity, versatileDamage } from "@dnd/shared";
 
 export interface WeaponPreset {
   name: string;
@@ -19,6 +19,13 @@ export interface WeaponPreset {
   light?: boolean;
   heavy?: boolean;
   twoHanded?: boolean;
+  reach?: number;
+  closeDisadvantage?: boolean;
+  ammunition?: "arrow" | "crossbow-bolt" | "sling-bullet" | "blowgun-needle";
+  loading?: boolean;
+  fixedDamage?: number;
+  net?: boolean;
+  alwaysThrown?: boolean;
   range?: number;
   longRange?: number;
 }
@@ -32,6 +39,7 @@ export interface ArmorPreset {
 }
 
 const WEAPONS = {
+  net: { name: "Net", damage: "1d1", fixedDamage: 0, net: true, alwaysThrown: true, damageType: "bludgeoning", ability: "dex", range: 5, longRange: 15 },
   quarterstaff: { name: "Quarterstaff (one-handed)", damage: "1d6", damageType: "bludgeoning", ability: "str" },
   rapier: { name: "Rapier", damage: "1d8", damageType: "piercing", ability: "dex", finesse: true },
   club: { name: "Club", damage: "1d4", damageType: "bludgeoning", ability: "str", light: true },
@@ -42,15 +50,15 @@ const WEAPONS = {
   longsword: { name: "Longsword (one-handed)", damage: "1d8", damageType: "slashing", ability: "str" },
   warhammer: { name: "Warhammer (one-handed)", damage: "1d8", damageType: "bludgeoning", ability: "str" },
   greatsword: { name: "Greatsword", damage: "2d6", damageType: "slashing", ability: "str", twoHanded: true, heavy: true },
-  shortbow: { name: "Shortbow", damage: "1d6", damageType: "piercing", ability: "dex", twoHanded: true, range: 80, longRange: 320 },
+  shortbow: { name: "Shortbow", damage: "1d6", damageType: "piercing", ability: "dex", twoHanded: true, range: 80, longRange: 320, ammunition: "arrow" },
   greatclub: { name: "Greatclub", damage: "1d8", damageType: "bludgeoning", ability: "str", twoHanded: true },
   handaxe: { name: "Handaxe", damage: "1d6", damageType: "slashing", ability: "str", light: true },
   javelin: { name: "Javelin", damage: "1d6", damageType: "piercing", ability: "str" },
   light_hammer: { name: "Light Hammer", damage: "1d4", damageType: "bludgeoning", ability: "str", light: true },
   sickle: { name: "Sickle", damage: "1d4", damageType: "slashing", ability: "str", light: true },
   spear: { name: "Spear (one-handed)", damage: "1d6", damageType: "piercing", ability: "str" },
-  dart: { name: "Dart", damage: "1d4", damageType: "piercing", ability: "dex", finesse: true, range: 20, longRange: 60 },
-  sling: { name: "Sling", damage: "1d4", damageType: "bludgeoning", ability: "dex", range: 30, longRange: 120 },
+  dart: { name: "Dart", damage: "1d4", damageType: "piercing", ability: "dex", finesse: true, range: 20, longRange: 60, alwaysThrown: true },
+  sling: { name: "Sling", damage: "1d4", damageType: "bludgeoning", ability: "dex", range: 30, longRange: 120, ammunition: "sling-bullet" },
   battleaxe: { name: "Battleaxe (one-handed)", damage: "1d8", damageType: "slashing", ability: "str" },
   flail: { name: "Flail", damage: "1d8", damageType: "bludgeoning", ability: "str" },
   greataxe: { name: "Greataxe", damage: "1d12", damageType: "slashing", ability: "str", twoHanded: true, heavy: true },
@@ -58,7 +66,16 @@ const WEAPONS = {
   morningstar: { name: "Morningstar", damage: "1d8", damageType: "piercing", ability: "str" },
   trident: { name: "Trident (one-handed)", damage: "1d6", damageType: "piercing", ability: "str" },
   war_pick: { name: "War Pick", damage: "1d8", damageType: "piercing", ability: "str" },
-  longbow: { name: "Longbow", damage: "1d8", damageType: "piercing", ability: "dex", twoHanded: true, heavy: true, range: 150, longRange: 600 },
+  longbow: { name: "Longbow", damage: "1d8", damageType: "piercing", ability: "dex", twoHanded: true, heavy: true, range: 150, longRange: 600, ammunition: "arrow" },
+  glaive: { name: "Glaive", damage: "1d10", damageType: "slashing", ability: "str", twoHanded: true, heavy: true, reach: 10 },
+  halberd: { name: "Halberd", damage: "1d10", damageType: "slashing", ability: "str", twoHanded: true, heavy: true, reach: 10 },
+  pike: { name: "Pike", damage: "1d10", damageType: "piercing", ability: "str", twoHanded: true, heavy: true, reach: 10 },
+  whip: { name: "Whip", damage: "1d4", damageType: "slashing", ability: "dex", finesse: true, reach: 10 },
+  lance: { name: "Lance", damage: "1d12", damageType: "piercing", ability: "str", twoHanded: true, reach: 10, closeDisadvantage: true },
+  crossbow_light: { name: "Light Crossbow", damage: "1d8", damageType: "piercing", ability: "dex", twoHanded: true, range: 80, longRange: 320, loading: true, ammunition: "crossbow-bolt" },
+  crossbow_heavy: { name: "Heavy Crossbow", damage: "1d10", damageType: "piercing", ability: "dex", twoHanded: true, heavy: true, range: 100, longRange: 400, loading: true, ammunition: "crossbow-bolt" },
+  crossbow_hand: { name: "Hand Crossbow", damage: "1d6", damageType: "piercing", ability: "dex", light: true, range: 30, longRange: 120, loading: true, ammunition: "crossbow-bolt" },
+  blowgun: { name: "Blowgun", damage: "1d1", fixedDamage: 1, damageType: "piercing", ability: "dex", range: 25, longRange: 100, loading: true, ammunition: "blowgun-needle" },
 } satisfies Record<NonNullable<Equipment["weapon"]>, WeaponPreset>;
 
 const MEDIUM_ARMOR_CLASSES: ClassName[] = ["fighter", "barbarian", "ranger", "cleric", "paladin", "druid"];
@@ -83,6 +100,11 @@ const MARTIAL_CLASSES: ClassName[] = ["barbarian", "fighter", "paladin", "ranger
 const SWORD_CLASSES: ClassName[] = ["bard", "rogue"];
 const SIMPLE_WEAPON_CLASSES: ClassName[] = [...MARTIAL_CLASSES, ...SWORD_CLASSES, "cleric", "monk", "warlock"];
 const WEAPON_PROFICIENCIES: Partial<Record<NonNullable<Equipment["weapon"]>, ClassName[]>> = {
+  net: MARTIAL_CLASSES,
+  glaive: MARTIAL_CLASSES, halberd: MARTIAL_CLASSES, pike: MARTIAL_CLASSES, whip: MARTIAL_CLASSES,
+  lance: MARTIAL_CLASSES, blowgun: MARTIAL_CLASSES, crossbow_heavy: MARTIAL_CLASSES,
+  crossbow_hand: [...MARTIAL_CLASSES, ...SWORD_CLASSES],
+  crossbow_light: [...SIMPLE_WEAPON_CLASSES, "sorcerer", "wizard"],
   rapier: [...MARTIAL_CLASSES, ...SWORD_CLASSES],
   scimitar: [...MARTIAL_CLASSES, "druid"],
   shortsword: [...MARTIAL_CLASSES, ...SWORD_CLASSES, "monk"],
@@ -124,7 +146,7 @@ export function canDualWield(character: Pick<Character, "className" | "lineage" 
   const equipment = character.supplies?.equipment;
   if (!equipment?.offhand || equipment.shield || !isLightMeleeWeapon(equipment.offhand)) return false;
   const main = weaponForEquipment(character, equipment.weapon);
-  return Boolean(main.light && !main.range && main !== WEAPONS[equipment.offhand]);
+  return Boolean(main.light && !main.range && (main !== WEAPONS[equipment.offhand] || gearQuantity(equipment, equipment.offhand) >= 2));
 }
 
 export function gearName(item: GearKey): string {
@@ -142,7 +164,10 @@ export function canEquipShield(className: ClassName): boolean {
   return MEDIUM_ARMOR_CLASSES.includes(className);
 }
 
-export function weaponForEquipment(character: Pick<Character, "className" | "lineage">, equipped?: Equipment["weapon"]): WeaponPreset {
+export function weaponForEquipment(character: Pick<Character, "className" | "lineage" | "supplies">, equipped?: Equipment["weapon"]): WeaponPreset {
+  if (equipped === null && character.supplies?.equipment?.startingKit) {
+    return { name: "Unarmed Strike", damage: "1d1", fixedDamage: 1, damageType: "bludgeoning", ability: "str" };
+  }
   return equipped ? WEAPONS[equipped] : startingWeapon(character);
 }
 
@@ -158,11 +183,26 @@ export function canUseMartialArts(character: Pick<Character, "className" | "supp
     (!equipment?.weapon || monkWeapons.includes(equipment.weapon)) && (!equipment?.offhand || monkWeapons.includes(equipment.offhand));
 }
 
+type WeaponActor = Pick<Combatant, "shillelagh" | "wildShape" | "spellConditions" | "antimagicSuppressed" | "thrownMain" | "thrownOffhand">;
+
+/** A matching offhand copy stays reserved. Thrown gear is gathered when the encounter ends. */
+export function throwableWeapon(character: Pick<Character, "supplies">, actor?: WeaponActor, offhand = false) {
+  const gear = character.supplies?.equipment;
+  const key = offhand ? gear?.offhand : gear?.weapon;
+  if (!gear || !key || actor?.wildShape ||
+    !["dagger", "handaxe", "javelin", "light_hammer", "spear", "trident", "dart", "net"].includes(key)) return;
+  const remaining = offhand ? Number(!actor?.thrownOffhand)
+    : gearQuantity(gear, key) - Number(key === gear.offhand) - (actor?.thrownMain ?? 0);
+  return { key, remaining, automatic: "alwaysThrown" in WEAPONS[key], range: key === "net" ? 5 : key === "javelin" ? 30 : 20,
+    longRange: key === "net" ? 15 : key === "javelin" ? 120 : 60 };
+}
+
 export function characterWeapon(
   character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage" | "martialTraining">,
-  actor?: Pick<Combatant, "shillelagh" | "wildShape" | "spellConditions" | "antimagicSuppressed">,
+  actor?: WeaponActor,
   unarmed = false,
   offhand = false,
+  thrown = false,
 ) {
   const form = wildShapeStats(actor);
   const naturalDamage = form && parseDice(form.damage);
@@ -176,12 +216,15 @@ export function characterWeapon(
   }
   const equipment = character.supplies?.equipment;
   const equipped = offhand ? equipment?.offhand : equipment?.weapon;
+  const projectile = throwableWeapon(character, actor, offhand);
+  if ((!thrown && projectile && projectile.remaining <= 0) || (equipment?.startingKit && !equipped)) unarmed = true;
   const martialArts = canUseMartialArts(character);
   const martialArtsSides = character.level >= 17 ? 10 : character.level >= 11 ? 8 : character.level >= 5 ? 6 : 4;
-  const versatile = !unarmed && !offhand && equipment?.twoHandedGrip && versatileDamage(equipped);
+  const versatile = !unarmed && !offhand && !thrown && equipment?.twoHandedGrip && versatileDamage(equipped);
   const baseWeapon = weaponForEquipment(character, equipped);
   const weapon: WeaponPreset = unarmed
-    ? { name: "Unarmed Strike", damage: `1d${martialArts ? martialArtsSides : 1}`, damageType: "bludgeoning", ability: "str" }
+    ? { name: "Unarmed Strike", damage: `1d${martialArts ? martialArtsSides : 1}`, damageType: "bludgeoning", ability: "str",
+      ...(!martialArts && { fixedDamage: 1 }) }
     : versatile ? { ...baseWeapon, damage: versatile, twoHanded: true,
       name: baseWeapon.name.replace("(one-handed)", "(two-handed)") } : baseWeapon;
   const { className, abilities, lineage } = character;
@@ -209,6 +252,7 @@ export function characterWeapon(
   const baseDamage = shillelagh ? "1d8" : weapon.damage;
   const damage = martialArts && (parseDice(baseDamage)?.sides ?? 0) < martialArtsSides ? `1d${martialArtsSides}` : baseDamage;
   return { ...weapon, damage, magical, ability, modifier, heavyDisadvantage, rerollWeaponDice,
+     ...(thrown && projectile && { range: projectile.range, longRange: projectile.longRange, name: `Thrown ${weapon.name}` }),
      attackBonus: abilityBonus + weaponBonus + (archery ? 2 : 0) + (isProficient ? character.proficiencyBonus : 0) -
        (character.supplies?.resurrectionPenalty ?? 0) };
 }

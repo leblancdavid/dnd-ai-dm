@@ -1,5 +1,7 @@
 import type { Character, Combatant, CombatState } from "@dnd/shared";
 import { characterWeapon } from "./character";
+import { ammunitionStatus } from "./market";
+import { loadDisadvantage } from "./load";
 import {
   canTakeCombatAction,
   combatTargetBlocker,
@@ -27,7 +29,7 @@ export function combatEnemyActions(state: CombatState, character: Character, act
   const turn = combatTurn(state);
   const weapon = characterWeapon(character, actor);
   const distance = encounterEffectDistance(state, actor, enemy);
-  const normalRange = weapon.range ?? 5;
+  const normalRange = weapon.range ?? weapon.reach ?? 5;
   const turnBlocker = pendingCombatReaction(state) ? "Finish the pending reaction first."
     : !canTakeCombatAction(actor) ? "You cannot take a combat action." : null;
 
@@ -41,8 +43,10 @@ export function combatEnemyActions(state: CombatState, character: Character, act
   };
 
   const attackBudget = spendWeaponAttack(turn, character);
-  const handsBlocked = weapon.twoHanded && state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id);
-  const attackBlocker = turnBlocker ?? (handsBlocked ? "Release your grapple before using a two-handed weapon." : null) ??
+  const grappling = state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id);
+  const handsBlocked = weapon.twoHanded && grappling;
+  const attackBlocker = turnBlocker ?? ammunitionStatus(character, weapon, grappling)?.error ??
+    (handsBlocked ? "Release your grapple before using a two-handed weapon." : null) ??
     (attackBudget.ok ? null : attackBudget.error) ??
     targetBlocker(weapon.longRange ?? normalRange);
   const longRange = distance !== null && distance > normalRange;
@@ -54,6 +58,8 @@ export function combatEnemyActions(state: CombatState, character: Character, act
       cost: "Attack",
       blocker: attackBlocker,
       note: longRange ? "Long range imposes disadvantage."
+        : loadDisadvantage(!actor.wildShape && actor.heavilyEncumbered, weapon.ability) ? "Heavy encumbrance imposes disadvantage."
+        : weapon.closeDisadvantage && (distance ?? 5) <= 5 ? "Within 5 feet, the lance has disadvantage."
         : weapon.range && threatened ? "A nearby enemy imposes disadvantage." : null,
     },
     ...(actor.wildShape ? [] : characterSpells(character))

@@ -123,6 +123,11 @@ import {
   isMonsterKey,
   characterSpells,
   characterWeapon,
+  throwableWeapon,
+  netCanRestrain,
+  spendAmmunition,
+  encumbrancePenalty,
+  loadDisadvantage,
   canDualWield,
   weaponCriticalThreshold,
   rollAttackDamage,
@@ -385,7 +390,8 @@ export function resolveSkillCheck(
   const modifier = skillCheckModifier(character, skill, combatant ?? undefined) + (skill === "stealth" ? stealthWard : 0);
   const dc = heroDifficultyClass(baseDc, difficulty);
    const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced,
-    disadvantage || (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)));
+    disadvantage || (!combatant && loadDisadvantage(encumbrancePenalty(character) === 20, SKILL_ABILITY[skill])) ||
+    (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)));
   const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
   const check = abilityCheck({ modifier, dc, mode, minimumFace: glibCheck ? 15 : reliableTalentMinimum(character, skill),
     lucky: hasHalflingLuck(character.lineage) });
@@ -418,7 +424,7 @@ export function buildTools(
     freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
-    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true;
+    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true;
       stunningStrike?: true; monkStrike?: MonkStrike; readied?: true;
       inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string };
@@ -712,14 +718,17 @@ export function buildTools(
           return ok(`${character.name} automatically fails the ${ABILITY_LABELS[ability]} save for "${reason}" (DC ${dc}).`,
             { save: null, dc, success: false, modifier, proficient });
         }
+         const bonus = Boolean(advantage || wards?.some(({ spell }) => spell === "foresight"));
+         const favored = bonus || (ability === "wis" && feast) ||
+           lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm });
+         const burdened = loadDisadvantage(encumbrancePenalty(character) === 20, ability);
          const mode = target
-           ? combatSaveMode(target, ability, againstPoison ? "poison" : magical ? "spell" : undefined, false, againstCharm ? "charmed" : undefined, magical)
-            : (ability === "wis" && feast) || lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm })
-              ? "advantage" : "normal";
+           ? combatSaveMode(target, ability, againstPoison ? "poison" : magical ? "spell" : undefined, false, againstCharm ? "charmed" : undefined, magical, bonus)
+           : favored === burdened ? "normal" : favored ? "advantage" : "disadvantage";
         const save = combatSavingThrow(ctx.combat, target, {
           ability, modifier,
           dc,
-           mode: advantage || wards?.some(({ spell }) => spell === "foresight") ? mode === "disadvantage" ? "normal" : "advantage" : mode,
+           mode,
            lucky: hasHalflingLuck(character.lineage),
         });
         return ok(
@@ -1019,8 +1028,18 @@ export function buildTools(
           if (focusedMelee && !finishingDamage && !inspirationChoice && (offhand || monkStrike || turn.weaponAttacks)) {
             return fail("Confusion allows only one melee attack.");
           }
-          const heldWeapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand);
+          const projectile = throwableWeapon(character, attacker, offhand);
+          const resumed = Boolean(inspirationChoice || finishingDamage || options?.defendedAttack);
+          const requested = inspirationChoice || finishingDamage ? pending?.thrown : options?.weaponAttack?.thrown;
+          const thrown = requested || (!focusedMelee && !monkStrike && projectile?.automatic &&
+            projectile.remaining > 0 ? true : undefined);
+          if (thrown && (!projectile || monkStrike || opportunity || focusedMelee || (!resumed && projectile.remaining < 1))) {
+            return fail("Choose a throwable weapon still in hand.");
+          }
+          if (offhand && attacker.thrownOffhand && !resumed) return fail("The offhand weapon has already been thrown.");
+          const heldWeapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand, thrown);
           const weapon = focusedMelee && heldWeapon.range ? characterWeapon(character, attacker, true) : heldWeapon;
+          if (weapon.net && target.net) return fail("That creature is already caught in a net.");
          const criticalThreshold = attacker.wildShape || monkStrike ? 20 : weaponCriticalThreshold(character);
         const flurryCost = monkStrike === "flurry-of-blows" ? 1 : 0;
         const stunningDc = weapon.range ? null : stunningStrikeDC(character);
@@ -1038,11 +1057,11 @@ export function buildTools(
           return fail("Release your grapple before attacking with a two-handed weapon.");
         }
         const distance = encounterEffectDistance(combat, attacker, target);
-        if (opportunity && (attacker.reactionSpent || weapon.range || (distance ?? Infinity) > 5 ||
+        if (opportunity && (attacker.reactionSpent || weapon.range || (distance ?? Infinity) > (weapon.reach ?? 5) ||
           !canSeeCombatant(combat, attacker, target))) {
           return fail("That opponent is not eligible for a melee opportunity attack.");
         }
-        const range = weapon.range ?? 5;
+        const range = weapon.range ?? weapon.reach ?? 5;
         if (distance !== null && distance > (weapon.longRange ?? range)) {
           return fail(`${target.name} is out of range for ${weapon.name}.`);
         }
@@ -1052,21 +1071,27 @@ export function buildTools(
          if (reckless && (offhand || turn.weaponAttacks || character.className !== "barbarian" || character.level < 2 || !strengthMelee)) {
           return fail("Declare Reckless Attack on your first attack as a level 2 barbarian using a Strength-based melee weapon.");
         }
-        const attacking = reckless ? { ...attacker, reckless: true } : attacker;
+        let attacking = reckless ? { ...attacker, reckless: true } : attacker;
         const hasAdvantage = advantage || downedHero || (strengthMelee && attacking.reckless);
         const threatened = Boolean(weapon.range && rangedAttackThreatened(combat, attacker));
          const mode = combatAttackMode(attacker, target, hasAdvantage,
-           longRange || weapon.heavyDisadvantage || threatened || Boolean(diseaseAttackDisadvantage(attacker, weapon.ability)), distance ?? range, combat);
+           longRange || weapon.heavyDisadvantage || threatened || Boolean(weapon.closeDisadvantage && (distance ?? 5) <= 5) ||
+           loadDisadvantage(!attacker.wildShape && attacker.heavilyEncumbered, weapon.ability) ||
+           Boolean(diseaseAttackDisadvantage(attacker, weapon.ability)), distance ?? (weapon.range ?? 5), combat);
         const modifier = weapon.modifier + (strengthMelee && attacking.rage ? rageDamage(character.level) : 0);
         const parsed = parseDice(weapon.damage);
         if (!parsed) return fail("The weapon has an invalid damage expression.");
-        const damage = `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
+        const damage = weapon.fixedDamage !== undefined ? String(Math.max(0, weapon.fixedDamage + modifier))
+          : `${parsed.count}d${parsed.sides}${formatModifier(modifier)}`;
          const enchantment = attacker.shillelagh ? "Shillelagh" : "Magic Weapon";
          const weaponName = weapon.magical && !monkStrike ? `${weapon.name} (${enchantment})` : weapon.name;
          if (!weapon.range && attacker.zoneId && target.zoneId && lifeShellBlocks(combat, attacker, attacker.zoneId, target.zoneId)) {
            return fail("Antilife Shell blocks that melee attack.");
          }
           const defended = options?.defendedAttack;
+          const ammo = !pending && !defended && !opportunityHit && weapon.ammunition
+            ? spendAmmunition(character, weapon, combat.combatants.some(({ grapple }) => grapple?.sourceId === attacker.id)) : undefined;
+          if (ammo && !ammo.ok) return fail(ammo.error);
           const ward = !pending && !opportunityHit && !defended ? sanctuaryDefense(combat, attacker, target, ctx.rng, saveModifierFor(attacker, "wis")) : undefined;
          if (ward && !ward.success) {
            ctx.saveCombat({ ...combat, turn: spent.turn, ...(opportunity && { pendingReaction: undefined }),
@@ -1075,6 +1100,9 @@ export function buildTools(
            return ok(`Sanctuary protects ${target.name} from ${attacker.name}'s attack.`, { save: ward });
          }
 
+          if (ammo?.character) ctx.saveCharacter(ammo.character);
+          if (thrown && !resumed) attacking = offhand ? { ...attacking, thrownOffhand: true }
+            : { ...attacking, thrownMain: (attacking.thrownMain ?? 0) + 1 };
           const rolled = defended?.attack ?? opportunityHit?.attack ?? pending?.attack ??
             rollD20(weapon.attackBonus + spellRollModifier(combat, attacker, ctx.rng), mode, ctx.rng, undefined, hasHalflingLuck(character.lineage));
           if (weapon.range && (windWallDeflects(combat, attacker, target, weapon.name) ||
@@ -1089,7 +1117,7 @@ export function buildTools(
          if (!reactionAttack && !pending && !defended && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
-             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand } },
+             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand, thrown } },
              combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? breakSanctuary(clearMockery(attacking)) : candidate),
           });
           return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true, attack: rolled });
@@ -1101,7 +1129,7 @@ export function buildTools(
          const parry = weapon.range || finishingDamage || naturalCritical ? 0 : monsterParryBonus(combat, target, attacking, attackRoll, baseAc);
          const ac = baseAc + parry;
          const hit = attackHits(attackRoll, ac, criticalThreshold);
-        const criticalOnHit = conditionCriticalOnHit(target, distance ?? range);
+        const criticalOnHit = conditionCriticalOnHit(target, distance ?? (weapon.range ?? 5));
          const interactive = options?.weaponAttack?.interactive;
          if (hit && !opportunity && !finishingDamage && !defended) {
            const ready = {
@@ -1110,12 +1138,29 @@ export function buildTools(
                ? { ...breakSanctuary(clearMockery(attacking)), ...(inspiration && { inspiration: undefined }) } : candidate),
            };
            const defense = offerAttackReaction(ready, attacking, target, attackRoll, offerDefense,
-             { heroWeapon: { interactive: Boolean(interactive), monkStrike, offhand, criticalThreshold, readied } }, criticalThreshold);
+             { heroWeapon: { interactive: Boolean(interactive), monkStrike, offhand, thrown, criticalThreshold, readied } }, criticalThreshold);
            if (defense) {
              ctx.saveCombat(defense.state);
              return ok(defense.log!, { attack: attackRoll, pendingDefense: true, ...(inspiration && { inspiration }) });
            }
          }
+        if (weapon.net) {
+          const caught = hit && netCanRestrain(target);
+          const victim = consumeAttackAdvantages(combat, attacker, target);
+          const source = breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
+            ...consumeTrueStrike(combat, attacking, target), ...(inspiration && { inspiration: undefined }),
+            ...(reactionAttack && { reactionSpent: true }),
+          }))));
+          ctx.saveCombat({ ...combat, turn: reactionAttack ? turn : { ...spent.turn,
+            attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
+            combatants: combat.combatants.map((entry) => entry.id === source.id ? source : entry.id !== target.id ? entry :
+              caught ? { ...victim, net: { sourceId: attacker.id, hp: 5 } } : victim) });
+          return ok(`${attacker.name} throws a net at ${target.name} (${attackRoll.total}). ${caught ? "The net restrains the target." :
+            hit ? "The target cannot be restrained by the net." : "Miss."}`, {
+            attack: { attack: attackRoll, targetAc: ac, hit, critical: naturalCritical, criticalMiss: attackRoll.natural === 1, damage: null },
+            ...(inspirationChoice || defended ? { attackAlreadyRolled: true } : {}), ...(inspiration && { inspiration }), caught, damage: 0,
+          });
+        }
         if (readied && !finishingDamage && hit && (smiteSlots.length || canStun)) {
           ctx.saveCombat({ ...combat, pendingReaction: { kind: "ready-attack", id: randomId(), targetId: attacker.id,
             hit: { victimId: target.id, attack: attackRoll, critical: naturalCritical || criticalOnHit,
@@ -1130,11 +1175,11 @@ export function buildTools(
            return ok(`${attacker.name} hits ${target.name} with ${weaponName}. Roll for damage.`, { attack: attackRoll, pendingDamage: true });
         }
          if (!opportunity && interactive && !finishingDamage && hit) {
-          const dice = sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), attackRoll.mode);
+          const dice = sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || (!thrown && weapon.longRange)), attackRoll.mode);
           ctx.saveCombat({
             ...combat,
             turn: { ...turn, pendingAttack: {
-               id: randomId(), targetId, attack: attackRoll, monkStrike, offhand,
+               id: randomId(), targetId, attack: attackRoll, monkStrike, offhand, thrown,
                 damage: { expression: damage, critical: naturalCritical || criticalOnHit, sneakDice: dice,
                   ...(defended?.uncannyDodge && { uncannyDodge: true }) },
             } },
@@ -1160,7 +1205,7 @@ export function buildTools(
         const cleared = consumeAttackAdvantages(combat, attacker, target);
         const afterAttack = parry ? { ...cleared, reactionSpent: true } : cleared;
         const dice = outcome.hit ? pending?.damage?.sneakDice ??
-          sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || weapon.longRange), outcome.attack.mode) : 0;
+          sneakAttackDice(character, combat, attacking, target, Boolean(weapon.finesse || (!thrown && weapon.longRange)), outcome.attack.mode) : 0;
          const sneakAttack = dice > 0 ? rollDice(outcome.critical ? dice * 2 : dice, 6, 0, ctx.rng) : null;
          const brutalDice = outcome.critical && !weapon.range ? brutalCriticalDice(character) : 0;
           const brutalCritical = brutalDice ? rollAttackDamage(`${brutalDice}d${parsed.sides}`, false, ctx.rng, weapon.rerollWeaponDice) : null;
@@ -1207,7 +1252,8 @@ export function buildTools(
             attackerAfter.concentration = wounded.hp > 0 ? { ...attackerAfter.concentration, targetId: wounded.id } : undefined;
           }
          const readiesMartialArts = !offhand && (!monkStrike || monkStrike === "unarmed") && canUseMartialArts(character);
-         const readiesOffhand = !offhand && !monkStrike && !attacker.wildShape && canDualWield(character);
+         const readiesOffhand = !offhand && !monkStrike && !attacker.wildShape && !attacker.thrownOffhand &&
+           (thrown || !projectile || projectile.remaining > 0) && canDualWield(character);
         const nextCombat: CombatState = {
           ...combat,
           ...(opportunity && { pendingReaction: undefined }),
@@ -1461,12 +1507,17 @@ export function buildTools(
       resolve: ({ use }) => {
         const { combat, actingCharacter } = ctx;
         if (!combat || !actingCharacter) return fail("Wait for the eligible combat turn.");
+        const ammo = use.kind === "attack-hand" ? spendAmmunition(actingCharacter,
+          characterWeapon(actingCharacter, currentCombatant(combat) ?? undefined),
+          combat.combatants.some(({ grapple }) => grapple?.sourceId === actingCharacter.id)) : undefined;
+        if (ammo && !ammo.ok) return fail(ammo.error);
         const result = resolveBattlefieldMagic(combat, actingCharacter, use, saveModifierFor, (target, skill) => {
           const hero = findCharacter(target.id);
           const strength = wildShapeStats(target)?.strength ?? monsterStats(target)?.strength ?? hero?.abilities.str ?? 10;
           return hero && skill ? skillCheckModifier(hero, skill, target) : abilityModifier(skill === "acrobatics" ? monsterStats(target)?.dex ?? 10 : strength);
           }, ctx.rng, offerDamage);
         if (!result.ok) return fail(result.error);
+        if (ammo?.character) ctx.saveCharacter(ammo.character);
         if (result.caster) ctx.saveCharacter(result.caster);
         ctx.saveCombat(settleStoppedTime(combat, result.state));
         return ok(result.summary);
@@ -1477,8 +1528,13 @@ export function buildTools(
       inputSchema: z.object({ use: DefensiveMagicUseSchema }),
       resolve: ({ use }) => {
         if (!ctx.combat?.active || !ctx.actingCharacter || pendingCombatReaction(ctx.combat)) return fail("Wait for the eligible combat turn.");
+        const ammo = use.kind === "attack-wall" ? spendAmmunition(ctx.actingCharacter,
+          characterWeapon(ctx.actingCharacter, currentCombatant(ctx.combat) ?? undefined),
+          ctx.combat.combatants.some(({ grapple }) => grapple?.sourceId === ctx.actingCharacter?.id)) : undefined;
+        if (ammo && !ammo.ok) return fail(ammo.error);
         const result = resolveDefensiveMagicUse(ctx.combat, ctx.actingCharacter, use, saveModifierFor, ctx.rng);
         if (!result.ok) return fail(result.error);
+        if (ammo?.character) ctx.saveCharacter(ammo.character);
         ctx.saveCombat(result.state);
         return ok(result.summary);
       },

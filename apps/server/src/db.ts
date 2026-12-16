@@ -3,8 +3,8 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { CampaignSessionSchema, CharacterGenderSchema, CombatLogTurnSchema, fixSentenceSpacing } from "@dnd/shared";
-import { clearCombatConditions, combatClassFeatures, updateGrapples } from "@dnd/rules-engine";
+import { CampaignSessionSchema, CharacterGenderSchema, CombatLogTurnSchema, fixSentenceSpacing, upgradeEquipment } from "@dnd/shared";
+import { clearCombatConditions, combatClassFeatures, encumbrancePenalty, walkingSpeedFor, updateGrapples } from "@dnd/rules-engine";
 import type {
   AbilityScores,
   Campaign,
@@ -228,7 +228,7 @@ function rowToPlayer(row: Row): Player {
 
 function rowToCharacter(row: Row): Character {
   const life = parseJson<LifeState | null>(row.life_json, null);
-  const supplies = parseJson<CharacterSupplies | null>(row.supplies_json, null);
+  const supplies = upgradeEquipment(parseJson(row.supplies_json, null)) as CharacterSupplies | null;
   const lineage = parseJson<Character["lineage"]>(row.lineage_json, undefined);
   const profile = parseJson<Character["profile"]>(row.profile_json, undefined);
   const expertise = parseJson<Character["expertise"]>(row.expertise_json, undefined);
@@ -565,7 +565,7 @@ export function getCombat(campaignId: string): CombatState | null {
   if (!row) return null;
   const combat = parseJson<CombatState | null>(row.combat_json, null);
   if (!combat?.active || !combat.combatants.some((actor) => actor.kind === "pc" &&
-    (actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
+    (actor.heavilyEncumbered || actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
       actor.purityOfBody === undefined || actor.landsStride === undefined ||
       actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return combat;
   const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
@@ -575,6 +575,8 @@ export function getCombat(campaignId: string): CombatState | null {
     const features = combatClassFeatures(character);
     const immune = features.purityOfBody ? clearCombatConditions(actor, ["poisoned"]).actor : actor;
     return { ...immune, ...features, lineage: character.lineage ?? null,
+      ...(character.supplies?.variantEncumbrance && { speed: walkingSpeedFor(character),
+        heavilyEncumbered: encumbrancePenalty(character) === 20 ? true as const : undefined }),
       relentlessEnduranceSpent: actor.relentlessEnduranceSpent ?? character.supplies?.relentlessEnduranceSpent };
   }) };
 }

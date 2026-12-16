@@ -31,7 +31,8 @@ import { initiativeBonusFor, meetsFeatPrerequisite, passiveSkillScore } from "./
 import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, kiRemaining, rageUses, weaponAttacksPerAction } from "./class-features";
 import { controlCheckDisadvantage, controlSaveDisadvantage, curseSpellDamage, diseaseAttackDisadvantage, escapeMaze, resolveControlTurn } from "./combat-control";
 import { partySide, reconcileCombatSummons } from "./summoning";
-import { battlefieldSaves, canDualWield, canUseMartialArts } from "./character";
+import { battlefieldSaves, canDualWield, canUseMartialArts, characterWeapon, weaponForEquipment } from "./character";
+import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
@@ -123,10 +124,12 @@ export function sortByInitiative(combatants: Combatant[]): Combatant[] {
 }
 
 function rollHeroInitiative(character: Character, rng: Rng, foresight = false) {
+  const advantage = foresight || hasFeralInstinct(character);
+  const disadvantage = encumbrancePenalty(character) === 20;
   return rollD20(
     abilityModifier(character.abilities.dex) + untrainedCheckBonus(character, "dex") + initiativeBonusFor(character.feats) -
       (character.supplies?.resurrectionPenalty ?? 0),
-    foresight || hasFeralInstinct(character) ? "advantage" : "normal", rng, undefined, hasHalflingLuck(character.lineage),
+    advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage", rng, undefined, hasHalflingLuck(character.lineage),
   );
 }
 
@@ -141,6 +144,7 @@ function heroCombatant(character: Character, initiative: number, layout?: Encoun
     kind: "pc",
     playerId: character.playerId,
     speed: walkingSpeedFor(character),
+    ...(encumbrancePenalty(character) === 20 && { heavilyEncumbered: true as const }),
     passivePerception: passiveSkillScore(character, "perception"),
     battlefieldSaves: battlefieldSaves(character),
     strengthScore: character.abilities.str,
@@ -158,6 +162,7 @@ function heroCombatant(character: Character, initiative: number, layout?: Encoun
     initiative,
     conditions: character.supplies?.contactMadness ? ["contact madness"] : [],
     ...(character.feats?.includes("alert") && { alert: true }),
+    ...(weaponForEquipment(character, character.supplies?.equipment?.weapon).reach === 10 && { weaponReach: 10 as const }),
     ...(layout && { zoneId: layout.partyStart }),
   }, character));
 }
@@ -436,7 +441,9 @@ export function spendWeaponAttack(
   if (turn.slowed && (turn.weaponAttacks || turn.surgeWeaponAttacks || turn.hasteActionUsed)) {
     return { ok: false, error: "Slow allows only one attack per turn." };
   }
-  const attacks = turn.slowed ? 1 : weaponAttacksPerAction(character);
+  const loading = !monkStrike && (character.supplies?.equipment?.weapon === "net" ||
+    weaponForEquipment(character, character.supplies?.equipment?.weapon).loading);
+  const attacks = turn.slowed || loading ? 1 : weaponAttacksPerAction(character);
   const flurryReady = canUseMartialArts(character) && kiRemaining(character) > 0 && !turn.bonusSpell && !turn.bonusActionUsed
     ? true : undefined;
   if (turn.action === "other" && turn.weaponAttacks && turn.weaponAttacks < attacks) {
@@ -562,6 +569,53 @@ function combatantSize(target: Combatant): number {
     : target.kind === "pc" ? creatureSizes.indexOf(target.size ?? "Medium") : monsterSize(target);
   const change = sizeChangeCondition(target);
   return Math.max(0, Math.min(creatureSizes.length - 1, size + (change === "enlarged" ? 1 : change === "reduced" ? -1 : 0)));
+}
+
+export function netCanRestrain(target: Combatant) {
+  const stats = wildShapeStats(target) ?? monsterStats(target);
+  return combatantSize(target) <= creatureSizes.indexOf("Large") && !stats?.conditionImmunities?.includes("restrained") &&
+    !stats?.swarm && stats?.creatureType !== "ooze" &&
+    !["air_elemental", "water_elemental", "fire_elemental", "invisible_stalker"].includes(stats?.key ?? "");
+}
+
+export function netTargets(state: CombatState, actor: Combatant) {
+  return state.combatants.filter((target) => target.net && !target.withdrawn && (target.id === actor.id ||
+    (canTargetCombatant(state, actor, target) && (encounterEffectDistance(state, actor, target) ?? 5) <= 5)));
+}
+
+function freeFromNet(state: CombatState, target: Combatant, damage: number) {
+  const hp = target.net!.hp - damage;
+  return { ...state, combatants: state.combatants.map((entry) => entry.id !== target.id ? entry :
+    { ...entry, net: hp > 0 ? { ...target.net!, hp } : undefined }) };
+}
+
+export function resolveNetEscape(state: CombatState, actor: Combatant, hero: Character, targetId: string,
+  method: "strength" | "cut", rng: Rng = defaultRng) {
+  const target = netTargets(state, actor).find(({ id }) => id === targetId);
+  if (!target?.net) return { ok: false as const, error: "Choose a net within 5 feet." };
+  const turn = combatTurn(state);
+  const spent = method === "cut" ? spendWeaponAttack(turn, hero) : spendCombatAction(turn);
+  if (!spent.ok) return spent;
+  const next = { ...state, turn: spent.turn };
+  if (method === "strength") {
+    const modifier = (wildShapeAbilityModifier(actor, "str") ?? abilityModifier(hero.abilities.str)) +
+      untrainedCheckBonus(hero, "str") - (hero.supplies?.resurrectionPenalty ?? 0);
+    const check = rollD20(modifier, combatCheckMode(actor, "str"), rng, undefined, hasHalflingLuck(hero.lineage));
+    return { ok: true as const, state: check.total >= 10 ? freeFromNet(next, target, 5) : next, check,
+      summary: `${actor.name} rolls Strength ${check.total} vs DC 10. ${target.name} ${check.total >= 10 ? "is freed" : "remains caught"}.` };
+  }
+  const weapon = characterWeapon(hero, actor);
+  if (weapon.damageType !== "slashing" || (weapon.twoHanded && state.combatants.some(({ grapple }) => grapple?.sourceId === actor.id))) {
+    return { ok: false as const, error: "Cutting a net requires an available slashing weapon." };
+  }
+  const attack = rollD20(weapon.attackBonus + spellRollModifier(state, actor, rng),
+    combatAttackMode(actor, null, false, weapon.heavyDisadvantage ||
+      loadDisadvantage(!actor.wildShape && actor.heavilyEncumbered, weapon.ability), 5, state), rng, undefined, hasHalflingLuck(hero.lineage));
+  const damage = attackHits(attack, 10) ? Math.max(0, rollAttackDamage(weapon.damage, attack.natural === 20, rng,
+    weapon.rerollWeaponDice).total + weapon.modifier) : 0;
+  const destroyedBy = damage >= target.net.hp ? target.net.sourceId : undefined;
+  return { ok: true as const, state: freeFromNet(next, target, damage), attack, damage, destroyedBy,
+    summary: `${actor.name} rolls ${attack.total} vs AC 10 and deals ${damage} slashing damage to the net. ${destroyedBy ? `${target.name} is freed.` : "The net holds."}` };
 }
 
 export function sizeChangeCondition(target: Combatant) {
@@ -2451,12 +2505,12 @@ function isDodging(target: Combatant): boolean {
 
 export function combatSaveMode(
   target: Combatant | null, ability: Ability, against?: "spell" | "poison" | "prone", disadvantage = false, condition?: string,
-  magical = against === "spell",
+  magical = against === "spell", extraAdvantage = false,
 ): RollMode {
   if (!target) return "normal";
   const stats = monsterStats(target);
   const mental = ability === "int" || ability === "wis" || ability === "cha";
-  const advantage = hasTimedCombatEffect(target, "foresight") ||
+  const advantage = extraAdvantage || hasTimedCombatEffect(target, "foresight") ||
     (ability === "dex" && (isDodging(target) || combatConditions(target).includes("hasted"))) ||
     (ability === "str" && (Boolean(target.rage) || sizeChangeCondition(target) === "enlarged")) ||
     (ability === "wis" && (hasBeaconOfHope(target) || hasTimedCombatEffect(target, "heroes_feast"))) ||
@@ -2465,7 +2519,8 @@ export function combatSaveMode(
     (against === "prone" && (ability === "str" || ability === "dex") && stats?.sureFooted) ||
     (against === "poison" && (target.poisonProtectionExpiresRound !== undefined || Boolean(stats?.poisonResilience))) ||
     lineageSaveAdvantage(target.lineage, ability, { magical, poison: against === "poison", charm: condition === "charmed" });
-  disadvantage ||= (ability === "dex" && combatConditions(target).some((condition) => condition === "restrained" || condition === "dancing")) ||
+  disadvantage ||= loadDisadvantage(!target.wildShape && target.heavilyEncumbered, ability) ||
+    (ability === "dex" && combatConditions(target).some((condition) => condition === "restrained" || condition === "dancing")) ||
      (ability === "str" && sizeChangeCondition(target) === "reduced") || Boolean(controlSaveDisadvantage(target, ability));
   return advantage === disadvantage ? "normal" : advantage ? "advantage" : "disadvantage";
 }
@@ -2578,6 +2633,7 @@ export function conditionCriticalOnHit(target: Combatant | null, distance: numbe
 
 export function combatCheckMode(actor: Combatant | null, ability: Ability, advantage = false, disadvantage = false): RollMode {
   if (actor) {
+    disadvantage ||= loadDisadvantage(!actor.wildShape && actor.heavilyEncumbered, ability);
     advantage ||= hasTimedCombatEffect(actor, "foresight") || (ability === "str" && sizeChangeCondition(actor) === "enlarged");
     disadvantage ||= (ability === "str" && sizeChangeCondition(actor) === "reduced") || Boolean(controlCheckDisadvantage(actor, ability));
   }
@@ -3284,8 +3340,8 @@ function heroOpportunityAttackers(state: CombatState, monster: Combatant, zoneId
   const passed = combatTurn(state).opportunityPassed;
   return state.combatants.filter((hero) =>
     canUseAttackReaction(hero) && !passed?.includes(hero.id) && canSeeCombatant(state, hero, monster) &&
-    (encounterEffectDistance(state, hero, monster) ?? Infinity) <= MELEE_REACH &&
-    (encounterEffectDistance(state, hero, next) ?? Infinity) > MELEE_REACH,
+    (encounterEffectDistance(state, hero, monster) ?? Infinity) <= (hero.wildShape ? MELEE_REACH : hero.weaponReach ?? MELEE_REACH) &&
+    (encounterEffectDistance(state, hero, next) ?? Infinity) > (hero.wildShape ? MELEE_REACH : hero.weaponReach ?? MELEE_REACH),
   );
 }
 
@@ -4439,6 +4495,11 @@ export function resolveMonsterTurn(
     return { ...advance(movement.state), action: null, log };
   }
   if (fear) return resolveTurnedUndeadTurn(state, current, rng, advance, offerOpportunity, fear.sourceId);
+  if (current.net && canTakeCombatAction(current)) {
+    const check = rollD20(abilityModifier(stats.strength), combatCheckMode(current, "str"), rng);
+    return { ...advance(check.total >= 10 ? freeFromNet(state, current, 5) : state), action: null,
+      log: `${current.name} ${check.total >= 10 ? "escapes the net" : "remains caught in the net"} (Strength ${check.total} vs DC 10).` };
+  }
   if (combatConditions(current).includes("dancing")) {
     const escape = escapeIrresistibleDance(state, current, stats.saves?.wis ?? 0, rng);
     if (escape.ok) return { ...advance(escape.state), action: null,

@@ -29,6 +29,7 @@ export * from "./character-names";
 export * from "./encounter-layout";
 export * from "./equipment";
 export * from "./item-inventory";
+export { default as MARKET_DATA } from "./srd-market.generated.json" with { type: "json" };
 export * from "./player-tool-event";
 export * from "./skills";
 
@@ -304,6 +305,10 @@ export const CharacterSuppliesSchema = z.object({
   divinationCasts: z.number().int().min(1).max(5).optional(),
   revision: z.number().int().nonnegative().safe(),
   healingPotions: z.number().int().min(0).max(99),
+  copper: z.number().int().nonnegative().safe().optional(),
+  variantEncumbrance: z.literal(true).optional(),
+  fired: z.partialRecord(z.enum(["arrow", "crossbow-bolt", "blowgun-needle", "sling-bullet"]),
+    z.number().int().positive().max(9999)).optional(),
   hitDiceSpent: z.number().int().min(0).max(20),
   secondWindSpent: z.boolean().optional(),
   rageSpent: z.number().int().min(0).max(6).optional(),
@@ -336,6 +341,9 @@ const GripSchema = z.object({
   kind: z.literal("change-grip"), revision: CharacterSuppliesSchema.shape.revision, twoHanded: z.boolean(),
 });
 export const UseSuppliesSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("recover-ammunition"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("trade"), revision: CharacterSuppliesSchema.shape.revision,
+    operation: z.enum(["buy", "sell"]), item: z.string().min(1).max(120), quantity: z.number().int().min(1).max(9999) }),
   GripSchema,
   z.object({ kind: z.literal("drink-potion"), revision: CharacterSuppliesSchema.shape.revision, tier: HealingPotionTierSchema.optional() }),
   z.object({ kind: z.literal("second-wind"), revision: CharacterSuppliesSchema.shape.revision }),
@@ -622,6 +630,7 @@ export const PendingShieldReactionSchema = z.object({
   legendaryAttack: z.literal(true).optional(),
   heroRays: SpellRaysSchema.optional(),
   heroWeapon: z.object({
+    thrown: z.literal(true).optional(),
     monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional(), interactive: z.boolean(),
     criticalThreshold: z.number().int().min(18).max(20),
     readied: z.literal(true).optional(),
@@ -1087,6 +1096,11 @@ export interface Combatant {
   helpedBy?: string[];
   grapple?: z.infer<typeof GrappleSchema>;
   pinning?: true;
+  weaponReach?: 10;
+  thrownMain?: number;
+  thrownOffhand?: true;
+  net?: { sourceId: string; hp: number };
+  heavilyEncumbered?: true;
   size?: "Tiny" | "Small" | "Medium" | "Large" | "Huge" | "Gargantuan";
   /** Observable reach used when previewing movement for players. */
   meleeReaches?: number[];
@@ -1359,6 +1373,7 @@ export const CombatTurnSchema = z.object({
   flurryStrikes: z.union([z.literal(1), z.literal(2)]).optional(),
   proposal: CombatProposalSchema.optional(),
   pendingAttack: z.object({
+    thrown: z.literal(true).optional(),
     id: reactionId,
     targetId: z.string().min(1).max(200),
     attack: AttackD20Schema,
@@ -1384,6 +1399,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     ReadyPreparationSchema.extend({ kind: z.literal("ready-spell"), turnId: z.string().min(1),
       spell: ReadiedSpellKeySchema, slotLevel: z.number().int().min(1).max(9).optional() }),
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId,
+    thrown: z.literal(true).optional(),
     reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
   z.object({ kind: z.literal("roll-attack-damage"), turnId: z.string().min(1), id: reactionId,
@@ -1493,6 +1509,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("search"), turnId: z.string().min(1), useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("stand"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("help"), turnId: z.string().min(1), targetId: combatTargetId }),
+  z.object({ kind: z.literal("free-net"), turnId: z.string().min(1), targetId: combatTargetId, method: z.enum(["strength", "cut"]) }),
   z.object({ kind: z.literal("shove"), turnId: z.string().min(1), targetId: combatTargetId, zoneId: z.string().min(1).max(80).optional(),
     useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("grapple"), turnId: z.string().min(1), targetId: combatTargetId, useGuidance: z.boolean().optional() }),

@@ -6,6 +6,8 @@ import {
   EXPLORATION_LABELS,
   campaignProgress,
   characterSupplies,
+  gearQuantity,
+  setGearQuantity,
   explorationSource,
   isExplorationSpellActive,
   type CampaignPlay,
@@ -27,6 +29,7 @@ import { consumeEndurance, resolveRecoveryAction } from "./recovery-spells";
 import { resolveSceneMagicAction } from "./scene-magic";
 import { breakJournalFocus, resolveSummonJournal } from "./summon-journal";
 import { undeadSummon } from "@dnd/rules-engine";
+import { changeCoins, formatMoney } from "@dnd/rules-engine";
 
 function changeInventory(party: Character[], input: { recipientId: string; item: string; quantity: number }, operation: "add" | "remove") {
   const recipient = party.find(({ id }) => id === input.recipientId);
@@ -84,6 +87,32 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
     return true;
   };
   switch (command.kind) {
+    case "encumbrance": {
+      const recipient = party.find(({ id }) => id === command.recipientId);
+      if (!recipient) return { ok: false, error: "Choose a hero at this table." };
+      const supplies = characterSupplies(recipient);
+      if (Boolean(supplies.variantEncumbrance) === command.enabled) {
+        return { ok: false, error: "That carrying rule is already in effect." };
+      }
+      const character = { ...recipient, supplies: { ...supplies, revision: supplies.revision + 1,
+        variantEncumbrance: command.enabled ? true as const : undefined } };
+      return { ok: true, progress, character,
+        log: `**Carrying rules.** ${recipient.name} now uses ${command.enabled ? "variant encumbrance" : "standard carrying capacity"}.` };
+    }
+    case "market": {
+      if (Boolean(current.marketOpen) === command.open) return { ok: false, error: "The market already has that status." };
+      progress.marketOpen = command.open ? true : undefined;
+      return { ok: true, progress, log: command.open ? "**Market open.** Trade from your character's supplies." : "**Market closed.**" };
+    }
+    case "coins": {
+      const recipient = party.find(({ id }) => id === command.recipientId);
+      if (!recipient) return { ok: false, error: "Choose a hero at this table." };
+      const adding = command.operation === "add";
+      const character = changeCoins(recipient, adding ? command.copper : -command.copper);
+      if (!character) return { ok: false, error: adding ? "That exceeds the purse limit." : "That hero has insufficient funds." };
+      return { ok: true, progress, character,
+        log: `**Purse.** ${character.name} ${adding ? "receives" : "pays"} ${formatMoney(command.copper)}.` };
+    }
     case "travel": {
       const from = current.currentAreaId;
       const to = command.areaId;
@@ -94,6 +123,7 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         return { ok: false, error: "Choose a destination connected to the party's current area." };
       }
       progress.currentAreaId = to;
+      progress.marketOpen = undefined;
       progress.elapsedMinutes += command.minutes ?? 0;
       if (!expireSpells()) return { ok: false, error: "Travel time limit reached." };
       progress.visitedAreaIds = [...new Set([...current.visitedAreaIds, to])];
@@ -250,12 +280,12 @@ export function applyProgressCommand(play: CampaignPlay, command: CampaignProgre
         const recipient = party.find(({ id }) => id === gearReward.recipientId);
         if (kind !== "reward" || !recipient) return { ok: false, error: "Choose a hero at this table for the reward." };
         const supplies = characterSupplies(recipient);
-        const equipment = supplies.equipment ?? { items: [], weapon: null, armor: null };
-        if (equipment.items.includes(gearReward.item)) return { ok: false, error: "That hero already owns this item." };
+        const count = gearQuantity(supplies.equipment, gearReward.item);
+        if (count >= MAX_ITEM_QUANTITY) return { ok: false, error: "That hero has reached the quantity limit for this item." };
         character = { ...recipient, supplies: {
           ...supplies,
           revision: supplies.revision + 1,
-          equipment: { ...equipment, items: [...equipment.items, gearReward.item] },
+          equipment: setGearQuantity(supplies.equipment, gearReward.item, count + 1),
         } };
         detail = ` ${character.name} receives ${gearName(gearReward.item)}.`;
       }

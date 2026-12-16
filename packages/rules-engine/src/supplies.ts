@@ -4,7 +4,22 @@ import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { restoreSpellSlots, spellSlotsFor } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
+import { recoverableAmmunition, trade } from "./market";
 import { HEALERS_KIT, HEALING_POTIONS, healingPotionKey, remainingKitUses, TRACKED_ITEMS, type CharacterSupplies } from "@dnd/shared";
+
+function recoverAmmunition(character: Character, supplies: CharacterSupplies) {
+    const recovered = recoverableAmmunition(supplies);
+    if (!recovered.length) return { ok: false as const, error: "No ammunition to recover." };
+    const inventory = [...(supplies.inventory ?? [])];
+    for (const { item, quantity } of recovered) {
+      const index = inventory.findIndex((stack) => stack.item === item);
+      const total = (inventory[index]?.quantity ?? 0) + quantity;
+      if (total > 9999) return { ok: false as const, error: "Make room in your ammunition stack first." };
+      inventory[index < 0 ? inventory.length : index] = { item, quantity: total };
+    }
+    return { ok: true as const, target: { ...character, supplies: { ...supplies, revision: supplies.revision + 1, inventory, fired: undefined } }, roll: null,
+      action: `searches for one minute and recovers ${recovered.map(({ name, quantity }) => `${quantity} × ${name}`).join(", ")}` };
+}
 
 export function spendHealingPotion(supplies: CharacterSupplies, tier?: keyof typeof HEALING_POTIONS, rng: Rng = defaultRng) {
   const next = { ...supplies, revision: supplies.revision + 1 };
@@ -46,6 +61,8 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const supplies = characterSupplies(character);
   if (input.revision !== supplies.revision) return { ok: false as const, error: "Supplies changed. Try again from the updated sheet." };
   if (character.hp === 0) return { ok: false as const, error: "A hero at 0 HP cannot use supplies." };
+  if (input.kind === "trade") return trade(character, input);
+  if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
   if (input.kind === "flexible-casting") {
     const result = useFlexibleCasting(character, input.conversion);
@@ -107,7 +124,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
       return { ok: false as const, error: "A shield and a two-handed weapon cannot be equipped together." };
     }
     if (equipment.offhand && !canDualWield({ ...character, supplies: { ...next, equipment } })) {
-      return { ok: false as const, error: "Two-weapon fighting requires two different light melee weapons and a free shield hand." };
+      return { ok: false as const, error: "Two-weapon fighting requires two light melee weapons and a free shield hand." };
     }
     if ((supplies.equipment?.[slot] ?? null) === equipment[slot]) {
       return { ok: false as const, error: "That equipment slot is already set." };

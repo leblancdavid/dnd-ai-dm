@@ -81,10 +81,21 @@ invent a roll or quietly heal a character.
   is saved while the table waits. Shield adds +5 AC against that hit and
   until the wizard's next turn. The host can pass for a disconnected player.
 - **Supplies and equipment** — prepared rewards can give a usable healing potion
-  or equipment from a small catalog. Heroes can change equipped gear in free
+  or equipment. Heroes can change equipped gear in free
   play and spend Hit Dice on a short rest. Versatile weapons can switch grips
   in free play or during the hero's turn. Fighters can use Second Wind once
   per short or long rest.
+- **Market and purses** — the host can give or deduct coins and open the
+  market from the Journal. Assigning encounter treasure credits the recipient;
+  changing the assignment requires them to return the award. Players can
+  buy and sell from Character → Inventory, supplies and short rest. The sheet
+  shows known carried weight, reserves equipped copies when selling, and
+  offers a one-minute ammunition search after combat.
+- **Carrying and throwing** — the host can enable variant encumbrance for
+  individual heroes under Journal → Adjust tracked inventory. In combat,
+  choose Throw on an eligible attack. Thrown copies are unavailable until
+  the encounter ends. Nets restrain instead of dealing damage; use Defense
+  & movement to free yourself or a nearby creature.
 - **Divine Smite** — starting at level 2, paladins can spend a spell slot
   after a melee weapon hit, including opportunity and readied attacks. The slot adds
   radiant damage, with extra dice against fiends and undead.
