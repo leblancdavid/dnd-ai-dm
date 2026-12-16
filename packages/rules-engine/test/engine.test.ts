@@ -72,6 +72,7 @@ import {
   changeCombatWeapon,
   canSupremeSneak,
   spendVolleyShot,
+  spendWhirlwindStrike,
   startingTraining,
   damageHero,
   encounterLayout,
@@ -5460,6 +5461,33 @@ describe("surprise", () => {
       rng: seq(0.9, 0.1, 0),
     });
     expect(resolveAmbush(mixed, [character], "monsters", seq(0))?.defenders[0].surprised).toBe(false);
+  });
+
+  it("locks Hunter Multiattack at level 11 and limits Whirlwind to 5 feet even with reach", () => {
+    const ranger = createCharacterDraft({ name: "Ash", className: "ranger", ancestry: "Human", level: 11, startingLoadout: "twin-swords" });
+    const options = { startingPath: "hunter", startingStyle: "two_weapon_fighting", startingMultiattack: "whirlwind" } as const;
+    expect(startingTraining({ ...ranger, level: 10 }, options).ok).toBe(false);
+    expect(startingTraining(ranger, { startingMultiattack: "whirlwind" }).ok).toBe(false);
+    const trained = startingTraining(ranger, options);
+    if (!trained.ok) throw Error(trained.error);
+    const hero = { ...character, ...trained.character };
+    expect(hero.martialTraining?.styles).toEqual(["two_weapon_fighting"]);
+    expect(chooseMartialTraining(hero, { kind: "multiattack", multiattack: "volley" }).ok).toBe(false);
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 2 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0.5, 0) });
+    const [actor, first, second] = state.combatants;
+    const reach = { ...hero, supplies: { ...hero.supplies!, equipment: { ...hero.supplies!.equipment!, weapon: "whip" as const, offhand: null } } };
+    expect(characterWeapon(reach).reach).toBe(10);
+    expect(spendWhirlwindStrike(state, reach, first).ok).toBe(false);
+    first.zoneId = second.zoneId = "middle";
+    const attack = spendWhirlwindStrike(state, hero, first);
+    if (!attack.ok) throw Error(attack.error);
+    const next = { ...state, turn: attack.turn };
+    expect(spendWeaponAttack(attack.turn, hero).ok).toBe(false);
+    expect(spendWhirlwindStrike(next, hero, first).ok).toBe(false);
+    expect(spendWhirlwindStrike(next, hero, second).ok).toBe(true);
+    actor.zoneId = "middle";
+    expect(spendWhirlwindStrike(next, hero, second).ok).toBe(false);
   });
 
   it("limits Volley by level, weapon, terrain, control and the regular action even under Haste", () => {

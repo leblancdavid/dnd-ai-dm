@@ -4,7 +4,7 @@ import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
-import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseHunter, canChooseOpenHand, canChooseThief, hasFightingStyle } from "./martial";
+import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseHunter, canChooseMultiattack, canChooseOpenHand, canChooseThief, hasFightingStyle } from "./martial";
 import { progressionHp } from "./exhaustion";
 import { canChooseLifeDomain, hasLifeDomain } from "./life-domain";
 import type { NewCharacterInput } from "@dnd/shared";
@@ -689,6 +689,10 @@ export function characterArmorClass(character: Pick<Character, "className" | "ab
 
 export function chooseMartialTraining<T extends CharacterDraft>(character: T, input: ChooseMartialTrainingInput) {
   const training = character.martialTraining ?? { styles: [] };
+  if (input.kind === "multiattack") {
+    if (!canChooseMultiattack(character)) return { ok: false as const, error: "Choose Hunter Multiattack once, from level 11." };
+    return { ok: true as const, character: { ...character, martialTraining: { ...training, multiattack: input.multiattack } } };
+  }
   if (input.kind === "archetype") {
     const eligible = { champion: canChooseChampion, open_hand: canChooseOpenHand, devotion: canChooseDevotion, berserker: canChooseBerserker, thief: canChooseThief, hunter: canChooseHunter };
     if (!eligible[input.archetype](character)) {
@@ -704,12 +708,17 @@ export function chooseMartialTraining<T extends CharacterDraft>(character: T, in
   return { ok: true as const, character: { ...trained, ac: input.style === "defense" ? characterArmorClass(trained) : character.ac } };
 }
 
-export function startingTraining(draft: CharacterDraft, { startingPath, startingStyle }: Pick<NewCharacterInput, "startingPath" | "startingStyle">) {
+export function startingTraining(draft: CharacterDraft, { startingPath, startingStyle, startingMultiattack }: Pick<NewCharacterInput, "startingPath" | "startingStyle" | "startingMultiattack">) {
   if (startingPath === "life") {
     if (!canChooseLifeDomain(draft)) return { ok: false as const, error: "Only clerics can choose the Life Domain." };
     draft = normalizePreparedSpells({ ...draft, divineDomain: startingPath });
   } else if (startingPath) {
     const result = chooseMartialTraining(draft, { kind: "archetype", archetype: startingPath });
+    if (!result.ok) return result;
+    draft = result.character;
+  }
+  if (startingMultiattack) {
+    const result = chooseMartialTraining(draft, { kind: "multiattack", multiattack: startingMultiattack });
     if (!result.ok) return result;
     draft = result.character;
   }

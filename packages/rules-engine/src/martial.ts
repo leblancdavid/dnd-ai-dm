@@ -29,7 +29,7 @@ export function remarkableAthleteBonus(character: MartialCharacter & Pick<Charac
 }
 
 export function hasMartialChoices(character: MartialCharacter): boolean {
-  return canChooseHunter(character) || canChooseThief(character) || canChooseBerserker(character) || canChooseChampion(character) || canChooseDevotion(character) ||
+  return canChooseMultiattack(character) || canChooseHunter(character) || canChooseThief(character) || canChooseBerserker(character) || canChooseChampion(character) || canChooseDevotion(character) ||
     canChooseOpenHand(character) || availableFightingStyles(character).length > 0;
 }
 
@@ -39,6 +39,14 @@ export function canChooseHunter(character: MartialCharacter): boolean {
 
 export function isHunter(character: MartialCharacter, level = 3): boolean {
   return character.className === "ranger" && character.level >= level && character.martialTraining?.archetype === "hunter";
+}
+
+export function canChooseMultiattack(character: MartialCharacter) {
+  return isHunter(character, 11) && !character.martialTraining?.multiattack;
+}
+
+export function hunterMultiattack(character: MartialCharacter) {
+  return isHunter(character, 11) ? character.martialTraining?.multiattack ?? "volley" : undefined;
 }
 
 export function canChooseThief(character: MartialCharacter): boolean {

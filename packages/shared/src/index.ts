@@ -240,12 +240,15 @@ export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassNa
 export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"]);
 export type FightingStyle = z.infer<typeof FightingStyleSchema>;
 const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion", "berserker", "thief", "hunter"]);
+const HunterMultiattackSchema = z.enum(["volley", "whirlwind"]);
 export const MartialTrainingSchema = z.object({
   archetype: MartialArchetypeSchema.optional(),
+  multiattack: HunterMultiattackSchema.optional(),
   styles: z.array(FightingStyleSchema).max(2),
 }).refine(({ styles }) => new Set(styles).size === styles.length, "Fighting styles must be distinct.");
 export type MartialTraining = z.infer<typeof MartialTrainingSchema>;
 export const ChooseMartialTrainingSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("multiattack"), multiattack: HunterMultiattackSchema }),
   z.object({ kind: z.literal("archetype"), archetype: MartialArchetypeSchema }),
   z.object({ kind: z.literal("style"), style: FightingStyleSchema }),
 ]);
@@ -1662,12 +1665,16 @@ export const CombatTurnSchema = z.object({
     zoneId: z.string().min(1).max(80), originId: z.string().min(1).max(80),
     targetIds: z.array(z.string().min(1).max(200)).min(1),
   }).optional(),
+  whirlwind: z.object({
+    originId: z.string().min(1).max(80), targetIds: z.array(z.string().min(1).max(200)).min(1),
+  }).optional(),
   lifeDivineStrikeSpent: z.literal(true).optional(),
   survivorRestored: z.number().int().positive().max(10).optional(),
   flurryReady: z.literal(true).optional(),
   flurryStrikes: z.union([z.literal(1), z.literal(2)]).optional(),
   proposal: CombatProposalSchema.optional(),
   pendingAttack: z.object({
+    whirlwind: z.literal(true).optional(),
     volleyZoneId: z.string().min(1).max(80).optional(),
     thrown: z.literal(true).optional(),
     id: reactionId,
@@ -1696,6 +1703,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     ReadyPreparationSchema.extend({ kind: z.literal("ready-spell"), turnId: z.string().min(1),
       spell: ReadiedSpellKeySchema, slotLevel: z.number().int().min(1).max(9).optional() }),
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId,
+    whirlwind: z.literal(true).optional(),
     volleyZoneId: z.string().min(1).max(80).optional(),
     thrown: z.literal(true).optional(),
     reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional(), frenzy: z.literal(true).optional() }),
@@ -2110,6 +2118,7 @@ export const NewCharacterSchema = z.object({
   startingLoadout: z.string().min(1).max(32).optional(),
   startingStyle: FightingStyleSchema.optional(),
   startingPath: z.enum([...MartialArchetypeSchema.options, "life"]).optional(),
+  startingMultiattack: HunterMultiattackSchema.optional(),
   lineage: LineageSchema.optional(),
   classSkills: z.array(SkillSchema).optional(),
   backstory: z.string().trim().max(2000).optional(),

@@ -1833,29 +1833,39 @@ test("a barbarian authorizes Relentless Rage for one rage and retains the choice
   expect((await state()).characters[0].supplies?.rageSpent).toBe(1);
 });
 
-test("a Hunter continues Volley against a different enemy after reload", async ({ page, request }) => {
-  const state = await openSavedCombat(page, request, "ranger", combat => {
+for (const mode of ["volley", "whirlwind"] as const) {
+test(`a Hunter continues ${mode} against a different enemy after reload`, async ({ page, request }) => {
+  const melee = mode === "whirlwind";
+  const state = await openSavedCombat(page, request, "ranger", (combat, hero) => {
+    if (melee) {
+      hero.martialTraining!.multiattack = mode;
+      hero.supplies!.equipment!.weapon = "shortsword";
+    }
     combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
-      paths: [{ from: "near", to: "far", feet: 40 }] };
+      paths: [{ from: "near", to: "far", feet: melee ? 5 : 40 }] };
     for (const actor of combat.combatants) actor.zoneId = actor.kind === "monster" ? "far" : "near";
     const enemy = combat.combatants.find(actor => actor.kind === "monster")!;
     combat.combatants.push({ ...enemy, id: "second-ogre", name: "Second ogre" });
   }, 85000);
   const center = page.getByRole("combobox", { name: "Hunter Multiattack" });
-  await center.selectOption("far");
+  const whirlwind = page.getByRole("checkbox", { name: /Whirlwind Attack/ });
+  if (melee) await whirlwind.check();
+  else await center.selectOption("far");
   const fire = async (count: number) => {
     const response = page.waitForResponse(r => r.url().endsWith("/api/table/combat/actions") && r.request().postDataJSON()?.kind === "attack");
     await page.getByRole("form", { name: "Combat actions" }).getByRole("button", { name: "Roll attack", exact: true }).click();
     expect((await response).ok()).toBe(true);
     if ((await state()).combat?.turn?.pendingAttack) await page.getByRole("button", { name: "Roll damage", exact: true }).click();
-    await expect.poll(async () => (await state()).combat?.turn?.volley?.targetIds.length).toBe(count);
+    await expect.poll(async () => (await state()).combat?.turn?.[mode]?.targetIds.length).toBe(count);
   };
   await fire(1);
   await page.reload();
-  await expect(center).toHaveValue("far");
+  if (melee) await expect(whirlwind).toBeChecked();
+  else await expect(center).toHaveValue("far");
   await fire(2);
-  expect((await state()).characters[0].supplies?.fired?.arrow).toBe(2);
+  expect((await state()).characters[0].supplies?.fired?.arrow ?? 0).toBe(melee ? 0 : 2);
 });
+}
 
 test("a Thief swaps to a bow with Fast Hands and keeps the Attack action after reload", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "rogue", () => {}, 900);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Character, ChooseMartialTrainingInput, FightingStyle } from "@dnd/shared";
-import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseHunter, canChooseOpenHand, canChooseThief, FIGHTING_STYLES } from "@dnd/rules-engine";
+import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseHunter, canChooseMultiattack, canChooseOpenHand, canChooseThief, FIGHTING_STYLES } from "@dnd/rules-engine";
 import { api } from "../api";
 
 interface Props {
@@ -29,9 +29,18 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
 
   return (
     <div className="level-up-choice">
+      {canChooseMultiattack(character) && (
+        <div>
+          <p className="small">Choose Hunter Multiattack permanently. Volley shoots each enemy within 10 ft of a point. Whirlwind Attack strikes each enemy within 5 ft of you. Until you choose, you can use Volley.</p>
+          <button type="button" className="primary-button" disabled={saving}
+            onClick={() => void choose({ kind: "multiattack", multiattack: "volley" })}>Choose Volley</button>
+          <button type="button" className="primary-button" disabled={saving}
+            onClick={() => void choose({ kind: "multiattack", multiattack: "whirlwind" })}>Choose Whirlwind Attack</button>
+        </div>
+      )}
       {canChooseHunter(character) && (
         <div>
-          <p className="small">Colossus Slayer adds 1d8 damage against a wounded creature once per turn. This permanent Hunter path includes Escape the Horde at level 7, Volley at level 11 and Evasion at level 15.</p>
+          <p className="small">Colossus Slayer adds 1d8 damage against a wounded creature once per turn. This permanent Hunter path includes Escape the Horde at level 7, Volley or Whirlwind Attack at level 11 and Evasion at level 15.</p>
           <button type="button" className="primary-button" disabled={saving}
             onClick={() => void choose({ kind: "archetype", archetype: "hunter" })}>Choose Hunter</button>
         </div>

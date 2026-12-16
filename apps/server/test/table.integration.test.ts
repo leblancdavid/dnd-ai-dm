@@ -7478,6 +7478,55 @@ describe("structured combat", () => {
     assert.equal(rolls.length, 0);
   });
 
+  it("keeps Whirlwind distinct from the Attack action through inspiration, damage and restoration", async t => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { hero, token } = await join("Ash", "ranger", [], 85000);
+    const train = (body: object) => api("POST", `/api/table/characters/${hero.id}/martial-training`, { token, body });
+    assert.equal((await train({ kind: "archetype", archetype: "hunter" })).status, 200);
+    const trained = await train({ kind: "multiattack", multiattack: "whirlwind" });
+    assert.equal(trained.status, 200);
+    assert.equal((await train({ kind: "multiattack", multiattack: "volley" })).status, 409);
+    const hunter = trained.body as Character;
+    const supplies = characterSupplies(hunter);
+    hunter.supplies = { ...supplies, equipment: { ...supplies.equipment!, weapon: "shortsword", offhand: "shortsword" } };
+    const initiative = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [hunter], monsters: [{ kind: "ogre", count: 2 }],
+      layout: { ...encounterLayout("close-quarters"), enemyStart: "middle" }, rng: () => initiative.shift()! });
+    combat.combatants[0].inspiration = { sides: 6, expiresRound: 100 };
+    const { saveCombat, updateCharacter } = await import("../src/db");
+    updateCharacter(hunter);
+    saveCombat(host.state.campaign.id, combat);
+    const act = (owner: string, state: CombatState, body: object) => api("POST", "/api/table/combat/actions",
+      { token: owner, body: { turnId: combatTurn(state).id, ...body } });
+    const rolls = [0.8, 0.5, 0.5, 0.8, 0.5];
+    t.mock.method(Math, "random", () => { assert.ok(rolls.length, "extra roll"); return rolls.shift()!; });
+    const strike = { kind: "attack", whirlwind: true, targetId: combat.combatants[1].id };
+    assert.equal((await act(token, combat, { ...strike, volleyZoneId: "middle" })).status, 409);
+    assert.equal((await act(token, combat, strike)).status, 200);
+    const pending = (await table(token)).combat!.turn!.pendingAttack!;
+    assert.equal(pending.whirlwind, true);
+    assert.equal((await act(token, combat, { kind: "finish-inspired-attack", id: pending.id, spend: true })).status, 200);
+    const hit = (await table(token)).combat!.turn!.pendingAttack!;
+    assert.equal(hit.whirlwind, true);
+    assert.equal((await act(token, combat, { kind: "roll-attack-damage", id: hit.id })).status, 200);
+    assert.equal((await act(token, combat, { ...strike, targetId: combat.combatants[2].id })).status, 200);
+    const copy = await restore();
+    const saved = copy.state.combat!;
+    const owner = await reclaim(copy, "Ash");
+    assert.deepEqual(saved.turn?.whirlwind?.targetIds, [saved.combatants[1].id]);
+    assert.equal(saved.turn?.pendingAttack?.whirlwind, true);
+    const damage = { kind: "roll-attack-damage", id: saved.turn!.pendingAttack!.id };
+    assert.equal((await act(owner, saved, damage)).status, 200);
+    assert.equal((await act(owner, saved, damage)).status, 409);
+    const after = (await table(owner)).combat!;
+    assert.deepEqual(after.turn?.whirlwind?.targetIds, saved.combatants.slice(1).map(c => c.id));
+    assert.ok(!after.turn?.offhandReady);
+    const again = { ...strike, targetId: saved.combatants[1].id };
+    assert.equal((await act(owner, saved, again)).status, 409);
+    assert.equal((await act(owner, saved, { kind: "attack", targetId: again.targetId, offhand: true })).status, 409);
+    assert.equal(rolls.length, 0);
+  });
+
   it("restores a Volley hit after a miss without changing centers, repeating a target or spending another arrow", async t => {
     const { host, join, restore, reclaim } = await reactionTable();
     const { hero, token } = await join("Ash", "ranger", [], 85000);

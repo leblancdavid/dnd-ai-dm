@@ -38,7 +38,7 @@ import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { grantTemporaryHp } from "./spell-conditions";
 import type { OpenHandTechnique } from "@dnd/shared";
-import { isBerserker, isHunter, isOpenHand } from "./martial";
+import { isBerserker, hunterMultiattack, isOpenHand } from "./martial";
 import { endRage } from "./exhaustion";
 import { hasCharmImmunity, hasFearImmunity, hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect, inPaladinAura } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
@@ -440,7 +440,7 @@ export function spendVolleyShot(state: CombatState, hero: Character, target: Com
   const actor = currentCombatant(state);
   const turn = combatTurn(state);
   const { layout } = state;
-  if (!actor?.zoneId || !layout || actor.id !== hero.id || actor.wildShape || !isHunter(hero, 11) ||
+  if (!actor?.zoneId || !layout || actor.id !== hero.id || actor.wildShape || hunterMultiattack(hero) !== "volley" ||
       turn.pendingAttack || turn.slowed || !controlAllows(state, "volley")) {
     return { ok: false, error: "Volley requires a level 11 Hunter on a map with an unrestricted action." };
   }
@@ -460,6 +460,26 @@ export function spendVolleyShot(state: CombatState, hero: Character, target: Com
   const spent = previous ? { ok: true as const, turn } : spendCombatAction(turn);
   if (!spent.ok) return spent;
   return { ok: true, turn: { ...spent.turn, volley: { zoneId, originId: actor.zoneId, targetIds: [...(previous?.targetIds ?? []), target.id] } } };
+}
+
+export function spendWhirlwindStrike(state: CombatState, hero: Character, target: Combatant): ReturnType<typeof spendCombatAction> {
+  const actor = currentCombatant(state);
+  const turn = combatTurn(state);
+  const previous = turn.whirlwind;
+  if (!actor?.zoneId || !state.layout || actor.id !== hero.id || actor.wildShape || hunterMultiattack(hero) !== "whirlwind" ||
+      turn.pendingAttack || turn.slowed || !controlAllows(state, "whirlwind") || characterWeapon(hero, actor).range) {
+    return { ok: false, error: "Whirlwind Attack requires a trained Hunter with a melee attack on a map." };
+  }
+  if (previous && (previous.originId !== actor.zoneId || previous.targetIds.includes(target.id))) {
+    return { ok: false, error: "Strike a different enemy from the original Whirlwind position." };
+  }
+  if (target.kind !== "monster" || !isCombatTarget(target) || !canTargetCombatant(state, actor, target) ||
+      (encounterEffectDistance(state, actor, target) ?? Infinity) > 5) {
+    return { ok: false, error: "Choose an eligible enemy within 5 feet for Whirlwind Attack." };
+  }
+  const spent = previous ? { ok: true as const, turn } : spendCombatAction(turn);
+  if (!spent.ok) return spent;
+  return { ok: true, turn: { ...spent.turn, whirlwind: { originId: actor.zoneId, targetIds: [...(previous?.targetIds ?? []), target.id] } } };
 }
 
 export function spendWeaponAttack(

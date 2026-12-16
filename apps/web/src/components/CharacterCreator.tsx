@@ -71,7 +71,7 @@ const PATHS: Partial<Record<ClassName, { key: NonNullable<NewCharacterInput["sta
   cleric: { key: "life", label: "Life Domain — stronger healing and domain spells" },
   fighter: { key: "champion", label: "Champion — improved weapon criticals" },
   rogue: { key: "thief", label: "Thief — Fast Hands and quicker climbing" },
-  ranger: { key: "hunter", label: "Hunter — Colossus Slayer, Escape the Horde, Volley and Evasion" },
+  ranger: { key: "hunter", label: "Hunter — Colossus Slayer, Escape the Horde, Multiattack and Evasion" },
   barbarian: { key: "berserker", label: "Path of the Berserker — Frenzy during Rage" },
   monk: { key: "open_hand", label: "Way of the Open Hand — techniques on Flurry hits" },
   paladin: { key: "devotion", label: "Oath of Devotion — oath spells and Channel Divinity" },
@@ -106,6 +106,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [startingLoadout, setStartingLoadout] = useState("");
   const [style, setStyle] = useState<FightingStyle>();
   const [takePath, setTakePath] = useState(false);
+  const [multiattack, setMultiattack] = useState<NewCharacterInput["startingMultiattack"]>();
   const [method, setMethod] = useState<"standard" | "rolled" | "point-buy">("standard");
   const [pointBuy, setPointBuy] = useState<AbilityScores>({ str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8 });
   const [rolls, setRolls] = useState<Partial<Record<ClassName, AbilityScores>>>({});
@@ -161,6 +162,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     startingLoadout: quick ? undefined : startingLoadout || undefined,
     startingStyle: !quick && style && styles.includes(style) ? style : undefined,
     startingPath: !quick && takePath ? path?.key : undefined,
+    startingMultiattack: !quick && takePath && path?.key === "hunter" && level >= 11 ? multiattack : undefined,
     abilityMethod: quick ? undefined : method,
     lineage,
     classSkills,
@@ -194,6 +196,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     setStartingLoadout("");
     setStyle(undefined);
     setTakePath(false);
+    setMultiattack(undefined);
     setSkillPicks(undefined);
     setAssigned(undefined);
     if (method === "rolled" && !rolls[next]) setMethod("standard");
@@ -531,6 +534,14 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
           <select value={input.startingPath ?? ""} onChange={event => setTakePath(Boolean(event.target.value))}>
             <option value="">Choose later on my sheet</option>
             <option value={path.key}>{path.label}</option>
+          </select>
+        </label>}
+        {input.startingPath === "hunter" && level >= 11 && <label className="field">
+          <span>Hunter Multiattack (permanent)</span>
+          <select value={multiattack ?? ""} onChange={event => setMultiattack(event.target.value === "whirlwind" ? "whirlwind" : event.target.value === "volley" ? "volley" : undefined)}>
+            <option value="">Choose later on my sheet (Volley for now)</option>
+            <option value="volley">Volley — shoot enemies within 10 ft of a point</option>
+            <option value="whirlwind">Whirlwind Attack — strike enemies within 5 ft of you</option>
           </select>
         </label>}
         <dl className="preview-stats">

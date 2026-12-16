@@ -99,7 +99,7 @@ import {
   huntersMarkTargets,
   hasTimedCombatEffect,
   spendWeaponAttack,
-  spendVolleyShot, isHunter,
+  spendVolleyShot, spendWhirlwindStrike, hunterMultiattack,
   ammunitionStatus,
   stabilizationTargets,
   potionRecipients,
@@ -262,6 +262,7 @@ export default function CombatActionsPanel({
   const actionErrorNotice = actionError && <p className="combat-action-error form-error" role="alert">{actionError}</p>;
   const [choice, setChoice] = useState("attack");
   const [volleyChoice, setVolleyChoice] = useState<{ turnId: string; zoneId: string }>();
+  const [whirlwindChoice, setWhirlwindChoice] = useState<{ turnId: string; enabled: boolean }>();
   const [showWeapons, setShowWeapons] = useState(false);
   const [sneakTurn, setSneakTurn] = useState<string>();
   const [relentless, setRelentless] = useState(true);
@@ -466,7 +467,13 @@ export default function CombatActionsPanel({
     : offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const monsterGrapple = actor?.grapple && "escapeDc" in actor.grapple ? actor.grapple : undefined;
   const ammo = choice === "attack" ? ammunitionStatus(character, weapon, Boolean(heldTarget)) : undefined;
-  const volleyAvailable = !planning && choice === "attack" && isHunter(character, 11) && weapon.ammunition && !weapon.loading && !turn.slowed;
+  const multiattack = !planning && choice === "attack" && !turn.slowed && combat.layout && hunterMultiattack(character);
+  const whirlwindAvailable = multiattack === "whirlwind" && !weapon.range && !thrown;
+  const whirlwindTargets = useMemo(() => whirlwindAvailable ? combat.combatants.filter(candidate =>
+    spendWhirlwindStrike(combat, character, candidate).ok) : [], [whirlwindAvailable, combat, character]);
+  const whirlwind = whirlwindAvailable && (whirlwindChoice?.turnId === turn.id ? whirlwindChoice.enabled :
+    turn.whirlwind && whirlwindTargets.length) ? true : undefined;
+  const volleyAvailable = multiattack === "volley" && weapon.ammunition && !weapon.loading;
   const volleyCenters = useMemo(() => volleyAvailable ? combat.layout?.zones.filter(zone =>
     combat.combatants.some(candidate => candidate.kind === "monster" && spendVolleyShot(combat, character, candidate, zone.id).ok)) ?? [] : [],
     [volleyAvailable, combat, character]);
@@ -497,12 +504,13 @@ export default function CombatActionsPanel({
     const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
       : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
       : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell);
-    return targets.filter(candidate => volleyZoneId ? spendVolleyShot(combat, character, candidate, volleyZoneId).ok :
+    return targets.filter(candidate => whirlwind ? whirlwindTargets.includes(candidate) :
+      volleyZoneId ? spendVolleyShot(combat, character, candidate, volleyZoneId).ok :
       spell?.key !== "produce_flame" || combat.layout || candidate.id !== actor?.id).map((candidate) => {
       const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
       return { candidate, distance, inRange: Boolean(areaSpell) || distance === null || (range !== null && distance <= range) };
     });
-  }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, help, range, shove, spell, stabilize, volleyZoneId]);
+  }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, help, range, shove, spell, stabilize, volleyZoneId, whirlwind, whirlwindTargets]);
   const blockedTargets = usesTargetForm && actor && !areaSpell && !selfSpell && !stabilize && !help && !shove && !grapple
     ? combat.combatants.flatMap((candidate) => {
       if (candidate.id === actor.id || (!spell && candidate.kind === actor.kind) || !isCombatTarget(candidate)) return [];
@@ -524,7 +532,9 @@ export default function CombatActionsPanel({
     : undefined;
    const defaultTarget = eligibleTarget(selectionId) ?? (planning || (hasPlan && selectionId) ? undefined : nearestEnemy);
   const target = selfSpell ? eligibleTarget(actor?.id) : defaultTarget;
-  const budget = volleyZoneId ? target ? spendVolleyShot(combat, character, target, volleyZoneId)
+  const budget = whirlwind ? target ? spendWhirlwindStrike(combat, character, target)
+    : { ok: false as const, error: "No eligible Whirlwind target remains within 5 feet." }
+    : volleyZoneId ? target ? spendVolleyShot(combat, character, target, volleyZoneId)
     : { ok: false as const, error: "No eligible Volley target remains at this center." } : normalBudget;
   const arcanum = spell && mysticArcanumStatus(character, spell);
    const groupLimit = groupSpell ? spellTargetCount(groupSpell, character.level, slotLevel ?? groupSpell.level) : 0;
@@ -730,7 +740,7 @@ export default function CombatActionsPanel({
           greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&
             restorationComponents && { componentsConfirmed: true }),
           ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
-       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown, volleyZoneId,
+       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown, volleyZoneId, whirlwind,
          frenzy: frenzy ? true : undefined, offhand: offhand ? true : undefined,
          reckless: reckless && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked });
   };
@@ -839,9 +849,10 @@ export default function CombatActionsPanel({
       {turn.control?.kind === "curse" && <p className="small">Bestow Curse: you lose your action this turn. You can still move.</p>}
       <SummonCombatPanel character={character} combat={combat} disabled={disabled || Boolean(turn.control?.kind === "curse")} onAction={onAction} />
       <dl className="combat-turn-budget" aria-label="Turn budget" aria-live="polite" aria-atomic="true">
-        <div data-spent={Boolean(turn.action && attacksLeft <= 0 && !(turn.volley && volleyCenters.length))}>
+        <div data-spent={Boolean(turn.action && attacksLeft <= 0 && !(turn.volley && volleyCenters.length) && !(turn.whirlwind && whirlwindTargets.length))}>
           <dt>Action</dt>
-          <dd>{turn.volley && volleyCenters.length ? "Volley in progress" : actionStatus(turn.action, attacksLeft)}</dd>
+          <dd>{turn.whirlwind && whirlwindTargets.length ? "Whirlwind in progress" :
+            turn.volley && volleyCenters.length ? "Volley in progress" : actionStatus(turn.action, attacksLeft)}</dd>
         </div>
         <div data-spent={Boolean(bonusUsed && turn.flurryStrikes !== 1)}>
           <dt>Bonus action</dt>
@@ -908,6 +919,16 @@ export default function CombatActionsPanel({
           onConvert={(conversion) => onAction({ kind: "flexible-casting", turnId: turn.id, conversion })} />
       )}
       {category !== "Spells" && category !== "Class abilities" && (!bonusCategory || bonusHide) && guidanceChoice}
+        {category === "Attacks" && whirlwindAvailable && (
+          <div className="combat-action-fields">
+            <label className="small">
+              <input type="checkbox" checked={Boolean(whirlwind)} disabled={disabled || (!whirlwind && !whirlwindTargets.length)}
+                onChange={event => setWhirlwindChoice({ turnId: turn.id, enabled: event.target.checked })} />
+              Whirlwind Attack · one melee attack per enemy within 5 ft
+            </label>
+            <p className="small">Replaces the Attack action. Roll separately from this position. Eligible enemies: {whirlwindTargets.length}.</p>
+          </div>
+        )}
         {category === "Attacks" && volleyAvailable && (volleyCenters.length > 0 || turn.volley || volleyZoneId) && (
           <div className="combat-action-fields">
             <label className="field">

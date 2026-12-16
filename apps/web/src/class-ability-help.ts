@@ -107,7 +107,9 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (character.martialTraining?.archetype === "hunter") {
         add("Colossus Slayer", "Your first weapon hit each turn against a creature below its maximum HP deals an extra 1d8 damage, or 2d8 on a critical hit.");
         if (level >= 7) add("Escape the Horde", "Opportunity attacks against you have disadvantage.");
-        if (level >= 11) add("Volley", "Instead of the Attack action, choose a center in range and make one ranged attack per enemy within 10 feet. Roll each shot separately from the same position with a bow or sling.");
+        if (level >= 11 && character.martialTraining.multiattack === "whirlwind") {
+          add("Whirlwind Attack", "Instead of the Attack action, make one melee attack per enemy within 5 feet of you. Roll separately from the same position. This does not enable a bonus offhand attack.");
+        } else if (level >= 11) add("Volley", "Instead of the Attack action, choose a center in range and make one ranged attack per enemy within 10 feet. Roll each shot separately from the same position with a bow or sling.");
       }
       if (level >= 8) add("Land’s Stride", "Nonmagical difficult terrain costs no extra movement. The host adjudicates protection from nonmagical plants and advantage on saves against magical plants that impede movement.");
       if (level >= 14) add("Vanish", classAbilityHelp.vanish);
