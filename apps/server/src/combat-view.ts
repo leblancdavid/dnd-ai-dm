@@ -8,6 +8,11 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
   const pending = combat.pendingReaction;
   return {
     ...combat,
+    ...(pending?.kind === "save" && pending.playerBurst && {
+      pendingReaction: { ...pending, playerBurst: pending.playerBurst.kind !== "focus"
+        ? { ...pending.playerBurst, targets: [], completed: [], dice: [], ...(pending.playerBurst.kind === "group" && { selected: [] }) }
+        : { ...pending.playerBurst, hits: pending.playerBurst.hits.filter(hit => hit.targetId === pending.targetId) } },
+    }),
     ...(pending?.kind === "save" && pending.hazard && {
       pendingReaction: { ...pending, hazard: { ...pending.hazard, hits: [] } },
     }),

@@ -2,6 +2,7 @@ import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type AreaPlacement, type Cam
 import type { CounterspellLayer, CounterspellPrompt, DamageReactionContinuation, HeroMissilesCast, TurnDamageContinuation } from "@dnd/shared";
 import { automaticReadyDistance, automaticReadyTrigger, InitialSaveSpellSchema, MonsterAreaSpellSchema, type AutomaticReadyTrigger } from "@dnd/shared";
 import { offerDamageEvents, type DamageReactionOffer } from "./spell-reactions";
+import { groupDamageCheck, resolveSpellGroup, validateSpellGroupTargets } from "./spell-groups";
 import {
   abilityModifier,
   attackHits,
@@ -85,7 +86,7 @@ import { applyAreaHazards, applyMovementHazards, areaContains, battlefieldTurnPu
   hazardReaches, resolvePhantasmalKiller, spellAreaNeedsDc, type AreaEvent } from "./battlefield-hazards";
 import { validAreaPlacement } from "./area-placement";
 import { activeWard, breakSanctuary, creatureType, forcecageEscape, globeBlocks, holyAuraFlare, lifeShellBlocks, reconcileDefensiveMagic, sanctuaryDefense, sphereAround } from "./defensive-magic";
-import { compulsionDirection, handCover } from "./battlefield-magic";
+import { compulsionDirection, handCover, settleStoppedTime } from "./battlefield-magic";
 import { enterPermanentForm } from "./form-spells";
 
 export function randomId(): string {
@@ -3021,6 +3022,9 @@ export function resumeGreaseSave(state: CombatState, hero: Character, prompt: Sa
 }
 
 type MonsterAreaCast = Extract<NonNullable<SavePrompt["monsterSave"]>, { kind: "area" }>;
+type PlayerBurst = NonNullable<SavePrompt["playerBurst"]>;
+type BurstCast = Extract<PlayerBurst, { kind: "burst" }>;
+export type GroupCast = Extract<PlayerBurst, { kind: "group" }>;
 type BreathStep = Extract<NonNullable<SavePrompt["monsterSave"]>, { kind: "breath" }>;
 type FocusStep = Extract<NonNullable<SavePrompt["monsterSave"]>, { kind: "concentration" }>;
 type AreaHits = NonNullable<FocusStep["areaHits"]>;
@@ -3038,6 +3042,19 @@ function areaCheck(state: CombatState, actor: Combatant, target: Combatant, spel
     mode: damageSaveMode(target, ability, damageType, true, disadvantage, actor, state) };
 }
 
+function burstGeometry(state: CombatState, actor: Combatant, spell: Spell, originId: string, castLevel: number,
+  upcastDamageType?: DamageType, placement?: AreaPlacement) {
+  const origins = spellAreaOrigins(state, actor, spell);
+  const origin = origins.find(({ id }) => id === originId);
+  if (!origin || !validAreaPlacement(state, spell, originId, placement, origins.map(({ id }) => id))) return null;
+  if (upcastDamageType && !areaUpcastDamageTypes(spell, castLevel).includes(upcastDamageType)) return null;
+  const centers = [originId, ...(placement?.additionalZones ?? [])];
+  const targets = new Map(centers.flatMap(id => spellAreaTargets(state, id, spell, castLevel).map(target => [target.id, target] as const)));
+  const centerFor = (target: Combatant) => centers.find(id =>
+    target.zoneId && spellAreaZoneIds(state, id, spell, castLevel).includes(target.zoneId)) ?? originId;
+  return { origin, targets, centerFor };
+}
+
 function resolveSpellArea(
   state: CombatState, actor: Combatant, spell: Spell, originId: string, casterLevel: number, castLevel: number, dc: number,
   saveModifier: (target: Combatant, ability: Ability) => number, rng: Rng, upcastDamageType?: DamageType, difficulty?: CampaignDifficulty,
@@ -3045,19 +3062,16 @@ function resolveSpellArea(
 ) {
   const ability = spell.saveAbility;
   if (!ability) return null;
-  const origins = spellAreaOrigins(state, actor, spell);
-  const origin = origins.find(({ id }) => id === originId);
-  if (!origin || !validAreaPlacement(state, spell, originId, placement, origins.map(({ id }) => id))) return null;
-  if (upcastDamageType && !areaUpcastDamageTypes(spell, castLevel).includes(upcastDamageType)) return null;
+  const geometry = burstGeometry(state, actor, spell, originId, castLevel, upcastDamageType, placement);
+  if (!geometry) return null;
+  const { origin, targets, centerFor } = geometry;
   const damageParts = saved?.damageParts ?? spellAreaDamageExpressions(spell, casterLevel, castLevel, upcastDamageType)
     .map(({ type, expression }) => ({ type, roll: rollExpression(expression, rng) }));
   if (!damageParts.length) return null;
   const damageTotal = damageParts.reduce((total, { roll }) => total + roll.total, 0);
-  const centers = [originId, ...(placement?.additionalZones ?? [])];
-  const targets = new Map(centers.flatMap((id) => spellAreaTargets(state, id, spell)).map((target) => [target.id, target]));
   const damageType = damageParts.some(({ type }) => type === "poison") ? "poison" : spell.damageType;
   const saves = [...targets.values()].map((target, index) => {
-    const center = centers.find((id) => target.zoneId && spellAreaZoneIds(state, id, spell).includes(target.zoneId)) ?? originId;
+    const center = centerFor(target);
     const modifier = saveModifier(target, ability);
     const face = saved?.completed[index];
     const save = saved ? face && { ...face, dc, success: face.total >= dc }
@@ -4700,7 +4714,7 @@ function breathCheck(state: CombatState, source: Combatant, target: Combatant, b
     mode: damageSaveMode(target, ability, breath.damageType, breath.magical, false, undefined, state) };
 }
 
-function collectAreaSaves(state: CombatState, step: MonsterAreaCast | BreathStep, rng: Rng,
+export function collectAreaSaves(state: CombatState, step: MonsterAreaCast | BreathStep | BurstCast | GroupCast, rng: Rng,
   findHero: DamageReactionOffer["findHero"], checkFor: (actor: Combatant) => ReturnType<typeof areaCheck> | null) {
   const completed = [...step.completed];
   for (const id of step.targets.slice(completed.length)) {
@@ -4710,7 +4724,8 @@ function collectAreaSaves(state: CombatState, step: MonsterAreaCast | BreathStep
       completed.push(null);
       continue;
     }
-    const result = beginEffectSave(state, actor, findHero?.(id), check, { monsterSave: { ...step, completed } }, rng);
+    const result = beginEffectSave(state, actor, findHero?.(id), check, step.kind === "burst" || step.kind === "group"
+      ? { playerBurst: { ...step, completed } } : { monsterSave: { ...step, completed } }, rng);
     if (result.pending) {
       const waiting: MonsterTurnResult = { state: { ...state, pendingReaction: result.pending }, action: null, outcome: "ongoing",
         log: `${actor.name} must save against ${check.reason}.` };
@@ -5126,14 +5141,14 @@ function resolveMonsterSpell(
     log: `${caster.name} casts ${spell.name}${slotLevel ? ` (level ${slotLevel})` : ""}. ${summary}` };
 }
 
-function storedDamage(expression: string, rolls: number[]): Roll | null {
+export function storedDamage(expression: string, rolls: number[]): Roll | null {
   const dice = parseDice(expression);
   if (!dice || rolls.length !== dice.count || rolls.some(face => face < 1 || face > dice.sides)) return null;
   return { ...dice, expression, rolls, total: rolls.reduce((sum, face) => sum + face, dice.modifier) };
 }
 
-function storedAreaDamage(cast: MonsterAreaCast, level: number) {
-  const parts = spellAreaDamageExpressions(SPELLS[cast.spell], level, cast.slotLevel);
+function storedAreaDamage(cast: MonsterAreaCast | BurstCast, level: number) {
+  const parts = spellAreaDamageExpressions(SPELLS[cast.spell], level, cast.slotLevel, cast.kind === "burst" ? cast.upcastDamageType : undefined);
   if (!parts.length || parts.length !== cast.dice.length) return null;
   const damage = [];
   for (const [i, part] of parts.entries()) {
@@ -5142,6 +5157,150 @@ function storedAreaDamage(cast: MonsterAreaCast, level: number) {
     damage.push({ type: part.type, roll });
   }
   return damage;
+}
+
+function burstPlacement(cast: BurstCast) {
+  return cast.additionalZones && { additionalZones: cast.additionalZones };
+}
+
+function burstCheck(state: CombatState, source: Combatant, actor: Combatant, spell: Spell, center: string,
+  dc: number, modifier: HeroSaveModifier, damageParts: { type: DamageType }[]) {
+  const ability = spell.saveAbility!;
+  return automaticallyFailsCombatSave(actor, ability) ? null : areaCheck(state, source, actor, spell, center, dc,
+    modifier(actor, ability), damageParts.some(part => part.type === "poison") ? "poison" : spell.damageType);
+}
+
+export function resolvePlayerBurst(state: CombatState, caster: Character, spell: Spell, originId: string, slotLevel: number,
+  modifier: HeroSaveModifier, rng: Rng = defaultRng, upcastDamageType?: DamageType, placement?: AreaPlacement,
+  findHero?: DamageReactionOffer["findHero"], saved?: BurstCast) {
+  const source = currentCombatant(state);
+  const dc = spellSaveDC(caster);
+  if (!state.active || source?.id !== caster.id || dc === null || !spell.saveAbility) return null;
+  const geometry = burstGeometry(state, source, spell, originId, slotLevel, upcastDamageType, placement);
+  if (!geometry) return null;
+  if (!saved && (!findHero || spell.concentration || ![...geometry.targets.values()].some(t => t.kind === "pc"))) {
+    const area = resolveSpellBurst(state, caster, spell, originId, slotLevel, modifier, rng, upcastDamageType, placement);
+    return area && { area, log: null };
+  }
+  const cast: BurstCast = saved ?? { kind: "burst", sourceId: caster.id, spell: spell.key, originId, slotLevel,
+    upcastDamageType, additionalZones: placement?.additionalZones, targets: [...geometry.targets.keys()], completed: [],
+    dice: spellAreaDamageExpressions(spell, caster.level, slotLevel, upcastDamageType).map(part => rollExpression(part.expression, rng).rolls) };
+  const damageParts = storedAreaDamage(cast, caster.level);
+  if (!damageParts) return null;
+  const saves = collectAreaSaves(state, cast, rng, findHero, actor =>
+    burstCheck(state, source, actor, spell, geometry.centerFor(actor), dc, modifier, damageParts));
+  if (saves.waiting) return { waiting: saves.waiting.state };
+  const area = resolveSpellArea(state, source, spell, originId, caster.level, slotLevel, dc, modifier, rng,
+    upcastDamageType, undefined, placement, { damageParts, completed: saves.completed });
+  if (!area) return null;
+  const focus = checkGroupFocus(area.state, heroDamageHits(state, area.results), 0, rng, findHero, caster.id, cast);
+  return { area: { ...area, state: focus.state }, log: focus.log };
+}
+
+export function pendingPlayerBurst(state: CombatState, prompt: SavePrompt, hero: Character, caster?: Character | null) {
+  const cast = prompt.playerBurst;
+  const source = currentCombatant(state);
+  const actor = state.combatants.find(t => t.id === prompt.targetId);
+  if (!cast || !caster || !state.active || source?.kind !== "pc" || source.id !== cast.sourceId || caster.id !== source.id ||
+    actor?.kind !== "pc" || actor.id !== hero.id || actor.withdrawn || !state.turn || state.turn.pendingAttack ||
+    prompt.hazard || prompt.fallFocus ||
+    prompt.monsterSave || prompt.initialSpell || prompt.danceConcentrationId || prompt.endTurn || prompt.grease) return null;
+  const spell = SPELLS[cast.spell];
+  const action = state.turn.surgeAction ?? state.turn.action;
+  if (spell.level ? action !== "leveled-spell" || cast.slotLevel < spell.level
+    : cast.slotLevel !== 0 || (action !== "cantrip" && action !== "leveled-spell")) return null;
+  const grouped = spell.key === "acid_splash" || spell.key === "chain_lightning";
+  if (cast.kind === "group" ? !grouped : cast.kind === "burst" ? !spellUsesZones(spell)
+    : !grouped && !spellUsesZones(spell) && spell.key !== "magic_missile") return null;
+  if (spell.key !== "magic_missile" && (spell.concentration || spell.resolution !== "save" || !spell.damage || !spell.saveAbility)) return null;
+  const held = prompt.inspired ?? prompt.failed;
+  const resistance = rollCantripSource(state, actor.id, "resistance");
+  if (held ? held.dc !== prompt.dc || !validSaveFace(held) : !resistance ||
+    (cast.kind === "focus" && resistance.id === actor.id)) return null;
+  if (cast.kind === "focus") {
+    const hit = cast.hits.find(h => h.targetId === actor.id);
+    const recipients = state.combatants.filter(t => t.kind === "pc" && cast.hits.some(h => h.targetId === t.id));
+    if (!hit || actor.concentration?.id !== cast.concentrationId || !canConcentrate(actor) ||
+      recipients.length !== cast.hits.length || recipients.some((t, i) => t.id !== cast.hits[i].targetId)) return null;
+    const check = focusCheck(state, actor, hit.damage);
+    return check.reason === prompt.reason && check.dc === prompt.dc && prompt.ability === "con" ? check : null;
+  }
+  if (spellSaveDC(caster, cast.kind === "group" ? spell : undefined) !== prompt.dc || spell.name !== prompt.reason || spell.saveAbility !== prompt.ability ||
+    cast.targets[cast.completed.length] !== actor.id) return null;
+  if (cast.kind === "group") {
+    const selected = cast.selected.filter(id => cast.targets.includes(id));
+    if (validateSpellGroupTargets(state, caster, spell, cast.slotLevel, cast.selected) ||
+      selected.length !== cast.targets.length || selected.some((id, i) => id !== cast.targets[i]) ||
+      !storedDamage(spellDamageExpression(spell, caster.level, cast.slotLevel) ?? "", cast.dice) ||
+      cast.targets.some(id => globeBlocks(state, source.zoneId, state.combatants.find(t => t.id === id)?.zoneId, spell.level)) ||
+      cast.completed.some((face, i) => automaticallyFailsCombatSave(state.combatants.find(t => t.id === selected[i])!, prompt.ability)
+        ? face !== null : !face || !validSaveFace(face) || face.total !== face.natural + face.modifier)) return null;
+    return groupDamageCheck(state, source, actor, spell, cast.selected[0], prompt.dc, savingThrowModifier(hero, prompt.ability, actor));
+  }
+  const geometry = burstGeometry(state, source, spell, cast.originId, cast.slotLevel, cast.upcastDamageType, burstPlacement(cast));
+  const parts = storedAreaDamage(cast, caster.level);
+  if (!geometry || !parts || geometry.targets.size !== cast.targets.length ||
+    [...geometry.targets.keys()].some((id, i) => id !== cast.targets[i]) ||
+    cast.completed.some((face, i) => automaticallyFailsCombatSave(geometry.targets.get(cast.targets[i])!, prompt.ability)
+      ? face !== null : !face || !validSaveFace(face) || face.total !== face.natural + face.modifier)) return null;
+  return burstCheck(state, source, actor, spell, geometry.centerFor(actor), prompt.dc,
+    (target, ability) => savingThrowModifier(hero, ability, target), parts);
+}
+
+export function resumePlayerBurst(state: CombatState, hero: Character, prompt: SavePrompt, roll: D20Result,
+  rng: Rng = defaultRng, difficulty?: CampaignDifficulty, heroSaveModifier?: HeroSaveModifier,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): TurnAdvanceResult {
+  const cast = prompt.playerBurst!;
+  const offer = withUpdatedHero(offerDamage, hero);
+  const caster = offer?.findHero?.(cast.sourceId)!;
+  state = { ...state, pendingReaction: undefined };
+  const logs: string[] = [];
+  let hits: AreaHits;
+  let events: AreaEvent[] = [];
+  if (cast.kind === "focus") {
+    hits = cast.hits;
+    if (roll.total < prompt.dc) state = reconcileSpellConditions({ ...state, combatants: state.combatants.map(t =>
+      t.id === hero.id ? { ...t, concentration: undefined } : t) });
+    const focus = checkGroupFocus(state, hits, hits.findIndex(h => h.targetId === hero.id) + 1, rng, offer?.findHero, caster.id, cast);
+    state = focus.state;
+    if (focus.log) logs.push(focus.log);
+  } else {
+    const spell = SPELLS[cast.spell];
+    const modifier: HeroSaveModifier = (t, ability) => t.kind === "pc" ? heroSaveModifier?.(t, ability) ?? 0
+      : (ability === "int" || ability === "cha") && combatConditions(t).includes("feebleminded") ? -5 : monsterStats(t)?.saves?.[ability] ?? 0;
+    const { natural, discarded, mode, total, modifier: bonus } = roll;
+    if (cast.kind === "group") {
+      const group = resolveSpellGroup(state, caster, spell, cast.slotLevel, cast.selected, modifier, false, rng,
+        undefined, undefined, undefined, undefined, offer?.findHero,
+        { ...cast, completed: [...cast.completed, { natural, discarded, mode, total, modifier: bonus }] });
+      if (!group.ok) throw new Error(group.error);
+      if (group.state.pendingReaction?.kind === "save" && group.state.pendingReaction.playerBurst?.kind === "group")
+        return { state: group.state, outcome: "ongoing" };
+      hits = heroDamageHits(state, group.targets);
+      logs.push(...group.targets.map(t => t.summary));
+      state = settleStoppedTime(state, reconcileSpellConditions(darkOnesBlessing(state, group.state, caster)));
+    } else {
+      const result = resolvePlayerBurst(state, caster, spell, cast.originId, cast.slotLevel, modifier, rng,
+        cast.upcastDamageType, burstPlacement(cast), offer?.findHero,
+        { ...cast, completed: [...cast.completed, { natural, discarded, mode, total, modifier: bonus }] })!;
+      if (result.waiting) return { state: result.waiting, outcome: "ongoing" };
+      const area = result.area;
+      hits = heroDamageHits(state, area.results);
+      events = area.areaEvents;
+      const visible = area.results.filter(hit => !state.combatants.find(t => t.id === hit.targetId)?.hiding);
+      logs.push(`${spell.name}: ${area.damageParts.map(p => `${p.roll.total} ${p.type}`).join(" + ")} damage.`,
+        ...visible.map(hit => `${hit.name} takes ${hit.damage} damage.${hit.pushedFeet ? ` Pushed ${hit.pushedFeet} ft.` : ""}${hit.condition ? ` Becomes ${hit.condition}.` : ""}`));
+      if (result.log) logs.push(result.log);
+      state = settleStoppedTime(state, reconcileSpellConditions(darkOnesBlessing(state, area.state, caster)));
+    }
+  }
+  const down = currentCombatant(state)?.hp === 0;
+  if (!pendingCombatReaction(state)) state = offer?.(state, caster.id, hits, down ? { kind: "advance" } : undefined) ?? state;
+  const outcome = pendingCombatReaction(state) ? "ongoing" : combatOutcome(state);
+  const next: TurnAdvanceResult = outcome !== "ongoing" ? { state: { ...state, active: false }, outcome }
+    : down && !pendingCombatReaction(state) ? advanceTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offer)
+    : { state, outcome };
+  return { ...next, areaEvents: [...events, ...(next.areaEvents ?? [])], reactionLog: [...logs, next.reactionLog].filter(Boolean).join(" ") };
 }
 
 function finishMonsterArea(state: CombatState, source: Combatant, spell: Spell, originId: string, slotLevel: number,
@@ -5173,7 +5332,7 @@ function finishMonsterArea(state: CombatState, source: Combatant, spell: Spell, 
     log: `${source.name} casts ${spell.name} at ${area.origin.name}. ${summary}${advanced.log ? ` ${advanced.log}` : ""}` };
 }
 
-function heroDamageHits(state: CombatState, results: AreaHits) {
+export function heroDamageHits(state: CombatState, results: { targetId: string; damage?: number }[]) {
   const hits = new Map(results.map(hit => [hit.targetId, hit.damage]));
   return state.combatants.flatMap(t => {
     const damage = hits.get(t.id) ?? 0;
@@ -5197,14 +5356,15 @@ function finishAreaFocus(state: CombatState, sourceId: string, hits: AreaHits, s
 }
 
 export function checkGroupFocus(state: CombatState, hits: AreaHits, start: number, rng: Rng,
-  findHero?: DamageReactionOffer["findHero"], sourceId?: string, next: "spell" | "breath" = "spell") {
+  findHero?: DamageReactionOffer["findHero"], sourceId?: string, next: "spell" | "breath" | Pick<PlayerBurst, "sourceId" | "spell" | "slotLevel"> = "spell") {
   const logs: string[] = [];
   for (const { targetId, damage } of hits.slice(start)) {
     const actor = state.combatants.find(t => t.id === targetId)!;
     if (!actor.concentration || !canConcentrate(actor)) continue;
     const concentrationId = actor.concentration.id;
     const result = beginEffectSave(state, actor, findHero?.(targetId), focusCheck(state, actor, damage),
-      sourceId ? { monsterSave: { kind: "concentration", sourceId, concentrationId, damage, next, areaHits: hits } }
+      typeof next === "object" ? { playerBurst: { kind: "focus", sourceId: next.sourceId, spell: next.spell, slotLevel: next.slotLevel, concentrationId, hits } }
+        : sourceId ? { monsterSave: { kind: "concentration", sourceId, concentrationId, damage, next, areaHits: hits } }
         : { fallFocus: { concentrationId, hits } }, rng);
     if (result.pending) return { state: { ...state, pendingReaction: result.pending }, log: logs.join(" ") || null };
     const ended = !result.roll.success;

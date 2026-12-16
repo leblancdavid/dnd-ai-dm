@@ -6100,7 +6100,7 @@ describe("structured combat", () => {
     const { body } = await api("POST", "/api/campaigns", { body: { setting: "A ruined arena", tone: "heroic" } });
     const host = body as SessionResponse;
     await startSession(host.token);
-    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin" | "barbarian" | "rogue", spells: string[], xp = 0) => {
+    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin" | "barbarian" | "rogue", spells: string[], xp = 0, cantrips?: string[]) => {
       const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
       const { token } = joined.body as SessionResponse;
       const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
@@ -6112,7 +6112,7 @@ describe("structured combat", () => {
         })).status, 200);
       }
       if (className === "monk" || className === "fighter" || className === "paladin" || className === "barbarian" || className === "rogue") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
-      const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, { token, body: { spells } });
+      const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, { token, body: { spells, cantrips } });
       assert.equal(prepared.status, 200);
       return { token, hero: prepared.body as Character };
     };
@@ -6244,6 +6244,182 @@ describe("structured combat", () => {
     assert.equal(after.combatants[0].breathSpent, true);
     assert.equal(after.combatants[1].hp, actor.hp - 28);
     assert.equal(after.combatants[1].concentration, undefined);
+    assert.equal(dice.length, 0);
+  });
+
+  it("resumes Acid Splash with Resistance, shares one damage roll and awards victory on the last save", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "wizard", ["magic_missile"], 0, ["acid_splash"]);
+    const ally = await join("Ren", "cleric", ["guiding_bolt"]);
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [caster.hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => dice.shift()! });
+    const [, target, ogre] = combat.combatants;
+    ogre.hp = 1;
+    target.zoneId = ogre.zoneId;
+    target.concentration = { id: "ward", spell: "resistance", targetId: target.id, saveModifier: 2, expiresRound: 10 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(0.5, 0);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected damage or save roll"); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", spell: "acid_splash", targetIds: [ogre.id, target.id], turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ren");
+    const saved = () => getCombat(copy.state.campaign.id)!;
+    const prompt = saved().pendingReaction;
+    assert.ok(prompt?.kind === "save" && prompt.playerBurst?.kind === "group" && !prompt.inspired);
+    assert.equal(saved().turn?.action, "cantrip");
+    dice.push(0, 0, 0.99); // Resistance, Dexterity, victory loot.
+    const rolled = await react(owner, prompt.id, { response: "roll-save", useResistance: true });
+    assert.equal(rolled.status, 200, JSON.stringify(rolled.body));
+    const ended = await table(copy.token);
+    assert.equal(ended.characters.find(c => c.name === "Ren")!.hp, target.hp - 4);
+    assert.equal(ended.combat, null);
+    assert.equal(ended.messages.flatMap(m => m.toolEvents).filter(e => e.name === "encounter_loot").length, 1);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores Chain Lightning after the primary save without rerolling the jump or damage", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "wizard", ["chain_lightning"], 85000);
+    const ally = await join("Ren", "fighter", [], 6500);
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [caster.hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => dice.shift()! });
+    const [, target, primary] = combat.combatants;
+    target.zoneId = "middle";
+    target.inspiration = { sides: 8, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(...Array(10).fill(0.2), 0, 0.99);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected jump roll"); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", spell: "chain_lightning", slotLevel: 6, targetIds: [primary.id, target.id], turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const current = getCombat(host.state.campaign.id)!;
+    assert.equal(current.combatants[2].hp, primary.hp);
+    const view = (await table(ally.token)).combat!.pendingReaction;
+    assert.ok(view?.kind === "save" && view.playerBurst?.kind === "group");
+    assert.deepEqual(view.playerBurst.selected, []);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ren");
+    const saved = () => getCombat(copy.state.campaign.id)!;
+    const prompt = saved().pendingReaction;
+    assert.ok(prompt?.kind === "save" && prompt.playerBurst?.kind === "group");
+    assert.equal(prompt.playerBurst.completed[0]?.natural, 1);
+    assert.equal(prompt.playerBurst.selected[0], saved().combatants[2].id);
+    assert.equal((await react(owner, prompt.id, { response: "pass" })).status, 200);
+    assert.equal(saved().combatants[2].hp, primary.hp - 20);
+    assert.equal(saved().combatants[1].hp, target.hp - 10);
+    assert.equal(dice.length, 0);
+  });
+
+  it("keeps Shield ahead of a player Magic Missile concentration choice across restoration", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const caster = await join("Ada", "wizard", ["magic_missile"]);
+    const ally = await join("Ren", "wizard", ["shield"], 6500);
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [caster.hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => dice.shift()! });
+    const target = combat.combatants[1];
+    target.inspiration = { sides: 8, expiresRound: 101 };
+    target.concentration = { id: "swift", spell: "expeditious_retreat", targetId: target.id, saveModifier: 2, expiresRound: 10 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected dart or focus roll"); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: caster.token, body: {
+      kind: "multi-spell", spell: "magic_missile", slotLevel: 1, targetIds: Array(3).fill(target.id), turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const shield = getCombat(host.state.campaign.id)!.pendingReaction;
+    assert.equal(shield?.kind, "magic-missile-shield");
+    dice.push(0, 0.5, 0.99, 0);
+    assert.equal((await react(ally.token, shield.id, { response: "pass" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ren");
+    const saved = () => getCombat(copy.state.campaign.id)!;
+    const prompt = saved().pendingReaction;
+    assert.ok(prompt?.kind === "save" && prompt.playerBurst?.kind === "focus");
+    assert.equal(prompt.playerBurst.hits[0].damage, 11);
+    assert.equal((await react(owner, prompt.id, { response: "pass" })).status, 200);
+    assert.equal(saved().combatants[1].hp, target.hp - 11);
+    assert.equal(saved().combatants[1].concentration, undefined);
+    assert.equal(saved().pendingReaction, undefined);
+    assert.equal(dice.length, 0);
+  });
+
+  it("restores an upcast player Fireball between saves, then between damage and concentration", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const wizard = await join("Ada", "wizard", ["fireball"], 48000);
+    const first = await join("Ren", "warlock", ["hellish_rebuke"], 48000);
+    const second = await join("Kit", "fighter", [], 6500);
+    const dice = [0.99, 0.65, 0.35, 0];
+    const combat = startCombat({ characters: [wizard.hero, first.hero, second.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => dice.shift()! });
+    const [source, ren, kit] = combat.combatants;
+    ren.zoneId = kit.zoneId = "middle";
+    ren.inspiration = kit.inspiration = { sides: 8, expiresRound: 101 };
+    ren.concentration = { id: "swift", spell: "expeditious_retreat", targetId: ren.id, saveModifier: 2, expiresRound: 10 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(...Array(9).fill(0.4), 0, 0.99);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected extra roll"); return dice.shift()!; });
+    const cast = await api("POST", "/api/table/combat/actions", { token: wizard.token, body: {
+      kind: "area-spell", spell: "fireball", slotLevel: 4, zoneId: "enemy", turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const current = () => getCombat(host.state.campaign.id)!;
+    const prompt = current().pendingReaction;
+    assert.ok(prompt?.kind === "save" && prompt.playerBurst?.kind === "burst");
+    assert.equal(prompt.playerBurst.sourceId, source.id);
+    assert.equal((await react(wizard.token, prompt.id, { response: "pass" })).status, 403);
+    assert.equal((await react(first.token, prompt.id, { response: "pass" })).status, 200);
+    const view = (await table(second.token)).combat!.pendingReaction;
+    assert.ok(view?.kind === "save" && view.playerBurst?.kind === "burst");
+    assert.deepEqual([view.playerBurst.targets, view.playerBurst.dice, view.playerBurst.completed], [[], [], []]);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const forged = backup.body as { combat: typeof combat; characters: Character[] };
+    const held = forged.combat.pendingReaction;
+    assert.ok(held?.kind === "save" && held.playerBurst?.kind === "burst");
+    assert.equal(held.playerBurst.completed[0]?.natural, 1);
+    assert.deepEqual(held.playerBurst.dice, [Array(9).fill(3)]);
+    held.playerBurst.dice[0][0] = 7;
+    assert.equal((await api("POST", "/api/campaigns/import", { body: forged })).status, 400);
+    held.playerBurst.dice[0][0] = 3;
+    forged.characters.find(c => c.id === source.id)!.slotsUsed[3] = 0;
+    assert.equal((await api("POST", "/api/campaigns/import", { body: forged })).status, 400);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Kit");
+    const saved = () => getCombat(copy.state.campaign.id)!;
+    assert.equal(saved().combatants[1].hp, ren.hp);
+    dice.push(0, 0);
+    assert.equal((await react(owner, saved().pendingReaction!.id, { response: "pass" })).status, 200);
+    const focus = saved().pendingReaction;
+    assert.ok(focus?.kind === "save" && focus.playerBurst?.kind === "focus");
+    assert.equal(focus.dc, 13);
+    assert.equal(saved().combatants[1].hp, ren.hp - 27);
+    assert.equal(saved().combatants[2].hp, kit.hp - 13);
+    assert.equal(saved().combatants[3].hp, combat.combatants[3].hp - 27);
+    const exported = await api("GET", "/api/table/export", { token: copy.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: exported.body });
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const restored = imported.body as SessionResponse;
+    const last = () => getCombat(restored.state.campaign.id)!;
+    const id = last().pendingReaction!.id;
+    assert.equal((await react(restored.token, id, { response: "pass" })).status, 200);
+    assert.equal((await react(restored.token, id, { response: "pass" })).status, 409);
+    const rebuke = last().pendingReaction;
+    assert.ok(rebuke?.kind === "hellish-rebuke" && rebuke.attackerId === last().combatants[0].id);
+    assert.equal((await react(restored.token, rebuke.id, { response: "pass" })).status, 200);
+    assert.equal(last().combatants[1].concentration, undefined);
+    assert.equal(last().combatants[1].hp, ren.hp - 27);
+    assert.equal(last().turnIndex, 0);
+    assert.equal(last().turn?.action, "leveled-spell");
+    assert.equal((await table(restored.token)).characters.find(c => c.name === "Ada")!.slotsUsed[3], 1);
     assert.equal(dice.length, 0);
   });
 

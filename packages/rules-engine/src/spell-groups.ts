@@ -1,6 +1,7 @@
 import type { Ability, Character, Combatant, CombatState, SpellGroupProtection, SpellRays } from "@dnd/shared";
 import {
   applyTimedEffect,
+  checkGroupFocus, collectAreaSaves, heroDamageHits, storedDamage, type GroupCast,
   withCombatantVitality,
   combatSavingThrow,
   spellRollModifier,
@@ -176,11 +177,22 @@ export function resolveSpellRays(
   return { state: next, targets, reactionLog };
 }
 
+export function groupDamageCheck(state: CombatState, source: Combatant, target: Combatant, spell: Spell,
+  primaryId: string, dc: number, modifier: number) {
+  const ability = spell.saveAbility!;
+  if (automaticallyFailsCombatSave(target, ability)) return null;
+  const primary = spell.group?.kind === "chain" && target.id !== primaryId
+    ? state.combatants.find(actor => actor.id === primaryId) : undefined;
+  const cover = ability === "dex" ? encounterCoverBonus(state, primary ?? source, target) : 0;
+  return { ability, reason: spell.name, dc, modifier: modifier + cover + auraOfProtectionBonus(state, target),
+    mode: damageSaveMode(target, ability, spell.damageType, true, false, source, state) };
+}
+
 export function resolveSpellGroup(
   state: CombatState, caster: Character, spell: Spell, slotLevel: number, targetIds: string[],
   saveModifier: (target: Combatant, ability: Ability) => number, advantage = false, rng: Rng = defaultRng, zoneId?: string,
   condition?: "blinded" | "deafened", missileProtection?: SpellGroupProtection, readied?: true,
-  findHero?: (id: string) => Character | null | undefined,
+  findHero?: (id: string) => Character | null | undefined, saved?: GroupCast,
 ) {
   const error = validateSpellGroupTargets(state, caster, spell, slotLevel, targetIds, zoneId, readied);
   if (error) return { ok: false as const, error };
@@ -197,7 +209,8 @@ export function resolveSpellGroup(
     const target = state.combatants.find(({ id }) => id === targetId)!;
     stopped.push({ targetId, name: target.name, hp: target.hp, summary: `${blockedBy} protects ${target.name}.` });
   }
-  const selectedIds = targetIds.filter((id) => {
+  const selected = targetIds;
+  const selectedIds = saved?.targets ?? targetIds.filter((id) => {
     if (protection) return !protection.some(({ targetId }) => targetId === id);
     const target = state.combatants.find((actor) => actor.id === id)!;
     const globe = globeBlocks(state, source.zoneId, target.zoneId, spell.level);
@@ -211,6 +224,14 @@ export function resolveSpellGroup(
   if (!selectedIds.length) return { ok: true as const, state, damageRoll: null, healing: null, targets: stopped };
   const primaryId = targetIds[0];
   targetIds = selectedIds;
+  const interactive = !readied && findHero && state.combatants.some(t => t.kind === "pc" && targetIds.includes(t.id));
+  const focusAfter = (next: CombatState, targets: TargetResult[]) => {
+    if (!interactive) return next;
+    const focus = checkGroupFocus(next, heroDamageHits(next, targets), 0, rng, findHero, caster.id,
+      { sourceId: caster.id, spell: spell.key, slotLevel });
+    if (focus.log && targets.length) targets[targets.length - 1].summary += ` ${focus.log}`;
+    return focus.state;
+  };
   if (spell.key === "holy_aura" && spell.concentration) {
     const source = currentCombatant(state)!;
     const dc = spellSaveDC(caster, spell);
@@ -305,7 +326,7 @@ export function resolveSpellGroup(
     for (const [id, { count, total }] of allocations) {
       const target = state.combatants.find((actor) => actor.id === id)!;
        const hit = resolveCombatDamage(target, target.shielded ? 0 : total, false, rng, spell.damageType, state, undefined,
-         target.shielded ? undefined : curseSpellDamage(target, caster.id, false, rng));
+         target.shielded ? undefined : curseSpellDamage(target, caster.id, false, rng), false, false, interactive ? "defer" : undefined);
       updated.set(id, hit.target);
       const outcome = target.shielded ? "blocked by Shield" : `${hit.damage} ${spell.damageType} damage`;
       targets.push({
@@ -315,36 +336,43 @@ export function resolveSpellGroup(
       });
     }
     return {
-      ok: true as const, state: { ...state, combatants: state.combatants.map((actor) => updated.get(actor.id) ?? actor) },
+      ok: true as const, state: focusAfter({ ...state, combatants: state.combatants.map((actor) => updated.get(actor.id) ?? actor) }, targets),
       targets, damageRoll, dartRolls, healing: null,
     };
   }
-  const damageRoll = spell.resolution === "save" ? spellDamageRoll(spell, caster.level, slotLevel, rng) : null;
+  const damageRoll = saved ? storedDamage(spellDamageExpression(spell, caster.level, slotLevel) ?? "", saved.dice)
+    : spell.resolution === "save" ? spellDamageRoll(spell, caster.level, slotLevel, rng) : null;
   const healing = spell.resolution === "heal" ? spellHealingRoll(spell, slotLevel, spellcastingModifier(caster) ?? 0, rng, hasLifeDomain(caster, 17)) : null;
   const dc = spellSaveDC(caster, spell);
+  let completed: GroupCast["completed"] | undefined;
+  if (interactive && damageRoll && dc !== null && (spell.key === "chain_lightning" || spell.key === "acid_splash")) {
+    const step: GroupCast = saved ?? { kind: "group", spell: spell.key, sourceId: caster.id, slotLevel,
+      selected, targets: targetIds, dice: damageRoll.rolls, completed: [] };
+    const saves = collectAreaSaves(state, step, rng, findHero, target =>
+      groupDamageCheck(state, source, target, spell, primaryId, dc, saveModifier(target, spell.saveAbility!)));
+    if (saves.waiting) return { ok: true as const, state: saves.waiting.state, targets: stopped, damageRoll: null, healing: null };
+    completed = saves.completed;
+  }
   let next = state;
   const targets: TargetResult[] = [...stopped];
   let healedAnother = false;
-  for (const id of targetIds) {
+  for (const [index, id] of targetIds.entries()) {
     const target = next.combatants.find((actor) => actor.id === id)!;
     const source = spellGroupCaster(next, caster.id, readied)!;
     const result = { targetId: id, name: target.name, hp: target.hp };
     let affected = target;
      if (damageRoll && spell.saveAbility && dc !== null) {
       const ability = spell.saveAbility;
-       const primary = spell.group?.kind === "chain" && id !== primaryId
-         ? next.combatants.find(({ id }) => id === primaryId) : undefined;
-      const cover = ability === "dex" ? encounterCoverBonus(next, primary ?? source, target) : 0;
-      const rolled = automaticallyFailsCombatSave(target, ability) ? null : combatSavingThrow(next, target, {
-         ability, modifier: saveModifier(target, ability) + cover + auraOfProtectionBonus(next, target),
-         dc, mode: damageSaveMode(target, ability, spell.damageType, true, false, source, next), rng, lucky: hasHalflingLuck(target.lineage),
-      });
+      const face = completed?.[index];
+      const args = !completed && groupDamageCheck(next, source, target, spell, primaryId, dc, saveModifier(target, ability));
+      const rolled = face ? { ...face, dc, success: face.total >= dc } : args
+        ? combatSavingThrow(next, target, { ...args, rng, lucky: hasHalflingLuck(target.lineage) }) : null;
        const resisted = useLegendaryResistance(target, rolled,
          !spell.damageType || !monsterStats(target)?.damageImmunities?.includes(spell.damageType));
        const { save, success } = resisted;
        const dealt = damageForSavingThrow(target, ability, damageRoll.total, success, spell.halfOnSave);
         const hit = resolveCombatDamage(resisted.target, dealt, false, rng, spell.damageType, next, undefined,
-          dealt > 0 ? curseSpellDamage(target, source.id, false, rng) : undefined);
+          dealt > 0 ? curseSpellDamage(target, source.id, false, rng) : undefined, false, false, completed ? "defer" : undefined);
       affected = hit.target;
        const check = resisted.legendaryResistance ? "save succeeds with Legendary Resistance"
          : target.kind === "monster" ? (success ? "save succeeds" : "save fails")
@@ -368,5 +396,5 @@ export function resolveSpellGroup(
     next = { ...next, combatants: next.combatants.map((actor) => actor.id === caster.id ? blessed : actor) };
     return { ok: true as const, state: next, targets, damageRoll, healing, blessedHealer: blessed.hp - source.hp };
   }
-  return { ok: true as const, state: next, targets, damageRoll, healing };
+  return { ok: true as const, state: completed ? focusAfter(next, targets) : next, targets, damageRoll, healing };
 }

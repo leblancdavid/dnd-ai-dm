@@ -95,7 +95,7 @@ import { explorationDurationMinutes, explorationTargetError, permanentMajorImage
 import { influenceError, validInfluenceState } from "./influence-spells";
 import { enduringEnchantment } from "./scene-enchantments";
 import { validSceneMagic } from "./scene-magic";
-import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave, pendingInitialSave, pendingMonsterSave, pendingFallFocus, pendingHazardSave, spellSaveDC } from "@dnd/rules-engine";
+import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave, pendingInitialSave, pendingMonsterSave, pendingFallFocus, pendingHazardSave, pendingPlayerBurst, mysticArcanumStatus, spellSaveDC } from "@dnd/rules-engine";
 import { SummonedCombatantSchema } from "@dnd/shared";
 import { summonProfileOptions, turnsHostile, undeadSummon } from "@dnd/rules-engine";
 import { TimeStopSchema } from "@dnd/shared";
@@ -1035,7 +1035,19 @@ function hasValidLinks(archive: Archive): boolean {
     if (reaction.monsterSave && (!hero?.playerId || !pendingMonsterSave(combat, reaction, hero))) return false;
     if (reaction.fallFocus && (!hero?.playerId || !pendingFallFocus(combat, reaction))) return false;
     if (reaction.hazard && (!hero?.playerId || !pendingHazardSave(combat, reaction, hero))) return false;
-    if (!reaction.hazard?.focus && !reaction.fallFocus && reaction.monsterSave?.kind !== "concentration" && Math.max(reaction.dc, reaction.failed?.dc ?? 0, reaction.inspired?.dc ?? 0) > 40) return false;
+    if (reaction.playerBurst) {
+      const { sourceId, spell, slotLevel } = reaction.playerBurst;
+      const caster = charactersById.get(sourceId);
+      if (!hero?.playerId || !caster || !pendingPlayerBurst(combat, reaction, hero, caster)) return false;
+      const known = characterSpells(caster);
+      const paid = (slotLevel === 0 ? (combat.turn?.surgeAction ?? combat.turn?.action) === "cantrip"
+        : caster.slotsUsed[slotLevel - 1]) && known.some(s => s.key === spell);
+      const wished = slotLevel === SPELLS[spell].level && caster.slotsUsed[8] &&
+        known.some(s => s.key === "wish") && wishCanDuplicate(SPELLS[spell]);
+      const arcanum = slotLevel === SPELLS[spell].level && mysticArcanumStatus(caster, SPELLS[spell]) === "spent";
+      if (!paid && !wished && !arcanum) return false;
+    }
+    if (reaction.playerBurst?.kind !== "focus" && !reaction.hazard?.focus && !reaction.fallFocus && reaction.monsterSave?.kind !== "concentration" && Math.max(reaction.dc, reaction.failed?.dc ?? 0, reaction.inspired?.dc ?? 0) > 40) return false;
     if (reaction.danceConcentrationId && (!hero?.playerId || !validDanceSave(combat, reaction))) return false;
     if (reaction.endTurn && (!hero?.playerId || !pendingEndSave(combat, reaction))) return false;
     if (reaction.grease && (!hero?.playerId || !pendingGreaseSave(combat, reaction, hero))) return false;
@@ -1687,6 +1699,18 @@ export function importCampaign(input: unknown) {
            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.danceConcentrationId && {
              danceConcentrationId: concentrationIds.get(archive.combat.pendingReaction.danceConcentrationId)!,
+           }),
+           ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.playerBurst && {
+              playerBurst: archive.combat.pendingReaction.playerBurst.kind !== "focus"
+                ? { ...archive.combat.pendingReaction.playerBurst,
+                  ...(archive.combat.pendingReaction.playerBurst.kind === "group" && {
+                    selected: remapCombatantIds(archive.combat.pendingReaction.playerBurst.selected)! }),
+                 sourceId: combatantIds.get(archive.combat.pendingReaction.playerBurst.sourceId)!,
+                 targets: remapCombatantIds(archive.combat.pendingReaction.playerBurst.targets)! }
+               : { ...archive.combat.pendingReaction.playerBurst,
+                 sourceId: combatantIds.get(archive.combat.pendingReaction.playerBurst.sourceId)!,
+                 concentrationId: concentrationIds.get(archive.combat.pendingReaction.playerBurst.concentrationId)!,
+                 hits: archive.combat.pendingReaction.playerBurst.hits.map(hit => ({ ...hit, targetId: combatantIds.get(hit.targetId)! })) },
            }),
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.hazard && {
              hazard: { ...archive.combat.pendingReaction.hazard,

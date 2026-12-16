@@ -115,7 +115,7 @@ import {
   resolveShieldReaction,
   resolveAttackReaction, missileTargets, offerAttackReaction, canCatchMissile,
   offerDamageReactions,
-  resolveSpellBurst,
+  resolveSpellBurst, resolvePlayerBurst, pendingPlayerBurst, resumePlayerBurst,
   windWallDeflects,
   resolveBattlefieldSpell,
   resolveConditionSpell,
@@ -4439,6 +4439,37 @@ describe("supplies and tactical effects", () => {
     const attack = resolveMonsterTurn(combat, () => 0.99);
     expect(attack?.action?.attack.critical).toBe(true);
     expect(attack?.action?.damage).toBe(1);
+  });
+
+  it("keeps overlapping Meteor Swarm centers to one save and one combined concentration check", () => {
+    const caster = { ...character, className: "wizard" as const, level: 17, playerId: "owner", hp: 200, maxHp: 200 };
+    const combat = startCombat({ characters: [caster], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0.99, 0) });
+    const [actor, ogre] = combat.combatants;
+    actor.inspiration = { sides: 8, expiresRound: 101 };
+    actor.concentration = { id: "blur", spell: "blur", targetId: actor.id, expiresRound: 11, saveModifier: 3 };
+    combat.turn = { ...combatTurn(combat), action: "leveled-spell" };
+    const findHero = (id: string) => id === actor.id ? caster : undefined;
+    const offer = Object.assign((state: CombatState) => state, { findHero });
+    const rolls = [...Array(20).fill(0), ...Array(20).fill(0.5), 0, 0.99, 0.99];
+    const rng = () => { if (!rolls.length) throw Error("Duplicate damage or save"); return rolls.shift()!; };
+    const waiting = resolvePlayerBurst(combat, caster, SPELLS.meteor_swarm, "party", 9, () => 0, rng,
+      undefined, { additionalZones: ["exit", "middle", "enemy"] }, findHero)?.waiting;
+    const prompt = waiting?.pendingReaction;
+    if (!waiting || prompt?.kind !== "save" || !prompt.inspired || prompt.playerBurst?.kind !== "burst") throw Error("Missing meteor save");
+    expect(prompt.playerBurst.targets).toEqual([actor.id, ogre.id]);
+    expect(pendingPlayerBurst(waiting, { ...prompt, playerBurst: { ...prompt.playerBurst,
+      additionalZones: ["exit", "exit", "enemy"] } }, caster, caster)).toBeNull();
+    const landed = resumePlayerBurst(waiting, caster, prompt, prompt.inspired, rng, undefined, undefined, undefined, offer);
+    const focus = landed.state.pendingReaction;
+    if (focus?.kind !== "save" || !focus.inspired || focus.playerBurst?.kind !== "focus") throw Error("Missing meteor focus");
+    expect(focus.dc).toBe(50);
+    expect(pendingPlayerBurst(landed.state, focus, caster, caster)?.dc).toBe(50);
+    const after = resumePlayerBurst(landed.state, caster, focus, focus.inspired, rng, undefined, undefined, undefined, offer);
+    expect(after.state.combatants[0].hp).toBe(100);
+    expect(after.state.combatants[0].concentration).toBeUndefined();
+    expect(after.state.combatants[1].hp).toBe(ogre.hp - 50);
+    expect(rolls).toEqual([]);
   });
 
   it("applies Flame Strike's typed damage together with a single concentration check", () => {

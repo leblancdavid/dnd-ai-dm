@@ -1357,7 +1357,8 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 
 async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock",
   setup: (combat: NonNullable<TableState["combat"]>, hero: Character, allies: Character[]) => void, xp = className === "monk" ? 225000 : 300,
-  monster: "ogre" | "bandit" | "giant_constrictor_snake" | "cult_fanatic" | "acolyte" | "mage" | "young_black_dragon" = "ogre", withAlly = false) {
+  monster: "ogre" | "bandit" | "giant_constrictor_snake" | "cult_fanatic" | "acolyte" | "mage" | "young_black_dragon" = "ogre", withAlly = false,
+  clericSpell = "guiding_bolt") {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
@@ -1384,7 +1385,7 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
     await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: Math.min(remaining, 100000) } }));
   }
   if (className === "cleric") await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, {
-    headers: playerHeaders, data: { spells: ["guiding_bolt"] },
+    headers: playerHeaders, data: { spells: [clericSpell] },
   }));
   else if (className !== "warlock" && (className !== "paladin" || xp >= 355000)) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
     headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion" }[className] },
@@ -1471,6 +1472,35 @@ test(`a monster's initial ${spell} save stays on its turn through reload`, async
   expect(after.combatants[after.turnIndex].inspiration).toBeUndefined();
   const slots = after.combatants.find(entry => entry.kind === "monster")!.monsterSlotsUsed;
   expect(slots ?? []).toEqual(monster === "acolyte" ? [] : [0, 1]);
+});
+
+test("a cleric caught in their own Flame Strike can reload before saving without spending another slot", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero) => {
+    combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
+      paths: [{ from: "near", to: "far", feet: 40 }] };
+    for (const actor of combat.combatants) actor.zoneId = actor.id === hero.id ? "near" : "far";
+    combat.combatants[combat.turnIndex].inspiration = { sides: 8, expiresRound: combat.round + 90 };
+  }, 225000, "ogre", false, "flame_strike");
+  const before = (await state()).combat!;
+  const token = await page.evaluate(() => sessionStorage.getItem("lorekeeper.current.v1"));
+  await json(await request.post("/api/table/combat/actions", {
+    headers: { authorization: `Bearer ${token}` }, data: { kind: "area-spell", spell: "flame_strike",
+      turnId: before.turn!.id, slotLevel: 6, upcastDamageType: "radiant", zoneId: "near" },
+  }));
+  const prompt = page.getByRole("region", { name: "Inspired saving throw" });
+  await expect(prompt).toContainText("Flame Strike");
+  const waiting = await state();
+  expect(waiting.characters[0].slotsUsed[5]).toBe(1);
+  expect(waiting.combat!.combatants[before.turnIndex].hp).toBe(before.combatants[before.turnIndex].hp);
+  await page.reload();
+  await expect(prompt).toContainText("Flame Strike");
+  expect((await state()).combat!.pendingReaction).toEqual(waiting.combat!.pendingReaction);
+  await prompt.getByRole("button", { name: "Add Bardic Inspiration (1d8)" }).click();
+  await expect(prompt).toHaveCount(0);
+  const after = await state();
+  expect(after.combat!.combatants[before.turnIndex].hp).toBeLessThan(before.combatants[before.turnIndex].hp);
+  expect(after.characters[0].slotsUsed[5]).toBe(1);
+  expect(after.combat!.turn!.id).toBe(before.turn!.id);
 });
 
 for (const [monster, effect] of [["mage", "Cone of Cold"], ["young_black_dragon", "Acid Breath"]] as const)

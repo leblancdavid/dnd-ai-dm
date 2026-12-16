@@ -167,6 +167,7 @@ import {
   conditionSaveName, pendingEndSave, pendingGreaseSave, pendingInitialSave, resumeInitialSave, resumeEndTurnSave, resumeGreaseSave,
   pendingMonsterSave, resumeMonsterSave, pendingFallFocus, resumeFallFocus,
   pendingHazardSave, resumeHazardSave,
+  pendingPlayerBurst, resumePlayerBurst,
   reconcileSpellConditions,
   stillnessOptions, savingThrow, saveReroll, spendSaveReroll, hasPoisonImmunity, rollDice,
   combatTurn,
@@ -5585,7 +5586,7 @@ function finishTableEffectSave(campaignId: string, combat: CombatState, next: Co
     broadcastTurn(campaignId);
     return { ok: true, turn: computeTurn(campaignId), rollMessage: message.playerRollBy ? { id: message.id, toolEvents: message.toolEvents } : undefined };
   }
-  const resume = pending.hazard ? resumeHazardSave : pending.initialSpell ? resumeInitialSave : pending.grease ? resumeGreaseSave : resumeEndTurnSave;
+  const resume = pending.playerBurst ? resumePlayerBurst : pending.hazard ? resumeHazardSave : pending.initialSpell ? resumeInitialSave : pending.grease ? resumeGreaseSave : resumeEndTurnSave;
   const advanced = resume(next, spent ?? hero, pending, roll, undefined,
     getCampaignPlay(campaignId).session.difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
   const { state, outcome } = advanced;
@@ -5991,13 +5992,14 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "save") {
-    const effectSave = pending.hazard ? pendingHazardSave(combat, pending, character)
+    const effectSave = pending.playerBurst ? pendingPlayerBurst(combat, pending, character, getCharacterById(pending.playerBurst.sourceId))
+      : pending.hazard ? pendingHazardSave(combat, pending, character)
       : pending.fallFocus ? pendingFallFocus(combat, pending)
       : pending.monsterSave ? pendingMonsterSave(combat, pending, character)
       : pending.initialSpell ? pendingInitialSave(combat, pending)
       : pending.grease ? pendingGreaseSave(combat, pending, character) : pending.endTurn && pendingEndSave(combat, pending);
-    if ((pending.hazard || pending.fallFocus || pending.monsterSave || pending.initialSpell || pending.endTurn || pending.grease) && !effectSave) return reply.code(409).send({ error: "This effect save is no longer pending." });
-    const saveInput = { ...pending, initialSpell: undefined, monsterSave: undefined, fallFocus: undefined, hazard: undefined };
+    if ((pending.playerBurst || pending.hazard || pending.fallFocus || pending.monsterSave || pending.initialSpell || pending.endTurn || pending.grease) && !effectSave) return reply.code(409).send({ error: "This effect save is no longer pending." });
+    const saveInput = { ...pending, initialSpell: undefined, monsterSave: undefined, fallFocus: undefined, hazard: undefined, playerBurst: undefined };
     if (pending.danceConcentrationId && !validDanceSave(combat, pending)) {
       return reply.code(409).send({ error: "This attempt to stop dancing is no longer available." });
     }

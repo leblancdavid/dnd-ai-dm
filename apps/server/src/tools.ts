@@ -181,7 +181,7 @@ import {
   sizeChangedWeaponDamage,
   revealCombatant,
   resolveRolledAttack,
-  resolveSpellBurst,
+  resolvePlayerBurst,
   resolveBattlefieldSpell,
   resolveSustainedSpell,
   clearContactMadness,
@@ -2203,7 +2203,9 @@ export function buildTools(
              }
               const shouldAdvance = currentCombatant(visible)?.hp === 0 &&
                 (!released || (combat && (currentCombatant(combat)?.hp ?? 0) > 0));
-             const offered = offerDamage(reconcileSpellConditions(combat ? darkOnesBlessing(combat, visible, character) : visible), character.id, damageHits,
+             const reconciled = reconcileSpellConditions(combat ? darkOnesBlessing(combat, visible, character) : visible);
+             const offered = reconciled.pendingReaction?.kind === "save" && reconciled.pendingReaction.playerBurst
+               ? reconciled : offerDamage(reconciled, character.id, damageHits,
                shouldAdvance ? { kind: "advance" } : undefined);
              const resolved = shouldAdvance && !pendingCombatReaction(offered) ? advanceTurn(offered, ctx.rng).state : offered;
              ctx.saveCombat(settleStoppedTime(combat, resolved));
@@ -2572,8 +2574,12 @@ export function buildTools(
                  candidate.id === caster.id ? { ...candidate, timedEffects: [...otherEffects, shield] } : candidate) });
            }
            if (zoneSpell && combat && zoneId) {
-           const burst = resolveSpellBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, ctx.rng, upcastDamageType, areaPlacement);
-          if (!burst) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
+           const result = resolvePlayerBurst(combat, caster, spell, zoneId, castLevel, saveModifierFor, ctx.rng,
+             upcastDamageType, areaPlacement, released ? undefined : findCharacter);
+           if (!result) return fail(`Choose a reachable ${zoneLabel} for ${spell.name}.`);
+           if (result.waiting) return finish(`${caster.name} casts ${spell.name}. Waiting for saving throws.${slotNote}`,
+             { spell: spell.key, slotLevel: slotUsed, zoneId }, result.waiting);
+           const burst = result.area;
            const affected = burst.results.map(({ targetId, name, save, damage, hp, maxHp, life, pushedFeet, pushedTo, condition, legendaryResistance, ...effects }) => {
              const defender = combat.combatants.find(({ id }) => id === targetId);
              const enemy = defender?.kind === "monster";
@@ -2594,7 +2600,7 @@ export function buildTools(
             ? `${zoneId === currentCombatant(combat)?.zoneId ? "within" : "toward"} ${burst.origin.name}`
             : `centered on ${burst.origin.name}`;
           return finish(
-             `${caster.name} casts ${spell.name} ${aim}: ${damage} damage. ${outcomes}${terrain}${slotNote}${burst.areaEvents.map(({ summary }) => ` ${summary}`).join("")}`,
+              `${caster.name} casts ${spell.name} ${aim}: ${damage} damage. ${outcomes}${terrain}${slotNote}${result.log ?? ""}${burst.areaEvents.map(({ summary }) => ` ${summary}`).join("")}`,
             { spell: spell.key, slotLevel: slotUsed, zoneId, dc: burst.dc, damage: burst.damage,
                damageParts: burst.damageParts, targets: burst.results, areaEvents: burst.areaEvents },
             burst.state,

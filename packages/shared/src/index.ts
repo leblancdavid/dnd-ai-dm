@@ -826,6 +826,10 @@ const PendingSaveDc = z.number().int().positive().safe();
 export const MonsterAreaSpellSchema = z.enum(["fireball", "ice_storm", "cone_of_cold", "flame_strike", "lightning_bolt", "thunderwave"]);
 const FocusHitsSchema = z.array(z.object({ targetId: PendingShieldReactionSchema.shape.targetId,
   damage: z.number().int().positive().safe() })).min(1).max(200);
+const PlayerBurstSchema = z.object({
+  sourceId: PendingShieldReactionSchema.shape.attackerId, spell: SpellKeySchema,
+  slotLevel: z.number().int().min(0).max(9),
+});
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   CleansingTouchChoiceSchema.extend({ id: PendingShieldReactionSchema.shape.id, attackerId: PendingShieldReactionSchema.shape.attackerId }),
   PendingCounterspellSchema,
@@ -897,6 +901,19 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
         areaHits: FocusHitsSchema.optional() }),
     ]).optional(),
     fallFocus: z.object({ concentrationId: z.string().min(1).max(200), hits: FocusHitsSchema }).optional(),
+    playerBurst: z.discriminatedUnion("kind", [
+      PlayerBurstSchema.extend({ kind: z.literal("group"), spell: z.enum(["chain_lightning", "acid_splash"]),
+        selected: z.array(PendingShieldReactionSchema.shape.targetId).max(7),
+        targets: z.array(PendingShieldReactionSchema.shape.targetId).max(7),
+        dice: z.array(z.number().int().positive()).max(10),
+        completed: z.array(AttackD20Schema.nullable()).max(7) }),
+      PlayerBurstSchema.extend({ kind: z.literal("burst"), originId: MovementZoneSchema,
+        additionalZones: z.array(MovementZoneSchema).max(9).optional(), upcastDamageType: DamageTypeSchema.optional(),
+        dice: z.array(z.array(z.number().int().positive()).max(100)).max(2),
+        targets: z.array(PendingShieldReactionSchema.shape.targetId).max(200),
+        completed: z.array(AttackD20Schema.nullable()).max(200) }),
+      PlayerBurstSchema.extend({ kind: z.literal("focus"), concentrationId: z.string().min(1).max(200), hits: FocusHitsSchema }),
+    ]).optional(),
     hazard: z.object({
       phase: z.discriminatedUnion("trigger", [
         z.object({ trigger: z.literal("acid") }),
