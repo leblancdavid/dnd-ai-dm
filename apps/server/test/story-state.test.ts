@@ -94,6 +94,22 @@ test("only a confirmed victory offers distinct public routes without committing 
   assert.equal(choice(),undefined);
 });
 
+test("new one-offs rehearse distinct public closing images for each route",()=>{
+  const {plan} = fixture();
+  const [bell,channel] = plan.mainStory.climax!.routes!.map(r=>r.objective!);
+  const original = channel.aftermath!;
+  for (const bad of [bell.aftermath,original.split(". ")[0]+".",
+    "Mara opens the inn. Later, reveal the hidden price.",
+    "Mara opens the inn. Later, the heroes promise to repair the roof.",
+    "Mara opens the inn. Later, she returns if the gate holds.",
+    "A stranger opens the inn. Later, the millers come home."]) {
+    channel.aftermath = bad;
+    assert.match(finaleRehearsal(plan)!,/aftermath/);
+  }
+  channel.aftermath = original;
+  assert.equal(finaleRehearsal(plan),undefined);
+});
+
 test("battle prerequisites survive reload and cannot be satisfied by previews or unrelated puzzles", () => {
   const {plan} = fixture();
   const climax = plan.mainStory.climax!;
@@ -168,6 +184,13 @@ test("physical citations cannot drop context; saved objective proof needs its or
   const close = (witnesses=view.witnesses,won=true) => preparedEnding(saved,saved.progress!,["climax"],won,witnesses);
   assert.equal(close()?.epilogue,coda);
   assert.equal(close()?.route,1);
+  const objective = saved.plan!.mainStory.climax!.routes![1].objective!;
+  objective.aftermath = `${coda} Later, the mill hands read their names in the ledger.`;
+  assert.equal(close()?.epilogue,objective.aftermath);
+  assert.equal(close(["a","b","c"]),undefined);
+  objective.aftermath = `${coda} Later, the party promises to pay the mill hands.`;
+  assert.equal(close(),undefined);
+  objective.aftermath = coda;
   assert.equal(close(["a","b","c"]),undefined);
   assert.equal(close(view.witnesses,false),undefined);
   saved.narrative!.actions![0].location = "Inn";
@@ -1196,6 +1219,28 @@ test("two unrelated actions cannot borrow evidence; explicit cooperation can sha
   const joint = "Ada and Ben ring the bell together.";
   assert.deepEqual(uncoveredActions(actions, party, joint, { outcomes: actions.map((_, action) =>
     ({ action, status: "resolved", quote: joint, together: [0,1] })) }), []);
+});
+
+test("preparation detects a second label for the same selector position",()=>{
+  const {plan} = fixture();
+  const p = plan.preparation!.puzzles[0];
+  p.setup = "The selector has left, middle and right positions. Pull the lever to commit.";
+  p.mechanics!.steps = ["Select left","Pull lever"];
+  p.mechanics!.moves = [
+    {at:0,action:"Select left",effect:"advance",response:"The left lamp glows."},
+    {at:0,action:"Test left",effect:"test",response:"The left lamp blinks."},
+    {at:1,action:"Pull lever",effect:"advance",response:"The gate opens."},
+    {at:1,action:"Inspect lamp",effect:"test",response:"The glow is steady."},
+    {at:0,action:"Take the detour",effect:"bypass",response:p.mechanics!.bypassCost},
+  ];
+  p.mechanics!.proof = undefined;
+  assert.match(puzzlePlanError(p)!,/repeats a spoken choice.*Select left.*Test left/);
+  assert.equal(preparedMove(plan,p.areaId,"Select left",new Set()),undefined);
+  p.mechanics!.moves[1].action = "Select middle position";
+  const move = preparedMove(plan,p.areaId,"Turn the selector to middle.",new Set())!;
+  assert.equal(move.kind,"test");
+  assert.ok(puzzleActionEvidence(p,move,"Ada","Ada turns the selector to middle."));
+  assert.ok(!puzzleActionEvidence(p,move,"Ada","Ada turns the selector to left."));
 });
 
 test("spoken selector positions match prepared moves without committing another setting", () => {

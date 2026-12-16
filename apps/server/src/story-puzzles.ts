@@ -122,6 +122,23 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   const parsed = interpret(request);
   if (parsed.clarify || /[.!]\s*\S/.test(intent)) return false;
   const label = command(action);
+  if (/^(?:press|test|select) (?:left|middle|right) key$/.test(label) && /\bspring keys\b/i.test(puzzle.setup)) {
+    const key = command(request).replace(/\b(?:center|centre)\b/,"middle").replace(/\bspring key$/,"key");
+    if (key === label) return true;
+    if (/\b(?:light test|light selection|select lightly)\b/i.test(`${puzzle.mechanics?.rule} ${puzzle.mechanics?.orientation}`)) {
+      const light = key.match(/^(lightly )?(select|test|press) (left|middle|right) (?:spring )?key( lightly)?(?: to inspect (?:it|its response))?$/);
+      if (light && (light[1] || light[4] || light[2]==="test")) {
+        const side = light[3];
+        const preview = puzzle.mechanics?.moves?.find(m=>m.at===0 && command(m.action)===`test ${side} key` && m.effect==="test") ??
+          puzzle.mechanics?.moves?.find(m=>m.at===0 && command(m.action)===`select ${side} key` &&
+            (m.effect==="test" || m.effect==="advance" && puzzle.mechanics!.steps!.length>1));
+        return preview?.action===action;
+      }
+      const press = key.match(/^(?:fully press (left|middle|right) key|press (left|middle|right) (?:spring )?key (?:fully|down))$/);
+      if (press) return label === `press ${press[1] ?? press[2]} key`;
+    }
+    return false;
+  }
   const active = setting && command(setting).match(/^(?:select|test|place peg in) (\w+)(?: socket)?$/)?.[1];
   const dispatch = command(request).match(/^pull signal lever to (?:commit lit (north|middle|south) selection|send handcar down selected (north|middle|south) siding)$/);
   if (dispatch) return label === "pull lever" && !!setting && active === (dispatch[1] ?? dispatch[2]) &&
@@ -190,7 +207,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
         puzzle.mechanics?.moves?.some(m => m.action === action && (m.effect === "test" ||
           m.effect === "advance" && m.at + 1 < (puzzle.mechanics?.steps?.length ?? 0)))) return true;
   }
-  const selection = label.match(/^(?:select|choose|test) ([\p{L}\p{N}]+)$/u);
+  const selection = label.match(/^(?:select|choose|test) ([\p{L}\p{N}]+)(?: position| setting)?$/u);
   if (selection && /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`)) {
     const setting = command(request).match(/^(?:(?:set|turn|move) selector to |(?:select|choose) )(?:marked )?([\p{L}\p{N}]+)(?: siding)?(?: position| setting)?$/u);
     if (setting) return setting[1] === selection[1];
@@ -343,6 +360,19 @@ export function witnessClue(puzzle:Puzzle,intent:string,names:string[]) {
 export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   if (/[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).condition || interpret(intent).excluded) return;
   const request = command(intent);
+  const pair = request.match(/^(?:read|inspect|study|examine|check) (?:both )?((?:brass )?plaque|logbook) (?:and|then|and then) (?:read )?((?:brass )?plaque|logbook)( aloud)?$/);
+  if (pair) {
+    const sources = pair.slice(1,3).map(s=>s.replace(/^brass /,""));
+    if (sources[0]===sources[1] || request.includes("brass") && !/\bbrass plaque\b/i.test(puzzle.setup) ||
+        !sources.every(s=>words(puzzle.setup).includes(s))) return;
+    const facts = freeEvidence(puzzle);
+    const readings = sources.map(s=>facts.filter(f=>f.toLowerCase().startsWith(`the ${s} says `)));
+    if (readings.some(r=>r.length!==1)) return;
+    const finding = readings.flat().join(" ");
+    const quote = `${actor} reads the ${sources[0]} and the ${sources[1]}${pair[3] ?? ""}. ${finding}`;
+    if (quote.length<=400) return {quote,finding,target:sources[0],second:sources[1]};
+    return;
+  }
   const aloud = /^(?:read (?:dispatch )?record aloud|(?:inspect|search|examine) hut for (?:cargo order|dispatch) record and read it aloud)$/.test(request);
   const underLedger = /^(?:look (?:under|beneath) ledger(?: for (?:other papers|notes?))?|lift ledger and (?:look|check) (?:beneath|underneath|under) it(?: for (?:socket order clue|notes?))?)$/.test(request);
   const drawer = request.match(/^open (desk drawer|drawer)( gently)? and (?:check|inspect|search) (?:its )?contents(?: for ([\p{L} ]+))?$/u);
@@ -566,10 +596,12 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
       return "A hint gives away the winning move; point to contrasting evidence instead.";
     if (advance.length !== 1 || !overlaps(advance[0].action, step) || !overlaps(advance[0].action, evidence))
       return `Step ${i} needs one matching advance supported by earlier spoken evidence.`;
-    if (!local.some((move) => move.effect === "test") ||
-        new Set(local.map((move) => keyOf(move.action))).size !== local.length ||
-        new Set(local.map((move) => keyOf(move.response))).size !== local.length)
-      return `Step ${i} needs distinct actions and feedback including a reversible test.`;
+    if (!local.some((move) => move.effect === "test"))
+      return `Step ${i} needs a reversible test with effect test, separate from reset, advance and bypass.`;
+    for (const field of ["action","response"] as const) {
+      const duplicate = local.find((m,j)=>local.slice(0,j).some(other=>keyOf(other[field])===keyOf(m[field])));
+      if (duplicate) return `Step ${i} repeats ${field} "${duplicate[field]}". Give each move a distinct ${field}.`;
+    }
     evidence += ` ${advance[0].response}`;
   }
   if (!moves.some((move) => move.effect === "bypass")) return "Prepare a bypass and observable cost.";
@@ -585,9 +617,16 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
     const intent = terms(m.action).length === 1 ? `Try the ${m.action} mark` : m.action;
     const event:Event = {index:0, moves:[i], quote:m.response, kind:m.effect === "test" ? "test" :
       m.effect === "advance" && m.at+1 === steps.length ? "solved" : "progress"};
-    if (puzzleTransition(puzzle,m.at,event,[intent])) return `Use an unambiguous spoken command for ${m.action} at step ${m.at}.`;
+    const error = puzzleTransition(puzzle,m.at,event,[intent]);
+    if (error) {
+      const conflicts = moves.filter(other=>other !== m && other.at === m.at && other.effect !== "bypass" &&
+        selected(other.action,intent,puzzle));
+      if (conflicts.length && selected(m.action,intent,puzzle))
+        return `Step ${m.at} repeats a spoken choice: "${m.action}" also matches ${conflicts.map(c=>`"${c.action}"`).join(", ")}. Use only one move per setting.`;
+      return `Use an unambiguous spoken command for ${m.action} at step ${m.at}. ${error}`;
+    }
     if (m.effect === "test" && m.attempt && !puzzleActionEvidence(puzzle,event,"Hero",`Hero ${m.attempt} ${m.response}`))
-      return `Write an active third-person attempt for ${m.action} that names its exact control and setting.`;
+      return `Step ${m.at} needs an active third-person attempt for "${m.action}" instead of "${m.attempt}". Use the same verb and exact setting, e.g. Select middle position becomes selects the middle position.`;
     if (m.demonstration) {
       const position = command(m.action).match(/^test (\w+) socket$/)?.[1];
       if (!position || !demonstration(puzzle,`Place peg in ${position} socket and pull handle`,0))
@@ -595,6 +634,10 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
     }
   }
   const controls = `${puzzle.setup} ${puzzle.mechanics.orientation}`;
+  if (/\bwrong (?:full press|commitment|key press)\b/i.test(`${controls} ${puzzle.mechanics.rule}`) &&
+      /\bkeys?\b/i.test(controls) && /\bleft\b.*\bmiddle\b.*\bright\b/i.test(controls) &&
+      ["left","middle","right"].some(side=>!moves.some(m=>command(m.action)===`press ${side} key`)))
+    return "Give each key an executable full press with the stated consequence, distinct from the reversible light test.";
   if (steps.length === 2 && /\b(?:selector|sockets?)\b/i.test(controls)) {
     const positions = /\bselector\b/i.test(controls) ? ["north","middle","south"] : ["left","middle","right"];
     for (const position of positions) {
@@ -743,6 +786,8 @@ export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quot
     const tokens = words(sentence);
     if (!subject.every((w,i) => w === tokens[i])) return false;
     const action = tokens.slice(subject.length).join(" ").replace(/^(?:carefully|slowly|firmly|finally|gently) /,"");
+    if (operation && /^(?:press|test) (?:left|middle|right) key$/.test(command(operation.action)))
+      return selected(operation.action,action.replace(/^presses /,"press ").replace(/^tests /,"test "),puzzle);
     if (target) return selected(operation!.action,action.replace(/^pull(?:s|ed) /,"pull "),puzzle);
     if (operation && terms(operation.action).length === 1)
       return /^(?:slides?|moves?|sets?|turns?|presses|selects?|chooses?|tries|pushes?|matches|pulls?) /.test(action) &&
@@ -756,9 +801,19 @@ export function puzzleActionEvidence(puzzle:Puzzle,event:Event,actor:string,quot
   });
 }
 
+// The recorded setting survives a reload and a change of audience. A light
+// test must never overwrite a lock or let a direct pin press evade it.
+export function lockedKeys(puzzle:Puzzle, setting?:string) {
+  return !!setting && puzzle.mechanics?.rule.includes("A wrong full press locks all keys and pins until bypass.") &&
+    puzzle.mechanics.moves?.some(m=>m.action===setting && m.effect==="test" &&
+      /^press (left|middle|right) key$/.test(command(setting)));
+}
+
 export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, intents: string[], setting?:string) {
   const { moves, steps, rule, bypassCost, alternative } = puzzle.mechanics!;
   if (!moves || !steps) return null;
+  if (lockedKeys(puzzle,setting) && event.kind !== "clue" && event.kind !== "bypassed")
+    return "The keys and pins are locked. Offer the backup and its price; wait for explicit acceptance.";
   if (!start && event.kind === "test" && event.moves?.length === 1 && intents.length === 1) {
     const follow = previewFollowUp(puzzle,setting,intents[0]);
     if (follow) {
@@ -779,9 +834,18 @@ export function puzzleTransition(puzzle: Puzzle, start: number, event: Event, in
     if (event.kind === "clue" && !event.steps && !event.reset) return null;
     const proof = puzzle.mechanics?.proof;
     const method = event.alternative;
+    // With exposed pins, naming a pin while pressing a different control
+    // cannot prove the same operation. Bind the position to the actual press.
+    const pin = proof?.condition.match(/^Depress the pin under the (left|middle|right) key\.$/)?.[1];
+    const engagesPin = (text:string) => {
+      if (!pin) return true;
+      const request = command(text);
+      const match = request.match(/^(?:press|push|depress|hold) (?:down )?(?:exposed )?(?:(left|middle|right) pin|pin (?:under|beneath) (left|middle|right) key)(?: directly| down| with (?:my )?(?:finger|thumb))?$/);
+      return match && (match[1] ?? match[2]) === pin;
+    };
     if (event.kind === "solved" && method && !event.steps && !interpret(method).excluded && !interpret(method).condition &&
-        intents.some(intent => !interpret(intent).clarify &&
-          /^(match|align|connect|fit|wedge|brace|pin|turn|push|pull|hold|tie|secure|attach|press|place|insert|lift|slide|set|move|use)$/.test(interpret(intent).verb) &&
+        intents.some(intent => !interpret(intent).clarify && engagesPin(intent) &&
+          /^(match|align|connect|fit|wedge|brace|pin|turn|push|pull|hold|tie|secure|attach|press|depress|place|insert|lift|slide|set|move|use)$/.test(interpret(intent).verb) &&
           !/\b(?:beside|next to|above|below|opposite|outside|pretend|mention|picture|dream)\b/i.test(intent) &&
           (steps.length === 1 || start === steps.length-1 && selected(moves.find(m => m.at === start && m.effect === "advance")?.action ?? "",intent,puzzle)) &&
           (proof ? proof.requirements.every(group => group.some(term => terms(intent).includes(keyOf(term)) && terms(method).includes(keyOf(term))))

@@ -381,7 +381,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   let challenge = "";
   let refreshes = 0;
   let draftRequests = 0;
-  let repairs = 0, attemptsAfterRepair = 0;
+  let repairs = 0, attemptsAfterRepair = 0, malformedRevision = true, imageAttempts = 0;
   let expectedBrief: { name: string; setting: string; tone: string; premise: string } | { scenarioPrompt: string };
   let narrationRequests = 0;
   let alternateEnding: { status: "failed" | "partial" | "abandoned"; text: string; epilogue: string } | undefined;
@@ -501,6 +501,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
         if (body.text?.format.name === "puzzle_redesign") {
           const {feedback,puzzles} = JSON.parse(body.input[0].content);
           assert.match(feedback,/obvious, fair: The label gives away the answer/);
+          if (malformedRevision) {
+            malformedRevision = false;
+            puzzles[0].mechanics.moves[0].response = "x".repeat(181);
+            return events({type:"response.output_text.delta",delta:JSON.stringify({revisions:puzzles})},
+              {type:"response.completed",response:{output:[]}});
+          }
+          assert.match(feedback,/Correct the revision format:.*response/);
           assert.equal(++repairs,2);
           puzzles[0].mechanics.orientation += " The stones are weathered.".repeat(14);
           delete puzzles[0].mechanics.proof.evidence;
@@ -518,8 +525,30 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           return events({type:"response.output_text.delta",delta:JSON.stringify({revisions})},
             {type:"response.completed",response:{output:[]}});
         }
+        if (body.text?.format.name === "ending_images") {
+          const {cast,routes} = JSON.parse(body.input[0].content);
+          assert.equal(cast[0],"Mara Vell");
+          assert.equal(routes.length,1);
+          assert.equal(routes[0].objective.condition,"bell-released");
+          return events({type:"response.output_text.delta",delta:JSON.stringify({images:[{
+            npc:0,immediate:"watches the flood recede from the ferry steps",
+            later:++imageAttempts===1 ? "the heroes promise to return" : "she serves breakfast to the ferrymen again",
+          }]})},{type:"response.completed",response:{output:[]}});
+        }
+        if (body.text?.format.name === "ending_commands") {
+          const {index,feedback,routes} = JSON.parse(body.input[0].content);
+          assert.equal(index,0);
+          assert.match(feedback,/replace the first command/);
+          const {commands,explanation} = routes[index].objective;
+          assert.equal(commands.shift(),"Free the bell if the tide turns");
+          return events({type:"response.output_text.delta",delta:JSON.stringify({commands,explanation})},
+            {type:"response.completed",response:{output:[]}});
+        }
         if (body.text?.format.name === "adventure_rehearsal") {
           const draft = JSON.parse(body.input[0].content);
+          if (draftRequests===2) assert.equal(draft.story.climax.routes[0].objective.aftermath,
+            "Mara Vell watches the flood recede from the ferry steps. Later, she serves breakfast to the ferrymen again.");
+          assert.ok(!draft.story.climax.routes[0].objective.commands.includes("Free the bell if Mara agrees"));
           assert.ok(draft.puzzles.length && draft.story.climax.requiredBattle && draft.story.climax.routes.length >= 2);
           assert.ok(draft.route.length && draft.paths.length);
           return events({type:"response.output_text.delta",delta:JSON.stringify({blockers:[]})},
@@ -557,6 +586,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             draft.blueprint.encounters[0]!.monsterKeys = ["zombie"];
            if (++draftRequests === 1) draft.blueprint.mainStory.climax.encounterIndex = 1;
             if (draftRequests === 2) {
+              draft.blueprint.mainStory.climax.routes![0].objective!.aftermath = "Show the change at the ferry steps.";
+              draft.blueprint.mainStory.climax.routes![0].objective!.commands.push("Free the bell if Mara agrees");
+              draft.blueprint.mainStory.climax.routes![0].objective!.commands.unshift("Free the bell if the tide turns");
               assert.match(body.input[0].content, /Link the climax to a combat encounter in the final act/);
               draft.blueprint.encounters[0]!.monsterKeys = ["zombie", "zombie"];
               Object.assign(draft.blueprint.encounters[0].prep.challenge!, { kind:"protect", rounds:0 });
@@ -1018,6 +1050,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
     { type: "progress", stage: "checking" },
     { type: "progress", stage: "retrying" },
     { type: "progress", stage: "checking" },
+    { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "retrying" },
+    { type: "progress", stage: "checking" },
     { type: "progress", stage: "saving" },
   ]);
   const complete = creationEvents.at(-1);
@@ -1053,6 +1088,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(customClimax.requiredBattle?.opposition, "The homunculi attack anyone reaching for the seal.");
   assert.equal(draftRequests, 6);
   assert.equal(repairs,2);
+  assert.equal(imageAttempts,2);
   assert.equal(attemptsAfterRepair,8);
 
   const joined = await app.inject({

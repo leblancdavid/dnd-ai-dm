@@ -343,7 +343,8 @@ async function* playtest(): AsyncGenerator<Beat> {
       const prerequisite = pendingBattlePuzzle(plan,settledPuzzles(memory,play.progress!));
       if (prerequisite) {
         const place = plan.areas.find(a => a.id === prerequisite.areaId && play.progress!.visitedAreaIds.includes(a.id));
-        handoff = place ? `${prerequisite.title} is still unsettled at ${place.name}. Do you return there or investigate here?`
+        handoff = place?.id === area.id ? `${prerequisite.title} is still unsettled here. Do you examine the controls or look for another way through?`
+          : place ? `${prerequisite.title} is still unsettled at ${place.name}. Do you return there or investigate here?`
           : "There is no confrontation here yet. Which route do you investigate first?";
         blockedFights++;
         const receipt = {hero:party[seat].name,blockedFight:player.action,area:area.name,question:handoff};
@@ -911,7 +912,8 @@ if (grade) try {
     for (let i=0; i<7 && !solved; i++) {
       const prompt:string = JSON.stringify({heard:trial.heard,attempts:log,
         task: tested ? "Recover and solve. Issue the next physical command." :
-          "Test a setting contradicted by the clues. Do not give the correct answer yet. Do not commit an irreversible choice."});
+          "Test a setting contradicted by the clues. Do not give the correct answer yet. Do not commit an irreversible choice.",
+        guidance:"Use short physical commands only. Before committing, work out the unique solution from all the spoken clues. A safe test by itself does not prove a setting correct."});
       const {command} = env.dmMode === "chatgpt"
         ? await generateWithChatGpt(system,prompt,schema,{model:process.env.STORY_PLAYER_MODEL,schemaName:"spoken_operation",signal:AbortSignal.timeout(90000),lowReasoning:true})
         : (await generateObject({model:openai.chat(process.env.STORY_PLAYER_MODEL || env.model),system,prompt,schema})).object;

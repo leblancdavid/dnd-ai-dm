@@ -459,11 +459,13 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
             { approach: "Free the bell", consequence: "The seal holds.", objective: {
               condition: "bell-released", commands: ["Free the bell","Release the bell","Free the clapper","Free the jammed bell clapper"], result: "The bell rings.",
               explanation: "A carving on the bell shows its sound tightening the flood seal. Freeing the jammed clapper protects both streets and yard, but means reaching over the flooded stair.",
-              aftermath: "The ferrymen can use the lower steps again. Show one returning to work." } },
+              aftermath: oneOff ? "Mara watches the river fall below the lowest ferry step. The next morning, she sets out bowls of hot stew as the first ferrymen stamp the mud from their boots." :
+                "The ferrymen can use the lower steps again. Show one returning to work." } },
             { approach: "Divert the surge", consequence: "The mill yard floods instead.", objective: {
               condition: "channel-open", commands: ["Divert the surge","Pull the emergency lever","Open the relief channel","Turn the primed wheel to divert the water"], result: "The surge floods the mill yard instead.",
               explanation: "The lever is within reach on the landing. The relief channel carries water away from the streets through the mill yard.",
-              aftermath: "At the mill a flour porter on the upper step tries to dry a wet pay ledger. The week's wages depend on reading those names." } },
+              aftermath: oneOff ? "Mara opens the inn to mill hands carrying sacks of sodden flour up the dry street. Later, she reads the blurred names in the pay ledger aloud while the porters fill in the gaps." :
+                "At the mill a flour porter on the upper step tries to dry a wet pay ledger. The week's wages depend on reading those names." } },
           ],
           decision: oneOff
             ? "From outside the chamber, the party can see both controls before the dead close in. Approach along the stone rail to defend the bell fitting and spare the mill, or take the upper landing to fight near the relief wheel and divert the surge into the mill yard."

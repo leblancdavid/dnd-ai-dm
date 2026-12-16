@@ -1,5 +1,24 @@
 import { oneOffPacing, type CampaignPlay, type CampaignPlan, type NarrativeMemory } from "@dnd/shared";
 
+/** Only route-owned prose is eligible. The general endings list also contains
+ * defeat and conditional branches and is not indexed by route. */
+export function publicAftermath(plan:CampaignPlan, route:number) {
+  const routes = plan.mainStory.climax?.routes;
+  const text = routes?.[route]?.objective?.aftermath?.trim();
+  if (!text || !routes || /[\r\n]/.test(text) ||
+      /\b(?:if|unless|might|could|would|secret|hidden|private|reveal|describe|narrate|show|heroes|players|party|you|your|must decide|depending on|instead of|otherwise)\b/i.test(text)) return;
+  const lines = text.split(/(?<=[.!]) +/);
+  if (lines.length > 2 || lines.some(s=>!/^\p{Lu}[\p{L}\p{M} ’',;–—-]+[.!]$/u.test(s))) return;
+  const [immediate,later] = lines;
+  const names = plan.npcs.map(n=>n.name.trim());
+  const startsWith = (name:string) => immediate.startsWith(name+" ") || immediate.startsWith(name+"'s ") || immediate.startsWith(name+"’s ");
+  if (!names.some(startsWith) && names.filter(name=>startsWith(name.split(" ")[0])).length !== 1) return;
+  if (later && !/^(?:Later|That (?:evening|night|afternoon)|The next (?:day|morning)|By (?:dawn|dusk|morning|nightfall)|At (?:dawn|dusk|sunrise|sunset))\b/.test(later)) return;
+  if (routes.some((other,i)=>i !== route && other.objective?.aftermath?.trim().split(/(?<=[.!]) +/)
+      .some(line=>lines.includes(line)))) return;
+  return {text,later};
+}
+
 // Wall time is editorial only. It never advances fictional time or triggers events.
 export function activePlayMs(play: CampaignPlay, now = Date.now()) {
   const clock = play.session.playClock;

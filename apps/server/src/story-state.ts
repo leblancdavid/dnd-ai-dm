@@ -1,6 +1,7 @@
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
+import { publicAftermath } from "./one-off";
 import { bankSequence, command, completed, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
 import { clauses, contestedActions, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
@@ -178,13 +179,11 @@ export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, sta
       narrative.actions?.some(a => a.conflict || a.status === "awaiting-roll" || a.status === "pending-effect")) return;
   const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
   const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
-  const epilogue = objective?.aftermath?.trim();
+  const epilogue = publicAftermath(plan,finale.route)?.text;
   if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
       source.location !== plan.areas.find(a => a.id === progress.currentAreaId)?.name ||
       !witnesses.every(id => source.witnesses!.includes(id)) ||
-      !/^[\p{Lu}][\p{L}\p{M} ’',;–—-]+[.!]$/u.test(epilogue) ||
-      /\b(?:if|unless|might|could|secret|hidden|reveal|describe|narrate|show|heroes|players|party|you|your|must decide)\b/i.test(epilogue) ||
-      !plan.npcs.some(n => command(epilogue).startsWith(command(n.name).split(" ")[0]+" ")) ||
+      unverifiedEnding(epilogue) ||
       superseded(narrative,epilogue) || endingError(play,progress,stages,"completed",finale.route,objective.result,won)) return;
   return {index:stages.length-1,route:finale.route,evidence:objective.result,epilogue};
 }

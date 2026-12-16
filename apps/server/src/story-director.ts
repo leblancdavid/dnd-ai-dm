@@ -231,11 +231,17 @@ export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:Narrative
   if (local.some(p => p.outcome)) return [];
   const spoken = new Set(history.flatMap(m => m.role === "assistant" && !m.privateTo ?
     m.narration?.join(" ").split(/(?<=[.!?]”?)\s+/) ?? [] : []));
-  return [...new Set(freeEvidence(puzzle))].filter(fact => {
+  const prepared = new Set(freeEvidence(puzzle));
+  const recorded = new Set(local.flatMap(p=>p.clues.flatMap(line=>{
+    if (superseded(memory,line)) return [];
+    const facts = line.split(/(?<=[.!?])\s+/);
+    return facts.every(f=>prepared.has(f)) ? facts : [];
+  })));
+  return [...prepared].filter(fact => {
     const reply = witnessReply(fact);
     if (superseded(memory,fact) || superseded(memory,reply)) return false;
     const speaker = command(fact).match(/^(.+?) (?:independently )?recalls /)?.[1];
-    if (!speaker) return spoken.has(fact) && local.some(p => p.clues.includes(fact));
+    if (!speaker) return spoken.has(fact) && recorded.has(fact);
     const candidates = plan.npcs.filter(n => command(n.name) === speaker || command(n.name).split(" ")[0] === speaker);
     if (candidates.length !== 1) return false;
     return memory.callbacks.some(c => {
