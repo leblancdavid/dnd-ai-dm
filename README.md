@@ -340,8 +340,10 @@ then select **Read aloud** on the Story tab. Audio is generated on the host
 computer and played in your browser, including on phones connected to the table.
 Kokoro needs an internet connection on first use to download its model. After
 that, synthesis uses the cached model and has no API key or per-use fees.
-Only story prose and dialogue are spoken; session announcements, recaps, and
-rules logs remain in the written feed.
+Read aloud covers public story prose and dialogue, plus a short recap after
+pauses of 30 minutes or more. Private scenes, announcements and rules logs
+stay in the written feed. The host’s spoken reminder uses facts shared by
+the current party.
 
 ## Architecture
 

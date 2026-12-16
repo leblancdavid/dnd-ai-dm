@@ -333,8 +333,20 @@ export default function TableView({ session, onLeave }: Props) {
     const acknowledgeNarration = (messageId: string) => {
       void api.finishNarration(session.token, messageId).catch(() => {});
     };
+    let resolvingSince: number | undefined;
+    let firstText = false;
+    let firstAudio = false;
+    const markStory = (name: string) => {
+      if (resolvingSince === undefined) return;
+      performance.clearMeasures(name);
+      performance.measure(name, { start: resolvingSince });
+    };
     const showClip = (source: NarrationSource, durationMs: number, elapsedMs: () => number) => {
       if (!("messageId" in source)) return;
+      if (!firstAudio) {
+        markStory("story:first-audio");
+        firstAudio = true;
+      }
       const clip: NarrationClip = { ...source, durationMs };
       setSpeaking({ ...clip, elapsedMs });
       if (narratesForTable) void api.shareNarrationClip(session.token, clip).catch(() => {});
@@ -472,6 +484,10 @@ export default function TableView({ session, onLeave }: Props) {
               : previous,
           );
           if (event.message.role === "assistant") {
+            if (!firstText && event.message.narration?.length && !event.message.privateTo) {
+              markStory("story:first-text");
+              firstText = true;
+            }
             if (!event.updated) setDraft(null);
             const messageId = event.message.id;
             const acknowledge = narratesForTable ? () => acknowledgeNarration(messageId) : undefined;
@@ -479,6 +495,7 @@ export default function TableView({ session, onLeave }: Props) {
             if (playback) draftPlayback = undefined;
             if (
               event.message.narration?.length &&
+              !event.message.privateTo &&
               readAloudRef.current &&
               !sharedAudioRef.current &&
               !spokenRef.current.has(messageId)
@@ -515,6 +532,15 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "turn": {
+          if (event.turn.mode === "resolving") {
+            if (resolvingSince === undefined) {
+              resolvingSince = performance.now();
+              firstAudio = firstText = false;
+            }
+          } else {
+            markStory("story:turn");
+            resolvingSince = undefined;
+          }
           setState((previous) =>
             previous ? { ...previous, turn: event.turn } : previous,
           );
@@ -563,6 +589,10 @@ export default function TableView({ session, onLeave }: Props) {
           break;
         }
         case "text": {
+          if (!firstText && event.value.trim()) {
+            markStory("story:first-text");
+            firstText = true;
+          }
           setDraft((previous) => ({
             ...previous,
             text: (previous?.text ?? "") + event.value,
@@ -818,9 +848,11 @@ export default function TableView({ session, onLeave }: Props) {
   const campaignResult = !resolving && !narrating && !queuedNarration.size && state.play.conclusion && (
     <section className="panel" role="status">
       <header className="panel-head">
-        <h2>{state.play.conclusion === "completed" ? "Campaign complete — Success" : "Campaign concluded — Failed"}</h2>
+        <h2>{{ completed: "Campaign complete — Success", failed: "Campaign concluded — Failed",
+          partial: "Campaign concluded — Partial victory", abandoned: "Campaign concluded — Abandoned" }[state.play.conclusion]}</h2>
       </header>
-      <p>{state.play.conclusion === "completed" ? "The party achieved the main objective." : "The party’s attempt to achieve the main objective failed."}</p>
+      <p>{{ completed: "The party achieved the main objective.", failed: "The party’s attempt to achieve the main objective failed.",
+        partial: "The party secured a lesser goal at a cost.", abandoned: "The party chose to leave the main objective behind." }[state.play.conclusion]}</p>
     </section>
   );
   const visibleTabs = tableTabs.filter((name) =>

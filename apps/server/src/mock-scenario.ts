@@ -4,6 +4,38 @@ import {
 } from "@dnd/shared";
 
 type Blueprint = Scenario["blueprint"];
+type PreparedPuzzle = Blueprint["preparation"]["puzzles"][number];
+function withMoves(item: PreparedPuzzle): PreparedPuzzle {
+  const { mechanics } = item;
+  const moves: NonNullable<typeof mechanics.moves> = [];
+  const orientation: Record<string, string> = {
+    inn: "You need the raised crossing. Each path on the chart has two lights, one above the other. The ferry song puts white over green.",
+    marsh: item.title.includes("gate")
+      ? "The upper wheel controls the full channel. The lower wheel controls the spillway away from town. You can nudge either and watch the float."
+      : "You need the dry landing. The heron points toward the high-water post. One long flash names a post; two short flashes confirm it.",
+    bell: "To prime the wheel, match the peg to the river’s peak. The fish is low, the reed halfway up, the boat high. Across from them, flood debris clings halfway up the wall.",
+    hall: "Find the old street name in the charter. The lower streets lie between the bridge and the mill. The old map puts Reed Row between them.",
+    ferry: "You need the path to the high landing. Compare the ferry’s bow with the carvings on the three posts.",
+  };
+  const feedback: Record<string, string[]> = {
+    inn: ["The two panes match the lights on the chart.", "The crossing lies beside the split willow."],
+    marsh: item.title.includes("gate") ? ["The float drops.", "The current turns away from town."] :
+      ["A lookout raises a lantern.", "The answering flashes mark the dry landing."],
+    bell: ["The peg clicks at the reed. The pipe fills but the gate stays shut."],
+    hall: ["The clerk finds the charter under Reed Row."],
+    ferry: ["The heron post leads to the high landing."],
+  };
+  for (const [at, action] of mechanics.steps!.entries()) {
+    moves.push({ at, action: item.areaId === "bell" ? "reed" : action, effect: "advance", response: feedback[item.areaId][at] });
+    if (item.areaId === "bell") {
+      moves.push({ at, action: "fish", effect: "test", response: "Water trickles into the pipe." },
+        { at, action: "boat", effect: "test", response: "Water spills over the rim." });
+    } else moves.push({ at, action: mechanics.distinguishingTest, effect: "test", response: mechanics.partialFeedback });
+    moves.push({ at, action: item.areaId === "bell" ? "Bypass with emergency lever" : item.fallback.slice(0, 80),
+      effect: "bypass", response: mechanics.bypassCost });
+  }
+  return { ...item, mechanics: { ...mechanics, moves, orientation: orientation[item.areaId] } };
+}
 type Encounter = Blueprint["encounters"][number];
 type Milestone = Blueprint["mainStory"]["milestones"][number];
 type Scene = Omit<Encounter, "prep" | "monsterKeys"> & Pick<Encounter["prep"], "trigger" | "aftermath">;
@@ -66,7 +98,7 @@ const reliefWheelPuzzle = {
   areaId: "bell", title: "Three water marks",
   mechanics: { steps: ["Slide the peg to the reed"], rule: "Match the actual peak, not the highest symbol.", misconception: "Choose the boat.",
     distinguishingTest: "Compare debris height with the symbols.", partialFeedback: "Only a full pipe without overflow clicks.",
-    alternative: "Transfer the debris height with a length of cord.", bypassCost: "The slow emergency lever floods the mill yard." },
+      alternative: "Transfer the debris height with a length of cord.", bypassCost: "The wheel stays unprimed. Using the slow emergency lever later will flood the mill yard." },
   setup: "Outside the chamber a brass pipe leads to the relief wheel. To prime it, slide a peg to one of three marks: a fish, a reed or a boat. A little window shows how much water enters the pipe.",
   clues: "A scratched instruction reads, ‘Match the river at its highest.’ Beside the peg, a fish is carved low on the wall, a reed halfway up, a boat near the top. A fresh line of twigs runs halfway up the opposite wall.",
   hints: {
@@ -337,7 +369,17 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
     blueprint: {
       environment: `The adventure begins in ${setting}. Floodwater limits travel and muffles sounds; landmarks on the raised paths remain visible above the reeds.`,
       openingAreaId: "inn",
-      areas: [...openingAreas, ...activeChapters.map(({ area }) => area)],
+      areas: [...openingAreas, ...activeChapters.map(({ area }) => area)].map((area) => {
+        const encounter = encounters.find((entry) => entry.areaId === area.id);
+        return { ...area, scene: {
+          goal: encounter?.objective ?? "Find a safe route through the flood.",
+          obstacle: encounter?.setup ?? "The road markers are disappearing.",
+          pressure: "Water rises with each toll.", evidence: ("discovery" in area && typeof area.discovery === "string") ? area.discovery : area.description,
+          choice: area.id === "bell" ? "Protect the fitting or divert the surge." : "Help the locals or press on.",
+          departure: "Travelers carry warnings downstream.", complete: encounter?.prep.trigger ?? "A safe crossing is identified.",
+          consequence: encounter?.prep.aftermath ?? "The party knows where the road emerges.",
+        } };
+      }),
       routes: [
         { from: "inn", to: "marsh", description: "Follow the old road out of town." },
         { from: "marsh", to: "bell", description: "A sluice stair is exposed when the water falls." },
@@ -419,7 +461,11 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
         { name: "Brother Ansel", role: "Priest", motive: "Keep the bell's seal intact.", areaId: "inn",
           portrayal: "Measures his words between breaths, rubbing a bronze token. Knows the seal, not the flood's path. Offers the stair key to those who promise to warn the mill." },
         ...activeChapters.map(({ npc }) => npc),
-      ],
+      ].map((npc) => ({ ...npc, agenda: {
+        fear: npc.name === "Mara Vell" ? "Her brother is stranded." : "The low streets will flood.",
+        belief: npc.motive, offstage: npc.name === "Mara Vell" ? "Signal for returning travelers." : "Warn nearby households.",
+        leverage: npc.portrayal,
+      } })),
       encounters,
       oneOffRoute,
       detourGuidance: [
@@ -437,7 +483,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
           { event: "A prior flood buried the town's bronze warning bell beneath the marsh.", presentDayImpact: "Its builders turned the buried bell into a seal, and Ansel's order still maintains it." },
           ...activeChapters.map(({ history }) => history),
         ],
-        puzzles: pacing ? [...approachPuzzles.slice(0, puzzleCount - 1), reliefWheelPuzzle] : [
+        puzzles: (pacing ? [...approachPuzzles.slice(0, puzzleCount - 1), reliefWheelPuzzle] : [
           { ...reliefWheelPuzzle, fallback: "A sign marks an emergency lever. It opens the channel slowly, giving the mill less time to get clear." },
           { areaId: "hall", title: "The sluice charter", setup: "Find the lower streets' charter in an index written before the streets were renamed.", clues: "The lower streets run between the mill and the bridge. On the old map, Reed Row runs between those landmarks.", hints: { notice: "The mill is older than the street signs.", compare: "Which road on the old map connects the same two landmarks?" }, solution: "Look for the lower streets under their old name, Reed Row.", fallback: "Wait for Ivo to search or borrow Ansel's copy." },
           { areaId: "ferry", title: "The towpath signs", setup: "Three mooring signs point in different directions. Which path reaches the higher landing?", clues: "Sella's high-water ferry has a carved heron on its bow. Each sign bears a different bird.", hints: { notice: "The paint has worn off the signs, but the carvings are deep.", compare: "Which carving matches the ferry used during floods?" }, solution: "Follow the heron post to the higher landing.", fallback: "Wait for Sella to guide the party or take the longer route along the high bank." },
@@ -446,7 +492,7 @@ export function mockScenario(input: Partial<Pick<Scenario, "setting" | "tone">> 
             ? { steps: ["Find the charter under Reed Row"], rule: "Landmarks survive renaming.", misconception: "Search under today's street name.", distinguishingTest: "Compare the mill and bridge.", partialFeedback: "The mill borders several streets.", alternative: "Ask the clerk for the old name.", bypassCost: "Wait for Ivo." }
             : { steps: ["Follow the heron post"], rule: "Match the high-water ferry emblem.", misconception: "Follow the brightest paint.", distinguishingTest: "Check the bow against the carvings.", partialFeedback: "The faded colors are unreliable.", alternative: "Trail the ferry.", bypassCost: "Take the longer path." },
           ...item,
-        })),
+        }))).map(withMoves),
         traps: [
           { areaId: "bell", title: "Counterweight step", warning: "A dry tread sits proud of the others, with chain marks overhead.", trigger: "The raised tread is pressed.", bypass: "Step over it or brace the descending gate.", consequence: "The gate cuts off the short exit; use the upper landing until it can be reset." },
           { areaId: "hall", title: "Archive alarm", warning: "A cord runs from the cabinet door to a brass chime.", trigger: "The cabinet opens with the cord still attached.", bypass: "Ask Ivo for access or hold the chime steady.", consequence: "A steward arrives and asks the party to explain their search." },

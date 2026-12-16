@@ -1426,13 +1426,14 @@ describe("campaign plans and session decisions", () => {
       assert.equal((await prompt(cal)).question, null);
       for (const player of [ada, bri, dev]) assert.equal((await answer(player, market.id)).status, 202);
       const state = await settled(host.token);
-      const passage = state.messages.at(-1)?.narration?.join("\n") ?? "";
+      const passage = state.messages.slice(round === 3 ? -2 : -1).flatMap((message) => message.narration ?? []).join("\n");
       assert.match(passage, /the voice at the door falls quiet/);
       if (round < 3) {
         assert.doesNotMatch(passage, /the wharf.*Cal/);
         assert.equal(state.play.session.spotlightRounds, round);
       } else {
         assert.match(passage, /the wharf.*Cal\./);
+        assert.deepEqual(state.messages.at(-1)?.privateTo, [seat(cal)]);
         assert.equal(state.play.session.spotlightRounds, undefined);
       }
     }

@@ -108,6 +108,11 @@ const encounterPrep = z.object({
 const puzzle = z.object({
   areaId: key, title: detail, setup: detail, clues: detail, solution: detail, fallback: detail,
   mechanics: z.object({
+    orientation: z.string().trim().min(12).max(360).optional().describe("Read-aloud controls, goal and relative positions. No solution or hidden evidence."),
+    moves: z.array(z.object({
+      at: z.number().int().min(0).max(3), action: key, response: z.string().trim().min(3).max(180),
+      effect: z.enum(["advance", "test", "reset", "bypass"]),
+    })).min(2).max(12).optional(),
     steps: z.array(z.string().trim().min(1).max(140)).min(1).max(4).optional(),
     rule: detail, misconception: detail, distinguishingTest: detail, partialFeedback: detail,
     alternative: detail, bypassCost: detail,
@@ -146,6 +151,8 @@ export const CampaignBlueprintSchema = z.object({
     description: detail,
     discovery: detail.optional().describe("Private first-visit preparation: what heroes can interact with on arrival and what different approaches reveal"),
     atmosphere: z.string().trim().min(1).max(200).optional().describe("Two sensory anchors from everyday life here, not extra clues."),
+    scene: z.object({ goal: detail, obstacle: detail, pressure: detail, evidence: detail, choice: detail,
+      departure: detail, complete: detail, consequence: detail }).optional(),
     pronunciation: z.string().trim().min(1).max(80).optional(),
   })).min(1).max(16),
   routes: z.array(z.object({ from: key, to: key, description: detail })).max(40),
@@ -166,6 +173,7 @@ export const CampaignBlueprintSchema = z.object({
     name: detail,
     role: detail,
     motive: detail,
+    agenda: z.object({ fear: detail, belief: detail, offstage: detail, leverage: detail }).optional(),
     areaId: key,
     portrayal: z.string().trim().min(1).max(300).optional().describe("Voice, habit, limits of firsthand knowledge and what could change their attitude."),
     pronunciation: z.string().trim().min(1).max(80).optional(),
@@ -426,6 +434,8 @@ export type SkillCheckRound = z.infer<typeof SkillCheckRoundSchema>;
 
 const DecisionSchema = RequestDecisionSchema.omit({ responders: true, timed: true, timeLimitSeconds: true }).extend({
   purpose: key.optional(),
+  focus: key.optional(),
+  situation: z.string().max(512).optional(),
   id: key,
   automatic: z.literal(true).optional(),
   targeted: z.literal(true).optional(),
@@ -641,13 +651,14 @@ export const STORY_STAGE_PERCENT: Record<StoryStage, number> = {
   climax: 75,
   resolved: 100,
 };
-const StoryCheckpointSchema = z.object({ index: entryIndex, stage: StoryStageSchema });
+const StoryCheckpointSchema = z.object({ index: entryIndex, stage: StoryStageSchema, route: entryIndex.optional(),
+  evidence: QuestUpdateSchema.shape.text.optional(), partial: z.boolean().optional() });
 export const RecordStoryCheckpointSchema = StoryCheckpointSchema.extend({
   route: entryIndex.optional().describe("Original climax.routes index of the chosen successful ending."),
   text: QuestUpdateSchema.shape.text,
   epilogue: QuestUpdateSchema.shape.text.optional()
     .describe("For final resolution only: quote a sentence from the separate closing paragraph showing what happens afterward."),
-  questStatus: z.enum(["completed", "failed"]).optional()
+  questStatus: z.enum(["completed", "failed", "abandoned", "partial"]).optional()
     .describe("For final resolution only: whether the starting quest was accomplished or failed in play."),
 });
 export type FinalQuestStatus = z.infer<typeof RecordStoryCheckpointSchema>["questStatus"];
@@ -1335,6 +1346,7 @@ const narrativeMemory = z.object({
   })).max(128).optional(),
   world: z.array(z.object({
     subject: key, quote: memoryLine, witnesses: z.array(key), history: z.array(memoryLine).max(4),
+    version: z.number().int().positive().optional(),
   })).max(64).optional(),
   relationships: z.array(z.object({
     npc: entryIndex, facet: NpcFacetSchema, hero: key.optional(), quote: memoryLine, witnesses: z.array(key),
@@ -1458,10 +1470,11 @@ export function campaignStoryStages(plan: CampaignPlan, progress: CampaignProgre
   });
 }
 
-export function campaignConclusion(play: CampaignPlay, progress = campaignProgress(play)): "completed" | "failed" | undefined {
+export function campaignConclusion(play: CampaignPlay, progress = campaignProgress(play)): "completed" | "failed" | "partial" | "abandoned" | undefined {
   if (!play.plan || campaignStoryStages(play.plan, progress).at(-1) !== "resolved") return undefined;
   const status = progress.quests[0]?.status;
-  return status === "completed" || status === "failed" ? status : undefined;
+  if (status === "failed" && progress.storyCheckpoints?.some((c) => c.partial && c.index === play.plan!.mainStory.milestones.length - 1)) return "partial";
+  return status === "completed" || status === "failed" || status === "abandoned" ? status : undefined;
 }
 
 export function campaignActLevel({ min, max }: CampaignLevelRange, actIndex: number, actCount: number): number {

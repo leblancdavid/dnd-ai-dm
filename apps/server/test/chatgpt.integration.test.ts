@@ -411,7 +411,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
           const atWharf = body.instructions.includes('Current scene: {"location":"the wharf"');
           const choices = body.instructions.split("\n").find((line: string) => line.startsWith("Earlier unchosen choices"));
           if (atWharf) {
-             assert.ok(body.input.some(({ content }: { content?: string }) => content === scarfDiscovery));
+             assert.ok(body.input.some(({ content }: { content?: string }) => content?.endsWith(scarfDiscovery)));
              assert.match(choices, /"suggestions":\["Call to the ferryman","Read the current from the wharf"\]/);
              assert.match(choices, /"suggestionChecks":\[null,\{"skill":"survival","dc":10,"reason":"Read the current"\}\]/);
             assert.doesNotMatch(choices, /Inspect the scarf|Call to the wharf/);
@@ -437,7 +437,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
          }
          const outcomes = (...quotes: string[]) => ({
            type: "function_call", name: "record_outcomes", call_id: "outcomes",
-           arguments: JSON.stringify({ outcomes: quotes.map((quote, action) => ({ action, quote, status: "resolved" })) }),
+           arguments: JSON.stringify({ outcomes: quotes.map((quote, action) => ({ action, quote, status: quote === scarfDiscovery ? "success" : "resolved" })) }),
          });
          const unnecessaryCheck = body.input.find((item: { call_id?: string; output?: string }) =>
            item.call_id === "unnecessary-check" && "output" in item);
@@ -651,7 +651,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             assert.match(String(results.get("wrong-epilogue")), /separate closing paragraph/);
             return events({ type: "response.completed", response: { output: [{
               type: "function_call", name: "record_story_checkpoint", call_id: "final-quest-status",
-              arguments: JSON.stringify({ index: 0, stage: "resolved", text: bellEnding, epilogue: bellEpilogue, questStatus: "completed" }),
+              arguments: JSON.stringify({ index: 0, stage: "resolved", route: 0, text: bellEnding, epilogue: bellEpilogue, questStatus: "completed" }),
             }] } });
         }
         const preview = body.input.find((item: { call_id?: string; output?: string }) =>
@@ -987,7 +987,9 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   const ferry = (await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>();
   assert.equal(ferry.play.session.decision?.question, null);
   assert.equal(ferry.play.session.decision?.timer, undefined);
-  const passage = outcome.messages.at(-1)?.narration ?? [];
+  const passage = outcome.messages.slice(-2).flatMap((message) => message.narration ?? []);
+  assert.deepEqual(outcome.messages.at(-1)?.privateTo, [secondPlayer.state.me.id]);
+  assert.ok(!ferry.messages.some(({ content }) => content.includes("You're still watching the mooring post.")));
   assert.equal(passage.length, 3);
   assert.equal(passage[0], "The ferryman braces the rope against the rail.");
   assert.match(passage[1], /the wharf.*Lookout/);
@@ -1004,11 +1006,15 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(pending.play.session.decision?.skillCheck?.skill, "investigation");
   assert.equal(pending.play.session.decision?.timer, undefined);
   assert.equal(pending.play.session.spotlightRounds, undefined);
+  const investigationRoll = t.mock.method(Math, "random", () => 0.99);
   assert.equal((await app.inject({
     method: "POST", url: `/api/table/decisions/${pending.play.session.decision.id}/answer`, headers: lookoutHeaders,
     payload: { kind: "roll" },
   })).statusCode, 202);
   const inspected = await settled();
+  investigationRoll.mock.restore();
+  assert.ok(!(await app.inject({ url: "/api/table", headers: playerHeaders })).json<TableState>().messages
+    .some(({ content }) => content.includes(scarfDiscovery)));
   assert.equal(narrationRequests, 7 + ferryRounds);
   assert.equal(inspected.play.session.spotlightRounds, 1);
     assert.equal(inspected.messages.at(-1)?.content, scarfDiscovery);
@@ -1076,7 +1082,7 @@ test("connects a local host, refreshes the plan token, and generates and narrate
   assert.equal(ended.statusCode, 200, ended.body);
   const aftermath = await settled();
   assert.equal(aftermath.combat, null);
-   const aftermathPassage = aftermath.messages.at(-1)?.narration ?? [];
+   const aftermathPassage = aftermath.messages.slice(-2).flatMap((message) => message.narration ?? []);
    assert.equal(aftermathPassage.length, 3);
    assert.equal(aftermathPassage[0], combatAftermath);
    assert.match(aftermathPassage[1], /the ferry.*Scout/);

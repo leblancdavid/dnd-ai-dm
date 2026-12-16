@@ -5,7 +5,7 @@ import {
 import { characterSpells } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
-import { availableRoutes, openAction, settledPuzzles } from "./story-state";
+import { availableRoutes, openAction, settledPuzzles, superseded } from "./story-state";
 
 type Progress = CampaignPlayView["progress"];
 
@@ -32,27 +32,32 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   }
   return [
     "## Private turn brief",
-    "Use as a lookup, not a script. Recent play and the current viewpoint decide what is present and known. Never replay a resolved or bypassed beat.",
+    "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
     JSON.stringify({
       location: scene?.location ?? area?.name,
+      dramaticPurpose: area?.scene,
+      localAgendas: plan.npcs.flatMap(({ areaId, agenda }, npc) =>
+        area && areaId === area.id && agenda ? [{ npc, ...agenda }] : []),
       requiredBattle: battleWon === undefined ? undefined : battleWon
         ? "Won. Carry the victory forward. Do not start it again."
         : "Not won. No successful ending yet. Failure or abandonment remains possible.",
       remembered: recalled,
-      currentFacts: memory?.world?.slice(0, 12).map(({ subject, quote, witnesses }) => ({ subject, quote, known: visible(witnesses) })),
+      currentFacts: memory?.world?.slice(0, 12).map(({ subject, version, quote, witnesses }) => ({ subject, version, quote, known: visible(witnesses) })),
       people: memory?.relationships?.filter(({ npc, facet }) => plan.npcs[npc]?.areaId === area?.id ||
         ["availability", "location", "promise"].includes(facet)).slice(0, 12)
-        .map(({ witnesses, ...entry }) => ({ ...entry, known: visible(witnesses) })),
-      mechanisms: memory?.mechanisms?.filter(({ index }) => plan.preparation?.puzzles[index]?.areaId === area?.id),
+        .map(({ witnesses, ...entry }) => ({ ...entry, known: visible(witnesses), outdatedBelief: superseded(memory, entry.quote) || undefined })),
+      mechanisms: memory?.mechanisms?.filter(({ index }) => plan.preparation?.puzzles[index]?.areaId === area?.id)
+        .map((item) => superseded(memory, item.progress) ? { ...item, progress: undefined } : item),
       due: memory?.developments?.flatMap(({ index, shown }) => {
         const change = plan.preparation?.developments?.[index];
-        return !shown && change?.areaId === area?.id ? [{ index, change: change?.change, npc: change?.npc }] : [];
+        return !shown && change && change.areaId === area?.id && !superseded(memory, change.change)
+          ? [{ index, change: change.change, npc: change.npc }] : [];
       }),
       outstanding: memory?.actions?.filter((action) => openAction(action) && view.witnesses.includes(action.playerId) &&
         (action.location === view.location || action.status === "interrupted")).slice(0, 12),
-      eligibleEndings: availableRoutes(plan, memory, storyStages ?? [], progress)?.map((route) =>
+      eligibleEndings: battleWon === false || storyStages?.slice(0, -1).some((stage) => stage !== "resolved") ? [] : availableRoutes(plan, memory, storyStages ?? [], progress)?.map((route) =>
         ({ index: plan.mainStory.climax?.routes?.indexOf(route), ...route })),
-      journal: quest && { title: quest.title, lastUpdate: quest.updates?.at(-1)?.text },
+      journal: quest && { title: quest.title, lastUpdate: quest.updates?.filter(({ text }) => !superseded(memory, text)).at(-1)?.text },
       milestone: act && { index, stage: storyStages?.[index], objective: act.objective,
         evidenceSource: !storyStages?.[index] || storyStages[index] === "lead" ? act.clue?.discovery : undefined },
       localPuzzleReferences: puzzles?.length ? puzzles : undefined,
@@ -78,8 +83,8 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
   const prep = plan.preparation;
   return {
     ...plan,
-    areas: plan.areas.map(({ id, name, pronunciation, ...area }) => focus.has(id) ? { id, name, ...area } : { id, name }),
-    npcs: plan.npcs.map(({ areaId, name, role, pronunciation, ...npc }) =>
+    areas: plan.areas.map(({ id, name, pronunciation, scene: _scene, ...area }) => focus.has(id) ? { id, name, ...area } : { id, name }),
+    npcs: plan.npcs.map(({ areaId, name, role, pronunciation, agenda, ...npc }) =>
       focus.has(areaId) || text.includes(name.toLowerCase()) ? { areaId, name, role, ...npc } : { areaId, name, role }),
     mainStory: {
       ...plan.mainStory,
@@ -92,7 +97,7 @@ export function sceneBlueprint(plan: CampaignPlan, progress: Progress, scene?: P
     preparation: prep && {
       ...prep,
       developments: undefined,
-      puzzles: prep.puzzles.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
+      puzzles: prep.puzzles.map((item) => item.areaId === local?.id ? item : { areaId: item.areaId, title: item.title }),
       traps: prep.traps.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
       rewards: prep.rewards.map((item) => focus.has(item.areaId) ? item : { areaId: item.areaId, title: item.title }),
     },
@@ -104,9 +109,16 @@ export function roundBrief(
   actions: (SkillCheckRound["actions"][number] & { characterId: string })[],
   recordedChecks: SkillCheckRound["results"],
   party: Character[],
+  memory?: NarrativeMemory,
 ) {
   return JSON.stringify({
+    simultaneous: actions.length > 1
+      ? "Check for competing uses of one object. Resolve in causal order. Never assume extra material, time or capacity to make both work. If order matters and is unknown, ask before the irreversible step."
+      : undefined,
     actions: actions.map((action, index) => {
+      const previous = memory?.actions?.find((entry) => action.actionId === entry.actionId && !openAction(entry));
+      if (previous) return { index, hero: party.find(({ id }) => id === action.characterId)?.name,
+        ruling: "Already complete. Do not repeat or record.", evidence: previous.evidence };
       const checks = recordedChecks.filter(({ playerId }) => playerId === action.playerId);
       const planned = action.plannedCheck;
       return {

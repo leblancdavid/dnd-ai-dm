@@ -17,6 +17,7 @@ import {
 import { BESTIARY, MONSTER_KEYS, encounterBudget, isMonsterKey } from "@dnd/rules-engine";
 import { z } from "zod";
 import { env } from "./env";
+import { puzzlePlanError } from "./story-puzzles";
 import { mockScenario } from "./mock-scenario";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
@@ -63,9 +64,11 @@ function preparePlan(input: CampaignBrief, scenario: Scenario) {
   if (input.length === "one-off" && !plan.mainStory.climax?.requiredBattle) {
     throw new Error("Fill mainStory.climax.requiredBattle for a one-off: describe the opposition, leverage, and escalation.");
   }
-  if (plan.preparation?.puzzles.some(({ mechanics }) => !mechanics?.steps?.length)) {
-    throw new Error("Supply mechanics.steps in order for every puzzle.");
+  for (const puzzle of plan.preparation?.puzzles ?? []) {
+    const error = puzzlePlanError(puzzle, input.storyLanguage === "children");
+    if (error) throw new Error(`${puzzle.title}: ${error}`);
   }
+  if (plan.areas.some((area) => !area.scene) || plan.npcs.some((npc) => !npc.agenda)) throw new Error("Supply scene for every area and agenda for every NPC.");
   if (!plan.preparation?.developments?.length || (plan.mainStory.climax?.routes?.length ?? 0) < 2 ||
       !plan.mainStory.climax?.routes?.some((route) => route.blockedByEvent === undefined && route.puzzle === undefined)) {
     throw new Error("Supply background developments and two ending routes, including one independent of optional puzzles or expired events.");
@@ -138,7 +141,9 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     "Use encounter aftermath and detourGuidance to prepare observable escalations when time passes or players pursue another goal. Establish what different people stand to lose and have them act on their priorities. Give the party at least two viable plans with different costs or benefits; avoid a single obviously safe answer that NPCs carry out for them. Make endings reachable without completing routine work, side quests, or optional puzzles.",
     "If winning the climax only clears the way to make a consequential choice, state what remains unsettled and where players make that choice. In the payoff and endings, prepare both the immediate result of the heroes' actions and a later scene that shows what that result means for someone or someplace from earlier play. Pay off the original stakes, including the cost of a mixed result or failure. Give substantial side quests a smaller version of that closure. Leave the heroes' future choices open.",
     "Use stable, unique area IDs and connected two-way routes. All area references must exist. Establish environmental constraints, NPC motives, optional side quests and their outcomes, and triggers and aftermath for encounters.",
-    "In mechanics, give each puzzle a fixed rule, steps (1–4 ordered, observable actions needed for the standard solution), plausible misconception, safe distinguishing test, partial feedback, alternate solution and bypass cost. Keep each field to a short clause.",
+    "For every area supply scene: goal, obstacle, pressure, evidence, choice, departure, complete (exit condition), consequence. For every NPC supply agenda: fear, belief, offstage (action while absent), leverage (what changes their mind). Use short clauses. Tie NPC plans to triggered developments, including consequences of unkept promises.",
+    "Include mechanics.orientation: 2–3 short read-aloud sentences giving the immediate goal, controls and enough observable relationships to reason without a picture. Include relative heights, ordering, distances or sounds where essential. Do not state the solution.",
+    "In mechanics, give each puzzle a fixed rule, steps (1–4 ordered observable actions, at most two for children), misconception, safe distinguishing test, partial feedback, alternate solution and bypass cost. Include moves: at each zero-based step exactly one advance matching the step and at least one reversible test. Also include a bypass. Each move has at (step number), action (short distinct name using terms already in setup, clues or earlier responses), effect (advance/test/bypass/reset) and response (unique exact observable sentence under 90 characters). No diagrams or circular dependencies. Never require knowledge earned only after the move.",
     "Supply 2-4 preparation.developments: observable background changes triggered by departure from areaId, return to it, a settled puzzle (puzzle index), or a previously signaled deadline in elapsed campaign minutes (minutes). Never punish mere conversation. Use stable subject names. Optional preventedByPuzzle cancels the change if solved first. Use zero-based indices throughout.",
     "In climax.routes prepare at least two approaches and consequences. Only specify a discovery (milestone index), puzzle (solved or bypassed), or blockedByEvent (development index) where logically necessary. Leave a viable alternate route without optional requirements. All still require any requiredBattle.",
     "For every area, fill atmosphere with two contrasting sensory details grounded in local life. For every NPC, fill portrayal with a distinct speech pattern, a visible habit, what they actually know, and a specific kindness or setback that could change how they treat the heroes later. In encounter aftermath, give a later callback to a player choice. For unusual area or NPC names add pronunciation using plain English sound-alike syllables for the whole name. Leave ordinary names alone.",
@@ -210,7 +215,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
           // The campaign schema has optional fields. Validate the returned draft locally.
           providerOptions: { openai: { strictJsonSchema: false } },
           temperature: 0.7,
-          maxOutputTokens: 16_000,
+          maxOutputTokens: 22_000,
           system,
           prompt,
         })).object;

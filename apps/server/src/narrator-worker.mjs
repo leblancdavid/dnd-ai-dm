@@ -31,9 +31,11 @@ parentPort.on("message", async ({ text, voice }) => {
       dtype: "q8", device: "cpu",
     });
     // A small change in cadence separates quoted speech without switching narrators.
-    const dialogue = /^[“"]/.test(text.trim());
-    const audio = await model.generate(text, { voice, speed: dialogue ? 0.96 : 1 });
-    const pause = /[.!?][”"]$/.test(text) ? 0.24 : /[!?…]$/.test(text) ? 0.16 : /\.$/.test(text) ? 0.09 : 0;
+    const dialogue = /(?:^|[:,]\s*)[“"]/.test(text.trim());
+    const speaker = text.match(/^(\p{Lu}[\p{L}’-]+)(?:\s+\p{Lu}[\p{L}’-]+)?\s+(?:says|asks|calls|whispers|replies|answers)\b/u)?.[1];
+    const cadence = speaker ? (speaker.codePointAt(0) % 5 - 2) * 0.015 : 0;
+    const audio = await model.generate(text, { voice, speed: dialogue ? 0.96 + cadence : 1 });
+    const pause = /[:…]$/.test(text) ? 0.32 : /[.!?][”"]$/.test(text) ? 0.24 : /[!?]$/.test(text) ? 0.16 : /\.$/.test(text) ? 0.09 : 0;
     const samples = pause ? new Float32Array(audio.audio.length + Math.round(audio.sampling_rate * pause)) : audio.audio;
     if (pause) samples.set(audio.audio);
     const wav = pcmWav(samples, audio.sampling_rate);

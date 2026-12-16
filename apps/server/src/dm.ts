@@ -42,6 +42,7 @@ import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { sceneBlueprint, turnBrief, turnTools } from "./turn-brief";
 import { outcomesSchema, type StoryUpdate } from "./story-memory";
+import { superseded } from "./story-state";
 
 export interface DmTurnResult {
   text: string;
@@ -97,10 +98,11 @@ export async function runDmTurn(args: SkillActions & {
   recordCharacterKnowledge?: (fact: string, characterIds: string[]) => string[];
   recordOutcomes?: (entries: NonNullable<StoryUpdate["outcomes"]>) => string | null;
   recordQuestUpdate?: (questId: string, update: QuestUpdate) => { ok: true } | { ok: false; error: string };
-  recordStoryCheckpoint?: (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number) => { ok: true } | { ok: false; error: string };
+  recordStoryCheckpoint?: (index: number, stage: StoryStage, questStatus: FinalQuestStatus, route?: number, evidence?: string) => { ok: true } | { ok: false; error: string };
   onEvent: (event: DmEvent) => void;
   onScene?: (description: string) => void;
   onRequest?: () => void;
+  onUsage?: (input: number, output: number) => void;
   onRejectedEnding?: () => void;
 }): Promise<DmTurnResult> {
   if (env.mock) return mockTurn(args);
@@ -108,6 +110,7 @@ export async function runDmTurn(args: SkillActions & {
   const { history, context, instruction, onEvent, recordQuestUpdate, recordStoryCheckpoint, recordCharacterKnowledge } = args;
   let text = "";
   const offeredTools = turnTools(args.tools as Record<string, unknown>, !!context.combat?.active, context.party, args.progress);
+  if (args.scene) delete offeredTools.remember;
   const tools = {
     ...(args.aftermath ? { ask_player: offeredTools.ask_player } : offeredTools),
     ...(args.recordOutcomes && {
@@ -149,7 +152,8 @@ export async function runDmTurn(args: SkillActions & {
             return { ok: false, error: "Quote the discovery or sharing from the story already narrated this turn." };
           }
           if (new Set(characterIds).size !== characterIds.length ||
-            characterIds.some((id) => !context.party.some((hero) => hero.id === id && hero.playerId))) {
+            characterIds.some((id) => !context.party.some((hero) => hero.id === id && hero.playerId &&
+              (!args.scene || args.scene.playerIds.includes(hero.playerId))))) {
             return { ok: false, error: "Use distinct player character IDs for the heroes who actually learned the fact." };
           }
           return { ok: true, knownBy: recordCharacterKnowledge(excerpt, characterIds) };
@@ -193,17 +197,18 @@ export async function runDmTurn(args: SkillActions & {
               return { ok: false, error: "Narrate the outcome, then a separate closing paragraph about what happens afterward. Quote the outcome in text and the closing paragraph in epilogue." };
             }
           }
-          const result = recordStoryCheckpoint(index, stage, questStatus, route);
+          const result = recordStoryCheckpoint(index, stage, questStatus, route, note);
           return { ...result, concluded: result.ok && finalResolution && Boolean(questStatus) };
         },
       }),
     }),
   };
   // Preserve the immediate exchange without spending the context window on initiative logs.
-  const recent = history.filter((message) => message.content.trim().length > 0)
+  const recent = history.filter((message) => message.content.trim().length > 0 &&
+    (message.role === "user" || !superseded(args.memory, message.content)))
     .filter((message, i, all) => !message.combatTurn || i >= all.length - 6)
     .slice(args.memory ? -18 : -40);
-  const earlier = args.earlierStory?.filter((beat) => !recent.some(({ id }) => id === beat.id)) ?? [];
+  const earlier = args.earlierStory?.filter((beat) => !superseded(args.memory, beat.content) && !recent.some(({ id }) => id === beat.id)) ?? [];
   const messages = [...earlier, ...recent]
     .map((message) => ({
       role: message.role,
@@ -216,6 +221,7 @@ export async function runDmTurn(args: SkillActions & {
     }));
 
   const knowledge = args.characterKnowledge?.flatMap(({ fact, characterIds }) => {
+    if (superseded(args.memory, fact)) return [];
     const knownBy = context.party.filter(({ id }) => characterIds.includes(id))
       .map(({ name, playerId }) => ({ name, playerId }));
     return knownBy.length ? [{ fact, knownBy }] : [];
@@ -230,20 +236,23 @@ export async function runDmTurn(args: SkillActions & {
   ]);
   const system = [
     buildSystemPrompt({
-      campaign: context.campaign,
+      campaign: { ...context.campaign, summary: context.campaign.summary.split("\n").filter((line) => !superseded(args.memory, line)).join("\n") },
+      puzzleScene: args.plan?.preparation?.puzzles.some(({ areaId }) => args.scene
+        ? args.plan?.areas.find(({ id }) => id === areaId)?.name.toLowerCase() === args.scene.location.toLowerCase()
+        : areaId === args.progress?.currentAreaId),
       blueprint: args.plan ? campaignBlueprint(args.plan, context.party.length, args.progress, args.scene,
         recent.slice(-6).map(({ content }) => content).join(" ")) : undefined,
       players: context.players,
       party: context.party,
       combat: context.combat,
       castingAvailable: !args.aftermath && !!offeredTools.cast_spell,
-      narrativeOnly: args.aftermath !== undefined || (!offeredTools.roll_dice && !offeredTools.start_combat),
+      narrativeOnly: args.aftermath !== undefined || (!offeredTools.roll_dice && !offeredTools.start_combat && !offeredTools.request_skill_check),
       activeSpells: args.progress?.explorationSpells?.map(({ spell }) => spell),
       storyDetail: args.storyDetail,
       storyLanguage: args.storyLanguage,
       disruptiveActions: args.disruptiveActions,
     }),
-    args.plan ? publicReferences(args.plan, history) : "",
+    args.plan ? publicReferences(args.plan, history.filter((message) => !superseded(args.memory, message.content))) : "",
     args.scene
       ? `## Current viewpoint\n${JSON.stringify(args.scene)}\nOrdinary discoveries in this scene are shared by these seats. A shared question must use only what its recipients know in common.`
       : "",
@@ -256,7 +265,10 @@ export async function runDmTurn(args: SkillActions & {
       ? `## Names for new NPCs\nKeep established names, including those in the blueprint. If an improvised NPC needs a name, prefer an unused candidate that fits the setting. Use a distinct given name and remember it in later scenes. Treat these candidates as private suggestions, never as people already present.\n${nameCandidates}`
       : "",
     args.progress
-        ? `## Recorded campaign progress\n${JSON.stringify(args.progress)}\nTreat the recorded location, quests and exploration outcomes as established. Narrate revealed clues and resolved traps consistently. An exploration spell expires at expiresMinute, compared with elapsedMinutes plus activityMinutes; null means it persists until ended. Arcane Lock is temporarily openable when suppressedUntilMinute is later than the current time. A null areaId means no recorded fixed area. The host records travel, other time spent, prepared exploration outcomes and supplies through the journal.`
+        ? `## Recorded campaign progress\n${JSON.stringify({ ...args.progress,
+          quests: args.progress.quests.map((quest) => ({ ...quest, updates: quest.updates?.filter(({ text }) => !superseded(args.memory, text)).slice(-3) })),
+          exploration: args.progress.exploration.filter(({ text }) => !superseded(args.memory, text)),
+        })}\nCurrent facts supersede old reports. The host records travel and elapsed time. Spell clock = elapsedMinutes + activityMinutes.`
       : "",
     args.conclusion
       ? "This campaign has concluded. Treat the recorded result as final and any further requested scenes as epilogue. Do not reopen the main crisis."
@@ -281,7 +293,7 @@ export async function runDmTurn(args: SkillActions & {
       "lead: the party has acted on a concrete lead toward the act's objective. discovery: the pivotal clue or an equivalent breakthrough is established. climax: the party has reached the act's decisive confrontation or choice. resolved: the objective's outcome has been settled in play, including an alternate or failed ending.",
        "For the final act, give the outcome room to land. First show the immediate result and weave in a brief account of how the heroes' key actions led to it. Tie the result back to the original stakes: show what they restored, prevented, or lost. If a fight only cleared the way for a consequential choice, hand that choice back before closing. If the objective was already settled, give the payoff without reopening it.",
        "Then narrate a short epilogue in a separate closing paragraph. Mark the passage of time and return to a person, place, or promise from earlier play. Show a concrete consequence of the outcome in their life. When it fits, pay off both the public stakes and a personal thread. Close on an image, action, or line of dialogue that feels earned. Leave the heroes' futures and unresolved conditions as established; avoid a new hook.",
-       "After the epilogue, call record_story_checkpoint with stage resolved, questStatus completed or failed, text quoted from the outcome, and epilogue quoted from the closing paragraph. For success include the original index of the chosen eligibleEndings route if present. Leave status labels out of the story and end without ask_player. Do not advance for elapsed time, routine turns, pending checks, or attempted actions with unknown outcomes.",
+       "Only conclude via record_story_checkpoint: resolved, questStatus completed (requires an eligible route index if prepared), failed, abandoned or partial (main goal lost but something saved), text quoted from the outcome naming the route's distinctive object or consequence, and epilogue from the closing paragraph. No ask_player at an ending. Never announce victory without evidence.",
     ].join("\n") : "",
     args.plan && args.progress && !args.conclusion
       ? turnBrief(args.plan, args.progress, args.scene, args.memory, context.party, args.battleWon) : "",
@@ -289,10 +301,10 @@ export async function runDmTurn(args: SkillActions & {
       "Prefer ONE ask_player.story batch instead of separate record tools for knowledge, journal and nonfinal milestone changes. Only use separate tools before movement or if no decision follows. Record ending checkpoints separately.",
       "Current facts override older prose. Track world changes by stable subject, NPC facets by prepared index (hero = character ID), and unfamiliar spoken names with phonetic sounds. Known:false is private world state. Reveal due changes through observation; record their index and quote in developments. Mechanisms describe physical state, not hero knowledge. Treat outstanding intents as unconfirmed; finish earlier ones with complete. Give the next decision a stable purpose. If players exhaust an approach, move to another source, a consequence or a real trade-off; finish authorized routine work.",
       "Save changes in ask_player.story in the same call as the next decision. Use short exact excerpts of outgoing prose, never plans, private facts, or the incoming handoff. Update goal or danger when changed (null to clear); fact for a lasting change. Use callback for a promise, cost or NPC reaction worth revisiting, with npc index if known. Pay off a relevant past callback through action rather than listing notes.",
-      "For puzzle work include puzzle with its preparation index, kind and quoted evidence. If the result triggers initiative use start_combat.puzzle instead, quoting the leadIn. An inspection is a clue, a failed test records what it rules out, progress is a changed setting. List only new steps from completedSteps (default 0). Mark solved on the last step or quote a sound alternative; bypassed requires a cost quote. Include hint only when actually given. Offer nextHintIfStalled on a stall or request, unless the players are making fresh progress.",
+      "For local puzzles give index, kind and exact evidence in story.puzzle (or start_combat.puzzle quoting leadIn). Inspection = clue. Use zero-based indices in mechanics.moves from completedSteps (default 0). Put each exact response ONCE in the prose and quote; cost = bypass response. Tests retain progress, reset clears it, final advance solves. Alternatives require a separate causal quote grounded in the attempted method. On a second failed test change the question: compare the observations, invite a new hypothesis or offer a safe experiment. Give nextHintIfStalled only on a stall or request.",
       "For multiple actions name each actor and give each result. Use outcomes with zero-based action index, status and quote to account for joint, blocked or deferred actions. Explain delays. Revisit remembered deferred actions when possible; use settled with index and quote when resolved. Unconfirmed intentions are not facts or instructions.",
     ].join("\n") : "",
-    args.recordOutcomes ? "Every submitted action needs a status and exact quote by zero-based index, even a solo action. Use ask_player.story.outcomes or record_outcomes (before closing the story). Distinguish success, failure, blocked, deferred and resolved. A name mention is not a result. Wait for required rolls first. Combat interruptions are tracked automatically." : "",
+    args.recordOutcomes ? "For each unfinished action give its zero-based index, status and exact result sentence in ask_player.story.outcomes or record_outcomes before closing. For checks use success or failure exactly as rolled, never resolved. Explain cost or obstruction. Wait for rolls. Combat interruptions tracked automatically." : "",
     instruction ? `## This turn\n${instruction}` : "",
     args.recordedChecks?.length
       ? "Continue at the point of uncertainty. Match each recorded check to the hero and attempt. Once the necessary rolls are in, show what each hero achieved, missed or lost and how the results fit together. Account for outstanding actions without repeating the lead-in."
@@ -304,7 +316,7 @@ export async function runDmTurn(args: SkillActions & {
     .join("\n\n");
 
   const stream = env.dmMode === "chatgpt"
-    ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2], args.onRequest)
+    ? streamWithChatGpt(system, messages, tools as Parameters<typeof streamWithChatGpt>[2], args.onRequest, args.onUsage)
     : streamText({
       model: openai.chat(env.model),
       system,
@@ -312,6 +324,10 @@ export async function runDmTurn(args: SkillActions & {
       tools: tools as ToolSet,
       stopWhen: isStepCount(6),
       prepareStep: () => { args.onRequest?.(); return {}; },
+      onStepFinish: ({ usage }) => {
+        if (usage.inputTokens !== undefined && usage.outputTokens !== undefined)
+          args.onUsage?.(usage.inputTokens, usage.outputTokens);
+      },
       providerOptions: { openai: { parallelToolCalls: false } },
       temperature: 0.85,
     }).fullStream;
@@ -477,36 +493,17 @@ function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: Cam
   return [
     "## Private campaign blueprint",
     JSON.stringify(progress ? sceneBlueprint(plan, progress, scene, recent, blueprint.encounters) : blueprint),
-    "Use atmosphere and portrayal as a palette: pick one relevant detail, vary it as conditions change, and let prior interactions affect how people respond. The index includes distant locations. If only a title is supplied, consult the scene before resolving its specific challenge.",
-    "This campaign was prepared before play. Its history, NPC motives, clues, encounters, and rewards are true in the world but are not automatically known to the party. Improvise reactions to player choices within the plan and use its detour guidance. Do not rewrite the plot or add new major arcs. Reveal information through play and respect outcomes already established in play.",
-    "Use the prepared history and clues to make the cause of the trouble and the motives of the people involved discoverable. Reveal the part the heroes earned through the thing they inspected, the experiment they tried, or the witness they questioned. Let them connect partial evidence; confirm a deduction when their actions establish it. If they miss an essential link, use an established fallback or an observable consequence. In the payoff, show how their actions affected the underlying problem and the people it touched.",
-    "Keep character needs, objects, and mechanisms consistent with what has been established in play. Before a choice depends on a prop or mechanism, show it and explain its immediate relevance through observation or dialogue. If an established need or remedy changes, show what changed and why before asking the players to act on it.",
-    "Use the area's public description for what the heroes can perceive on arrival. Use its private discovery notes to offer concrete ways to interact and to resolve what they find; if the notes are absent, draw those opportunities from the established setting, locals, and visible features. A planned encounter in the area is not automatically triggered by arriving. Give the party room to explore until the encounter's trigger or an established immediate threat makes it relevant.",
-    "Actively bring the current milestone's skillChallenges into play. In a one-off, look for one during investigation and another during puzzle work or preparations before combat. When a trigger fits the current scene, show the evidence, resistance, or hazard and offer the attempt with its check in suggestionChecks. The heroes must have a reason to try it based on what they already know. If the party bypasses a challenge or an older plan has none, offer an optional check from the situation they actually reached, with a tangible benefit or cost. Use the rolled result to change what the heroes know or can do. Never require a check to validate a working solution or force a roll for an unchosen approach.",
-    "When a scene stalls or wraps up, look to the relevant milestone, encounter aftermath, or detour guidance for what the characters can observe next. Use an essential clue's prepared fallback when its ordinary route was missed and the fallback fits what has happened. If a search turns up nothing new, name what is ruled out and offer a different source of evidence or an observable development instead of prompting another search of the same place. Let side work end without making it a prerequisite. If the party has already achieved the objective or settled it another way, show the resulting outcome rather than replaying the prepared route.",
-    "In the first few decisions, use detourGuidance and what the party already knows to build the hook through play. Resolve what the heroes chose: let local conversation, small tasks, or exploration teach them something concrete about the place and its people, even when no clue is found. Reveal independent clues in the order the players encounter them. Choose each reveal by where the heroes go, what they examine, and whom they ask. Leave clues from other places, and the stakes that follow from further inquiry, for when the party encounters their sources. Usually introduce at most one major hook beat per response and give the party a chance to react. If simultaneous actions earn different clues, or focused inquiry earns an answer right away, give the heroes what they earned. Let witnesses distinguish firsthand observations from suspicions. If the scene stalls or the party bypasses all prepared leads, use one plausible observable development to give them a way in.",
-    "Keep the stakes and the party's known objective or immediate question apparent in the fiction. Let discoveries change the party's options. Offer side quests alongside a visible main route. When the encounter becomes relevant, show the warning signs the heroes can perceive and give players a decision if there is still time to act. Once the trigger brings active resistance, call start_combat with a public leadIn and the prepared roster as the starting point. Use mainStory.climax when available and show the visible consequences of the party's choices.",
-    pacing
-      ? `Aim for about ${plan.oneOffHours} hour(s) of real table play. Use oneOffRoute as the normal progression: opening (~${pacing.opening} min), ${pacing.beats.map(({ kind, minutes }) => `${kind} (~${minutes} min)`).join(", ")}, then payoff (~${pacing.payoff} min). These are planning estimates, not timers. Use the history and recorded progress to continue from the last unresolved beat. Bring the investigation's concrete evidence into play and give the party room to compare accounts, try a hypothesis, or act on what they learn. If they go straight to the destination, bring the evidence or fallback to them where it fits; arriving early does not itself answer the mystery. Present each puzzle's situation and observable clues, then pause for a real player decision before revealing the result. Reward a working solution immediately. During the finale, make any leverage the party earned visible and usable. After battle, if a prepared decision still matters, put it to the players before narrating the payoff and epilogue. If play is slow, make the next clue or trade-off clearer and trim optional scenes. Never delay an earned success to fill time or replay a beat the party already resolved or bypassed.`
-      : "",
-    plan.length === "one-off"
-      ? "Make each main-route handoff visible: finish the current challenge or honor the players' bypass, then show what changed and how it leads to the next. Let the party notice signs of the approaching fight while they work on a puzzle. Start the ordinary fight when the solution or follow-up action provokes the prepared opposition. If the players bypass the puzzle or provoke the foe early, use the established trigger or escalation and carry forward the cost of missed preparation. Avoid using elapsed table time alone to interrupt an unresolved challenge."
-      : "",
-    plan.length === "one-off"
-      ? "Once the pivotal reveal gives the heroes a concrete choice about their final approach, show the observable trade-offs in climax.decision. If their choice is still open and the foe isn't actively attacking, use ask_player and end the turn before starting the final battle. If their actions already commit them to an approach or trigger immediate resistance, honor that and carry its consequences into combat. When the party solves or bypasses a main-route beat quickly, look for the optional scene identified in detourGuidance. If it still fits before the climax, bring its hook to the heroes, offer its choice once, and let them continue immediately if they decline. Skip it when the current choices already have momentum, the opportunity has passed, or the fight has begun."
-      : "",
-    plan.length === "one-off" && plan.mainStory.climax
-      ? "For the unrevealed final battle, pass oneOffClimax: true to start_combat, including on retries with changed opposition. If the roster is too easy, choose a sturdier foe or modest supporting enemy consistent with the scene before revealing exact numbers. Preserve the players' earned advantages. Use oneOffClimax: false for an earlier fight only if it uses the same roster as the finale."
-      : "",
-    plan.length === "one-off"
-      ? "Once the main hook is established in a fast-moving one-off, use purely low-stakes flavor suggestions sparingly and offer them alongside a clear action that can advance the story. Phrase them without implying a hidden clue or reward and set their suggestionChecks entries to null. If chosen, give a brief in-world response and a next decision that reflects what just happened. Resolve other heroes' substantive actions in the same turn."
-      : "",
+    "Private prep, not character knowledge. On arrival show what is visible; draw one detail from atmosphere or portrayal. Consult a distant scene before resolving a challenge. Arrival alone triggers nothing. Honor established objects, motives, resources and choices.",
+    "Earn each clue from a source the heroes actually approach. Distinguish observation from suspicion. Show a mechanism before asking about it. Offer skillChallenges where their trigger and stakes fit, never to confirm a correct deduction. Give earned answers immediately. If stuck, show what was ruled out, then offer a different source, prepared fallback or observable development. Keep optional hooks optional.",
+    "When resistance becomes active, use start_combat with a visible leadIn; before then, warn and offer a choice if possible. Carry forward earned advantages, promises, costs and skipped preparations. Resolve consequences for specific people and places. After an ineffective action show an observable response from nearby opposition instead of repeating the setup.",
+    "On first interaction with a mechanism, speak its orientation before feedback, including the relative positions. Do not just mention a clue without the relationship that makes it useful. Finish routine authorized actions: collecting a promised object means taking possession unless an established obstacle intervenes.",
+    "Give a prepared response once, without paraphrasing it first. On a return, skip the familiar tableau. Show a changed detail or let a person react in their own words to the heroes’ last choice.",
+    pacing && `Aim for about ${plan.oneOffHours} hour(s) of play: opening ~${pacing.opening} min, ${pacing.beats.map(({ kind, minutes }) => `${kind} ~${minutes} min`).join(", ")}, payoff ~${pacing.payoff} min. Follow oneOffRoute flexibly. Show how each beat leads to the next. Keep a clear route forward. Trim optional scenes when slow; never interrupt a puzzle or delay success to fill time. Give players a real choice before revealing solutions or committing to an ending.`,
+    plan.length === "one-off" && plan.mainStory.climax && "Use oneOffClimax:true for the final battle, including retries; false for an earlier fight with the same roster.",
     plan.length === "one-off" && plan.mainStory.climax?.requiredBattle
-      ? "This one-off has a required final battle. Foreshadow requiredBattle.opposition as the hook develops and use its escalation when time passes or the party takes another route. Honor successful diplomacy, investigation, stealth, and preparations: show what changes for the battle using requiredBattle.leverage. When the linked foe contests the objective, call start_combat with the full prepared roster for the party size, unless established choices changed who can fight or the tool asks for a replan. Use the lead-in to show what is immediately at stake besides the heroes' survival and what advantage their preparations gave them. Play the battle through the combat controls; do not settle it in a skill check, bargain, NPC action, or narrated shortcut. Do not narrate the main objective as achieved or record the quest completed before the party wins that confrontation in combat. The heroes can retreat or abandon the goal; respect that choice and show its cost. Once the battle settles the threat, show the payoff without inventing another fight."
-      : "Let bargaining, bypassing, retreat, or another viable plan change the outcome, including averting the final battle.",
-    size
-      ? `The adventuring roster has ${partySize} heroes. Combat monsterKeys use the closest prepared size (${size}); use them as the starting proposal unless established events changed it. Count repeated keys as separate creatures. For prepared fights with unrevealed numbers, pass preparedRoster: true to start_combat so it checks the actual party and can reduce the roster without changing the enemy types. If it asks for a replan, change the still-unseen opposition or present concrete leverage before retrying; do not switch to fixedRoster to force the fight. Use actual hero count for prepared per-hero rewards and noncombat party guidance.`
-      : "",
+      ? "This one-off has a required final battle. Foreshadow opposition and escalation. Apply requiredBattle.leverage for clever preparation or diplomacy. Show what else is at risk. Only a recorded combat win permits success; no check or NPC can replace it. Allow retreat or abandonment. After victory pay off remaining choices without a second fight."
+      : "Negotiation, retreat and creative bypasses can avert a fight.",
+    size && `Party: ${partySize} heroes. Prepared monsterKeys match size ${size}; duplicates are distinct creatures. Pass preparedRoster:true before revealing numbers. If asked to replan, change unseen opposition or offer leverage, never force with fixedRoster. Use actual party size for rewards.`,
   ].filter(Boolean).join("\n");
 }
 

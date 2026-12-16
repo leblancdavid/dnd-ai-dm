@@ -3,11 +3,15 @@ import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignP
 import type { StoryUpdate } from "./story-memory";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
+export function unverifiedEnding(text: string) {
+  return /\b(?:(?:the |your )?(?:campaign|adventure|quest|main objective|journey) (?:is (?:now )?(?:complete[d]?|over|accomplished|won|lost)|ends here|comes to an end)|(?:you|the heroes|the party) (?:have |has )?(?:won|completed|failed) (?:the|your) (?:campaign|quest|adventure)|the town is saved|and so ends (?:your|the) (?:story|adventure))\b|^the end[.!]?$/im.test(text);
+}
 export const keyOf = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** Normalize common restatements, keeping the object and distinguishing actions. */
 export function decisionKey(text: string) {
-  return keyOf(text).replace(/\b(?:gate|entrance|doorway|door)\b/g, "door")
+  return keyOf(text).replace(/\bdoorway\b/g, "door")
+    .replace(/\bsentry\b/g, "guard").replace(/\bget (?:past|by|around)\b/g, "pass")
     .replace(/\b(?:sealed|locked|barred)\b/g, "closed")
     .replace(/\b(?:inspect|investigate|examine|study|search|look at|check)\b/g, "inspect")
     .replace(/\b(?:speak to|talk to|ask|question)\b/g, "ask")
@@ -21,8 +25,8 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
     if (!action) return "Use submitted action indices.";
     const roll = round.results.find((item) => item.playerId === action.playerId);
     if (!roll && action.plannedCheck && entry.status !== "blocked") return "Request the planned skill check first.";
-    if (roll?.success !== undefined && (entry.status === "success" || entry.status === "failure") &&
-        roll.success !== (entry.status === "success")) return "The outcome contradicts the recorded check.";
+    if (roll?.success !== undefined && entry.status !== (roll.success ? "success" : "failure"))
+      return "The outcome contradicts the recorded check. Use its exact success or failure status.";
   }
   return null;
 }
@@ -31,7 +35,24 @@ export function currentFact(memory: NarrativeMemory, subject: string, quote: str
   const other = memory.world ?? [];
   const prior = other.find((entry) => keyOf(entry.subject) === keyOf(subject));
   const history = prior && prior.quote !== quote ? [...prior.history, prior.quote].slice(-4) : prior?.history ?? [];
-  memory.world = [{ subject, quote, witnesses, history }, ...other.filter((entry) => entry !== prior)].slice(0, 64);
+  const unchanged = prior?.quote === quote;
+  const version = unchanged ? prior.version ?? 1 : (prior?.version ?? (prior ? 1 : 0)) + 1;
+  const audience = unchanged ? [...new Set([...prior.witnesses, ...witnesses])] : witnesses;
+  memory.world = [{ subject, quote, version, witnesses: audience, history: history.filter((line) => line !== quote) },
+    ...other.filter((entry) => entry !== prior)].slice(0, 64);
+  if (prior && !unchanged) {
+    const stale = (line?: string) => !!line?.includes(prior.quote);
+    memory.scenes = memory.scenes.map((scene) => ({ ...scene,
+      goal: stale(scene.goal) ? undefined : scene.goal, danger: stale(scene.danger) ? undefined : scene.danger,
+      recent: scene.recent.filter((line) => !stale(line)), facts: scene.facts.filter((line) => !stale(line)) }));
+    memory.callbacks = memory.callbacks.filter((item) => !stale(item.quote));
+    memory.puzzles = memory.puzzles.map((puzzle) => ({ ...puzzle,
+      clues: puzzle.clues.filter((line) => !stale(line)), progress: stale(puzzle.progress) ? undefined : puzzle.progress }));
+  }
+}
+
+export function superseded(memory: NarrativeMemory | undefined, text: string) {
+  return !!memory?.world?.some(({ history }) => history.some((line) => text.includes(line)));
 }
 
 export function settledPuzzles(memory: NarrativeMemory | undefined, progress: Pick<CampaignProgress, "exploration">) {
@@ -48,6 +69,34 @@ export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | un
     (discovery === undefined || ["discovery", "climax", "resolved"].includes(stages[discovery] ?? "")) &&
     (puzzle === undefined || puzzles.has(puzzle)) &&
     (blockedByEvent === undefined || !memory?.developments?.some(({ index }) => index === blockedByEvent)));
+}
+
+/** Every entry point, including a correction to a failed journal, uses the same gate. */
+export function endingError(play: CampaignPlay, progress: CampaignProgress, stages: (StoryStage | null)[],
+  status: string | undefined, route: number | undefined, evidence: string | undefined, won: boolean) {
+  if (!play.plan || stages.slice(0, -1).some((stage) => stage !== "resolved")) return "Resolve earlier acts before closing the story.";
+  if (status !== "completed") return null;
+  const climax = play.plan.mainStory.climax;
+  if (play.plan.length === "one-off" && climax?.requiredBattle && !won) return "The required final battle has not been won.";
+  if (climax?.routes) {
+    const selected = route === undefined ? undefined : climax.routes[route];
+    if (!selected || !availableRoutes(play.plan, play.narrative, stages, progress)?.includes(selected))
+      return "Choose an eligible route by original index. Resolve its requirements first.";
+    if (!evidence || !meaningfulOutcome(evidence)) return "Quote the observable result of the chosen route.";
+    const words = (line: string) => keyOf(line).match(/[\p{L}\p{N}]{4,}/gu)?.filter((word) =>
+      !/^(?:from|into|their|that|this|with|then|they|have|will|your|them|through|party|heroes|instead|after)$/.test(word)) ?? [];
+    const anchors = words(`${selected.approach} ${selected.consequence}`);
+    if (anchors.length && !words(evidence).some((word) => anchors.includes(word)))
+      return "Quote a result naming a concrete part of the chosen approach or consequence.";
+  }
+  return null;
+}
+
+export function meaningfulOutcome(quote: string, names: string[] = []) {
+  const words = keyOf(quote).match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu) ?? [];
+  const actors = new Set(names.flatMap((name) => keyOf(name).split(" ")));
+  return words.length >= 2 && words.some((word) => !actors.has(word) &&
+    !/^(?:and|or|with|beside|the|a|an|to|you|they|is|are|was|were|he|she|it|near|next|at|by|for)$/.test(word));
 }
 
 /** Run inside the save transaction. A prompt, roll or chat message never ticks a clock. */
@@ -69,6 +118,9 @@ export function advanceDevelopments(play: CampaignPlay, before?: CampaignProgres
     const memory = play.narrative ??= emptyMemory();
     (memory.developments ??= []).push({ index, minute, shown: false });
     currentFact(memory, subject, change, []);
+    const npc = events[index].npc;
+    if (npc !== undefined) memory.relationships = [{ npc, facet: "objective" as const, quote: change, witnesses: [] },
+      ...(memory.relationships ?? []).filter((entry) => entry.npc !== npc || entry.facet !== "objective")].slice(0, 96);
   });
 }
 
@@ -79,11 +131,12 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
   const current = round.actions.flatMap<Action>(({ playerId, text, actionId }, i) => {
     if (!actionId) return [];
     const previous = records.find((entry) => entry.actionId === actionId);
+    if (previous && !openAction(previous)) return [previous];
     const result = outcomes?.find(({ action }) => action === i);
     const roll = round.results.find((entry) => entry.playerId === playerId);
     const status = result?.status ?? (combat ? "interrupted" : awaiting === playerId && !roll ? "awaiting-roll"
       : simulated && !awaiting ? "resolved" : previous?.status === "deferred" ? "deferred" : "pending");
-    return [{ actionId, playerId, location, intent: text, status, evidence: result?.quote, check: roll?.summary.slice(0, 400) }];
+    return [{ actionId, playerId, location, intent: text, status, evidence: result?.quote ?? previous?.evidence, check: roll?.summary.slice(0, 400) ?? previous?.check }];
   });
   memory.actions = [...current, ...records.filter((entry) => !current.some((item) => entry.actionId === item.actionId))]
     .sort((a, b) => Number(openAction(b)) - Number(openAction(a))).slice(0, 128);
@@ -102,18 +155,14 @@ export function withdrawCheck(play: CampaignPlay) {
 }
 
 /** Never summarize raw prompts, intentions, backstage changes or another group's discoveries. */
-export function storyReminder(play: CampaignPlay, seat: string, host: boolean): string[] {
+export function storyReminder(play: CampaignPlay, seat: string, host: boolean, roster: string[] = []): string[] {
   if (play.session.status === "lobby") return [];
   const progress = campaignProgress(play);
   const group = play.session.partyScenes?.find(({ playerIds }) => playerIds.includes(seat)) ??
     (host ? play.session.partyScenes?.[0] : undefined);
   const location = group?.location ?? play.plan?.areas.find(({ id }) => id === progress.currentAreaId)?.name;
   // A host may play this aloud to the whole table, even during a split.
-  const audience = host ? [...new Set([
-    ...play.session.partyScenes?.flatMap(({ playerIds }) => playerIds) ?? [],
-    ...play.narrative?.scenes.flatMap(({ witnesses }) => witnesses) ?? [],
-    ...play.narrative?.actions?.map(({ playerId }) => playerId) ?? [],
-  ])] : [seat];
+  const audience = host ? roster : [seat];
   const shared = ({ witnesses }: { witnesses: string[] }) => audience.length > 0 && audience.every((id) => witnesses.includes(id));
   const scene = play.narrative?.scenes.find((entry) => shared(entry) && entry.location === location);
   const quest = progress.quests.find(({ status, id }) => status === "active" && id === progress.pinnedQuestId) ??

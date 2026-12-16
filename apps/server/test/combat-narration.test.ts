@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Combatant, CombatState } from "@dnd/shared";
-import { combatFallback, combatFalls } from "../src/combat-narration";
+import { combatFallback, combatFalls, consistentCombatProse } from "../src/combat-narration";
 
 const hero: Combatant = {
   id: "hero", name: "Aster", kind: "pc", hp: 8, maxHp: 8, ac: 12, initiative: 10, conditions: [],
@@ -17,6 +17,14 @@ test("fallback reports visible consequences without rolls, hidden opponents or i
   assert.equal(prose, "Goblin hits Aster. Aster falls and needs help.");
   const hidden = { ...foe, hiding: { from: [hero.id], stealth: 20 } };
   assert.doesNotMatch(combatFallback(state(hero, hidden), state(hero, { ...hidden, hp: 0 }), []), /Goblin/);
+});
+
+test("reject reversed attacks, incorrect hits, false deaths and hidden names", () => {
+  const fight = state(hero, foe, { ...foe, id: "hidden", name: "Spy", hiding: { from: [hero.id], stealth: 20 } });
+  const events = [{ name: "attack", input: { attackerId: hero.id, targetId: foe.id }, result: { hit: false } }];
+  assert.ok(consistentCombatProse("Aster misses the Goblin.", fight, fight, events));
+  for (const text of ["Goblin misses Aster.", "Aster hits the Goblin.", "Aster misses the Goblin. It dies.",
+    "Aster misses the Goblin. The Spy watches."]) assert.ok(!consistentCombatProse(text, fight, fight, events));
 });
 
 test("a reaction cannot change the target in a fallback beat", () => {

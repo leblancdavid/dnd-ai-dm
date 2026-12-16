@@ -141,7 +141,7 @@ async function* responseEvents(connection: { token: string; model: string }, bod
           if (typeof event.delta === "string") yield { type: "text-delta" as const, textDelta: event.delta };
           break;
         case "response.completed":
-          yield { type: "completed" as const, output: completionSchema.parse(event.response?.output) };
+          yield { type: "completed" as const, output: completionSchema.parse(event.response?.output), usage: event.response?.usage };
           return;
         case "response.failed":
         case "error":
@@ -186,6 +186,7 @@ export async function* streamWithChatGpt(
   history: Message[],
   tools: Record<string, DmTool>,
   onRequest?: () => void,
+  onUsage?: (input: number, output: number) => void,
 ) {
   const connection = await resolveConnection();
   const allowed = new Map(Object.entries(tools));
@@ -206,7 +207,11 @@ export async function* streamWithChatGpt(
       ...lowReasoning(connection.model),
     })) {
       if (event.type === "text-delta") yield event;
-      else output = event.output;
+      else {
+        output = event.output;
+        if (Number.isFinite(event.usage?.input_tokens) && Number.isFinite(event.usage?.output_tokens))
+          onUsage?.(event.usage.input_tokens, event.usage.output_tokens);
+      }
     }
     const calls = output.filter(({ type }) => type === "function_call").map((item) => toolCallSchema.parse(item));
     if (!calls.length) return;
@@ -228,7 +233,10 @@ export async function* streamWithChatGpt(
       yield { ...event, type: "tool-call", args };
       const result = tool && parsed?.success
         ? await tool.execute(parsed.data)
-        : { ok: false, error: "Unknown tool or invalid arguments." };
+        : { ok: false, error: parsed && !parsed.success
+          ? `Correct these arguments without repeating narration: ${parsed.error.issues.slice(0, 4)
+            .map(({ path, message }) => `${path.join(".")}: ${message}`).join("; ").slice(0, 500)}`
+          : "Unknown tool. Choose a tool offered this turn." };
       input.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(result ?? null) });
       yield { ...event, type: "tool-result", result };
     }

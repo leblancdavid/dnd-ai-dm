@@ -754,13 +754,16 @@ export function getStoryPage(
 }
 
 /** Keep the narrative leading into a long fight available even beyond the story page. */
-export function getPublicStoryBeats(campaignId: string): ChatMessage[] {
+export function getPublicStoryBeats(campaignId: string, subgroup: string[] = []): ChatMessage[] {
   const rows = db.prepare(
     `SELECT ${messageColumns} FROM messages
-     WHERE campaign_id = ? AND private_to_json IS NULL AND role = 'assistant'
+     WHERE campaign_id = ? AND (private_to_json IS NULL OR (
+       private_to_json = ? AND EXISTS (SELECT 1 FROM json_each(tool_events_json)
+         WHERE json_extract(value, '$.name') = 'start_combat')
+     )) AND role = 'assistant'
        AND combat_turn_json IS NULL AND json_array_length(narration_json) > 0
      ORDER BY created_at DESC, rowid DESC LIMIT 2`,
-  ).all(campaignId) as unknown as Row[];
+  ).all(campaignId, JSON.stringify(subgroup)) as unknown as Row[];
   return rows.reverse().map(rowToMessage);
 }
 
