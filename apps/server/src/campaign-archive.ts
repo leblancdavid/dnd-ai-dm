@@ -120,7 +120,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   saveReroll, indomitableUses, isOpenHand,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
-  isBerserker, isDevotion, isThief, isHunter, spendVolleyShot, domainSpellsFor, canRetaliate, spendFrenzyAttack,
+  isBerserker, isDevotion, isThief, isHunter, spendVolleyShot, alwaysPreparedSpells, cantripOptions, landCircleFor, canRetaliate, spendFrenzyAttack,
   hasUncannyDodge, hunterMultiattack, hunterTactics, spendWhirlwindStrike, validInvocations,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
@@ -497,7 +497,7 @@ function hasValidLinks(archive: Archive): boolean {
        return !exploration || (!caster && !permanent && !keepsPhysicalResult(effect.spell) &&
          effect.spell !== "goodberry" && effect.spell !== "heroes_feast" && effect.spell !== "regenerate") ||
          (caster && !spell.classes.includes(caster.className) && !isFiendSpell(caster, spell.key) &&
-           !domainSpellsFor(caster).some(({ key }) => key === spell.key)) ||
+            !alwaysPreparedSpells(caster).some(({ key }) => key === spell.key)) ||
         (effect.expiresMinute === null
              ? !indefinite && spell.key !== "private_sanctum" && spell.key !== "arcanists_magic_aura" && spell.key !== "guards_and_wards" && spell.key !== "forbiddance"
            : indefinite || !duration || effect.expiresMinute - now > duration) ||
@@ -629,6 +629,10 @@ function hasValidLinks(archive: Archive): boolean {
     if (learnedAtLevel && (!learnsSpells(character.className) || learnedAtLevel > character.level)) return true;
     if (spellbook && (!validSpellbook(character, spellbook) || character.preparedSpells.some((key) => !spellbook.includes(key)))) return true;
     if (!validInvocations(character)) return true;
+    const land = landCircleFor(character);
+    if ((character.supplies?.naturalRecoverySpent && !land) || (character.supplies?.landCircle &&
+        (!land || !cantripOptions("druid", character.lineage).some(spell => spell.key === land.cantrip) ||
+          character.cantrips?.includes(land.cantrip)))) return true;
     const { arcana = [], fiendPatron, fiendHp, fiendResistance, resistanceChosen } = character.supplies ?? {};
     if ((fiendPatron && character.className !== "warlock") || (fiendHp && (!fiendPatron ||
       fiendHp > Math.max(1, character.level + Math.floor((character.abilities.cha - 10) / 2)))) ||

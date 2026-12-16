@@ -327,7 +327,11 @@ export type Background = z.infer<typeof BackgroundSchema>;
 const InspirationSides = z.union([z.literal(6), z.literal(8), z.literal(10), z.literal(12)]);
 export const InvocationSchema = z.enum(["agonizing_blast", "eldritch_spear", "beguiling_influence"]);
 export type Invocation = z.infer<typeof InvocationSchema>;
+export const LandTerrainSchema = z.enum(["arctic", "coast", "desert", "forest", "grassland", "mountain", "swamp", "underdark"]);
+export type LandTerrain = z.infer<typeof LandTerrainSchema>;
 export const CharacterSuppliesSchema = z.object({
+  landCircle: z.object({ terrain: LandTerrainSchema, cantrip: SpellKeySchema }).optional(),
+  naturalRecoverySpent: z.literal(true).optional(),
   invocations: z.object({
     known: z.array(InvocationSchema).min(1).max(3),
     trainedAt: z.number().int().min(2).max(20),
@@ -414,6 +418,8 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("background"), revision: CharacterSuppliesSchema.shape.revision, background: BackgroundSchema }),
   z.object({ kind: z.literal("choose-arcanum"), revision: CharacterSuppliesSchema.shape.revision, spell: SpellKeySchema }),
   z.object({ kind: z.literal("fiend-patron"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("land-circle"), revision: CharacterSuppliesSchema.shape.revision,
+    terrain: LandTerrainSchema, cantrip: SpellKeySchema }),
   z.object({ kind: z.literal("invocation"), revision: CharacterSuppliesSchema.shape.revision,
     invocation: InvocationSchema, replace: InvocationSchema.optional() }),
   z.object({ kind: z.literal("fiend-resistance"), revision: CharacterSuppliesSchema.shape.revision, damageType: DamageTypeSchema }),

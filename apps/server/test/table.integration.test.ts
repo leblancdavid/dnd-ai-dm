@@ -6175,6 +6175,43 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("casts a level 3 druid's terrain spell and preserves spent Natural Recovery across backups", async () => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const druid = await join("Vale", "druid", ["healing_word"], 900);
+    const use = (token: string, hero: Character, body: object) => api("POST", `/api/table/characters/${hero.id}/supplies`, {
+      token, body: { revision: characterSupplies(hero).revision, ...body },
+    });
+    const choice = await use(druid.token, druid.hero, { kind: "land-circle", terrain: "coast", cantrip: "guidance" });
+    assert.equal(choice.status, 200);
+    const hero = choice.body as Character;
+    assert.ok(!hero.preparedSpells.includes("misty_step"));
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }],
+      rng: () => initiative.shift()!, layout: encounterLayout("open-approach") });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const cast = await api("POST", "/api/table/combat/actions", { token: druid.token, body: {
+      kind: "area-spell", spell: "misty_step", slotLevel: 2, zoneId: "middle", turnId: combatTurn(combat).id,
+    } });
+    assert.equal(cast.status, 200, JSON.stringify(cast.body));
+    const after = await table(druid.token);
+    assert.equal(after.combat?.combatants.find(actor => actor.id === hero.id)?.zoneId, "middle");
+    assert.equal(after.characters[0].slotsUsed[1], 1);
+    saveCombat(host.state.campaign.id, null);
+    const rest = { kind: "short-rest", recoverSlots: [0, 1], hitDice: 0 };
+    const recovered = await use(druid.token, after.characters[0], rest);
+    assert.equal(recovered.status, 200);
+    assert.match((await table(druid.token)).messages.at(-1)?.content ?? "", /Natural Recovery restores 2 spell slot levels/);
+    const copy = await restore();
+    const seat = await reclaim(copy, "Vale");
+    const restored = copy.state.characters[0];
+    assert.equal(restored.supplies?.naturalRecoverySpent, true);
+    assert.deepEqual(restored.supplies?.landCircle, { terrain: "coast", cantrip: "guidance" });
+    assert.equal(restored.slotsUsed[1], 0);
+    assert.equal((await use(seat, restored, rest)).status, 409);
+    assert.equal((await table(seat)).play.progress.activityMinutes, 60);
+  });
+
   it("shares one hour among level 3 heroes, preserving Song of Rest and individual recovery after import", async t => {
     const { host, join, restore, reclaim } = await reactionTable();
     const bard = await join("Pip", "bard", [], 900);

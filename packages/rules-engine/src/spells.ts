@@ -2488,6 +2488,26 @@ const lifeDomainSpellKeys = ["bless", "cure_wounds", "lesser_restoration", "spir
 const devotionSpellKeys = ["protection_from_evil_and_good", "sanctuary", "lesser_restoration", "zone_of_truth",
   "beacon_of_hope", "dispel_magic", "freedom_of_movement", "guardian_of_faith", "commune", "flame_strike"] as const;
 
+const landSpells: Record<NonNullable<CharacterSupplies["landCircle"]>["terrain"], readonly SpellKey[]> = {
+  arctic: ["hold_person", "spike_growth", "sleet_storm", "slow", "freedom_of_movement", "ice_storm", "commune_with_nature", "cone_of_cold"],
+  coast: ["mirror_image", "misty_step", "water_breathing", "water_walk", "control_water", "freedom_of_movement", "conjure_elemental", "scrying"],
+  desert: ["blur", "silence", "create_food_and_water", "protection_from_energy", "blight", "hallucinatory_terrain", "insect_plague", "wall_of_stone"],
+  forest: ["barkskin", "spider_climb", "call_lightning", "plant_growth", "divination", "freedom_of_movement", "commune_with_nature", "tree_stride"],
+  grassland: ["invisibility", "pass_without_trace", "daylight", "haste", "divination", "freedom_of_movement", "dream", "insect_plague"],
+  mountain: ["spider_climb", "spike_growth", "lightning_bolt", "meld_into_stone", "stone_shape", "stoneskin", "passwall", "wall_of_stone"],
+  swamp: ["acid_arrow", "darkness", "stinking_cloud", "water_walk", "freedom_of_movement", "locate_creature", "insect_plague", "scrying"],
+  underdark: ["spider_climb", "web", "gaseous_form", "stinking_cloud", "greater_invisibility", "stone_shape", "cloudkill", "insect_plague"],
+};
+
+export function landCircleFor(character: Pick<SpellPreparer, "className" | "level" | "supplies">) {
+  return character.className === "druid" && character.level >= 2 ? character.supplies?.landCircle : undefined;
+}
+
+export function classCantripOptions(character: SpellPreparer) {
+  const bonus = landCircleFor(character)?.cantrip;
+  return cantripOptions(character.className, character.lineage).filter(spell => spell.key !== bonus);
+}
+
 export function domainSpellsFor(character: Pick<SpellPreparer, "className" | "level" | "divineDomain" | "martialTraining">): Spell[] {
   if (isDevotion(character)) return devotionSpellKeys.map(key => SPELLS[key])
     .filter(spell => spell.level <= maxSpellLevelFor("paladin", character.level));
@@ -2503,8 +2523,17 @@ export function isFiendSpell(character: Pick<Character, "className" | "supplies"
   return character.className === "warlock" && character.supplies?.fiendPatron === true && FIEND_SPELLS.includes(key);
 }
 
+export function alwaysPreparedSpells(character: SpellPreparer): Spell[] {
+  const land = landCircleFor(character);
+  return land ? landCircleSpells(land.terrain, character.level) : domainSpellsFor(character);
+}
+
+export function landCircleSpells(terrain: keyof typeof landSpells, level: number): Spell[] {
+  return landSpells[terrain].map(key => SPELLS[key]).filter(spell => spell.level <= maxSpellLevelFor("druid", level));
+}
+
 export function selectableSpellsFor(character: SpellPreparer): Spell[] {
-  const domain = new Set(domainSpellsFor(character).map(({ key }) => key));
+  const domain = new Set(alwaysPreparedSpells(character).map(({ key }) => key));
   const options = preparableSpellsFor(character.className, character.level).filter(({ key }) => !domain.has(key));
   if (character.className === "warlock" && character.supplies?.fiendPatron) {
     const maximum = maxSpellLevelFor("warlock", character.level);
@@ -2581,7 +2610,7 @@ export function characterSpells(character: SpellPreparer): Spell[] {
   if (castingAbilityFor(character.className) === null) return racial;
   const prepared = new Set(normalizePreparedSpells(character).preparedSpells);
   const leveled = selectableSpellsFor(character).filter((spell) => prepared.has(spell.key));
-  const options = cantripOptions(character.className, character.lineage);
+  const options = classCantripOptions(character);
   const limit = cantripLimit(character.className, character.level);
   const cantrips = character.cantrips ? options.filter(({ key }) => character.cantrips!.includes(key)).slice(0, limit)
     : options.slice(0, limit);
@@ -2590,7 +2619,9 @@ export function characterSpells(character: SpellPreparer): Spell[] {
     const replacement = options.find(({ key }) => !cantrips.some((cantrip) => cantrip.key === key));
     if (replacement) cantrips.push(replacement);
   }
-  return [...racial, ...cantrips.map(spell => spellForCaster(character, spell)), ...leveled, ...domainSpellsFor(character), ...mysticArcanumSpells(character)];
+  const bonus = landCircleFor(character)?.cantrip;
+  return [...racial, ...cantrips.map(spell => spellForCaster(character, spell)), ...(bonus ? [SPELLS[bonus]] : []),
+    ...leveled, ...alwaysPreparedSpells(character), ...mysticArcanumSpells(character)];
 }
 
 const MYSTIC_ARCANUM_SPELLS = ["circle_of_death", "finger_of_death", "power_word_stun", "power_word_kill"] as const;
@@ -2636,7 +2667,7 @@ export function prepareSpells<T extends SpellPreparer>(
   if (new Set(spells).size !== spells.length) {
     return { ok: false, error: "Choose each spell only once." };
   }
-  const domain = new Set(domainSpellsFor(character).map(({ key }) => key));
+  const domain = new Set(alwaysPreparedSpells(character).map(({ key }) => key));
   spells = spells.filter((key) => !domain.has(key));
   for (const key of spells) {
     if (!options.includes(key)) {
@@ -2735,7 +2766,7 @@ export function learnSpells(character: Character, spells: SpellKey[], cantrips?:
 }
 
 export function validCantripSelection(character: SpellPreparer, cantrips: SpellKey[]): boolean {
-  const options = cantripOptions(character.className, character.lineage);
+  const options = classCantripOptions(character);
   const legacyRacial = character.lineage?.key === "high_elf" && !character.lineage.cantrip ? highElfCantrip(character.lineage) : undefined;
   return cantrips.length > 0 && cantrips.length <= cantripLimit(character.className, character.level) &&
     new Set(cantrips).size === cantrips.length && cantrips.every((key) => key === legacyRacial || options.some((spell) => spell.key === key));

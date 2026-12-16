@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { characterSupplies, GearKeySchema, TRACKED_ITEMS, versatileDamage, type Character, type UseSuppliesInput } from "@dnd/shared";
-import { arcaneRecoveryOptions, canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, sorcerousRestorationPoints, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
+import { canDualWield, canEquipArmor, canEquipShield, channelDivinityRemaining, channelDivinityUses, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, kiRemaining, layOnHandsRemaining, lifeAtZero, slotRecoveryOptions, sorcerousRestorationPoints, weaponForEquipment, wildShapeRemaining } from "@dnd/rules-engine";
 import FlexibleCastingControls from "./FlexibleCastingControls";
 import LayOnHandsControls from "./LayOnHandsControls";
 import RuleHelp from "./RuleHelp";
@@ -8,6 +8,7 @@ import { classAbilityHelp } from "../class-ability-help";
 import { gearQuantity, ownedHealingPotions, remainingKitUses, usableInventoryItem } from "@dnd/shared";
 import MarketPanel from "./MarketPanel";
 import WarlockChoices from "./WarlockChoices";
+import LandCircleChoices from "./LandCircleChoices";
 import BackgroundChoices from "./BackgroundChoices";
 import { CopyWrittenSpell } from "./FoundSpells";
 import { isOpenHand, recoverableAmmunition, relentlessRageDC, songOfRestDie } from "@dnd/rules-engine";
@@ -38,8 +39,9 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
   })).sort((first, second) => first.name.localeCompare(second.name));
   const offhandChoices = equipment?.items.filter(isLightMeleeWeapon) ?? [];
   const [recovery, setRecovery] = useState<{ revision: number; slots: number[] }>();
-  const arcane = arcaneRecoveryOptions(character);
-  const recoverSlots = arcane.slots.map((maximum, index) => Math.min(maximum,
+  const slotRecovery = slotRecoveryOptions(character);
+  const recoveryName = slotRecovery.kind === "natural" ? "Natural Recovery" : "Arcane Recovery";
+  const recoverSlots = slotRecovery.slots.map((maximum, index) => Math.min(maximum,
     recovery?.revision === revision ? recovery.slots[index] ?? 0 : 0));
   const recoveryCost = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   const remaining = Math.max(0, character.level - hitDiceSpent);
@@ -58,6 +60,7 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
       <BackgroundChoices key={character.id} character={character} disabled={disabled} onUse={onUse} />
       <CopyWrittenSpell character={character} disabled={disabled} onUse={onUse} />
       {character.className === "warlock" && <WarlockChoices character={character} disabled={disabled} onUse={onUse} />}
+      {character.className === "druid" && character.level >= 2 && <LandCircleChoices character={character} disabled={disabled} onUse={onUse} />}
       <MarketPanel character={character} open={marketOpen} disabled={disabled} onUse={onUse} />
       {recoverable.length > 0 && <button className="ghost-button" type="button" disabled={disabled || !character.hp}
         onClick={() => onUse({ kind: "recover-ammunition", revision })}>
@@ -192,18 +195,18 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
           <span>Hit Dice to spend</span>
           <input type="number" min={minimumDice} max={Math.max(minimumDice, remaining)} value={diceToSpend} disabled={!canHeal || !remaining} onChange={(event) => setDice(Number(event.target.value))} />
         </label>
-        {arcane.slots.some((count) => count > 0) && (
+        {slotRecovery.slots.some((count) => count > 0) && (
           <fieldset disabled={disabled || character.hp === 0}>
             <legend>
               <span className="rule-help-row">
-                Arcane Recovery ({recoveryCost}/{arcane.budget} slot levels)
-                <RuleHelp name="Arcane Recovery" description={classAbilityHelp.arcaneRecovery} />
+                {recoveryName} ({recoveryCost}/{slotRecovery.budget} slot levels)
+                <RuleHelp name={recoveryName} description={slotRecovery.kind === "natural" ? classAbilityHelp.naturalRecovery : classAbilityHelp.arcaneRecovery} />
               </span>
             </legend>
-            {arcane.slots.map((maximum, index) => {
+            {slotRecovery.slots.map((maximum, index) => {
               if (!maximum) return null;
               const level = index + 1;
-              const allowed = Math.min(maximum, recoverSlots[index] + Math.floor((arcane.budget - recoveryCost) / level));
+              const allowed = Math.min(maximum, recoverSlots[index] + Math.floor((slotRecovery.budget - recoveryCost) / level));
               return (
                 <label className="field" key={level}>
                   <span>Level {level} slots to recover</span>

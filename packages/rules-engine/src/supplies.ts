@@ -1,7 +1,8 @@
 import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
 import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
-import { arcanumOptions, mysticArcanumSpells, restoreSpellSlots, SPELLS, spellSlotsFor, validSpellbook } from "./spells";
+import { alwaysPreparedSpells, arcanumOptions, cantripOptions, characterSpells, landCircleFor, mysticArcanumSpells,
+  normalizePreparedSpells, restoreSpellSlots, SPELLS, spellSlotsFor, validSpellbook } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
 import { relieveHeroExhaustion } from "./exhaustion";
@@ -86,12 +87,13 @@ export function spendHealersKit(character: Character): Character | undefined {
   return { ...character, supplies: { ...supplies, inventory, revision: supplies.revision + 1 } };
 }
 
-export function arcaneRecoveryOptions(character: Character) {
-  const budget = character.className === "wizard" && !character.supplies?.arcaneRecoverySpent
-    ? Math.ceil(character.level / 2) : 0;
+export function slotRecoveryOptions(character: Character) {
+  const kind = character.className === "wizard" ? "arcane" : landCircleFor(character) ? "natural" : undefined;
+  const spent = kind === "arcane" ? character.supplies?.arcaneRecoverySpent : character.supplies?.naturalRecoverySpent;
+  const budget = kind && !spent ? Math.ceil(character.level / 2) : 0;
   const slots = spellSlotsFor(character.className, character.level).slice(0, Math.min(budget, 5))
     .map((maximum, index) => Math.min(maximum, character.slotsUsed[index] ?? 0));
-  return { budget, slots };
+  return { kind, budget, slots };
 }
 
 export function songOfRestDie(bard: Character) {
@@ -106,6 +108,20 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (input.kind === "trade") return trade(character, input);
   if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
+  if (input.kind === "land-circle") {
+    if (character.className !== "druid" || character.level < 2 || supplies.landCircle) {
+      return { ok: false as const, error: "A druid can choose one Circle of the Land terrain from level 2." };
+    }
+    if (!cantripOptions("druid", character.lineage).some(spell => spell.key === input.cantrip) ||
+        characterSpells(character).some(spell => spell.key === input.cantrip)) {
+      return { ok: false as const, error: "Choose a druid cantrip you don't already know." };
+    }
+    next.landCircle = { terrain: input.terrain, cantrip: input.cantrip };
+    const trained = { ...character, supplies: next };
+    const granted = new Set(alwaysPreparedSpells(trained).map(spell => spell.key));
+    const target = normalizePreparedSpells({ ...trained, preparedSpells: character.preparedSpells.filter(key => !granted.has(key)) });
+    return { ok: true as const, target, roll: null, action: `joins the Circle of the Land (${input.terrain}) and learns ${SPELLS[input.cantrip].name}` };
+  }
   if (input.kind === "background") return chooseBackground(character, next, input.background);
   if (input.kind === "found-spell" || input.kind === "copy-spell") {
     const spell = SPELLS[input.spell];
@@ -286,11 +302,12 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const recoverSlots = input.recoverSlots ?? [];
   const recoveredSlotLevels = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   if (recoveredSlotLevels > 0) {
-    const { budget, slots } = arcaneRecoveryOptions(character);
+    const { kind, budget, slots } = slotRecoveryOptions(character);
     if (recoveredSlotLevels > budget || recoverSlots.some((count, index) => count > (slots[index] ?? 0))) {
-      return { ok: false as const, error: "Arcane Recovery is unavailable or the selected expended slots exceed its limit." };
+      return { ok: false as const, error: `${kind === "natural" ? "Natural Recovery" : "Arcane Recovery"} is unavailable or the selected expended slots exceed its limit.` };
     }
-    next.arcaneRecoverySpent = true;
+    if (kind === "natural") next.naturalRecoverySpent = true;
+    else next.arcaneRecoverySpent = true;
   }
   if (input.hitDice === 0 && !next.resistanceChosen && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge &&
     !regainedKi && !regainedChannelDivinity && !regainedWildShape && !regainedBreathWeapon && !regainedSorceryPoints && !recoveredSlotLevels &&
@@ -339,7 +356,7 @@ export function recoverLongRestSupplies(character: Character, nourished = true):
   const recovered = nourished && character.hp > 0 ? relieveHeroExhaustion(character) : character;
   const supplies = characterSupplies(recovered);
   if (!supplies.wholenessSpent && !supplies.indomitableSpent && !supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
-    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.cleansingTouchSpent && !supplies.arcaneRecoverySpent &&
+    !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.cleansingTouchSpent && !supplies.arcaneRecoverySpent && !supplies.naturalRecoverySpent &&
     !supplies.divineSenseSpent && !supplies.holyNimbusSpent && !supplies.relentlessRageAttempts && recovered === character &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
@@ -367,7 +384,8 @@ export function recoverLongRestSupplies(character: Character, nourished = true):
       ...(supplies.wildShapeSpent && { wildShapeSpent: 0 }),
       ...(supplies.sorceryPointsSpent && { sorceryPointsSpent: 0 }),
       ...(supplies.createdSpellSlots?.length && { createdSpellSlots: undefined }),
-      ...(supplies.arcaneRecoverySpent && { arcaneRecoverySpent: false }),
+       ...(supplies.arcaneRecoverySpent && { arcaneRecoverySpent: false }),
+       ...(supplies.naturalRecoverySpent && { naturalRecoverySpent: undefined }),
       ...(supplies.eldritchMasterSpent && { eldritchMasterSpent: false }),
       ...(supplies.arcanumSpent?.length && { arcanumSpent: undefined }),
       ...(supplies.breathWeaponSpent && { breathWeaponSpent: undefined }),

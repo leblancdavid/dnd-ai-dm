@@ -3,14 +3,14 @@ import { type Character, type SpellKey } from "@dnd/shared";
 import {
   SPELLS,
   cantripLimit,
-  cantripOptions,
+  classCantripOptions,
   blastInvocationActive,
   spellForCaster,
   characterSpells,
   prepareCapFor,
   preparationMinutes,
   selectableSpellsFor,
-  domainSpellsFor,
+  alwaysPreparedSpells,
   learnsSpells,
   spellbookLimit,
   validSpellbook,
@@ -34,10 +34,10 @@ export default function PreparedSpellsPanel({
   onError,
 }: Props) {
   const options = selectableSpellsFor(character);
-  const domain = domainSpellsFor(character);
+  const alwaysPrepared = alwaysPreparedSpells(character);
   const cap = prepareCapFor(character);
   const cantripCap = cantripLimit(character.className, character.level);
-  const availableCantrips = cantripOptions(character.className, character.lineage).map(spell => spellForCaster(character, spell));
+  const availableCantrips = classCantripOptions(character).map(spell => spellForCaster(character, spell));
   const requiresBlast = blastInvocationActive(character);
   const cantrips = characterSpells(character).filter(({ key, level }) =>
     level === 0 && availableCantrips.some((spell) => spell.key === key));
@@ -74,7 +74,7 @@ export default function PreparedSpellsPanel({
     setSelected(initial());
     setAdditions([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [character.id, character.level, cap, preparedKeys, character.divineDomain, character.martialTraining?.archetype]);
+  }, [character.id, character.level, cap, preparedKeys, character.divineDomain, character.martialTraining?.archetype, character.supplies?.landCircle?.terrain]);
   useEffect(() => {
     setSelectedCantrips(cantrips.map(({ key }) => key));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -111,7 +111,7 @@ export default function PreparedSpellsPanel({
     }
   };
 
-  if (cap <= 0 && availableCantrips.length === 0 && domain.length === 0) {
+  if (cap <= 0 && availableCantrips.length === 0 && alwaysPrepared.length === 0) {
     return (
       <p className="muted small">
         No leveled spells are available to prepare yet.
@@ -145,7 +145,8 @@ export default function PreparedSpellsPanel({
           onClick={() => setAdditions(additions.filter((entry) => entry !== key))}>Remove {SPELLS[key].name}</button>)}
         {!bookValid && <p role="alert">Choose up to six first-level spells plus two per level gained, available at that level.</p>}
       </fieldset>}
-      {domain.length > 0 && <p className="muted small">Always prepared ({character.className === "paladin" ? "Oath of Devotion" : "Life Domain"}): {domain.map(({ name }) => name).join(", ")}.</p>}
+      {alwaysPrepared.length > 0 && <p className="muted small">Always prepared ({character.className === "paladin" ? "Oath of Devotion"
+        : character.className === "druid" ? "Circle of the Land" : "Life Domain"}): {alwaysPrepared.map(({ name }) => name).join(", ")}.</p>}
 
       {availableCantrips.length > 0 && (
         <fieldset>

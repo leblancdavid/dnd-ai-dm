@@ -7326,7 +7326,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     regainedWildShape && " Wild Shape uses are restored.",
     regainedBreathWeapon && " Breath Weapon is available again.",
     regainedSorceryPoints && ` Sorcerous Restoration restores ${regainedSorceryPoints} sorcery ${regainedSorceryPoints === 1 ? "point" : "points"}.`,
-    recoveredSlotLevels ? ` Arcane Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
+    recoveredSlotLevels ? ` ${character.className === "druid" ? "Natural" : "Arcane"} Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
   ].filter(Boolean).join("");
   const healing = (input.kind === "short-rest" || input.kind === "drink-potion" || input.kind === "second-wind" || input.kind === "wholeness-of-body") &&
     (hpRestored > 0 || !recovery) ? ` and regains ${hpRestored} HP` : "";

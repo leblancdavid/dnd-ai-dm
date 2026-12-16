@@ -1759,6 +1759,30 @@ test("a saved Search lets the player keep inspiration without refunding the acti
   expect(after.combatants.find(actor => actor.kind === "pc")!.inspiration?.sides).toBe(6);
 });
 
+test("a level 3 druid chooses the coast and keeps its bonus spells after reload", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A seaside temple", tone: "heroic", levelRange: { min: 3, max: 3 } },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Vale" },
+  }));
+  await json(await request.post("/api/table/characters", { headers: { authorization: `Bearer ${player.token}` },
+    data: { name: "Vale", className: "druid", ancestry: "Human" } }));
+  await json(await request.patch("/api/table/session", { headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" } }));
+  await openTable(page, player);
+  await page.getByRole("tab", { name: "Character" }).click();
+  await page.getByText("Inventory, supplies and short rest", { exact: true }).click();
+  await page.getByText("Circle of the Land", { exact: true }).click();
+  await page.getByLabel("Terrain").selectOption("coast");
+  await page.getByLabel("Bonus cantrip").selectOption("guidance");
+  await page.getByRole("button", { name: "Choose Circle of the Land" }).click();
+  await expect(page.getByText("Always prepared: Mirror Image, Misty Step.")).toBeVisible();
+  await page.reload();
+  await page.getByRole("tab", { name: "Character" }).click();
+  await expect(page.locator(".sheet").getByRole("button", { name: "About Misty Step", exact: true })).toBeVisible();
+  await expect(page.locator(".sheet").getByRole("button", { name: "About Guidance", exact: true })).toBeVisible();
+});
+
 test("a level 3 warlock learns two invocations and sees the extended spell range after reload", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic", levelRange: { min: 3, max: 3 } },

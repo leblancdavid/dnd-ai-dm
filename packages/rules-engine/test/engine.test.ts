@@ -162,6 +162,8 @@ import {
   syncHeroVitality,
   recoverStableHero,
   recoverLongRestSupplies,
+  alwaysPreparedSpells,
+  landCircleSpells,
   recoverOnInitiative, carryInspiration, inspirationAtMinute, joinCombat,
   tryStabilize,
   xpForLevel,
@@ -2779,6 +2781,47 @@ describe("Jack of All Trades", () => {
     expect(skillCheckModifier({ ...bard, level: 1, proficiencyBonus: 2 }, "perception")).toBe(abilityModifier(bard.abilities.wis));
     const [actor] = startCombat({ characters: [bard], monsters: [], rng: seq(0) }).combatants;
     expect(actor.initiative).toBe(3 + abilityModifier(bard.abilities.dex));
+  });
+});
+
+describe("Circle of the Land", () => {
+  it("keeps terrain spells and the bonus cantrip outside ordinary preparation", () => {
+    const druid = { ...character, ...createCharacterDraft({ name: "Vale", className: "druid", ancestry: "Human", level: 2 }) };
+    const circle = { kind: "land-circle", revision: 0, terrain: "coast", cantrip: "guidance" } as const;
+    expect(useSupplies({ ...druid, level: 1 }, circle).ok).toBe(false);
+    expect(useSupplies(druid, { ...circle, cantrip: "produce_flame" }).ok).toBe(false);
+    const choice = useSupplies(druid, circle);
+    if (!choice.ok) throw Error(choice.error);
+    const trained = choice.target;
+    expect(alwaysPreparedSpells(trained)).toEqual([]);
+    expect(characterSpells(trained).filter(spell => !spell.level).map(spell => spell.key))
+      .toEqual(["poison_spray", "produce_flame", "guidance"]);
+    expect(useSupplies(trained, { ...circle, revision: 1, terrain: "arctic" }).ok).toBe(false);
+    const promoted = { ...trained, level: 3 };
+    const prepared = prepareSpells(promoted, ["healing_word", "misty_step"], ["produce_flame"]);
+    if (!prepared.ok) throw Error(prepared.error);
+    expect(prepared.character.preparedSpells).toEqual(["healing_word"]);
+    expect(characterSpells(prepared.character).map(spell => spell.key))
+      .toEqual(["produce_flame", "guidance", "healing_word", "mirror_image", "misty_step"]);
+    expect(prepareSpells(promoted, ["healing_word"], ["guidance"]).ok).toBe(false);
+    expect(landCircleSpells("mountain", 5).map(spell => spell.key))
+      .toEqual(["spider_climb", "spike_growth", "lightning_bolt", "meld_into_stone"]);
+  });
+
+  it("recovers two slot levels at level 3 and recharges only on a long rest", () => {
+    const druid = { ...character, ...createCharacterDraft({ name: "Vale", className: "druid", ancestry: "Human", level: 3 }), slotsUsed: [2, 1] };
+    const choice = useSupplies(druid, { kind: "land-circle", revision: 0, terrain: "coast", cantrip: "guidance" });
+    if (!choice.ok) throw Error(choice.error);
+    const rest = { kind: "short-rest", revision: 1, hitDice: 0 } as const;
+    expect(useSupplies(choice.target, { ...rest, recoverSlots: [1, 1] }).ok).toBe(false);
+    const recovery = useSupplies(choice.target, { ...rest, recoverSlots: [0, 1] });
+    if (!recovery.ok) throw Error(recovery.error);
+    expect(recovery.target).toMatchObject({ slotsUsed: [2, 0], supplies: { naturalRecoverySpent: true } });
+    const again = { ...rest, revision: 2, recoverSlots: [1] };
+    expect(useSupplies(recovery.target, again).ok).toBe(false);
+    const refreshed = recoverLongRestSupplies(recovery.target);
+    expect(refreshed.supplies?.naturalRecoverySpent).toBeUndefined();
+    expect(useSupplies(refreshed, { ...again, revision: 3 }).ok).toBe(true);
   });
 });
 

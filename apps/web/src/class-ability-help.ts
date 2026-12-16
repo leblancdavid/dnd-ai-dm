@@ -5,6 +5,7 @@ import { brutalCriticalDice, hasEvasion, hasFeralInstinct, hasImprovedDivineSmit
 export const classAbilityHelp = {
   actionSurge: "Gain one extra action this turn without spending your bonus action. Uses return after a short or long rest.",
   arcaneRecovery: "Once per long rest, recover expended spell slots during a short rest. The slot levels you recover can total up to half your wizard level (rounded up), and each slot must be level 5 or lower.",
+  naturalRecovery: "Once per long rest, recover expended spell slots during a short rest. The slot levels you recover can total up to half your druid level (rounded up), and each slot must be level 5 or lower.",
   cunningAction: "Dash, Disengage, or Hide as a bonus action instead of an action.",
   divineSmite: "After hitting with a melee weapon, spend a spell slot to add radiant damage: 2d8 for a 1st-level slot, plus 1d8 per slot level above 1st (up to 5d8). Add another 1d8 against a fiend or undead. A critical hit doubles these dice.",
   emptyBody: "Spend 4 ki and an action to become invisible for 1 minute and gain resistance to all damage except force. Attacking does not end the effect.",
@@ -53,6 +54,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 20) add("Superior Inspiration", "When you roll initiative with no Bardic Inspiration uses left, regain one use.");
       break;
     case "druid":
+      if (character.supplies?.landCircle) add("Natural Recovery", classAbilityHelp.naturalRecovery);
       if (level >= 2) add("Wild Shape", "Spend an action and one use to take a beast form in combat. The form has its own hit points. You can revert as a bonus action, and either rest restores uses.");
       break;
     case "fighter":
