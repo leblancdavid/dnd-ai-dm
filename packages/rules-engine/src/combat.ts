@@ -1517,11 +1517,27 @@ function finishEndHazards(
   const endingActor = currentCombatant(state);
   const grease = endingActor && resolveGreaseSave(state, endingActor, heroSaveModifier, rng);
   if (grease) state = { ...state, combatants: state.combatants.map((actor) => actor.id === grease.target.id ? grease.target : actor) };
-  const end = resolveEndTurnConditionSaves(state, rng);
+  const hero = endingActor?.kind === "pc" ? offerDamage?.endTurnHero?.(endingActor.id) : undefined;
+  const end = resolveEndTurnConditionSaves(state, rng, hero);
   if (grease?.save) end.saves.unshift({ spell: "grease", targetId: grease.target.id, name: grease.target.name,
     save: grease.save, legendaryResistance: grease.legendaryResistance });
+  if (end.state.pendingReaction) return { state: end.state, outcome: "ongoing", conditionSaves: end.saves };
   return { ...resolveDelayedAcid(end.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage),
     ...(end.saves.length && { conditionSaves: end.saves }) };
+}
+
+export function resumeEndTurnSave(
+  state: CombatState, hero: Character, pending: Extract<PendingCombatReaction, { kind: "save" }>,
+  roll: D20Result, rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
+  heroSaveModifier?: (target: Combatant, ability: Ability) => number,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+): TurnAdvanceResult {
+  const { key, completed } = pending.endTurn!;
+  const { natural, discarded, mode, total, modifier } = roll;
+  const end = resolveEndTurnConditionSaves({ ...state, pendingReaction: undefined }, rng, hero,
+    [...completed, { key, natural, discarded, mode, total, modifier, dc: pending.dc }]);
+  if (end.state.pendingReaction) return { state: end.state, outcome: "ongoing" };
+  return { ...resolveDelayedAcid(end.state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage), conditionSaves: end.saves };
 }
 
 function resolveDelayedAcid(

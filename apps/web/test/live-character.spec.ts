@@ -1440,6 +1440,27 @@ test("a recipient sees the carried inspiration die count down on the character s
   await expect(resource).toHaveCount(0);
 });
 
+test("a player can spend inspiration on an automatic end-turn poison save after reload", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero) => {
+    const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;
+    actor.inspiration = { sides: 8, expiresRound: 101 };
+    actor.repeatingPoison = { dc: 1, saveModifier: 2, expiresRound: 10 };
+  });
+  const turn = (await state()).combat!.turn!.id;
+  await page.getByRole("group", { name: "Turn controls" }).getByRole("button", { name: "End turn" }).click();
+  const prompt = page.getByRole("region", { name: "Inspired saving throw" });
+  await expect(prompt).toContainText("poison");
+  const pending = (await state()).combat!.pendingReaction;
+  await page.reload();
+  await expect(prompt).toContainText("poison");
+  expect((await state()).combat!.pendingReaction).toEqual(pending);
+  await prompt.getByRole("button", { name: "Add Bardic Inspiration (1d8)" }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.id).not.toBe(turn);
+  const actor = (await state()).combat!.combatants.find(entry => entry.kind === "pc")!;
+  expect(actor.inspiration).toBeUndefined();
+  expect(actor.repeatingPoison).toBeUndefined();
+});
+
 test("a dance save reserves the action and offers Resistance after reload", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "cleric", (combat, hero, [ally]) => {
     const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;

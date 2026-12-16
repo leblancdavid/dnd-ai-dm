@@ -1,7 +1,9 @@
-import type { Combatant, CombatState, MonsterAilment, RestorableCondition, SpellCondition } from "@dnd/shared";
-import { applyTimedEffect, auraOfProtectionBonus, automaticallyFailsCombatSave, canConcentrate, combatSaveMode, combatSavingThrow, removeAid, useLegendaryResistance } from "./combat";
+import type { Ability, Character, Combatant, CombatState, MonsterAilment, PendingCombatReaction, RestorableCondition, SpellCondition } from "@dnd/shared";
+import { applyTimedEffect, auraOfProtectionBonus, automaticallyFailsCombatSave, canConcentrate, combatSaveMode, combatSavingThrow,
+  randomId, removeAid, rollCantripSource, useLegendaryResistance } from "./combat";
 import { monsterStats } from "./bestiary";
-import { savingThrow, type Rng } from "./dice";
+import { savingThrow, type Rng, type RollMode, type SavingThrowResult } from "./dice";
+import { saveReroll } from "./class-features";
 import { antimagicAt, canSeeCombatant, encounterEffectDistance, zoneDistance } from "./encounter-layout";
 import { SPELLS } from "./spells";
 import { hasHalflingLuck } from "./lineages";
@@ -439,14 +441,19 @@ export function wakeCreature(actor: Combatant, fromDamage = false): Combatant {
   };
 }
 
-export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
+type SavePrompt = Extract<PendingCombatReaction, { kind: "save" }>;
+type Completed = NonNullable<SavePrompt["endTurn"]>["completed"];
+type EndSave = { key: string; reason: string; ability: Ability; modifier: number; dc: number; mode: RollMode };
+
+// Rebuild the uncommitted condition changes from finalized rolls. Only the driver
+// below can roll dice; restoring this sequence never re-enters hazards or damage.
+function* endSaveSequence(state: CombatState): Generator<EndSave, { state: CombatState; saves: ConditionSave[] }, SavingThrowResult> {
   const actor = state.combatants[state.turnIndex];
   if (!actor || actor.withdrawn || (!actor.spellConditions?.length && !actor.repeatingPoison && !actor.monsterAilments?.length)) {
     return { state, saves: [] as ConditionSave[] };
   }
   const saves: ConditionSave[] = [];
   const aura = auraOfProtectionBonus(state, actor);
-  const lucky = hasHalflingLuck(actor.lineage);
   let updated = actor;
   const resistedEyebites = new Set<string>();
   const resolveSave = (roll: ReturnType<typeof savingThrow>) => {
@@ -454,33 +461,35 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
     updated = resisted.target;
     return { save: resisted.save ?? roll, ...(resisted.legendaryResistance && { legendaryResistance: true }) };
   };
-   const spellConditions = actor.spellConditions?.flatMap((entry) => {
-     const effect = entry.stunUntilRound !== undefined && entry.stunUntilRound <= state.round ? { ...entry, stunUntilRound: undefined } : entry;
-     if (actor.antimagicSuppressed && effect.spell !== "prismatic_wall") return [effect];
-     const ability = (effect.spell === "prismatic_spray" || effect.spell === "prismatic_wall") && effect.progress ? "con" : SPELLS[effect.spell].saveAbility;
-     if (effect.spell === "command" && effect.startsRound === state.round) return [];
-     if (effect.spell === "compulsion" && !compulsionDirection(state, actor)) return [effect];
-    if (effect.spell === "phantasmal_killer" || effect.spell === "weird" || effect.progress?.failures === 3 ||
-      !ability || SPELLS[effect.spell].condition?.noRepeatSave || effect.dc === undefined || effect.saveModifier === undefined) return [effect];
-    if (effect.spell === "fear") {
-      const source = state.combatants.find(({ id }) => id === effect.sourceId);
-      if (source && canSeeCombatant(state, actor, source)) return [effect];
+  const spellConditions: SpellCondition[] = [];
+  for (const [index, entry] of (actor.spellConditions ?? []).entries()) {
+    const effect = entry.stunUntilRound !== undefined && entry.stunUntilRound <= state.round ? { ...entry, stunUntilRound: undefined } : entry;
+    const ability = (effect.spell === "prismatic_spray" || effect.spell === "prismatic_wall") && effect.progress ? "con" : SPELLS[effect.spell].saveAbility;
+    const suppressed = actor.antimagicSuppressed && effect.spell !== "prismatic_wall";
+    if (!suppressed && effect.spell === "command" && effect.startsRound === state.round) continue;
+    const source = state.combatants.find(({ id }) => id === effect.sourceId);
+    if (suppressed || (effect.spell === "compulsion" && !compulsionDirection(state, actor)) ||
+      effect.spell === "phantasmal_killer" || effect.spell === "weird" || effect.progress?.failures === 3 ||
+      !ability || SPELLS[effect.spell].condition?.noRepeatSave || effect.dc === undefined || effect.saveModifier === undefined ||
+      (effect.spell === "fear" && source && canSeeCombatant(state, actor, source)) || automaticallyFailsCombatSave(actor, ability)) {
+      spellConditions.push(effect);
+      continue;
     }
-    if (automaticallyFailsCombatSave(actor, ability)) return [effect];
-    const result = resolveSave(combatSavingThrow(state, actor, {
-      ability, modifier: effect.saveModifier + aura, dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition, true,
-        nimbusSpellAdvantage(actor, state.combatants.find(source => source.id === effect.sourceId))), rng, lucky,
-    }));
+    const result = resolveSave(yield {
+      key: `${index}:${effect.spell}`, reason: SPELLS[effect.spell].name, ability, modifier: effect.saveModifier + aura,
+      dc: effect.dc, mode: combatSaveMode(actor, ability, "spell", false, effect.condition, true, nimbusSpellAdvantage(actor, source)),
+    });
     const counted = countedControlSave(effect, result.save.success);
     if (counted?.condition === "petrified") updated = { ...updated, concentration: undefined };
     saves.push({ targetId: actor.id, name: actor.name, spell: effect.spell, ...result, progress: counted?.progress });
     if (effect.spell === "eyebite" && effect.concentrationId && result.save.success) resistedEyebites.add(effect.concentrationId);
-    return counted === undefined ? (result.save.success ? [] : [effect]) : counted ? [counted] : [];
-  });
+    if (counted) spellConditions.push(counted);
+    else if (counted === undefined && !result.save.success) spellConditions.push(effect);
+  }
   let repeatingPoison = actor.repeatingPoison;
   if (repeatingPoison) {
-    const result = resolveSave(combatSavingThrow(state, updated, { modifier: repeatingPoison.saveModifier + aura, dc: repeatingPoison.dc,
-      mode: combatSaveMode(actor, "con", "poison"), rng, lucky }));
+    const result = resolveSave(yield { key: "poison", reason: "poison", ability: "con", modifier: repeatingPoison.saveModifier + aura,
+      dc: repeatingPoison.dc, mode: combatSaveMode(actor, "con", "poison") });
     saves.push({ targetId: actor.id, name: actor.name, effect: "poison", ...result });
     if (result.save.success) repeatingPoison = undefined;
   }
@@ -490,8 +499,8 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
     if (automaticallyFailsCombatSave(updated, ability)) continue;
     const against = ailment.effect === "cockatrice_bite" || ailment.effect === "paralyzing_touch" ? "spell"
       : ailment.effect === "chuul_tentacles" ? "poison" : undefined;
-    const result = resolveSave(combatSavingThrow(state, updated, { modifier: ailment.saveModifier + aura, dc: ailment.dc,
-      mode: combatSaveMode(updated, ability, against), rng, lucky }));
+    const result = resolveSave(yield { key: ailment.effect, reason: conditionSaveNames[ailment.effect], ability,
+      modifier: ailment.saveModifier + aura, dc: ailment.dc, mode: combatSaveMode(updated, ability, against) });
     const { save } = result;
     const petrifies = (ailment.effect === "cockatrice_bite" || ailment.effect === "petrifying_breath") && !save.success;
     saves.push({ targetId: actor.id, name: actor.name, effect: ailment.effect, ...result, ...(petrifies && { petrified: true as const }) });
@@ -508,6 +517,59 @@ export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng) {
     return { ...next, concentration: { ...concentration, sustained: { ...concentration.sustained, resistedIds } } };
   });
   return { state: reconcileSpellConditions({ ...state, combatants }), saves };
+}
+
+function validSaveFace(roll: Pick<SavingThrowResult, "mode" | "natural" | "modifier"> & { discarded?: number | null }) {
+  if (roll.modifier < -50 || roll.modifier > 60) return false;
+  if (roll.mode === "normal") return roll.discarded === null;
+  return roll.discarded != null && (roll.mode === "advantage" ? roll.natural >= roll.discarded : roll.natural <= roll.discarded);
+}
+
+function restoreEndSaves(state: CombatState, completed: Completed) {
+  const sequence = endSaveSequence(state);
+  let step = sequence.next();
+  for (const { key, ...roll } of completed) {
+    if (step.done || key !== step.value.key || roll.dc !== step.value.dc || roll.total !== roll.natural + roll.modifier ||
+      !validSaveFace(roll)) return null;
+    step = sequence.next({ ...roll, success: roll.total >= roll.dc });
+  }
+  return { sequence, step };
+}
+
+export function pendingEndSave(state: CombatState, prompt: SavePrompt) {
+  if (!state.active || !prompt.endTurn || prompt.danceConcentrationId || state.turn?.pendingAttack ||
+    state.combatants[state.turnIndex]?.id !== prompt.targetId) return null;
+  const step = restoreEndSaves(state, prompt.endTurn.completed)?.step;
+  const held = prompt.inspired ?? prompt.failed;
+  if (!step || step.done || step.value.key !== prompt.endTurn.key || step.value.dc !== prompt.dc ||
+    step.value.ability !== prompt.ability || step.value.reason !== prompt.reason ||
+    (held ? held.dc !== prompt.dc || !validSaveFace(held) : !rollCantripSource(state, prompt.targetId, "resistance"))) return null;
+  return step.value;
+}
+
+export function resolveEndTurnConditionSaves(state: CombatState, rng: Rng, hero?: Character | null, completed: Completed = []) {
+  const { sequence, step: first } = restoreEndSaves(state, completed)!;
+  let step = first;
+  const actor = state.combatants[state.turnIndex];
+  const interactive = hero?.playerId && hero.id === actor?.id && actor.kind === "pc" &&
+    (saveReroll(hero) || (actor.inspiration && actor.inspiration.expiresRound > state.round) ||
+      rollCantripSource(state, actor.id, "resistance"));
+  while (!step.done) {
+    const { key, reason, ability, dc, modifier, mode } = step.value;
+    const prompt: SavePrompt | undefined = interactive ? { kind: "save", id: randomId(), targetId: actor.id,
+      ability, dc, reason, endTurn: { key, completed } } : undefined;
+    const pause = (pendingReaction: SavePrompt) => ({ state: { ...state, pendingReaction }, saves: [] as ConditionSave[] });
+    if (prompt && rollCantripSource(state, actor.id, "resistance")) return pause(prompt);
+    const roll = combatSavingThrow(state, actor, { ability, modifier, dc, mode, rng, lucky: hasHalflingLuck(actor.lineage) });
+    const { success, ...face } = roll;
+    if (prompt && actor.inspiration && actor.inspiration.expiresRound > state.round) return pause({ ...prompt, inspired: face });
+    if (prompt && !success && hero && saveReroll(hero)) return pause({ ...prompt, failed: {
+      natural: face.natural, discarded: face.discarded, mode: face.mode, dc, modifier: face.modifier,
+    } });
+    if (prompt) completed = [...completed, { key, ...face }];
+    step = sequence.next(roll);
+  }
+  return step.value;
 }
 
 export function describeConditionSave(entry: ConditionSave): string {

@@ -95,7 +95,7 @@ import { explorationDurationMinutes, explorationTargetError, permanentMajorImage
 import { influenceError, validInfluenceState } from "./influence-spells";
 import { enduringEnchantment } from "./scene-enchantments";
 import { validSceneMagic } from "./scene-magic";
-import { validControlCondition, validDanceSave } from "@dnd/rules-engine";
+import { validControlCondition, validDanceSave, pendingEndSave } from "@dnd/rules-engine";
 import { SummonedCombatantSchema } from "@dnd/shared";
 import { summonProfileOptions, turnsHostile, undeadSummon } from "@dnd/rules-engine";
 import { TimeStopSchema } from "@dnd/shared";
@@ -1033,6 +1033,7 @@ function hasValidLinks(archive: Archive): boolean {
     } else if (combat && reaction?.kind === "save") {
     const hero = charactersById.get(reaction.targetId);
     if (reaction.danceConcentrationId && (!hero?.playerId || !validDanceSave(combat, reaction))) return false;
+    if (reaction.endTurn && (!hero?.playerId || !pendingEndSave(combat, reaction))) return false;
     if (reaction.inspired) {
       const die = combat.combatants.find(({ id }) => id === reaction.targetId)?.inspiration;
       const { natural, modifier, total } = reaction.inspired;

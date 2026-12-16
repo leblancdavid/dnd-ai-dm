@@ -866,9 +866,16 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save"),
     danceConcentrationId: z.string().min(1).max(200).optional(),
+    endTurn: z.object({
+      key: z.string().min(1).max(80),
+      completed: z.array(AttackD20Schema.extend({
+        key: z.string().min(1).max(80), dc: RequestCombatSaveSchema.shape.dc,
+      })).max(110),
+    }).optional(),
     inspired: AttackD20Schema.extend({ dc: RequestCombatSaveSchema.shape.dc }).optional(),
     failed: z.object({
       natural: z.number().int().min(1).max(20), modifier: z.number().int().min(-50).max(60),
+      discarded: AttackD20Schema.shape.discarded.optional(),
       mode: z.enum(["normal", "advantage", "disadvantage"]), dc: RequestCombatSaveSchema.shape.dc,
     }).optional(),
   }),

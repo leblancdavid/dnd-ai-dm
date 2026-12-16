@@ -4,7 +4,7 @@ import {
   ABILITY_SCORE_MAX,
   abilityCheck,
   abilityModifier,
-  advanceTurn,
+  advanceTurn, pendingEndSave, resolveEndTurnConditionSaves, resumeEndTurnSave,
   activatePaladinAura, divineSenseReadings, divineSenseRemaining, damageSaveMode, suffersSunlightSensitivity,
   applyAbilityIncrease,
   applyDamage,
@@ -3419,6 +3419,30 @@ describe("supplies and tactical effects", () => {
     const followUp = resolveMonsterTurn(landed.state, seq(0.9, 0.9, 0, 0))!;
     expect(followUp.log).toContain("with Hooves");
     expect(followUp.state.turn?.pounceTargetId).toBeUndefined();
+  });
+
+  it("keeps earlier automatic saves and both dice when the next save offers Indomitable", () => {
+    const hero = { ...character, level: 9 };
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "wolf", count: 1 }], rng: seq(0.99, 0) });
+    const actor = combat.combatants[0];
+    actor.repeatingPoison = { dc: 10, saveModifier: 2, expiresRound: 8 };
+    actor.monsterAilments = [{ effect: "blinding_breath", condition: "blinded", dc: 15, saveModifier: 1, expiresRound: 8 }];
+    actor.conditions.push("restrained");
+    const held = resolveEndTurnConditionSaves(combat, seq(0.95, 0.9, 0.1), hero);
+    const prompt = held.state.pendingReaction;
+    if (prompt?.kind !== "save" || !prompt.failed || !prompt.endTurn) throw Error("Missing reroll");
+    expect(prompt.failed).toMatchObject({ mode: "disadvantage", natural: 3, discarded: 19 });
+    expect(prompt.endTurn.completed).toMatchObject([{ key: "poison", natural: 20 }]);
+    expect(pendingEndSave(held.state, prompt)?.key).toBe("blinding_breath");
+    expect(pendingEndSave(held.state, { ...prompt, endTurn: { ...prompt.endTurn, completed: [] } })).toBeNull();
+    expect(pendingEndSave(held.state, { ...prompt, failed: { ...prompt.failed, discarded: 1 } })).toBeNull();
+    const passed = resumeEndTurnSave(held.state, hero, prompt, { ...prompt.failed, discarded: 19, total: 4 },
+      () => { throw Error("No extra roll"); });
+    expect(passed.state.turnIndex).toBe(1);
+    expect(passed.conditionSaves).toMatchObject([{ save: { natural: 20, success: true } },
+      { save: { natural: 3, discarded: 19, success: false } }]);
+    expect(passed.state.combatants[0].repeatingPoison).toBeUndefined();
+    expect(passed.state.combatants[0].monsterAilments).toHaveLength(1);
   });
 
   it("allows a repeat save against a deep gnome's dart without curing an independent venom", () => {

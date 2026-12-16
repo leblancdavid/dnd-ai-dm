@@ -6,7 +6,7 @@ import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, comba
   canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
   weaponDistanceLimit, saveReroll, missileTargets, abilityModifier,
   readiedMovementPaths, remainingSlots, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
-  savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+   pendingEndSave, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
 
@@ -262,11 +262,12 @@ export default function AttackReactionPanel({
     );
   }
   if (reaction.kind === "save") {
+    const reason = reaction.endTurn ? `End of turn: ${reaction.reason}` : reaction.reason;
     if (reaction.inspired) {
       const { natural, modifier, total } = reaction.inspired;
       return <section className="combat-actions" aria-label="Inspired saving throw">
         <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save</strong>
-        <p>{reaction.reason} · d20 {natural} {formatModifier(modifier)} = {total}</p>
+        <p>{reason} · d20 {natural} {formatModifier(modifier)} = {total}</p>
         {isOwner && combatant?.inspiration && <button type="button" className="primary-button" disabled={disabled}
           onClick={() => onRespond({ id: reaction.id, response: "inspire-save" })}>
           Add Bardic Inspiration (1d{combatant.inspiration.sides})
@@ -280,7 +281,7 @@ export default function AttackReactionPanel({
       const feature = saveReroll(target);
       return <section className="combat-actions" aria-label="Failed saving throw">
         <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save failed</strong>
-        <p>{reaction.reason} · {natural} {formatModifier(modifier)} = {natural + modifier} vs DC {dc}</p>
+        <p>{reason} · {natural} {formatModifier(modifier)} = {natural + modifier} vs DC {dc}</p>
         <p>A reroll replaces this result, even if it is lower.</p>
         {isOwner && feature && <button type="button" className="primary-button" disabled={disabled}
           onClick={() => onRespond({ id: reaction.id, response: "reroll-save" })}>
@@ -290,12 +291,14 @@ export default function AttackReactionPanel({
           onClick={() => onRespond({ id: reaction.id, response: "pass" })}>Keep failed save</button>
       </section>;
     }
+    const endSave = combat && reaction.endTurn && pendingEndSave(combat, reaction);
     return (
       <section className="combat-actions" aria-label="Saving throw details">
         <strong>{target.name} · {ABILITY_LABELS[reaction.ability]} save</strong>
-        <p>{reaction.reason} · DC {reaction.danceConcentrationId ? reaction.dc : heroDifficultyClass(reaction.dc, difficulty)}</p>
-        <p>Your character sheet: d20 {formatModifier(savingThrowModifier(target, reaction.ability, combatant))}
-          {auraBonus > 0 && ` · Aura of Protection +${auraBonus}`}</p>
+        <p>{reason} · DC {reaction.danceConcentrationId || reaction.endTurn ? reaction.dc : heroDifficultyClass(reaction.dc, difficulty)}</p>
+        {endSave ? <p>Saving throw: d20 {formatModifier(endSave.modifier)}</p> :
+          <p>Your character sheet: d20 {formatModifier(savingThrowModifier(target, reaction.ability, combatant))}
+            {auraBonus > 0 && ` · Aura of Protection +${auraBonus}`}</p>}
         <button className="primary-button" type="button" disabled={disabled}
           onClick={() => onRespond({ id: reaction.id, response: "roll-save" })}>
           {isOwner ? "Roll saving throw" : `Roll for ${target.name}`}
