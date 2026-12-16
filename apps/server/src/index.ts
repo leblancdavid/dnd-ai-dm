@@ -6673,14 +6673,15 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         : `${actor.name} ${stepOfTheWind ? "uses Step of the Wind to Disengage" : "Disengages"}; ${possessive} movement will not provoke opportunity attacks this turn.`);
       message.toolEvents.push({ name: dash ? "dash" : "disengage", input: { characterId: actor.id }, result: {} });
     } else {
-      if (input.kind === "finish-inspired-attack" && (!pending || pending.id !== input.id)) {
+      const deciding = input.kind === "finish-inspired-attack";
+      if (deciding && (!pending || pending.damage || pending.id !== input.id || !actor.inspiration || actor.inspiration.expiresRound <= combat.round)) {
         return { error: "That attack is no longer waiting for Bardic Inspiration." };
       }
       const rollingDamage = input.kind === "roll-attack-damage";
       if (rollingDamage && (!pending?.damage || pending.id !== input.id)) {
         return { error: "That attack is no longer waiting for damage." };
       }
-      const pendingSpell = rollingDamage ? pending?.spell : undefined;
+      const pendingSpell = rollingDamage || deciding ? pending?.spell : undefined;
       if (pendingSpell && rollingDamage && input.quiveringPalm) return { error: "Quivering Palm requires an unarmed hit." };
       if (pendingSpell && rollingDamage && input.openHand) return { error: "Open Hand Technique requires a Flurry of Blows hit." };
       if (pendingSpell && rollingDamage && input.smiteSlot !== undefined) {
@@ -6709,21 +6710,30 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         !combatActionTargets(combat, spell).some(({ id }) => id === targetId)) {
         return { error: "Choose a valid target for this action." };
       }
+      // Resume after the attack die, before Parry or a defensive reaction. Only the
+      // successful cast resolver persists the cleared prompt and the die choice.
+      const held = deciding && pendingSpell ? pending!.attack : undefined;
+      const inspiration = held && deciding && input.spend ? rollDice(1, actor.inspiration!.sides) : undefined;
+      const inspiredRoll = held && inspiration ? { ...held, total: held.total + inspiration.total,
+        modifier: held.modifier + inspiration.total } : held;
+      const resumed = held ? { ...combat, turn: { ...combatTurn(combat), pendingAttack: undefined },
+        combatants: combat.combatants.map(candidate => inspiration && candidate.id === actor.id
+          ? { ...candidate, inspiration: undefined } : candidate) } : undefined;
       const context = createToolContext(
-        auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, actor.id,
+        auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player, actor.id, undefined, undefined, resumed,
       );
       const tools = buildTools(context, undefined, false, {
-        weaponAttack: input.kind === "finish-inspired-attack" ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
+        weaponAttack: deciding && !pendingSpell ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
            : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand, thrown: input.thrown, frenzy: input.frenzy }
             : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike,
               openHand: input.openHand, quiveringPalm: input.quiveringPalm } : undefined,
-        spellAttack: { interactive: true, ...(rollingDamage && { damageId: input.id }) },
+        spellAttack: { interactive: true, inspiredRoll, ...(rollingDamage && { damageId: input.id }) },
       });
-      const weaponAttack = input.kind === "attack" || input.kind === "finish-inspired-attack" || (rollingDamage && !pendingSpell);
+      const weaponAttack = input.kind === "attack" || ((deciding || rollingDamage) && !pendingSpell);
       const name = rollingDamage ? "attack_damage" : weaponAttack ? "attack" : "cast_spell";
       const result = weaponAttack
         ? tools.attack.resolve({ attackerId: actor.id, targetId: targetId! })
-        : rollingDamage ? tools.cast_spell.resolve({ spell: pendingSpell!.key, slotLevel: pendingSpell!.slotLevel, targetId })
+        : rollingDamage || deciding ? tools.cast_spell.resolve({ spell: pendingSpell!.key, slotLevel: pendingSpell!.slotLevel, targetId })
           : tools.cast_spell.resolve({
           spell: input.spell,
           slotLevel: input.slotLevel,
@@ -6745,8 +6755,9 @@ app.post("/api/table/combat/actions", async (request, reply) => {
        outcome = pendingCombatReaction(updated) ? "ongoing" : combatOutcome(updated);
       if (outcome !== "ongoing") persistCombat(campaignId, { ...updated, active: false });
       message = {
-        ...dmMessage(campaignId, result.summary),
-        toolEvents: [{ name, input: { ...input, ...(targetId && { targetId }) }, result }],
+        ...dmMessage(campaignId, `${inspiration ? `Bardic Inspiration adds ${inspiration.total}. ` : ""}${result.summary}`),
+        toolEvents: [{ name, input: { ...input, ...(targetId && { targetId }) },
+          result: held ? { ...result, attackAlreadyRolled: true, inspiration } : result }],
       };
     }
     if (auth.player.role === "player" && input.kind !== "end-turn" && message.toolEvents.length) {

@@ -1191,7 +1191,7 @@ export default function TableView({ session, onLeave }: Props) {
   ) : isMyTurn && pendingAttack && current?.inspiration ? (
     <PromptDialog key={pendingAttack.id} title="Spend Bardic Inspiration?" error={error}
       onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
-      <p><strong>Attack roll: {pendingAttack.attack.total}.</strong> Add your d{current.inspiration.sides} before finding out whether it hits?</p>
+      <p><strong>{pendingAttack.spell ? SPELLS[pendingAttack.spell.key].name : "Attack"} roll: {pendingAttack.attack.total}.</strong> Add your d{current.inspiration.sides} before finding out whether it hits?</p>
       <div className="decision-actions">
         {[true, false].map((spend) => (
           <button key={String(spend)} className={spend ? "primary-button" : "ghost-button"} type="button"

@@ -1280,7 +1280,12 @@ function hasValidLinks(archive: Archive): boolean {
       (frenzy ? spell || monkStrike || offhand || combat.turn.pendingAttack.thrown ||
         !spendFrenzyAttack({ ...combat.turn, pendingAttack: undefined }, character, attacker, combat.round).ok
         : !spell && !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character, monkStrike, offhand).ok) ||
-      (spell && (monkStrike || offhand || !damage || SPELLS[spell.key].resolution !== "attack" || Boolean(SPELLS[spell.key].group))) ||
+      (spell && (monkStrike || offhand || SPELLS[spell.key].resolution !== "attack" || Boolean(SPELLS[spell.key].group) ||
+        !characterSpells(character).some(entry => entry.key === spell.key) ||
+        !spendCombatAction({ ...combat.turn, pendingAttack: undefined }, SPELLS[spell.key]).ok ||
+        (SPELLS[spell.key].level === 0 ? spell.slotLevel !== undefined :
+          !combatSpellSlotLevels(character, SPELLS[spell.key]).includes(spell.slotLevel ?? (character.className === "warlock"
+            ? maxSpellLevelFor("warlock", character.level) : SPELLS[spell.key].level))))) ||
       (!damage && (!attacker.inspiration || attacker.inspiration.expiresRound <= combat.round)) || attacker.hp <= 0 ||
       !target || target.withdrawn || target.id === attacker.id || target.life?.status === "dead" ||
       (target.kind === "monster" && target.hp <= 0) || attack.total !== attack.natural + attack.modifier) return false;

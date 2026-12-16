@@ -455,7 +455,7 @@ export function buildTools(
       stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; retaliation?: true; missile?: ReturnType<typeof characterWeapon>;
       openHand?: OpenHandTechnique; quiveringPalm?: true;
       inspiration?: { id: string; spend: boolean } };
-    spellAttack?: { interactive: boolean; damageId?: string };
+    spellAttack?: { interactive: boolean; damageId?: string; inspiredRoll?: D20Result };
     defendedAttack?: { attack: D20Result; uncannyDodge: boolean };
     missileCast?: HeroMissilesCast;
     counteredCast?: "continue" | "interrupted";
@@ -2219,7 +2219,8 @@ export function buildTools(
              ? ` Spent a level ${slotUsed} slot (${slotsRemaining} remaining).`
               : "";
 
-         if (combat && !released && !options?.spellAttack?.damageId && !options?.defendedAttack && !options?.missileCast) {
+         const inspiredRoll = options?.spellAttack?.inspiredRoll;
+         if (combat && !released && !inspiredRoll && !options?.spellAttack?.damageId && !options?.defendedAttack && !options?.missileCast) {
            const source = currentCombatant(combat)!;
            const grouped = spell.key === "eldritch_blast" || spell.key === "scorching_ray" || spell.key === "magic_missile";
            const hurlingStoredFlame = spell.key === "produce_flame" && source.produceFlameExpiresRound !== undefined;
@@ -2268,7 +2269,7 @@ export function buildTools(
            return finish(`${caster.name} casts Prismatic Spray. ${result.targets.map(({ summary }) => summary).join(" ")}${slotNote}`,
              { spell: spell.key, slotLevel: slotUsed, zoneId, targets: result.targets }, result.state);
          }
-           if (combat && spellcaster && target && !options?.spellAttack?.damageId && !options?.defendedAttack) {
+           if (combat && spellcaster && target && !inspiredRoll && !options?.spellAttack?.damageId && !options?.defendedAttack) {
             const source = spellcaster;
            const recipient = findCombatant(target)!;
            if (globeBlocks(combat, source.zoneId, recipient.zoneId, spell.level)) {
@@ -2814,11 +2815,19 @@ export function buildTools(
           const distance = current && defender && combat ? encounterEffectDistance(combat, current, defender) : null;
            const finishing = options?.spellAttack?.damageId;
             const defended = options?.defendedAttack;
-            const rolled = defended?.attack ?? ((finishing && combat?.turn?.pendingAttack?.attack) || rollD20(bonus + spellRollModifier(attackState, current, ctx.rng),
+            const rolled = defended?.attack ?? inspiredRoll ?? ((finishing && combat?.turn?.pendingAttack?.attack) || rollD20(bonus + spellRollModifier(attackState, current, ctx.rng),
              combatAttackMode(current, defender, advantage || downedHero,
                Boolean(current && combat && spell.attackType === "ranged" && rangedAttackThreatened(combat, current)),
                 distance ?? spellRangeFeet(spell), attackState ?? undefined),
                 ctx.rng, undefined, hasHalflingLuck(caster.lineage)));
+           if (combat && active?.inspiration && active.inspiration.expiresRound > combat.round && options?.spellAttack?.interactive &&
+             !inspiredRoll && !defended && !finishing && !released && !wishDuplicate && !spell.group) {
+             ctx.saveCombat({ ...combat, turn: { ...combatTurn(combat), pendingAttack: {
+               id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel: slotUsed || undefined },
+             } } });
+             return ok(`${caster.name} rolls ${rolled.total} for ${spell.name}. Choose whether to spend Bardic Inspiration.`,
+               { spell: spell.key, pendingInspiration: true, attack: rolled });
+           }
            const parry = combat && current && defender && spell.attackType === "melee" && !finishing
              ? monsterParryBonus(combat, defender, current, rolled, targetArmor) : 0;
             const ac = targetArmor + parry;
@@ -2852,7 +2861,7 @@ export function buildTools(
            const criticalOnHit = conditionCriticalOnHit(defender, distance ?? spellRangeFeet(spell) ?? Infinity);
              if (combat && defender && options?.spellAttack?.interactive && !wishDuplicate && !finishing && attackHits(rolled, ac)) {
              ctx.saveCombat({ ...combat, turn: { ...combatTurn(combat), pendingAttack: {
-               id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel },
+               id: randomId(), targetId: target, attack: rolled, spell: { key: spell.key, slotLevel: slotUsed || undefined },
                 damage: { expression: damageExpression, critical: rolled.natural === 20 || criticalOnHit,
                   ...(defended?.uncannyDodge && { uncannyDodge: true }) },
              } } });

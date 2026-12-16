@@ -1344,7 +1344,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 });
 }
 
-async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian",
+async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric",
   setup: (combat: NonNullable<TableState["combat"]>) => void, xp = className === "monk" ? 225000 : 300,
   monster: "ogre" | "bandit" = "ogre") {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
@@ -1362,7 +1362,10 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   for (let remaining = xp; remaining > 0; remaining -= 100000) {
     await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: Math.min(remaining, 100000) } }));
   }
-  if (className !== "paladin" || xp >= 355000) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
+  if (className === "cleric") await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, {
+    headers: playerHeaders, data: { spells: ["guiding_bolt"] },
+  }));
+  else if (className !== "paladin" || xp >= 355000) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
     headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion" }[className] },
   }));
   await json(await request.post("/api/table/combat/start", {
@@ -1381,6 +1384,22 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
+
+test("a cleric can spend inspiration on a saved spell attack before rolling damage", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", combat => {
+    combat.combatants.find(actor => actor.kind === "pc")!.inspiration = { sides: 6, expiresRound: 100 };
+    combat.turn!.pendingAttack = { id: "inspired-bolt", spell: { key: "guiding_bolt", slotLevel: 1 },
+      targetId: combat.combatants.find(actor => actor.kind === "monster")!.id,
+      attack: { natural: 10, modifier: 5, total: 15, mode: "normal", discarded: null } };
+  });
+  await expect(page.getByText("Guiding Bolt roll: 15.")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Spend inspiration" }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.pendingAttack?.damage?.expression).toBe("4d6");
+  const attack = (await state()).combat!.turn!.pendingAttack!;
+  expect(attack.attack.natural).toBe(10);
+  expect(attack.attack.total).toBeGreaterThan(15);
+});
 
 test("a monk can reload after catching a missile and decline the ki attack", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "monk", combat => {

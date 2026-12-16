@@ -5991,8 +5991,9 @@ describe("structured combat", () => {
     assert.equal(random.mock.callCount(), beforePass);
   });
 
-  for (const attackKind of ["weapon", "spell"] as const) {
-    it(`saves a player ${attackKind} hit and applies Uncanny Dodge on the later damage roll`, async (t) => {
+  for (const variant of ["weapon", "spell", "inspired spell"] as const) {
+    const attackKind = variant === "weapon" ? "weapon" : "spell";
+    it(`saves a player ${variant} hit and applies Uncanny Dodge on the later damage roll`, async (t) => {
       const host = (await api("POST", "/api/campaigns", { body: { setting: "A training hall", tone: "heroic" } })).body as SessionResponse;
       await startSession(host.token);
       const join = async (name: string, className: "rogue" | "fighter" | "wizard") => {
@@ -6015,6 +6016,7 @@ describe("structured combat", () => {
       const initiative = [0.99, 0.5, 0];
       const combat = startCombat({ characters: [attacker.hero, defender.hero], monsters: [{ kind: "ogre", count: 1 }],
         rng: () => initiative.shift() ?? 0 });
+      if (variant === "inspired spell") combat.combatants[0].inspiration = { sides: 8, expiresRound: 101 };
       const { saveCombat } = await import("../src/db");
       saveCombat(host.state.campaign.id, combat);
       const dice = [0.9];
@@ -6029,6 +6031,13 @@ describe("structured combat", () => {
         ...(attackKind === "spell" ? { kind: "spell", spell: "fire_bolt" } : { kind: "attack" }), targetId: defender.hero.id,
       });
       assert.equal(rolled.status, 200, JSON.stringify(rolled.body));
+      if (variant === "inspired spell") {
+        const deciding = (await table(attacker.token)).combat!;
+        assert.equal(deciding.pendingReaction, undefined);
+        const choice = deciding.turn!.pendingAttack!;
+        assert.equal(choice.spell?.key, "fire_bolt");
+        assert.equal((await act({ kind: "finish-inspired-attack", id: choice.id, spend: false })).status, 200);
+      }
       const waiting = await table(defender.token);
       const pending = waiting.combat?.pendingReaction;
       assert.equal(pending?.kind, "uncanny-dodge");
@@ -6047,6 +6056,7 @@ describe("structured combat", () => {
       assert.equal((await dodge()).status, 409);
       const pendingDamage = (await table(attacker.token)).combat?.turn?.pendingAttack;
       assert.ok(pendingDamage?.damage?.uncannyDodge);
+      if (variant === "inspired spell") assert.equal((await table(attacker.token)).combat?.combatants[0].inspiration?.sides, 8);
       assert.deepEqual(pendingDamage.attack, pending.attack);
       const damageBackup = await api("GET", "/api/table/export", { token: host.token });
       const restoredDamage = await api("POST", "/api/campaigns/import", { body: damageBackup.body });
@@ -6107,6 +6117,53 @@ describe("structured combat", () => {
     };
     return { host, join, restore, react, reclaim };
   }
+
+  it("restores an inspired spell attack before adjudication and charges its upcast slot exactly once", async (t) => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { hero, token } = await join("Alba", "cleric", ["guiding_bolt"], 900);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => dice.shift() ?? 0 });
+    combat.combatants[0].inspiration = { sides: 6, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (owner: string, state: typeof combat, body: object) => api("POST", "/api/table/combat/actions", {
+      token: owner, body: { ...body, turnId: combatTurn(state).id },
+    });
+    const rolls = [0.2, 0.99];
+    const random = t.mock.method(Math, "random", () => rolls.shift() ?? 0);
+    assert.equal((await act(token, combat, { kind: "spell", spell: "guiding_bolt", slotLevel: 2, targetId: combat.combatants[1].id })).status, 200);
+    const pending = (await table(token)).combat!.turn!.pendingAttack!;
+    assert.deepEqual(pending.spell, { key: "guiding_bolt", slotLevel: 2 });
+    assert.equal(pending.damage, undefined);
+    assert.equal(random.mock.callCount(), 1);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Alba");
+    const saved = copy.state.combat!;
+    assert.deepEqual(saved.turn?.pendingAttack?.attack, pending.attack);
+    assert.equal(copy.state.characters[0].slotsUsed[1] ?? 0, 0);
+    const choice = { kind: "finish-inspired-attack", id: saved.turn!.pendingAttack!.id, spend: true };
+    assert.equal((await act(copy.token, saved, choice)).status, 403);
+    assert.equal((await act(owner, saved, choice)).status, 200);
+    assert.equal((await act(owner, saved, choice)).status, 409);
+    const hit = (await table(owner)).combat!;
+    const damage = hit.turn!.pendingAttack!;
+    assert.equal(damage.attack.natural, pending.attack.natural);
+    assert.equal(damage.attack.total, pending.attack.total + 6);
+    assert.equal(damage.damage?.expression, "5d6");
+    assert.equal(hit.combatants[0].inspiration, undefined);
+    const finish = { kind: "roll-attack-damage", id: damage.id };
+    assert.equal((await act(owner, hit, finish)).status, 200);
+    assert.equal((await act(owner, hit, finish)).status, 409);
+    assert.equal((await table(owner)).characters[0].slotsUsed[1], 1);
+    assert.equal(getCombat(copy.state.campaign.id)!.combatants[1].hp, combat.combatants[1].hp - 5);
+    assert.equal((await act(host.token, combat, { ...choice, id: pending.id, spend: false })).status, 200);
+    const missed = await table(token);
+    assert.equal(missed.combat?.turn?.pendingAttack, undefined);
+    assert.equal(missed.combat?.combatants[0].inspiration?.sides, 6);
+    assert.equal(missed.characters[0].slotsUsed[1], 1);
+    assert.equal(getCombat(host.state.campaign.id)!.combatants[1].hp, combat.combatants[1].hp);
+  });
 
   it("restores both Deflect Missiles decisions and spends ki only on the return attack", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
