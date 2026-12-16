@@ -31,7 +31,7 @@ export default function MartialTrainingPanel({ token, character, onError }: Prop
     <div className="level-up-choice">
       {canChooseHunter(character) && (
         <div>
-          <p className="small">Colossus Slayer adds 1d8 damage against a wounded creature once per turn. This permanent Hunter path includes Escape the Horde at level 7 and Evasion at level 15.</p>
+          <p className="small">Colossus Slayer adds 1d8 damage against a wounded creature once per turn. This permanent Hunter path includes Escape the Horde at level 7, Volley at level 11 and Evasion at level 15.</p>
           <button type="button" className="primary-button" disabled={saving}
             onClick={() => void choose({ kind: "archetype", archetype: "hunter" })}>Choose Hunter</button>
         </div>

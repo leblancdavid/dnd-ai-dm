@@ -693,6 +693,7 @@ export const PendingShieldReactionSchema = z.object({
   heroWeapon: z.object({
     thrown: z.literal(true).optional(),
     monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional(), frenzy: z.literal(true).optional(), interactive: z.boolean(),
+    volleyZoneId: z.string().min(1).max(80).optional(),
     criticalThreshold: z.number().int().min(18).max(20),
     readied: z.literal(true).optional(),
   }).optional(),
@@ -1657,12 +1658,17 @@ export const CombatTurnSchema = z.object({
   frenzyAttacked: z.literal(true).optional(),
   heroSneakAttackSpent: z.literal(true).optional(),
   colossusSlayers: z.array(z.string().min(1).max(200)).optional(),
+  volley: z.object({
+    zoneId: z.string().min(1).max(80), originId: z.string().min(1).max(80),
+    targetIds: z.array(z.string().min(1).max(200)).min(1),
+  }).optional(),
   lifeDivineStrikeSpent: z.literal(true).optional(),
   survivorRestored: z.number().int().positive().max(10).optional(),
   flurryReady: z.literal(true).optional(),
   flurryStrikes: z.union([z.literal(1), z.literal(2)]).optional(),
   proposal: CombatProposalSchema.optional(),
   pendingAttack: z.object({
+    volleyZoneId: z.string().min(1).max(80).optional(),
     thrown: z.literal(true).optional(),
     id: reactionId,
     targetId: z.string().min(1).max(200),
@@ -1690,6 +1696,7 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     ReadyPreparationSchema.extend({ kind: z.literal("ready-spell"), turnId: z.string().min(1),
       spell: ReadiedSpellKeySchema, slotLevel: z.number().int().min(1).max(9).optional() }),
   z.object({ kind: z.literal("attack"), turnId: z.string().min(1), targetId: combatTargetId,
+    volleyZoneId: z.string().min(1).max(80).optional(),
     thrown: z.literal(true).optional(),
     reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional(), frenzy: z.literal(true).optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),

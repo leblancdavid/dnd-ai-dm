@@ -7139,7 +7139,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       );
       const tools = buildTools(context, undefined, false, {
         weaponAttack: deciding && !pendingSpell ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
-           : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand, thrown: input.thrown, frenzy: input.frenzy }
+           : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand, thrown: input.thrown, frenzy: input.frenzy, volleyZoneId: input.volleyZoneId }
             : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike,
               openHand: input.openHand, quiveringPalm: input.quiveringPalm } : undefined,
         spellAttack: { interactive: true, inspiredRoll, ...(rollingDamage && { damageId: input.id }) },

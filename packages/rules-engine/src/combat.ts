@@ -38,7 +38,7 @@ import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { grantTemporaryHp } from "./spell-conditions";
 import type { OpenHandTechnique } from "@dnd/shared";
-import { isBerserker, isOpenHand } from "./martial";
+import { isBerserker, isHunter, isOpenHand } from "./martial";
 import { endRage } from "./exhaustion";
 import { hasCharmImmunity, hasFearImmunity, hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect, inPaladinAura } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
@@ -433,6 +433,33 @@ export function spendFrenzyAttack(turn: CombatTurn, character: Character, actor:
   }
   const spent = spendBonusAction(turn);
   return spent.ok ? { ok: true, turn: { ...spent.turn, frenzyAttacked: true } } : spent;
+}
+
+/** Volley replaces the Attack action. Resolve one shot at a time through normal weapon prompts. */
+export function spendVolleyShot(state: CombatState, hero: Character, target: Combatant, zoneId: string): ReturnType<typeof spendCombatAction> {
+  const actor = currentCombatant(state);
+  const turn = combatTurn(state);
+  const { layout } = state;
+  if (!actor?.zoneId || !layout || actor.id !== hero.id || actor.wildShape || !isHunter(hero, 11) ||
+      turn.pendingAttack || turn.slowed || !controlAllows(state, "volley")) {
+    return { ok: false, error: "Volley requires a level 11 Hunter on a map with an unrestricted action." };
+  }
+  const weapon = characterWeapon(hero, actor);
+  if (!weapon.ammunition || weapon.loading) return { ok: false, error: "Volley needs a ranged ammunition weapon without Loading." };
+  const previous = turn.volley;
+  if (previous && (previous.zoneId !== zoneId || previous.originId !== actor.zoneId)) {
+    return { ok: false, error: "Continue Volley from the original position and center." };
+  }
+  if (previous?.targetIds.includes(target.id)) return { ok: false, error: "Volley can target each creature only once." };
+  const range = weaponDistanceLimit(state, actor, weapon);
+  if (!target.zoneId || target.kind === actor.kind || !isCombatTarget(target) || !canTargetCombatant(state, actor, target) ||
+      zoneDistance(layout, actor.zoneId, zoneId, true) > range || zoneDistance(layout, zoneId, target.zoneId, true) > 10 ||
+      (encounterEffectDistance(state, actor, target) ?? Infinity) > range) {
+    return { ok: false, error: "Choose an enemy in range within 10 feet of the Volley center." };
+  }
+  const spent = previous ? { ok: true as const, turn } : spendCombatAction(turn);
+  if (!spent.ok) return spent;
+  return { ok: true, turn: { ...spent.turn, volley: { zoneId, originId: actor.zoneId, targetIds: [...(previous?.targetIds ?? []), target.id] } } };
 }
 
 export function spendWeaponAttack(

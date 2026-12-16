@@ -99,6 +99,7 @@ import {
   huntersMarkTargets,
   hasTimedCombatEffect,
   spendWeaponAttack,
+  spendVolleyShot, isHunter,
   ammunitionStatus,
   stabilizationTargets,
   potionRecipients,
@@ -260,6 +261,7 @@ export default function CombatActionsPanel({
   };
   const actionErrorNotice = actionError && <p className="combat-action-error form-error" role="alert">{actionError}</p>;
   const [choice, setChoice] = useState("attack");
+  const [volleyChoice, setVolleyChoice] = useState<{ turnId: string; zoneId: string }>();
   const [showWeapons, setShowWeapons] = useState(false);
   const [sneakTurn, setSneakTurn] = useState<string>();
   const [relentless, setRelentless] = useState(true);
@@ -409,7 +411,7 @@ export default function CombatActionsPanel({
    const areaZones = origin && areaSpell?.areaEffect
      ? shape?.kind === "wall" ? selectedZones : spellAreaZoneIds(combat, origin.id, areaSpell, slotLevel) : [];
   const showAreaZones = areaZones.length > 0 && areaSpell?.resolution === "ward" && areaSpell.key !== "grease";
-   const budget = frenzy && frenzyBudget ? frenzyBudget : choice === "attack" || monkStrike || offhand || shove || grapple
+   const normalBudget = frenzy && frenzyBudget ? frenzyBudget : choice === "attack" || monkStrike || offhand || shove || grapple
      ? spendWeaponAttack(shove || grapple ? { ...turn, hasted: undefined } : turn, character, monkStrike, offhand) : spendCombatAction(turn, spell);
   const actionAvailable = spendCombatAction(turn).ok && turn.control?.kind !== "curse";
   const readyDisabled = disabled || !actionAvailable || Boolean(combat.timeStop);
@@ -464,6 +466,12 @@ export default function CombatActionsPanel({
     : offhand ? offhandWeapon : monkStrike ? characterWeapon(character, actor ?? undefined, true) : equippedWeapon;
   const monsterGrapple = actor?.grapple && "escapeDc" in actor.grapple ? actor.grapple : undefined;
   const ammo = choice === "attack" ? ammunitionStatus(character, weapon, Boolean(heldTarget)) : undefined;
+  const volleyAvailable = !planning && choice === "attack" && isHunter(character, 11) && weapon.ammunition && !weapon.loading && !turn.slowed;
+  const volleyCenters = useMemo(() => volleyAvailable ? combat.layout?.zones.filter(zone =>
+    combat.combatants.some(candidate => candidate.kind === "monster" && spendVolleyShot(combat, character, candidate, zone.id).ok)) ?? [] : [],
+    [volleyAvailable, combat, character]);
+  const volleyZoneId = volleyAvailable && volleyChoice?.turnId === turn.id ? volleyChoice.zoneId || undefined
+    : volleyAvailable && turn.volley && volleyCenters.length ? turn.volley.zoneId : undefined;
   const handsBlocked = Boolean(ammo?.error || (choice === "attack" && weapon.twoHanded && heldTarget));
    const canBeReckless = !offhand && character.className === "barbarian" && character.level >= 2 && weapon.ability === "str" && !weapon.range;
   const bonusHide = bonusHideFeature(character);
@@ -489,11 +497,12 @@ export default function CombatActionsPanel({
     const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
       : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
       : help && actor ? nearbyEnemies(combat, actor) : combatActionTargets(combat, spell);
-    return targets.filter(({ id }) => spell?.key !== "produce_flame" || combat.layout || id !== actor?.id).map((candidate) => {
+    return targets.filter(candidate => volleyZoneId ? spendVolleyShot(combat, character, candidate, volleyZoneId).ok :
+      spell?.key !== "produce_flame" || combat.layout || candidate.id !== actor?.id).map((candidate) => {
       const distance = actor ? encounterEffectDistance(combat, actor, candidate) : null;
       return { candidate, distance, inRange: Boolean(areaSpell) || distance === null || (range !== null && distance <= range) };
     });
-  }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, help, range, shove, spell, stabilize]);
+  }, [actor, allies, areaSpell, areaTargets, character, combat, grapple, groupSpell, help, range, shove, spell, stabilize, volleyZoneId]);
   const blockedTargets = usesTargetForm && actor && !areaSpell && !selfSpell && !stabilize && !help && !shove && !grapple
     ? combat.combatants.flatMap((candidate) => {
       if (candidate.id === actor.id || (!spell && candidate.kind === actor.kind) || !isCombatTarget(candidate)) return [];
@@ -515,6 +524,8 @@ export default function CombatActionsPanel({
     : undefined;
    const defaultTarget = eligibleTarget(selectionId) ?? (planning || (hasPlan && selectionId) ? undefined : nearestEnemy);
   const target = selfSpell ? eligibleTarget(actor?.id) : defaultTarget;
+  const budget = volleyZoneId ? target ? spendVolleyShot(combat, character, target, volleyZoneId)
+    : { ok: false as const, error: "No eligible Volley target remains at this center." } : normalBudget;
   const arcanum = spell && mysticArcanumStatus(character, spell);
    const groupLimit = groupSpell ? spellTargetCount(groupSpell, character.level, slotLevel ?? groupSpell.level) : 0;
     const groupCount = groupSpell?.key === "beacon_of_hope" || groupSpell?.key === "holy_aura" || groupSpell?.key === "compulsion"
@@ -719,7 +730,7 @@ export default function CombatActionsPanel({
           greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&
             restorationComponents && { componentsConfirmed: true }),
           ...(spell.key === "enlarge_reduce" && { sizeChange }), control: controlCast?.kind === spell.key ? controlCast : undefined }
-       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown,
+       : { kind: "attack", turnId: turn.id, targetId: target.id, monkStrike, thrown, volleyZoneId,
          frenzy: frenzy ? true : undefined, offhand: offhand ? true : undefined,
          reckless: reckless && canBeReckless && !turn.weaponAttacks && !turn.frenzyAttacked });
   };
@@ -828,9 +839,9 @@ export default function CombatActionsPanel({
       {turn.control?.kind === "curse" && <p className="small">Bestow Curse: you lose your action this turn. You can still move.</p>}
       <SummonCombatPanel character={character} combat={combat} disabled={disabled || Boolean(turn.control?.kind === "curse")} onAction={onAction} />
       <dl className="combat-turn-budget" aria-label="Turn budget" aria-live="polite" aria-atomic="true">
-        <div data-spent={Boolean(turn.action && attacksLeft <= 0)}>
+        <div data-spent={Boolean(turn.action && attacksLeft <= 0 && !(turn.volley && volleyCenters.length))}>
           <dt>Action</dt>
-          <dd>{actionStatus(turn.action, attacksLeft)}</dd>
+          <dd>{turn.volley && volleyCenters.length ? "Volley in progress" : actionStatus(turn.action, attacksLeft)}</dd>
         </div>
         <div data-spent={Boolean(bonusUsed && turn.flurryStrikes !== 1)}>
           <dt>Bonus action</dt>
@@ -897,6 +908,21 @@ export default function CombatActionsPanel({
           onConvert={(conversion) => onAction({ kind: "flexible-casting", turnId: turn.id, conversion })} />
       )}
       {category !== "Spells" && category !== "Class abilities" && (!bonusCategory || bonusHide) && guidanceChoice}
+        {category === "Attacks" && volleyAvailable && (volleyCenters.length > 0 || turn.volley || volleyZoneId) && (
+          <div className="combat-action-fields">
+            <label className="field">
+              <span>Hunter Multiattack</span>
+              <select value={volleyZoneId ?? ""} disabled={disabled}
+                onChange={event => setVolleyChoice({ turnId: turn.id, zoneId: event.target.value })}>
+                <option value="">Normal attack</option>
+                {volleyCenters.map(zone => <option key={zone.id} value={zone.id}>Volley · {zone.name}</option>)}
+                {volleyZoneId && !volleyCenters.length && <option value={volleyZoneId}>Volley · no targets left</option>}
+              </select>
+            </label>
+            <p className="small">Volley replaces the Attack action. Roll once per enemy within 10 ft of the center, spending one projectile per shot.</p>
+            {turn.volley && <p className="small">Volley targets attacked: {turn.volley.targetIds.length}</p>}
+          </div>
+        )}
         {category === "Attacks" && actor && !actor.wildShape && supplies.equipment?.startingKit &&
           <details className="combat-action-fields" onToggle={event => setShowWeapons(event.currentTarget.open)}>
             <summary>Change weapons · {turn.objectInteractionUsed ? "free interaction used" : "free interaction available"}</summary>

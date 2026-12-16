@@ -118,7 +118,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   saveReroll, indomitableUses, isOpenHand,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
-  isBerserker, isDevotion, isThief, isHunter, domainSpellsFor, canRetaliate, spendFrenzyAttack,
+  isBerserker, isDevotion, isThief, isHunter, spendVolleyShot, domainSpellsFor, canRetaliate, spendFrenzyAttack,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
@@ -379,6 +379,16 @@ function hasValidLinks(archive: Archive): boolean {
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
   if (archive.play?.session.status === "lobby" && (combat || messages.length > 0)) return false;
   if (combat?.active) {
+    const volley = combat.turn?.volley;
+    if (volley) {
+      const actor = combat.combatants[combat.turnIndex];
+      const hero = actor && charactersById.get(actor.id);
+      if (!hero || !isHunter(hero, 11) || combat.turn?.action !== "other" || combat.turn.weaponAttacks ||
+          !combat.layout?.zones.some(zone => zone.id === volley.zoneId) ||
+          !combat.layout.zones.some(zone => zone.id === volley.originId) ||
+          new Set(volley.targetIds).size !== volley.targetIds.length ||
+          volley.targetIds.some(id => !combat.combatants.some(entry => entry.kind === "monster" && entry.id === id))) return false;
+    }
     const slayers = combat.turn?.colossusSlayers ?? [];
     if (new Set(slayers).size !== slayers.length || slayers.some(id => {
       const hero = charactersById.get(id);
@@ -1244,6 +1254,7 @@ function hasValidLinks(archive: Archive): boolean {
           reaction.ranged || reaction.meleeOption !== undefined) return false;
          if (heroWeapon?.thrown && (heroWeapon.monkStrike || attacker.wildShape ||
            !(heroWeapon.offhand ? attacker.thrownOffhand : attacker.thrownMain))) return false;
+         if (heroWeapon?.volleyZoneId) return false; // Player defenses cannot be triggered by an enemy-only Volley.
          if (heroWeapon?.frenzy ? heroWeapon.readied || heroWeapon.thrown || heroWeapon.offhand || heroWeapon.monkStrike ||
            !spendFrenzyAttack(combatTurn(combat), character, attacker, combat.round).ok
            : heroWeapon?.readied ? !canReact(attacker) || attacker.readiedAttack || heroWeapon.monkStrike || heroWeapon.offhand || heroWeapon.interactive
@@ -1370,14 +1381,16 @@ function hasValidLinks(archive: Archive): boolean {
     if (!hero || !isBerserker(hero) || !turn.bonusActionUsed) return false;
   }
   if (combat?.turn?.pendingAttack) {
-    const { targetId, attack, spell, damage, monkStrike, offhand, frenzy } = combat.turn.pendingAttack;
+    const { targetId, attack, spell, damage, monkStrike, offhand, frenzy, volleyZoneId } = combat.turn.pendingAttack;
     const attacker = combat.combatants[combat.turnIndex];
     const target = combat.combatants.find(({ id }) => id === targetId);
     const character = attacker && charactersById.get(attacker.id);
     if (!combat.active || reaction || attacker?.kind !== "pc" || !character ||
       (combat.turn.pendingAttack.thrown && (spell || monkStrike || attacker.wildShape ||
         !(offhand ? attacker.thrownOffhand : attacker.thrownMain))) ||
-      (frenzy ? spell || monkStrike || offhand || combat.turn.pendingAttack.thrown ||
+      (volleyZoneId ? spell || monkStrike || offhand || frenzy || combat.turn.pendingAttack.thrown || !target ||
+        !spendVolleyShot({ ...combat, turn: { ...combat.turn, pendingAttack: undefined } }, character, target, volleyZoneId).ok
+        : frenzy ? spell || monkStrike || offhand || combat.turn.pendingAttack.thrown ||
         !spendFrenzyAttack({ ...combat.turn, pendingAttack: undefined }, character, attacker, combat.round).ok
         : !spell && !spendWeaponAttack({ ...combat.turn, pendingAttack: undefined }, character, monkStrike, offhand).ok) ||
       (spell && (monkStrike || offhand || SPELLS[spell.key].resolution !== "attack" || Boolean(SPELLS[spell.key].group) ||
@@ -1684,6 +1697,8 @@ export function importCampaign(input: unknown) {
            control: control?.kind === "command" ? { ...control, sourceId: combatantIds.get(control.sourceId)! } :
              control?.kind === "confusion" && control.targetId ? { ...control, targetId: combatantIds.get(control.targetId)! } : control,
            colossusSlayers: archive.combat.turn.colossusSlayers?.map(id => combatantIds.get(id)!),
+           ...(archive.combat.turn.volley && { volley: { ...archive.combat.turn.volley,
+             targetIds: archive.combat.turn.volley.targetIds.map(id => combatantIds.get(id)!) } }),
            ...(archive.combat.turn.opportunityPassed && {
              opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
            }),

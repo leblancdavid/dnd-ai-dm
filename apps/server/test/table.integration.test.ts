@@ -7478,6 +7478,45 @@ describe("structured combat", () => {
     assert.equal(rolls.length, 0);
   });
 
+  it("restores a Volley hit after a miss without changing centers, repeating a target or spending another arrow", async t => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { hero, token } = await join("Ash", "ranger", [], 85000);
+    const trained = await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "hunter" },
+    });
+    const initiative = [0.99, 0.5, 0.3, 0];
+    const combat = startCombat({ characters: [trained.body as Character], monsters: [{ kind: "ogre", count: 3 }],
+      layout: encounterLayout("barricaded-approach"), rng: () => initiative.shift()! });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const rolls = [0, 0.8, 0.5, 0];
+    t.mock.method(Math, "random", () => { assert.ok(rolls.length, "unexpected roll"); return rolls.shift()!; });
+    const shoot = (owner: string, state: CombatState, index: number, volleyZoneId?: string) =>
+      api("POST", "/api/table/combat/actions", { token: owner, body: { kind: "attack", turnId: combatTurn(state).id,
+        targetId: state.combatants[index].id, volleyZoneId } });
+    assert.equal((await shoot(token, combat, 1, "exit")).status, 409);
+    assert.equal((await shoot(token, combat, 1, "enemy")).status, 200);
+    assert.equal((await shoot(token, combat, 1, "enemy")).status, 409);
+    assert.equal((await shoot(token, combat, 2)).status, 409);
+    assert.equal((await shoot(token, combat, 2, "enemy")).status, 200);
+    const copy = await restore();
+    const saved = copy.state.combat!;
+    const owner = await reclaim(copy, "Ash");
+    assert.deepEqual(saved.turn?.volley?.targetIds, [saved.combatants[1].id]);
+    assert.equal(saved.turn?.pendingAttack?.volleyZoneId, "enemy");
+    const damage = () => api("POST", "/api/table/combat/actions", { token: owner, body: {
+      kind: "roll-attack-damage", turnId: combatTurn(saved).id, id: saved.turn!.pendingAttack!.id } });
+    assert.equal((await damage()).status, 200);
+    assert.equal((await damage()).status, 409);
+    assert.equal((await shoot(owner, saved, 2, "enemy")).status, 409);
+    assert.equal((await shoot(owner, saved, 3, "middle")).status, 409);
+    assert.equal((await shoot(owner, saved, 3, "enemy")).status, 200);
+    const after = await table(owner);
+    assert.equal(after.characters[0].supplies?.fired?.arrow, 3);
+    assert.equal(after.combat?.turn?.volley?.targetIds.length, 3);
+    assert.equal(rolls.length, 0);
+  });
+
   it("doubles Colossus Slayer on a critical against a wounded target and preserves the limit across a restored Extra Attack", async t => {
     const { host, join, restore, reclaim } = await reactionTable();
     const { hero, token } = await join("Ash", "ranger", [], 6500);

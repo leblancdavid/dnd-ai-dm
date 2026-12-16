@@ -250,6 +250,7 @@ import {
   validateEncounterSurprise,
   spendCombatAction,
   spendWeaponAttack,
+  spendVolleyShot,
   spendKi,
   kiRemaining,
   stunningStrikeDC,
@@ -454,7 +455,7 @@ export function buildTools(
     freePlayCasterIds?: readonly string[];
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
-    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true; frenzy?: true;
+    weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true; frenzy?: true; volleyZoneId?: string;
       stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; retaliation?: true; missile?: ReturnType<typeof characterWeapon>;
       openHand?: OpenHandTechnique; quiveringPalm?: true;
       inspiration?: { id: string; spend: boolean } };
@@ -1137,7 +1138,12 @@ export function buildTools(
           }
          if (offhand && (opportunity || attacker.wildShape)) return fail("This attack cannot use an offhand weapon.");
           const budget = inspirationChoice || finishingDamage ? { ...turn, pendingAttack: undefined } : turn;
-          const spent = reactionAttack ? { ok: true as const, turn } : frenzy
+          const volleyZoneId = inspirationChoice || finishingDamage ? pending?.volleyZoneId : options?.weaponAttack?.volleyZoneId;
+          if (volleyZoneId && (reactionAttack || monkStrike || offhand || frenzy || pending?.thrown || options?.weaponAttack?.thrown)) {
+            return fail("Volley requires a main-hand ranged attack.");
+          }
+          const spent = volleyZoneId ? spendVolleyShot({ ...combat, turn: budget }, character, target, volleyZoneId)
+            : reactionAttack ? { ok: true as const, turn } : frenzy
             ? spendFrenzyAttack(budget, character, attacker, combat.round) : spendWeaponAttack(budget, character, monkStrike, offhand);
          if (!spent.ok) return fail(spent.error);
            const focusedMelee = !reactionAttack && turn.control?.kind === "confusion" && turn.control.roll < 9;
@@ -1250,7 +1256,7 @@ export function buildTools(
          if (!reactionAttack && !pending && !defended && attacking.inspiration) {
           ctx.saveCombat({
             ...combat,
-             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand, thrown, frenzy } },
+             turn: { ...turn, pendingAttack: { id: randomId(), targetId, attack: rolled, monkStrike, offhand, thrown, frenzy, volleyZoneId } },
              combatants: combat.combatants.map((candidate) => candidate.id === attacking.id ? breakSanctuary(clearMockery(attacking)) : candidate),
           });
           return ok(`${attacker.name} rolls ${rolled.total}. Choose whether to spend Bardic Inspiration before resolving the attack.`, { pendingInspiration: true, attack: rolled });
@@ -1271,7 +1277,7 @@ export function buildTools(
                ? { ...breakSanctuary(clearMockery(attacking)), ...(inspiration && { inspiration: undefined }) } : candidate),
            };
            const defense = offerAttackReaction(ready, attacking, target, attackRoll, offerDefense,
-             { heroWeapon: { interactive: Boolean(interactive), monkStrike, offhand, thrown, frenzy, criticalThreshold, readied } }, criticalThreshold);
+             { heroWeapon: { interactive: Boolean(interactive), monkStrike, offhand, thrown, frenzy, volleyZoneId, criticalThreshold, readied } }, criticalThreshold);
            if (defense) {
              ctx.saveCombat(defense.state);
              return ok(defense.log!, { attack: attackRoll, pendingDefense: true, ...(inspiration && { inspiration }) });
@@ -1312,7 +1318,7 @@ export function buildTools(
           ctx.saveCombat({
             ...combat,
             turn: { ...turn, pendingAttack: {
-               id: randomId(), targetId, attack: attackRoll, monkStrike, offhand, thrown, frenzy,
+               id: randomId(), targetId, attack: attackRoll, monkStrike, offhand, thrown, frenzy, volleyZoneId,
                 damage: { expression: damage, critical: naturalCritical || criticalOnHit, sneakDice: dice,
                   ...(defended?.uncannyDodge && { uncannyDodge: true }) },
             } },
@@ -1333,7 +1339,7 @@ export function buildTools(
         if (kiCost && !monk) return fail("Not enough ki points are available.");
          const outcome = resolveRolledAttack(attackRoll, ac, damage, ctx.rng, criticalOnHit,
            { criticalThreshold, rerollWeaponDice: weapon.rerollWeaponDice });
-         const label = frenzy ? " (Frenzy)" : offhand ? " (offhand)" : flurry ? " (Flurry of Blows)"
+         const label = volleyZoneId ? " (Volley)" : frenzy ? " (Frenzy)" : offhand ? " (offhand)" : flurry ? " (Flurry of Blows)"
            : monkStrike === "martial-arts" ? " (Martial Arts)" : reason ? ` (${reason})` : "";
         const cleared = consumeAttackAdvantages(combat, attacker, target);
         const afterAttack = parry ? { ...cleared, reactionSpent: true } : cleared;

@@ -71,6 +71,7 @@ import {
   canDualWield,
   changeCombatWeapon,
   canSupremeSneak,
+  spendVolleyShot,
   startingTraining,
   damageHero,
   encounterLayout,
@@ -5459,6 +5460,36 @@ describe("surprise", () => {
       rng: seq(0.9, 0.1, 0),
     });
     expect(resolveAmbush(mixed, [character], "monsters", seq(0))?.defenders[0].surprised).toBe(false);
+  });
+
+  it("limits Volley by level, weapon, terrain, control and the regular action even under Haste", () => {
+    const hunter = { ...character, ...createCharacterDraft({ name: "Ash", className: "ranger", ancestry: "Human", level: 11 }),
+      martialTraining: { styles: [], archetype: "hunter" as const } };
+    const state = startCombat({ characters: [hunter], monsters: [{ kind: "ogre", count: 2 }],
+      layout: encounterLayout("close-quarters"), rng: seq(0.99, 0.4, 0) });
+    const [actor, first, second] = state.combatants;
+    actor.conditions.push("hasted");
+    const turn = combatTurn(state);
+    expect(spendVolleyShot(state, { ...hunter, level: 10 }, first, "party").ok).toBe(false);
+    expect(spendVolleyShot(state, { ...hunter, martialTraining: undefined }, first, "party").ok).toBe(false);
+    actor.conditions.push("slowed");
+    expect(spendVolleyShot(state, hunter, first, "party").ok).toBe(false);
+    actor.conditions.pop();
+    expect(spendVolleyShot({ ...state, turn: { ...turn, action: "other" } }, hunter, first, "party").ok).toBe(false);
+    const loaded = { ...hunter, supplies: { ...hunter.supplies!, equipment: { ...hunter.supplies!.equipment!, weapon: "crossbow_light" as const } } };
+    expect(spendVolleyShot(state, loaded, first, "party").ok).toBe(false);
+    const start = spendVolleyShot({ ...state, turn }, hunter, first, "party");
+    if (!start.ok) throw Error(start.error);
+    expect(start.turn.action).toBe("other");
+    expect(start.turn.hasteActionUsed).toBeFalsy();
+    const next = { ...state, turn: start.turn };
+    expect(spendVolleyShot(next, hunter, second, "middle").ok).toBe(false);
+    expect(spendVolleyShot(next, hunter, second, "party").ok).toBe(true);
+    actor.zoneId = "middle";
+    expect(spendVolleyShot(next, hunter, second, "party").ok).toBe(false);
+    actor.zoneId = "party";
+    state.layout!.paths.find(p => p.to === "enemy")!.blocksLineOfEffect = true;
+    expect(spendVolleyShot(next, hunter, second, "party").ok).toBe(false);
   });
 
   it("gives Hunters Escape the Horde only on opportunity attacks and Evasion at 15", () => {
