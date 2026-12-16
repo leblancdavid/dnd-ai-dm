@@ -81,7 +81,9 @@ export function resolveControlCast(state: CombatState, caster: Character, spell:
       const attack = rollD20((spellAttackBonus(caster, spell) ?? 0) + spellRollModifier(state, source, rng),
         combatAttackMode(source, target, false, false, encounterEffectDistance(state, source, target), state), rng, undefined, hasHalflingLuck(caster.lineage));
       if (!attackHits(attack, combatArmorClass(state, target, source))) return result("avoids the diseased touch.", { attack });
-      if (stats?.creatureType === "construct" || stats?.creatureType === "undead") return result("is unaffected by the disease.", { attack });
+      if (target.divineHealth || target.purityOfBody || stats?.creatureType === "construct" || stats?.creatureType === "undead") {
+        return result("is unaffected by the disease.", { attack });
+      }
       effect("diseased", { disease: choice.disease, dc, saveModifier: modifier(target, "con"),
         progress: { failures: 0, successes: 0 }, expiresRound: state.round + 100_800 });
       return result(`contracts ${choice.disease}.`, { attack });

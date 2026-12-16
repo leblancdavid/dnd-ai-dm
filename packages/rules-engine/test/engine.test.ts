@@ -102,6 +102,7 @@ import {
   huntersMarkTargets,
   mirrorImageTarget,
   resolveHarm,
+  resolveControlCast, cureWithLayOnHands,
   spendBonusAction,
   spendHasteAction,
   venomSleepTargets,
@@ -556,6 +557,31 @@ describe("combat spell effects", () => {
     expect(redirected.state.combatants[0].mirrorImage?.duplicates).toBe(2);
     expect(redirected.state.combatants[0].hp).toBe(hero.hp);
     expect(resolveCombatDamage(target, 1, false, seq(0), "fire", next).target.mirrorImage?.duplicates).toBe(3);
+  });
+
+  it("grants disease immunity at paladin level 3 without preventing poison or Harm's initial damage", () => {
+    const cleric: Character = { ...character, className: "cleric", level: 9 };
+    for (const level of [2, 3]) {
+      const paladin: Character = { ...character, id: "paladin", className: "paladin", level };
+      const state = startCombat({ characters: [cleric, paladin], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0.5, 0) });
+      const target = state.combatants[1];
+      target.persistentPoison = true;
+      const cast = resolveControlCast(state, cleric, SPELLS.contagion, 5, [target], () => 0,
+        { kind: "contagion", disease: "blinding sickness" }, seq(0.99));
+      if (!cast.ok) throw Error(cast.error);
+      const affected = cast.state.combatants[1];
+      expect(combatConditions(affected)).toContain("poisoned");
+      expect(combatConditions(affected).includes("blinded")).toBe(level === 2);
+      const hit = resolveHarm(state, target, 3, true, seq(0));
+      expect(hit.target.hp).toBe(9);
+      expect(hit.target.maxHp).toBe(level === 2 ? 9 : 12);
+      if (level === 2) {
+        const cure = cureWithLayOnHands(cast.state, paladin, affected, affected, ["spell:0:contagion"]);
+        if (!cure.ok) throw Error(cure.error);
+        expect(combatConditions(cure.target)).toEqual(["poisoned"]);
+        expect(cure.caster.supplies?.layOnHandsSpent).toBe(5);
+      }
+    }
   });
 
   it("preserves banished creatures and caps Harm without removing temporary hit points twice", () => {

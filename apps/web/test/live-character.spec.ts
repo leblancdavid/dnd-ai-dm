@@ -1,4 +1,4 @@
-import { expect, test, type APIResponse, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type APIResponse, type Page } from "@playwright/test";
 import { STORY_PAGE_SIZE, campaignProgress } from "@dnd/shared";
 import type { CampaignPlay, Character, SessionResponse, TableState } from "@dnd/shared";
 
@@ -1250,23 +1250,24 @@ test("a monk chooses Way of the Open Hand and retains the tradition after reload
   await expect(choose).toHaveCount(0);
 });
 
-test("a monk pays for Quivering Palm on a saved hit and can dismiss it after reload", async ({ page, request }) => {
+async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin",
+  setup: (combat: NonNullable<TableState["combat"]>) => void) {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
-  const monk = await json<SessionResponse>(await request.post("/api/join", {
+  const player = await json<SessionResponse>(await request.post("/api/join", {
     data: { code: host.state.campaign.joinCode, name: "Ada" },
   }));
   const headers = { authorization: `Bearer ${host.token}` };
-  const playerHeaders = { authorization: `Bearer ${monk.token}` };
+  const playerHeaders = { authorization: `Bearer ${player.token}` };
   const hero = await json<Character>(await request.post("/api/table/characters", {
-    headers: playerHeaders, data: { name: "Ada", className: "monk", ancestry: "Human" },
+    headers: playerHeaders, data: { name: "Ada", className, ancestry: "Human" },
   }));
   await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
-  for (const amount of [100000, 100000, 25000]) {
+  for (const amount of className === "monk" ? [100000, 100000, 25000] : [300]) {
     await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount } }));
   }
-  await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
+  if (className === "monk") await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
     headers: playerHeaders, data: { kind: "archetype", archetype: "open_hand" },
   }));
   await json(await request.post("/api/table/combat/start", {
@@ -1274,11 +1275,7 @@ test("a monk pays for Quivering Palm on a saved hit and can dismiss it after rel
   }));
   await expect.poll(async () => (await json<TableState>(await request.get("/api/table", { headers }))).turn.activeCombatantId).toBe(hero.id);
   const backup = await json<{ combat: NonNullable<TableState["combat"]> }>(await request.get("/api/table/export", { headers }));
-  backup.combat.turn!.pendingAttack = {
-    id: "saved-hit", targetId: backup.combat.combatants.find(({ kind }) => kind === "monster")!.id,
-    attack: { natural: 18, discarded: null, modifier: 9, total: 27, mode: "normal" },
-    monkStrike: "unarmed", damage: { expression: "1d10+3", critical: false },
-  };
+  setup(backup.combat);
   const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", { data: backup }));
   const restoredHeaders = { authorization: `Bearer ${restored.token}` };
   const { seats } = await json<{ seats: { playerId: string; seatCode: string }[] }>(await request.get("/api/table/seats", { headers: restoredHeaders }));
@@ -1287,9 +1284,33 @@ test("a monk pays for Quivering Palm on a saved hit and can dismiss it after rel
     data: { code: restored.state.campaign.joinCode, name: "Ada", seatCode: seat.seatCode },
   }));
   await openTable(page, owner);
+  return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
+}
+
+test("a paladin cures two conditions at full HP with one Lay on Hands action", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", combat => {
+    combat.combatants.find(actor => actor.kind === "pc")!.conditions.push("diseased", "poisoned");
+  });
+  await page.getByRole("button", { name: "All actions", exact: true }).click();
+  await page.getByRole("button", { name: "Class abilities", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Poison", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Disease", exact: true }).check();
+  await page.getByRole("button", { name: "Cure with Lay on Hands (10 points)" }).click();
+  await expect.poll(async () => (await state()).characters[0].supplies?.layOnHandsSpent).toBe(10);
+  await page.reload();
+  expect((await state()).combat?.combatants.find(actor => actor.kind === "pc")?.conditions).toEqual([]);
+});
+
+test("a monk pays for Quivering Palm on a saved hit and can dismiss it after reload", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "monk", combat => {
+    combat.turn!.pendingAttack = {
+      id: "saved-hit", targetId: combat.combatants.find(({ kind }) => kind === "monster")!.id,
+      attack: { natural: 18, discarded: null, modifier: 9, total: 27, mode: "normal" },
+      monkStrike: "unarmed", damage: { expression: "1d10+3", critical: false },
+    };
+  });
   await page.getByRole("checkbox", { name: /Quivering Palm/ }).check();
   await page.getByRole("button", { name: "Roll damage", exact: true }).click();
-  const state = () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
   await expect.poll(async () => (await state()).characters[0].supplies?.kiSpent).toBe(3);
   await page.reload();
   await page.getByRole("button", { name: "All actions", exact: true }).click();

@@ -1,7 +1,7 @@
 import { characterSupplies, type Character, type Combatant, type CombatState, type PartyScenes } from "@dnd/shared";
 import { abilityModifier, proficiencyBonus, type RollMode } from "./dice";
 import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
-import { combatConditions } from "./spell-conditions";
+import { combatConditions, removeHarmReduction } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
 import { isChampion } from "./martial";
@@ -77,6 +77,7 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     blindsense: className === "rogue" && level >= 14,
     elusive: className === "rogue" && level >= 18,
     purityOfBody: className === "monk" && level >= 10,
+    divineHealth: className === "paladin" && level >= 3,
     diamondSoulBonus: className === "monk" && level >= 14 ? proficiencyBonus(level) : 0,
     landsStride: className === "ranger" && level >= 8,
     feralSenses: className === "ranger" && level >= 18,
@@ -215,10 +216,55 @@ export function layOnHands(caster: Character, target: Character, points: number)
   return { ok: true as const, caster: caster.id === target.id ? healed : updated, target: healed };
 }
 
+function withinTouch(state: CombatState, source: Combatant, target: Combatant) {
+  const present = (actor: Combatant) => !actor.withdrawn && !actor.conditions.includes("blink ethereal") &&
+    !combatConditions(actor).includes("banished");
+  return target.kind === "pc" && present(source) && present(target) && lifeAtZero(target)?.status !== "dead" &&
+    (encounterEffectDistance(state, source, target) ?? 0) <= 5;
+}
+
 export function layOnHandsTargets(state: CombatState, source: Combatant): Combatant[] {
-  return state.combatants.filter((target) => target.kind === "pc" && !target.withdrawn &&
-    target.hp < target.maxHp && lifeAtZero(target)?.status !== "dead" &&
-    (encounterEffectDistance(state, source, target) ?? 0) <= 5);
+  return state.combatants.filter((target) => target.hp < target.maxHp && withinTouch(state, source, target));
+}
+
+export function layOnHandsCures(state: CombatState, source: Combatant, target: Combatant) {
+  const options: { id: string; label: string; apply: (actor: Combatant) => Combatant }[] = [];
+  if (!withinTouch(state, source, target)) return options;
+  for (const condition of ["poisoned", "diseased"] as const) {
+    if (target.conditions.includes(condition)) options.push({ id: condition, label: condition === "poisoned" ? "Poison" : "Disease",
+      apply: actor => ({ ...actor, conditions: actor.conditions.filter(value => value !== condition) }) });
+  }
+  for (const key of ["venom", "repeatingPoison", "persistentPoison"] as const) {
+    if (target[key]) options.push({ id: key, label: { venom: "Venom", repeatingPoison: "Recurring poison", persistentPoison: "Persistent poison" }[key],
+      apply: actor => ({ ...actor, [key]: undefined }) });
+  }
+  if (target.harmReduction) options.push({ id: "harm", label: "Harm disease", apply: removeHarmReduction });
+  target.spellConditions?.forEach((effect, index) => {
+    if (effect.condition === "diseased") options.push({
+      id: `spell:${index}:${effect.spell}`, label: effect.disease ?? effect.spell.replaceAll("_", " "),
+      apply: actor => ({ ...actor, spellConditions: actor.spellConditions?.filter(entry => entry !== effect) }),
+    });
+  });
+  target.monsterAilments?.forEach((effect, index) => {
+    if (effect.effect === "chuul_tentacles" || effect.condition === "poisoned") options.push({
+      id: `ailment:${index}:${effect.effect}`, label: effect.effect.replaceAll("_", " "),
+      apply: actor => ({ ...actor, monsterAilments: actor.monsterAilments?.filter(entry => entry !== effect) }),
+    });
+  });
+  return options;
+}
+
+export function cureWithLayOnHands(state: CombatState, caster: Character, source: Combatant, target: Combatant, cures: string[]) {
+  const cost = cures.length * 5;
+  if (!cost || source.id !== caster.id || source.hp <= 0 || cost > layOnHandsRemaining(caster)) {
+    return { ok: false as const, error: "Each cure costs 5 Lay on Hands points." };
+  }
+  const selected = layOnHandsCures(state, source, target).filter(option => cures.includes(option.id));
+  if (selected.length !== cures.length) return { ok: false as const, error: "Choose distinct poisons or diseases within touch range." };
+  const supplies = characterSupplies(caster);
+  return { ok: true as const, cost, labels: selected.map(option => option.label),
+    caster: { ...caster, supplies: { ...supplies, revision: supplies.revision + 1, layOnHandsSpent: (supplies.layOnHandsSpent ?? 0) + cost } },
+    target: selected.reduce((actor, option) => option.apply(actor), target) };
 }
 
 export function samePartyScene(caster: Character, target: Character, scenes?: PartyScenes): boolean {

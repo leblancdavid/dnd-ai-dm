@@ -569,14 +569,15 @@ export function getCombat(campaignId: string): CombatState | null {
   const combat = parseJson<CombatState | null>(row.combat_json, null);
   if (!combat?.active || !combat.combatants.some((actor) => actor.kind === "pc" &&
     (actor.heavilyEncumbered || actor.evasion === undefined || actor.blindsense === undefined || actor.elusive === undefined ||
-      actor.purityOfBody === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined ||
+      actor.purityOfBody === undefined || actor.divineHealth === undefined || actor.diamondSoulBonus === undefined || actor.landsStride === undefined ||
       actor.feralSenses === undefined || actor.protectionAura === undefined || actor.lineage === undefined))) return combat;
   const heroes = new Map(getCharacters(campaignId).map((character) => [character.id, character]));
   return { ...combat, combatants: combat.combatants.map((actor) => {
     const character = actor.kind === "pc" ? heroes.get(actor.id) : undefined;
     if (!character) return actor;
     const features = combatClassFeatures(character);
-    const immune = features.purityOfBody ? clearCombatConditions(actor, ["poisoned"]).actor : actor;
+    const immune = features.purityOfBody ? clearCombatConditions(actor, ["poisoned", "diseased"]).actor :
+      features.divineHealth ? clearCombatConditions(actor, ["diseased"]).actor : actor;
     return { ...immune, ...features, lineage: character.lineage ?? null,
       ...(character.supplies?.variantEncumbrance && { speed: walkingSpeedFor(character),
         heavilyEncumbered: encumbrancePenalty(character) === 20 ? true as const : undefined }),

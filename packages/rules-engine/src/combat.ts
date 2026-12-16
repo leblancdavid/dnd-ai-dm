@@ -2039,7 +2039,7 @@ export function resolveHarm(state: CombatState, target: Combatant, amount: numbe
     Math.max(0, target.hp - 1) + (target.hp > 0 ? target.temporaryHp?.amount ?? 0 : 0));
   const hit = applyCombatImpact(target, damage, false, rng, false, false, { state });
   const previous = target.harmReduction?.amount ?? 0;
-  const reduction = failed && !target.purityOfBody ? Math.min(target.maxHp + previous - 1, damage) : 0;
+  const reduction = failed && !target.purityOfBody && !target.divineHealth ? Math.min(target.maxHp + previous - 1, damage) : 0;
   if (reduction <= 0 || reduction < previous) return hit;
   const maxHp = target.maxHp + previous - reduction;
   return { ...hit, target: { ...hit.target, maxHp, hp: Math.min(maxHp, hit.target.hp),

@@ -261,6 +261,7 @@ const ArchiveSchema = z.object({
        blindsense: z.boolean().optional(),
        elusive: z.boolean().optional(),
        purityOfBody: z.boolean().optional(),
+       divineHealth: z.boolean().optional(),
        diamondSoulBonus: z.number().int().min(0).max(6).optional(),
        landsStride: z.boolean().optional(),
        feralSenses: z.boolean().optional(),
@@ -1280,9 +1281,9 @@ function hasValidLinks(archive: Archive): boolean {
           return monk?.className === "monk" && monk.level >= 5 && expiresRound >= combat.round && expiresRound <= combat.round + 1 &&
             combat.combatants.some((actor) => actor.id === sourceId && actor.kind === "pc");
         }))) &&
-     (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, diamondSoulBonus, emptyBodyExpiresRound, landsStride, feralSenses, protectionAura, survivorHealing }) => {
+     (!combat.active || combat.combatants.every(({ id, kind, evasion, blindsense, elusive, purityOfBody, divineHealth, diamondSoulBonus, emptyBodyExpiresRound, landsStride, feralSenses, protectionAura, survivorHealing }) => {
        if (evasion === undefined && blindsense === undefined && elusive === undefined &&
-         purityOfBody === undefined && diamondSoulBonus === undefined && emptyBodyExpiresRound === undefined &&
+         purityOfBody === undefined && divineHealth === undefined && diamondSoulBonus === undefined && emptyBodyExpiresRound === undefined &&
           landsStride === undefined && feralSenses === undefined && protectionAura === undefined && survivorHealing === undefined) return true;
        const character = charactersById.get(id);
        if (kind !== "pc" || !character) return false;
@@ -1292,6 +1293,7 @@ function hasValidLinks(archive: Archive): boolean {
          (blindsense === undefined || blindsense === features.blindsense) &&
          (elusive === undefined || elusive === features.elusive) &&
          (purityOfBody === undefined || purityOfBody === features.purityOfBody) &&
+         (divineHealth === undefined || divineHealth === features.divineHealth) &&
          (diamondSoulBonus === undefined || diamondSoulBonus === features.diamondSoulBonus) &&
          (landsStride === undefined || landsStride === features.landsStride) &&
          (feralSenses === undefined || feralSenses === features.feralSenses) &&

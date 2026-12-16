@@ -187,6 +187,7 @@ import {
   inspirationTargets,
   layOnHands,
   layOnHandsTargets,
+  cureWithLayOnHands,
   isDying,
   isConcentratingOn,
   lifeAtZero,
@@ -5975,6 +5976,18 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ...dmMessage(campaignId, `${actor.name} uses Turn Undead. ${effects.join(" ") || "No undead are affected."}`),
         toolEvents: [{ name: "turn-undead", input, result: { dc: result.dc, targets: result.targets } }],
       };
+    } else if (input.kind === "lay-on-hands-cure") {
+      const target = combat.combatants.find(entry => entry.id === input.targetId);
+      if (!target) return { error: "Choose a hero within touch range." };
+      const spent = spendCombatAction(combatTurn(combat));
+      if (!spent.ok) return { error: spent.error };
+      const result = cureWithLayOnHands(combat, character, actor, target, input.cures);
+      if (!result.ok) return { error: result.error };
+      updateCharacter(result.caster);
+      persistCombat(campaignId, { ...combat, turn: spent.turn,
+        combatants: combat.combatants.map(entry => entry.id === target.id ? result.target : entry) });
+      message = { ...dmMessage(campaignId, `${actor.name} spends ${result.cost} Lay on Hands points to cure ${target.name}: ${result.labels.join(", ")}.`),
+        toolEvents: [{ name: input.kind, input, result: { cost: result.cost, cured: result.labels } }] };
     } else if (input.kind === "lay-on-hands") {
       const target = layOnHandsTargets(combat, actor).find(({ id }) => id === input.targetId);
       const recipient = target && getCharacterById(target.id);

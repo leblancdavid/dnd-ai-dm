@@ -43,6 +43,7 @@ import {
   kiRemaining,
   layOnHandsRemaining,
   layOnHandsTargets,
+  layOnHandsCures,
   maneuverTargets,
   minorIllusionOptions,
   moonbeamDestinations,
@@ -241,6 +242,7 @@ export default function CombatActionsPanel({
   const disabled = locked || planning;
   const setupDisabled = locked && !planning;
   const [actionError, setActionError] = useState<string | null>(null);
+  const [cureSelection, setCureSelection] = useState<{ turn: string; target: string; ids: string[] }>();
   const [appliedShortcut, setAppliedShortcut] = useState<typeof shortcut>();
   const onAction = (input: CombatActionInput) => {
     if (disabled) return Promise.resolve(false);
@@ -1165,9 +1167,28 @@ export default function CombatActionsPanel({
       )}
       {classCategory && character.className === "paladin" && actor && (
         <div className="combat-action-detail">
-          <LayOnHandsControls targets={layOnHandsTargets(combat, actor)} remaining={layOnHandsRemaining(character)}
-            disabled={disabled || !actionAvailable}
-            onHeal={(targetId, points) => onAction({ kind: "lay-on-hands", turnId: turn.id, targetId, points })} />
+            <LayOnHandsControls targets={layOnHandsTargets(combat, actor)} remaining={layOnHandsRemaining(character)}
+              disabled={disabled || !actionAvailable}
+              onHeal={(targetId, points) => onAction({ kind: "lay-on-hands", turnId: turn.id, targetId, points })} />
+            {combat.combatants.map(target => {
+              const options = layOnHandsCures(combat, actor, target);
+              if (!options.length) return null;
+              const ids = cureSelection?.turn === turn.id && cureSelection.target === target.id
+                ? cureSelection.ids.filter(id => options.some(option => option.id === id)) : [];
+              const remaining = layOnHandsRemaining(character);
+              return <fieldset key={target.id} className="combat-action-fields" disabled={disabled || !actionAvailable}>
+                <legend>Cure {target.name} · 5 points each</legend>
+                {options.map(({ id, label }) => <label key={id}>
+                  <input type="checkbox" checked={ids.includes(id)} disabled={!ids.includes(id) && (ids.length + 1) * 5 > remaining}
+                    onChange={event => setCureSelection({ turn: turn.id, target: target.id,
+                      ids: event.target.checked ? [...ids, id] : ids.filter(value => value !== id) })} /> {label}
+                </label>)}
+                <button type="button" className="ghost-button" disabled={!ids.length || ids.length * 5 > remaining}
+                  onClick={() => onAction({ kind: "lay-on-hands-cure", turnId: turn.id, targetId: target.id, cures: ids })}>
+                  Cure with Lay on Hands ({ids.length * 5} points)
+                </button>
+              </fieldset>;
+            })}
         </div>
       )}
       {character.className === "fighter" && (

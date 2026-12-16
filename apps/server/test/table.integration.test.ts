@@ -4762,6 +4762,32 @@ describe("structured combat", () => {
     assert.ok(attacked.messages.some(({ content }) => content.includes("Sneak Attack")));
   });
 
+  it("charges Lay on Hands per selected affliction at full HP and preserves cures on restore", async () => {
+    const { host, join, restore } = await reactionTable();
+    const paladin = await join("Bri", "paladin", [], 900);
+    const ally = await join("Ada", "fighter", []);
+    const initiative = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [paladin.hero, ally.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => initiative.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    const target = combat.combatants.find(entry => entry.id === ally.hero.id)!;
+    target.conditions.push("diseased", "poisoned", "prone");
+    target.zoneId = "enemy";
+    saveCombat(host.state.campaign.id, combat);
+    const cure = (...cures: string[]) => api("POST", "/api/table/combat/actions", { token: paladin.token,
+      body: { kind: "lay-on-hands-cure", turnId: combatTurn(combat).id, targetId: target.id, cures } });
+    assert.equal((await cure("diseased")).status, 409);
+    target.zoneId = "middle";
+    saveCombat(host.state.campaign.id, combat);
+    assert.equal((await cure("poisoned", "poisoned")).status, 409);
+    assert.equal((await cure("poisoned", "diseased")).status, 200);
+    assert.equal((await cure("poisoned", "diseased")).status, 409);
+    const copy = await restore();
+    assert.equal(copy.state.characters.find(hero => hero.name === "Bri")?.supplies?.layOnHandsSpent, 10);
+    assert.equal(copy.state.combat?.combatants.find(actor => actor.name === "Bri")?.divineHealth, true);
+    assert.deepEqual(copy.state.combat?.combatants.find(actor => actor.name === "Ada")?.conditions, ["prone"]);
+  });
+
   it("spends the same Lay on Hands pool in combat and free play", async () => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "A roadside shrine", tone: "heroic" },
@@ -6038,7 +6064,7 @@ describe("structured combat", () => {
     const { body } = await api("POST", "/api/campaigns", { body: { setting: "A ruined arena", tone: "heroic" } });
     const host = body as SessionResponse;
     await startSession(host.token);
-    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter", spells: string[], xp = 0) => {
+    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin", spells: string[], xp = 0) => {
       const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
       const { token } = joined.body as SessionResponse;
       const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
@@ -6049,7 +6075,7 @@ describe("structured combat", () => {
           token: host.token, body: { amount: Math.min(remaining, 100_000) },
         })).status, 200);
       }
-      if (className === "monk" || className === "fighter") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
+      if (className === "monk" || className === "fighter" || className === "paladin") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
       const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, { token, body: { spells } });
       assert.equal(prepared.status, 200);
       return { token, hero: prepared.body as Character };

@@ -1226,6 +1226,7 @@ export interface Combatant {
   blindsense?: boolean;
   elusive?: boolean;
   purityOfBody?: boolean;
+  divineHealth?: boolean;
   diamondSoulBonus?: number;
   emptyBodyExpiresRound?: number;
   landsStride?: boolean;
@@ -1609,6 +1610,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("second-wind"), turnId: z.string().min(1) }),
   z.object({ kind: z.literal("wholeness-of-body"), turnId: z.string().min(1) }),
+  z.object({ kind: z.literal("lay-on-hands-cure"), turnId: z.string().min(1), targetId: combatTargetId,
+    cures: z.array(z.string().min(1).max(100)).min(1).max(20) }),
   z.object({ kind: z.literal("action-surge"), turnId: z.string().min(1) }),
   z.object({
     kind: z.literal("lay-on-hands"),

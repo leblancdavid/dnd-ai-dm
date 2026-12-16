@@ -133,6 +133,7 @@ function characterSheet(character: Character, players: Player[]): string {
     ...(character.supplies?.background ? [`Background: ${character.supplies.background.name}${
       character.supplies.background.name === "Acolyte" ? " (Shelter of the Faithful at friendly temples; adjudicate aid)" : ""}.`] : []),
     combatClassFeatures(character).purityOfBody ? "Purity of Body: immune to disease and poison." : "",
+    combatClassFeatures(character).divineHealth ? "Divine Health: immune to disease." : "",
     character.className === "ranger" && character.level >= 8
       ? "Land’s Stride: moves through nonmagical difficult terrain without extra movement, takes no damage from nonmagical plants with thorns or similar hazards, and has advantage on saves against magically created or manipulated plants that impede movement."
       : "",

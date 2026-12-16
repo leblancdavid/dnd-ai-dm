@@ -10,7 +10,7 @@ export const classAbilityHelp = {
   eldritchMaster: "Spend 1 minute entreating your patron outside combat to restore all expended Pact Magic slots. Once per long rest. Mystic Arcanum uses are not restored.",
   flurryOfBlows: "Immediately after attacking, spend 1 ki to make two unarmed strikes as a bonus action. Starting the flurry ends your Attack action.",
   ki: "You have ki points equal to your monk level. Spend them on Flurry of Blows, Patient Defense, or Step of the Wind. You regain spent ki on a short or long rest.",
-  layOnHands: "Use an action in combat to heal yourself or a hero within 5 feet. Spend 1 point per HP restored from a pool of 5 points per paladin level. The pool refreshes on a long rest.",
+  layOnHands: "Use an action in combat to heal yourself or a hero within 5 feet. Spend 1 point per HP restored or 5 points per poison or disease cured. The pool of 5 points per paladin level refreshes on a long rest.",
   martialArts: "While you wield only a monk weapon or fight unarmed, and wear no armor or shield, you can use Dexterity and your Martial Arts damage die. After attacking with a monk weapon or unarmed strike, you can make one unarmed strike as a bonus action.",
   patientDefense: "Spend 1 ki to Dodge as a bonus action. Until your next turn, attackers you can see have disadvantage against you, and you have advantage on Dexterity saves.",
   recklessAttack: "On your first Strength-based melee weapon attack, choose to attack recklessly. Your Strength-based melee weapon attacks gain advantage this turn, and attacks against you gain advantage until your next turn.",
@@ -75,6 +75,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       break;
     case "paladin": {
       add("Lay on Hands", classAbilityHelp.layOnHands);
+      if (level >= 3) add("Divine Health", "You are immune to disease. This does not protect you from poison.");
       if (level >= 2) add("Divine Smite", classAbilityHelp.divineSmite);
       const aura = protectionAuraFor(character);
       if (aura) add("Aura of Protection", `While you are conscious, you and allies within ${aura.radius} feet gain +${aura.bonus} to saving throws. Only the strongest nearby Aura of Protection applies.`);
