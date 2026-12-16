@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { fixSentenceSpacing } from "@dnd/shared";
-import { legacyNarration, storyNarration } from "../src/story-narration";
+import { draftNarration, legacyNarration, storyNarration } from "../src/story-narration";
+
+it("warms a short action separately without changing what is heard or splitting dialogue", () => {
+  const action = "Ada examines the dispatch record.";
+  const result = "The ink has faded along one edge.";
+  assert.deepEqual(draftNarration(`${action} The`),[action]);
+  assert.deepEqual(storyNarration(`${action} ${result}`),[action,result]);
+  assert.deepEqual(draftNarration("Ada asks, “Can you hear me?” Ben"),[]);
+  assert.deepEqual(draftNarration("Ada examines the note from Dr. Vell"),[]);
+});
 
 it("keeps action and dialogue while stripping formatted headings and status lines", () => {
   assert.deepEqual(storyNarration([

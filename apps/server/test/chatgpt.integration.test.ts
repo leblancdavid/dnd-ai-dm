@@ -110,7 +110,7 @@ test("a prepared inspection and eligible post-battle command open validated deci
   shared.result = "Light runs down both channels.";
   shared.explanation = "Set the shutter to both channels; this restores village and garden light.";
   for (const text of ["Set the shutter to share the light between both channels.","Set the shutter to Share the light.",
-    "Set the shutter to share the light between the village and garden."]) {
+    "Set the shutter to share the light between the village and garden.","Set the shutter to both channels, sharing the light."]) {
     draft = "";
     actions[0].text = text;
     const result = await runDmTurn({context,history:[],plan,tools,localCheck:true,skillActions:actions,battleWon:true,
@@ -124,12 +124,15 @@ test("a prepared inspection and eligible post-battle command open validated deci
     assert.equal(achieved(plan,view,round,outcomes,undefined,true,[hero.name])?.route,0);
     assert.equal(achieved(plan,view,round,outcomes,undefined,false,[hero.name]),undefined);
     assert.equal(achieved(plan,view,{...round,actions:[{...actions[0],text:`Do not ${text}`}]},outcomes,undefined,true,[hero.name]),undefined);
+    assert.equal(achieved(plan,view,{...round,actions:[{...actions[0],text:"Set the shutter to both channels, sharing the light if Ben agrees."}]},outcomes,undefined,true,[hero.name]),undefined);
     assert.equal(achieved(plan,view,{...round,actions:[{...actions[0],text:"Set the shutter to share the light between the village and waste."}]},outcomes,undefined,true,[hero.name]),undefined);
   }
   const puzzle = plan.preparation!.puzzles[0];
+  plan.preparation!.puzzles = [puzzle];
   puzzle.title = "The Practice Shutter";
   puzzle.areaId = "bell";
-  puzzle.mechanics!.orientation = "A loose peg fits any of the three sockets. Pull the handle to show the channel.";
+  puzzle.mechanics!.orientation = "A loose peg fits any of the three sockets. Pull the handle to show the channel on the glass strip.";
+  puzzle.mechanics!.partialFeedback = "The middle socket gives a green preview; lifting the peg preserves all clues.";
   puzzle.mechanics!.rule = "The peg previews its channel's color. A wrong commitment opens the demonstration for that channel. Reset freely.";
   puzzle.clues = "The ledger says the three sockets serve the village, garden, and waste channels, one each, but does not assign individual sockets. All facts are available without a roll.";
   puzzle.mechanics!.proof!.evidence = puzzle.clues;
@@ -141,7 +144,7 @@ test("a prepared inspection and eligible post-battle command open validated deci
     {at:1,action:"Lift peg",effect:"test",response:"The peg comes free."},
   ];
   for (const text of ["Place the peg in the left socket and pull the handle to reveal its channel.","Lift the peg.",
-    "Place the peg in the middle socket.","Pull the practice shutter handle.",
+    "Place the peg in the middle socket.","Inspect the glass strip for the middle socket's preview.","Pull the practice shutter handle.",
     "Place the peg in the middle socket and pull the handle."]) {
     if (text.includes("middle socket and")) {
       assert.equal(memory.mechanisms?.[0].outcome,"solved");
@@ -161,6 +164,10 @@ test("a prepared inspection and eligible post-battle command open validated deci
       assert.equal(memory.mechanisms?.[0].outcome,undefined);
     }
     if (text.startsWith("Lift")) assert.equal(memory.mechanisms?.[0].setting,undefined);
+    if (text.startsWith("Inspect")) {
+      assert.match(result.text,/green preview/);
+      assert.equal(memory.mechanisms?.[0].setting,"Place peg in middle socket");
+    }
   }
   assert.equal(memory.mechanisms?.[0].outcome,"solved");
   memory = emptyMemory();
@@ -190,6 +197,8 @@ test("a prepared inspection and eligible post-battle command open validated deci
   const id = challengeId(plan,"inn",actions[0].text,challenge.check);
   assert.ok(id);
   assert.equal(challengeId(plan,"inn","Inspect the drawer.",challenge.check),null);
+  assert.equal(challengeId(plan,"inn","Try to free the desk drawer gently.",challenge.check),id);
+  assert.equal(challengeId(plan,"inn","Try to free the desk drawer gently if the room is empty.",challenge.check),null);
   let staged = 0;
   const checkTools = buildTools(context,()=>assert.fail("Answer before roll"),true,{
     stageSkillCheck(characterId,check) {
@@ -223,6 +232,24 @@ test("a prepared inspection and eligible post-battle command open validated deci
     assert.equal(result.promptRejected,false);
     assert.match(draft,/immediately before coal/);
     assert.doesNotMatch(draft,/Thora|DC 10/);
+    if (!success) {
+      memory.actions = [{actionId:"broken",location:plan.areas.find(a=>a.id==="inn")!.name,
+        witnesses:party.flatMap(h=>h.playerId ? [h.playerId] : []),playerId:actions[0].playerId,
+        check:"Recorded check",intent:actions[0].text,evidence:draft,status:"failure"}];
+      draft = "";
+      const retry = [{...actions[0],text:"Try to free the desk drawer gently."}];
+      const retryTools = buildTools(context,(_,__,update)=>{
+        assert.equal(update?.outcomes?.[0].status,"blocked");
+        assert.deepEqual(uncoveredActions(retry,party,draft,update),[]);
+        return checkStoryUpdate(update!,draft,plan,memory,view,[],party,[retry[0].text],[retry[0].playerId]);
+      },true,{storyMemory:true,outgoingProse:()=>draft,stageSkillCheck:()=>assert.fail("Repeated roll")});
+      const repeat = await runDmTurn({context,history:[],plan,tools:retryTools,memory,localCheck:true,skillActions:retry,
+        progress:{currentAreaId:"inn",quests:[],revision:6,areas:[],paths:[],elapsedMinutes:10,exploration:[]},
+        onRequest:()=>assert.fail("Unexpected provider request"),onEvent:e=>{if(e.type==="text") draft+=e.value;}});
+      assert.equal(repeat.promptRejected,false);
+      assert.match(draft,/already broken.*immediately before coal/);
+      assert.doesNotMatch(draft,/sketch|sheltered approach/);
+    }
   }
 });
 
@@ -489,6 +516,13 @@ test("connects a local host, refreshes the plan token, and generates and narrate
             evidence:p.mechanics.proof!.evidence, ...p.hints,
           }));
           return events({type:"response.output_text.delta",delta:JSON.stringify({revisions})},
+            {type:"response.completed",response:{output:[]}});
+        }
+        if (body.text?.format.name === "adventure_rehearsal") {
+          const draft = JSON.parse(body.input[0].content);
+          assert.ok(draft.puzzles.length && draft.story.climax.requiredBattle && draft.story.climax.routes.length >= 2);
+          assert.ok(draft.route.length && draft.paths.length);
+          return events({type:"response.output_text.delta",delta:JSON.stringify({blockers:[]})},
             {type:"response.completed",response:{output:[]}});
         }
         if (body.text?.format.name === "hint_audit") {

@@ -119,7 +119,12 @@ export function storyNarrationParts(content: string): { text: string; paragraph:
           if (end > 260) break;
           // A full opening sentence can play early. Keep short dialogue
           // exchanges together rather than splitting at a later interjection.
-          const minimum = /[.!?]/.test(remaining.slice(0,match.index)) ? 80 : 48;
+          const sentence = remaining.slice(0,match.index);
+          // A short physical action is a natural breath before its result.
+          // Keep dialogue, titles and fragments with their surrounding prose.
+          const minimum = /[.!?]/.test(sentence) ? 80 :
+            /^\p{Lu}[\p{L}’'-]+ (?:reads|asks|examines|inspects|searches|lifts|pulls|pushes|turns|places|opens|closes|sets|selects|finds|hears|sees|spots|notices|follows|steps|reaches|kneels|takes|holds|checks|studies|reviews)\b/u.test(sentence) &&
+            !/[“”"]/.test(sentence) ? 24 : 48;
           if (end < minimum || /\b(?:Mr|Mrs|Ms|Dr|St|Sr|Jr|[A-Z])\.$/.test(remaining.slice(0, end).trimEnd())) continue;
           parts.push({ text: remaining.slice(0, end).trimEnd(), paragraph });
           remaining = remaining.slice(end);

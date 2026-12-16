@@ -1,7 +1,7 @@
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { command, completed, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
+import { bankSequence, command, completed, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
 import { clauses, contestedActions, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
@@ -111,7 +111,16 @@ export function pendingBattlePuzzle(plan:CampaignPlan, settled:Set<number>) {
 export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | undefined, stages: (StoryStage | null)[],
   progress: Pick<CampaignProgress, "exploration">) {
   const puzzles = settledPuzzles(memory, progress);
-  return plan.mainStory.climax?.routes?.filter(({ discovery, puzzle, blockedByEvent }) =>
+  const routes = plan.mainStory.climax?.routes;
+  // A saved, witnessed first step can make another route physically impossible.
+  // This only excludes incompatible choices; it never finishes the action.
+  const site = plan.areas.find(a => a.id === climaxArea(plan))?.name;
+  const braced = site && memory?.actions?.some(a => a.location === site && a.status === "partial" &&
+    a.witnesses?.includes(a.playerId) && a.evidence && /\b(?:wedge|it) holds the snowbank above the homes\b/i.test(a.evidence) &&
+    !/\b(?:if|would|could|unless|might|not|never|no longer)\b/i.test(a.evidence) &&
+    !superseded(memory,a.evidence) && routes?.some(r => r.objective && bankSequence(a.intent,r.objective,"")));
+  return routes?.filter(({ discovery, puzzle, blockedByEvent, objective }) =>
+    !(braced && /\bopen without bracing\b/i.test(objective?.explanation ?? "")) &&
     (discovery === undefined || ["discovery", "climax", "resolved"].includes(stages[discovery] ?? "")) &&
     (puzzle === undefined || puzzles.has(puzzle)) &&
     (blockedByEvent === undefined || !memory?.developments?.some(({ index }) => index === blockedByEvent)));

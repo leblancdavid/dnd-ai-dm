@@ -90,12 +90,27 @@ export function objectiveCommand(text:string, objective:Objective) {
   if (direct) return direct;
   if (bankSequence(text,objective,"")) return matchingCommand("Brace the snowbank",objective.commands);
   if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).excluded || interpret(text).condition) return;
+  if (/^set shutter to both channels(?: sharing light)?$/.test(command(text)) &&
+      /\bset the shutter to both channels\b/i.test(objective.explanation ?? "") &&
+      /\bboth channels\b/i.test(objective.result) && matchingCommand("Share the light",objective.commands))
+    return matchingCommand("Set the shutter for both",objective.commands);
   const pair = command(text).match(/^set shutter to share light between (\w+) and (\w+)$/);
   if (!pair || pair[1] === pair[2] || !/\bboth channels\b/i.test(objective.result)) return;
   const explanation = ` ${command(objective.explanation ?? "")} `;
   if (![`${pair[1]} and ${pair[2]}`,`${pair[2]} and ${pair[1]}`].some(names =>
     explanation.includes(` ${names} light `) || explanation.includes(` ${names} channels `))) return;
   return matchingCommand("Set the shutter for both",objective.commands);
+}
+
+/** The generator and runtime rehearse the same short, single-actor ending. */
+export function objectivePassage(text:string, objective:Objective, actor:string) {
+  const label = objectiveCommand(text,objective);
+  const operation = label?.match(/^(pull|turn|free|open|release|brace|secure|wedge|press|lift|close|push|set|share|light|direct|preserve|protect|divert|raise|lower|ring|unlock|restore|seal|activate|place|remove|return|repair|connect|align) ([\p{L} ’'-]+)[.!]?$/iu);
+  if (!operation || /\b(?:or|then|and|unless|if|before|after)\b/i.test(operation[2])) return;
+  const v = operation[1].toLowerCase();
+  const quote = bankSequence(text,objective,actor) ??
+    `${actor} ${v}${/s$|sh$/.test(v) ? "es" : "s"} ${operation[2]}. ${objective.result}`;
+  if (quote.length <= 400 && causalResult(text,quote,objective,actor)) return quote;
 }
 
 /** For clarification only. A proposed operation may refer to the mechanism
@@ -121,7 +136,7 @@ export function spokenQuestion(text:string) {
 export function carefulRecordSearch(text:string) {
   return !/[?;"“”]|[.!]\s*\S/.test(text) && !interpret(text).condition && !interpret(text).excluded &&
     /\b(?:gently|carefully)\b/i.test(text) &&
-    /^(?:carefully )?(?:free|open) (?:swollen |desk )?drawer(?: gently| carefully)?(?: and (?:(?:read|inspect|examine) (?:hut |dispatch )?record|(?:check|inspect|search) (?:its )?contents(?: for (?:route key|record))?))?$/.test(command(text));
+    /^(?:try to )?(?:(?:carefully|gently) )?(?:(?:free|open) (?:swollen |stuck )?(?:desk )?drawer|work (?:swollen |stuck )?(?:desk )?drawer free)(?: gently| carefully)?(?: and (?:(?:read|inspect|examine) (?:hut |dispatch )?record|(?:check|inspect|search) (?:its )?contents(?: for (?:route key|record))?))?$/.test(command(text));
 }
 
 export function introductionQuestion(text:string) {
@@ -283,7 +298,8 @@ export function causalResult(intent: string, quote: string, objective: Objective
 
 export function inspectionResult(intent: string, quote: string): boolean {
   if (!/^(?:inspect|investigate|check|examine|search|study|read|look)$/.test(interpret(intent).verb)) return true;
-  const target = command(intent).replace(/^\w+ (?:at |under |inside |over |around )?/,"").split(/ (?:for|with|and|to|before) /)[0];
+  const target = command(intent).replace(/^look for (?:marks|traces|stains|scratches|clues|signs of wear) on /,"inspect ")
+    .replace(/^\w+ (?:at |under |inside |over |around )?/,"").split(/ (?:for|with|and|to|before|beside|next to) /)[0];
   const subject = words(target).at(-1);
   const evidence = command(quote);
   const modifier = target.match(/\b(north|south|west|east|left|right|middle|upper|lower|first|second|third|red|blue|green|silver|gold|brass|emergency|ordinary)\b/);
@@ -292,8 +308,11 @@ export function inspectionResult(intent: string, quote: string): boolean {
     // In "the fountain's dry upper glass", dry describes the same part.
     // Bind the observation to that owner before inspecting its predicate.
     if (part && subject && /^[\p{L} ]+$/u.test(owner) && part === `${modifier[0]} ${subject}`) {
-      const feature = new RegExp(`\\b${owner} s (?:dry |wet |dusty |worn |stained |cracked )?${part} (?:bears?|shows?|has|carries|is marked by) (?:[\\p{L}]+ ){0,5}(?:stains?|marks?|scratches|cracks?|traces?|residue|inscriptions?)\\b`,"u");
-      if (quote.split(/[.!?;,]/).some(line => feature.test(command(line)) &&
+      const surface = `(?:${owner} s (?:dry |wet |dusty |worn |stained |cracked )?${part}|${part} (?:of|on) ${owner})`;
+      const trace = "(?:stains?|marks?|scratches|cracks?|traces?|residue|inscriptions?)";
+      const feature = new RegExp(`\\b${surface} (?:bears?|shows?|has|carries|is marked by) (?:[\\p{L}]+ ){0,5}${trace}\\b`,"u");
+      const observed = new RegExp(`\\b(?:finds|notices|spots|sees|discovers) (?:[\\p{L}]+ ){0,5}${trace} (?:on|across|along|in) ${surface}\\b`,"u");
+      if (quote.split(/[.!?;,]/).some(line => (feature.test(command(line)) || observed.test(command(line))) &&
           !/\b(?:could|might|may|would|whether|if|imagine|imagines|perhaps)\b/i.test(line))) return true;
     }
     const relevant = quote.split(/(?<=[.!?;])\s+|,\s*(?:but|while|whereas)\s+/i)

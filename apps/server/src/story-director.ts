@@ -1,8 +1,8 @@
-import type { CampaignPlan, CampaignProgress, Character, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
+import type { CampaignPlan, CampaignProgress, Character, ChatMessage, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { actorMention, causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, objectiveCommand, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
-import { freeEvidence, witnessClue, writtenClue } from "./story-puzzles";
+import { freeEvidence, witnessClue, witnessReply, writtenClue } from "./story-puzzles";
 
 type View = { areaId?: string | null; location: string; witnesses: string[] };
 type Entry = NonNullable<NarrativeMemory["ledger"]>[number];
@@ -166,12 +166,24 @@ export function applyFollowUps(plan: CampaignPlan, memory: NarrativeMemory, area
   }
 }
 
-export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate, arrived: boolean) {
+export function direct(memory: NarrativeMemory, view: View, update: StoryUpdate, arrived: boolean, before?: NarrativeMemory) {
   const prior = memory.pace?.find(e => same(e.witnesses, view.witnesses));
+  const trail = prior?.trail ?? [];
+  const moved = !!view.areaId && trail[0] !== view.areaId;
+  const visible = (e:{witnesses:string[]}) => view.witnesses.every(id => e.witnesses.includes(id));
+  const event = update.puzzle;
+  const gained = arrived || event && (["progress","solved","bypassed"].includes(event.kind) ||
+    event.kind === "clue" && !before?.puzzles.some(p => p.index === event.index && visible(p) && p.clues.includes(event.quote))) ||
+    update.callback && !before?.callbacks.some(c => visible(c) && c.npc === update.callback!.npc && c.quote === update.callback!.quote) ||
+    update.fact && !before?.scenes.some(s => visible(s) && s.facts.includes(update.fact!)) ||
+    update.world?.some(f => !before?.world?.some(w => visible(w) && w.subject === f.subject && w.quote === f.quote)) ||
+    update.complete?.length || update.outcomes?.some(o => o.status === "success");
+  const quietTurns = gained ? 0 : Math.min(20,(prior?.quietTurns ?? 0) + Number(moved || !!update.outcomes?.length));
   const beat = update.danger === null || update.puzzle?.kind === "solved" ? "release"
     : update.danger ? "pressure" : update.outcomes?.some(o => o.status === "failure") ? "complication"
     : update.fact || update.knowledge?.length ? "discovery" : arrived ? "arrival" : update.npcs?.length ? "reflection" : "curiosity";
-  memory.pace = [{ beat, witnesses: view.witnesses, streak: prior?.beat === beat ? prior.streak + 1 : 1 },
+  memory.pace = [{ beat, witnesses: view.witnesses, streak: prior?.beat === beat ? prior.streak + 1 : 1,
+    quietTurns, trail:moved ? [view.areaId!,...trail].slice(0,5) : trail },
     ...(memory.pace ?? []).filter(e => e !== prior)].slice(0, 24);
   for (const note of update.npcs ?? []) record(memory, view, "obligation", `${note.npc}: ${note.facet}`, note.quote);
   for (const fact of update.world ?? []) record(memory, view, "choice", fact.subject, fact.quote);
@@ -189,7 +201,15 @@ export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined
     if (!view.areaId || npc.areaId !== view.areaId ||
         memory?.relationships?.some(r => r.npc === index && ["location","availability"].includes(r.facet)) ||
         memory?.world?.some(f => actorMention(f.subject,npc.name) && /\b(location|availability)\b/i.test(f.subject)) ||
-        memory?.developments?.some(d => plan.preparation?.developments?.[d.index]?.npc === index) ||
+        memory?.developments?.some(d => {
+          const event = plan.preparation?.developments?.[d.index];
+          if (event?.npc !== index) return false;
+          // A spoken warning alone doesn't move the witness. A second
+          // action or an ambiguous report still needs adjudication.
+          const warning = event.change.match(/^([\p{L}'’-]+) warns ([\p{L}'’-]+) that [^.!?;,]+[.!]$/u);
+          return !warning || event.areaId !== view.areaId || warning[1] !== npc.name.split(" ")[0] ||
+            /\b(?:and|then|before|after|leaves?|departs?|goes|walks?|dies|flees|disappears?)\b/i.test(event.change);
+        }) ||
         /\b(hidden|missing|absent|concealed|disguised|opposing|dead)\b/i.test(npc.role)) return [];
     const first = words(npc.name)[0];
     const names = [command(npc.name)];
@@ -197,6 +217,50 @@ export function localContacts(plan:CampaignPlan,memory:NarrativeMemory|undefined
     if (!names.some(name => name && actorMention(submission,name))) return [];
     return [{index,name:npc.name,names}];
   });
+}
+
+/** Only replay whole prepared facts already recorded for this audience.
+ * A rumor, an overlapping noun or another group's notes aren't a citation. */
+export function heardPuzzleFacts(plan:CampaignPlan,index:number,memory:NarrativeMemory|undefined,view:View,
+  history:Pick<ChatMessage,"role"|"privateTo"|"narration">[]) {
+  const puzzle = plan.preparation?.puzzles[index];
+  if (!puzzle || !memory || !view.witnesses.length || puzzle.areaId !== view.areaId ||
+      memory.mechanisms?.some(m => m.index === index && m.outcome)) return [];
+  const visible = (entry:{witnesses:string[]}) => view.witnesses.every(id => entry.witnesses.includes(id));
+  const local = memory.puzzles.filter(p => p.index === index && visible(p));
+  if (local.some(p => p.outcome)) return [];
+  const spoken = new Set(history.flatMap(m => m.role === "assistant" && !m.privateTo ?
+    m.narration?.join(" ").split(/(?<=[.!?]”?)\s+/) ?? [] : []));
+  return [...new Set(freeEvidence(puzzle))].filter(fact => {
+    const reply = witnessReply(fact);
+    if (superseded(memory,fact) || superseded(memory,reply)) return false;
+    const speaker = command(fact).match(/^(.+?) (?:independently )?recalls /)?.[1];
+    if (!speaker) return spoken.has(fact) && local.some(p => p.clues.includes(fact));
+    const candidates = plan.npcs.filter(n => command(n.name) === speaker || command(n.name).split(" ")[0] === speaker);
+    if (candidates.length !== 1) return false;
+    return memory.callbacks.some(c => {
+      if (c.npc === undefined || !visible(c) || !spoken.has(c.quote) || c.quote !== fact && c.quote !== reply) return false;
+      return plan.npcs[c.npc] === candidates[0];
+    });
+  });
+}
+
+/** A return visit should resume the deduction rather than reset the device
+ * or imply that its current setting has already been committed. */
+export function puzzleReturn(plan:CampaignPlan,memory:NarrativeMemory|undefined,view:View,settled:Set<number>,
+  history:Pick<ChatMessage,"role"|"privateTo"|"narration">[]) {
+  const open = plan.preparation?.puzzles.flatMap((p,i) => p.areaId === view.areaId && !settled.has(i) ? [i] : []);
+  if (open?.length !== 1 || !memory || memory.scenes.some(s => s.location === view.location && s.danger)) return;
+  const index = open[0];
+  const facts = heardPuzzleFacts(plan,index,memory,view,history);
+  if (facts.length < 2 || memory.mechanisms?.some(m => m.index === index &&
+      !view.witnesses.every(id => m.witnesses?.includes(id)))) return;
+  const puzzle = plan.preparation!.puzzles[index];
+  const reminder = `You have ${facts.length === 2 ? "two" : "several"} clues to compare. ${facts.join(" ")}`;
+  if (reminder.length > 400 || unverifiedEnding(reminder)) return;
+  const signal = /\bsignal lever\b/i.test(puzzle.setup) && /\bselector\b/i.test(puzzle.setup);
+  return {reminder,question:signal ? "Which siding do you select, or do you check the signal controls first?" :
+    `How do you want to test those clues at ${puzzle.title}?`};
 }
 
 /** Point to a source, never reveal its answer. Reconstruct the audience's
@@ -209,23 +273,31 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
   const visible = (entry:{witnesses?:string[]}) => view.witnesses.every(id => entry.witnesses?.includes(id));
   const heard = [current,...memory?.puzzles.filter(p => p.index === index && visible(p)).flatMap(p => p.clues) ?? [],
     ...memory?.callbacks.filter(visible).map(c => c.quote) ?? [],
-    ...memory?.actions?.filter(a => visible(a) && ["success","resolved","partial"].includes(a.status)).map(a => a.evidence ?? "") ?? []];
+    ...memory?.actions?.filter(a => visible(a) && ["success","resolved","partial"].includes(a.status)).map(a => a.evidence ?? "") ?? []]
+    .filter(line => line && !superseded(memory,line));
   // A narrator may cite "the entry says ..." rather than repeat the full
   // source description. Match the complete proposition, not overlapping nouns.
   const known = (fact:string) => {
     const claim = command(fact).split(/\b(?:says|recalls) (?:that )?/).at(-1)!;
     return heard.some(line => {
       const passage = ` ${command(line)} `;
-      if (passage.includes(` ${command(fact)} `) ||
+      if (passage.includes(` ${command(fact)} `) || passage.includes(` ${command(witnessReply(fact))} `) ||
           words(claim).length >= 5 && passage.includes(` says ${claim} `)) return true;
       // An inventory is known when the same source lists all its categories
       // and explicitly leaves their positions unassigned.
       const inventory = fact.match(/^The ledger says .+ serve the (.+) channels, one each, but does not assign/i);
-      return !!inventory && /\bledger (?:lists|assigns)\b.*\bdoes not (?:assign|say which socket)\b/.test(passage) &&
+      return !!inventory && /\bledger (?:lists|assigns|names|(?:among workshop papers )?three sockets serve)\b.*\bdoes not (?:assign|say which socket)\b/.test(passage) &&
         words(inventory[1]).filter(w => w !== "and").every(w => passage.includes(` ${w} `));
     });
   };
   const notice = puzzle.hints?.notice ?? "";
+  for (const fact of freeEvidence(puzzle)) {
+    const target = fact.match(/^The (plaque|inscription|journal|register|sign|notice|letter|logbook) says /i)?.[1].toLowerCase();
+    if (!target || known(fact) || superseded(memory,fact) || memory?.world?.some(f => words(f.subject).includes(target))) continue;
+    const suggestion = `Read the ${target}`;
+    if (writtenClue(puzzle,suggestion,"Reader")?.finding === fact)
+      return {lead:`You can read the ${target} here.`,suggestion};
+  }
   const ledger = writtenClue(puzzle,"Read the ledger","Reader");
   const note = writtenClue(puzzle,"Read the note","Reader");
   const desk = writtenClue(puzzle,"Examine the desk","Reader");
@@ -238,7 +310,8 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
     if (desk && !known(desk.finding) && !superseded(memory,desk.finding) && /\bdesk\b/i.test(notice))
       return {lead:"The desk might hold a record of the arrangement.",suggestion:"Examine the desk"};
   }
-  const subject = /\bsidings?\b/i.test(puzzle.setup) ? "sidings" : /\bsockets?\b/i.test(puzzle.setup) ? "sockets" : undefined;
+  const subject = /\bsidings?\b/i.test(puzzle.setup) ? "sidings" : /\bsockets?\b/i.test(puzzle.setup) ? "sockets" :
+    puzzle.setup.match(/\b(?:stations|channels|dials|bells|markers|switches|valves|gates|lanterns|symbols|tiles|locks)\b/i)?.[0].toLowerCase();
   if (!subject) return;
   for (const npc of plan.npcs) {
     const place = plan.areas.find(a => a.id === npc.areaId);
@@ -254,7 +327,8 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
     if (!fact || known(fact) || superseded(memory,fact)) continue;
     if (here) return {lead:`${name} may remember the arrangement of the ${subject}.`,suggestion:ask};
     if (plan.routes.some(r => r.from === place.id && r.to === view.areaId || r.to === place.id && r.from === view.areaId))
-      return {lead:`You could ask ${name} at ${place.name} about the ${subject}.`,suggestion:`Return to ${place.name}`};
+      return {lead:`You could ask ${name} at ${place.name} about the ${subject}.`,suggestion:`Return to ${place.name}`,
+        arrival:{areaId:place.id,reminder:`You could ask ${name} here about the ${subject}.`}};
   }
 }
 

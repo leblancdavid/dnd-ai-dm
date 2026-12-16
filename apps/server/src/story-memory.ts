@@ -3,8 +3,8 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
-import { isControlRequest, puzzleActionEvidence, puzzleTransition } from "./story-puzzles";
-import { actorMention, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed } from "./story-intent";
+import { isControlRequest, puzzleActionEvidence, puzzleTransition, socketPreview } from "./story-puzzles";
+import { actorMention, bankSequence, subjectMatch, command, thwarted, checkSetback, causalResult, matchesAction, objectiveCommand, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence, introductionQuestion, introExchange, executesUnconfirmed } from "./story-intent";
 import { direct, localContacts } from "./story-director";
 import { ambiguousCustody, clauses, conflict, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, reciprocal, transfer, transferEvidence } from "./story-operations";
 
@@ -452,6 +452,13 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
           !(/[“"][^“”"?]{8,}[”"]/.test(entry.quote) || /\b(?:answers|explains|replies|says)\b/i.test(entry.quote)))
         return "Keep the hero at a distance, show their question and include the speaker's reply in the same paragraph.";
     }
+    // The rehearsed passage proves the actor, ordered operations, cost and
+    // result. Generic clause matching can lose the "visible" modifier.
+    if (hero && parts.length > 1 && routes?.some(r => r.objective &&
+        bankSequence(intent,r.objective,characterNarrationName(hero,party)) === entry.quote)) {
+      if (entry.status === "partial") return "The complete sequence cannot be recorded as partial.";
+      continue;
+    }
     if (parts.length > 1 && !puzzle) {
       const tokens = words(entry.quote);
       let last = -1;
@@ -549,6 +556,19 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       !(puzzle?.index === index && (puzzle.moves?.includes(i) ||
         puzzle.kind === "solved" && puzzle.alternative))));
   if (unrecorded) return "That response requires a recorded move. Record the completed moves or defer the unconfirmed operation without narrating its result.";
+  for (const saved of memory?.mechanisms ?? []) {
+    const apparatus = plan?.preparation?.puzzles[saved.index];
+    if (!apparatus || apparatus.areaId !== view.areaId || saved.outcome || resolved.includes(saved.index) ||
+        puzzle?.index === saved.index && puzzle.moves?.length) continue;
+    const preview = socketPreview(apparatus,saved.setting);
+    if (!preview || !/\bglass strip\b/i.test(apparatus.mechanics?.orientation ?? "")) continue;
+    for (const line of spoken.toLowerCase().split(/[.!?;]+/)) {
+      const color = line.match(/\b([a-z]+-colou?red|green|red|blue|white|yellow|amber|violet|gold|orange) (?:line|preview)\b|\b(?:strip|line|preview) (?:glows|is|remains|shows) (?:a )?([a-z]+-colou?red|green|red|blue|white|yellow|amber|violet|gold|orange)\b/);
+      if (color && (color[1] ?? color[2]) !== preview.color && !/\b(?:previously|earlier|was|remember|had|would|if)\b/.test(line) &&
+          /\b(?:glass strip|peg|socket|preview)\b/i.test(line+" "+intents.join(" ")))
+        return "The readout contradicts the saved setting. Use only the current socket’s prepared preview.";
+    }
+  }
   if (!puzzle) return null;
   if (!plan?.preparation?.puzzles[puzzle.index]) return "Choose an existing puzzle index.";
   const records = memory?.puzzles.filter(({ index }) => index === puzzle.index) ?? [];
@@ -687,7 +707,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       .sort((a, b) => Number(!!b.outcome) - Number(!!a.outcome)).slice(0, 32);
   }
   if (text.trim()) {
-    direct(next, view, update, !prior);
+    direct(next, view, update, !prior, memory);
     next.ledger = next.ledger?.map(item => {
       if (item.kind !== "branch" || item.areaId !== view.areaId || !spoken.includes(item.quote)) return item;
       const fact = next.world?.find(f => f.subject === item.subject);

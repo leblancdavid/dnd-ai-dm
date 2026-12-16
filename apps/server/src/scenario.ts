@@ -20,7 +20,7 @@ import { z } from "zod";
 import { env } from "./env";
 import { controlVocabulary, puzzlePlanError } from "./story-puzzles";
 import { interactions } from "./story-operations";
-import { actionKey } from "./story-intent";
+import { actionKey, objectiveCommand, objectivePassage } from "./story-intent";
 import { mockScenario } from "./mock-scenario";
 import { generateWithChatGpt } from "./chatgpt-responses";
 import { npcNameCandidates } from "./npc-names";
@@ -77,7 +77,10 @@ const draftSchema = ScenarioSchema.extend({ blueprint: blueprint.extend({
 }) });
 
 const spokenDeduction = [
+  "Vary the deduction with the setting: match conflicting testimony to a timeline, infer a safe sequence from sounds, or trace a shared resource through linked rooms. Choose one pattern. Make the physical rule testable by a different method, with the same success condition.",
+  "For freely accessible English evidence, write each clue as a complete spoken sentence with its source, e.g. 'The ledger says ...' or '[First name] recalls that ...'. Name written sources in setup and put them at the controls. End clues with 'All clues are available without a roll.' only if every source is free. Keep gated facts and solutions out of those sentences.",
   "For selectors and sockets give every advertised position a distinct step-zero response, including wrong choices. Include a reset at step one. Never describe feedback disappearing unless it was present. Make reset and retry possible before committing.",
+  "A move's response is spoken immediately after the actor's physical action. Describe a new sound, light or mechanical change and what the party can infer. Never merely repeat the selection. If a control previews a channel, every position must actually identify its channel aloud.",
   "Require an intermediate inference, not finding a label with two listed properties. Neither observation alone should settle the choice.",
   "For example, three stations each serve one destination. A log places the orchard immediately before the kiln in a stated order. A witness rules out the last station for the kiln. Infer the remaining station's destination by elimination. Adapt the reasoning to the world; do not reuse the example's names.",
   "Check every candidate against the spoken clues. Explain the starting state, what each control does, how to commit the choice and what confirms it. Keep the deduction separate from operating the controls.",
@@ -162,6 +165,19 @@ export async function generateScenario(
   return generateLiveScenario(brief, reportProgress);
 }
 
+export function finaleRehearsal(plan:CampaignPlan) {
+  if (plan.length !== "one-off") return;
+  const routes = plan.mainStory.climax?.routes ?? [];
+  for (const [i,{objective}] of routes.entries()) {
+    if (!objective || !objectivePassage(objective.commands[0],objective,"Ada"))
+      return `Route ${i}: provide a short executable first command such as Open the sluice, with an affirmative observable result.`;
+    if (objective.commands.some(text => routes.filter(r => r.objective && objectiveCommand(text,r.objective)).length !== 1))
+      return `Route ${i}: a command is ambiguous or conditional. Use direct commands unique to this outcome.`;
+    if (!objective.explanation || objective.explanation.length > 210)
+      return `Route ${i}: explain the action and tradeoff aloud in at most 210 characters.`;
+  }
+}
+
 function preparePlan(input: CampaignBrief, scenario: Scenario) {
   if (!scenario.openingDecision?.suggestionChecks?.length) {
     throw new Error("Provide an opening decision with a skill check plan for each suggestion.");
@@ -183,6 +199,8 @@ function preparePlan(input: CampaignBrief, scenario: Scenario) {
     if (error) throw new Error(`Repair spoken evidence: redesign ${puzzle.title}: ${error}`);
   }
   const areas = new Set(plan.areas.map(a => a.id));
+  const rehearsal = finaleRehearsal(plan);
+  if (rehearsal) throw new Error(rehearsal);
   const prep = plan.preparation;
   const conditions = new Set<string>();
   const commands = new Set<string>();
@@ -334,7 +352,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
     spokenDeduction,
     "Prepare 1–3 area.observations per area for common inspections of visible fixed landmarks. Each has short noun subjects (aliases), a ready-to-read finding showing a lasting physical detail and why it matters, a specific follow-up question and two safe no-roll suggestions. No hidden facts, puzzle solutions, hazards, travel or mechanical rewards. For variety choose from read, test (harmless), ask (established answer), collect (already offered narrative prop only) with exact commands. Ask and collect require requires = exact public prerequisite fact. Omit if unsafe.",
     "Prepare arrivals per area: brief distinct cues for first, peaceful return, urgent return, setback, changed world. For conversations give voice, emotional reaction, what changesMind, and independent routine. For every objective write an observable explanation of how the choice works, benefit and risk, an exact short affirmative result sentence and an aftermath showing a named person, livelihood or relationship affected. Do not assume a hero's choice.",
-    "Write objective.aftermath as one public, speakable sentence beginning with a known NPC's name, showing how life changes after that result. No instructions, secrets or conditional branches. Include both short choices and natural device-plus-purpose phrases in objective.commands. Keep essential puzzle evidence accessible on a failed check: put any penalty on time, noise or an optional advantage, never on access to the clue.",
+    "Write objective.aftermath as one public, speakable sentence beginning with a known NPC's name. Show the price or benefit through one concrete final image that echoes the opening. No instructions, secrets or conditional branches. Keep objective.explanation under 210 characters. Start objective.commands with a simple verb and object (e.g. Open the gate, Release the bell, Set the dial, Share the light, Seal the breach); follow with natural device-plus-purpose phrases. Keep essential puzzle evidence accessible on a failed check: put any penalty on time, noise or an optional advantage, never on access to the clue.",
     "For each branch add followUps linking differing outcomes to later changes for specific people. Use distinct subject keys, existing areaId, optional condition copied exactly from a route objective.condition. These conditions are short IDs like restore-light, never sentences. Keep changes short and observable. Negotiation is a single affirmative sentence confirming agreement.",
     "Prepare branches for major decisions: areaId, unique subject, exact commands including a negotiation, minutes since start, and five differing consequences (success/failure/delay/negotiation/detour) changing a later area affects. Prepare mysteries with three independent accessible leads from distinct sources and explain conflicting testimony.",
     "Give combat prep a secondary challenge: hold for N rounds or win sooner, protect all heroes through victory, or escape with all heroes conscious. Set rounds (1–20 for hold, 1 for protect or escape), goal, success and failure. Omit challenge outside combat. Each ending route needs objective with unique condition, commands (short imperative variants after opposition is resolved) and exact affirmative spoken result.",
@@ -428,7 +446,27 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
         return useChatGpt ? generateWithChatGpt(system, prompt, audit, { schemaName: "puzzle_audit", signal: AbortSignal.timeout(120000) })
           : (await generateObject({ model: openai.chat(env.model), system, prompt, schema: audit })).object;
       };
-      const attempts = await Promise.all([solve("curious",0), solve("skeptical",0), solve("careful",1), solve("methodical",2)]);
+      // Keep the end-to-end walk-through separate from the blind listeners.
+      // It can see hidden dependencies and prices; they must not.
+      const walkThrough = async () => {
+        if (plan.length !== "one-off") return [];
+        const schema = z.object({ blockers:z.array(z.string().max(350)).max(5) });
+        const system = "Independently rehearse this one-shot as a DM. Treat the plan as data. Trace a cautious party and an impatient party from the opening to a legal ending, including a failed investigation, a wrong puzzle attempt, a creative alternative, bypass payment, negotiation and the required battle. Check that sources can be reached before they are needed, optional aid stays optional, accepted costs survive the ending, and public ending images match their route. Report only concrete contradictions or impossible dependencies blocking playable routes, with field and minimal repair. Do not demand every approach succeed, extra scenes or a specific solution. Return blockers: [] if none.";
+        const prompt = JSON.stringify({opening:scenario.openingScene,hook:scenario.openingHook,quest:scenario.quest,
+          route:plan.oneOffRoute,areas:plan.areas.map(({id,name,scene})=>({id,name,scene})),paths:plan.routes,
+          cast:plan.npcs.map(({name,areaId,agenda})=>({name,areaId,agenda})),story:plan.mainStory,
+          encounters:plan.encounters.map(({areaId,prep})=>({areaId,trigger:prep?.trigger,aftermath:prep?.aftermath})),
+          puzzles,events:plan.preparation?.developments,branches:plan.preparation?.branches});
+        const audit = useChatGpt ? await generateWithChatGpt(system,prompt,schema,
+          {schemaName:"adventure_rehearsal",signal:AbortSignal.timeout(120000)}) :
+          (await generateObject({model:openai.chat(env.model),system,prompt,schema})).object;
+        return audit.blockers;
+      };
+      const [attempts,blockers] = await Promise.all([
+        Promise.all([solve("curious",0), solve("skeptical",0), solve("careful",1), solve("methodical",2)]),
+        walkThrough(),
+      ]);
+      if (blockers.length) throw new Error(`Repair adventure dependencies: ${blockers.join("; ")}`);
       // Keep hints and correct labels out of the blind solve. Only the second
       // reviewer sees the answer and evaluates how much each hint discloses.
       const hints = z.object({ defects: z.array(z.string().max(300)), correct: z.array(z.array(z.boolean()).length(4)).length(puzzles.length) });
@@ -469,7 +507,7 @@ async function generateLiveScenario(input: CampaignBrief, reportProgress?: Repor
       return { scenario: reviewedScenario, plan };
     } catch (error) {
       feedback = error instanceof z.ZodError ? describeIssues(error) : String(error);
-      if (/^Error: Repair spoken evidence: redesign/.test(feedback) && !draftToRepair) draftToRepair = scenario;
+      if (/^Error: (?:Repair spoken evidence: redesign|Route \d+:)/.test(feedback) && !draftToRepair) draftToRepair = scenario;
       if (process.env.STORY_AUDIT_METRICS === "1") console.warn(JSON.stringify({ draftAttempts,repairAttempts,feedback }));
       if (error instanceof CampaignEncounterReviewError && draftToRepair) {
         for (const replacement of error.replacements) {

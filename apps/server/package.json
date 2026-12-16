@@ -8,6 +8,7 @@
     "start": "tsx src/index.ts",
     "simulate:combat": "tsx src/combat-simulation-cli.ts",
     "simulate:story": "tsx src/story-simulation-cli.ts",
+    "report:story": "tsx src/story-report-cli.ts",
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

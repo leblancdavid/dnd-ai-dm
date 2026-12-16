@@ -636,6 +636,10 @@ const SessionRecapSchema = z.object({
 });
 
 export const CampaignSessionSchema = z.object({
+  playClock: z.object({
+    accumulatedMs: z.number().int().nonnegative().safe(),
+    runningSince: z.number().int().nonnegative().safe().optional(),
+  }).optional(),
   number: z.number().int().positive(),
   storyRun: z.number().int().positive().safe().optional(),
   status: SessionStatusSchema,
@@ -1421,7 +1425,10 @@ const narrativeMemory = z.object({
   }).optional() }).optional(),
   ledger: z.array(z.object({ subject: key, quote: memoryLine, witnesses: z.array(key), areaId: key.optional(),
     kind: z.enum(["branch", "combat", "choice", "discovery", "deduction", "personal", "obligation", "objective"]) })).optional(),
-  pace: z.array(z.object({ witnesses: z.array(key), beat: key, streak: z.number().int().positive() })).optional(),
+  pace: z.array(z.object({ witnesses: z.array(key), beat: key, streak: z.number().int().positive(),
+    quietTurns: z.number().int().min(0).max(20).optional(),
+    trail: z.array(key).max(5).optional(),
+  })).optional(),
   actions: z.array(z.object({
     actionId: key, playerId: key, intent: z.string().min(1).max(2000), location: memoryLine, witnesses: z.array(key).optional(),
     status: ActionStatusSchema, evidence: memoryLine.optional(), check: memoryLine.optional(),

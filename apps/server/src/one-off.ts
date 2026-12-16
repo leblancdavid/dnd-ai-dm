@@ -1,0 +1,41 @@
+import { oneOffPacing, type CampaignPlay, type CampaignPlan, type NarrativeMemory } from "@dnd/shared";
+
+// Wall time is editorial only. It never advances fictional time or triggers events.
+export function activePlayMs(play: CampaignPlay, now = Date.now()) {
+  const clock = play.session.playClock;
+  if (!clock) return;
+  return Math.min(Number.MAX_SAFE_INTEGER,clock.accumulatedMs + (play.session.status === "active" && clock.runningSince !== undefined
+    ? Math.max(0,now-clock.runningSince) : 0));
+}
+
+export function restoredClock(play:CampaignPlay, exportedAt:number|undefined, now = Date.now()) {
+  if (!play.session.playClock || play.session.status !== "active") return play.session.playClock;
+  return { accumulatedMs:activePlayMs(play,exportedAt ?? now)!, runningSince:now };
+}
+
+export function setPlayClock(play: CampaignPlay, running: boolean, now = Date.now()) {
+  if (play.plan?.length !== "one-off") return;
+  play.session.playClock = { accumulatedMs: activePlayMs(play,now) ?? 0, runningSince: running ? now : undefined };
+}
+
+export function oneOffDirection(plan:CampaignPlan, memory:NarrativeMemory|undefined, audience:string[],
+  elapsedMs:number|undefined, won:boolean|undefined, waiting:boolean, atClimax:boolean) {
+  if (plan.length !== "one-off" || !audience.length) return;
+  const pace = memory?.pace?.find(p => p.witnesses.length === audience.length && audience.every(id => p.witnesses.includes(id)));
+  const trail = pace?.trail ?? [];
+  const looping = trail.length >= 4 && trail[0] === trail[2] && trail[1] === trail[3];
+  const stalled = (pace?.quietTurns ?? 0) >= (looping ? 2 : 3);
+  const budget = plan.oneOffHours && oneOffPacing(plan.oneOffHours,plan.oneOffRoute);
+  const remaining = plan.oneOffHours && elapsedMs !== undefined
+    ? Math.max(0,plan.oneOffHours*60-Math.floor(elapsedMs/60000)) : undefined;
+  const reserve = budget && budget.payoff + (won ? 0 : budget.beats.at(-1)!.minutes);
+  const late = remaining !== undefined && reserve !== undefined && remaining <= reserve;
+  const focus = memory?.finale ? "closure" : won ? "consequences" : waiting ? "prerequisite" :
+    atClimax ? "confrontation" : "discovery";
+  const direction = focus === "closure" ? "Close on the proven outcome, its price and a changed life. No new errands." :
+    won ? "Pay off the victory. Present only eligible choices and leave the decision to the players." :
+    stalled || late ? "Resolve this request first. Cut optional errands. Offer one actionable next step from shared evidence or a visible exit. No automatic travel, hints, costs or commitments." :
+    "Give a meaningful discovery or relationship room to breathe; keep routine results short.";
+  return {focus,remainingMinutes:remaining,tempo:late ? "compress" : stalled ? "redirect" : "steady",
+    repeatedTravel:looping || undefined,direction};
+}

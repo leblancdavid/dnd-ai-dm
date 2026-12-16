@@ -1,3 +1,4 @@
+import { restoredClock } from "./one-off";
 import {
   automaticReadyDistance,
   automaticReadyTrigger,
@@ -2046,6 +2047,7 @@ export function importCampaign(input: unknown) {
         }),
         session: {
           ...archive.play.session,
+          playClock: restoredClock(archive.play,archive.exportedAt),
           decisionLeaderQueue: archive.play.session.decisionLeaderQueue?.map((id) => playerIds.get(id)!),
           decisionLeadersServed: archive.play.session.decisionLeadersServed?.map((id) => playerIds.get(id)!),
           sceneDecisionQueues: archive.play.session.sceneDecisionQueues?.map((scene) => ({

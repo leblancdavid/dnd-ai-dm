@@ -345,12 +345,13 @@ import { combatDamageOffer, heroAttackReaction } from "./combat-reactions";
 import { magicJarEffect } from "./planar-spells";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
-import { obstacleDecision, roundBrief } from "./turn-brief";
+import { arrivalBrief, obstacleDecision, roundBrief } from "./turn-brief";
+import { activePlayMs, setPlayClock } from "./one-off";
 import { availableCover, challengeId, heroStatus, saveBenefits } from "./story-benefits";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
 import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
-import { preparedMove, preparedPassage, resumeOperation } from "./story-puzzles";
+import { preparedMove, preparedPassage, resumeOperation, writtenClue } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record } from "./story-director";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
@@ -733,7 +734,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"], ro
   const hideOpening = play.session.status === "lobby" && role !== "dm";
   const visited = new Set(progress.visitedAreaIds);
   const {
-    decision, recaps,
+    decision, recaps, playClock: _privateClock,
     decisionLeaderQueue: _queue, sceneDecisionQueues: _sceneQueues, decisionLeadersServed: _served, ...session
   } = play.session;
   const playerIds = decision ? decisionPlayerIds(decision) : [];
@@ -893,6 +894,7 @@ function dmMessage(campaignId: string, content: string, narration: string[] = []
 }
 
 function commitPlayUpdate(campaignId: string, play: CampaignPlay, log: ChatMessage | ChatMessage[], character?: Character, round?: SkillCheckRound) {
+  if (play.session.status === "active" && !play.session.playClock) setPlayClock(play,true);
   const messages = Array.isArray(log) ? log : [log];
   inTransaction(() => {
     if (character) updateCharacter(character);
@@ -2042,9 +2044,10 @@ async function runTurnChain(
       if (!listener?.warmVoice) return;
       const line = draftNarration(complete ? `${draftText}\n` : draftText)[0];
       if (!line || line.length > 200) return;
-      warmingFirstLine = true;
-      void renderNarration(spokenNames(line,play.plan,play.narrative?.pronunciations),
-        listener.warmVoice.voice,{prefetch:true,idleOnly:true})?.catch(() => {});
+      const render = renderNarration(spokenNames(line,play.plan,play.narrative?.pronunciations),
+        listener.warmVoice.voice,{prefetch:true,idleOnly:true});
+      warmingFirstLine = !!render;
+      void render?.catch(() => {});
     };
     const audience = rosterIds(players);
     const established = play.narrative?.scenes.find((s) => s.location === view.location &&
@@ -2179,6 +2182,7 @@ async function runTurnChain(
       resetDraft: () => {
         if (!hold || released || storyUpdate || updatedProgress || stagedScenes || stagedSkillCheck || stagedDecision || journal.operations.length) return false;
         draftText = "";
+        warmingFirstLine = false;
         heldCue = undefined;
         return true;
       },
@@ -2189,6 +2193,7 @@ async function runTurnChain(
       plan: play.plan,
       memory: play.narrative,
       battleWon: requiredBattle ? battleWon : undefined,
+      activePlayMs: activePlayMs(play),
       progress: { ...playView(play, actor.id, actor.role).progress, demiplanes: progress.demiplanes, storyStages },
       conclusion,
       storyDetail: play.session.storyDetail,
@@ -3251,10 +3256,18 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
         if (decision.suggestionChecks?.[index] || parts.length >= 2) continue;
         const progress = campaignProgress(play);
         const name = characterNarrationName(hero,party);
-        const move = preparedMove(plan,progress.currentAreaId,intent,settledPuzzles(narrative,progress),narrative?.mechanisms);
+        const settled = settledPuzzles(narrative,progress);
+        const move = preparedMove(plan,progress.currentAreaId,intent,settled,narrative?.mechanisms);
         if (move) {
           const passage = preparedPassage(plan.preparation!.puzzles[move.index],move,name);
           if (passage) parts.push(storyNarration(passage)[0]);
+          continue;
+        }
+        const controls = plan.preparation?.puzzles.filter((p,i) => p.areaId === progress.currentAreaId && !settled.has(i));
+        const clue = controls?.length === 1 && writtenClue(controls[0],intent,name);
+        if (clue && !superseded(narrative,clue.finding)) {
+          const first = storyNarration(clue.quote)[0];
+          if (first) parts.push(first);
           continue;
         }
         const observation = preparedObservation(plan,progress.currentAreaId,narrative,intent,
@@ -3398,13 +3411,19 @@ app.patch("/api/table/progress", async (request, reply) => {
           command.questId === play.progress?.quests[0]?.id && command.status === ending ? ending : undefined });
     if (error) return reply.code(409).send({ error });
   }
+  const returning = command.kind === "travel" && play.progress?.visitedAreaIds.includes(command.areaId);
   play.progress = result.progress;
   if (pinOnly) {
     commitPlayUpdate(campaignId, play, []);
     return playView(play, auth.player.id, auth.player.role);
   }
+  const recap = command.kind === "travel" && play.plan && !play.session.partyScenes?.length && !ending &&
+    arrivalBrief(play.plan,play.narrative ??= emptyMemory(),command.areaId,rosterIds(getPlayers(campaignId)),
+      !returning,settledPuzzles(play.narrative,result.progress),returning ? getStoryPage(campaignId,null,STORY_PAGE_SIZE).messages : []);
+  const cue = recap ? [recap.reminder,...(!play.session.decision ? [recap.question] : [])] : [];
+  const log = [result.log,...cue].join("\n\n");
   const arrival = command.kind === "travel" ? result.log.replace(/^\*\*Travel\.\*\* /, "") : "";
-  const message = dmMessage(campaignId, result.log, arrival ? [arrival] : []);
+  const message = dmMessage(campaignId, log, arrival ? [arrival,...cue] : []);
   if (command.kind === "enchantment-event" || command.kind === "scene-magic-event") message.privateTo = [auth.player.id];
   if (result.toolEvent) message.toolEvents = [result.toolEvent];
   commitPlayUpdate(campaignId, play, message, result.character);
@@ -3415,6 +3434,7 @@ app.patch("/api/table/progress", async (request, reply) => {
 });
 
 function openSession(campaignId: string, play: CampaignPlay, pendingOpening: string): void {
+  setPlayClock(play,true);
   play.session.status = "active";
   delete play.pendingOpening;
   play.openingDecision ??= play.pendingOpeningDecision ?? legacyOpeningDecision(pendingOpening);
@@ -3561,6 +3581,7 @@ app.patch("/api/table/session", async (request, reply) => {
         decision.timer = { remainingMs: Math.max(0, decision.timer.endsAt - Date.now()) };
       }
       play.session.recaps = [...(play.session.recaps ?? []), recap].slice(-30);
+      setPlayClock(play,false);
       play.session.status = status;
       commitPlayUpdate(campaignId, play, dmMessage(campaignId, `**Session ${number} paused.**`));
     } else {
@@ -3579,6 +3600,7 @@ app.patch("/api/table/session", async (request, reply) => {
           ? storyReminder(play, auth.player.id, true, rosterIds(getPlayers(campaignId))).join(" ") || "The adventure continues."
           : recapText;
         const updated = getCampaignPlay(campaignId);
+        setPlayClock(updated,true);
         updated.session = { ...updated.session, number: number + 1, status };
         const decision = updated.session.decision;
         if (decision?.timer && "remainingMs" in decision.timer) {
