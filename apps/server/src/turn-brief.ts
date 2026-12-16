@@ -5,9 +5,10 @@ import {
 import { characterSpells } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
+import type { StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, pendingBattlePuzzle, settledPuzzles, superseded } from "./story-state";
 import { climaxArea, directorBrief, localContacts, puzzleLead } from "./story-director";
-import { command, interpret, matchesAction } from "./story-intent";
+import { command, interpret, objectiveCommand } from "./story-intent";
 import { challengeArea } from "./story-benefits";
 import { clauses, interactions, transfer } from "./story-operations";
 
@@ -18,6 +19,57 @@ export function adjacentExits(plan: CampaignPlan, id: string) {
     name: plan.areas.find(a => a.id === (r.from === id ? r.to : r.from))!.name,
     description: r.description,
   }));
+}
+
+/** A conversation at the final obstacle can clarify the stakes without
+ * unlocking it. Point back to a witnessed prerequisite or a firm refusal;
+ * never choose a route, settle the puzzle or start the confrontation. */
+export function obstacleDecision(plan:CampaignPlan, memory:NarrativeMemory|undefined,
+  view:ReturnType<typeof viewpoint>, settled:Set<number>, intent:string, outcome:NonNullable<StoryUpdate["outcomes"]>[number]) {
+  const climax = plan.mainStory.climax;
+  const battle = climax?.requiredBattle;
+  if (!battle || !view.areaId || view.areaId !== climaxArea(plan) || !view.witnesses.length ||
+      memory?.finale || !["resolved","denied","blocked","success"].includes(outcome.status) ||
+      !/^(ask|discuss|negotiate|offer|propose|prepare|persuade|talk|tell|speak|inspect|examine)$/.test(interpret(intent).verb)) return;
+  const visible = (entry:{witnesses?:string[]}) => view.witnesses.every(id => entry.witnesses?.includes(id));
+  const prior = memory?.actions?.filter(a => a.location === view.location && visible(a) &&
+    a.evidence && !openAction(a) && !superseded(memory,a.evidence)) ?? [];
+  const pending = pendingBattlePuzzle(plan,settled);
+  if (pending) {
+    const place = plan.areas.find(a => a.id === pending.areaId);
+    if (!place || !adjacentExits(plan,view.areaId).some(e => e.name === place.name) ||
+        !memory?.scenes.some(s => s.location === place.name && visible(s)) ||
+        !memory.puzzles.some(p => p.index === plan.preparation!.puzzles.indexOf(pending) && visible(p))) return;
+    const travel = `Return to ${place.name}`;
+    if (travel.length > 160) return;
+    const signal = /\bsignal lever\b/i.test(pending.setup) && /\bhandcar\b/i.test(pending.setup);
+    const task = signal ? "The handcar still needs a signal" : `The controls at ${place.name} are still unsettled`;
+    return {question:`${task}. Do you return to ${place.name} now or keep preparing here?`,
+      suggestions:[travel,"Keep preparing here"],suggestionChecks:[null,null]};
+  }
+  const statements = [outcome.quote,...prior.slice(0,4).map(a => a.evidence!)];
+  const refusal = /\b(?:won['’]t|will not|refuses?|still bar|block(?:s|ed)? (?:the )?(?:way|path|lane))\b/i;
+  const fixed = /\b(?:neither stands down|will not let|will not yield|refuses to stand down|cannot be persuaded)\b/i;
+  if (!fixed.test(battle.opposition) || !statements.some(s => refusal.test(s))) return;
+  // Do not disclose a hidden adversary or treat a bystander's refusal as
+  // the opposition. Require a public identification and a contested object.
+  const opponents = plan.npcs.filter(n => n.areaId === view.areaId && n.name.split(" ")[0].length >= 2 &&
+    command(battle.opposition).split(" ").includes(command(n.name).split(" ")[0]) &&
+    statements.some(s => command(s).split(" ").includes(command(n.name).split(" ")[0])));
+  if (opponents.length !== 1) return;
+  const name = opponents[0].name.split(" ")[0];
+  if (localContacts(plan,memory,view,name).length !== 1) return;
+  const obstacle = ["gate","shutter","bridge","door","passage"].find(target =>
+    command(battle.opposition).split(" ").includes(target) &&
+    statements.some(s => refusal.test(s) && command(s).split(" ").includes(target) &&
+      command(s).split(" ").includes(command(name)) && !/\b(?:no longer|steps? aside|stands? down|lets? you pass)\b/i.test(s)));
+  if (!obstacle) return;
+  const obligation = /\brepair obligation\b/i.test(climax.decision ?? "") &&
+    /\b(?:fund|funding|repair|repairs|pledge|money)\b/i.test(intent);
+  const lead = obligation ? "The repairs can be organized afterward. " : "";
+  const question = `${lead}${name} still bars the ${obstacle}. Do you confront the opposition, prepare here or withdraw?`;
+  return {question,suggestions:[`Confront the opposition at the ${obstacle}`,"Look for a safer approach","Withdraw for now"],
+    suggestionChecks:[null,null,null]};
 }
 
 // Cache only static area preparation. Never cache a party's facts, history,
@@ -69,7 +121,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     ? [] : availableRoutes(plan, memory, storyStages ?? [], progress) ?? [];
   const atClimax = !!area && area.id === climaxArea(plan);
   const choiceDue = atClimax && !memory?.finale &&
-    routes.length > 1 && !routes.some(r => r.objective && matchesAction(submissions,r.objective.commands));
+    routes.length > 1 && !routes.some(r => r.objective && objectiveCommand(submissions,r.objective));
   const visible = (witnesses: string[]) => view.witnesses.length > 0 && view.witnesses.every((id) => witnesses.includes(id));
   const puzzles = plan.preparation?.puzzles.flatMap((puzzle, index) =>
     puzzle.areaId === area?.id && !resolved.includes(index) ? [{ index, title: puzzle.title }] : []);
@@ -87,7 +139,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const arrival = !recalled?.scene ? "first" : recalled.scene.danger ? "urgent" : changes ? "changed"
     : memory?.actions?.some(a => a.location === view.location && a.status === "failure" && view.witnesses.includes(a.playerId)) ? "setback" : "peaceful";
   const active = atClimax
-    ? routes.find(r => actions.some(a => r.objective && matchesAction(a.text,r.objective.commands))) : undefined;
+    ? routes.find(r => actions.some(a => r.objective && objectiveCommand(a.text,r.objective))) : undefined;
   const priorArea = memory?.scenes.find(s => visible(s.witnesses))?.location;
   const pressure = battleWon === false && atClimax && !prerequisite
     ? plan.mainStory.climax?.requiredBattle : undefined;
@@ -114,7 +166,12 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
     .slice(0,3).map(a => ({topic:a.intent.slice(0,100),answer:a.evidence}));
   const source = puzzles?.length === 1 && actions.length ? puzzleLead(plan,puzzles[0].index,memory,view) : undefined;
   const exchanges = pressure && memory?.actions?.filter(a => a.location === view.location && a.witnesses &&
-    visible(a.witnesses) && !submitted.has(a.actionId) && a.evidence && !superseded(memory,a.evidence)).slice(0,3);
+    visible(a.witnesses) && !submitted.has(a.actionId) && a.evidence && !superseded(memory,a.evidence) &&
+    /^(ask|offer|tell|talk|speak|persuade|negotiate|bargain|discuss)$/.test(interpret(a.intent).verb)).slice(0,3);
+  const refusal = exchanges && exchanges.find(a => a.status === "denied" ||
+    /\b(?:refuses?|declines?|won['’]t|will not|cannot allow)\b/i.test(a.evidence!));
+  const escalated = pressure && pressure.escalation && memory?.actions?.some(a =>
+    a.location === view.location && a.witnesses && visible(a.witnesses) && a.evidence?.includes(pressure.escalation));
   return [
     "## Private turn brief",
     "Use as a lookup, not a script. Of the background developments, only due events are new. Show the remaining effects of past events, never replay the original actions. Mention a settled bypass cost again only when it takes effect.",
@@ -128,23 +185,25 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         .sort((a,b) => Number(command(submissions).includes(b.item))-Number(command(submissions).includes(a.item))).slice(0,8)
         .map(({item,holder,mode,owner,quantity}) => ({item,holder,mode,owner,quantity})),
       alreadyDiscussed: topics?.length && /^(ask|speak|talk|offer|tell|negotiate|discuss)$/.test(interpret(submissions).verb)
-        ? {topics, followUp:"Build on the last answer. If nothing changed, identify who can help or what evidence would change their mind. A belief may be wrong."} : undefined,
+        ? {topics, followUp:pressure ? "Honor existing concessions. A fixed limit stays fixed. Do not repeat gestures or invite another version of the same request." :
+          "Build on the last answer. If nothing changed, identify who can help or what evidence would change their mind. A belief may be wrong."} : undefined,
       visibleFindingsIfExamined: findings?.length ? findings : undefined,
       availableLead: source && {...source, direction:"After answering, offer this source if still unread or unheard. Never give its answer before the party consults it."},
       transition: priorArea && priorArea !== view.location ? `Bridge from ${priorArea} to ${view.location} with one physical landmark. Account for belongings and unfinished work.` : undefined,
-      pressure: pressure && { opposition: pressure.opposition, escalation: pressure.escalation,
+      pressure: pressure && { opposition: pressure.opposition, escalation: escalated ? "Already happened. Keep its effects." : pressure.escalation,
+        priorRefusal:refusal && {proposal:refusal.intent,answer:refusal.evidence},
         decision:plan.mainStory.climax?.decision, leverage:pressure.leverage,
-        direction: exchanges && exchanges.length >= 2
+        direction: refusal || exchanges && exchanges.length >= 2
           ? "Answer now. Honor earned cooperation and state its limit. Never suggest an invented prerequisite could change a fixed refusal. If delayed, show the prepared escalation once. Offer a concrete way to confront the opposition or withdraw; never decide for them."
-          : "Show the foe contesting this action and the immediate tradeoff. Allow preparation or withdrawal without deciding a combat result." },
+          : "Show the foe contesting this action and state their hard limit now. Offer a concrete way to face the opposition, prepare here or withdraw. Do not make a future repair or fundraising obligation a prerequisite to acting now." },
       momentum: memory?.pace?.some(p => visible(p.witnesses) && p.streak >= 2)
         ? "Use a witnessed discovery now. Let someone act on it. Offer a route or immediate choice rather than another interview." : undefined,
       arrival: (!recalled?.scene || returning) && area?.arrivals ? area.arrivals[arrival] : undefined,
-      dramaticPurpose: settledHere || atClimax && prerequisite ? undefined : compact ? area?.scene?.goal : area?.scene,
+      dramaticPurpose: settledHere || atClimax && (prerequisite || battleWon) ? undefined : compact ? area?.scene?.goal : area?.scene,
       localAgendas: plan.npcs.flatMap(({ areaId, agenda }, npc) =>
         area && areaId === area.id && agenda && (!compact || /^(?:ask|offer|tell|speak|talk)/i.test(submissions)) ? [{ npc, ...agenda }] : []),
       requiredBattle: battleWon === undefined ? undefined : battleWon
-        ? "Won. Carry the victory forward. Do not start it again."
+        ? "Won. Carry the victory forward. The defeated opposition no longer blocks the objective. Discard their earlier threats and demands. Preserve unrelated hazards, costs and promises."
         : prerequisite ? `Waiting for ${prerequisite.title}. Do not narrate the trigger or start battle until solved or bypassed.`
         : "Not won. No successful ending yet. Failure or abandonment remains possible.",
       remembered: compact && recalled ? {scene:recalled.scene && {...recalled.scene,recent:undefined},

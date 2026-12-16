@@ -217,8 +217,14 @@ export const api = {
   narration: async (token: string, voice: NarratorVoice, source: NarrationSource, signal: AbortSignal) => {
     const start = performance.now();
     const response = await requestNarration(token, voice, source, { signal });
+    const headersAt = performance.now();
     const audio = await response.arrayBuffer();
     if ("messageId" in source && source.part === 0) {
+      performance.measure("story:audio-headers", { start, end: headersAt });
+      performance.measure("story:audio-buffer", { start: headersAt });
+      for (const [, phase, duration] of (response.headers.get("Server-Timing") ?? "").matchAll(/\b(queueMs|modelMs|synthesisMs);dur=([\d.]+)/g)) {
+        performance.measure(`story:${phase}`, { start, duration: Number(duration) });
+      }
       performance.clearMeasures("story:audio-ready");
       performance.measure("story:audio-ready", { start });
     }

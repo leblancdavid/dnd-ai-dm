@@ -1,7 +1,7 @@
 import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignPlan, type CampaignProgress,
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { command, completed, matchesAction, subjectMatch, thwarted, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
+import { command, completed, matchesAction, objectiveCommand, subjectMatch, checkSetback, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
 import { clauses, contestedActions, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
@@ -36,7 +36,7 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
         reciprocal(other.text,action.text,actors[j],actors[entry.action])) &&
       !entries?.some(o => o.action === j && ["resolved","success"].includes(o.status))))
       return "Confirm both sides of the same handoff together or leave both pending.";
-    if (entry.status === "success" && thwarted(entry.quote))
+    if (entry.status === "success" && checkSetback(action.text,entry.quote))
       return "The quoted result describes a setback. Cite the actual success or correct the outcome.";
     if (!roll && action.plannedCheck && entry.status !== "blocked") return "Request the planned skill check first.";
     if (roll?.success !== undefined && entry.status !== (roll.success ? "success" : "failure"))
@@ -138,21 +138,46 @@ export function victoryDecision(plan:CampaignPlan, memory:NarrativeMemory|undefi
 
 /** Gate the result when spoken, before it can become a fact or be banked for a later checkpoint. */
 export function objectiveError(play: CampaignPlay, areaId: string | null | undefined, stages: (StoryStage | null)[],
-  won: boolean, round: SkillCheckRound | undefined, outcomes: StoryUpdate["outcomes"]) {
+  won: boolean, round: SkillCheckRound | undefined, outcomes: StoryUpdate["outcomes"], actors?:string[]) {
   const { plan, narrative, progress } = play;
   if (!plan || !round || !progress) return null;
   const eligible = availableRoutes(plan,narrative,stages,progress);
   const selected = plan.mainStory.climax?.routes?.filter(({objective}) => objective && outcomes?.some(o =>
-    round.actions[o.action] && completed(round,o.action,o.status) && matchesAction(round.actions[o.action].text,objective.commands))) ?? [];
+    round.actions[o.action] && completed(round,o.action,o.status) && objectiveCommand(round.actions[o.action].text,objective))) ?? [];
   if (!selected.length) return null;
   const objective = selected[0].objective!;
-  if (!outcomes?.some(o => completed(round,o.action,o.status) &&
-      causalResult(round.actions[o.action].text,o.quote,objective)))
+  if (outcomes?.filter(o => completed(round,o.action,o.status) && (!actors || actors[o.action]) &&
+      causalResult(round.actions[o.action].text,o.quote,objective,actors?.[o.action])).length !== 1)
     return "Quote the exact control and completed action followed by the prepared result, or leave the objective unresolved.";
   if (selected.length > 1 || narrative?.finale) return "Only one final approach can take effect. Respect any recorded result.";
   if (!won || areaId !== climaxArea(plan) || stages.slice(0,-1).some(s => s !== "resolved") ||
       !eligible?.includes(selected[0])) return "That approach is not available here yet. Show the obstacle and record blocked.";
   return null;
+}
+
+/** Only a public one-shot with a saved proof and a speakable prepared coda
+ * can close immediately. Leave instructions and conditional costs to the DM. */
+export function preparedEnding(play:CampaignPlay, progress:CampaignProgress, stages:(StoryStage|null)[],
+  won:boolean, witnesses:string[]) {
+  const {plan,narrative} = play;
+  const finale = narrative?.finale;
+  if (!won || plan?.length !== "one-off" || !plan.mainStory.climax?.requiredBattle || !narrative || !finale?.proof ||
+      progress.currentAreaId !== climaxArea(plan) || progress.quests[0]?.status !== "active" ||
+      stages.length !== plan.mainStory.milestones.length || stages.at(-1) !== "climax" ||
+      play.session.partyScenes?.length || !witnesses.length ||
+      narrative.mechanisms?.some(m => m.outcome === "bypassed") ||
+      narrative.actions?.some(a => a.conflict || a.status === "awaiting-roll" || a.status === "pending-effect")) return;
+  const source = narrative.actions?.find(a => a.actionId === finale.proof!.actionId);
+  const objective = plan.mainStory.climax.routes?.[finale.route]?.objective;
+  const epilogue = objective?.aftermath?.trim();
+  if (!objective || !epilogue || !source?.witnesses?.includes(source.playerId) ||
+      source.location !== plan.areas.find(a => a.id === progress.currentAreaId)?.name ||
+      !witnesses.every(id => source.witnesses!.includes(id)) ||
+      !/^[\p{Lu}][\p{L}\p{M} ’',;–—-]+[.!]$/u.test(epilogue) ||
+      /\b(?:if|unless|might|could|secret|hidden|reveal|describe|narrate|show|heroes|players|party|you|your|must decide)\b/i.test(epilogue) ||
+      !plan.npcs.some(n => command(epilogue).startsWith(command(n.name).split(" ")[0]+" ")) ||
+      superseded(narrative,epilogue) || endingError(play,progress,stages,"completed",finale.route,objective.result,won)) return;
+  return {index:stages.length-1,route:finale.route,evidence:objective.result,epilogue};
 }
 
 /** Every entry point, including a correction to a failed journal, uses the same gate. */
@@ -181,8 +206,14 @@ export function endingError(play: CampaignPlay, progress: CampaignProgress, stag
     if (selected.objective) {
       const proof = play.narrative?.finale?.proof;
       if (proof) {
-        const record = play.narrative?.actions?.find(a => a.actionId === proof.actionId);
+        const records = play.narrative?.actions?.filter(a => a.actionId === proof.actionId);
+        const record = records?.length === 1 ? records[0] : undefined;
         const staged = authority?.staged?.actions.find(a => a.actionId === proof.actionId);
+        if (proof.areaId && (proof.areaId !== climaxArea(play.plan) || !proof.witnesses?.includes(proof.playerId) ||
+            (staged ? progress.currentAreaId !== proof.areaId :
+              record?.location !== play.plan.areas.find(a => a.id === proof.areaId)?.name ||
+              !proof.witnesses.every(id => record?.witnesses?.includes(id)))))
+          return "The final operation must match its original location and audience.";
         const source = staged ? staged.playerId === proof.playerId && staged.text === proof.intent :
           record?.playerId === proof.playerId && record.intent === proof.intent && record.evidence === proof.quote &&
           ["resolved","success"].includes(record.status);

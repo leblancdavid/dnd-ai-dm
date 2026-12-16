@@ -1416,6 +1416,7 @@ const narrativeMemory = z.object({
   branchResults: z.array(z.object({ subject: key, outcome: z.enum(["success","failure","delay","negotiation","detour"]) })).optional(),
   finale: z.object({ route: entryIndex, condition: key, proof: z.object({
     actionId:key, playerId:key, actor:memoryLine, revision:z.number().int().nonnegative(),
+    areaId:key.optional(), witnesses:z.array(key).optional(),
     intent:z.string().min(1).max(2000), quote:memoryLine,
   }).optional() }).optional(),
   ledger: z.array(z.object({ subject: key, quote: memoryLine, witnesses: z.array(key), areaId: key.optional(),

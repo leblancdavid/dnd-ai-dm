@@ -144,6 +144,9 @@ async function* responseEvents(connection: { token: string; model: string }, bod
         case "response.output_text.delta":
           if (typeof event.delta === "string") yield { type: "text-delta" as const, textDelta: event.delta };
           break;
+        case "response.output_text.done":
+          yield {type:"text-end" as const};
+          break;
         case "response.completed":
           yield { type: "completed" as const, output: completionSchema.parse(event.response?.output), usage: event.response?.usage };
           return;
@@ -222,7 +225,7 @@ export async function* streamWithChatGpt(
       instructions: repair ? correctionInstructions : instructions, input, include: ["reasoning.encrypted_content"],
       ...lowReasoning(connection.model),
     })) {
-      if (event.type === "text-delta") yield event;
+      if (event.type !== "completed") yield event;
       else {
         output = event.output;
         if (Number.isFinite(event.usage?.input_tokens) && Number.isFinite(event.usage?.output_tokens))

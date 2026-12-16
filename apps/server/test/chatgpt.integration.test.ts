@@ -10,7 +10,9 @@ import { CAMPAIGN_CREATION_STREAM, CampaignPlanSchema, RULESET, ScenarioSchema, 
 import { mockScenario } from "../src/mock-scenario";
 import { sceneBlueprint, turnBrief } from "../src/turn-brief";
 import { checkStoryUpdate, recallScene, rememberScene, uncoveredActions } from "../src/story-memory";
-import { emptyMemory } from "../src/story-state";
+import { checkDisposition, emptyMemory } from "../src/story-state";
+import { challengeId } from "../src/story-benefits";
+import { achieved } from "../src/story-director";
 import { preparedMove } from "../src/story-puzzles";
 import { draftNarration, spokenNames, storyNarration } from "../src/story-narration";
 
@@ -103,19 +105,42 @@ test("a prepared inspection and eligible post-battle command open validated deci
   assert.equal(prompts,2);
   assert.equal(aftermath.promptRejected,false);
   assert.match(aftermath.text,/pulls the emergency lever\. The surge floods the mill yard instead\./);
+  const shared = plan.mainStory.climax!.routes![0].objective!;
+  shared.commands = ["Share the light","Set the shutter for both"];
+  shared.result = "Light runs down both channels.";
+  shared.explanation = "Set the shutter to both channels; this restores village and garden light.";
+  for (const text of ["Set the shutter to share the light between both channels.","Set the shutter to Share the light.",
+    "Set the shutter to share the light between the village and garden."]) {
+    draft = "";
+    actions[0].text = text;
+    const result = await runDmTurn({context,history:[],plan,tools,localCheck:true,skillActions:actions,battleWon:true,
+      progress:{currentAreaId:"bell",quests:[],revision:2,areas:[],paths:[],elapsedMinutes:10,exploration:[],storyStages:["climax"]},
+      onRequest:()=>assert.fail("Unexpected provider request"),
+      onEvent:e=>{if(e.type==="text") draft+=e.value;}});
+    assert.equal(result.promptRejected,false);
+    assert.match(draft,/sets the shutter for both\. Light runs down both channels\./);
+    const round = {actions,party:true,results:[]};
+    const outcomes = [{action:0,status:"resolved" as const,quote:draft}];
+    assert.equal(achieved(plan,view,round,outcomes,undefined,true,[hero.name])?.route,0);
+    assert.equal(achieved(plan,view,round,outcomes,undefined,false,[hero.name]),undefined);
+    assert.equal(achieved(plan,view,{...round,actions:[{...actions[0],text:`Do not ${text}`}]},outcomes,undefined,true,[hero.name]),undefined);
+    assert.equal(achieved(plan,view,{...round,actions:[{...actions[0],text:"Set the shutter to share the light between the village and waste."}]},outcomes,undefined,true,[hero.name]),undefined);
+  }
   const puzzle = plan.preparation!.puzzles[0];
   puzzle.title = "The Practice Shutter";
   puzzle.areaId = "bell";
   puzzle.mechanics!.orientation = "A loose peg fits any of the three sockets. Pull the handle to show the channel.";
-  puzzle.mechanics!.rule = "The peg previews a color. A wrong commitment opens the demonstration for that channel. Reset freely.";
+  puzzle.mechanics!.rule = "The peg previews its channel's color. A wrong commitment opens the demonstration for that channel. Reset freely.";
+  puzzle.clues = "The ledger says the three sockets serve the village, garden, and waste channels, one each, but does not assign individual sockets. All facts are available without a roll.";
+  puzzle.mechanics!.proof!.evidence = puzzle.clues;
   puzzle.mechanics!.steps = ["Place peg in middle socket","Pull handle"];
   puzzle.mechanics!.moves = [
     {at:0,action:"Place peg in middle socket",effect:"advance",response:"The peg sits in the middle socket."},
     {at:1,action:"Pull handle",effect:"advance",response:"The strip glows green and the shutter clicks open."},
-    {at:0,action:"Test left socket",effect:"test",attempt:"places the peg in the left socket.",response:"A pale line appears."},
+    {at:0,action:"Test left socket",effect:"test",attempt:"places the peg in the left socket.",response:"A pale village-colored line appears."},
     {at:1,action:"Lift peg",effect:"test",response:"The peg comes free."},
   ];
-  for (const text of ["Place the loose peg in the left socket and pull the handle.","Lift the peg.",
+  for (const text of ["Place the peg in the left socket and pull the handle to reveal its channel.","Lift the peg.",
     "Place the peg in the middle socket.","Pull the practice shutter handle.",
     "Place the peg in the middle socket and pull the handle."]) {
     if (text.includes("middle socket and")) {
@@ -132,6 +157,7 @@ test("a prepared inspection and eligible post-battle command open validated deci
     assert.equal(result.promptRejected,false,text);
     if (text.includes("left socket")) {
       assert.match(result.text,/left channel opens for a demonstration/);
+      assert.match(result.text,/left socket serves the village channel/);
       assert.equal(memory.mechanisms?.[0].outcome,undefined);
     }
     if (text.startsWith("Lift")) assert.equal(memory.mechanisms?.[0].setting,undefined);
@@ -152,6 +178,52 @@ test("a prepared inspection and eligible post-battle command open validated deci
   assert.match(reply.text,/village socket is not last/);
   assert.doesNotMatch(reply.text,/garden|waste/);
   assert.equal(memory.mechanisms?.length ?? 0,0);
+  const challenge = {trigger:"The desk drawer sticks. A hero tries to open it gently.",areaId:"inn",
+    check:{skill:"investigation" as const,dc:10,reason:"Find a way to free the drawer"},
+    success:"The record comes free intact, and a sketch reveals a sheltered approach.",
+    setback:"The drawer breaks noisily; the record remains readable, but Rowan hears the party and denies them a sheltered approach."};
+  plan.mainStory.milestones[0].skillChallenges = [challenge];
+  puzzle.areaId = "inn";
+  puzzle.clues = "The dispatch record in the desk says medicine comes immediately before coal. Thora recalls coal was not last. Both facts are available without a roll.";
+  puzzle.mechanics!.proof!.evidence = puzzle.clues;
+  actions[0].text = "Carefully free the swollen drawer and inspect the hut record.";
+  const id = challengeId(plan,"inn",actions[0].text,challenge.check);
+  assert.ok(id);
+  assert.equal(challengeId(plan,"inn","Inspect the drawer.",challenge.check),null);
+  let staged = 0;
+  const checkTools = buildTools(context,()=>assert.fail("Answer before roll"),true,{
+    stageSkillCheck(characterId,check) {
+      assert.equal(characterId,hero.id);
+      assert.deepEqual(check,challenge.check);
+      staged++;
+      return null;
+    },
+  });
+  const waiting = await runDmTurn({context,history:[],plan,tools:checkTools,memory:emptyMemory(),localCheck:true,skillActions:actions,
+    progress:{currentAreaId:"inn",quests:[],revision:5,areas:[],paths:[],elapsedMinutes:10,exploration:[]},
+    onRequest:()=>assert.fail("Unexpected provider request"),onEvent:()=>assert.fail("Premature result")});
+  assert.equal(staged,1);
+  assert.equal(waiting.text,"");
+  for (const success of [false,true]) {
+    draft = "";
+    memory = emptyMemory();
+    const recordedChecks = [{playerId:actions[0].playerId,skill:challenge.check.skill,success,challengeId:id,summary:"Recorded check"}];
+    const drawerTools = buildTools(context,(_,__,update)=>{
+      const round = {actions,party:true,results:recordedChecks};
+      assert.equal(checkDisposition(round,update?.outcomes),null);
+      assert.equal(update?.fact,success ? challenge.success : challenge.setback);
+      assert.equal(update?.puzzle?.kind,"clue");
+      assert.deepEqual(uncoveredActions(actions,party,draft,update),[]);
+      return checkStoryUpdate(update!,draft,plan,memory,view,[],party,[actions[0].text],[actions[0].playerId]);
+    },true,{storyMemory:true,outgoingProse:()=>draft});
+    const result = await runDmTurn({context,history:[],plan,tools:drawerTools,memory,recordedChecks,localCheck:true,skillActions:actions,
+      progress:{currentAreaId:"inn",quests:[],revision:5,areas:[],paths:[],elapsedMinutes:10,exploration:[]},
+      onRequest:()=>assert.fail("Unexpected provider request"),
+      onEvent:e=>{if(e.type==="text") draft+=e.value;}});
+    assert.equal(result.promptRejected,false);
+    assert.match(draft,/immediately before coal/);
+    assert.doesNotMatch(draft,/Thora|DC 10/);
+  }
 });
 
 test("the turn brief respects puzzle progress and the current group's location", () => {

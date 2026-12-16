@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { lifeAtZero } from "@dnd/rules-engine";
-import { command, interpret, matchesAction } from "./story-intent";
+import { carefulRecordSearch, command, interpret, matchesAction } from "./story-intent";
 
 type Challenge = NonNullable<CampaignPlan["mainStory"]["milestones"][number]["skillChallenges"]>[number];
 
@@ -14,13 +14,25 @@ export function challengeArea(plan:CampaignPlan, fallback:string, challenge:Chal
   return matches.length > 1 ? undefined : matches[0]?.id ?? fallback;
 }
 
+// Some older plans describe the check in prose and omit commands. Only
+// identify the careful method when both outcomes leave the record readable.
+export function recordDrawerChallenge(plan:CampaignPlan,area:string,text:string) {
+  if (!carefulRecordSearch(text)) return;
+  const matches = plan.mainStory.milestones.flatMap(m => m.skillChallenges?.filter(c =>
+    !c.commands?.length && challengeArea(plan,m.areaId,c) === area && /\bdrawer\b/i.test(c.trigger) &&
+    /\b(?:gently|carefully)\b/i.test(c.trigger) && /\brecord\b/i.test(c.success) &&
+    /\brecord remains readable\b/i.test(c.setback)) ?? []);
+  if (matches.length === 1) return matches[0];
+}
+
 /** Bind at roll time. A successful roll of the same skill is not authority
  * to grant an unrelated discovery, even on the same object. */
 export function challengeId(plan:CampaignPlan, area:string, text:string, check:Challenge["check"]) {
+  const drawer = recordDrawerChallenge(plan,area,text);
   const choices = plan.mainStory.milestones.flatMap((m,i) => m.skillChallenges?.flatMap((c,j) => {
     if (challengeArea(plan,m.areaId,c) !== area || c.check.skill !== check.skill || c.check.dc !== check.dc) return [];
     const exact = text.trim() === c.trigger.trim();
-    if (!exact && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
+    if (!exact && c !== drawer && (interpret(text).clarify || !matchesAction(text,c.commands ?? [c.check.reason]))) return [];
     return [`check:${i}:${j}`];
   }) ?? []);
   return choices.length === 1 ? choices[0] : null;

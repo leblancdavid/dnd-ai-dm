@@ -228,7 +228,8 @@ export default function TableView({ session, onLeave }: Props) {
   const startStory = () => {
     submittedAt.current = performance.now();
     pendingDecision.current = { start: submittedAt.current, id: state?.play.session.decision?.id };
-    for (const key of ["submission","first-text","first-audio","audio-ready","turn","decision"])
+    for (const key of ["submission","first-text","first-audio","audio-ready","turn","decision",
+      "audio-headers","audio-buffer","queueMs","modelMs","synthesisMs"])
       performance.clearMeasures(`story:${key}`);
   };
   useEffect(() => {
@@ -362,7 +363,6 @@ export default function TableView({ session, onLeave }: Props) {
     let firstText = false;
     let firstAudio = false;
     let audioStart: number | undefined;
-    let narratorPrepared = false;
     const markStory = (name: string) => {
       if (resolvingSince === undefined) return;
       performance.clearMeasures(name);
@@ -564,10 +564,9 @@ export default function TableView({ session, onLeave }: Props) {
             if (resolvingSince === undefined) {
               resolvingSince = performance.now();
               audioStart = resolvingSince;
-              if (!narratorPrepared && readAloudRef.current && !sharedAudioRef.current) {
-                narratorPrepared = true;
+              if (readAloudRef.current && !sharedAudioRef.current) {
                 void api.prefetchNarration(session.token, narratorVoiceRef.current, { warm: true })
-                  .catch(() => { narratorPrepared = false; });
+                  .catch(() => {});
               }
               if (submittedAt.current !== undefined) {
                 performance.measure("story:submission", { start: submittedAt.current, end: resolvingSince });

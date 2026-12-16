@@ -1,6 +1,6 @@
 import type { CampaignPlan, Character, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName } from "./story-narration";
-import { command, interpret, words, thwarted, spokenQuestion } from "./story-intent";
+import { carefulRecordSearch, command, interpret, words, thwarted, spokenQuestion } from "./story-intent";
 
 // IDs are derived from immutable plan coordinates, never model-generated names.
 // Rebuild the private lookup on load, including for campaigns predating this index.
@@ -43,7 +43,7 @@ export function interactions(plan: CampaignPlan) {
 
 export function clauses(text:string) {
   const parsed = interpret(text);
-  if (spokenQuestion(text) || parsed.condition || parsed.excluded || /[?;"“”]|[.!]\s*\S/.test(text)) return [text];
+  if (spokenQuestion(text) || carefulRecordSearch(text) || parsed.condition || parsed.excluded || /[?;"“”]|[.!]\s*\S/.test(text)) return [text];
   // "Inspect the strip and open shutter" can describe two objects. Never
   // infer a second command from an adjective without an explicit determiner.
   if (/^(inspect|examine|study|check)$/.test(parsed.verb) &&
@@ -68,6 +68,7 @@ function custodyLabel(memory:NarrativeMemory | undefined,item:string) {
 }
 
 export function nonPossessive(verb:string,object:string) {
+  if (/^keeps?$/.test(verb) && /^clear(?: of\b.*)?$/.test(object)) return true;
   return /^keeps?$/.test(verb) && /^(?:(?:forcing|trying|moving|working|walking|going|looking|pulling|pushing|watching|asking|searching|attempting)\b|(?:his|her|their|my|our) balance\b|.+ (?:closed|open|intact|safe|quiet|still)$)/.test(object) ||
     /^takes?$/.test(verb) && /^(?:closer look|deep breath|slow breath|careful look)\b/.test(object);
 }
@@ -216,6 +217,33 @@ export function transferEvidence(memory:NarrativeMemory | undefined, actor:strin
       return {request,observed,item,prior,holder,previous,owner,moved};
     }
   }
+}
+
+/** A just-witnessed, unattended everyday prop can be picked up directly.
+ * Use the latest action only: an older sighting cannot prove current access. */
+export function witnessedPickup(memory:NarrativeMemory,party:Character[],actor:Character,text:string,
+  location:string,witnesses:string[]) {
+  const request = transfer(text);
+  const last = memory.actions?.[0];
+  if (!actor.playerId || !witnesses.includes(actor.playerId) || !last?.evidence || last.location !== location ||
+      !["resolved","success"].includes(last.status) || !witnesses.every(id => last.witnesses?.includes(id)) ||
+      !request?.from || !/^(?:take|collect|pick up) (?:ordinary|spare) (?:tools|rope|paper|chalk|cloth) from (?:workshop |work )?(?:table|bench|shelf|workbench)$/.test(command(text)) ||
+      !/^(?:take|collect)$/.test(request.verb) || request.destination || /[?;"“”]|[.!]\s*\S/.test(text)) return;
+  const noun = request.item.split(" ").at(-1)!;
+  if (memory.custody?.some(c => c.item.split(" ").includes(noun) || `${c.item}s` === noun) ||
+      memory.world?.some(f => command(f.subject).split(" ").includes(noun)) ||
+      /\b(?:guarded|trapped|locked|dangerous|forbidden|belongs?|permission|cannot|can't|must not|do not|leave alone)\b/i.test(last.evidence)) return;
+  const finder = party.find(h => h.playerId === last.playerId);
+  if (!finder) return;
+  const [first,...rest] = last.evidence.split(/(?<=[.!?])\s+/);
+  const lead = `${command(characterNarrationName(finder,party))} finds ${request.item} on `;
+  if (!command(first).startsWith(lead) || rest.some(s => command(s).split(" ").includes(noun))) return;
+  const [source,other,...extra] = command(first).slice(lead.length).split(" and ");
+  if (extra.length || other && !/^(?:repair )?note beneath ledger$/.test(other)) return;
+  if (source !== request.from && source !== `workshop ${request.from}`) return;
+  const name = characterNarrationName(actor,party);
+  const quote = `${name} ${request.verb === "collect" ? "collects" : "takes"} the ${request.item} from the ${request.from}.`;
+  if (transferEvidence(memory,name,text,quote)) return {quote,item:request.item};
 }
 
 /** Finish only the holder's handoff. A waiting carrier still chooses where to go. */

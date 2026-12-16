@@ -1,6 +1,6 @@
 import type { CampaignPlan, CampaignProgress, Character, CombatState, NarrativeMemory, SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
-import { actorMention, causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, thwarted, witnessedResult, words } from "./story-intent";
+import { actorMention, causalResult, command, completed, confirmsVerb, interpret, matchesAction as matches, objectiveCommand, thwarted, witnessedResult, words } from "./story-intent";
 import { currentFact, decisionKey, openAction, superseded, unverifiedEnding } from "./story-state";
 import { freeEvidence, witnessClue, writtenClue } from "./story-puzzles";
 
@@ -39,7 +39,7 @@ export function preparedObservation(plan: CampaignPlan, areaId: string | null, m
       (kind === "ask" && (!requires || memory?.relationships?.some(e => ["location","availability","broken"].includes(e.facet)))) ||
       plan.preparation?.puzzles.some(p => p.areaId === areaId && p.mechanics?.moves?.some(m => command(m.action) === command(intent))) ||
       plan.preparation?.branches?.some(b => matches(intent,b.commands) || matches(intent,b.dispatch?.commands ?? [])) ||
-      plan.mainStory.climax?.routes?.some(r => r.objective && matches(intent,r.objective.commands))) return;
+      plan.mainStory.climax?.routes?.some(r => r.objective && objectiveCommand(intent,r.objective))) return;
   if (!decisionKey(question) || unverifiedEnding([finding,question,...suggestions].join(" ")) || superseded(memory, finding) ||
       memory?.ledger?.some(e => e.areaId === areaId && ((!recall && e.quote === finding) || e.kind === "branch" || e.kind === "combat")) ||
       memory?.world?.some(f => f !== prerequisite && subjects.some(alias => command(`${f.subject} ${f.quote}`).includes(command(alias))))) return;
@@ -98,11 +98,13 @@ export function achieved(plan: CampaignPlan | null, view: View, round: SkillChec
       completed(round, o.action, o.status) && (!actors || !!actors[o.action]) &&
       causalResult(round.actions[o.action].text, o.quote, objective,actors?.[o.action]));
     const source = sources?.length === 1 ? sources[0] : undefined;
-    if (!source && !(host && matches(host, objective.commands))) return [];
+    if (!source && !(host && objectiveCommand(host, objective))) return [];
     const action = source && round?.actions[source.action];
     const actor = source && actors?.[source.action];
     const proof = action?.actionId && source && actor && revision !== undefined ?
-      {actionId:action.actionId,playerId:action.playerId,actor,revision,intent:action.text,quote:source.quote} : undefined;
+      {actionId:action.actionId,playerId:action.playerId,actor,revision,intent:action.text,quote:source.quote,
+        areaId:view.areaId ?? undefined,witnesses:[...view.witnesses]} : undefined;
+    if (proof && !proof.witnesses.includes(proof.playerId)) return [];
     return [{ route, condition: objective.condition, ...(proof && {proof}) }];
   });
   if (choices?.length === 1) return choices[0];
@@ -207,13 +209,21 @@ export function puzzleLead(plan:CampaignPlan, index:number, memory:NarrativeMemo
   const visible = (entry:{witnesses?:string[]}) => view.witnesses.every(id => entry.witnesses?.includes(id));
   const heard = [current,...memory?.puzzles.filter(p => p.index === index && visible(p)).flatMap(p => p.clues) ?? [],
     ...memory?.callbacks.filter(visible).map(c => c.quote) ?? [],
-    ...memory?.actions?.filter(a => visible(a) && ["success","resolved"].includes(a.status)).map(a => a.evidence ?? "") ?? []];
+    ...memory?.actions?.filter(a => visible(a) && ["success","resolved","partial"].includes(a.status)).map(a => a.evidence ?? "") ?? []];
   // A narrator may cite "the entry says ..." rather than repeat the full
   // source description. Match the complete proposition, not overlapping nouns.
   const known = (fact:string) => {
     const claim = command(fact).split(/\b(?:says|recalls) (?:that )?/).at(-1)!;
-    return heard.some(line => command(line).includes(command(fact)) ||
-      words(claim).length >= 5 && ` ${command(line)} `.includes(` says ${claim} `));
+    return heard.some(line => {
+      const passage = ` ${command(line)} `;
+      if (passage.includes(` ${command(fact)} `) ||
+          words(claim).length >= 5 && passage.includes(` says ${claim} `)) return true;
+      // An inventory is known when the same source lists all its categories
+      // and explicitly leaves their positions unassigned.
+      const inventory = fact.match(/^The ledger says .+ serve the (.+) channels, one each, but does not assign/i);
+      return !!inventory && /\bledger (?:lists|assigns)\b.*\bdoes not (?:assign|say which socket)\b/.test(passage) &&
+        words(inventory[1]).filter(w => w !== "and").every(w => passage.includes(` ${w} `));
+    });
   };
   const notice = puzzle.hints?.notice ?? "";
   const ledger = writtenClue(puzzle,"Read the ledger","Reader");

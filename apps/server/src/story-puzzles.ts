@@ -66,6 +66,8 @@ function operation(intent: string, puzzle: Puzzle) {
   if (!suffix || interpret(suffix[1]).clarify) return intent;
   const display = command(suffix[1]);
   const publicControls = command(`${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`);
+  if (display === "indicator lamp" && /\bselector\b/.test(publicControls) &&
+      /\blamp shows (?:selected position|selection)\b/.test(publicControls)) return intent.slice(0,suffix.index);
   if (display === "preview" && /\bpreview\w*\b/i.test(puzzle.mechanics?.rule ?? "") ||
       /\b(?:strip|lamp|indicator|pointer|gauge|display|dial|light)$/.test(display) &&
       ` ${publicControls} `.includes(` ${display} `)) return intent.slice(0,suffix.index);
@@ -87,7 +89,8 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   const previewOnly = request.match(/^([^.!?;"“”]+?)\s*,?\s+(?:without pulling|but (?:do not|don['’]t) pull) (?:the )?(signal lever|lever|handle)[.!]?$/i);
   if (previewOnly) {
     const control = command(previewOnly[2]).replace(/^signal /,"");
-    const choice = previewOnly[1].replace(/,$/,"");
+    // Strip only a witnessed readout, before testing the remaining choice.
+    const choice = operation(previewOnly[1].replace(/,$/,""),puzzle);
     return !interpret(choice).clarify && /^(?:put|place|set|move|turn|insert|select|choose|try|test) /.test(command(choice)) &&
       !!puzzle.mechanics?.moves?.some(m => m.action === action && m.at === 0 && ["advance","test"].includes(m.effect)) &&
       puzzle.mechanics.moves.some(m => m.at === 1 && command(m.action).replace("signal ","") === `pull ${control}`) &&
@@ -120,7 +123,7 @@ function selected(action: string, intent: string, puzzle: Puzzle, setting?:strin
   if (restated) return /^pull (?:signal )?lever$/.test(label) && active === (restated[1] ?? restated[2]) &&
     /\bselector\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`);
   if (label === "pull handle" && /\bchannel\b/i.test(puzzle.mechanics?.orientation ?? "")) {
-    const reveal = command(request).match(/^pull handle to (?:show|reveal) (?:(\w+) socket s )?channel$/);
+    const reveal = command(request).match(/^pull handle to (?:show|reveal) (?:(\w+) socket s |its )?channel$/);
     if (reveal?.[1] && setting) return active === reveal[1];
     if (reveal) return !reveal[1] || !!puzzle.mechanics?.moves?.some(m => m.at === 0 &&
       m.effect === "advance" && command(m.action) === `place peg in ${reveal[1]} socket`);
@@ -287,10 +290,12 @@ export function witnessClue(puzzle:Puzzle,intent:string,names:string[]) {
 export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
   if (/[?;"“”]|[.!]\s*\S/.test(intent) || interpret(intent).condition || interpret(intent).excluded) return;
   const request = command(intent);
+  const underLedger = /^(?:look (?:under|beneath) ledger(?: for (?:other papers|notes?))?|lift ledger and (?:look|check) (?:beneath|underneath|under) it(?: for (?:socket order clue|notes?))?)$/.test(request);
   const drawer = request.match(/^open (desk drawer|drawer)( gently)? and (?:check|inspect|search) (?:its )?contents(?: for ([\p{L} ]+))?$/u);
   const search = request.match(/^(?:inspect|examine|check|search) (?:hut (?:s )?)?desk for ((?:public )?(?:railway |dispatch )?records?)(?: identifying ([\p{L}]+) (?:siding|route)| about sidings)?$/u);
-  const lookup = request.match(/^(?:inspect|examine|read|check|study|search) (?:lightworks (?=ledger\b))?(ledger|desk|dispatch record|record|note)(?: for (?:clues identifying )?(\w+) (channel|siding))?$/);
-  const target = drawer || search ? "desk" : lookup?.[1];
+  const lookup = request.match(/^(?:inspect|examine|read|check|study|search) (?:lightworks (?=ledger\b))?(ledger|desk|dispatch record|record|note)(?: for (?:clues identifying )?(\w+) (channel|siding)(?: s socket)?)?$/);
+  const record = /^(?:inspect|examine|read|check|study) (?:hut |dispatch )?record for cargo order(?: and (?:any )?siding assignments)?$/.test(request);
+  const target = underLedger ? "note" : drawer || search ? "desk" : record ? "dispatch record" : lookup?.[1];
   if (!target) return;
   const lines = freeEvidence(puzzle).filter(line => {
     const source = line.match(/^(?:The |[\p{L}]+['’]s )?((?:dispatch )?record|ledger|note)( in the desk| under the ledger)? says\b/iu);
@@ -298,14 +303,39 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
       target === "desk" && source[2] === " in the desk");
   });
   if (lines.length !== 1) return;
+  if (underLedger && !/\bnote under the ledger says\b/i.test(lines[0])) return;
+  if (record && !/\bsidings?\b/i.test(lines[0])) return;
   if (lookup?.[2] && !terms(lines[0]).includes(lookup[2])) return;
   if (search?.[2] && !command(lines[0]).includes(`${search[2]} siding`)) return;
   if (search && request.endsWith(" about sidings") && !/\bsidings?\b/i.test(lines[0])) return;
-  const action = drawer ? `opens the ${drawer[1]}${drawer[2] ?? ""} and checks its contents${drawer[3] ? ` for a ${drawer[3]}` : ""}` :
+  const action = underLedger ? `${request.startsWith("lift") ? "lifts the ledger and" : ""} finds a note beneath the ledger`.trim() :
+    drawer ? `opens the ${drawer[1]}${drawer[2] ?? ""} and checks its contents${drawer[3] ? ` for a ${drawer[3]}` : ""}` :
     search ? `searches the desk and finds the dispatch record` :
     `${request.startsWith("read ") ? "reads" : "examines"} the ${target}`;
   const quote = `${actor} ${action}. ${lines[0]}`;
   if (quote.length <= 400) return {quote,finding:lines[0]};
+}
+
+/** Describe what the controls do, never which setting to choose. Use only
+ * advertised behavior; an orientation may describe a stale initial state. */
+export function inspectControls(puzzle:Puzzle,intent:string,actor:string,setting?:string) {
+  if (/[?;"“”]|[.!]\s*\S/.test(intent)) return;
+  const request = command(intent);
+  const {orientation,rule,moves} = puzzle.mechanics ?? {};
+  if (!orientation || !rule || !moves) return;
+  const selector = /^(?:inspect|examine|study|check) (?:(?:signal |siding )?selector(?: and (?:indicator )?lamp)?|controls)(?: closely)?$/.test(request);
+  if (selector && /\bsignal lever\b/i.test(puzzle.setup) && /\bmedicine handcar\b/i.test(orientation) &&
+      /\blamp shows the select(?:ion|ed position)\b/i.test(orientation) &&
+      /\bnorth, middle, (?:or|and) south\b/i.test(orientation) && /\bpulling the lever commits the currently selected siding\b/i.test(rule)) {
+    const position = setting && command(setting).match(/^(?:select|test) (north|middle|south)$/)?.[1];
+    if (setting && !position) return;
+    return `${actor} examines the selector and its lamp. The three settings are north, middle and south. The lamp shows ${position ?? "the selected position"}. Turning the selector alone leaves the handcar waiting. Pulling the signal lever sends it down the selected siding.`;
+  }
+  if (/^(?:inspect|examine|study|check) (?:practice shutter(?: controls)?|controls|sockets and handle)$/.test(request) &&
+      /\bthree sockets run left to right\b/i.test(orientation) && /\bresting peg previews its channel['’]s colou?r\b/i.test(rule) &&
+      /\bwrong commitment opens the demonstration for that channel and can be reset freely\b/i.test(rule)) {
+    return `${actor} examines the practice shutter’s controls. The sockets run left, middle and right. Resting the peg in a socket previews its color. Pulling the handle demonstrates that channel. A wrong demonstration can be reset freely.`;
+  }
 }
 
 /** An advertised setting without a prepared transition cannot safely be
@@ -313,6 +343,15 @@ export function writtenClue(puzzle:Puzzle,intent:string,actor:string) {
 export function missingSetting(puzzle:Puzzle,intent:string) {
   if (interpret(intent).clarify || /[.!]\s*\S/.test(intent)) return;
   const label = command(operation(intent,puzzle));
+  // A logical description is not a physical position. Asking for the
+  // coordinate keeps the deduction with the player, even on a retry.
+  const controls = `${puzzle.setup} ${puzzle.mechanics?.orientation ?? ""}`;
+  if (/\bthree sockets\b/i.test(controls) && /\bleft to right\b/i.test(controls) &&
+      /^(?:place|put|move|insert) peg (?:in|into|to) socket immediately (?:left|right) of \w+ socket$/.test(label))
+    return "the peg in the requested socket";
+  if (/\bselector\b/i.test(controls) && /\bnorth,? middle,? (?:and|or) south\b/i.test(controls) &&
+      /^(?:turn|set|move) selector to (?:\w+ )?(?:handcar s )?assigned siding$/.test(label))
+    return "the selector at the requested siding";
   const ordinal = /\bthree sockets\b/i.test(`${puzzle.setup} ${puzzle.mechanics?.orientation}`) &&
     label.match(/^try (first|second|third) socket$/)?.[1];
   const socket = ordinal ? ["left","middle","right"][["first","second","third"].indexOf(ordinal)] :
@@ -403,9 +442,10 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
   if (!plan || !memory || action.plannedCheck || !view.witnesses.includes(action.playerId)) return;
   const text = action.text.replace(/^(?:continue|keep) (placing|pulling|turning|setting|forcing|moving|trying) /i,
     (_,verb:string) => ({placing:"place",pulling:"pull",turning:"turn",setting:"set",forcing:"force",moving:"move",trying:"try"} as Record<string,string>)[verb.toLowerCase()]+" ");
-  if (interpret(text).condition || interpret(text).excluded || /[?;"“”]|[.!]\s*\S/.test(text)) return;
+  if (interpret(text).condition || /[?;"“”]|[.!]\s*\S/.test(text)) return;
   const move = (s:string) => preparedMove(plan,view.areaId ?? null,s,new Set(),memory.mechanisms);
   const current = move(text);
+  if (interpret(text).excluded && !current) return;
   const matches = memory.actions?.filter(a => {
     if (a.playerId !== action.playerId || a.location !== view.location || a.conflict || a.check ||
         !["attempted","deferred","interrupted"].includes(a.status) ||
@@ -414,7 +454,10 @@ export function resumeOperation(plan:CampaignPlan|null, memory:NarrativeMemory|u
       const prior = move(a.intent);
       return prior?.index === current.index && prior.moves?.join() === current.moves?.join();
     }
-    return text !== action.text && command(text) === command(a.intent) && !interpret(a.intent).clarify;
+    // An explicit retry of the same unanswered request is still the same
+    // operation. A fresh audience or an ambiguous legacy record is not.
+    return (text !== action.text || a.status === "deferred" && !!a.witnesses) &&
+      command(text) === command(a.intent) && !interpret(a.intent).clarify;
   });
   if (matches?.length === 1) {
     action.actionId = matches[0].actionId;
@@ -503,6 +546,21 @@ export function puzzlePlanError(puzzle: Puzzle, young = false) {
   return null;
 }
 
+/** Explain a named color only when the rule identifies it as a channel
+ * preview. Never guess a channel from a generic color like green. */
+export function socketFinding(puzzle:Puzzle,event:Event) {
+  if (event.kind !== "test" || !event.moves?.length || !/\bpreviews? its channel['’]s colou?r\b/i.test(puzzle.mechanics?.rule ?? "")) return "";
+  const preview = puzzle.mechanics?.moves?.[event.moves[0]];
+  if (!preview || !event.quote.includes(preview.response)) return "";
+  const position = command(preview.action).match(/^test (left|middle|right) socket$/)?.[1];
+  const channel = preview.response.match(/^(?:A |The )?(?:pale )?(\w+)-colou?red line appears\b/i)?.[1];
+  if (!position || !channel || !freeEvidence(puzzle).some(line => {
+    const inventory = line.match(/^The ledger says .+ serve the (.+) channels, one each/i);
+    return inventory && words(inventory[1]).includes(channel);
+  })) return "";
+  return ` The ${position} socket serves the ${channel} channel.`;
+}
+
 /** Compose only from validated move coordinates. Keep the exact feedback
  * together so one citation proves both the actor and the ordered effects. */
 export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
@@ -517,14 +575,14 @@ export function preparedPassage(puzzle:Puzzle,event:Event,actor:string) {
       /^test (north|middle|south)$/.test(label) ? `turns the selector to ${label.split(" ")[1]}` : undefined;
     if (!action) return;
     const device = event.reset && /^(lift|remove|withdraw) peg$/.test(label) ? ` to reset ${puzzle.title}` : "";
-    const result = `${actor} ${action}${device}. ${event.quote}`;
+    const result = `${actor} ${action}${device}. ${event.quote}${socketFinding(puzzle,event)}`;
     return result.length <= 400 && puzzleActionEvidence(puzzle,event,actor,result) ? result : undefined;
   }
   if (event.kind === "test" && event.moves?.length === 2) {
     const label = puzzle.mechanics?.moves?.[event.moves[0]]?.action;
     const position = label && command(label).match(/^test (\w+) socket$/)?.[1];
     if (!position) return;
-    const result = `${actor} places the peg in the ${position} socket, then pulls the handle. ${event.quote}`;
+    const result = `${actor} places the peg in the ${position} socket, then pulls the handle. ${event.quote}${socketFinding(puzzle,event)}`;
     return result.length <= 400 && puzzleActionEvidence(puzzle,event,actor,result) ? result : undefined;
   }
   if (!event.moves?.length || !["solved","progress"].includes(event.kind)) return;

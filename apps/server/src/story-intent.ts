@@ -17,19 +17,23 @@ export function interpret(text: string, actor?: string) {
 
 /** Check the whole draft for an execution of a merely discussed action.
  * Dialogue can explain a procedure without the speaker performing it. */
-export function executesUnconfirmed(intent:string, narration:string, actor:string) {
+export function executesUnconfirmed(intent:string, narration:string, actor:string, deferred=false) {
   const parsed = interpret(intent);
   const hypothetical = /^(ask|discuss|consider|describe|explain|wonder|imagine|pretend|plan)$/.test(parsed.verb) || intent.includes("?");
-  if (!hypothetical && !parsed.condition && !parsed.excluded) return false;
-  const line = ` ${command(narration.replace(/“[^”]*”|"[^"]*"/g," ")).replace(/\b(?:gently|slowly|carefully|finally|quickly|firmly) /g,"")} `;
+  if (!deferred && !hypothetical && !parsed.condition && !parsed.excluded) return false;
+  const line = ` ${command(narration.replace(/“[^”]*”|"[^"]*"/g," ")).replace(/\b(?:gently|slowly|carefully|finally|quickly|firmly|now|already|just) /g,"")} `;
   const actions = command(intent).matchAll(/\b(open|close|pull|push|lift|press|turn|move|activate|use|unlock|release|break|cut|remove|place|set|select)(?:ing)? ([\p{L}\p{N}]+)/gu);
   for (const match of actions) {
     const [,verb,target] = match;
-    if (!hypothetical && !parsed.condition && match.index === 0) continue;
+    if (!deferred && !hypothetical && !parsed.condition && match.index === 0) continue;
     const present = /(?:sh|ss)$/.test(verb) ? verb+"es" : verb+"s";
     const past = verb === "break" ? "broke" : /^(cut|set)$/.test(verb) ? verb : verb.replace(/e$/,"")+"ed";
-    if ([present,past].some(v => line.includes(` ${command(actor)} ${v} ${target} `))) return true;
-    if (["open","close","unlock"].includes(verb) && line.includes(` ${target} ${present} `)) return true;
+    const participle = verb === "break" ? "broken" : verb === "set" ? verb : past;
+    const subjects = [command(actor),"she","he","they"];
+    if (subjects.some(s => [present,past,`has ${participle}`,`have ${participle}`,`had ${participle}`]
+      .some(v => [target,"it"].some(object => line.includes(` ${s} ${v} ${object} `))))) return true;
+    if (["is","was","has been","had been","gets"].some(aux => line.includes(` ${target} ${aux} ${participle} `))) return true;
+    if (["open","close","unlock"].includes(verb) && [present,past].some(v => line.includes(` ${target} ${v} `))) return true;
   }
   return false;
 }
@@ -44,15 +48,54 @@ export function actorMention(quote: string, name: string) {
 export function actionKey(text: string) {
   if (interpret(text).clarify || /[.!]\s*\S/.test(text)) return "";
   return command(text)
+    .replace(/^set shutter to share light(?: (?:between|across|through) both channels)?$/, "set shutter for both")
     .replace(/^(?:release|unfasten) /, "free ")
     .replace(/^free (?:(?:jammed |stuck )?bell (?:s )?)?(?:jammed |stuck )?clapper$/, "free clapper")
     .replace(/^ask (.+?) to (?:carry|deliver|take) warning to (.+)$/, "ask $1 to warn $2")
     .replace(/^(?:save|bring to safety) /, "rescue ");
 }
 
-export function matchesAction(text: string, commands: string[]) {
+export function matchingCommand(text:string, commands:string[]) {
   const key = actionKey(text);
-  return !!key && commands.some(c => actionKey(c) === key);
+  if (!key) return;
+  const exact = commands.find(c => actionKey(c) === key);
+  if (exact) return exact;
+  // The two authored commands together identify both the bank and the
+  // implement. Never infer this for a river bank or a different tool.
+  if (/^brace (?:snowbank|(?:snow)?bank with (?:wooden )?wedge)$/.test(key) &&
+      commands.some(c => actionKey(c) === "wedge snowbank"))
+    return commands.find(c => actionKey(c) === "brace bank");
+}
+
+export function matchesAction(text: string, commands: string[]) {
+  return !!matchingCommand(text,commands);
+}
+
+type Objective = {commands:string[]; result:string; explanation?:string};
+
+/** Legacy routes may describe the complete sequence in their public
+ * explanation. Require both steps in order, including the stated cost. */
+export function bankSequence(text:string,objective:Objective,actor:string) {
+  const plan = objective.explanation?.match(/^(?:After defeating the defenders, )?place the (?:visible )?wedge beneath the bank and open the gate\. (The bank stays put, but the (?:added )?delay spoils (?:some|part) of the (?:shipment|medicine)\.)$/i);
+  if (!plan || !/^(?:I )?place the (?:visible )?wedge beneath the bank(?:,? then| and) open the gate[.!]?$/i.test(text.trim()) ||
+      !matchingCommand("Brace the snowbank",objective.commands) || !/\bwedge holds the snowbank\b/i.test(objective.result)) return;
+  const cost = plan[1].replace(/^The bank stays put, but the /i,"The ");
+  return `${actor} places the wedge beneath the bank. ${actor} opens the gate. ${cost} ${objective.result}`;
+}
+
+/** Resolve a named pair only if both destinations are established together
+ * by this route. The conjunction must join nouns, not another operation. */
+export function objectiveCommand(text:string, objective:Objective) {
+  const direct = matchingCommand(text,objective.commands);
+  if (direct) return direct;
+  if (bankSequence(text,objective,"")) return matchingCommand("Brace the snowbank",objective.commands);
+  if (/[?;"“”]|[.!]\s*\S/.test(text) || interpret(text).excluded || interpret(text).condition) return;
+  const pair = command(text).match(/^set shutter to share light between (\w+) and (\w+)$/);
+  if (!pair || pair[1] === pair[2] || !/\bboth channels\b/i.test(objective.result)) return;
+  const explanation = ` ${command(objective.explanation ?? "")} `;
+  if (![`${pair[1]} and ${pair[2]}`,`${pair[2]} and ${pair[1]}`].some(names =>
+    explanation.includes(` ${names} light `) || explanation.includes(` ${names} channels `))) return;
+  return matchingCommand("Set the shutter for both",objective.commands);
 }
 
 /** For clarification only. A proposed operation may refer to the mechanism
@@ -70,15 +113,23 @@ export function resemblesObjective(text:string, objective:{commands:string[];res
 /** A direction for the narrator, not authorization for a state change or a free success. */
 export function spokenQuestion(text:string) {
   // Coordinated verbs inside a question are topics, not player operations.
-  return /^(?:(?:i|we) )?ask [^.!?;,“”"]{1,60} (?:how|what|whether|why|when|where|who|if|about|to explain|to describe|to direct)\b[^.!?;“”"]+[.!?]?$/i.test(text.trim()) &&
+  return /^(?:(?:i|we) )?(?:(?:keep|stay) clear and )?ask [^.!?;,“”"]{1,60} (?:how|what|whether|why|when|where|who|if|about|to explain|to describe|to direct|to show (?:us|me))\b[^.!?;“”"]+[.!?]?$/i.test(text.trim()) &&
     !/\b(?:then|afterwards|and (?:i|we))\b/i.test(text);
+}
+
+/** A careful drawer search is a single method with a single risk, not two rolls. */
+export function carefulRecordSearch(text:string) {
+  return !/[?;"“”]|[.!]\s*\S/.test(text) && !interpret(text).condition && !interpret(text).excluded &&
+    /\b(?:gently|carefully)\b/i.test(text) &&
+    /^(?:carefully )?(?:free|open) (?:swollen |desk )?drawer(?: gently| carefully)?(?: and (?:(?:read|inspect|examine) (?:hut |dispatch )?record|(?:check|inspect|search) (?:its )?contents(?: for (?:route key|record))?))?$/.test(command(text));
 }
 
 export function introductionQuestion(text:string) {
   const seated = text.trim().match(/^(?:I )?sit (?:beside|next to|with) ([^.!?;,]+?), introduce (?:([\p{L}'’-]+) and )?myself,? and ask about ([^.!?;,]+)[.!?]?$/iu);
-  const parts = seated ?? text.trim().match(/^(?:I )?introduce myself to ([^.!?;,]+?) and ask about ([^.!?;,]+)[.!?]?$/i);
+  const standing = text.trim().match(/^(?:I )?introduce myself(?: and ([\p{L}'’-]+))? to ([^.!?;,]+?) and ask (?:about |(?=what |how ))([^.!?;,]+)[.!?]?$/iu);
+  const parts = seated ?? (standing && [standing[0],standing[2],standing[1],standing[3]]);
   if (!parts || /\b(?:then|if|unless|instead|without|never|not|and (?:take|give|open|pull|leave|go|tell|ask|i|we))\b/i.test(`${parts[1]} ${parts.at(-1)}`)) return;
-  return {person:parts[1],topic:parts.at(-1)!,seated:!!seated,companion:seated?.[2]};
+  return {person:parts[1],topic:parts.at(-1)!,seated:!!seated,companion:parts[2]};
 }
 
 /** An answer can be negative. Check the hero's introduction and the
@@ -96,9 +147,12 @@ export function introExchange(intent:string,text:string,actor:string) {
 }
 
 export function followThrough(text: string) {
+  if (/^(?:I )?offer to help [^,;.!?]+,? and tell (?:her|him|them) [^,;.!?]+[.!]?$/i.test(text))
+    return "Show the offer and the hero's accompanying message, then the recipient's reply. Leave the proposed work for a separate decision.";
   const intro = introductionQuestion(text);
   if (intro) return `Name the hero ${intro.seated ? "sitting down, " : ""}introducing themselves${intro.companion ? ` and ${intro.companion}` : ""} and asking about ${intro.topic}. Name ${intro.person} as described. Include their spoken reply in that paragraph, then ask a follow-up about their answer.`;
-  if (spokenQuestion(text)) return "Name the hero and the speaker using the player's description in the first sentence. Answer in the speaker's voice in that paragraph. The actions being discussed have not happened.";
+  if (spokenQuestion(text)) return (/^(?:keep|stay) clear and /i.test(command(text)) ? "Show the hero staying clear while asking. " : "") +
+    "Name the hero and the speaker using the player's description in the first sentence. Answer in the speaker's voice in that paragraph. The actions being discussed have not happened.";
   if (/^(?:I )?(?:promise|thank|greet) [^.!?;,]+ and ask [^.!?;,]+[.!?]?$/i.test(text))
     return "Acknowledge the opening words and answer the question. A promise is not performance.";
   // Declining a distraction is not a condition on the action that follows.
@@ -109,7 +163,11 @@ export function followThrough(text: string) {
     return "Investigate now. Reveal a clue, rule out a possibility or open a usable approach. Explain why it matters. If blocked, show what can still be learned. Don't invent a mystery or ask how to look.";
   if (/^(help|assist|aid|rescue|comfort|warn)$/.test(action.verb))
     return "Give immediate, ordinary aid within reach. Show the recipient's response and what improves. For real danger, reveal the specific risk first and stop before committing to it. Do not ask for a method when simple help suffices.";
-  if (/^(collect|take|retrieve|pick|accept|return|deliver|bring|hand|give|pass|lend)$/.test(action.verb))
+  if (/^(collect|take|retrieve|pick|accept|receive)$/.test(action.verb))
+    return "The acting hero is the recipient. For a reachable unattended item, show the hero collecting it now. Name the exact item and source as submitted in one complete sentence. A surface is not a giver. Respect existing custody, permission and danger; if blocked, state the concrete obstacle.";
+  if (action.verb === "carry" && action.destination)
+    return "Show the hero carrying the exact requested item to the named destination if reachable. Use one sentence starting with the hero's name and 'carries'. Carrying is not a gift. If travel or permission is needed, explain the obstacle and ask how to proceed.";
+  if (/^(return|deliver|bring|hand|give|pass|lend)$/.test(action.verb))
     return "Complete an authorized handoff now. Honor the recipient's witnessed answer. Name the acting hero, exact transfer verb, item and recipient. Do not substitute another offer. Otherwise explain the obstacle.";
   if (/^(force|pry|open)$/.test(action.verb))
     return "Resolve this attempt now. Use a check if necessary, or show the concrete change or obstacle. Do not ask whether to try the method already chosen.";
@@ -141,6 +199,19 @@ export const thwarted = (line: string) =>
   /\b(?:starts?|begins?|prepares?|continues?) (?:to |(?:the |an? )?(?:rescue|attempt|process)\b)|\b(?:in vain|to no avail|nothing happens|nothing changes|snaps?|snapped|breaks? off|gives way|unsuccessful|refusal|against .{1,30} will)\b/i.test(line) ||
   /\b(?:not|never|cannot|fails?|failed|unable|tries|attempts|blocked|still closed|remains? (?:trapped|shut|closed|locked)|doesn['’]t|won['’]t|can['’]t|didn['’]t|refus\w*|declin\w*|jam(?:s|med)?|stuck|resists?|won't budge|no effect|unless|might|would|could|if|plans? to|intends? to)\b/i
     .test(line.replace(/\b(?:the|its|his|her|their|[\p{L}]+['’]s)\s+(?:jammed|stuck)\s+(?=\p{L})/giu,""));
+
+/** The answer to an information request can include an unrelated refusal.
+ * Require the observation AND an explanation before discounting dialogue. */
+export function checkSetback(intent:string, quote:string) {
+  if (!thwarted(quote)) return false;
+  const request = command(intent).match(/^ask (\w+) to show (?:us|me) ([\p{L} ]+) and explain (?:his |her |their )?([\p{L} ]+)$/u);
+  if (!request || !spokenQuestion(intent) || interpret(intent).condition || interpret(intent).excluded) return true;
+  const narration = quote.replace(/“[^”]*”|"[^"]*"/g," ");
+  const reply = quote.match(/[“"]([^“”"]{8,})[”"]/u)?.[1];
+  return thwarted(narration) || !reply || !subjectMatch(`Explain ${request[3]}`,reply) ||
+    !/\b(?:i|we) (?:mean|plan|intend|need|will|must)\b/i.test(reply) ||
+    !["shows","points out"].some(verb => ` ${command(narration)} `.includes(` ${request[1]} ${verb} ${request[2]} `));
+}
 
 export function witnessedResult(quote: string, result: string) {
   if (!result || thwarted(quote) || /\b(?:nothing happens|nothing changes|in vain|to no avail)\b/i.test(quote)) return false;
@@ -188,8 +259,11 @@ export function confirmsVerb(intent: string, quote: string, actor?: string) {
   });
 }
 
-export function causalResult(intent: string, quote: string, objective: { commands: string[]; result: string }, actor?: string) {
-  if (!matchesAction(intent, objective.commands) || !witnessedResult(quote, objective.result) || nonEvent(quote)) return false;
+export function causalResult(intent: string, quote: string, objective: Objective, actor?: string) {
+  const selected = objectiveCommand(intent,objective);
+  if (!selected || !witnessedResult(quote, objective.result) || nonEvent(quote)) return false;
+  const sequence = bankSequence(intent,objective,actor ?? "");
+  if (sequence) return quote === sequence && !!actor;
   const cause = quote.slice(0, quote.indexOf(objective.result));
   // A shared result does not make different controls interchangeable.
   // Require an asserted, independent clause. Stripping the lead-in would turn
@@ -203,8 +277,8 @@ export function causalResult(intent: string, quote: string, objective: { command
   return !!subject.length && subject.every((word,i) => line[i] === word) &&
     verbs.some(v => [v+"s",v+"es",v+"d",v+"ed"].includes(line[subject.length])) &&
     !/\b(?:dream|vision|imagines?|pretends?|before|unless|hypothetically|would|almost|nearly|halfway|fails?|breaks?|snaps?)\b/i.test(assertion) &&
-    actionKey(`${verb} ${line.slice(subject.length+1).join(" ")}`) === actionKey(intent) &&
-    confirmsVerb(intent, assertion, actor ?? subject.join(" "));
+    matchingCommand(`${verb} ${line.slice(subject.length+1).join(" ")}`,objective.commands) === selected &&
+    confirmsVerb(selected, assertion, actor ?? subject.join(" "));
 }
 
 export function inspectionResult(intent: string, quote: string): boolean {
@@ -214,8 +288,20 @@ export function inspectionResult(intent: string, quote: string): boolean {
   const evidence = command(quote);
   const modifier = target.match(/\b(north|south|west|east|left|right|middle|upper|lower|first|second|third|red|blue|green|silver|gold|brass|emergency|ordinary)\b/);
   if (modifier) {
+    const [owner,part] = target.split(" s ");
+    // In "the fountain's dry upper glass", dry describes the same part.
+    // Bind the observation to that owner before inspecting its predicate.
+    if (part && subject && /^[\p{L} ]+$/u.test(owner) && part === `${modifier[0]} ${subject}`) {
+      const feature = new RegExp(`\\b${owner} s (?:dry |wet |dusty |worn |stained |cracked )?${part} (?:bears?|shows?|has|carries|is marked by) (?:[\\p{L}]+ ){0,5}(?:stains?|marks?|scratches|cracks?|traces?|residue|inscriptions?)\\b`,"u");
+      if (quote.split(/[.!?;,]/).some(line => feature.test(command(line)) &&
+          !/\b(?:could|might|may|would|whether|if|imagine|imagines|perhaps)\b/i.test(line))) return true;
+    }
     const relevant = quote.split(/(?<=[.!?;])\s+|,\s*(?:but|while|whereas)\s+/i)
-      .filter(line => ` ${command(line)} `.includes(` ${target} `));
+      .filter(line => {
+        const claim = ` ${command(line)} `;
+        return claim.includes(` ${target} `) || part && target === `${owner} s ${part}` &&
+          ["of","on","at"].some(prep => claim.includes(` ${part} ${prep} ${owner} `));
+      });
     if (!relevant.length) return false;
     // Do not borrow a different door's condition from the next sentence.
     if (relevant.join(" ") !== quote) return relevant.some(line => inspectionResult(intent,line));

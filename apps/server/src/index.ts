@@ -344,11 +344,11 @@ import { combatDamageOffer, heroAttackReaction } from "./combat-reactions";
 import { magicJarEffect } from "./planar-spells";
 import { resolveCombatRuling, suggestCombatRuling } from "./combat-ruling";
 import { runDmTurn, type CombatAftermath, type PartyDecisionResponse } from "./dm";
-import { roundBrief } from "./turn-brief";
+import { obstacleDecision, roundBrief } from "./turn-brief";
 import { availableCover, challengeId, heroStatus, saveBenefits } from "./story-benefits";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
+import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, preparedEnding, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, victoryDecision, withdrawCheck } from "./story-state";
 import { preparedMove, preparedPassage, resumeOperation } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record } from "./story-director";
 import { env } from "./env";
@@ -502,6 +502,7 @@ interface ClientConnection {
   role: Player["role"];
   response: ServerResponse;
   narrator: boolean;
+  warmVoice?: { voice: NarratorVoice; until: number };
 }
 
 const connections = new Map<string, Set<ClientConnection>>();
@@ -2029,6 +2030,21 @@ async function runTurnChain(
       play.narrative?.mechanisms?.map(({ index, completedSteps, outcome }) => [index, completedSteps, outcome])]).slice(0, 512);
     const hold = !env.mock && !conclusion && (!!skillRound || !!storyStages?.length);
     let released = "";
+    let warmingFirstLine = false;
+    // A local render has no source ID. Playback still requires a validated
+    // line with exactly the same pronunciation and voice.
+    const warmFirstLine = (complete:boolean) => {
+      if (!hold || restricted || warmingFirstLine || released || currentScene || secretActions.length ||
+          !draftText || draftText.length > 800 || !complete && !/[.!?]["”’']?\s/.test(draftText)) return;
+      const listener = [...connections.get(campaignId) ?? []].find(c =>
+        c.warmVoice && c.warmVoice.until > Date.now() && (!sharesNarration(play.session) || c.role === "dm"));
+      if (!listener?.warmVoice) return;
+      const line = draftNarration(complete ? `${draftText}\n` : draftText)[0];
+      if (!line || line.length > 200) return;
+      warmingFirstLine = true;
+      void renderNarration(spokenNames(line,play.plan,play.narrative?.pronunciations),
+        listener.warmVoice.voice,{prefetch:true,idleOnly:true})?.catch(() => {});
+    };
     const audience = rosterIds(players);
     const established = play.narrative?.scenes.find((s) => s.location === view.location &&
       audience.length && audience.every((id) => s.witnesses.includes(id)));
@@ -2058,6 +2074,7 @@ async function runTurnChain(
         draftText += event.value;
         // Release only a contiguous prefix of public observations. Never skip over new prose.
         if (!restricted) {
+          warmFirstLine(false);
           const prior = released.length;
           let end = prior;
           for (const part of draftText.slice(prior).matchAll(/\s*[^.!?\n]+[.!?](?=\s)/g)) {
@@ -2072,7 +2089,7 @@ async function runTurnChain(
       else publishEvent(event);
     };
     const objectiveGate = (entries: StoryUpdate["outcomes"]) => objectiveError(play, view.areaId, storyStages ?? [],
-      !restricted && (!requiredBattle || battleWon), skillRound, entries);
+      !restricted && (!requiredBattle || battleWon), skillRound, entries,actingNames);
     const recordOutcomes = skillRound ? (entries: NonNullable<StoryUpdate["outcomes"]>) => {
       if (entries.some(({ action }) => skillRound.actions[action] && alreadyDone(skillRound.actions[action])))
         return "Omit already resolved actions.";
@@ -2157,6 +2174,7 @@ async function runTurnChain(
           s.recent.includes(message.narration!.at(-1)!.slice(0, 400).trimEnd()))));
     const history = sceneHistory(currentScene);
     const turn = {
+      onProseEnd: () => warmFirstLine(true),
       resetDraft: () => {
         if (!hold || released || storyUpdate || updatedProgress || stagedScenes || stagedSkillCheck || stagedDecision || journal.operations.length) return false;
         draftText = "";
@@ -2236,6 +2254,14 @@ async function runTurnChain(
           return "Ask one shared question for the heroes in the current scene.";
         }
         const check = { ...play, session: { ...play.session } };
+        if (!battleWon && !targeted && !handoff && !scenes?.length && !aftermath && !secretActions.length &&
+            !input.suggestionAudiences && !input.suggestionChecks?.some(Boolean) && !story?.purpose &&
+            play.plan && skillRound?.actions.length === 1 && story?.outcomes?.length === 1) {
+          const guide = obstacleDecision(play.plan,play.narrative,view,settledPuzzles(play.narrative,progress),
+            skillRound.actions[0].text,story.outcomes[0]);
+          if (guide && decisionKey(guide.question) !== decisionKey(answeredDecision?.question ?? ""))
+            input = {...input,...guide};
+        }
         if (stagedScenes) setPartyScenes(check.session, scenes, players);
         if (!openDecision(check, input, players)) {
           return "Choose eligible players from one recorded scene. Each suggestion audience must use distinct seat IDs from this prompt, with one entry per suggestion.";
@@ -2566,6 +2592,16 @@ async function runTurnChain(
         record(nextMemory, view, "objective", condition.condition, play.plan.mainStory.climax!.routes![condition.route].objective!.result);
       }
       linkEffects(play.plan,nextMemory,skillRound,storyUpdate);
+      if (condition?.proof && !restricted && !currentScene && !stagedScenes && !secretActions.length &&
+          !conclusion && storyStages && recordStoryCheckpoint && skillRound?.actions.length === 1 &&
+          finalResult.text === condition.proof.quote) {
+        const closing = preparedEnding({...play,narrative:nextMemory},updatedProgress ?? progress,storyStages,battleWon,view.witnesses);
+        if (closing && recordStoryCheckpoint(closing.index,"resolved","completed",closing.route,closing.evidence).ok) {
+          finalResult.text += `\n\n${closing.epilogue}`;
+          narration = storyNarration(finalResult.text);
+          stagedDecision = undefined;
+        }
+      }
     }
     if (hold && finalResult.text) {
       if (heldCue && !unverifiedEnding(heldCue)) illustrateScene(heldCue, "cue");
@@ -3194,6 +3230,8 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
   if (audioIsShared()) return reply.code(403).send(sharedAudioError);
   const { voice, source, prefetch } = NarrationRequestSchema.parse(request.body);
   if ("warm" in source) {
+    for (const client of connections.get(auth.campaign.id) ?? [])
+      if (client.playerId === auth.player.id) client.warmVoice = {voice,until:Date.now()+30_000};
     prepareNarrator();
     return reply.code(204).send();
   }
@@ -3223,7 +3261,12 @@ app.post("/api/table/narration", { bodyLimit: 1024 }, async (request, reply) => 
         if (observation) parts.push(storyNarration(observation.text)[0]);
       }
     }
-    if (!pendingOpening && !parts.length) parts.push(narratorPreview);
+    if (!pendingOpening && !parts.length) {
+      // A throwaway preview occupies the single synthesis worker just when
+      // the first real response is ready. Load the model without queuing it.
+      prepareNarrator();
+      return reply.code(202).send();
+    }
     if (!parts.length) return reply.code(404).send({ error: "There is no story narration for this passage." });
     for (const part of parts) {
       void renderNarration(spokenNames(part, plan, narrative?.pronunciations), voice, { prefetch })?.catch((error) => request.log.warn(error, "Kokoro opening prefetch failed"));

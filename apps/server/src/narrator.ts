@@ -80,7 +80,8 @@ async function drainNarration(): Promise<void> {
 }
 
 export function renderNarration(text: string, voice: NarratorVoice,
-  { prefetch = false, timing = {} }: {prefetch?:boolean; timing?:NarrationTiming} = {}): Promise<Buffer> | null {
+  { prefetch = false, timing = {}, idleOnly = false }: {prefetch?:boolean; timing?:NarrationTiming; idleOnly?:boolean} = {}): Promise<Buffer> | null {
+  if (idleOnly && rendering) return null;
   const key = `${voice}:${text}`;
   const ready = cached.get(key);
   if (ready) {
