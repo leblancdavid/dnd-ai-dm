@@ -42,10 +42,10 @@ import { characterNarrationName, storyNarration } from "./story-narration";
 import { sceneCuePrefix, sceneCueStream } from "./scene-cue";
 import { adjacentExits, sceneBlueprint, scenePacket, turnBrief, turnTools } from "./turn-brief";
 import { preparedBenefits, heroStatus } from "./story-benefits";
-import { decisionStorySchema, outcomesSchema, viewpoint, type StoryUpdate } from "./story-memory";
+import { canFinishByNote, decisionStorySchema, outcomesSchema, viewpoint, type StoryUpdate } from "./story-memory";
 import { availableRoutes, openAction, settledPuzzles, superseded } from "./story-state";
-import { actorMention, followThrough, subjectMatch, thwarted, matchesAction, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
-import { missingSetting, preparedPassage } from "./story-puzzles";
+import { actorMention, followThrough, introductionQuestion, subjectMatch, thwarted, matchesAction, interpret, witnessedResult, spokenQuestion, resemblesObjective, words } from "./story-intent";
+import { missingSetting, preparedPassage, writtenClue } from "./story-puzzles";
 import { conflict } from "./story-operations";
 import { climaxArea, preparedObservation } from "./story-director";
 
@@ -126,7 +126,7 @@ export async function runDmTurn(args: SkillActions & {
   const local = args.plan?.areas.find(a => args.scene ? a.name === args.scene.location : a.id === args.progress?.currentAreaId);
   const puzzleScene = !!local && args.plan?.preparation?.puzzles.some((p,i) => p.areaId === local.id && !settled.has(i));
   const verb = solo && interpret(solo.text).verb;
-  const conversational = /^(ask|tell|speak|talk|greet|thank|offer|promise)$/;
+  const conversational = /^(ask|tell|speak|talk|greet|introduce|thank|offer|promise)$/;
   const conversation = !!args.skillActions?.some(a => conversational.test(interpret(a.text).verb));
   const questionOnly = conversation && (verb === "ask" || verb === "promise") && !args.preparedTest;
   const routine = !!(args.skillActions?.length && local && !args.aftermath && !args.conclusion && !context.combat?.active && (!puzzleScene || questionOnly) &&
@@ -142,7 +142,7 @@ export async function runDmTurn(args: SkillActions & {
   // constraints, not an entire adventure, roster and unrelated side plots.
   const focused = !!(solo && local && !routine && !args.aftermath && !args.conclusion && !context.combat?.active &&
     !args.progress?.explorationSpells?.length && !args.plan?.areas.some(a => a !== local && solo.text.toLowerCase().includes(a.name.toLowerCase())) &&
-    (args.preparedTest || args.recordedChecks?.length || (args.battleWon &&
+    (args.preparedTest || args.recordedChecks?.length || (puzzleScene && followThrough(solo.text)) || (args.battleWon &&
       (followThrough(solo.text) || args.plan?.mainStory.climax?.routes?.some(r => r.objective && matchesAction(solo.text,r.objective.commands))))) &&
     !/\b(?:spell|cast|fight|attack|travel|split|magic|summon|rest)\b/i.test(solo.text));
   const mode = args.aftermath ? "aftermath" : routine && conversation ? "conversation" : puzzleScene && (args.preparedTest ||
@@ -192,6 +192,19 @@ export async function runDmTurn(args: SkillActions & {
         args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length) {
       const controls = args.plan?.preparation?.puzzles.flatMap((p,i) =>
         p.areaId === local?.id && !settled.has(i) ? [p] : []) ?? [];
+      const clue = controls.length === 1 && writtenClue(controls[0],solo.text,characterNarrationName(hero,context.party));
+      if (clue && !args.memory?.scenes.some(s => s.location === local?.name && s.danger) &&
+          !args.memory?.actions?.some(a => a.conflict && openAction(a)) &&
+          !args.memory?.world?.some(f => /\b(?:ledger|record|desk|drawer|note)\b/i.test(f.subject)) &&
+          !superseded(args.memory,clue.finding)) {
+        const index = args.plan!.preparation!.puzzles.indexOf(controls[0]);
+        onEvent({type:"text",value:clue.quote});
+        const answer = await ask.execute({playerId:null,
+          question:`What does that tell you about ${controls[0].title}, and what do you still need to check?`,
+          suggestions:["Compare the clues","Examine the controls"],suggestionChecks:[null,null],
+          story:{puzzle:{index,kind:"clue",quote:clue.finding},outcomes:[{action:0,status:"resolved",quote:clue.quote}]}});
+        if (answer.ok || !args.resetDraft?.()) return {text:clue.quote,toolEvents:[],promptRejected:!answer.ok};
+      }
       const setting = controls.length === 1 && missingSetting(controls[0],solo.text);
       if (setting) {
         const quote = `${characterNarrationName(hero,context.party)} pauses before setting ${setting}. Nothing has moved yet.`;
@@ -221,7 +234,7 @@ export async function runDmTurn(args: SkillActions & {
     }
     // Compose only a prepared physical operation. The normal decision callback
     // still checks the battle, route, witnesses, action ledger and evidence.
-    if (objective && ask && hero && hero.hp > 0 && args.localCheck && !solo.plannedCheck && !test &&
+    if (objective && ask && hero && heroStatus(hero) === "standing" && args.localCheck && !solo.plannedCheck && !test &&
         !args.progress?.explorationSpells?.length && !args.memory?.actions?.some(a => a.conflict && openAction(a)) &&
         !args.memory?.scenes.some(s => s.location === local?.name && s.danger) &&
         !local?.observations?.some(o => matchesAction(solo.text,o.commands ?? []))) {
@@ -264,14 +277,14 @@ export async function runDmTurn(args: SkillActions & {
     const boundMove = mechanic?.moves?.[test?.moves?.[0] ?? -1];
     const attempt = boundMove?.attempt;
     if (test && boundMove && mechanic?.orientation &&
-        hero && ask && hero.hp > 0 && args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length &&
+        hero && ask && heroStatus(hero) === "standing" && args.localCheck && !solo.plannedCheck && !args.progress?.explorationSpells?.length &&
         !args.memory?.actions?.some(a => a.conflict && openAction(a)) &&
         !args.memory?.scenes.some(s => s.location === local?.name && s.danger)) {
       const actor = characterNarrationName(hero,context.party);
       const puzzle = args.plan!.preparation!.puzzles[test.index];
       if (test.kind === "bypassed" && boundMove.pendingCommand && boundMove.effect === "bypass" &&
           /^bypass with [\p{L} -]+$/iu.test(boundMove.action) && test.quote.length + actor.length < 300) {
-        const quote = `${actor} chooses the bypass and accepts the cost. ${test.quote}`;
+        const quote = `${actor} chooses the bypass and accepts the cost. ${test.quote}${test.cost && test.cost !== test.quote ? ` ${test.cost}` : ""}`;
         onEvent({type:"text",value:quote});
         const result = await ask.execute({playerId:null,question:`How do you prepare for the cost of bypassing ${puzzle.title}?`,
           suggestions:["Discuss the risk","Look for a way to limit the damage"],suggestionChecks:[null,null],
@@ -282,16 +295,27 @@ export async function runDmTurn(args: SkillActions & {
       if (passage && subjectMatch(solo.text,passage)) {
         onEvent({type:"text",value:passage});
         const solved = test.kind === "solved";
-        const result = await ask.execute({playerId:null,question:test.kind === "test" ? `What will you change after that demonstration on ${puzzle.title}?` :
-          solved ? `How do you use what ${puzzle.title} just showed you?` :
-          `What will you do with the new setting on ${puzzle.title}?`,
+        const socket = !solved && /^place peg in \w+ socket$/i.test(boundMove.action) &&
+          mechanic.moves?.some(m => m.at === 1 && /^pull handle$/i.test(m.action)) &&
+          mechanic.moves.some(m => m.at === 1 && /^lift peg$/i.test(m.action));
+        const selector = !solved && /^select \w+$/i.test(boundMove.action) && /\bsignal lever\b/i.test(mechanic.orientation);
+        const notice = test.kind === "test" && !test.reset && !args.memory?.puzzles.some(p => p.index === test.index && p.clues.length) &&
+          puzzle.hints?.notice;
+        const result = await ask.execute({playerId:null,question:solved ? `What do you do now that ${puzzle.title} has responded?` :
+          notice ? `${notice} Which clue do you want to check before trying another setting?` :
+          socket ? "The handle is still up. Do you pull it or lift the peg to try another socket?" :
+          selector ? "Do you pull the signal lever or change the selection first?" :
+          test.reset ? "Which setting do you want to try next?" :
+          "How does that result compare with the clues?",
           suggestions:solved ? ["Inspect the result","Discuss the next step"] :
+            socket ? ["Pull the handle","Lift the peg"] : selector ? ["Pull the signal lever","Inspect the selector"] :
             ["Compare the result with the clues","Inspect the controls"],suggestionChecks:[null,null],
           story:{puzzle:test,outcomes:[{action:0,status:"resolved",quote:passage}]}});
         if (result.ok || !args.resetDraft?.()) return {text:passage,toolEvents:[],promptRejected:!result.ok};
       }
     }
-    if (test?.kind === "test" && test.moves?.length === 1 && mechanic?.orientation && hero && ask && attempt && hero.hp > 0) {
+    if (test?.kind === "test" && test.moves?.length === 1 && mechanic?.orientation && hero && ask && attempt &&
+        heroStatus(hero) === "standing" && !solo.plannedCheck && !args.memory?.actions?.some(a => a.conflict && openAction(a))) {
       const retry = args.memory?.puzzles.some(p => p.index === test.index && p.attempts.length &&
         (args.scene?.playerIds ?? [solo.playerId]).every(id => p.witnesses.includes(id)));
       const action = `${characterNarrationName(hero, context.party)} ${attempt}`;
@@ -313,13 +337,14 @@ export async function runDmTurn(args: SkillActions & {
         "inputSchema" in ask && ask.inputSchema instanceof z.ZodObject) {
       const view = viewpoint(args.plan ?? null, args.progress.currentAreaId, context.party, args.scene);
       const current = new Set(args.skillActions.map(a => a.actionId));
-      const outstanding = args.memory?.actions?.some(a => !current.has(a.actionId) && openAction(a) &&
-        view.witnesses.includes(a.playerId) && (a.location === view.location || a.status === "interrupted"));
-      const deferred = args.memory?.scenes.some(s => s.location === view.location && s.deferred?.length &&
-        view.witnesses.every(id => s.witnesses.includes(id)));
+      const outstanding = args.memory?.actions?.filter(a => !current.has(a.actionId) &&
+        canFinishByNote(a,args.plan ?? null,view,context.party));
+      const deferred = outstanding?.some(a => a.status === "deferred" && a.evidence &&
+        args.memory?.scenes.some(s => s.location === view.location && s.deferred?.includes(a.evidence!) &&
+          view.witnesses.every(id => s.witnesses.includes(id))));
       // Do not invite the narrator to settle current submissions twice, via both complete and outcomes.
       const story = decisionStorySchema.omit({
-        ...(!outstanding && { complete: true as const }),
+        ...(!outstanding?.length && { complete: true as const }),
         ...(!deferred && { settled: true as const }),
         ...(!args.memory?.developments?.some(e => !e.shown) && { developments: true as const }),
         ...((!puzzleScene || args.preparedTest) && { puzzle: true as const }),
@@ -339,7 +364,7 @@ export async function runDmTurn(args: SkillActions & {
   }
   const tools = {
     ...(args.aftermath ? { ask_player: offeredTools.ask_player } : offeredTools),
-    ...(!routine && args.recordOutcomes && (!offeredTools.ask_player || !!recordStoryCheckpoint || !!offeredTools.start_combat) && {
+    ...(!routine && args.recordOutcomes && (!offeredTools.ask_player || !args.preparedTest && (!!recordStoryCheckpoint || !!offeredTools.start_combat)) && {
       record_outcomes: tool({
         description: "Only when no next question is due or repairing omissions. Attribute the narrated outcomes by action index. Otherwise batch in ask_player.story.outcomes.",
         inputSchema: z.object({ outcomes: outcomesSchema.min(1) }),
@@ -557,11 +582,11 @@ export async function runDmTurn(args: SkillActions & {
     args.plan && local && args.skillActions?.length && !context.combat?.active
       ? `Stay at ${local.name} until movement is recorded${offeredTools.set_party_scenes ? " with set_party_scenes or by the host" : " by the host"}. For a distant destination defer the action and offer a connecting exit. Do not bring distant people into earshot. Adjacent exits: ${adjacentExits(args.plan,local.id).map(e => e.name).join(", ")}.` : "",
     routine ? "After the spoken result resolve in a single ask_player.story batch. No travel, combat, spell effects or endings here. If danger prevents the action, show it and stop. Save changed objects under stable world subjects." :
-    focused ? "Use recorded results exactly once. Never roll again, award an unearned outcome or speak mechanics. Show the cause, a sensory change and a real next choice. Record changed possessions in world. Save public updates in ask_player.story. The table binds any prepared move; omit puzzle when supplied." : offeredTools.start_combat || args.aftermath || (offeredTools.ask_player && args.recordOutcomes) ? [
+    focused ? "Use recorded results exactly once. Only request a check for genuine unresolved risk, never reroll. Show the cause, a sensory change and a real next choice. Record changed possessions in world. Save public updates in ask_player.story. The table binds any prepared move; omit puzzle when supplied." : offeredTools.start_combat || args.aftermath || (offeredTools.ask_player && args.recordOutcomes) ? [
       "Prefer ONE ask_player.story batch instead of separate record tools for knowledge, journal and nonfinal milestone changes. Only use separate tools before movement or if no decision follows. Record ending checkpoints separately.",
       "Current facts override older prose. Track world changes by stable subject, NPC facets by prepared index (hero = character ID), and unfamiliar spoken names with phonetic sounds. Known:false is private world state. Reveal due changes through observation; record their index and quote in developments. Mechanisms describe physical state, not hero knowledge. Treat outstanding intents as unconfirmed; finish earlier ones with complete. Give the next decision a stable purpose. If players exhaust an approach, move to another source, a consequence or a real trade-off; finish authorized routine work.",
       "Save changes in ask_player.story in the same call as the next decision. Use short exact excerpts of outgoing prose, never plans, private facts, or the incoming handoff. Update goal or danger when changed (null to clear); fact for a lasting change. Record changes of possession and objects left behind in world with a stable subject like 'Boat location'. Use callback for a promise, cost or NPC reaction worth revisiting, with npc index if known. Pay off a relevant past callback through action rather than listing notes.",
-      "For local puzzles give index, kind and exact evidence in story.puzzle (or start_combat.puzzle quoting leadIn). Inspection = clue. Use zero-based indices in mechanics.moves from completedSteps (default 0). Put each exact response ONCE in the prose and quote; cost = bypass response. Tests retain progress, reset clears it, final advance solves. If a compound instruction has no recorded move, defer it and ask for one setting or operation at a time; never invent a commitment. Alternatives require a separate causal quote grounded in the attempted method. On a second failed test change the question: compare the observations, invite a new hypothesis or offer a safe experiment. Give nextHintIfStalled only on a stall or request.",
+      "For local puzzles give index, kind and exact evidence in story.puzzle (or start_combat.puzzle quoting leadIn). Inspection = clue. Use zero-based indices in mechanics.moves from completedSteps (default 0). Quote each exact response once and any accepted bypassCost separately if different. Tests retain progress, reset clears it, final advance solves. If a compound instruction has no recorded move, defer it and ask for one setting or operation at a time; never invent a commitment. Alternatives require a separate causal quote grounded in the attempted method. On a second failed test change the question: compare the observations, invite a new hypothesis or offer a safe experiment. Give nextHintIfStalled only on a stall or request.",
       "For multiple actions name each actor and give each result. Use outcomes with zero-based action index, status and quote to account for joint, blocked or deferred actions. Explain delays. Revisit remembered deferred actions when possible; use settled with index and quote when resolved. Unconfirmed intentions are not facts or instructions.",
     ].join("\n") : "",
     !routine && "Offer the spotlight hero a relevant opening using established strengths or background, never impose thoughts, relationships or decisions. Use geography for spoken orientation, exits and combat zones. NPCs act on beliefs, remember disclosures and may initiate. Leave hypotheses unconfirmed; essential leads remain accessible after failure. Use epilogue evidence for a personal callback, a cost and an unresolved thread where applicable.",
@@ -771,18 +796,18 @@ export async function runDmTurn(args: SkillActions & {
             const outcomes = args.skillActions.map((a,action) => {
               const hero = context.party.find(h => h.id === a.characterId);
               const name = hero ? characterNarrationName(hero,context.party) : "The hero";
-              const subject = interpret(a.text).object.slice(0,90) || "next step";
-              return {action,status:"deferred",quote:`${name} pauses. The question of the ${subject} remains unresolved.`};
+              const request = a.text.trim().replace(/[.!?]+$/,"");
+              return {action,status:"deferred",quote:`${name} pauses. The request “${request}” is still unresolved.`};
             });
             text = outcomes.map(o => o.quote).join("\n\n");
             onEvent({type:"text",value:text});
             const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean;error?:string}>};
             const result = await ask.execute({playerId:solo?.playerId ?? null,
-              question:puzzle ? `Which source will you check for evidence about ${puzzle.title}?` :
+              question:puzzle ? `Would you like a hint about ${puzzle.title} or a closer look at the controls?` :
                 conversation ? (solo && spokenQuestion(solo.text) ? "What detail would you like the speaker to explain first?" : "What single question do you want answered first?") :
-                solo && interpret(solo.text).object ? `How do you want to proceed with the ${interpret(solo.text).object.slice(0,90)}?` :
+                solo ? "What should happen first, and who or what is involved?" :
                   "Which object or person should the first action affect?",
-              suggestions:puzzle ? ["Compare the clues we've heard","Ask for a hint"] :
+              suggestions:puzzle ? ["Ask for a hint","Inspect the controls"] :
                 conversation ? ["Ask about the immediate problem","End the conversation"] :
                 ["Inspect the surroundings","Reconsider the plan"],suggestionChecks:[null,null],story:{outcomes}});
             if (!result.ok) args.onToolRejection?.("ask_player",result.error ?? "Clarification rejected");
@@ -843,6 +868,19 @@ export async function runDmTurn(args: SkillActions & {
   }
 
   const result = finish();
+  // A corrected reply can contain the whole exchange but omit the tool
+  // call. Recover only a witnessed introduction with an actual spoken reply.
+  if (routine && solo && args.localCheck && !toolEvents.length && introExchange(solo.text,result.text)) {
+    const hero = context.party.find(h => h.id === solo.characterId);
+    const quote = storyNarration(result.text).join(" ");
+    if (hero && heroStatus(hero) === "standing" && quote.startsWith(`${characterNarrationName(hero,context.party)} introduces `)) {
+      const ask = offeredTools.ask_player as {execute(input:unknown):Promise<{ok:boolean}>};
+      const response = await ask.execute({playerId:solo.playerId,question:"What would you like to ask your new acquaintance, or do you move on?",
+        suggestions:["Ask about the local news","Thank them and look around"],suggestionChecks:[null,null],
+        story:{outcomes:[{action:0,status:"resolved",quote}]}});
+      result.promptRejected = !response.ok;
+    }
+  }
   // Some providers return the two choices in prose but omit the decision call.
   // Recover only a witnessed, harmless inspection with two explicit alternatives.
   if (routine && solo && !promptRejected && !toolEvents.length && /^(?:check|inspect|look|read|examine|study)\b/i.test(solo.text)) {
@@ -861,6 +899,13 @@ export async function runDmTurn(args: SkillActions & {
     }
   }
   return result;
+}
+
+function introExchange(intent:string,text:string) {
+  const request = introductionQuestion(intent);
+  if (!request || text.length > 400 || thwarted(text)) return false;
+  const match = text.match(/^([^“”"]+?) and asks about ([^.!?“”"]+)\.[^“”"]*[“"][^“”"]{8,}[”"]/i);
+  return !!match && subjectMatch(`Meet ${request.person}`,match[1]) && subjectMatch(`Ask ${request.topic}`,match[2]);
 }
 
 function campaignBlueprint(plan: CampaignPlan, partySize: number, progress?: CampaignPlayView["progress"],

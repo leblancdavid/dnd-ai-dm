@@ -2,7 +2,7 @@ import { campaignConclusion, campaignProgress, type CampaignPlay, type CampaignP
   type NarrativeMemory, type StoryStage, type SkillCheckRound } from "@dnd/shared";
 import type { StoryUpdate } from "./story-memory";
 import { command, completed, matchesAction, subjectMatch, thwarted, witnessedResult, confirmsVerb, causalResult } from "./story-intent";
-import { clauses, contestedActions, reciprocal, recordTransfer } from "./story-operations";
+import { clauses, contestedActions, reciprocal, recordTransfer, stepEvidence, transfer, transferEvidence } from "./story-operations";
 import { applyFollowUps, branchEffects, climaxArea } from "./story-director";
 
 export const emptyMemory = (): NarrativeMemory => ({ scenes: [], callbacks: [], puzzles: [] });
@@ -47,6 +47,9 @@ export function checkDisposition(round: SkillCheckRound, entries: StoryUpdate["o
         !/\b(?:no|not|nothing|cannot|can’t|can't|fails?|unable|still|remains?|slips?|slides?|falls?|loses?|refuses?|resists?|eludes?|too|blocked|back|out of reach|unclear|unresolved|without|misses|breaks?|won't|doesn't|doesn’t)\b/i.test(entry.quote)))
       return "Name the attempted object and explain the failure or what remains unresolved.";
   }
+  if (entries?.some(e => ["success","failure"].includes(e.status) &&
+      !round.results.some(r => r.playerId === round.actions[e.action].playerId && r.success !== undefined)))
+    return "Only a recorded roll can succeed or fail. Use resolved or blocked for an unrolled action.";
   return null;
 }
 
@@ -79,6 +82,28 @@ export function settledPuzzles(memory: NarrativeMemory | undefined, progress: Pi
     ...progress.exploration.filter(({ kind }) => kind === "puzzle").map(({ index }) => index),
     ...[...memory?.mechanisms ?? [], ...memory?.puzzles ?? []].filter(({ outcome }) => outcome).map(({ index }) => index),
   ]);
+}
+
+export function pendingBattlePuzzle(plan:CampaignPlan, settled:Set<number>) {
+  const climax = plan.mainStory.climax;
+  if (!climax?.requiredBattle) return;
+  const puzzles = plan.preparation?.puzzles ?? [];
+  let index = climax.requiredBattle.afterPuzzle;
+  // Older plans expressed prerequisites only in trigger prose. Recognize
+  // explicit prerequisites with a unique matching control, never mere proximity.
+  if (index === undefined) {
+    const trigger = plan.encounters[climax.encounterIndex]?.prep?.trigger ?? "";
+    const candidates = puzzles.flatMap((p,i) => {
+      const named = keyOf(trigger).startsWith(`after ${keyOf(p.title)} is solved or bypassed`);
+      const signal = /^after the signal is committed or the runner returns\b/i.test(trigger) &&
+        p.mechanics?.moves?.some(m => m.effect === "bypass" && /^send (the )?runner$/i.test(m.action)) &&
+        /\bsignal\b/i.test(p.mechanics.orientation ?? "");
+      return named || signal ? [i] : [];
+    });
+    if (candidates.length !== 1) return;
+    index = candidates[0];
+  }
+  if (!settled.has(index)) return puzzles[index];
 }
 
 export function availableRoutes(plan: CampaignPlan, memory: NarrativeMemory | undefined, stages: (StoryStage | null)[],
@@ -229,6 +254,12 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     const previous = records.find((entry) => entry.actionId === actionId);
     if (previous && !openAction(previous)) return [previous];
     const result = outcomes?.find(({ action }) => action === i);
+    if (previous?.status === "deferred" && result && previous.evidence !== result.quote) {
+      for (const scene of memory.scenes) if (scene.location === location && scene.witnesses.includes(playerId) &&
+          (!previous.witnesses || previous.witnesses.length === scene.witnesses.length &&
+            scene.witnesses.every(id => previous.witnesses!.includes(id))))
+        scene.deferred = scene.deferred?.filter(line => line !== previous.evidence);
+    }
     const roll = round.results.find((entry) => entry.playerId === playerId);
     const status = result?.status ?? (combat ? "interrupted" : awaiting === playerId && !roll ? "awaiting-roll"
       : simulated && !awaiting ? "resolved" : previous?.status === "deferred" ? "deferred" : "pending");
@@ -238,8 +269,9 @@ export function trackActions(memory: NarrativeMemory, location: string, round: S
     let prefix = true;
     const steps = parts.length > 1 ? parts.map((part,j) => {
       const done = prefix && (resolved || !!previous?.steps?.[j]?.done ||
-        !!(status === "partial" && result && actor && result.quote.split(/(?<=[.!?;])\s+/)
-          .some(sentence => confirmsVerb(part,sentence,actor))));
+        !!(status === "partial" && result && actor && (transfer(part)
+          ? j === 0 && transferEvidence(memory,actor,text,result.quote)
+          : stepEvidence(text,result.quote).some(sentence => confirmsVerb(part,sentence,actor)))));
       prefix = done;
       return {text:part,done};
     }) : undefined;

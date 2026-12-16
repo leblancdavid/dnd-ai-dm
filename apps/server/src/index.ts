@@ -342,8 +342,8 @@ import { roundBrief } from "./turn-brief";
 import { availableCover, challengeId, heroStatus, saveBenefits } from "./story-benefits";
 import { bindCustody } from "./story-operations";
 import { checkStoryUpdate, consistencyError, rememberScene, uncoveredActions, viewpoint, type StoryUpdate } from "./story-memory";
-import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
-import { preparedMove, preparedPassage } from "./story-puzzles";
+import { endingError, objectiveError, checkDisposition, decisionKey, emptyMemory, openAction, pendingBattlePuzzle, settledPuzzles, storyReminder, superseded, trackActions, unverifiedEnding, withdrawCheck } from "./story-state";
+import { preparedMove, preparedPassage, resumeOperation } from "./story-puzzles";
 import { achieved, branchEffects, combatChallenge, linkEffects, preparedObservation, record } from "./story-director";
 import { env } from "./env";
 import { httpOrigin, localNetwork } from "./lan";
@@ -2071,9 +2071,10 @@ async function runTurnChain(
       const merged = [...storyUpdate?.outcomes?.filter((prior) => !entries.some((entry) => entry.action === prior.action)) ?? [], ...entries];
       const mismatch = checkDisposition(skillRound, merged,actingNames);
       if (mismatch) return mismatch;
-      const error = objectiveGate(merged) ?? checkStoryUpdate({ outcomes: merged }, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
+      const note = {outcomes:merged,puzzle:move && {...move}};
+      const error = objectiveGate(merged) ?? checkStoryUpdate(note, draftText, play.plan, play.narrative, view, resolvedPuzzles, party,
         skillRound.actions.map(a => a.text),skillRound.actions.map(a => a.playerId));
-      if (!error) storyUpdate = { ...storyUpdate, outcomes: merged };
+      if (!error) storyUpdate = { ...storyUpdate, outcomes: merged, puzzle:note.puzzle ?? storyUpdate?.puzzle };
       return error;
     } : undefined;
     let updatedProgress: CampaignProgress | undefined;
@@ -2317,6 +2318,8 @@ async function runTurnChain(
         },
         preparedRosters: play.plan?.encounters.flatMap(({ kind, monsterKeys, prep }) =>
           kind === "combat" ? [monsterKeys, ...(prep?.partyVariants ?? []).map((variant) => variant.monsterKeys)] : []),
+        climaxBlocked: play.plan && !battleWon && pendingBattlePuzzle(play.plan,settledPuzzles(play.narrative,progress))
+          ? "Finish the prerequisite puzzle or its accepted bypass before staging the final battle." : undefined,
         climaxRosters: climax?.kind === "combat" && climax.areaId === view.areaId
           ? [climax.monsterKeys, ...(climax.prep?.partyVariants ?? []).map(({ monsterKeys }) => monsterKeys)] : undefined,
         redirectDisruptiveActions: play.session.disruptiveActions === "redirect" && Boolean(decisionScope),
@@ -3986,10 +3989,11 @@ function finishDecision(campaignId: string, play: CampaignPlay, decision: Player
   const actions = publicResponses.flatMap(({ kind, playerId, text, characterId, plannedCheck }) =>
     characterId && (kind === "custom" || kind === "suggestion") ? [{ playerId, text, plannedCheck, actionId: newId() }] : []);
   if (actions.length) {
-    const location = viewpoint(play.plan, campaignProgress(play).currentAreaId, [], play.session.partyScenes?.[0]).location;
     const party = getCharacters(campaignId);
-    trackActions(play.narrative ??= emptyMemory(), location, { actions, party: group, results: [] }, undefined,
-      undefined, false, false, play.session.partyScenes?.[0]?.playerIds, actions.map(action => {
+    const view = viewpoint(play.plan, campaignProgress(play).currentAreaId, party, play.session.partyScenes?.[0]);
+    for (const action of actions) resumeOperation(play.plan,play.narrative,view,action);
+    trackActions(play.narrative ??= emptyMemory(), view.location, { actions, party: group, results: [] }, undefined,
+      undefined, false, false, view.witnesses, actions.map(action => {
         const hero = party.find(h => h.playerId === action.playerId);
         return hero ? characterNarrationName(hero,party) : "";
       }));

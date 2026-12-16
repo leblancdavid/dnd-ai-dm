@@ -55,7 +55,14 @@ export function spokenQuestion(text:string) {
     !/\b(?:then|afterwards|and (?:i|we))\b/i.test(text);
 }
 
+export function introductionQuestion(text:string) {
+  const parts = text.trim().match(/^(?:I )?introduce myself to ([^.!?;,]+?) and ask about ([^.!?;,]+)[.!?]?$/i);
+  if (!parts || /\b(?:then|if|unless|instead|without|never|not|and (?:take|give|open|pull|leave|go|tell|ask|i|we))\b/i.test(`${parts[1]} ${parts[2]}`)) return;
+  return {person:parts[1],topic:parts[2]};
+}
+
 export function followThrough(text: string) {
+  if (introductionQuestion(text)) return "Name the hero introducing themselves and asking about the topic. Have the person answer in their own voice, then ask one follow-up question.";
   if (spokenQuestion(text)) return "Answer the question in the speaker's voice. Explain what they know or need. The actions being discussed have not happened.";
   if (/^(?:I )?(?:promise|thank|greet) [^.!?;,]+ and ask [^.!?;,]+[.!?]?$/i.test(text))
     return "Acknowledge the opening words and answer the question. A promise is not performance.";
@@ -67,8 +74,10 @@ export function followThrough(text: string) {
     return "Investigate now. Reveal a clue, rule out a possibility or open a usable approach. Explain why it matters. If blocked, show what can still be learned. Don't invent a mystery or ask how to look.";
   if (/^(help|assist|aid|rescue|comfort|warn)$/.test(action.verb))
     return "Give immediate, ordinary aid within reach. Show the recipient's response and what improves. For real danger, reveal the specific risk first and stop before committing to it. Do not ask for a method when simple help suffices.";
-  if (/^(collect|take|retrieve|pick|accept|return|deliver|bring)$/.test(action.verb))
-    return "Complete the handoff if available and authorized. Show where the item ends up; record possession in world. Otherwise give the concrete obstacle.";
+  if (/^(collect|take|retrieve|pick|accept|return|deliver|bring|hand|give|pass|lend)$/.test(action.verb))
+    return "Complete an authorized handoff now. Honor the recipient's witnessed answer. Name the acting hero, exact transfer verb, item and recipient. Do not substitute another offer. Otherwise explain the obstacle.";
+  if (/^(force|pry|open)$/.test(action.verb))
+    return "Resolve this attempt now. Use a check if necessary, or show the concrete change or obstacle. Do not ask whether to try the method already chosen.";
   if (action.verb === "offer")
     return "Resolve the offer with a spoken acceptance, refusal or terms. No physical transfer yet. Name the offered object. If accepted, offer the acting player a direct collection or handoff command as a suggestion.";
   if (/^(ask|tell|talk|speak|greet|thank|offer)$/.test(action.verb))
@@ -113,11 +122,14 @@ export function assertedEvidence(spoken:string, quote:string) {
   if (after && !/^(?:[.!?](?:\s|$)|\s)/.test(after)) return false;
   if (after && !/[.!?]$/.test(quote) && !/^[.!?]/.test(after)) return false;
   const lead = before.split(/(?<=[.!?])\s+/).at(-1) ?? "";
-  return !nonEvent(`${lead} ${quote}`) && !/^(?:\s*(?:but|however|instead)\b)/i.test(after);
+  return !nonEvent(`${lead} ${quote}`) && !/^\s*(?:but|however|instead)\b/i.test(after) &&
+    !/^\s*(?:that|this|it|none of (?:this|that)|neither event) (?:was only|was just|never|did not|actually happens)/i.test(after) &&
+    !/\b(?:only (?:with|if)|subject to|provided that|assuming)\b/i.test(quote);
 }
 
 export const nonEvent = (text:string) =>
-  /\b(?:prediction|hypothetical|rehearsal|painting|script|suppose|imagin\w*|pretend\w*|vision|dream|illustration|simulation|fantasy|depicts?|foresees?)\b/i.test(text);
+  /\b(?:prediction|hypothetical|rehearsal|painting|script|suppose|imagin\w*|pretend\w*|vision|dream|illustration|simulation|fantasy|depicts?|foresees?|never happened|reads aloud|tells a story|what could happen)\b/i
+    .test(text.replace(/\b(?:takes?|hands?|gives?|collects?|returns?|borrows?) (?:the |a )?painting\b/gi,""));
 
 export function confirmsVerb(intent: string, quote: string, actor?: string) {
   const { verb, object } = interpret(actionKey(intent));
@@ -146,7 +158,8 @@ export function causalResult(intent: string, quote: string, objective: { command
   // A shared result does not make different controls interchangeable.
   // Require an asserted, independent clause. Stripping the lead-in would turn
   // "Before Ada pulls..." and "In a dream, Ada pulls..." into real actions.
-  const assertion = cause.trim().split(/(?<=[.!?])\s+/).at(-1) ?? "";
+  const assertion = cause.trim();
+  if (!quote.trimEnd().endsWith(objective.result) || /[.!?]\s+\S/.test(assertion)) return false;
   const subject = words(actor ?? assertion.match(/^\p{Lu}[\p{L}'’-]*(?: \p{Lu}[\p{L}'’-]*){0,2}(?= )/u)?.[0] ?? "");
   const line = words(assertion);
   const verb = interpret(intent).verb;

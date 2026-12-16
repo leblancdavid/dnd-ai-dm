@@ -106,14 +106,19 @@ test("a prepared inspection and eligible post-battle command open validated deci
   const puzzle = plan.preparation!.puzzles[0];
   puzzle.title = "The Practice Shutter";
   puzzle.areaId = "bell";
+  puzzle.mechanics!.orientation = "A loose peg fits any of the three sockets. Pull the handle to show the channel.";
+  puzzle.mechanics!.rule = "The peg previews a color. A wrong commitment opens the demonstration for that channel. Reset freely.";
   puzzle.mechanics!.steps = ["Place peg in middle socket","Pull handle"];
   puzzle.mechanics!.moves = [
     {at:0,action:"Place peg in middle socket",effect:"advance",response:"The peg sits in the middle socket."},
     {at:1,action:"Pull handle",effect:"advance",response:"The strip glows green and the shutter clicks open."},
+    {at:0,action:"Test left socket",effect:"test",attempt:"places the peg in the left socket.",response:"A pale line appears."},
+    {at:1,action:"Lift peg",effect:"test",response:"The peg comes free."},
   ];
-  for (const text of ["Place the peg in the middle socket.","Pull the practice shutter handle.",
+  for (const text of ["Place the loose peg in the left socket and pull the handle.","Lift the peg.",
+    "Place the peg in the middle socket.","Pull the practice shutter handle.",
     "Place the peg in the middle socket and pull the handle."]) {
-    if (text.includes(" and ")) {
+    if (text.includes("middle socket and")) {
       assert.equal(memory.mechanisms?.[0].outcome,"solved");
       memory = emptyMemory();
     }
@@ -125,6 +130,11 @@ test("a prepared inspection and eligible post-battle command open validated deci
       onRequest:() => assert.fail("Unexpected provider request"),
       onEvent:e => { if (e.type === "text") draft += e.value; }});
     assert.equal(result.promptRejected,false,text);
+    if (text.includes("left socket")) {
+      assert.match(result.text,/left channel opens for a demonstration/);
+      assert.equal(memory.mechanisms?.[0].outcome,undefined);
+    }
+    if (text.startsWith("Lift")) assert.equal(memory.mechanisms?.[0].setting,undefined);
   }
   assert.equal(memory.mechanisms?.[0].outcome,"solved");
 });

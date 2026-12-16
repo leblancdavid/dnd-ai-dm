@@ -444,6 +444,7 @@ export function buildTools(
     storyEncounter?: (rosterKey: string) => number | undefined;
     storyPosition?: (key:string, finale:boolean) => {layout?:z.infer<typeof EncounterPresetSchema>; cover:boolean};
     climaxRosters?: readonly (readonly string[])[];
+    climaxBlocked?: string;
     storyMemory?: boolean;
     outgoingProse?: () => string;
     evidenceActors?: { name: string; text: string }[];
@@ -919,6 +920,7 @@ export function buildTools(
         const budget = encounterBudget(combatParty, ctx.difficulty);
         const rosterKey = roster.flatMap(({ kind, count }) => Array<string>(count).fill(kind)).sort().join(",");
         const checkClimax = oneOffClimax ?? climaxRosters.has(rosterKey);
+        if (checkClimax && !bystander && options?.climaxBlocked) return fail(options.climaxBlocked);
         const prepared = options?.storyPosition?.(rosterKey,checkClimax);
         const preset = prepared?.layout ?? layout ?? (prepared?.cover ? "close-quarters" : undefined);
         const position = preset ? encounterLayout(preset) : undefined;

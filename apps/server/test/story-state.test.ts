@@ -8,10 +8,10 @@ import { sceneBlueprint } from "../src/turn-brief";
 import { followThrough, matchesAction, repeatedState } from "../src/story-intent";
 import { objectiveError, superseded } from "../src/story-state";
 import type { Character, CombatState } from "@dnd/shared";
-import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, unverifiedEnding,
+import { advanceDevelopments, availableRoutes, checkDisposition, currentFact, decisionKey, emptyMemory, endingError, pendingBattlePuzzle, unverifiedEnding,
   storyReminder, trackActions, withdrawIntent } from "../src/story-state";
 import { spokenNames } from "../src/story-narration";
-import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError } from "../src/story-puzzles";
+import { missingSetting, preparedMove, preparedPassage, puzzleActionEvidence, puzzlePlanError, resumeOperation, writtenClue } from "../src/story-puzzles";
 import { bindCustody, clauses, conflict, interactions, transfer } from "../src/story-operations";
 import { availableCover, preparedBenefits, saveBenefits } from "../src/story-benefits";
 
@@ -22,6 +22,24 @@ function fixture() {
     progress: { revision: 0, currentAreaId: "inn", visitedAreaIds: ["inn"], elapsedMinutes: 0, exploration: [], travelledPaths: [], quests: [] } };
   return { play, plan, progress: play.progress!, memory: play.narrative! };
 }
+
+test("battle prerequisites survive reload and cannot be satisfied by previews or unrelated puzzles", () => {
+  const {plan} = fixture();
+  const climax = plan.mainStory.climax!;
+  climax.requiredBattle!.afterPuzzle = 0;
+  const saved = CampaignPlanSchema.parse(JSON.parse(JSON.stringify(plan)));
+  assert.equal(pendingBattlePuzzle(saved,new Set([1])),saved.preparation!.puzzles[0]);
+  assert.equal(pendingBattlePuzzle(saved,new Set([0])),undefined);
+  climax.requiredBattle!.afterPuzzle = 42;
+  assert.equal(CampaignPlanSchema.safeParse(plan).success,false);
+  delete climax.requiredBattle!.afterPuzzle;
+  const prep = plan.encounters[climax.encounterIndex].prep!;
+  prep.trigger = "After the practice shutter is solved or bypassed, the guards approach.";
+  plan.preparation!.puzzles[0].title = "The Practice Shutter";
+  assert.ok(pendingBattlePuzzle(plan,new Set()));
+  prep.trigger = "The guards approach before the practice shutter is solved.";
+  assert.equal(pendingBattlePuzzle(plan,new Set()),undefined);
+});
 
 test("physical citations cannot drop context; saved objective proof needs its original ledger entry", () => {
   const {plan,memory,play,progress} = fixture();
@@ -34,10 +52,18 @@ test("physical citations cannot drop context; saved objective proof needs its or
   const outcomes = [{action:0,status:"resolved" as const,quote}];
   const check = (text:string,excerpt:string,action:string) => checkStoryUpdate(
     {outcomes:[{...outcomes[0],quote:excerpt}]},text,plan,memory,view,[],party,[action],["a"]);
-  for (const prefix of ["Suppose ","The script reads: ","What follows is a prediction. ","Mara whispers: "])
+  for (const prefix of ["Suppose ","The script reads: ","What follows is a prediction. ","Mara whispers: ",
+    "This never happened. ","Mara reads aloud. ","What follows is a prediction. The stage goes dark. "])
     assert.ok(check(prefix+quote,quote,intent),prefix);
+  for (const suffix of [" It was only a dream."," Neither event actually happens."]) {
+    assert.ok(check(quote+suffix,quote,intent));
+    assert.ok(check(quote+suffix,quote+suffix,intent));
+  }
+  assert.equal(check("Ada takes the painting.","Ada takes the painting.","Take the painting"),null);
   assert.ok(check("If Ben agrees, Ada gives the ring to Ben.","Ada gives the ring to Ben.","Give the ring to Ben"));
   for (const [command,line] of [["Take the ring","Ada takes the ring from Ben’s pocket."],
+    ["Take the ring","Ada takes the ring from the pouch on Ben’s belt."],
+    ["Take the ring","Only with Ben’s permission, Ada takes the ring."],
     ["Hand the ring to Ben","Ada gives the ring to Ben."],
     ["Inspect the north door","Ada looks toward the north door. The south door is locked."]])
     assert.ok(check(line,line,command),line);
@@ -51,6 +77,133 @@ test("physical citations cannot drop context; saved objective proof needs its or
   assert.equal(end(),null);
   saved.narrative!.actions![0].playerId = "b";
   assert.ok(end());
+});
+
+test("an introduction and a question retain both parts; an open shutter can be an inspection target", () => {
+  const text = "Introduce myself to the woman arranging bread and cups and ask about life in the village.";
+  const quote = "Ben introduces himself to the woman arranging bread and cups and asks about life in the village. Leonie gives him a flour-dusted handshake. “We bake and trade,” she says.";
+  const {plan,memory} = fixture();
+  const party = [{name:"Ben",playerId:"b",hp:10}] as Character[];
+  assert.match(followThrough(text)!,/introducing/);
+  const check = (q:string) => checkStoryUpdate({outcomes:[{action:0,status:"resolved",quote:q}]},q,plan,memory,
+    {location:"Inn",areaId:"inn",witnesses:["b"]},[],party,[text],["b"]);
+  assert.equal(check(quote),null);
+  assert.ok(check("Ben introduces himself to the woman arranging bread and cups."));
+  assert.equal(clauses("Inspect the green strip and open shutter.").length,1);
+  assert.equal(clauses("Inspect the green strip and open the shutter.").length,2);
+});
+
+test("a free written clue does not disclose an unheard witness or settle a different action", () => {
+  const {plan,memory} = fixture();
+  const p = plan.preparation!.puzzles[0];
+  const finding = "The dispatch record in the desk says the medicine siding comes immediately before coal.";
+  p.clues = `${finding} Thora recalls coal was not south. Both facts are available without a roll.`;
+  p.mechanics!.proof!.evidence = p.clues;
+  const text = "Open the desk drawer gently and check its contents for a route key.";
+  const result = writtenClue(p,text,"Ada")!;
+  assert.equal(result.finding,finding);
+  assert.doesNotMatch(result.quote,/Thora|south/);
+  const search = "Examine the desk for railway records identifying the medicine siding.";
+  assert.equal(writtenClue(p,search,"Ada")?.finding,finding);
+  assert.equal(writtenClue(p,search.replace("medicine","gold"),"Ada"),undefined);
+  const party = [{name:"Ada",playerId:"a",hp:10}] as Character[];
+  const view = {location:"Hut",areaId:p.areaId,witnesses:["a"]};
+  assert.equal(checkStoryUpdate({puzzle:{index:0,kind:"clue",quote:finding},
+    outcomes:[{action:0,status:"resolved",quote:result.quote}]},result.quote,plan,memory,view,[],party,[text],["a"]),null);
+  for (const intent of ["Read the record if safe","Read the ledger","Read the record and pull the lever"])
+    assert.equal(writtenClue(p,intent,"Ada"),undefined);
+  p.mechanics!.proof!.evidence = finding;
+  assert.equal(writtenClue(p,text,"Ada"),undefined);
+});
+
+test("a resumed control requires a present actor and a real transition, even after reload", () => {
+  const {plan,play,memory} = fixture();
+  const p = plan.preparation!.puzzles[0];
+  p.mechanics!.steps = ["Place peg in middle socket","Pull handle"];
+  p.mechanics!.orientation = "Put the peg in a socket. Pull the handle to show the channel.";
+  p.mechanics!.rule = "A peg previews the channel. Reset freely.";
+  p.mechanics!.distinguishingTest = "Compare the colors with ledger samples.";
+  p.mechanics!.moves = [
+    {at:0,action:"Place peg in middle socket",effect:"advance",response:"The peg sits in the middle socket."},
+    {at:1,action:"Pull handle",effect:"advance",response:"The shutter opens."}];
+  const party = [{name:"Ada",playerId:"a",hp:10},{name:"Ben",playerId:"b",hp:10}] as Character[];
+  const view = {areaId:p.areaId,location:"Workshop",witnesses:["a","b"]};
+  const text = "Place the peg in the middle socket to preview its color against the ledger samples.";
+  const round = {party:true,actions:[{actionId:"peg",text,playerId:"a"}],results:[]};
+  const deferred = {outcomes:[{action:0,status:"deferred" as const,quote:"Ada waits to place the peg."}]};
+  trackActions(memory,view.location,round,deferred.outcomes,undefined,false,false,view.witnesses,["Ada"]);
+  play.narrative = rememberScene(memory,view,deferred.outcomes[0].quote,deferred,[],plan);
+  const reload = () => CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play))).narrative!;
+  const saved = reload();
+  const quote = "Ada places the peg in the middle socket.";
+  for (const note of [{complete:[{actionId:"peg",quote}]},{settled:[{index:0,quote}]}])
+    assert.ok(checkStoryUpdate(note,quote,plan,saved,view,[],party,["Inspect the ledger"],["b"]));
+  const retry = {actionId:"new",playerId:"a",text:"Continue placing the peg in the middle socket and compare its preview with the ledger samples."};
+  resumeOperation(plan,saved,{...view,location:"Market"},retry);
+  resumeOperation(plan,saved,{...view,witnesses:["a"]},retry);
+  const other = {...retry,playerId:"b"};
+  resumeOperation(plan,saved,view,other);
+  assert.equal(other.actionId,"new");
+  assert.equal(retry.actionId,"new");
+  resumeOperation(plan,saved,view,retry);
+  assert.equal(retry.actionId,"peg");
+  const puzzle = preparedMove(plan,p.areaId,retry.text,new Set())!;
+  const passage = preparedPassage(p,puzzle,"Ada")!;
+  const outcomes = [{action:0,status:"resolved" as const,quote:passage}];
+  const check = () => checkStoryUpdate({puzzle,outcomes},passage,plan,saved,view,[],party,[retry.text],["a"]);
+  party[0].supplies = {contactMadness:true} as Character["supplies"];
+  assert.ok(check());
+  delete party[0].supplies;
+  assert.equal(check(),null);
+  play.narrative = rememberScene(saved,view,passage,{puzzle,outcomes},[],plan);
+  trackActions(play.narrative,view.location,{...round,actions:[retry]},outcomes,undefined,false,false,view.witnesses,["Ada"]);
+  const restored = reload();
+  assert.deepEqual(restored.actions?.map(a=>a.status),["resolved"]);
+  assert.equal(restored.scenes[0].deferred?.length ?? 0,0);
+  assert.equal(restored.mechanisms?.[0].completedSteps,1);
+  const pull = (s:string) => preparedMove(plan,p.areaId,s,new Set(),restored.mechanisms);
+  assert.equal(pull("Pull the handle to reveal the middle socket’s channel.")?.kind,"solved");
+  const repeated = pull("Place the peg in the middle socket and pull the handle.")!;
+  assert.equal(repeated.kind,"solved");
+  assert.deepEqual(repeated.steps,[1]);
+  assert.equal(pull("Place the peg in the middle socket and pull the handle if safe."),undefined);
+  assert.equal(pull("Pull the handle to reveal the left socket’s channel."),undefined);
+  assert.equal(pull("Pull the handle to show the channel if Ben agrees."),undefined);
+});
+
+test("short names move the original prop, while borrowed stacks and idioms stay protected", () => {
+  const {plan,play,memory} = fixture();
+  const view = {areaId:"inn",location:"Inn",witnesses:["a"]};
+  const party = [{name:"Ada",playerId:"a",hp:10}] as Character[];
+  function submit(text:string,quote:string,status:"resolved"|"attempted"|"partial"="resolved") {
+    const outcomes = [{action:0,status,quote}];
+    const error = checkStoryUpdate({outcomes},quote,plan,memory,view,[],party,[text],["a"]);
+    if (error) return error;
+    const before = memory.custody ?? [];
+    trackActions(memory,"Inn",{party:true,results:[],actions:[{playerId:"a",text,actionId:String(memory.actions?.length??0)}]},
+      outcomes,undefined,false,false,["a"],["Ada"]);
+    bindCustody(memory,party,plan,"inn",memory.custody?.filter(c=>!before.includes(c)));
+    return null;
+  }
+  assert.equal(submit("Take the baker’s lantern from Runa","Ada takes the baker’s lantern from Runa."),null);
+  const id = memory.custody![0].objectId;
+  assert.ok(id);
+  assert.equal(submit("Hand Leonie the lantern","Ada hands the baker’s lantern to Leonie."),null);
+  const restored = CampaignPlaySchema.parse(JSON.parse(JSON.stringify(play))).narrative!;
+  assert.deepEqual(restored.custody?.map(c=>[c.item,c.holder,c.objectId]),[["baker s lantern","leonie",id]]);
+  assert.equal(submit("Collect a finished lamp from Runa for delivery.","Ada collects a finished lamp from Runa."),null);
+  assert.equal(memory.custody?.[0].holder,"ada");
+  assert.equal(submit("Borrow three coins from Mara","Ada borrows three coins from Mara."),null);
+  for (const label of ["the coins","all three coins","three coins"])
+    assert.ok(submit(`Sell ${label} to Ben`,`Ada sells ${label} to Ben.`));
+  assert.equal(memory.custody?.[0].quantity,3);
+  for (const action of ["keeps forcing the drawer","keeps her balance by the drawer","takes a closer look at the drawer","takes a deep breath beside the drawer"])
+    assert.equal(submit("Keep forcing the drawer open",`Ada ${action}.`,"attempted"),null);
+  assert.ok(submit("Keep forcing the drawer open","Ada keeps the ring from the drawer.","attempted"));
+  assert.equal(submit("Take the ring and brace the bank","Ada takes the ring, but she cannot brace the bank.","partial"),null);
+  assert.deepEqual(memory.actions?.[0].steps?.map(s=>s.done),[true,false]);
+  assert.equal(memory.custody?.[0].item,"ring");
+  assert.ok(conflict([{playerId:"a",text:"Lend the ring to Ben"},{playerId:"b",text:"Buy the ring from Ada"}],["Ada","Ben"]));
 });
 
 test("a setback preserves a completed prefix and reciprocal transfers commit once", () => {
@@ -514,6 +667,11 @@ test("a local bypass requires the actual alternative and an explicit commitment 
   const priced = move("Bypass with the emergency lever and accept flooding the mill yard");
   assert.equal(priced?.kind, "bypassed");
   assert.equal(priced?.cost, plan.preparation!.puzzles[0].mechanics!.bypassCost);
+  const puzzle = plan.preparation!.puzzles[0];
+  puzzle.mechanics!.moves![3].response = "The emergency lever is ready.";
+  assert.match(puzzlePlanError(puzzle)!,/bypass cost/);
+  assert.equal(move("Bypass with emergency lever and accept The emergency lever is ready."),undefined);
+  assert.equal(move("Bypass with emergency lever and accept flooding the mill yard")?.cost,priced?.cost);
   for (const intent of [
     "Use the emergency lever", "Bypass with the emergency lever and accept an extra wait",
     "Bypass with the emergency lever and accept protecting the mill yard",
@@ -543,7 +701,7 @@ test("two unrelated actions cannot borrow evidence; explicit cooperation can sha
 test("spoken selector positions match prepared moves without committing another setting", () => {
   const {plan} = fixture();
   const p = plan.preparation!.puzzles[0];
-  p.setup = "Turn the selector to north or middle, then pull the signal lever.";
+  p.setup = "Turn the siding selector to north or middle, then pull the signal lever.";
   p.mechanics!.steps = ["Select north","Pull lever"];
   p.mechanics!.moves = [
     {at:0, action:"Select north",effect:"advance",response:"The north lamp glows."},
@@ -552,6 +710,7 @@ test("spoken selector positions match prepared moves without committing another 
   ];
   const move = (text:string, completedSteps=0) => preparedMove(plan,p.areaId,text,new Set(),[{index:0,completedSteps}]);
   assert.equal(move("Turn the selector to north.")?.kind,"progress");
+  assert.equal(move("Set the siding selector to north.")?.kind,"progress");
   assert.equal(move("Set the selector to the north siding.")?.kind,"progress");
   assert.equal(move("Turn the selector to north but do not pull the lever.")?.kind,"progress");
   assert.equal(move("Select north",1)?.steps,undefined);
@@ -580,6 +739,14 @@ test("spoken selector positions match prepared moves without committing another 
   assert.equal(move("Pull the signal lever and turn the selector to north."),undefined);
   assert.equal(move("Turn the selector to north and pull the lever if safe."),undefined);
   assert.equal(move("Turn the selector to north and pull the lever and leave."),undefined);
+  const legacy = structuredClone(plan);
+  const mechanism = legacy.preparation!.puzzles[0].mechanics!;
+  mechanism.rule = "Pulling the lever commits the currently selected siding.";
+  mechanism.moves!.push({at:1,action:"Test south",effect:"test",response:"The south lamp replaces the north lamp; no bell rings."});
+  const south = preparedMove(legacy,p.areaId,"Turn the selector to south.",new Set())!;
+  assert.equal(south.kind,"test");
+  assert.doesNotMatch(south.quote,/north/);
+  assert.equal(preparedMove(legacy,p.areaId,"Pull lever",new Set(),[{index:0,setting:"Test south",completedSteps:0}]),undefined);
   p.title = "The Practice Shutter";
   p.mechanics!.rule = "A resting peg previews the channel. A demonstration can be reset freely.";
   p.mechanics!.orientation = "Pull the handle to commit the selected channel on the glass strip.";
@@ -635,7 +802,20 @@ test("spoken selector positions match prepared moves without committing another 
     {areaId:p.areaId,location:"Workshop",witnesses:["a"]},preview.quote,{puzzle:preview},[],three);
   assert.equal(memory.mechanisms?.[0].completedSteps,0);
   assert.equal(memory.mechanisms?.[0].setting,"Test left socket");
-  assert.equal(preparedMove(three,p.areaId,"Pull handle",new Set(),memory.mechanisms),undefined);
+  const separate = preparedMove(three,p.areaId,"Pull handle",new Set(),memory.mechanisms)!;
+  assert.equal(separate.kind,"test");
+  assert.equal(separate.quote,puzzle.mechanics!.moves![1].demonstration);
+  const line = preparedPassage(puzzle,separate,"Ben")!;
+  const response = {puzzle:separate,outcomes:[{action:0,status:"resolved" as const,quote:line}]};
+  const team = [{name:"Ben",playerId:"a",hp:10}] as Character[];
+  assert.equal(checkStoryUpdate(response,line,three,memory,room,[],team,["Pull handle"],["a"]),null);
+  assert.ok(checkStoryUpdate(response,line,three,emptyMemory(),room,[],team,["Pull handle"],["a"]));
+  const after = rememberScene(memory,room,line,response,[],three);
+  assert.equal(after.mechanisms?.[0].outcome,undefined);
+  const reset = preparedMove(three,p.areaId,"Reset the practice shutter",new Set(),after.mechanisms)!;
+  const neutral = rememberScene(after,room,reset.quote,{puzzle:reset},[],three);
+  assert.equal(neutral.mechanisms?.[0].setting,undefined);
+  assert.equal(preparedMove(three,p.areaId,"Pull handle",new Set(),neutral.mechanisms),undefined);
   assert.equal(move("Pull the handle to commit the middle socket."),undefined);
   assert.equal(move("Pull the handle to commit the left socket.",1),undefined);
   assert.equal(move("Pull the handle to commit the middle socket.",1)?.kind,"solved");
@@ -728,6 +908,7 @@ test("a completed action survives another player's check; mentions cannot settle
     { playerId: "b", text: "Inspect door", actionId: "2" }], party: true, results: [] };
   const text = "Ada rings the bell beside Ben.";
   const result = { action: 0, quote: text, status: "success" as const };
+  assert.match(checkDisposition(round,[result])!,/recorded roll/);
   trackActions(memory, "Inn", round, [result], "b");
   round.results.push({ playerId: "b", skill: "investigation", summary: "Failed", success: false });
   trackActions(memory, "Inn", round, undefined);

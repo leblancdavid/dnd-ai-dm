@@ -92,6 +92,7 @@ const climax = z.object({
   decision: detail.describe("What the revelation lets the heroes decide, with meaningful trade-offs."),
   payoff: detail.describe("What the heroes can see afterward that shows how their choices changed the outcome."),
   requiredBattle: z.object({
+    afterPuzzle: z.number().int().nonnegative().optional().describe("Zero-based puzzle index only if the fight requires its solution or accepted bypass."),
     opposition: detail.describe("The established hostile force that must be defeated in battle to achieve the main objective, and why it will not stand down."),
     leverage: detail.describe("How earlier choices can change the fight's starting conditions, allies, or risks."),
     escalation: detail.describe("What the same foe does if the heroes delay, bypass its position, or abandon the objective."),
@@ -278,6 +279,9 @@ export const CampaignPlanSchema = CampaignBlueprintSchema.extend({
   }
   if (areaIds.size !== plan.areas.length) issue("areas", "Area IDs must be unique.");
   const events = plan.preparation?.developments ?? [];
+  const prerequisite = plan.mainStory.climax?.requiredBattle?.afterPuzzle;
+  if (prerequisite !== undefined && !plan.preparation?.puzzles[prerequisite])
+    issue(["mainStory","climax","requiredBattle","afterPuzzle"], "Use an existing puzzle index.");
   for (const [i, event] of events.entries()) {
     if (!areaIds.has(event.areaId) || (event.trigger === "elapsed" && !event.minutes) ||
         (event.trigger === "puzzle" && event.puzzle === undefined) ||

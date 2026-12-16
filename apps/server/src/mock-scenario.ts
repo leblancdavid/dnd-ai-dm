@@ -31,7 +31,11 @@ function withMoves(item: PreparedPuzzle): PreparedPuzzle {
       moves.push({ at, action: "fish", effect: "test", attempt: "slides the peg to the fish mark.", response: "Water trickles into the pipe." },
         { at, action: "boat", effect: "test", attempt: "slides the peg to the boat mark.", response: "Water spills over the rim." });
     } else moves.push({ at, action: mechanics.distinguishingTest, effect: "test", response: mechanics.partialFeedback });
-    moves.push({ at, action: item.areaId === "bell" ? "Bypass with emergency lever" : item.fallback.slice(0, 80),
+    const bypass = item.areaId === "bell" ? "Bypass with emergency lever" :
+      item.areaId === "hall" ? "Wait for Ivo" : item.areaId === "ferry" ? "Take the high bank" :
+      item.fallback.split(".")[0].replace("the watchman's footprints","the footprints")
+        .replace("around the landing","to the landing").replace(/ instead$/,"");
+    moves.push({ at, action: bypass,
       effect: "bypass", response: mechanics.bypassCost,
       ...(item.areaId === "bell" && {pendingCommand:"Pull the emergency lever"}) });
   }

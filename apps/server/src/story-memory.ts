@@ -3,10 +3,10 @@ import { NpcFacetSchema, RecordQuestUpdateSchema, StoryStageSchema, storyNarrati
   type PartyScenes, type SkillCheckRound } from "@dnd/shared";
 import { characterNarrationName, storyNarration } from "./story-narration";
 import { currentFact, keyOf, meaningfulOutcome, openAction, superseded } from "./story-state";
-import { puzzleActionEvidence, puzzleTransition } from "./story-puzzles";
+import { isControlRequest, puzzleActionEvidence, puzzleTransition } from "./story-puzzles";
 import { actorMention, subjectMatch, command, thwarted, causalResult, matchesAction, inspectionResult, interpret, words, repeatedState, completedIntent, confirmsVerb, resemblesObjective, assertedEvidence } from "./story-intent";
 import { direct, localContacts } from "./story-director";
-import { ambiguousCustody, clauses, conflict, narratedTransfer, permitsTransfer, receivedFrom, transfer, transferEvidence } from "./story-operations";
+import { ambiguousCustody, clauses, conflict, narratedTransfer, nonPossessive, permitsTransfer, receivedFrom, transfer, transferEvidence } from "./story-operations";
 
 const quote = z.string().trim().min(1).max(400);
 const index = z.number().int().min(0).max(15);
@@ -198,9 +198,7 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     if (!intent) continue;
     if (entry.status === "abandoned" && !/^(?:i |we )?(?:cancel|abandon|withdraw|stop|drop|give up)\b/i.test(intent))
       return "Only an explicit withdrawal abandons an action.";
-    const partialTransfer = entry.status === "partial" && clauses(intent).length > 1 &&
-      transfer(intent) && party.some(h => h.playerId && h.playerId === actorIds[entry.action] &&
-        transferEvidence(memory,characterNarrationName(h,party),intent,entry.quote));
+    const partialTransfer = entry.status === "partial" && clauses(intent).length > 1 && transfer(intent);
     if (!partialTransfer && !["resolved","success"].includes(entry.status)) continue;
     const evidence = sentences.filter(s => s.includes(entry.quote) || entry.quote.includes(s)).join(" ");
     if (!inspectionResult(intent,entry.quote) && !update.puzzle)
@@ -221,7 +219,9 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       if (!event) return "Show the acting hero actually completing the requested transfer, with the correct item, source and recipient. Otherwise record the obstacle.";
       const source = party.find(h => h !== hero &&
         [command(characterNarrationName(h,party)),command(h.name)].some(name => name === event.observed.from ||
-          name === request.from || event.observed.from?.startsWith(`${name} s `) || event.observed.item.startsWith(`${name} s `)));
+          name === request.from || event.observed.from && entry.quote.split(/\bfrom\b/i).slice(1)
+            .some(source => ` ${command(source.split(/[.!?]/)[0])} `.includes(` ${name} s `)) ||
+          event.observed.item.startsWith(`${name} s `)));
       if (event.observed.from && party.some(h => h !== hero && command(h.name).startsWith(`${event.observed.from} `)) && !source)
         return "The source is ambiguous. Use the full name before moving the item.";
       if (source && !intents.some((other,i) => {
@@ -232,7 +232,10 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       })) return "The other hero must authorize the handoff first. Leave the item with its holder.";
     }
     if (partialTransfer) continue;
-    if (route?.objective && (!causalResult(intent, entry.quote, route.objective, actor) ||
+    // Require a self-contained operation and its prepared consequence. An
+    // excerpt cannot detach a fictional outcome from surrounding narration.
+    if (route?.objective && (intents.length === 1 && spoken !== entry.quote ||
+        !causalResult(intent, entry.quote, route.objective, actor) ||
         sentences.some(s => s.includes(entry.quote.split(/[.!?]/)[0]) && /\b(?:before|dream|imagine|vision|pretend|unless)\b/i.test(s)) ||
         thwarted(evidence) || sentences.some(s => thwarted(s) && subjectMatch(intent, s))))
       return "Use blocked or denied for an ineffective command. For a realized objective include its exact result in the same outcome paragraph.";
@@ -251,6 +254,7 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
       const prefix = line.slice(0,match.index).trim();
       if (!acts(prefix,name) || /\b(?:may|would|could|might|can|to|cannot|never|not|will|won['’]t|doesn['’]t)$/i.test(prefix)) continue;
       const object = line.slice(match.index+match[0].length).split(/\s+(?:and|then|but|while|as)\s+|[;,.!?]/i)[0].trim();
+      if (nonPossessive(match[1].trim().toLowerCase(),command(object))) continue;
       if (!object || /^(?:an? |the )?(?:look|step|moment|breath|time|turn|lead|shelter|cover|hold|care|chance|arm|hand|warning|nod|answer|directions?|notice|watch|pace|distance|place|word|reply|response|news|advice|footing|balance|way)\b/i.test(object)) continue;
       if (/^takes?$/i.test(match[1]) && (/^(?:a |the )?seat\b/i.test(object) ||
           /^(?:[\p{L}'’-]+ ){0,4}(?:stool|chair|bench|seat)(?: (?:beside|by|near|next to|at) .+)?$/iu.test(object) &&
@@ -309,6 +313,11 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
     if (writes.has(subject) || superseded(memory, item.quote)) return "Record a single current state per subject; do not restore obsolete reports.";
     writes.add(subject);
     const object = subject.replace(/ (owner|location|state|possession)$/, "");
+    if (/\b(?:owner|ownership|possession)$/.test(subject) || /\b(?:belongs? to|owned by)\b/i.test(item.quote)) {
+      if (!update.outcomes?.some(o => ["resolved","success"].includes(o.status) && o.quote.includes(item.quote) &&
+          intents[o.action] && transfer(intents[o.action]) && mentions(intents[o.action],object)))
+        return "Record ownership only from the authorized transfer of this item.";
+    }
     if (party.some(h => item.quote.split(/(?<=[.!?])\s+/).some(line =>
         !transfers(line,characterNarrationName(h,party),h.playerId).next().done)) && !intents.some((t,i) => !transfersRequested[i].clarify &&
           (!actorIds.length || party.some(h => h.playerId === actorIds[i] && actorMention(item.quote, characterNarrationName(h, party)))) &&
@@ -343,6 +352,21 @@ export function consistencyError(update: StoryUpdate, spoken: string, plan: Camp
   return null;
 }
 
+type SavedAction = NonNullable<NarrativeMemory["actions"]>[number];
+
+/** A prose note may only finish ordinary work in its original scene. Rolls,
+ * transfers, mechanisms and objectives require their dedicated adjudication. */
+export function canFinishByNote(a:SavedAction,plan:CampaignPlan|null,view:View,party:Character[]) {
+  const hero = party.find(h => h.playerId === a.playerId);
+  if (!hero || hero.hp <= 0 || hero.supplies?.contactMadness || !view.witnesses.includes(a.playerId) ||
+      a.location !== view.location || !openAction(a) || a.status === "pending" || a.conflict || a.check ||
+      a.status === "awaiting-roll" || a.status === "pending-effect" ||
+      a.witnesses && !view.witnesses.every(id => a.witnesses!.includes(id))) return false;
+  const parts = a.steps?.length ? a.steps.filter(s => !s.done).map(s => s.text) : clauses(a.intent);
+  return parts.length > 0 && !parts.some(part => transfer(part) || isControlRequest(plan,view.areaId,part) ||
+    plan?.mainStory.climax?.routes?.some(r => r.objective && matchesAction(part,r.objective.commands)));
+}
+
 export function checkStoryUpdate(update: StoryUpdate, text: string, plan: CampaignPlan | null,
   memory: NarrativeMemory | undefined, view: View, resolved: number[], party: Character[] = [], intents: string[] = [],
   actorIds: (string | undefined)[] = []) {
@@ -350,7 +374,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   const spoken = storyNarration(text).join(" ");
   if (plan && intents.length) for (const contact of localContacts(plan,memory,view,intents.join(" "))) {
     const line = command(spoken);
-    if (contact.names.some(name => name && new RegExp(`\\b(?:${name} (?:is |was )?(?:absent|not here|not in sight|nowhere to be found)|(?:no sign of|cannot find) ${name}(?! s\\b))\\b`).test(line)) &&
+    if (contact.names.some(name => name && new RegExp(`\\b(?:${name} (?:is |was |has )?(?:absent|not here|not in sight|nowhere to be found|gone home|already left)|(?:no sign of|cannot find) ${name}(?! s\\b))\\b`).test(line)) &&
         !update.npcs?.some(n => n.npc === contact.index && n.facet === "location" &&
           /\b(leaves|departs|heads|walks|moves|returns)\b/i.test(n.quote)))
       return `${contact.name} is assigned to this scene. Resolve the interaction here unless an established event moved them. A handoff can fail without removing its recipient.`;
@@ -364,6 +388,9 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       return "The conflicting actions are still open. Ask their owners to withdraw the incompatible plan first.";
     const parts = clauses(intent);
     const hero = party.find(h => h.playerId === playerId);
+    if ((!puzzle || puzzle.kind === "clue") &&
+        (isControlRequest(plan,view.areaId,intent) || parts.some(part => isControlRequest(plan,view.areaId,part))))
+      return "That operation requires a recorded move. Resolve the control or explain why it cannot move.";
     const routes = plan?.mainStory.climax?.routes;
     if (!memory?.finale && routes && plan?.encounters[plan.mainStory.climax!.encounterIndex]?.areaId === view.areaId &&
         !routes.some(r => r.objective && matchesAction(intent,r.objective.commands)) &&
@@ -422,9 +449,6 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
     const tokens = words(quote);
     let cursor = -1;
     return remaining.every(part => {
-      // These operations need the original submission, authority and state checks.
-      if (transfer(part) || plan?.mainStory.climax?.routes?.some(r =>
-        r.objective && matchesAction(part,r.objective.commands))) return false;
       if (!completedIntent(part,quote,actor)) return false;
       if (remaining.length === 1) return true;
       const verb = interpret(part).verb;
@@ -434,9 +458,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
   };
   if (update.complete?.some(({ actionId, quote }) => !memory?.actions?.some((a) => {
     const hero = party.find(h => h.playerId === a.playerId);
-    return a.actionId === actionId && openAction(a) && !a.conflict && a.status !== "awaiting-roll" && view.witnesses.includes(a.playerId) &&
-      (!a.witnesses || view.witnesses.every(id => a.witnesses!.includes(id))) &&
-      (a.location === view.location || a.status === "interrupted") && !!hero && !(hero.hp <= 0) &&
+    return a.actionId === actionId && hero && canFinishByNote(a,plan,view,party) &&
       assertedEvidence(spoken,quote) && finishesRemaining(a,quote,characterNarrationName(hero,party));
   }))) return "Choose an outstanding action in this group and quote its actor and result.";
   if (update.settled?.length) {
@@ -447,7 +469,7 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
       const linked = memory?.actions?.filter(a => a.status === "deferred" && a.evidence === line && a.location === view.location) ?? [];
       if (!linked.length || linked.some(a => {
         const hero = party.find(h => h.playerId === a.playerId);
-        return !hero || hero.hp <= 0 || !!a.conflict || !view.witnesses.includes(a.playerId) || (a.witnesses && !view.witnesses.every(id => a.witnesses!.includes(id))) ||
+        return !hero || !canFinishByNote(a,plan,view,party) ||
           !finishesRemaining(a,quote,characterNarrationName(hero,party));
       })) return "Quote the deferred hero's actual result for this action in this scene.";
     }
@@ -494,12 +516,12 @@ export function checkStoryUpdate(update: StoryUpdate, text: string, plan: Campai
         if (hero && puzzle.moves?.length && !o.quote.includes(puzzle.quote) &&
             !assertedEvidence(spoken,`${o.quote} ${puzzle.quote}`)) return false;
         return (!hero || assertedEvidence(spoken,o.quote) && puzzleActionEvidence(prepared,puzzle,characterNarrationName(hero,party),o.quote)) &&
-          !puzzleTransition(prepared,physical?.completedSteps ?? 0,{...puzzle},[intents[o.action]]);
+          !puzzleTransition(prepared,physical?.completedSteps ?? 0,{...puzzle},[intents[o.action]],physical?.setting);
       }) ?? [];
       if (eligible.length !== 1) return "Bind the physical response to exactly one present hero's completed action. Do not move controls on a blocked or deferred action.";
       attempts = [intents[eligible[0].action]];
     }
-    const error = puzzleTransition(prepared, physical?.completedSteps ?? 0, puzzle, attempts);
+    const error = puzzleTransition(prepared, physical?.completedSteps ?? 0, puzzle, attempts,physical?.setting);
     if (error) return error;
   }
   if (steps) {
@@ -593,7 +615,7 @@ export function rememberScene(memory: NarrativeMemory | undefined, view: View, t
       const prior = memory?.mechanisms?.find(({ index }) => index === event.index);
       const done = prior?.completedSteps ?? 0;
       const setting = lastMove?.effect === "reset" || event.reset && /^(?:lift|remove|withdraw) /i.test(lastMove?.action ?? "")
-        ? undefined : lastMove?.action ?? prior?.setting;
+        ? undefined : event.kind === "test" && lastMove?.effect === "advance" ? prior?.setting : lastMove?.action ?? prior?.setting;
       next.mechanisms = [{ index: event.index, progress: event.quote, setting, witnesses:view.witnesses,
         completedSteps: event.reset ? 0 : done + (event.steps?.length ?? 0),
         cost: event.cost, outcome: event.kind === "progress" || event.kind === "test" ? undefined : event.kind },

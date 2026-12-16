@@ -5,7 +5,7 @@ import {
 import { characterSpells } from "@dnd/rules-engine";
 import { z } from "zod";
 import { recallScene, viewpoint } from "./story-memory";
-import { availableRoutes, openAction, settledPuzzles, superseded } from "./story-state";
+import { availableRoutes, openAction, pendingBattlePuzzle, settledPuzzles, superseded } from "./story-state";
 import { climaxArea, directorBrief, localContacts } from "./story-director";
 import { command, interpret, matchesAction } from "./story-intent";
 import { challengeArea } from "./story-benefits";
@@ -64,6 +64,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
   const recalled = memory && recallScene(memory, view);
   const returning = recalled?.scene && memory?.scenes.find(s => s.witnesses.length && view.witnesses.every(id => s.witnesses.includes(id))) !== recalled.scene;
   const resolved = [...settledPuzzles(memory, progress)];
+  const prerequisite = battleWon === false && pendingBattlePuzzle(plan,new Set(resolved));
   const routes = battleWon === false || storyStages?.slice(0, -1).some(stage => stage !== "resolved")
     ? [] : availableRoutes(plan, memory, storyStages ?? [], progress) ?? [];
   const atClimax = !!area && area.id === climaxArea(plan);
@@ -137,6 +138,7 @@ export function turnBrief(plan: CampaignPlan, progress: Progress, scene?: PartyS
         area && areaId === area.id && agenda && (!compact || /^(?:ask|offer|tell|speak|talk)/i.test(submissions)) ? [{ npc, ...agenda }] : []),
       requiredBattle: battleWon === undefined ? undefined : battleWon
         ? "Won. Carry the victory forward. Do not start it again."
+        : prerequisite ? `Waiting for ${prerequisite.title}. Do not narrate the trigger or start battle until solved or bypassed.`
         : "Not won. No successful ending yet. Failure or abandonment remains possible.",
       remembered: compact && recalled ? {scene:recalled.scene && {...recalled.scene,recent:undefined},
         callbacks:recalled.callbacks.slice(0,2), puzzles:recalled.puzzles} : recalled,
