@@ -705,7 +705,7 @@ export default function CombatActionsPanel({
       return;
     }
     onAction(stabilize
-      ? { kind: "stabilize", turnId: turn.id, targetId: target.id }
+      ? { kind: "stabilize", turnId: turn.id, targetId: target.id, useGuidance }
       : spell
        ? { kind: "spell", turnId: turn.id, spell: spell.key, targetId: target.id, slotLevel, restoreCondition, energyType,
           greaterRestoration, ...((greaterRestoration || spell.key === "true_seeing" || defensiveConfirmation) &&

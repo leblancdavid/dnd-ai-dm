@@ -822,7 +822,8 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
     auraBonus: z.number().int().min(0).max(10), spellBonus: z.number().int().min(-4).max(5),
   }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
-    kind: z.literal("check-inspiration"), skill: z.enum(["stealth", "perception"]),
+    kind: z.literal("check-inspiration"), skill: z.enum(["stealth", "perception", "medicine"]),
+    patientId: PendingShieldReactionSchema.shape.targetId.optional(),
     budget: z.enum(["action", "bonus", "haste"]),
     roll: AttackD20Schema.extend({ effectiveFace: z.number().int().min(1).max(20).optional() }),
   }),
@@ -1635,7 +1636,8 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     method: z.enum(["investigate", "touch"]), useGuidance: z.boolean().optional(),
   }),
   z.object({ kind: z.literal("death-save"), turnId: z.string().min(1) }),
-  z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId, useKit: z.boolean().optional() }),
+  z.object({ kind: z.literal("stabilize"), turnId: z.string().min(1), targetId: combatTargetId, useKit: z.boolean().optional(),
+    useGuidance: z.boolean().optional() }),
   z.object({ kind: z.literal("detach-stirge"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({ kind: z.literal("wake-venom"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({

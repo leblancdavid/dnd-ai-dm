@@ -162,8 +162,16 @@ export function tryStabilize<T extends Vitality>(
   mode: RollMode = "normal",
 ) {
   if (!isDying(target)) return null;
-  const modifier = skillCheckModifier(medic, "medicine");
-  const roll = rollD20(modifier, mode, rng, reliableTalentMinimum(medic, "medicine"), hasHalflingLuck(medic.lineage));
+  return applyMedicineCheck(target, rollMedicineCheck(medic, mode, rng));
+}
+
+export function rollMedicineCheck(medic: SkilledCharacter, mode: RollMode, rng: Rng = defaultRng, bonus = 0, actor?: Combatant) {
+  const modifier = skillCheckModifier(medic, "medicine", actor) + bonus;
+  return rollD20(modifier, mode, rng, reliableTalentMinimum(medic, "medicine"), hasHalflingLuck(medic.lineage));
+}
+
+export function applyMedicineCheck<T extends Vitality>(target: T, roll: D20Result) {
+  if (!isDying(target)) return null;
   const dc = 10;
   const success = roll.total >= dc;
   const next = success ? stabilizeHero(target) ?? target : target;

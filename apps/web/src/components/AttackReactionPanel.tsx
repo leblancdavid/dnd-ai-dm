@@ -51,7 +51,7 @@ export default function AttackReactionPanel({
       {reaction.kind === "death-save-inspiration"
         ? <p>Death save: {reaction.roll.total} (natural {reaction.roll.natural}). Add your die? A natural 1 or 20 keeps its special effect.</p>
         : reaction.kind === "check-inspiration"
-        ? <p>{reaction.skill === "stealth" ? "Stealth" : "Perception"} roll: {reaction.roll.total}. Add your die before learning the result?</p>
+        ? <p>{{ stealth: "Stealth", perception: "Perception", medicine: "Medicine" }[reaction.skill]} roll: {reaction.roll.total}. Add your die before learning the result?</p>
         : <p>{SPELLS[reaction.cast.spell].name}{recipient && ` against ${recipient.name}`}: {reaction.attack.total}.
           {reaction.cast.targetIds.length === 1 ? " Final attack." : ` Attacks left after this roll: ${reaction.cast.targetIds.length - 1}.`}</p>}
       {isOwner && <button type="button" className="primary-button" disabled={disabled}

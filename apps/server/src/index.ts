@@ -257,7 +257,7 @@ import {
   spellUsesZones,
   stabilizationTargets,
   standUp,
-  tryStabilize,
+  applyMedicineCheck, rollMedicineCheck,
   stabilizeHero,
   spendHealersKit,
   useSupplies,
@@ -5398,21 +5398,30 @@ function persistTableDeathSave(campaignId: string, combat: CombatState, spend?: 
   return true;
 }
 
-type StealthCheck = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "check-inspiration" }>;
+type InspiredCheck = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "check-inspiration" }>;
 
-function finishStealthCheck(state: CombatState, skill: StealthCheck["skill"], roll: StealthCheck["roll"]) {
+function finishCombatCheck(state: CombatState, skill: InspiredCheck["skill"], roll: InspiredCheck["roll"], patientId?: string) {
   const actor = currentCombatant(state)!;
+  if (skill === "medicine") {
+    const patient = stabilizationTargets(state, actor).find(candidate => candidate.id === patientId);
+    const aid = patient && applyMedicineCheck(patient, roll);
+    if (!patient || !aid) return null;
+    return { name: "stabilize", state: { ...state, combatants: state.combatants.map(candidate =>
+      candidate.id === patient.id ? withCombatantVitality(candidate, aid.target) : candidate) },
+      result: { roll, dc: aid.dc, success: aid.success },
+      summary: `${actor.name} tries to stabilize ${patient.name}: Medicine ${roll.total} vs DC ${aid.dc} — ${aid.success ? "stable at 0 HP" : "still dying"}.` };
+  }
   if (skill === "perception") {
     const search = applySearchRoll(state, actor, roll);
     const found = search.found;
-    return { state: search.state, result: { roll, foundIds: found.map(({ id }) => id) },
+    return { name: "search", state: search.state, result: { roll, foundIds: found.map(({ id }) => id) },
       summary: `${actor.name} Searches (Perception ${roll.total}) and ${found.length
         ? `finds ${found.map(({ name }) => name).join(", ")}` : "finds no one"}.` };
   }
   const hidden = applyHideRoll(state, actor, roll);
   const hiddenFrom = hidden?.actor.hiding?.from ?? [];
   const count = hiddenFrom.length;
-  return { state: { ...state, combatants: state.combatants.map(candidate =>
+  return { name: "hide", state: { ...state, combatants: state.combatants.map(candidate =>
     candidate.id === actor.id && hidden ? hidden.actor : candidate) }, result: { roll, hiddenFrom },
     summary: `${actor.name} tries to Hide (Stealth ${roll.total}) and ${count
       ? `hides from ${count} ${count === 1 ? "enemy" : "enemies"}` : "fails to hide"}.` };
@@ -5460,9 +5469,10 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const next = { ...combat, pendingReaction: undefined, combatants: combat.combatants.map(candidate =>
       inspiration && candidate.id === actor.id ? { ...candidate, inspiration: undefined } : candidate) };
     const roll = { ...pending.roll, modifier: pending.roll.modifier + bonus, total: pending.roll.total + bonus };
-    const check = finishStealthCheck(next, pending.skill, roll);
+    const check = finishCombatCheck(next, pending.skill, roll, pending.patientId);
+    if (!check) return reply.code(409).send({ error: "The patient is no longer eligible for stabilization." });
     const message = dmMessage(campaignId, `${bonus ? `Bardic Inspiration adds ${bonus}. ` : ""}${check.summary}`);
-    message.toolEvents.push({ name: pending.skill === "stealth" ? "hide" : "search", input,
+    message.toolEvents.push({ name: check.name, input: pending.patientId ? { ...input, targetId: pending.patientId } : input,
       result: { ...check.result, inspiration } });
     inTransaction(() => {
       persistCombat(campaignId, check.state);
@@ -6084,18 +6094,18 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       persistCombat(campaignId, { ...combat, turn: spent.turn, combatants: combat.combatants.map((candidate) =>
         candidate.id === target.id ? { ...candidate, bloodDrain: undefined } : candidate) });
       message = dmMessage(campaignId, `${actor.name} detaches ${target.name}.`);
-    } else if (input.kind === "stabilize") {
+    } else if (input.kind === "stabilize" && input.useKit) {
       const target = stabilizationTargets(combat, actor).find(({ id }) => id === input.targetId);
       if (!target) return { error: "Choose a dying ally within 5 feet." };
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };
-      if (input.useKit && actor.wildShape) return { error: "Revert from Wild Shape before using equipment." };
-      const medic = input.useKit ? spendHealersKit(character) : undefined;
-      if (input.useKit && !medic) return { error: "You have no healer's kit uses left." };
-      const aid = medic ? null : tryStabilize(character, target, undefined, combatCheckMode(actor, "wis", false, false, combat));
-      const treated = medic ? stabilizeHero(target) : aid?.target;
+      if (actor.wildShape) return { error: "Revert from Wild Shape before using equipment." };
+      if (input.useGuidance) return { error: "A healer's kit requires no Medicine check." };
+      const medic = spendHealersKit(character);
+      if (!medic) return { error: "You have no healer's kit uses left." };
+      const treated = stabilizeHero(target);
       if (!treated) return { error: "That ally no longer needs stabilization." };
-      if (medic) updateCharacter(medic);
+      updateCharacter(medic);
       persistCombat(campaignId, {
         ...combat,
         turn: spent.turn,
@@ -6104,10 +6114,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         ),
       });
       message = {
-        ...dmMessage(campaignId, !aid ? `${actor.name} uses a healer's kit to stabilize ${target.name} at 0 HP.` :
-          `${actor.name} tries to stabilize ${target.name}: Medicine ${aid.roll.total} vs DC ${aid.dc} — ${aid.success ? "stable at 0 HP" : "still dying"}.`),
-        toolEvents: [{ name: "stabilize", input, result: aid ? { roll: aid.roll, dc: aid.dc, success: aid.success }
-          : { success: true, kitUsesSpent: 1 } }],
+        ...dmMessage(campaignId, `${actor.name} uses a healer's kit to stabilize ${target.name} at 0 HP.`),
+        toolEvents: [{ name: "stabilize", input, result: { success: true, kitUsesSpent: 1 } }],
       };
      } else if (input.kind === "cast-summon") {
        const summoned = combatSummon(combat, character, input.summoning, input.slotLevel, input.zoneId);
@@ -6716,7 +6724,11 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       });
       message = dmMessage(campaignId, `${actor.name} ${patientDefense ? "uses Patient Defense and " : ""}Dodges until the start of ${possessive} next turn.`);
       message.toolEvents.push({ name: "dodge", input: { characterId: actor.id }, result: {} });
-    } else if (input.kind === "search" || input.kind === "hide" || (input.kind === "haste-action" && input.action === "hide")) {
+    } else if (input.kind === "stabilize" || input.kind === "search" || input.kind === "hide" || (input.kind === "haste-action" && input.action === "hide")) {
+      const patientId = input.kind === "stabilize" ? input.targetId : undefined;
+      if (patientId && !stabilizationTargets(combat, actor).some(patient => patient.id === patientId)) {
+        return { error: "Choose a dying ally within 5 feet." };
+      }
       if (input.kind === "hide" && input.bonus && !bonusHideFeature(character)) {
         return { error: "Hiding as a bonus action requires Cunning Action or Vanish." };
       }
@@ -6727,24 +6739,27 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const guidance = spendRollCantrip(combat, actor.id, "guidance", input.kind !== "haste-action" && input.useGuidance);
       const state = { ...guidance.state, turn: spent.turn };
       const checking = currentCombatant(state)!;
-      const skill = input.kind === "search" ? "perception" : "stealth";
+      const skill = input.kind === "stabilize" ? "medicine" : input.kind === "search" ? "perception" : "stealth";
       if (skill === "stealth" && !hidingObservers(state, checking).length) {
         return { error: "You need a place where at least one enemy cannot see you clearly." };
       }
       const roll = skill === "stealth" ? rollHeroStealth(checking, character, undefined, guidance.roll?.total, state)
+        : skill === "medicine" ? rollMedicineCheck(character, combatCheckMode(checking, "wis", false, false, state),
+          undefined, guidance.roll?.total, checking)
         : rollSearchCheck(state, checking, undefined, skillCheckModifier(character, skill, checking) + (guidance.roll?.total ?? 0),
           reliableTalentMinimum(character, skill));
       if (checking.inspiration && checking.inspiration.expiresRound > combat.round) {
         narrateAction = false;
         outcomeState = { ...state, pendingReaction: { kind: "check-inspiration", id: newId(), skill, budget,
-          attackerId: actor.id, targetId: actor.id, roll } };
+          attackerId: actor.id, targetId: actor.id, roll, patientId } };
         message = dmMessage(campaignId, `${actor.name} rolls ${roll.total} for ${skill}. Choose whether to spend Bardic Inspiration.`);
         message.toolEvents.push({ name: "check_roll", input, result: { roll, guidance: guidance.roll } });
       } else {
-        const check = finishStealthCheck(state, skill, roll);
+        const check = finishCombatCheck(state, skill, roll, patientId);
+        if (!check) return { error: "The patient is no longer eligible for stabilization." };
         outcomeState = check.state;
         message = dmMessage(campaignId, check.summary);
-        message.toolEvents.push({ name: skill === "stealth" ? "hide" : "search", input, result: { ...check.result, guidance: guidance.roll } });
+        message.toolEvents.push({ name: check.name, input, result: { ...check.result, guidance: guidance.roll } });
       }
       persistCombat(campaignId, outcomeState);
     } else if (input.kind === "dash" || input.kind === "disengage" || input.kind === "step-of-the-wind" || input.kind === "haste-action") {

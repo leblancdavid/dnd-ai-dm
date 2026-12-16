@@ -1356,8 +1356,8 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 }
 
 async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock",
-  setup: (combat: NonNullable<TableState["combat"]>, hero: Character) => void, xp = className === "monk" ? 225000 : 300,
-  monster: "ogre" | "bandit" = "ogre") {
+  setup: (combat: NonNullable<TableState["combat"]>, hero: Character, allies: Character[]) => void, xp = className === "monk" ? 225000 : 300,
+  monster: "ogre" | "bandit" = "ogre", withAlly = false) {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
@@ -1369,6 +1369,16 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   const hero = await json<Character>(await request.post("/api/table/characters", {
     headers: playerHeaders, data: { name: "Ada", className, ancestry: "Human" },
   }));
+  const surprisedHeroes: string[] = [];
+  if (withAlly) {
+    const ally = await json<SessionResponse>(await request.post("/api/join", {
+      data: { code: host.state.campaign.joinCode, name: "Rio" },
+    }));
+    const companion = await json<Character>(await request.post("/api/table/characters", {
+      headers: { authorization: `Bearer ${ally.token}` }, data: { name: "Rio", className: "fighter", ancestry: "Human" },
+    }));
+    surprisedHeroes.push(companion.id);
+  }
   await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
   for (let remaining = xp; remaining > 0; remaining -= 100000) {
     await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: Math.min(remaining, 100000) } }));
@@ -1380,21 +1390,39 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
     headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion" }[className] },
   }));
   await json(await request.post("/api/table/combat/start", {
-    headers, data: { monsters: [{ kind: monster, count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+    headers, data: { monsters: [{ kind: monster, count: 1 }], surprise: { heroIds: surprisedHeroes, monsterIndices: [0] } },
   }));
   await expect.poll(async () => (await json<TableState>(await request.get("/api/table", { headers }))).turn.activeCombatantId).toBe(hero.id);
   const backup = await json<{ combat: NonNullable<TableState["combat"]>; characters: Character[] }>(await request.get("/api/table/export", { headers }));
-  setup(backup.combat, backup.characters[0]);
+  setup(backup.combat, backup.characters.find(member => member.id === hero.id)!, backup.characters.filter(member => member.id !== hero.id));
   const restored = await json<SessionResponse>(await request.post("/api/campaigns/import", { data: backup }));
   const restoredHeaders = { authorization: `Bearer ${restored.token}` };
   const { seats } = await json<{ seats: { playerId: string; seatCode: string }[] }>(await request.get("/api/table/seats", { headers: restoredHeaders }));
-  const seat = seats.find(({ playerId }) => playerId === restored.state.characters[0].playerId)!;
+  const seat = seats.find(({ playerId }) => playerId === restored.state.characters.find(member => member.name === "Ada")!.playerId)!;
   const owner = await json<SessionResponse>(await request.post("/api/join", {
     data: { code: restored.state.campaign.joinCode, name: "Ada", seatCode: seat.seatCode },
   }));
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
+
+test("a medic can spend inspiration on a saved stabilization check", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero, [patient]) => {
+    const medic = combat.combatants.find(actor => actor.id === hero.id)!;
+    const fallen = combat.combatants.find(actor => actor.id === patient.id)!;
+    fallen.hp = patient.hp = 0;
+    fallen.life = patient.life = { status: "dying", successes: 1, failures: 2 };
+    fallen.conditions.push("unconscious");
+    medic.inspiration = { sides: 6, expiresRound: 101 };
+    combat.turn!.action = "other";
+    combat.pendingReaction = { kind: "check-inspiration", id: "medicine-roll", attackerId: hero.id, targetId: hero.id,
+      patientId: patient.id, skill: "medicine", budget: "action",
+      roll: { natural: 4, modifier: 5, total: 9, mode: "normal", discarded: null } };
+  }, 300, "ogre", true);
+  await expect(page.getByText(/Medicine roll: 9/)).toBeVisible();
+  await page.getByRole("button", { name: "Spend inspiration (d6)" }).click();
+  await expect.poll(async () => (await state()).characters.find(hero => hero.name === "Rio")?.life?.status).toBe("stable");
+});
 
 test("an inspired death save survives reload and a natural 20 keeps the hero's turn", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "paladin", (combat, hero) => {

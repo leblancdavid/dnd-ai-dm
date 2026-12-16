@@ -117,7 +117,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, domainSpellsFor, canRetaliate, spendFrenzyAttack,
-  canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying,
+  canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -1118,7 +1118,9 @@ function hasValidLinks(archive: Archive): boolean {
      const turn = combat.turn;
      if (!combat.active || !turn || actor?.id !== targetId || attackerId !== targetId || !hero?.playerId ||
        !actor.inspiration || actor.inspiration.expiresRound <= combat.round || !canTakeCombatAction(actor) ||
-       (skill === "perception" && budget !== "action") ||
+       (skill !== "stealth" && budget !== "action") ||
+       (skill === "medicine" ? !stabilizationTargets(combat, actor).some(patient => patient.id === reaction.patientId)
+         : reaction.patientId !== undefined) ||
        (skill === "stealth" && !hidingObservers(combat, actor).length) ||
        (budget === "bonus" ? !turn.bonusActionUsed || !bonusHideFeature(hero) : budget === "haste" ? !turn.hasteActionUsed :
          (turn.surgeAction ?? turn.action) !== "other") ||
@@ -1691,6 +1693,8 @@ export function importCampaign(input: unknown) {
            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
            ...("heroRays" in archive.combat.pendingReaction && { heroRays: remapRays(archive.combat.pendingReaction.heroRays) }),
            ...(archive.combat.pendingReaction.kind === "ray-inspiration" && { cast: remapRays(archive.combat.pendingReaction.cast)! }),
+           ...(archive.combat.pendingReaction.kind === "check-inspiration" && archive.combat.pendingReaction.patientId &&
+             { patientId: combatantIds.get(archive.combat.pendingReaction.patientId)! }),
          },
       }),
       difficultAreas: archive.combat.difficultAreas?.map((area) => ({ ...area, sourceId: combatantIds.get(area.sourceId)! })),
