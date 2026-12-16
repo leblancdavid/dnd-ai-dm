@@ -104,6 +104,7 @@ import {
   healingRollAmount,
   lifeDivineStrikeDice,
   isHunter,
+  hunterTactics,
   resolveAllocatedHealing,
   dispelCreature,
   dispelArea,
@@ -808,7 +809,7 @@ export function buildTools(
          const dangerSense = visibleEffect && ability === "dex" && (target ? dangerSenseAdvantage(ctx.combat, target, ability)
            : character.className === "barbarian" && character.level >= 2 && character.hp > 0 && !character.supplies?.contactMadness);
          const bonus = Boolean(advantage || dangerSense || wards?.some(({ spell }) => spell === "foresight"));
-         const favored = bonus || (ability === "wis" && feast) ||
+         const favored = bonus || (ability === "wis" && feast) || (againstFear && hunterTactics(character) === "steel_will") ||
            lineageSaveAdvantage(character.lineage, ability, { magical, poison: againstPoison, charm: againstCharm, fear: againstFear });
          const burdened = (character.supplies?.exhaustion ?? 0) >= 3 || loadDisadvantage(encumbrancePenalty(character) === 20, ability);
          const mode = target

@@ -29,7 +29,8 @@ export function remarkableAthleteBonus(character: MartialCharacter & Pick<Charac
 }
 
 export function hasMartialChoices(character: MartialCharacter): boolean {
-  return canChooseMultiattack(character) || canChooseHunter(character) || canChooseThief(character) || canChooseBerserker(character) || canChooseChampion(character) || canChooseDevotion(character) ||
+  return canChooseDefensiveTactics(character) || canChooseMultiattack(character) || canChooseSuperiorDefense(character) ||
+    canChooseHunter(character) || canChooseThief(character) || canChooseBerserker(character) || canChooseChampion(character) || canChooseDevotion(character) ||
     canChooseOpenHand(character) || availableFightingStyles(character).length > 0;
 }
 
@@ -43,6 +44,23 @@ export function isHunter(character: MartialCharacter, level = 3): boolean {
 
 export function canChooseMultiattack(character: MartialCharacter) {
   return isHunter(character, 11) && !character.martialTraining?.multiattack;
+}
+
+export function canChooseDefensiveTactics(character: MartialCharacter) {
+  return isHunter(character, 7) && !character.martialTraining?.defensiveTactics;
+}
+
+export function canChooseSuperiorDefense(character: MartialCharacter) {
+  return isHunter(character, 15) && !character.martialTraining?.superiorDefense;
+}
+
+export function hunterTactics(character: MartialCharacter) {
+  return isHunter(character, 7) ? character.martialTraining?.defensiveTactics ?? "escape_the_horde" : undefined;
+}
+
+export function hasUncannyDodge(character: MartialCharacter) {
+  return (character.className === "rogue" && character.level >= 5) ||
+    (isHunter(character, 15) && character.martialTraining?.superiorDefense === "uncanny_dodge");
 }
 
 export function hunterMultiattack(character: MartialCharacter) {

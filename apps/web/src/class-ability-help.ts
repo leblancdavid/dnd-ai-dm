@@ -1,5 +1,5 @@
 import type { Character } from "@dnd/shared";
-import { brutalCriticalDice, hasEvasion, hasFeralInstinct, hasImprovedDivineSmite, inspirationDie, protectionAuraFor, rageDamage, weaponAttacksPerAction } from "@dnd/rules-engine";
+import { brutalCriticalDice, hasEvasion, hasFeralInstinct, hasImprovedDivineSmite, hasUncannyDodge, hunterTactics, inspirationDie, protectionAuraFor, rageDamage, weaponAttacksPerAction } from "@dnd/rules-engine";
 
 export const classAbilityHelp = {
   actionSurge: "Gain one extra action this turn without spending your bonus action. Uses return after a short or long rest.",
@@ -14,7 +14,7 @@ export const classAbilityHelp = {
   martialArts: "While you wield only a monk weapon or fight unarmed, and wear no armor or shield, you can use Dexterity and your Martial Arts damage die. After attacking with a monk weapon or unarmed strike, you can make one unarmed strike as a bonus action.",
   patientDefense: "Spend 1 ki to Dodge as a bonus action. Until your next turn, attackers you can see have disadvantage against you, and you have advantage on Dexterity saves.",
   recklessAttack: "On your first Strength-based melee weapon attack, choose to attack recklessly. Your Strength-based melee weapon attacks gain advantage this turn, and attacks against you gain advantage until your next turn.",
-  uncannyDodge: "Use your reaction to halve the damage when a visible monster hits you with an attack on its turn.",
+  uncannyDodge: "When an attacker you can see hits you, use your reaction to halve the attack’s damage.",
   stepOfTheWind: "Spend 1 ki to Dash or Disengage as a bonus action in a positioned encounter. Dash adds movement; Disengage prevents opportunity attacks when you move.",
   vanish: "Use Hide as a bonus action. You cannot be tracked by nonmagical means unless you choose to leave a trail.",
   inspiration: (level: number) => `As a bonus action, give an ally who can hear you within 60 feet a d${inspirationDie(level)} for 10 minutes, even across encounters. Choose after a roll but before the result. Spend it on one attack (each ray counts separately), combat death save, host-requested combat save, condition save, or supported spell or concentration save. For example, you can pass on Sacred Flame and save the die to maintain concentration if you take damage. Eligible checks include Hide, Search, Stabilize, Shove, Grapple, Pin, holding or escaping a grapple, investigating Minor Illusion, and escaping Maze, Web, Entangle or Black Tentacles. Uses return after ${level >= 5 ? "a short or long rest" : "a long rest"}.`,
@@ -106,7 +106,8 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
     case "ranger":
       if (character.martialTraining?.archetype === "hunter") {
         add("Colossus Slayer", "Your first weapon hit each turn against a creature below its maximum HP deals an extra 1d8 damage, or 2d8 on a critical hit.");
-        if (level >= 7) add("Escape the Horde", "Opportunity attacks against you have disadvantage.");
+        if (hunterTactics(character) === "steel_will") add("Steel Will", "You have advantage on saving throws against being frightened.");
+        else if (level >= 7) add("Escape the Horde", "Opportunity attacks against you have disadvantage.");
         if (level >= 11 && character.martialTraining.multiattack === "whirlwind") {
           add("Whirlwind Attack", "Instead of the Attack action, make one melee attack per enemy within 5 feet of you. Roll separately from the same position. This does not enable a bonus offhand attack.");
         } else if (level >= 11) add("Volley", "Instead of the Attack action, choose a center in range and make one ranged attack per enemy within 10 feet. Roll each shot separately from the same position with a bow or sling.");
@@ -125,7 +126,6 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 11) add("Reliable Talent", "Treat any d20 roll of 9 or lower as a 10 when you make a proficient ability check.");
       add("Sneak Attack", `Once per turn, deal an extra ${Math.ceil(level / 2)}d6 damage on a hit with a finesse or ranged weapon if you have advantage, or if an eligible ally is within 5 feet of the target. The attack can’t have disadvantage.`);
       if (level >= 2) add("Cunning Action", classAbilityHelp.cunningAction);
-      if (level >= 5) add("Uncanny Dodge", classAbilityHelp.uncannyDodge);
       if (level >= 14) add("Blindsense", "While you can hear, you know the location of hidden or invisible creatures within 10 feet on an encounter map. You still can’t see them.");
       if (level >= 15) add("Slippery Mind", "You gain proficiency in Wisdom saving throws.");
       if (level >= 18) add("Elusive", "Attack rolls against you can’t have advantage while you aren’t incapacitated.");
@@ -148,6 +148,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
   }
 
   const attacks = weaponAttacksPerAction(character);
+  if (hasUncannyDodge(character)) add("Uncanny Dodge", classAbilityHelp.uncannyDodge);
   if (hasEvasion(character)) add("Evasion", "On a Dexterity save that normally deals half damage on a success, take no damage on a success and half on a failure.");
   if (attacks > 1) add("Extra Attack", `You can make ${attacks} weapon attacks when you take the Attack action.`);
   return entries;

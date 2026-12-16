@@ -5611,12 +5611,13 @@ describe("structured combat", () => {
     assert.match(original.messages.at(-1)?.content ?? "", /Dexterity save.*FAILURE.*2 bludgeoning damage/);
   });
 
-  it("restores a pending Uncanny Dodge and halves the hit without rolling the attack again", async (t) => {
+  for (const defenderClass of ["rogue", "ranger"] as const)
+  it(`restores a pending ${defenderClass} Uncanny Dodge and halves the hit without rolling the attack again`, async (t) => {
     const host = (await api("POST", "/api/campaigns", {
       body: { setting: "An ogre den", tone: "heroic" },
     })).body as SessionResponse;
     await startSession(host.token);
-    const join = async (name: string, className: "rogue" | "fighter") => {
+    const join = async (name: string, className: "rogue" | "fighter" | "ranger") => {
       const { token } = (await api("POST", "/api/join", {
         body: { code: host.state.campaign.joinCode, name },
       })).body as SessionResponse;
@@ -5624,13 +5625,23 @@ describe("structured combat", () => {
       assert.equal(created.status, 200);
       return { token, hero: created.body as Character };
     };
-    const rogue = await join("Rio", "rogue");
+    const owner = await join("Rio", defenderClass);
     const fighter = await join("Ada", "fighter");
-    const promoted = await api("POST", `/api/table/characters/${rogue.hero.id}/xp`, {
+    const url = `/api/table/characters/${owner.hero.id}`;
+    const promoted = await api("POST", `${url}/xp`, {
       token: host.token, body: { amount: 6_500 },
     });
     assert.equal(promoted.status, 200);
-    const hero = (promoted.body as { character: Character }).character;
+    let hero = (promoted.body as { character: Character }).character;
+    if (defenderClass === "ranger") {
+      for (const amount of [100000, 58500]) assert.equal((await api("POST", `${url}/xp`, { token: host.token, body: { amount } })).status, 200);
+      const train = (body: object) => api("POST", `${url}/martial-training`, { token: owner.token, body });
+      assert.equal((await train({ kind: "archetype", archetype: "hunter" })).status, 200);
+      assert.equal((await train({ kind: "defensiveTactics", defensiveTactics: "steel_will" })).status, 200);
+      const defense = await train({ kind: "superiorDefense", superiorDefense: "uncanny_dodge" });
+      assert.equal(defense.status, 200);
+      hero = defense.body as Character;
+    }
     const initiative = [0, 0.5, 0.99];
     const combat = startCombat({
       characters: [hero, fighter.hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => initiative.shift() ?? 0,
@@ -5644,7 +5655,7 @@ describe("structured combat", () => {
     });
     const random = t.mock.method(Math, "random", () => 0.75);
     assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
-    const waiting = await table(rogue.token);
+    const waiting = await table(owner.token);
     const pending = waiting.combat?.pendingReaction;
     assert.equal(pending?.kind, "uncanny-dodge");
     assert.equal(pending.targetId, hero.id);
@@ -5662,12 +5673,12 @@ describe("structured combat", () => {
       token, body: { id: pending.id, response, ...(response === "cast" && { slotLevel: 1 }) },
     });
     assert.equal((await react(host.token, "uncanny-dodge")).status, 403);
-    assert.equal((await react(rogue.token, "cast")).status, 409);
+    assert.equal((await react(owner.token, "cast")).status, 409);
     const beforeDamage = random.mock.callCount();
-    assert.equal((await react(rogue.token, "uncanny-dodge")).status, 200);
+    assert.equal((await react(owner.token, "uncanny-dodge")).status, 200);
     assert.equal(random.mock.callCount() - beforeDamage, 2);
-    assert.equal((await react(rogue.token, "uncanny-dodge")).status, 409);
-    const after = await table(rogue.token);
+    assert.equal((await react(owner.token, "uncanny-dodge")).status, 409);
+    const after = await table(owner.token);
     assert.equal(after.combat?.pendingReaction, undefined);
     const defender = after.combat?.combatants.find(({ id }) => id === hero.id);
     assert.equal(defender?.hp, hero.hp - 9);

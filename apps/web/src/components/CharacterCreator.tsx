@@ -71,7 +71,7 @@ const PATHS: Partial<Record<ClassName, { key: NonNullable<NewCharacterInput["sta
   cleric: { key: "life", label: "Life Domain — stronger healing and domain spells" },
   fighter: { key: "champion", label: "Champion — improved weapon criticals" },
   rogue: { key: "thief", label: "Thief — Fast Hands and quicker climbing" },
-  ranger: { key: "hunter", label: "Hunter — Colossus Slayer, Escape the Horde, Multiattack and Evasion" },
+  ranger: { key: "hunter", label: "Hunter — Colossus Slayer, defensive tactics and Multiattack" },
   barbarian: { key: "berserker", label: "Path of the Berserker — Frenzy during Rage" },
   monk: { key: "open_hand", label: "Way of the Open Hand — techniques on Flurry hits" },
   paladin: { key: "devotion", label: "Oath of Devotion — oath spells and Channel Divinity" },
@@ -107,6 +107,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const [style, setStyle] = useState<FightingStyle>();
   const [takePath, setTakePath] = useState(false);
   const [multiattack, setMultiattack] = useState<NewCharacterInput["startingMultiattack"]>();
+  const [tactics, setTactics] = useState<NewCharacterInput["startingDefensiveTactics"]>();
+  const [defense, setDefense] = useState<NewCharacterInput["startingSuperiorDefense"]>();
   const [method, setMethod] = useState<"standard" | "rolled" | "point-buy">("standard");
   const [pointBuy, setPointBuy] = useState<AbilityScores>({ str: 8, dex: 8, con: 8, int: 8, wis: 8, cha: 8 });
   const [rolls, setRolls] = useState<Partial<Record<ClassName, AbilityScores>>>({});
@@ -152,6 +154,7 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
   const skillOptions = classSkillOptions(className, lineage);
   const styles = availableFightingStyles({ className, level });
   const path = level >= 3 || className === "cleric" ? PATHS[className] : undefined;
+  const hunter = !quick && takePath && path?.key === "hunter";
   const input = {
     name: displayName.trim(),
     gender,
@@ -162,7 +165,9 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     startingLoadout: quick ? undefined : startingLoadout || undefined,
     startingStyle: !quick && style && styles.includes(style) ? style : undefined,
     startingPath: !quick && takePath ? path?.key : undefined,
-    startingMultiattack: !quick && takePath && path?.key === "hunter" && level >= 11 ? multiattack : undefined,
+    startingDefensiveTactics: hunter && level >= 7 ? tactics : undefined,
+    startingMultiattack: hunter && level >= 11 ? multiattack : undefined,
+    startingSuperiorDefense: hunter && level >= 15 ? defense : undefined,
     abilityMethod: quick ? undefined : method,
     lineage,
     classSkills,
@@ -197,6 +202,8 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
     setStyle(undefined);
     setTakePath(false);
     setMultiattack(undefined);
+    setTactics(undefined);
+    setDefense(undefined);
     setSkillPicks(undefined);
     setAssigned(undefined);
     if (method === "rolled" && !rolls[next]) setMethod("standard");
@@ -536,12 +543,28 @@ export default function CharacterCreator({ token, playerName, entryLevel }: Prop
             <option value={path.key}>{path.label}</option>
           </select>
         </label>}
-        {input.startingPath === "hunter" && level >= 11 && <label className="field">
+        {hunter && level >= 7 && <label className="field">
+          <span>Defensive Tactics (permanent)</span>
+          <select value={tactics ?? ""} onChange={event => setTactics(event.target.value === "steel_will" ? "steel_will" : event.target.value === "escape_the_horde" ? "escape_the_horde" : undefined)}>
+            <option value="">Choose later on my sheet (Escape the Horde for now)</option>
+            <option value="escape_the_horde">Escape the Horde — disadvantage on opportunity attacks against you</option>
+            <option value="steel_will">Steel Will — advantage on saves against fear</option>
+          </select>
+        </label>}
+        {hunter && level >= 11 && <label className="field">
           <span>Hunter Multiattack (permanent)</span>
           <select value={multiattack ?? ""} onChange={event => setMultiattack(event.target.value === "whirlwind" ? "whirlwind" : event.target.value === "volley" ? "volley" : undefined)}>
             <option value="">Choose later on my sheet (Volley for now)</option>
             <option value="volley">Volley — shoot enemies within 10 ft of a point</option>
             <option value="whirlwind">Whirlwind Attack — strike enemies within 5 ft of you</option>
+          </select>
+        </label>}
+        {hunter && level >= 15 && <label className="field">
+          <span>Superior Hunter’s Defense (permanent)</span>
+          <select value={defense ?? ""} onChange={event => setDefense(event.target.value === "uncanny_dodge" ? "uncanny_dodge" : event.target.value === "evasion" ? "evasion" : undefined)}>
+            <option value="">Choose later on my sheet (Evasion for now)</option>
+            <option value="evasion">Evasion — reduce damage on Dexterity saves</option>
+            <option value="uncanny_dodge">Uncanny Dodge — react to halve a visible attacker’s hit</option>
           </select>
         </label>}
         <dl className="preview-stats">

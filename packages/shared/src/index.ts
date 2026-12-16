@@ -241,14 +241,20 @@ export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "gre
 export type FightingStyle = z.infer<typeof FightingStyleSchema>;
 const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion", "berserker", "thief", "hunter"]);
 const HunterMultiattackSchema = z.enum(["volley", "whirlwind"]);
+const DefensiveTacticsSchema = z.enum(["escape_the_horde", "steel_will"]);
+const SuperiorDefenseSchema = z.enum(["evasion", "uncanny_dodge"]);
 export const MartialTrainingSchema = z.object({
   archetype: MartialArchetypeSchema.optional(),
   multiattack: HunterMultiattackSchema.optional(),
+  defensiveTactics: DefensiveTacticsSchema.optional(),
+  superiorDefense: SuperiorDefenseSchema.optional(),
   styles: z.array(FightingStyleSchema).max(2),
 }).refine(({ styles }) => new Set(styles).size === styles.length, "Fighting styles must be distinct.");
 export type MartialTraining = z.infer<typeof MartialTrainingSchema>;
 export const ChooseMartialTrainingSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("multiattack"), multiattack: HunterMultiattackSchema }),
+  z.object({ kind: z.literal("defensiveTactics"), defensiveTactics: DefensiveTacticsSchema }),
+  z.object({ kind: z.literal("superiorDefense"), superiorDefense: SuperiorDefenseSchema }),
   z.object({ kind: z.literal("archetype"), archetype: MartialArchetypeSchema }),
   z.object({ kind: z.literal("style"), style: FightingStyleSchema }),
 ]);
@@ -1419,6 +1425,7 @@ export interface Combatant {
   landsStride?: boolean;
   thiefLevel?: number;
   escapeTheHorde?: boolean;
+  steelWill?: boolean;
   feralSenses?: boolean;
   protectionAura?: { bonus: number; radius: 10 | 30 } | null;
   survivorHealing?: number;
@@ -2119,6 +2126,8 @@ export const NewCharacterSchema = z.object({
   startingStyle: FightingStyleSchema.optional(),
   startingPath: z.enum([...MartialArchetypeSchema.options, "life"]).optional(),
   startingMultiattack: HunterMultiattackSchema.optional(),
+  startingDefensiveTactics: DefensiveTacticsSchema.optional(),
+  startingSuperiorDefense: SuperiorDefenseSchema.optional(),
   lineage: LineageSchema.optional(),
   classSkills: z.array(SkillSchema).optional(),
   backstory: z.string().trim().max(2000).optional(),

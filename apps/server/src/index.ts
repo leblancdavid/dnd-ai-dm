@@ -221,7 +221,7 @@ import {
   resolveHeroGrappleEscape,
   resolveNetEscape,
   changeCombatWeapon,
-  canSupremeSneak, isThief,
+  canSupremeSneak, hasUncannyDodge, isThief,
   moveDancingLights,
   attachedStirgesInReach,
   venomSleepTargets,
@@ -6237,8 +6237,8 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       return { ok: true, turn: computeTurn(campaignId) };
     }
   }
-  if (input.response === "uncanny-dodge" && (character.className !== "rogue" || character.level < 5)) {
-    return reply.code(409).send({ error: "Uncanny Dodge requires a level 5 rogue." });
+  if (input.response === "uncanny-dodge" && !hasUncannyDodge(character)) {
+    return reply.code(409).send({ error: "This character does not have Uncanny Dodge." });
   }
   const result = finishDefensiveReaction(auth, combat, combat, pending, input, response, updatedCaster);
   if (!result.ok) return reply.code(409).send({ error: result.error });

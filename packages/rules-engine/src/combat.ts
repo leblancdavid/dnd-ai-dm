@@ -3250,7 +3250,7 @@ export function combatSaveMode(
     (ability === "str" && (Boolean(target.rage) || sizeChangeCondition(target) === "enlarged")) ||
     (ability === "wis" && (hasBeaconOfHope(target) || hasTimedCombatEffect(target, "heroes_feast"))) ||
     (magical && (stats?.magicResistance || (stats?.gnomeCunning && mental))) ||
-    (condition === "frightened" && Boolean(stats?.brave)) ||
+    (condition === "frightened" && Boolean(stats?.brave || target.steelWill)) ||
     (against === "prone" && (ability === "str" || ability === "dex") && stats?.sureFooted) ||
     (against === "poison" && (target.poisonProtectionExpiresRound !== undefined || Boolean(stats?.poisonResilience))) ||
     lineageSaveAdvantage(target.lineage, ability, { magical, poison: against === "poison", charm: condition === "charmed", fear: condition === "frightened" });

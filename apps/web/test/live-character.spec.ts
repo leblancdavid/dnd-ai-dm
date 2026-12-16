@@ -1343,15 +1343,29 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
     headers: { authorization: `Bearer ${player.token}` }, data: { name: "Ada", className, ancestry: "Human" },
   }));
   await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
-  await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: 14000 } }));
+  for (const amount of className === "ranger" ? [100000, 65000] : [14000]) {
+    await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount } }));
+  }
   await openTable(page, player);
   await page.getByRole("tab", { name: "Character" }).click();
   const choose = page.getByRole("button", { name: `Choose ${path}` });
   await choose.click();
   await expect(choose).toBeHidden();
+  if (className === "ranger") {
+    for (const feature of ["Steel Will", "Uncanny Dodge"]) {
+      const button = page.getByRole("button", { name: `Choose ${feature}` });
+      await button.click();
+      await expect(button).toBeHidden();
+    }
+  }
   await page.reload();
   await page.getByRole("tab", { name: "Character" }).click();
-  await expect(page.getByText(`Level 6 ${title} (${path})`).first()).toBeVisible();
+  await expect(page.getByText(`Level ${className === "ranger" ? 15 : 6} ${title} (${path})`).first()).toBeVisible();
+  if (className === "ranger") {
+    await expect(page.getByRole("button", { name: /Choose (Evasion|Escape the Horde)/ })).toHaveCount(0);
+    const state = await json<TableState>(await request.get("/api/table", { headers }));
+    expect(state.characters[0].martialTraining).toMatchObject({ defensiveTactics: "steel_will", superiorDefense: "uncanny_dodge" });
+  }
   await expect(choose).toHaveCount(0);
 });
 }

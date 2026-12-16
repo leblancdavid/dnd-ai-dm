@@ -73,6 +73,7 @@ import {
   canSupremeSneak,
   spendVolleyShot,
   spendWhirlwindStrike,
+  hasUncannyDodge,
   startingTraining,
   damageHero,
   encounterLayout,
@@ -5461,6 +5462,28 @@ describe("surprise", () => {
       rng: seq(0.9, 0.1, 0),
     });
     expect(resolveAmbush(mixed, [character], "monsters", seq(0))?.defenders[0].surprised).toBe(false);
+  });
+
+  it("trades the default Hunter defenses for Steel Will and Uncanny Dodge at their respective levels", () => {
+    const ranger = createCharacterDraft({ name: "Ash", className: "ranger", ancestry: "Human", level: 15 });
+    const tactics = { startingPath: "hunter", startingDefensiveTactics: "steel_will" } as const;
+    const both = { ...tactics, startingSuperiorDefense: "uncanny_dodge" } as const;
+    expect(startingTraining({ ...ranger, level: 6 }, tactics).ok).toBe(false);
+    expect(startingTraining({ ...ranger, level: 7 }, tactics).ok).toBe(true);
+    expect(startingTraining({ ...ranger, level: 14 }, both).ok).toBe(false);
+    expect(startingTraining(ranger, { startingSuperiorDefense: "uncanny_dodge" }).ok).toBe(false);
+    const trained = startingTraining(ranger, both);
+    if (!trained.ok) throw Error(trained.error);
+    const hero = { ...character, ...trained.character };
+    expect(hasUncannyDodge(hero)).toBe(true);
+    expect(chooseMartialTraining(hero, { kind: "defensiveTactics", defensiveTactics: "escape_the_horde" }).ok).toBe(false);
+    expect(chooseMartialTraining(hero, { kind: "superiorDefense", superiorDefense: "evasion" }).ok).toBe(false);
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const actor = state.combatants[0];
+    expect(actor).toMatchObject({ escapeTheHorde: false, steelWill: true, evasion: false });
+    expect(combatSaveMode(actor, "wis", undefined, false, "frightened")).toBe("advantage");
+    expect(combatSaveMode(actor, "wis", "spell", true, "frightened")).toBe("normal");
+    expect(combatSaveMode(actor, "wis", "spell", false, "charmed")).toBe("normal");
   });
 
   it("locks Hunter Multiattack at level 11 and limits Whirlwind to 5 feet even with reach", () => {

@@ -1,6 +1,6 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type Campaign, type CampaignDifficulty, type Character, type Combatant, type CombatState, type EncounterLayout, type Player } from "@dnd/shared";
 import {
-  advanceTurn, characterWeapon, combatOutcome, currentCombatant, encounterBudget, lifeAtZero, pendingCombatReaction,
+  advanceTurn, characterWeapon, combatOutcome, currentCombatant, encounterBudget, hasUncannyDodge, lifeAtZero, pendingCombatReaction,
   reconcileSpellConditions, recoverOnInitiative, remainingSlots, resolveAttackReaction, resolveCombatDeathSave, resolveMonsterTurn,
   resolveSurprisedTurn, savingThrowModifier, scoreEncounter, shieldSpellSlots, spellSlotCapacity, spendSpellSlot,
   SHIELD_AC_BONUS, startCombat, syncHeroVitality, updateGrapples, type CombatOutcome, type MonsterGroup, type Rng,
@@ -168,7 +168,7 @@ export function simulateBattle(scenario: SimulationScenario, policy: PlayerPolic
         if (policy === "dumb") return undefined;
         const hero = party.find(({ id }) => id === target.id);
         if (!hero) return undefined;
-        if (hero.className === "rogue" && hero.level >= 5) return "uncanny-dodge";
+        if (hasUncannyDodge(hero)) return "uncanny-dodge";
         return shieldSpellSlots(hero).length ? "shield" : undefined;
       }, difficulty, (target) => {
         if (policy === "dumb") return false;

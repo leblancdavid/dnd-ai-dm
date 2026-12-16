@@ -4,7 +4,8 @@ import { FEATS, featHpBonus, meetsFeatPrerequisite } from "./feats";
 import { castingAbilityFor, maxSpellLevelFor, normalizePreparedSpells } from "./spells";
 import { LINEAGES, lineageSkillChoices } from "./lineages";
 import { wildShapeAbilityModifier, wildShapeStats } from "./bestiary";
-import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDevotion, canChooseHunter, canChooseMultiattack, canChooseOpenHand, canChooseThief, hasFightingStyle } from "./martial";
+import { availableFightingStyles, canChooseBerserker, canChooseChampion, canChooseDefensiveTactics, canChooseDevotion, canChooseHunter,
+  canChooseMultiattack, canChooseOpenHand, canChooseSuperiorDefense, canChooseThief, hasFightingStyle } from "./martial";
 import { progressionHp } from "./exhaustion";
 import { canChooseLifeDomain, hasLifeDomain } from "./life-domain";
 import type { NewCharacterInput } from "@dnd/shared";
@@ -689,6 +690,14 @@ export function characterArmorClass(character: Pick<Character, "className" | "ab
 
 export function chooseMartialTraining<T extends CharacterDraft>(character: T, input: ChooseMartialTrainingInput) {
   const training = character.martialTraining ?? { styles: [] };
+  if (input.kind === "defensiveTactics") {
+    if (!canChooseDefensiveTactics(character)) return { ok: false as const, error: "Choose Defensive Tactics once, from Hunter level 7." };
+    return { ok: true as const, character: { ...character, martialTraining: { ...training, defensiveTactics: input.defensiveTactics } } };
+  }
+  if (input.kind === "superiorDefense") {
+    if (!canChooseSuperiorDefense(character)) return { ok: false as const, error: "Choose Superior Hunter’s Defense once, from Hunter level 15." };
+    return { ok: true as const, character: { ...character, martialTraining: { ...training, superiorDefense: input.superiorDefense } } };
+  }
   if (input.kind === "multiattack") {
     if (!canChooseMultiattack(character)) return { ok: false as const, error: "Choose Hunter Multiattack once, from level 11." };
     return { ok: true as const, character: { ...character, martialTraining: { ...training, multiattack: input.multiattack } } };
@@ -708,7 +717,9 @@ export function chooseMartialTraining<T extends CharacterDraft>(character: T, in
   return { ok: true as const, character: { ...trained, ac: input.style === "defense" ? characterArmorClass(trained) : character.ac } };
 }
 
-export function startingTraining(draft: CharacterDraft, { startingPath, startingStyle, startingMultiattack }: Pick<NewCharacterInput, "startingPath" | "startingStyle" | "startingMultiattack">) {
+export function startingTraining(draft: CharacterDraft, input: Pick<NewCharacterInput,
+  "startingPath" | "startingStyle" | "startingMultiattack" | "startingDefensiveTactics" | "startingSuperiorDefense">) {
+  const { startingPath, startingStyle, startingMultiattack, startingDefensiveTactics, startingSuperiorDefense } = input;
   if (startingPath === "life") {
     if (!canChooseLifeDomain(draft)) return { ok: false as const, error: "Only clerics can choose the Life Domain." };
     draft = normalizePreparedSpells({ ...draft, divineDomain: startingPath });
@@ -717,8 +728,18 @@ export function startingTraining(draft: CharacterDraft, { startingPath, starting
     if (!result.ok) return result;
     draft = result.character;
   }
+  if (startingDefensiveTactics) {
+    const result = chooseMartialTraining(draft, { kind: "defensiveTactics", defensiveTactics: startingDefensiveTactics });
+    if (!result.ok) return result;
+    draft = result.character;
+  }
   if (startingMultiattack) {
     const result = chooseMartialTraining(draft, { kind: "multiattack", multiattack: startingMultiattack });
+    if (!result.ok) return result;
+    draft = result.character;
+  }
+  if (startingSuperiorDefense) {
+    const result = chooseMartialTraining(draft, { kind: "superiorDefense", superiorDefense: startingSuperiorDefense });
     if (!result.ok) return result;
     draft = result.character;
   }

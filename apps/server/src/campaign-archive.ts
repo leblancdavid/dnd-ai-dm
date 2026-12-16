@@ -119,7 +119,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, isThief, isHunter, spendVolleyShot, domainSpellsFor, canRetaliate, spendFrenzyAttack,
-  hunterMultiattack, spendWhirlwindStrike,
+  hasUncannyDodge, hunterMultiattack, hunterTactics, spendWhirlwindStrike,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
@@ -281,6 +281,7 @@ const ArchiveSchema = z.object({
        landsStride: z.boolean().optional(),
        thiefLevel: z.number().int().min(0).max(20).optional(),
        escapeTheHorde: z.boolean().optional(),
+       steelWill: z.boolean().optional(),
        feralSenses: z.boolean().optional(),
        protectionAura: z.object({ bonus: z.number().int().min(1).max(10), radius: z.union([z.literal(10), z.literal(30)]) }).nullable().optional(),
        survivorHealing: z.number().int().min(0).max(10).optional(),
@@ -399,7 +400,8 @@ function hasValidLinks(archive: Archive): boolean {
     })) return false;
     for (const actor of combat.combatants) {
       const hero = charactersById.get(actor.id);
-      if (actor.escapeTheHorde !== undefined && (!hero || actor.escapeTheHorde !== isHunter(hero, 7))) return false;
+      if (actor.escapeTheHorde !== undefined && (!hero || actor.escapeTheHorde !== (hunterTactics(hero) === "escape_the_horde"))) return false;
+      if (actor.steelWill !== undefined && (!hero || actor.steelWill !== (hunterTactics(hero) === "steel_will"))) return false;
       if (actor.thiefLevel !== undefined && (!hero || actor.thiefLevel !== (isThief(hero) ? hero.level : 0))) return false;
       if (combat.turn?.supremeSneak && actor.id === combat.combatants[combat.turnIndex]?.id && (!hero || !isThief(hero, 9))) return false;
       if (actor.fiendResistance !== hero?.supplies?.fiendResistance ||
@@ -602,7 +604,8 @@ function hasValidLinks(archive: Archive): boolean {
     if (character.supplies?.wholenessSpent && !isOpenHand(character, 6)) return true;
     if (character.supplies?.tranquility && (!isOpenHand(character, 11) || character.supplies.lastLongRestMinute === undefined)) return true;
     return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character) && !isBerserker(character) && !isThief(character) && !isHunter(character)) ||
-      (training.multiattack && !isHunter(character, 11)) || training.styles.length > fightingStyleLimit(character) ||
+      (training.defensiveTactics && !isHunter(character, 7)) || (training.multiattack && !isHunter(character, 11)) ||
+      (training.superiorDefense && !isHunter(character, 15)) || training.styles.length > fightingStyleLimit(character) ||
       training.styles.some((style) => !allowedFightingStyles(character.className).includes(style)));
   })) return false;
   if (characters.some((character) => {
@@ -1294,7 +1297,7 @@ function hasValidLinks(archive: Archive): boolean {
     if (kind === "deflect-missiles" && (!hero?.playerId || hero.className !== "monk" || hero.level < 3 ||
       target.wildShape || combat.timeStop || !reaction.ranged || !missileWeapon(attacker) || reaction.monsterSpell)) return false;
     if (kind === "uncanny-dodge") {
-       if (hero?.className !== "rogue" || hero.level < 5 ||
+       if (!hero?.playerId || !hasUncannyDodge(hero) ||
          !canSeeCombatant(combat, target, attacker)) return false;
     }
   }
