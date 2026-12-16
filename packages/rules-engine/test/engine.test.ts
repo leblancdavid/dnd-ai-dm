@@ -123,6 +123,7 @@ import {
   resolveSurprisedTurn,
   resolveStunningStrike,
   resolveOpenHand, openHandPushes,
+  resolveQuiveringPalm, sanctuaryDefense, breakSanctuary,
   resolveTurnUndead,
   resolveCombatDamage,
   resolveCombatDeathSave,
@@ -1827,6 +1828,52 @@ describe("Evasion and Stunning Strike", () => {
         expect(damageForSavingThrow(actor, "con", 21, false, true)).toBe(21);
       }
     }
+  });
+
+  it("preserves Tranquility across encounters, uses the strongest Sanctuary and ends both on attack", () => {
+    const monk: Character = { ...character, className: "monk", level: 11, proficiencyBonus: 4,
+      martialTraining: { archetype: "open_hand", styles: [] },
+      supplies: { revision: 1, healingPotions: 0, hitDiceSpent: 0, secondWindSpent: false, lastLongRestMinute: 480, tranquility: true } };
+    const start = (hero: Character) => startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const state = start(monk);
+    const [actor, enemy] = state.combatants;
+    expect(sanctuaryDefense(state, enemy, actor, seq(0))?.dc).toBe(12 + Math.floor((monk.abilities.wis - 10) / 2));
+    const peaceful = syncHeroVitality(monk, actor);
+    expect(start(peaceful).combatants[0].timedEffects?.[0].tranquility).toBe(true);
+    actor.timedEffects!.push({ spell: "sanctuary", sourceId: actor.id, expiresRound: 11, dc: 22 });
+    expect(sanctuaryDefense(state, enemy, actor, seq(0))?.dc).toBe(22);
+    const broken = syncHeroVitality(monk, breakSanctuary(actor));
+    expect(broken.supplies?.tranquility).toBeUndefined();
+    expect(start(broken).combatants[0].timedEffects).toBeUndefined();
+  });
+
+  it("resolves Quivering Palm without a sight check, distinguishes direct HP loss from damage and allows free dismissal", () => {
+    const monk: Character = { ...character, className: "monk", level: 17, proficiencyBonus: 6,
+      martialTraining: { archetype: "open_hand", styles: [] } };
+    const state = startCombat({ characters: [monk], monsters: [{ kind: "ogre", count: 1 }], rng: seq(0.99, 0) });
+    const [source, target] = state.combatants;
+    source.quiveringPalm = { id: "mark", targetId: target.id, expiresRound: 100 };
+    source.conditions = ["blinded"];
+    const resolve = (face: number, dismiss = false) => resolveQuiveringPalm(state, monk, "mark", dismiss, () => 0, seq(face, ...Array(10).fill(0)));
+    const passed = resolve(0.99);
+    if (!passed.ok || passed.dismissed) throw Error("Expected a save");
+    expect(passed.damageRoll?.total).toBe(10);
+    expect(passed.state.combatants[1].hp).toBe(target.hp - 10);
+    expect(passed.state.combatants[0].quiveringPalm).toBeUndefined();
+    expect(passed.state.turn?.action).toBe("other");
+    target.temporaryHp = { amount: 50, fiend: true };
+    const failed = resolve(0);
+    if (!failed.ok || failed.dismissed) throw Error("Expected a save");
+    expect(failed.impact).toBeUndefined();
+    expect(failed.state.combatants[1].hp).toBe(0);
+    expect(failed.state.combatants[1].temporaryHp?.amount).toBe(50);
+    target.conditions = ["blink ethereal"];
+    expect(resolve(0).ok).toBe(false);
+    const dismissed = resolve(0, true);
+    if (!dismissed.ok) throw Error(dismissed.error);
+    expect(dismissed.state.turn).toEqual(state.turn);
+    expect(dismissed.state.combatants[1].hp).toEqual(target.hp);
+    expect(dismissed.state.combatants[0].quiveringPalm).toBeUndefined();
   });
 
   it("uses separate Open Hand saves and blocks reactions through the end of the monk's next turn", () => {

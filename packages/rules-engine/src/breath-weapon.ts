@@ -8,6 +8,7 @@ import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { directionalAreaChoices, directionalAreaZoneIds, encounterCoverBonus } from "./encounter-layout";
 import { draconicAncestry, hasHalflingLuck } from "./lineages";
 import { revealCombatant } from "./stealth";
+import { breakSanctuary } from "./defensive-magic";
 
 type BreathAim = { zoneId: string } | { targetId: string };
 
@@ -69,6 +70,7 @@ export function resolveBreathWeapon(
     return { targetId: target.id, name: target.name, hp: wounded.hp, save: resisted.save, ...effects,
       ...(resisted.legendaryResistance && { legendaryResistance: true }) };
   });
+  if (affected.some(({ damage }) => damage > 0)) updates.set(actor.id, breakSanctuary(updates.get(actor.id)!));
   return {
     ok: true as const, state: { ...state, turn: spent.turn, combatants: state.combatants.map((target) => updates.get(target.id) ?? target) },
     character: { ...character, supplies: { ...supplies, revision: supplies.revision + 1, breathWeaponSpent: true as const } },

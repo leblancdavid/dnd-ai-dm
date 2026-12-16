@@ -36,6 +36,7 @@ import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
 import { grantTemporaryHp } from "./spell-conditions";
 import type { OpenHandTechnique } from "@dnd/shared";
+import { isOpenHand } from "./martial";
 import { hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
 import { hasFeyAncestry, hasHalflingLuck, lineageResists, lineageSaveAdvantage, LINEAGES, walkingSpeedFor } from "./lineages";
@@ -154,6 +155,10 @@ function heroCombatant(character: Character, initiative: number, layout?: Encoun
     battlefieldSaves: battlefieldSaves(character),
     strengthScore: character.abilities.str,
     ...combatClassFeatures(character),
+    ...(character.supplies?.tranquility && isOpenHand(character, 11) && {
+      timedEffects: [{ spell: "sanctuary" as const, sourceId: character.id, tranquility: true as const,
+        expiresRound: Number.MAX_SAFE_INTEGER, dc: 8 + character.proficiencyBonus + abilityModifier(character.abilities.wis) }],
+    }),
     lineage: character.lineage ?? null,
     relentlessEnduranceSpent: character.supplies?.relentlessEnduranceSpent,
     resurrectionPenalty: character.supplies?.resurrectionPenalty,
@@ -705,7 +710,7 @@ export function resolveManeuver(
     ...guidance.state,
     turn: { ...spent.turn, attackedHostile: true },
     combatants: guidance.state.combatants.map((candidate) => candidate.id === target.id ? affected
-      : candidate.id === actor.id ? breakInvisibility(revealCombatant(candidate)) : candidate),
+      : candidate.id === actor.id ? breakSanctuary(breakInvisibility(revealCombatant(candidate))) : candidate),
   }));
   const hazards = success && destination ? applyMovementHazards(state, next, destination.feet, false, rng) : { state: next, events: [] };
   const resolved = success && destination ? offerReadyAfterMovement(state, hazards.state, target) : hazards.state;
@@ -1140,6 +1145,7 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
   const combatants = refreshed.map((entry) => {
      const candidate = entry.id === actor?.id && entry.wildShape && !entry.wildShape.magic && entry.wildShape.expiresRound <= round ? revertWildShape(entry) : entry;
     const inspiration = candidate.inspiration && candidate.inspiration.expiresRound > round ? candidate.inspiration : undefined;
+    const palmExpired = candidate.quiveringPalm && candidate.quiveringPalm.expiresRound <= round;
     const helpedBy = candidate.helpedBy?.filter((id) => id !== actor?.id);
     const poisonProtectionExpired = candidate.poisonProtectionExpiresRound !== undefined && candidate.poisonProtectionExpiresRound <= round;
     const deathWardExpired = candidate.deathWardExpiresRound !== undefined && candidate.deathWardExpiresRound <= round;
@@ -1158,10 +1164,11 @@ function beginTurn(state: CombatState, turnIndex: number, round = state.round, r
       (turning.expiresRound === round && state.combatants.findIndex(({ id }) => id === turning.sourceId) <= turnIndex));
     const ailments = candidate.monsterAilments?.filter(({ expiresRound }) => expiresRound === undefined || expiresRound > round);
     const ailmentsExpired = ailments?.length !== candidate.monsterAilments?.length;
-    if (!poisonProtectionExpired && !deathWardExpired && !lightExpired && !flameExpired && !illusionExpired &&
+    if (!palmExpired && !poisonProtectionExpired && !deathWardExpired && !lightExpired && !flameExpired && !illusionExpired &&
        !venomExpired && !venomWakes && !poisonEnds && !turningExpired && !ailmentsExpired && inspiration === candidate.inspiration &&
       helpedBy?.length === candidate.helpedBy?.length) return candidate;
     return { ...candidate, inspiration, helpedBy: helpedBy?.length ? helpedBy : undefined,
+      ...(palmExpired && { quiveringPalm: undefined }),
       ...(poisonProtectionExpired && { poisonProtectionExpiresRound: undefined }),
       ...(deathWardExpired && { deathWardExpiresRound: undefined }),
       ...(lightExpired && { lightSpell: undefined }),
@@ -2231,6 +2238,47 @@ export function resolveOpenHand(state: CombatState, source: Combatant, target: C
   }
   return { state: offerReadyAfterMovement(state, next, target), save, events,
     summary: `${target.name} is pushed ${feet} feet. ${events.map((event) => event.summary).join(" ")}`.trim() };
+}
+
+export function resolveQuiveringPalm(state: CombatState, hero: Character, id: string, dismiss: boolean,
+  heroSave: (actor: Combatant, ability: Ability) => number, rng: Rng = defaultRng) {
+  const source = currentCombatant(state);
+  const mark = source?.quiveringPalm;
+  if (!source || source.id !== hero.id || !isOpenHand(hero, 17) || !mark || mark.id !== id || mark.expiresRound <= state.round) {
+    return { ok: false as const, error: "That Quivering Palm is no longer active." };
+  }
+  const cleared = { ...source, quiveringPalm: undefined };
+  if (dismiss) return { ok: true as const, dismissed: true as const,
+    state: { ...state, combatants: state.combatants.map((actor) => actor.id === source.id ? cleared : actor) } };
+  const target = state.combatants.find((actor) => actor.id === mark.targetId);
+  if (!target || target.hp <= 0 || target.id === source.id || !isCombatTarget(target) || state.timeStop) {
+    return { ok: false as const, error: "Quivering Palm needs a living target on the same plane in this encounter." };
+  }
+  const spent = spendCombatAction(combatTurn(state));
+  if (!spent.ok) return spent;
+  const dc = 8 + hero.proficiencyBonus + abilityModifier(hero.abilities.wis);
+  const modifier = target.kind === "pc" ? heroSave(target, "con") : monsterStats(target)?.saves?.con ?? 0;
+  const rolled = combatSavingThrow(state, target, { ability: "con", dc, rng, modifier: modifier + auraOfProtectionBonus(state, target),
+    mode: combatSaveMode(target, "con"), lucky: hasHalflingLuck(target.lineage) });
+  const resisted = useLegendaryResistance(target, rolled);
+  const damageRoll = resisted.success ? rollDice(10, 10, 0, rng) : undefined;
+  const impact = damageRoll && resolveCombatDamage(resisted.target, damageRoll.total, false, rng, "necrotic", state);
+  // Failure reduces HP directly. It isn't damage and doesn't consume temporary HP or trigger damage reactions.
+  const affected = impact?.target ?? dropToZero(target);
+  const next = { ...state, turn: spent.turn, combatants: state.combatants.map((actor) =>
+    actor.id === source.id ? breakSanctuary(cleared) : actor.id === target.id ? affected : actor) };
+  return { ok: true as const, dismissed: false as const, state: updateGrapples(reconcileSpellConditions(next)),
+    target, dc, save: resisted.save, legendaryResistance: resisted.legendaryResistance, damageRoll, impact };
+}
+
+function dropToZero(target: Combatant): Combatant {
+  if (target.wildShape) return revertWildShape(target);
+  if (target.kind === "pc") {
+    const reduced = damageHero(target, target.hp);
+    return withCombatantVitality({ ...reduced, concentration: reduced.hp ? reduced.concentration : undefined }, reduced);
+  }
+  const down = monsterStats(target)?.regeneration ? "unconscious" : "dead";
+  return { ...target, hp: 0, concentration: undefined, conditions: [...new Set([...target.conditions, down])] };
 }
 
 export function resolveStunningStrike(

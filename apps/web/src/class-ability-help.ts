@@ -53,6 +53,8 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (character.martialTraining?.archetype === "open_hand") {
         add("Open Hand Technique", "On each Flurry of Blows hit, knock the target prone on a failed Dexterity save, push it up to 15 feet on a failed Strength save, or prevent reactions through the end of your next turn without a save.");
         if (level >= 6) add("Wholeness of Body", `As an action, regain up to ${3 * level} HP once per long rest.`);
+        if (level >= 11) add("Tranquility", "Finish a long rest to gain Sanctuary until your next long rest begins. Attacking or casting a harmful spell ends the ward early.");
+        if (level >= 17) add("Quivering Palm", "On an unarmed hit, spend 3 ki to mark one creature. Use an action on the same plane to force a Constitution save: 0 HP on failure or 10d10 necrotic damage on success. End the mark harmlessly for free. Track marks outside combat at the table.");
       }
       if (level >= 4) add("Slow Fall", "Use your reaction when falling to reduce the damage by five times your monk level. Avoid all falling damage to land without being knocked prone.");
       if (level >= 7) add("Stillness of Mind", "Use your action to end one effect causing you to be charmed or frightened.");

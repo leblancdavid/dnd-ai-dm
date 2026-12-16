@@ -75,8 +75,10 @@ export function syncHeroVitality(character: Character, actor: Combatant): Charac
     ? { form: actor.wildShape.form, hp: actor.hp } : undefined;
   const fiendHp = actor.temporaryHp?.fiend ? actor.temporaryHp.amount : undefined;
   const formChanged = permanentForm?.form !== supplies.permanentForm?.form || permanentForm?.hp !== supplies.permanentForm?.hp;
-  const withForm = formChanged || supplies.fiendHp !== fiendHp
-    ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm, fiendHp } } : character;
+  const lostTranquility = supplies.tranquility && !actor.timedEffects?.some((effect) => effect.tranquility);
+  const withForm = formChanged || supplies.fiendHp !== fiendHp || lostTranquility
+    ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm, fiendHp,
+      ...(lostTranquility && { tranquility: undefined }) } } : character;
   if (actor.wildShape) {
     const hp = Math.min(character.maxHp, actor.wildShape.normalHp);
     return hp === character.hp ? withForm : { ...withForm, hp, life: lifeAtZero({ hp, maxHp: character.maxHp }) };

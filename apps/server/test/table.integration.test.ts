@@ -6147,6 +6147,65 @@ describe("structured combat", () => {
     assert.equal((await table(token)).characters[0].supplies?.[counter] ?? 0, 0);
   });
 
+  it("breaks Tranquility on an attack and preserves a single paid Quivering Palm through restore", async (t) => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { token, hero } = await join("Ada", "monk", [], 225000);
+    const training = await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "open_hand" },
+    });
+    assert.equal(training.status, 200);
+    const before = await table(host.token);
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const ctx = createToolContext(before.campaign, before.players, before.characters, before.me, null);
+    const rest = await buildTools(ctx).long_rest.execute!({}, {} as never);
+    assert.ok("ok" in rest && rest.ok);
+    assert.equal(ctx.party[0].supplies?.tranquility, true);
+    const dice = [0.99, 0, 0];
+    const combat = startCombat({ characters: ctx.party, monsters: [{ kind: "ogre", count: 2 }],
+      surprise: { heroIds: [], monsterIndices: [0, 1] }, rng: () => dice.shift() ?? 0 });
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const peaceful = await restore();
+    assert.equal(peaceful.state.combat?.combatants[0].timedEffects?.[0].sourceId, peaceful.state.characters[0].id);
+    let roll = 0.75;
+    t.mock.method(Math, "random", () => roll);
+    const act = (owner: string, turnId: string, input: object) => api("POST", "/api/table/combat/actions", {
+      token: owner, body: { ...input, turnId },
+    });
+    const turnId = combatTurn(combat).id;
+    const attack = async (unarmed: boolean) => {
+      assert.equal((await act(token, turnId, { kind: "attack", targetId: combat.combatants[1].id,
+        ...(unarmed && { monkStrike: "unarmed" }) })).status, 200);
+      const state = await table(token);
+      assert.equal(state.characters[0].supplies?.tranquility, undefined);
+      return { kind: "roll-attack-damage", id: state.combat!.turn!.pendingAttack!.id, quiveringPalm: true };
+    };
+    const weapon = await attack(false);
+    assert.equal((await act(token, turnId, weapon)).status, 409);
+    assert.equal((await rollPendingDamage(token)).status, 200);
+    const hit = await attack(true);
+    assert.equal((await act(token, turnId, hit)).status, 200);
+    assert.equal((await act(token, turnId, hit)).status, 409);
+    const trigger = { kind: "quivering-palm", id: hit.id, dismiss: false };
+    assert.equal((await act(token, turnId, trigger)).status, 409);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const restored = copy.state.combat!;
+    assert.equal(restored.combatants[0].quiveringPalm?.targetId, restored.combatants[1].id);
+    assert.equal(copy.state.characters[0].supplies?.kiSpent, 3);
+    assert.equal((await act(owner, combatTurn(restored).id, { kind: "end-turn" })).status, 200);
+    const nextId = combatTurn((await table(owner)).combat!).id;
+    roll = 0;
+    assert.equal((await act(copy.token, nextId, trigger)).status, 403);
+    assert.equal((await act(owner, nextId, trigger)).status, 200);
+    assert.equal((await act(owner, nextId, trigger)).status, 409);
+    const after = await table(owner);
+    assert.equal(after.combat?.combatants[0].quiveringPalm, undefined);
+    assert.equal(after.combat?.combatants[1].hp, 0);
+    assert.equal(after.characters[0].supplies?.kiSpent, 3);
+  });
+
   it("spends an action and one long-rest use for Wholeness of Body across restore", async () => {
     const { host, join, restore } = await reactionTable();
     const { token, hero } = await join("Ada", "monk", [], 14000);

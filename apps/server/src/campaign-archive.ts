@@ -27,6 +27,7 @@ import {
   AcidArrowSchema,
   TurnedUndeadSchema,
   KiStunSchema,
+  QuiveringPalmSchema,
   WildShapeSchema,
   VenomEffectSchema,
   RepeatingPoisonSchema,
@@ -234,6 +235,7 @@ const ArchiveSchema = z.object({
        turnedUndead: TurnedUndeadSchema.optional(),
        kiStuns: z.array(KiStunSchema).max(100).optional(),
        openHandBlocks: z.array(KiStunSchema).max(100).optional(),
+       quiveringPalm: QuiveringPalmSchema.optional(),
        wildShape: WildShapeSchema.optional(),
        elf: z.literal(true).optional(),
        lineage: LineageSchema.nullable().optional(),
@@ -535,6 +537,7 @@ function hasValidLinks(archive: Archive): boolean {
   if (characters.some((character) => {
     const training = character.martialTraining;
     if (character.supplies?.wholenessSpent && !isOpenHand(character, 6)) return true;
+    if (character.supplies?.tranquility && (!isOpenHand(character, 11) || character.supplies.lastLongRestMinute === undefined)) return true;
     return training && ((training.archetype && !isChampion(character) && !isOpenHand(character)) ||
       training.styles.length > fightingStyleLimit(character) ||
       training.styles.some((style) => !allowedFightingStyles(character.className).includes(style)));
@@ -624,7 +627,11 @@ function hasValidLinks(archive: Archive): boolean {
     const linked = new Set<string>();
     for (const actor of combat.combatants) {
       const effects = actor.timedEffects ?? [];
-      if (effects.filter(({ spell }) => spell === "sanctuary").length > 1) return false;
+      if (effects.filter(({ spell, tranquility }) => spell === "sanctuary" && !tranquility).length > 1) return false;
+      const peaceful = effects.filter(({ tranquility }) => tranquility);
+      const monk = charactersById.get(actor.id);
+      if (peaceful.length !== Number(Boolean(monk?.supplies?.tranquility)) || (peaceful.length &&
+        (!monk || peaceful[0].sourceId !== actor.id || peaceful[0].dc !== 8 + monk.proficiencyBonus + Math.floor((monk.abilities.wis - 10) / 2)))) return false;
       for (const effect of effects) {
         const source = combat.combatants.find(({ id }) => id === effect.sourceId);
         if (effect.spell === "warding_bond") {
@@ -1252,6 +1259,13 @@ function hasValidLinks(archive: Archive): boolean {
     ) &&
     combat.combatants.every(({ guidingLight }) => !guidingLight ||
       combat.combatants.some(({ id }) => id === guidingLight.sourceId)) &&
+    combat.combatants.every(({ id, kind, quiveringPalm: palm }) => {
+      if (!palm) return true;
+      const monk = charactersById.get(id);
+      return kind === "pc" && monk && isOpenHand(monk, 17) && (monk.supplies?.kiSpent ?? 0) >= 3 &&
+        palm.expiresRound > combat.round && palm.expiresRound - combat.round <= monk.level * 14400 &&
+        palm.targetId !== id && combat.combatants.some((target) => target.id === palm.targetId);
+    }) &&
     combat.combatants.every(({ openHandBlocks: blocks }) => !blocks ||
       (new Set(blocks.map(({ sourceId }) => sourceId)).size === blocks.length &&
         blocks.every(({ sourceId, expiresRound }) => {
@@ -1602,6 +1616,8 @@ export function importCampaign(input: unknown) {
            : undefined,
          kiStuns: combatant.kiStuns?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
          openHandBlocks: combatant.openHandBlocks?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)! })),
+         quiveringPalm: combatant.quiveringPalm && { ...combatant.quiveringPalm,
+           targetId: combatantIds.get(combatant.quiveringPalm.targetId)! },
           timedEffects: combatant.timedEffects?.map((effect) => ({ ...effect, sourceId: combatantIds.get(effect.sourceId)!,
             concentrationId: effect.concentrationId ? concentrationIds.get(effect.concentrationId) : undefined })),
          monsterAilments: combatant.monsterAilments?.map((effect) => ({

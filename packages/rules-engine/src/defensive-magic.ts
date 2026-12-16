@@ -35,7 +35,7 @@ export function creatureType(actor: Combatant) {
 
 export function activeWard(state: CombatState, target: Combatant, spell: "warding_bond" | "sanctuary" | "holy_aura") {
   if (antimagicAt(state, target.zoneId)) return undefined;
-  return target.timedEffects?.find((effect) => {
+  const effects = target.timedEffects?.filter((effect) => {
     if (effect.spell !== spell || effect.expiresRound <= state.round || target.withdrawn || !state.active) return false;
     const source = state.combatants.find(({ id }) => id === effect.sourceId);
     if (spell === "sanctuary") return Boolean(source);
@@ -43,6 +43,8 @@ export function activeWard(state: CombatState, target: Combatant, spell: "wardin
     return spell === "holy_aura" ? isConcentratingOn(source, spell) && source.concentration?.id === effect.concentrationId :
       source.hp > 0 && (encounterDistance(state, source, target) ?? 0) <= 60;
   });
+  // Tranquility and a cast Sanctuary overlap, but only one save is required.
+  return spell === "sanctuary" ? effects?.sort((a, b) => (b.dc ?? 0) - (a.dc ?? 0))[0] : effects?.[0];
 }
 
 export function breakSanctuary(actor: Combatant): Combatant {

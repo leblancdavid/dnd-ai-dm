@@ -32,7 +32,8 @@ export function combatEffectLabels(combat: CombatState, actor: Combatant): strin
     healingBlocked(actor) && "Cannot heal",
     isSilenced(combat, actor) && "Silenced",
     ...[...new Set(actor.timedEffects?.map(({ spell }) => spell))].map((spell) =>
-      spell === "ray_of_frost" ? "Ray of Frost: −10 ft speed"
+      spell === "sanctuary" && actor.timedEffects?.some((effect) => effect.tranquility) ? "Tranquility (Sanctuary)"
+        : spell === "ray_of_frost" ? "Ray of Frost: −10 ft speed"
         : spell === "longstrider" ? "Longstrider: +10 ft speed"
           : spell === "holy_aura_blindness" ? "Holy Aura blindness" : SPELLS[spell].name),
     ...(["shield_of_faith", "stoneskin", "barkskin", "protection_from_evil_and_good"] as const)

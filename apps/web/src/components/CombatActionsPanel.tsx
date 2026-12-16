@@ -456,6 +456,8 @@ export default function CombatActionsPanel({
   const rageRemaining = Math.max(0, rageUses(character.level) - (supplies.rageSpent ?? 0));
   const surgeRemaining = actionSurgeRemaining(character);
   const ki = kiRemaining(character);
+  const palm = actor?.quiveringPalm;
+  const palmTarget = palm && combat.combatants.find(({ id }) => id === palm.targetId);
   const clericChanneling = character.className === "cleric" && channelDivinityUses(character.level) > 0;
   const druidWildShape = character.className === "druid" && character.level >= 2;
   const channelDivinity = channelDivinityRemaining(character);
@@ -1097,6 +1099,17 @@ export default function CombatActionsPanel({
          onChoose={(allocations) => onAction({ kind: "allocate-healing", source: "preserve_life", turnId: turn.id, allocations })} />}
       {character.className === "monk" && (
         <>
+          {classCategory && palm && <>
+            <button type="button" className="ghost-button"
+              disabled={disabled || !actionAvailable || !!combat.timeStop || !palmTarget?.hp || !isCombatTarget(palmTarget)}
+              onClick={() => onAction({ kind: "quivering-palm", id: palm.id, turnId: turn.id, dismiss: false })}>
+              Trigger Quivering Palm · {palmTarget?.name ?? "Unavailable"} (action)
+            </button>
+            <button type="button" className="ghost-button" disabled={disabled}
+              onClick={() => onAction({ kind: "quivering-palm", id: palm.id, turnId: turn.id, dismiss: true })}>
+              End Quivering Palm harmlessly (no action)
+            </button>
+          </>}
           {classCategory && isOpenHand(character, 6) && !actor?.wildShape && (
             <button type="button" className="ghost-button" disabled={disabled || !actionAvailable || !injured || supplies.wholenessSpent}
               onClick={() => onAction({ kind: "wholeness-of-body", turnId: turn.id })}>

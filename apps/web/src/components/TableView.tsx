@@ -81,7 +81,7 @@ import { GrantWrittenSpell } from "./FoundSpells";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
 import RequestCombatSave from "./RequestCombatSave";
-import { canChooseOpenHand, isOpenHand, openHandPushes } from "@dnd/rules-engine";
+import { canChooseOpenHand, isOpenHand, kiRemaining, openHandPushes } from "@dnd/rules-engine";
 import type { OpenHandTechnique } from "@dnd/shared";
 import ConfirmFall from "./ConfirmFall";
 import RollResults from "./RollResults";
@@ -155,6 +155,7 @@ function upsertTool(tools: ToolEvent[], name: string, result: unknown): ToolEven
 export default function TableView({ session, onLeave }: Props) {
   const [state, setState] = useState<TableState | null>(null);
   const [technique, setTechnique] = useState<{ id: string; choice: OpenHandTechnique }>();
+  const [palmHit, setPalmHit] = useState<string>();
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
   const [lootVersion, setLootVersion] = useState(0);
@@ -1088,6 +1089,9 @@ export default function TableView({ session, onLeave }: Props) {
     (pendingAttack?.monkStrike === "flurry-of-blows" || pendingAttack?.monkStrike === "flurry-follow-up")
     ? combat.combatants.find(({ id }) => id === pendingAttack.targetId) : undefined;
   const openHand = flurryTarget && technique && technique.id === pendingAttack?.id ? technique.choice : undefined;
+  const palmKi = meleeWeaponHit && isOpenHand(meleeWeaponHit, 17) && pendingAttack?.monkStrike
+    ? kiRemaining(meleeWeaponHit) - Number(pendingAttack.monkStrike === "flurry-of-blows") : 0;
+  const quiveringPalm = palmKi >= 3 && palmHit === pendingAttack?.id ? true : undefined;
   const damagePrompt = !paused && !resolving && combat && !ownsReaction && isMyTurn && pendingAttack && pendingDamage && (
     <PromptDialog key={pendingAttack.id} title={pendingDamage.critical ? "Critical hit!" : "Attack hits"} error={error}
       inline={tab === "Story"} onDismiss={dismissActionPrompt} dismissLabel="Close prompt">
@@ -1104,6 +1108,11 @@ export default function TableView({ session, onLeave }: Props) {
            ` + ${lifeDivineStrikeDice(myCharacter, pendingDamage.critical)}d8 radiant (Divine Strike)`}
       </p>
        {pendingWeapon?.rerollWeaponDice && <p className="small">Great Weapon Fighting rerolls each 1 or 2 on the weapon dice once.</p>}
+       {palmKi >= 3 && <label>
+         <input type="checkbox" checked={!!quiveringPalm} disabled={damageControlsDisabled}
+           onChange={(event) => setPalmHit(event.target.checked ? pendingAttack.id : undefined)} />
+         Quivering Palm (3 ki){myCombatant?.quiveringPalm && " · replaces your previous mark"}
+       </label>}
        {flurryTarget && myCombatant && <label className="field">Open Hand Technique
          <select disabled={damageControlsDisabled} value={typeof openHand === "object" ? `push:${openHand.pushTo}` : openHand ?? ""}
            onChange={(event) => {
@@ -1125,13 +1134,13 @@ export default function TableView({ session, onLeave }: Props) {
              kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, smiteSlot,
            })} />
            <StunningStrikeControl character={meleeWeaponHit} flurry={pendingAttack.monkStrike === "flurry-of-blows"}
-            disabled={damageControlsDisabled} onStun={() => void takeCombatAction({
-              kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, stunningStrike: true, openHand,
+             disabled={damageControlsDisabled || (!!quiveringPalm && palmKi < 4)} onStun={() => void takeCombatAction({
+              kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, stunningStrike: true, openHand, quiveringPalm,
             })} />
         </>
       )}
       <button className="primary-button" type="button" disabled={damageControlsDisabled}
-        onClick={() => void takeCombatAction({ kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, openHand })}>
+        onClick={() => void takeCombatAction({ kind: "roll-attack-damage", turnId: combatTurn(combat).id, id: pendingAttack.id, openHand, quiveringPalm })}>
         {damageDice && <DieIcon sides={damageDice.sides} className="roll-die-icon" />}
         Roll damage
       </button>

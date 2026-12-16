@@ -323,7 +323,7 @@ import { syncSummonJournal } from "./summon-journal";
 import { settleStoppedTime } from "@dnd/rules-engine";
 import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseReadiedSpell, counterspellResponseSlots, finishMonsterCounterspell, monsterStats,
   offerCounterspellPrompt, offerDamageEvents, offerDamageReactions, offerQueuedReady, prepareMagicReaction, readiedAction, resolveMagicReaction, resolveSpellRays,
-  resolveFall, respondSlowFall,
+  resolveFall, respondSlowFall, resolveQuiveringPalm,
   resumeDamageStep, resumeLegendaryTurn, resumePlayerDeparture } from "@dnd/rules-engine";
 import { automaticReadyDistance, hasMultipleAutomaticReadyTriggers, readyTriggerDescription, type MagicReactionPrompt, type SpellRays } from "@dnd/shared";
 import type { PendingAttackReaction, ShieldCastPrompt } from "@dnd/shared";
@@ -3338,7 +3338,7 @@ app.post("/api/table/story/restart", async (request, reply) => {
       if (supplies.lastLongRestMinute === undefined && !supplies.heroesFeast && !supplies.preparation) continue;
       const maxHp = Math.max(1, hero.maxHp - (supplies.heroesFeast?.extraHp ?? 0));
       updateCharacter({ ...hero, hp: Math.min(hero.hp, maxHp), maxHp, supplies: {
-        ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined, heroesFeast: undefined, preparation: undefined,
+        ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined, tranquility: undefined, heroesFeast: undefined, preparation: undefined,
       } });
     }
     saveCampaignPlay(campaignId, restarted);
@@ -5908,6 +5908,24 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       message = dmMessage(campaignId, `${actor.name} ${transforming
         ? `takes ${wildShapeStats(changed)?.name} form with ${changed.hp} HP using Wild Shape.`
         : "reverts from Wild Shape."}`);
+    } else if (input.kind === "quivering-palm") {
+      const result = resolveQuiveringPalm(combat, character, input.id, input.dismiss, heroCombatSave);
+      if (!result.ok) return { error: result.error };
+      if (result.dismissed) {
+        outcomeState = result.state;
+        message = dmMessage(campaignId, `${actor.name} ends Quivering Palm harmlessly.`);
+      } else {
+        const { target, dc, save, legendaryResistance, damageRoll, impact } = result;
+        outcomeState = offerHeroDamageReaction(result.state, actor.id, [{ targetId: target.id, damage: impact?.damage ?? 0 }]);
+        const after = outcomeState.combatants.find(({ id }) => id === target.id);
+        const effect = impact ? `takes ${impact.damage} necrotic damage.${describeDamageEffects(target.name, impact, target.kind === "monster")}`
+          : after?.hp ? "survives the drop to zero." : "drops to 0 HP.";
+        message = dmMessage(campaignId, `${actor.name} ends Quivering Palm. ${target.name} ${effect}`);
+        message.toolEvents = [{ name: input.kind, input, result: { targetId: target.id, dc, save, legendaryResistance, damageRoll, damage: impact?.damage } }];
+      }
+      narrateAction = !pendingCombatReaction(outcomeState);
+      outcome = narrateAction ? combatOutcome(outcomeState) : "ongoing";
+      persistCombat(campaignId, { ...outcomeState, active: outcome === "ongoing" });
     } else if (input.kind === "stillness-of-mind") {
       if (character.className !== "monk" || character.level < 7 || actor.wildShape) return { error: "Stillness of Mind requires a level 7 monk." };
       const effect = stillnessOptions(actor).find(({ key }) => key === input.effect);
@@ -6330,6 +6348,7 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         return { error: "That attack is no longer waiting for damage." };
       }
       const pendingSpell = rollingDamage ? pending?.spell : undefined;
+      if (pendingSpell && rollingDamage && input.quiveringPalm) return { error: "Quivering Palm requires an unarmed hit." };
       if (pendingSpell && rollingDamage && input.openHand) return { error: "Open Hand Technique requires a Flurry of Blows hit." };
       if (pendingSpell && rollingDamage && input.smiteSlot !== undefined) {
         return { error: "Divine Smite requires a melee weapon hit." };
@@ -6363,7 +6382,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       const tools = buildTools(context, undefined, false, {
         weaponAttack: input.kind === "finish-inspired-attack" ? { interactive: true, inspiration: { id: input.id, spend: input.spend } }
            : input.kind === "attack" ? { interactive: true, reckless: input.reckless, monkStrike: input.monkStrike, offhand: input.offhand, thrown: input.thrown }
-            : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike, openHand: input.openHand } : undefined,
+            : rollingDamage ? { interactive: true, damageId: input.id, smiteSlot: input.smiteSlot, stunningStrike: input.stunningStrike,
+              openHand: input.openHand, quiveringPalm: input.quiveringPalm } : undefined,
         spellAttack: { interactive: true, ...(rollingDamage && { damageId: input.id }) },
       });
       const weaponAttack = input.kind === "attack" || input.kind === "finish-inspired-attack" || (rollingDamage && !pendingSpell);

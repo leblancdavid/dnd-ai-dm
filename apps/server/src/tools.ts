@@ -442,7 +442,7 @@ export function buildTools(
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true;
-      stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; openHand?: OpenHandTechnique;
+      stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; openHand?: OpenHandTechnique; quiveringPalm?: true;
       inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string };
     defendedAttack?: { attack: D20Result; uncannyDodge: boolean };
@@ -1106,6 +1106,11 @@ export function buildTools(
           if (weapon.net && target.net) return fail("That creature is already caught in a net.");
          const criticalThreshold = attacker.wildShape || monkStrike ? 20 : weaponCriticalThreshold(character);
         const flurryCost = monkStrike === "flurry-of-blows" ? 1 : 0;
+        const palm = options?.weaponAttack?.quiveringPalm;
+        if (palm && (!pending?.damage || !finishingDamage || !monkStrike || reactionAttack || !isOpenHand(character, 17) ||
+          target.id === attacker.id || target.hp <= 0)) {
+          return fail("Quivering Palm requires an unarmed hit by a level 17 Way of the Open Hand monk.");
+        }
         const flurry = monkStrike === "flurry-of-blows" || monkStrike === "flurry-follow-up";
         const openHand = options?.weaponAttack?.openHand;
         if (openHand && (!finishingDamage || !flurry || !isOpenHand(character))) {
@@ -1265,9 +1270,10 @@ export function buildTools(
         }
          if (smiteSlot !== undefined && !hit) return fail("Divine Smite requires a successful hit.");
          if (stunningStrike && !hit) return fail("Stunning Strike requires a successful hit.");
+         if (palm && !hit) return fail("Quivering Palm requires a successful hit.");
         const smiting = smiteSlot === undefined ? undefined : spendSpellSlot(character, smiteSlot);
         if (smiting && !smiting.ok) return fail(smiting.error);
-        const kiCost = flurryCost + Number(Boolean(stunningStrike));
+        const kiCost = flurryCost + Number(Boolean(stunningStrike)) + (palm ? 3 : 0);
         const monk = kiCost ? spendKi(character, kiCost) : null;
         if (kiCost && !monk) return fail("Not enough ki points are available.");
          const outcome = resolveRolledAttack(attackRoll, ac, damage, ctx.rng, criticalOnHit,
@@ -1317,6 +1323,7 @@ export function buildTools(
           const retaliation = outcome.hit && !weapon.range ? retaliateFireShield(combat, target, attacking, ctx.rng) : undefined;
            const attackerAfter = breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
             ...consumeTrueStrike(combat, retaliation?.attacker ?? attacking, target),
+            ...(palm && pending && { quiveringPalm: { id: pending.id, targetId, expiresRound: combat.round + character.level * 14400 } }),
           ...(inspiration && { inspiration: undefined }),
            ...(reactionAttack && { reactionSpent: true }),
            }))));
@@ -1370,6 +1377,7 @@ export function buildTools(
             attack: outcome,
             ...(technique && { openHand: { choice: openHand, save: technique.save, legendaryResistance: technique.legendaryResistance,
               events: technique.events } }),
+            ...(palm && { quiveringPalm: true }),
             ...(finishingDamage || inspirationChoice ? { attackAlreadyRolled: true } : {}),
             ...(inspiration && { inspiration }),
              ...(sneakAttack && { sneakAttack }),
@@ -2233,7 +2241,7 @@ export function buildTools(
              ...(spell.key === "sanctuary" && dc !== null && { dc }), slotLevel: slotUsed };
            const combatants = combat.combatants.map((actor) => {
              const effects = actor.timedEffects?.filter((entry) => spell.key === "sanctuary"
-               ? actor.id !== target || entry.spell !== "sanctuary"
+               ? actor.id !== target || entry.spell !== "sanctuary" || entry.tranquility
                : entry.spell !== "warding_bond" || (!involved.has(actor.id) && !involved.has(entry.sourceId)));
              return { ...actor, timedEffects: actor.id === target ? [...(effects ?? []), effect] : effects };
            });
@@ -3047,9 +3055,15 @@ export function buildTools(
            const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
            const supplies = characterSupplies(rested);
            finished.push({ ...rested, supplies: { ...supplies, lastLongRestMinute: endMinute,
+             tranquility: isOpenHand(rested, 11) ? true : undefined,
              ...(supplies.preparation && { preparation: "ready" as const }), revision: characterSupplies(character).revision + 1 } });
            recovered.push(character.id);
            lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
+         }
+         // A previous Tranquility ward ends even when a nightmare prevents recovery.
+         for (const hero of ctx.party) {
+           if (!hero.supplies?.tranquility || recovered.includes(hero.id)) continue;
+           finished.push({ ...hero, supplies: { ...hero.supplies, tranquility: undefined, revision: hero.supplies.revision + 1 } });
          }
          if (ctx.finishLongRest) {
            const error = ctx.finishLongRest(finished);

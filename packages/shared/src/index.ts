@@ -339,6 +339,7 @@ export const CharacterSuppliesSchema = z.object({
   kiSpent: z.number().int().min(0).max(20).optional(),
   indomitableSpent: z.number().int().min(0).max(3).optional(),
   wholenessSpent: z.literal(true).optional(),
+  tranquility: z.literal(true).optional(),
   channelDivinitySpent: z.number().int().min(0).max(3).optional(),
   wildShapeSpent: z.number().int().min(0).max(2).optional(),
   permanentForm: z.object({ form: z.string().min(1).max(100), hp: z.number().int().positive().max(1000) }).optional(),
@@ -893,12 +894,14 @@ export const TimedCombatEffectSchema = z.object({
   sourceId: z.string().min(1).max(200),
   expiresRound: roundNumber,
   endsAtTurnEnd: z.literal(true).optional(),
+  tranquility: z.literal(true).optional(),
   armorClass: z.number().int().min(1).max(40).optional(),
   slotLevel: z.number().int().min(1).max(9).optional(),
   shieldResistance: z.enum(["fire", "cold"]).optional(),
   dc: z.number().int().positive().max(40).optional(),
   concentrationId: z.string().min(1).max(200).optional(),
-}).refine((effect) => (effect.armorClass !== undefined) === (effect.spell === "mage_armor") &&
+}).refine((effect) => (!effect.tranquility || (effect.spell === "sanctuary" && effect.expiresRound === Number.MAX_SAFE_INTEGER && !effect.slotLevel)) &&
+   (effect.armorClass !== undefined) === (effect.spell === "mage_armor") &&
    (effect.shieldResistance !== undefined) === (effect.spell === "fire_shield") &&
    (effect.dc !== undefined) === (effect.spell === "sanctuary" || effect.spell === "holy_aura") &&
    (effect.concentrationId !== undefined) === (effect.spell === "holy_aura" || effect.spell === "holy_aura_blindness"));
@@ -1103,6 +1106,9 @@ export const TurnedUndeadSchema = z.object({
   expiresRound: roundNumber,
 });
 
+export const QuiveringPalmSchema = z.object({
+  id: reactionId, targetId: z.string().min(1).max(200), expiresRound: roundNumber,
+});
 export const KiStunSchema = z.object({
   sourceId: z.string().min(1).max(200),
   expiresRound: roundNumber,
@@ -1195,6 +1201,7 @@ export interface Combatant {
   turnedUndead?: z.infer<typeof TurnedUndeadSchema>;
   kiStuns?: z.infer<typeof KiStunSchema>[];
   openHandBlocks?: z.infer<typeof KiStunSchema>[];
+  quiveringPalm?: z.infer<typeof QuiveringPalmSchema>;
   wildShape?: z.infer<typeof WildShapeSchema>;
   elf?: true;
   ignited?: true;
@@ -1481,7 +1488,9 @@ export const CombatActionSchema = z.discriminatedUnion("kind", [
     reckless: z.boolean().optional(), monkStrike: MonkStrikeSchema.optional(), offhand: z.literal(true).optional() }),
   z.object({ kind: z.literal("finish-inspired-attack"), turnId: z.string().min(1), id: reactionId, spend: z.boolean() }),
   z.object({ kind: z.literal("roll-attack-damage"), turnId: z.string().min(1), id: reactionId,
-    smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional(), openHand: OpenHandSchema.optional() }),
+    smiteSlot: z.number().int().min(1).max(5).optional(), stunningStrike: z.literal(true).optional(), openHand: OpenHandSchema.optional(),
+    quiveringPalm: z.literal(true).optional() }),
+  z.object({ kind: z.literal("quivering-palm"), turnId: z.string().min(1), id: reactionId, dismiss: z.boolean() }),
   z.object({ kind: z.literal("inspire"), turnId: z.string().min(1), targetId: combatTargetId }),
   z.object({
     kind: z.literal("spell"),
