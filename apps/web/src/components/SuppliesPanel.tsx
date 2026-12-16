@@ -10,18 +10,27 @@ import MarketPanel from "./MarketPanel";
 import WarlockChoices from "./WarlockChoices";
 import BackgroundChoices from "./BackgroundChoices";
 import { CopyWrittenSpell } from "./FoundSpells";
-import { isOpenHand, recoverableAmmunition, relentlessRageDC } from "@dnd/rules-engine";
+import { isOpenHand, recoverableAmmunition, relentlessRageDC, songOfRestDie } from "@dnd/rules-engine";
+import type { ShortRestWindow } from "@dnd/shared";
 
 interface Props {
   character: Character;
   party: Character[];
   marketOpen: boolean;
+  rest?: ShortRestWindow;
+  progressRevision: number;
   disabled: boolean;
   onUse: (input: UseSuppliesInput) => void;
 }
 
-export default function SuppliesPanel({ character, party, marketOpen, disabled, onUse }: Props) {
+export default function SuppliesPanel({ character, party, marketOpen, rest, progressRevision, disabled, onUse }: Props) {
   const [dice, setDice] = useState(1);
+  const [perform, setPerform] = useState(false);
+  const [skipSong, setSkipSong] = useState(false);
+  const leader = rest?.progressRevision === progressRevision && rest.remainingIds.includes(character.id)
+    ? party.find(hero => hero.id === rest.leaderId) : undefined;
+  const performSong = !leader && perform && songOfRestDie(character) ? true : undefined;
+  const songDie = leader && rest?.song ? songOfRestDie(leader) : 0;
   const recoverable = recoverableAmmunition(characterSupplies(character));
   const { revision, healingPotions, hitDiceSpent, secondWindSpent, inspirationSpent, actionSurgeSpent, kiSpent, channelDivinitySpent, wildShapeSpent, equipment, inventory } = characterSupplies(character);
   const trackedItems = (inventory ?? []).filter(({ item }) => !usableInventoryItem(item)).map(({ item, quantity }) => ({
@@ -40,8 +49,8 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
     (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
     (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent)) ||
     sorcerousRestorationPoints(character) > 0;
-  const minimumDice = hasShortRestRecovery ? 0 : 1;
-  const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || hasShortRestRecovery);
+  const minimumDice = hasShortRestRecovery || performSong ? 0 : 1;
+  const canRest = !disabled && character.hp > 0 && (canHeal && remaining > 0 || hasShortRestRecovery || Boolean(performSong));
   const diceToSpend = canHeal ? Math.min(remaining, Math.max(minimumDice, dice)) : 0;
   return (
     <details className="sheet-supplies">
@@ -175,7 +184,8 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
       <form className="journal-controls" onSubmit={(event) => {
         event.preventDefault();
         if (canRest && Number.isInteger(diceToSpend)) {
-          onUse({ kind: "short-rest", revision, hitDice: diceToSpend, ...(recoveryCost > 0 && { recoverSlots }) });
+          onUse({ kind: "short-rest", revision, hitDice: diceToSpend, progressRevision, joinRestId: leader ? rest?.id : undefined,
+            performSong, skipSong: songDie && skipSong ? true : undefined, ...(recoveryCost > 0 && { recoverSlots }) });
         }
       }}>
         <label className="field">
@@ -207,8 +217,17 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
             })}
           </fieldset>
         )}
-        <p className="small muted">A short rest advances campaign time by 1 hour.</p>
-        <button className="ghost-button" type="submit" disabled={!canRest}>Short rest</button>
+        {!leader && songOfRestDie(character) > 0 && <label className="small">
+          <input type="checkbox" checked={perform} disabled={disabled} onChange={event => setPerform(event.target.checked)} />
+          Perform Song of Rest · add 1d{songOfRestDie(character)} when you or a listener heals with Hit Dice
+        </label>}
+        {songDie > 0 && diceToSpend > 0 && <label className="small">
+          <input type="checkbox" checked={!skipSong} disabled={disabled} onChange={event => setSkipSong(!event.target.checked)} />
+          I can hear Song of Rest · add 1d{songDie} healing
+        </label>}
+        <p className="small muted">{leader ? `Join ${leader.name}’s short rest without advancing time again.`
+          : "A short rest advances time by 1 hour. Allies here can join before the next public action."}</p>
+        <button className="ghost-button" type="submit" disabled={!canRest}>{leader ? "Join short rest" : "Short rest"}</button>
       </form>
     </details>
   );

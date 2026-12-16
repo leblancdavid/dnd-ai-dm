@@ -93,7 +93,12 @@ export function arcaneRecoveryOptions(character: Character) {
   return { budget, slots };
 }
 
-export function useSupplies(character: Character, input: Exclude<UseSuppliesInput, { kind: "lay-on-hands" }>, rng: Rng = defaultRng) {
+export function songOfRestDie(bard: Character) {
+  if (bard.className !== "bard" || bard.level < 2 || bard.hp <= 0) return 0;
+  return bard.level >= 17 ? 12 : bard.level >= 13 ? 10 : bard.level >= 9 ? 8 : 6;
+}
+
+export function useSupplies(character: Character, input: Exclude<UseSuppliesInput, { kind: "lay-on-hands" }>, rng: Rng = defaultRng, performingBard?: Character) {
   const supplies = characterSupplies(character);
   if (input.revision !== supplies.revision) return { ok: false as const, error: "Supplies changed. Try again from the updated sheet." };
   if (character.hp === 0) return { ok: false as const, error: "A hero at 0 HP cannot use supplies." };
@@ -264,6 +269,9 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (input.hitDice > character.level - next.hitDiceSpent) {
     return { ok: false as const, error: "That hero doesn't have enough Hit Dice left." };
   }
+  if (input.performSong && (input.joinRestId || !songOfRestDie(character))) {
+    return { ok: false as const, error: "A bard of level 2 or higher can start a short rest with Song of Rest." };
+  }
   const regainedPactSlots = character.className === "warlock" && character.slotsUsed.some((used) => used > 0);
   const regainedInspiration = character.className === "bard" && character.level >= 5 && (next.inspirationSpent ?? 0) > 0;
   const regainedActionSurge = character.className === "fighter" && (next.actionSurgeSpent ?? 0) > 0;
@@ -284,7 +292,7 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   }
   if (input.hitDice === 0 && !next.resistanceChosen && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge &&
     !regainedKi && !regainedChannelDivinity && !regainedWildShape && !regainedBreathWeapon && !regainedSorceryPoints && !recoveredSlotLevels &&
-    !resetRelentlessRage) {
+    !resetRelentlessRage && !input.performSong) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
@@ -305,10 +313,13 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   const rested = recoveredSlotLevels
     ? { ...character, slotsUsed: character.slotsUsed.map((used, index) => used - (recoverSlots[index] ?? 0)) }
     : regainedPactSlots ? restoreSpellSlots(character) : character;
-  const target = healHero({ ...rested, supplies: next }, healing);
+  const bard = input.performSong ? character : performingBard;
+  const sides = bard && !input.skipSong && healing > 0 ? songOfRestDie(bard) : 0;
+  const songRoll = sides ? rollDice(1, sides, 0, rng) : undefined;
+  const target = healHero({ ...rested, supplies: next }, healing + (songRoll?.total ?? 0));
   const action = input.hitDice > 0 ? `spends ${input.hitDice} Hit Dice on a short rest` : "finishes a short rest";
   return {
-    ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action,
+    ok: true as const, roll: roll && { ...roll, constitutionModifier: modifier }, target, action, songRoll,
     regainedSecondWind, regainedPactSlots, regainedInspiration, regainedActionSurge, regainedKi, regainedChannelDivinity,
     regainedWildShape, regainedBreathWeapon, regainedSorceryPoints, recoveredSlotLevels, resetRelentlessRage,
   };

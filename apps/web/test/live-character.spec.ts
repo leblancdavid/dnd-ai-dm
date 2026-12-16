@@ -1422,6 +1422,54 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
 
+test("a level 3 bard starts one hour of rest and a wounded ally joins after reload", async ({ page, browser, request, baseURL }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", { data: { setting: "A roadside inn", tone: "heroic" } }));
+  const headers = { authorization: `Bearer ${host.token}` };
+  await json(await request.patch("/api/table/session", { headers, data: { status: "active" } }));
+  for (const [name, className] of [["Pip", "bard"], ["Ada", "fighter"]]) {
+    const player = await json<SessionResponse>(await request.post("/api/join", { data: { name, code: host.state.campaign.joinCode } }));
+    const hero = await json<Character>(await request.post("/api/table/characters", {
+      headers: { authorization: `Bearer ${player.token}` }, data: { name, className, ancestry: "Human" },
+    }));
+    await json(await request.post(`/api/table/characters/${hero.id}/xp`, { headers, data: { amount: 900 } }));
+  }
+  const backup = await json<{ characters: Character[] }>(await request.get("/api/table/export", { headers }));
+  backup.characters.find(hero => hero.name === "Ada")!.hp = 1;
+  const copy = await json<SessionResponse>(await request.post("/api/campaigns/import", { data: backup }));
+  const auth = { authorization: `Bearer ${copy.token}` };
+  const { seats } = await json<{ seats: { playerId: string; seatCode: string }[] }>(await request.get("/api/table/seats", { headers: auth }));
+  const openSheet = async (tab: Page, name: string) => {
+    const id = copy.state.characters.find(hero => hero.name === name)!.playerId;
+    const player = await json<SessionResponse>(await request.post("/api/join", { data: {
+      code: copy.state.campaign.joinCode, name, seatCode: seats.find(seat => seat.playerId === id)!.seatCode,
+    } }));
+    await openTable(tab, player);
+    await tab.getByRole("tab", { name: "Character" }).click();
+    await tab.getByText("Inventory, supplies and short rest", { exact: true }).click();
+  };
+  const ally = await browser.newPage({ baseURL });
+  try {
+    await openSheet(page, "Pip");
+    await openSheet(ally, "Ada");
+    await page.getByRole("checkbox", { name: /Perform Song of Rest/ }).check();
+    await page.getByRole("button", { name: "Short rest", exact: true }).click();
+    const join = ally.getByRole("button", { name: "Join short rest" });
+    await expect(join).toBeEnabled();
+    await ally.reload();
+    await ally.getByRole("tab", { name: "Character" }).click();
+    await ally.getByText("Inventory, supplies and short rest", { exact: true }).click();
+    await expect(ally.getByRole("checkbox", { name: /I can hear Song of Rest/ })).toBeChecked();
+    await join.click();
+    await expect(join).toBeHidden();
+    const after = await json<TableState>(await request.get("/api/table", { headers: auth }));
+    expect(after.play.progress.activityMinutes).toBe(60);
+    expect(after.characters.find(hero => hero.name === "Ada")?.supplies?.hitDiceSpent).toBe(1);
+    expect(after.messages.at(-1)?.content).toContain("Song of Rest adds");
+  } finally {
+    await ally.close();
+  }
+});
+
 test("a recipient sees the carried inspiration die count down on the character sheet", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", { data: { setting: "A theatre", tone: "heroic" } }));
   const headers = { authorization: `Bearer ${host.token}` };

@@ -47,6 +47,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
     case "bard":
       add("Bardic Inspiration", classAbilityHelp.inspiration(level));
       if (level >= 2) add("Jack of All Trades", "Add half your proficiency bonus, rounded down, to untrained ability checks, including initiative.");
+      if (level >= 2) add("Song of Rest", "Start a short rest from Supplies and perform for the party. You and allies who hear you each roll one extra healing die if you regain HP by spending Hit Dice.");
       if (level >= 3) add("Expertise", "Double your proficiency bonus for two chosen skill proficiencies. Choose two more at level 10.");
       if (level >= 20) add("Superior Inspiration", "When you roll initiative with no Bardic Inspiration uses left, regain one use.");
       break;

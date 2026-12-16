@@ -11,6 +11,7 @@ import {
   SKILL_LABELS,
   STORY_LANGUAGE_LABELS,
   STORY_PAGE_SIZE,
+  shortRestWindow,
   StoryDetailSchema,
   StoryLanguageSchema,
   automaticReadyDistance,
@@ -2534,6 +2535,8 @@ export default function TableView({ session, onLeave }: Props) {
                   <SuppliesPanel
                     key={myCharacter.id}
                     marketOpen={Boolean(state.play.progress.marketOpen)}
+                    rest={shortRestWindow(state.messages.slice().reverse().find(message => !message.privateTo))}
+                    progressRevision={state.play.progress.revision}
                     character={myCharacter}
                     party={state.characters.filter((hero) => samePartyScene(myCharacter, hero, campaignSession.partyScenes))}
                     disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}

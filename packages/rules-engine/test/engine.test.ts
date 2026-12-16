@@ -1683,6 +1683,18 @@ describe("Ancestry traits", () => {
     expect(recoverLongRestSupplies(sheet).supplies?.relentlessEnduranceSpent).toBeUndefined();
   });
 
+  it("requires a level 2 bard and grants one Song of Rest die per listener who heals with Hit Dice", () => {
+    const bard = { ...character, className: "bard" as const, level: 3, hp: 1, maxHp: 32, abilities: { ...character.abilities, con: 10 } };
+    const rest = { kind: "short-rest", revision: 0, hitDice: 2, performSong: true } as const;
+    expect(useSupplies({ ...bard, level: 1 }, { ...rest, hitDice: 1 }).ok).toBe(false);
+    expect(useSupplies({ ...bard, className: "fighter" }, rest).ok).toBe(false);
+    expect(useSupplies(bard, rest, seq(0, 0, 0.99))).toMatchObject({ ok: true, target: { hp: 9 }, songRoll: { total: 6 } });
+    expect(useSupplies(bard, { ...rest, performSong: undefined, skipSong: true }, seq(0, 0), bard))
+      .toMatchObject({ ok: true, target: { hp: 3 }, songRoll: undefined });
+    expect(useSupplies({ ...bard, hp: 32 }, { ...rest, hitDice: 0 }, () => { throw Error("no healing"); }))
+      .toMatchObject({ ok: true, target: { hp: 32 }, songRoll: undefined });
+  });
+
   it("uses a Dragonborn's area, element, scaling and short-rest recharge", () => {
     const hero: Character = { ...character, level: 11, lineage: { key: "dragonborn", dragon: "green" } };
     const combat = startCombat({

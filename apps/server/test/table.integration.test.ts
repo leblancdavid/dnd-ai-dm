@@ -21,6 +21,7 @@ import {
   CAMPAIGN_SCOPE,
   CampaignPlanSchema,
   characterSupplies,
+  shortRestWindow,
   DEFAULT_ONE_OFF_HOURS,
   DEFAULT_DECISION_LEADER_LIMIT,
   DEFAULT_PARTY_RANGE,
@@ -6136,7 +6137,7 @@ describe("structured combat", () => {
     const { body } = await api("POST", "/api/campaigns", { body: { setting: "A ruined arena", tone: "heroic" } });
     const host = body as SessionResponse;
     await startSession(host.token);
-    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin" | "barbarian" | "rogue" | "ranger", spells: string[], xp = 0, cantrips?: string[]) => {
+    const join = async (name: string, className: Character["className"], spells: string[], xp = 0, cantrips?: string[]) => {
       const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
       const { token } = joined.body as SessionResponse;
       const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
@@ -6147,7 +6148,7 @@ describe("structured combat", () => {
           token: host.token, body: { amount: Math.min(remaining, 100_000) },
         })).status, 200);
       }
-      if (className === "monk" || className === "fighter" || className === "paladin" || className === "barbarian" || className === "rogue" || className === "ranger") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
+      if (className === "bard" || className === "monk" || className === "fighter" || className === "paladin" || className === "barbarian" || className === "rogue" || className === "ranger") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
       const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, { token, body: { spells, cantrips } });
       assert.equal(prepared.status, 200);
       return { token, hero: prepared.body as Character };
@@ -6173,6 +6174,46 @@ describe("structured combat", () => {
     };
     return { host, join, restore, react, reclaim };
   }
+
+  it("shares one hour among level 3 heroes, preserving Song of Rest and individual recovery after import", async t => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const bard = await join("Pip", "bard", [], 900);
+    const fighter = await join("Ada", "fighter", [], 900);
+    const monk = await join("Rio", "monk", [], 900);
+    const { updateCharacter } = await import("../src/db");
+    updateCharacter({ ...fighter.hero, hp: 1, supplies: { ...characterSupplies(fighter.hero), secondWindSpent: true } });
+    updateCharacter({ ...monk.hero, supplies: { ...characterSupplies(monk.hero), kiSpent: 2 } });
+    const rest = (token: string, hero: Character, body: object) => api("POST", `/api/table/characters/${hero.id}/supplies`, {
+      token, body: { kind: "short-rest", revision: characterSupplies(hero).revision, hitDice: 0, ...body },
+    });
+    const initial = (await table(host.token)).play.progress;
+    assert.equal((await rest(bard.token, bard.hero, { performSong: true, progressRevision: initial.revision })).status, 200);
+    const started = await table(fighter.token);
+    const window = shortRestWindow(started.messages.at(-1))!;
+    assert.equal(window.song, true);
+    assert.equal(started.play.progress.activityMinutes, 60);
+    assert.equal((await rest(monk.token, monk.hero, { progressRevision: initial.revision })).status, 409);
+    assert.equal((await rest(bard.token, fighter.hero, { joinRestId: window.id })).status, 403);
+    assert.equal((await rest(monk.token, monk.hero, { joinRestId: window.id })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const ada = copy.state.characters.find(c => c.name === "Ada")!;
+    const rio = copy.state.characters.find(c => c.name === "Rio")!;
+    assert.equal(rio.supplies?.kiSpent, 0);
+    assert.equal((await rest(copy.token, rio, { joinRestId: window.id })).status, 409);
+    const rolls = [0.5, 0.99];
+    t.mock.method(Math, "random", () => { assert.ok(rolls.length, "extra healing die"); return rolls.shift()!; });
+    const input = { joinRestId: window.id, hitDice: 1, progressRevision: window.progressRevision };
+    const result = await rest(owner, ada, input);
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    const healed = result.body as Character;
+    assert.equal(healed.hp, 1 + 6 + Math.floor((ada.abilities.con - 10) / 2) + 6);
+    assert.equal(healed.supplies?.secondWindSpent, false);
+    assert.equal(healed.supplies?.hitDiceSpent, 1);
+    assert.equal((await rest(owner, healed, input)).status, 409);
+    assert.equal((await table(owner)).play.progress.activityMinutes, 60);
+    assert.equal(rolls.length, 0);
+  });
 
   it("carries only remaining inspiration through backups, elapsed minutes and both encounter entry points", async () => {
     const { host, join, restore, reclaim, react } = await reactionTable();

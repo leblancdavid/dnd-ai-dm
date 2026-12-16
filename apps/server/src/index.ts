@@ -62,6 +62,7 @@ import {
   UpdateCharacterSchema,
   UpdatePlayerSchema,
   UseSuppliesSchema,
+  shortRestWindow,
   campaignConclusion,
   campaignEntryLevel,
   campaignProgress,
@@ -7249,17 +7250,35 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     broadcastState(campaignId);
     return result.caster;
   }
-  const result = useSupplies(character, input);
-  if (!result.ok) return reply.code(409).send({ error: result.error });
   const play = getCampaignPlay(campaignId);
+  const rest = input.kind === "short-rest" ? input : undefined;
+  const joining = rest?.joinRestId ? shortRestWindow(getStoryPage(campaignId, null, 1).messages[0]) : undefined;
+  const leader = joining && getCharacterById(joining.leaderId);
+  if (rest) {
+    const revision = campaignProgress(play).revision;
+    if ((rest.progressRevision !== undefined && rest.progressRevision !== revision) ||
+        (rest.joinRestId && (!joining || joining.id !== rest.joinRestId || joining.progressRevision !== revision ||
+          !joining.remainingIds.includes(id) || !leader || leader.campaignId !== campaignId || leader.id === id ||
+          !samePartyScene(character, leader, play.session.partyScenes)))) {
+      return reply.code(409).send({ error: "The shared rest changed. Check the current rest on your sheet." });
+    }
+  }
+  const result = useSupplies(character, input, undefined, joining?.song && leader ? leader : undefined);
+  if (!result.ok) return reply.code(409).send({ error: result.error });
   const minutes = input.kind === "copy-spell" ? 120 * SPELLS[input.spell].level
-    : input.kind === "short-rest" ? 60 : input.kind === "recover-ammunition" || input.kind === "eldritch-master" ? 1 : 0;
+    : rest && !joining ? 60 : input.kind === "recover-ammunition" || input.kind === "eldritch-master" ? 1 : 0;
   if (minutes) {
     const advance = applyProgressCommand(play, { kind: "advance-time", revision: campaignProgress(play).revision, minutes }, []);
     if (!advance.ok) return reply.code(409).send({ error: advance.error });
     play.progress = advance.progress;
   }
   const hpRestored = result.target.hp - character.hp;
+  const window = rest && (joining ? { ...joining, remainingIds: joining.remainingIds.filter(other => other !== id) } : {
+    id: newId(), leaderId: id, progressRevision: campaignProgress(play).revision, song: rest.performSong,
+    remainingIds: getCharacters(campaignId).filter(other => other.id !== id && other.hp > 0 &&
+      samePartyScene(character, other, play.session.partyScenes)).map(other => other.id),
+  });
+  const songRoll = "songRoll" in result ? result.songRoll : undefined;
   const regainedWind = "regainedSecondWind" in result && result.regainedSecondWind;
   const regainedPact = "regainedPactSlots" in result && result.regainedPactSlots;
   const regainedInspiration = "regainedInspiration" in result && result.regainedInspiration;
@@ -7272,6 +7291,9 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const pointsChanged = "pointsChanged" in result ? result.pointsChanged : undefined;
   const recoveredSlotLevels = "recoveredSlotLevels" in result ? result.recoveredSlotLevels : 0;
   const recovery = [
+    rest?.performSong && ` ${character.name} performs Song of Rest.`,
+    songRoll && ` Song of Rest adds ${songRoll.total} to the healing roll.`,
+    joining && leader && ` Shares ${leader.name}’s hour of rest.`,
     regainedWind && " Second Wind is available again.",
     regainedPact && " Pact Magic slots are restored.",
     regainedInspiration && " Bardic Inspiration uses are restored.",
@@ -7289,7 +7311,8 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
     ...(auth.player.role === "player" && result.roll && { playerRollBy: character.name }),
-    toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored, recoveredSlotLevels, pointsChanged } }],
+    toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored, recoveredSlotLevels, pointsChanged,
+      ...(window && { rest: window, songRoll }) } }],
   };
   inTransaction(() => {
     updateCharacter(result.target);
@@ -7300,6 +7323,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   broadcastMessage(message);
   broadcastPlayerRoll(message);
   broadcastState(campaignId);
+  if (minutes) broadcast(campaignId, ({ playerId, role }) => ({ type: "campaign-play", play: playView(play, playerId, role) }));
   return minutes ? getCharacterById(id) : result.target;
 });
 

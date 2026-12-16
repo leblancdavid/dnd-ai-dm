@@ -61,6 +61,7 @@ import {
   SpellKeySchema,
   decisionPlayerIds,
   messageSpellWindow,
+  shortRestWindow,
   type Campaign,
   type Character,
   type CounterspellPrompt,
@@ -2111,6 +2112,12 @@ export function importCampaign(input: unknown) {
     }
     upgradePrimalChampions(campaignId);
     for (const { sceneImage, ...message } of archive.messages) {
+      const rest = shortRestWindow(message);
+      if (rest) {
+        const event = message.toolEvents[0];
+        event.result = { ...event.result as object, rest: { ...rest, leaderId: characterIds.get(rest.leaderId),
+          remainingIds: rest.remainingIds.flatMap(id => characterIds.get(id) ?? []) } };
+      }
       for (const event of message.toolEvents) {
         if (event.name !== "encounter_loot") continue;
         const result = z.object({ assignment: z.object({ creditedTo: z.string() }).passthrough() }).passthrough().safeParse(event.result);

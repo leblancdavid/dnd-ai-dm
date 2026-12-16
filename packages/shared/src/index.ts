@@ -432,6 +432,10 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("short-rest"),
     revision: CharacterSuppliesSchema.shape.revision,
+    progressRevision: z.number().int().nonnegative().optional(),
+    joinRestId: z.string().min(1).max(200).optional(),
+    performSong: z.literal(true).optional(),
+    skipSong: z.literal(true).optional(),
     hitDice: z.number().int().min(0).max(20),
     recoverSlots: z.array(z.number().int().min(0).max(4)).max(5).optional(),
   }),
@@ -1923,6 +1927,23 @@ export type MessageSpellWindow = z.infer<typeof MessageSpellWindowSchema>;
 export function messageSpellWindow(message: ChatMessage): MessageSpellWindow | undefined {
   const event = message.toolEvents.find(({ name }) => name === "message_spell");
   return MessageSpellWindowSchema.safeParse(event?.result).data;
+}
+
+const ShortRestWindowSchema = z.object({
+  id: z.string().min(1).max(200),
+  leaderId: z.string().min(1).max(200),
+  remainingIds: z.array(z.string().min(1).max(200)),
+  progressRevision: z.number().int().nonnegative(),
+  song: z.literal(true).optional(),
+});
+export type ShortRestWindow = z.infer<typeof ShortRestWindowSchema>;
+
+/** Only consecutive public rest entries can share one hour. */
+export function shortRestWindow(message?: ChatMessage): ShortRestWindow | undefined {
+  if (message?.role !== "assistant" || message.privateTo || message.toolEvents.length !== 1) return;
+  const event = message.toolEvents[0];
+  if (event.name !== "short-rest" || !event.result || typeof event.result !== "object" || !("rest" in event.result)) return;
+  return ShortRestWindowSchema.safeParse(event.result.rest).data;
 }
 
 export * from "./narration";
