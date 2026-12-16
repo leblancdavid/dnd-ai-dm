@@ -94,7 +94,7 @@ import {
   proficiencyBonus,
   removeCombatant,
   resolveAmbush,
-  resolveMonsterTurn,
+  resolveMonsterTurn, pendingMonsterSave, resumeMonsterSave,
   resolveCounterspellReaction,
   resolveTeleport,
   applyAreaHazards,
@@ -4016,6 +4016,28 @@ describe("supplies and tactical effects", () => {
     expect(currentCombatant(advanceTurn({ ...combat, combatants: [hero, radiant] }).state)?.hp).toBe(45);
     const fallen = resolveCombatDamage(vampire, 60, false, seq(0), "slashing", combat).target;
     expect(combatOutcome({ ...combat, combatants: [hero, fallen] })).toBe("victory");
+  });
+
+  it("validates both Ice Storm damage pools and applies the saved hit and terrain once", () => {
+    const hero = { ...character, playerId: "player", hp: 100, maxHp: 100 };
+    const state = startCombat({ characters: [hero], monsters: [{ kind: "mage", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99) });
+    const [mage, actor] = state.combatants;
+    mage.monsterSlotsUsed = [0, 0, 0, 1];
+    state.turn = { ...combatTurn(state), action: "leveled-spell" };
+    actor.inspiration = { sides: 8, expiresRound: 100 };
+    const inspired = { natural: 1, modifier: 0, total: 1, discarded: null, mode: "normal" as const, dc: 14 };
+    const cast = { kind: "area" as const, sourceId: mage.id, spell: "ice_storm" as const, originId: "party",
+      targets: [actor.id], completed: [], slotLevel: 4, dice: [[8, 2], [6, 5, 4, 3]] };
+    const prompt = { kind: "save" as const, id: "ice", targetId: actor.id, ability: "dex" as const,
+      dc: 14, reason: "Ice Storm", inspired, monsterSave: cast };
+    expect(pendingMonsterSave(state, prompt, hero)?.dc).toBe(14);
+    expect(pendingMonsterSave(state, { ...prompt, monsterSave: { ...cast, dice: [[8, 2], [7, 5, 4, 3]] } }, hero)).toBeNull();
+    const result = resumeMonsterSave(state, hero, prompt, inspired, () => { throw Error("No rerolls"); });
+    expect(result.spell?.targets?.[0].damageByType).toEqual([{ type: "bludgeoning", damage: 10 }, { type: "cold", damage: 18 }]);
+    expect(result.state.combatants[1].hp).toBe(72);
+    expect(result.state.difficultAreas).toHaveLength(1);
+    expect(result.state.turnIndex).toBe(1);
   });
 
   it("lets the night hag cast three darts at will and the mage spend a slot on a positioned area spell", () => {

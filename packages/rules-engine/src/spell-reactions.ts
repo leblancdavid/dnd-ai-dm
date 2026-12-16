@@ -1,7 +1,7 @@
 import type { Character, Combatant, CombatReactionInput, CombatState, DamageReactionContinuation, PendingCombatReaction } from "@dnd/shared";
 import {
   auraOfProtectionBonus, automaticallyFailsCombatSave, canReact, canTargetCombatant, combatSavingThrow, combatTurn, damageForSavingThrow,
-  damageSaveMode, describeDamageEffects, isCombatTarget, randomId, resolveCombatDamage, useLegendaryResistance,
+  checkGroupFocus, damageSaveMode, describeDamageEffects, isCombatTarget, randomId, resolveCombatDamage, useLegendaryResistance,
 } from "./combat";
 import { antimagicAt, canSeeCombatant, encounterEffectDistance, isSilenced, prismaticBarrier } from "./encounter-layout";
 import { breakInvisibility, combatConditions, reconcileSpellConditions } from "./spell-conditions";
@@ -112,12 +112,13 @@ export function offerFeatherFall(state: CombatState, caster: Character, falling:
   return { ok: true as const, state: { ...state, pendingReaction: { kind: "feather-fall" as const, id: randomId(), targetId: reactor.id, falling } } };
 }
 
-export function landCreature(state: CombatState, target: Combatant, feet: number, rng: Rng, reduction = 0) {
+export function landCreature(state: CombatState, target: Combatant, feet: number, rng: Rng, reduction = 0, deferFocus = false) {
   const dice = Math.min(20, Math.floor(feet / 10));
   if (!dice) return { target, damage: 0 };
   const amount = Math.max(0, rollDice(dice, 6, 0, rng).total - reduction);
   if (!amount) return { target, damage: 0 };
-  const impact = resolveCombatDamage(target, amount, false, rng, "bludgeoning", state);
+  const impact = resolveCombatDamage(target, amount, false, rng, "bludgeoning", state, undefined, undefined, false, false,
+    deferFocus ? "defer" : undefined);
   const prone = !impact.damage || monsterProneImmune(target) ? impact.target.conditions : [...new Set([...impact.target.conditions, "prone"])];
   return { ...impact, target: { ...impact.target, conditions: prone } };
 }
@@ -159,16 +160,20 @@ function landGroup(state: CombatState, falling: SlowFall["falling"], find: FindH
     return { state: { ...state, pendingReaction }, summary: "Waiting for a Slow Fall reaction." };
   }
   const lines: string[] = [];
+  const hits = [];
   let next = state;
   for (const { targetId, feet } of falling) {
     const actor = next.combatants.find(({ id }) => id === targetId)!;
     const reduction = accepted.includes(targetId) ? 5 * find(targetId)!.level : 0;
-    const result = landCreature(next, reduction ? { ...actor, reactionSpent: true } : actor, feet, rng, reduction);
+    const result = landCreature(next, reduction ? { ...actor, reactionSpent: true } : actor, feet, rng, reduction, true);
+    if (actor.kind === "pc" && result.damage > 0) hits.push({ targetId, damage: result.damage });
     next = replace(next, result.target);
     lines.push(`${actor.name} ${reduction ? "uses Slow Fall and " : ""}takes ${result.damage} falling damage.` +
       ("relentlessRage" in result ? describeDamageEffects(actor.name, result) : ""));
   }
-  return { state: reconcileSpellConditions(next), summary: lines.join(" ") };
+  const checked = checkGroupFocus(reconcileSpellConditions(next), hits, 0, rng, find);
+  if (checked.log) lines.push(checked.log);
+  return { state: checked.state, summary: lines.join(" ") };
 }
 
 export function resolveFall(state: CombatState, falling: SlowFall["falling"], find: FindHero, rng: Rng = defaultRng) {

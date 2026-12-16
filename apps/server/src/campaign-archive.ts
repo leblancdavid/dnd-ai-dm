@@ -95,7 +95,7 @@ import { explorationDurationMinutes, explorationTargetError, permanentMajorImage
 import { influenceError, validInfluenceState } from "./influence-spells";
 import { enduringEnchantment } from "./scene-enchantments";
 import { validSceneMagic } from "./scene-magic";
-import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave, pendingInitialSave, pendingMonsterSave, spellSaveDC } from "@dnd/rules-engine";
+import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave, pendingInitialSave, pendingMonsterSave, pendingFallFocus, spellSaveDC } from "@dnd/rules-engine";
 import { SummonedCombatantSchema } from "@dnd/shared";
 import { summonProfileOptions, turnsHostile, undeadSummon } from "@dnd/rules-engine";
 import { TimeStopSchema } from "@dnd/shared";
@@ -1033,7 +1033,8 @@ function hasValidLinks(archive: Archive): boolean {
     } else if (combat && reaction?.kind === "save") {
     const hero = charactersById.get(reaction.targetId);
     if (reaction.monsterSave && (!hero?.playerId || !pendingMonsterSave(combat, reaction, hero))) return false;
-    if (reaction.monsterSave?.kind !== "concentration" && Math.max(reaction.dc, reaction.failed?.dc ?? 0, reaction.inspired?.dc ?? 0) > 40) return false;
+    if (reaction.fallFocus && (!hero?.playerId || !pendingFallFocus(combat, reaction))) return false;
+    if (!reaction.fallFocus && reaction.monsterSave?.kind !== "concentration" && Math.max(reaction.dc, reaction.failed?.dc ?? 0, reaction.inspired?.dc ?? 0) > 40) return false;
     if (reaction.danceConcentrationId && (!hero?.playerId || !validDanceSave(combat, reaction))) return false;
     if (reaction.endTurn && (!hero?.playerId || !pendingEndSave(combat, reaction))) return false;
     if (reaction.grease && (!hero?.playerId || !pendingGreaseSave(combat, reaction, hero))) return false;
@@ -1686,11 +1687,23 @@ export function importCampaign(input: unknown) {
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.danceConcentrationId && {
              danceConcentrationId: concentrationIds.get(archive.combat.pendingReaction.danceConcentrationId)!,
            }),
+           ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.fallFocus && {
+             fallFocus: {
+               concentrationId: concentrationIds.get(archive.combat.pendingReaction.fallFocus.concentrationId)!,
+               hits: archive.combat.pendingReaction.fallFocus.hits.map(hit => ({ ...hit, targetId: combatantIds.get(hit.targetId)! })),
+             },
+           }),
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.monsterSave && {
              monsterSave: { ...archive.combat.pendingReaction.monsterSave,
                sourceId: combatantIds.get(archive.combat.pendingReaction.monsterSave.sourceId)!,
+               ...(archive.combat.pendingReaction.monsterSave.kind === "area" && {
+                 targets: remapCombatantIds(archive.combat.pendingReaction.monsterSave.targets)!,
+               }),
                ...(archive.combat.pendingReaction.monsterSave.kind === "concentration" && {
                  concentrationId: concentrationIds.get(archive.combat.pendingReaction.monsterSave.concentrationId)!,
+                 areaHits: archive.combat.pendingReaction.monsterSave.areaHits?.map(hit => ({
+                   ...hit, targetId: combatantIds.get(hit.targetId)!,
+                 })),
                }) },
            }),
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.initialSpell && {

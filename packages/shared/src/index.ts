@@ -823,6 +823,9 @@ export const InitialSaveSpellSchema = z.enum(["faerie_fire", "entangle", "hypnot
   "blindness_deafness", "hold_person", "hold_monster", "banishment", "hideous_laughter", "phantasmal_killer"]);
 // Concentration DCs can exceed the limit for host-requested saves.
 const PendingSaveDc = z.number().int().positive().safe();
+export const MonsterAreaSpellSchema = z.enum(["fireball", "ice_storm", "cone_of_cold", "flame_strike", "lightning_bolt", "thunderwave"]);
+const FocusHitsSchema = z.array(z.object({ targetId: PendingShieldReactionSchema.shape.targetId,
+  damage: z.number().int().positive().safe() })).min(1).max(200);
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   CleansingTouchChoiceSchema.extend({ id: PendingShieldReactionSchema.shape.id, attackerId: PendingShieldReactionSchema.shape.attackerId }),
   PendingCounterspellSchema,
@@ -871,14 +874,24 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save"),
     dc: PendingSaveDc,
     monsterSave: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("area"), sourceId: PendingShieldReactionSchema.shape.attackerId,
+        spell: MonsterAreaSpellSchema, originId: MovementZoneSchema, slotLevel: z.number().int().min(1).max(9),
+        dice: z.array(z.array(z.number().int().positive()).max(100)).max(2),
+        targets: z.array(PendingShieldReactionSchema.shape.targetId).max(200),
+        completed: z.array(AttackD20Schema.nullable()).max(200) }),
       z.object({ kind: z.literal("spell"), sourceId: PendingShieldReactionSchema.shape.attackerId,
         spell: z.enum(["sacred_flame", "vicious_mockery", "blight", "disintegrate"]),
         // Player projections hide the dice; pendingMonsterSave requires the exact count on restore.
         slotLevel: z.number().int().min(0).max(9), dice: z.array(z.number().int().positive()).max(100) }),
       z.object({ kind: z.literal("concentration"), sourceId: PendingShieldReactionSchema.shape.attackerId,
         concentrationId: z.string().min(1).max(200),
-        damage: z.number().int().positive().safe(), next: z.enum(["spell", "continue", "advance", "finish"]) }),
+        damage: z.number().int().positive().safe(),
+        next: z.union([z.enum(["spell", "continue", "advance", "finish", "legendary"]), DepartureSchema,
+          z.object({ kind: z.literal("readied-departure"), zoneIds: ReadiedRouteSchema,
+            movementSpent: z.number().int().min(0).max(100000) })]),
+        areaHits: FocusHitsSchema.optional() }),
     ]).optional(),
+    fallFocus: z.object({ concentrationId: z.string().min(1).max(200), hits: FocusHitsSchema }).optional(),
     danceConcentrationId: z.string().min(1).max(200).optional(),
     initialSpell: z.object({
       spell: InitialSaveSpellSchema,
