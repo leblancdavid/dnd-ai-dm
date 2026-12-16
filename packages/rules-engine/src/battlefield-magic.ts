@@ -6,6 +6,7 @@ import {
 } from "./combat";
 import {
   antimagicAt, canSeeCombatant, encounterDistance, encounterEffectDistance, isSilenced, placeCombatant, zoneDistance,
+  underwaterDisadvantage, weaponDistanceLimit,
 } from "./encounter-layout";
 import { abilityModifier, defaultRng, rollAttack, rollD20, rollDice, type Rng } from "./dice";
 import { characterWeapon } from "./character";
@@ -138,11 +139,11 @@ export function resolveBattlefieldMagic(state: CombatState, character: Character
     const hand = owner && activeArcaneHand(owner);
     const weapon = characterWeapon(character, actor);
     if (weapon.alwaysThrown) return fail("Choose a creature for this thrown attack.");
-    if (!hand || sphereAround(state, actor) || !reachable(state, actor.zoneId, hand.zoneId, weapon.longRange ?? weapon.range ?? weapon.reach ?? 5)) {
+    if (!hand || sphereAround(state, actor) || !reachable(state, actor.zoneId, hand.zoneId, weaponDistanceLimit(state, actor, weapon))) {
       return fail("Choose a hand within weapon reach.");
     }
     const attack = rollAttack({ attackBonus: weapon.attackBonus + spellRollModifier(state, actor, rng), targetAc: 20, damage: weapon.damage,
-      mode: combatAttackMode(actor, null, false, weapon.heavyDisadvantage ||
+      mode: combatAttackMode(actor, null, false, weapon.heavyDisadvantage || underwaterDisadvantage(state, actor, weapon) ||
         loadDisadvantage(!actor.wildShape && actor.heavilyEncumbered, weapon.ability), null, state), rng });
     const hp = hand.hp - (attack.damage?.total ?? 0);
     const updated = { ...owner, concentration: hp > 0 ? { ...owner.concentration!, hand: { ...hand, hp } } : undefined };

@@ -9,7 +9,7 @@ import { canConcentrate, canTakeCombatAction, combatTurn, currentCombatant, rand
 import { canSeeCombatant, encounterDistance, isSilenced } from "./encounter-layout";
 import { savingThrowModifier } from "./character";
 import { abilityModifier, defaultRng, type Rng } from "./dice";
-import { SPELLS, characterSpells, spellRangeFeet, spendSpellSlot } from "./spells";
+import { SPELLS, canCastInForm, characterSpells, hasVerbalComponent, spellRangeFeet, spendSpellSlot } from "./spells";
 import { combatConditions, reconcileSpellConditions } from "./spell-conditions";
 import { controlAllows } from "./combat-control";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
@@ -196,9 +196,9 @@ export function deployJournalSummons(state: CombatState, effects: ExplorationSpe
 export function combatSummon(state: CombatState, character: Character, input: SummonCast, slotLevel?: number, zoneId?: string, rng: Rng = defaultRng) {
   const caster = currentCombatant(state);
   const spell = SPELLS[input.spell];
-  if (!caster || caster.id !== character.id || !canTakeCombatAction(caster) || caster.wildShape || caster.rage ||
+  if (!caster || caster.id !== character.id || !canTakeCombatAction(caster) || !canCastInForm(character, caster.wildShape, spell) || caster.rage ||
     combatConditions(caster).includes("feebleminded") || !controlAllows(state, "spell") ||
-    isSilenced(state, caster) || !characterSpells(character).some(({ key }) => key === spell.key) || spell.castingTime !== "action") {
+    (isSilenced(state, caster) && hasVerbalComponent(spell, character)) || !characterSpells(character).some(({ key }) => key === spell.key) || spell.castingTime !== "action") {
     return failure("A conscious caster who knows this one-action spell must be able to cast it on their turn.");
   }
   const zone = state.layout?.zones.find(({ id }) => id === zoneId);

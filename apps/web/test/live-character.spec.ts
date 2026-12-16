@@ -619,6 +619,12 @@ test("party treasure assignments update the player's journal and survive reconne
     await expect(playerPage.getByText(/Penalties start above/)).toBeVisible();
     await hostLoot.getByRole("button", { name: "Mark unclaimed" }).click();
     await expect(hostLoot.getByRole("alert")).toContainText("enough coins");
+    await playerPage.getByText("Choose a background", { exact: true }).click();
+    await playerPage.getByLabel("Language 1", { exact: true }).selectOption("Celestial");
+    await playerPage.getByLabel("Language 2", { exact: true }).selectOption("Sylvan");
+    await playerPage.getByRole("button", { name: "Confirm permanent background" }).click();
+    await expect(playerPage.getByText("Choose a background", { exact: true })).toHaveCount(0);
+    await expect(playerPage.getByText(/Purse: 15 gp/)).toBeVisible();
   } finally {
     await playerPage.close();
   }

@@ -107,6 +107,7 @@ export interface Monster extends MonsterAttack {
   nimbleEscape?: boolean;
   undeadFortitude?: boolean;
   blindsight?: number;
+  tremorsense?: number;
   echolocation?: boolean;
   blindBeyondBlindsight?: boolean;
   deafenedBlindsight?: number;

@@ -7,6 +7,7 @@ import {
   CharacterGenderSchema,
   CharacterProfileSchema,
   CharacterSuppliesSchema,
+  DamageTypeSchema,
   upgradeEquipment,
   ClassNameSchema,
   CombatConcentrationSchema,
@@ -67,6 +68,7 @@ import {
 } from "@dnd/shared";
 import { EMPTY_BODY_KI_COST, FLEXIBLE_CASTING_COSTS, SPELLS, allowedFightingStyles, attackHits, canDualWield, canEquipShield, canSeeCombatant, canUseMartialArts, channelDivinityUses, characterWeapon, combatArmorClass, combatClassFeatures, divineSmiteSlots, expertiseLimit, fightingStyleLimit, isChampion, kiRemaining, monsterStats, mysticArcanumSpells, pendingCombatReaction, reliableTalentMinimum, shillelaghWeapon, sorceryPointLimit, spellAreaZoneIds, spellSlotCapacity, spendWeaponAttack, stunningStrikeDC, throwableWeapon, validCantripSelection, wildShapeForms, wildShapeStats, zoneDistance } from "@dnd/rules-engine";
 import { z } from "zod";
+import { ancestryTrainingOptions, arcanumOptions, classToolOptions, isFiendSpell, learnsSpells, validSpellbook } from "@dnd/rules-engine";
 import { directionalAreaZoneIds, encounterDistance, isSustainedConcentration, spellAreaNeedsDc, validStoredWall } from "@dnd/rules-engine";
 import {
   getCharacters,
@@ -207,6 +209,7 @@ const ArchiveSchema = z.object({
       thrownOffhand: z.literal(true).optional(),
       net: z.object({ sourceId: z.string().min(1), hp: z.number().int().min(1).max(5) }).optional(),
       heavilyEncumbered: z.literal(true).optional(),
+      fiendResistance: DamageTypeSchema.optional(),
   size: z.enum(["Tiny", "Small", "Medium", "Large", "Huge", "Gargantuan"]).optional(),
       timedEffects: z.array(TimedCombatEffectSchema).optional(),
       battlefieldSaves: BattlefieldSavesSchema.optional(),
@@ -352,6 +355,8 @@ function hasValidLinks(archive: Archive): boolean {
   if (combat?.active) {
     for (const actor of combat.combatants) {
       const hero = charactersById.get(actor.id);
+      if (actor.fiendResistance !== hero?.supplies?.fiendResistance ||
+        (actor.temporaryHp?.fiend ? actor.temporaryHp.amount : undefined) !== hero?.supplies?.fiendHp) return false;
       if (actor.thrownMain && (!hero || (throwableWeapon(hero)?.remaining ?? 0) < actor.thrownMain)) return false;
       if (actor.thrownOffhand && (!hero || !throwableWeapon(hero, undefined, true))) return false;
       if (actor.net) {
@@ -408,6 +413,7 @@ function hasValidLinks(archive: Archive): boolean {
   const progress = archive.play?.progress;
   if (progress) {
     const now = progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+    if (characters.some(({ supplies }) => (supplies?.lastLongRestMinute ?? 0) > now)) return false;
     const effects = progress.explorationSpells ?? [];
     if (!Number.isSafeInteger(now) || !uniqueIds(effects) || effects.some((effect) => {
       const caster = charactersById.get(effect.casterId);
@@ -423,7 +429,7 @@ function hasValidLinks(archive: Archive): boolean {
         const duration = triggeredSymbol ? 10 : explorationDurationMinutes(spell, effect.slotLevel, effect.construction, effect.environment, effect.planar);
        return !exploration || (!caster && !permanent && !keepsPhysicalResult(effect.spell) &&
          effect.spell !== "goodberry" && effect.spell !== "heroes_feast" && effect.spell !== "regenerate") ||
-         (caster && !spell.classes.includes(caster.className)) ||
+         (caster && !spell.classes.includes(caster.className) && !isFiendSpell(caster, spell.key)) ||
         (effect.expiresMinute === null
              ? !indefinite && spell.key !== "private_sanctum" && spell.key !== "arcanists_magic_aura" && spell.key !== "guards_and_wards" && spell.key !== "forbiddance"
            : indefinite || !duration || effect.expiresMinute - now > duration) ||
@@ -528,8 +534,24 @@ function hasValidLinks(archive: Archive): boolean {
   })) return false;
   if (characters.some((character) => {
     const spent = character.supplies?.arcanumSpent ?? [];
-    if (!spent.length) return false;
+    if (character.supplies?.background?.skills.some((skill) => !character.skills.includes(skill))) return true;
+    const training = character.supplies;
+    if (training?.ancestryTraining && !ancestryTrainingOptions({ ...character, supplies: { ...training, ancestryTraining: undefined } })
+      .some((choice) => choice === training.ancestryTraining)) return true;
+    if (training?.classTools?.some((choice, index, all) => !classToolOptions({
+      ...character, lineage: undefined, supplies: { ...training, classTools: all.slice(0, index), ancestryTraining: undefined },
+    }).includes(choice))) return true;
+    const { spellbook, learnedAtLevel } = character.supplies ?? {};
+    if (learnedAtLevel && (!learnsSpells(character.className) || learnedAtLevel > character.level)) return true;
+    if (spellbook && (!validSpellbook(character, spellbook) || character.preparedSpells.some((key) => !spellbook.includes(key)))) return true;
+    const { arcana = [], fiendPatron, fiendHp, fiendResistance, resistanceChosen } = character.supplies ?? {};
+    if ((fiendPatron && character.className !== "warlock") || (fiendHp && (!fiendPatron ||
+      fiendHp > Math.max(1, character.level + Math.floor((character.abilities.cha - 10) / 2)))) ||
+      (fiendResistance && (!fiendPatron || character.level < 10)) || (resistanceChosen && !fiendResistance)) return true;
+    if (!spent.length && !arcana.length) return false;
     const ranks = new Set(mysticArcanumSpells(character).map(({ level }) => level));
+    if (new Set(arcana.map((key) => SPELLS[key].level)).size !== arcana.length ||
+      arcana.some((key) => !ranks.has(SPELLS[key].level) || !arcanumOptions(SPELLS[key].level).includes(SPELLS[key]))) return true;
     return new Set(spent).size !== spent.length || spent.some((level) => !ranks.has(level));
   })) return false;
   if (characters.some(({ lineage, supplies }) =>

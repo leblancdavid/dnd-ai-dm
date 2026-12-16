@@ -136,7 +136,8 @@ export const REVIEWED_CR_FIVE_AND_SIX = {
     saves: { str: 3, dex: 0, con: 6, int: 0, wis: 0, cha: 0 },
     attackBonus: 6, damage: "3d6+3", damageType: "piercing", meleeName: "Bite", meleeSequence: [0, 0, 0, -1],
     alternateMelee: [{ meleeName: "Claw", meleeReach: 5, attackBonus: 6, damage: "1d6+3", damageType: "slashing" }],
-    blurb: "Three claws and a bite, Stone Camouflage, and zone-based burrowing. Tremorsense, Treasure Sense, Earth Glide beyond marked routes, and adamantine weapons are adjudicated by the DM.",
+    tremorsense: 60,
+    blurb: "Tremorsense 60 ft, three claws and a bite, Stone Camouflage, and zone-based burrowing. Treasure Sense, Earth Glide beyond marked routes, and adamantine weapons are adjudicated by the DM.",
   },
   chimera: {
     key: "chimera", name: "Chimera", creatureType: "monstrosity", size: "Large", hp: 114, ac: 14, speed: 30, flySpeed: 60,

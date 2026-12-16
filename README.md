@@ -107,7 +107,18 @@ invent a roll or quietly heal a character.
 - **Cleric Channel Divinity** — from level 2, Turn Undead forces nearby undead
   to make a Wisdom save or flee. From level 5, weaker undead that fail are
   destroyed. Short and long rests restore Channel Divinity.
-- **Druid Wild Shape** — from level 2, druids can take a beast form in combat.
+- **Backgrounds** — choose Acolyte or a custom background in the supplies
+  panel. Skills, languages and tools appear on the sheet. Acolytes receive
+  temple equipment and 15 gp once.
+- **Spell learning** — wizards record level-up picks in a spellbook and can
+  cast unprepared rituals from it. Bards, rangers, sorcerers and warlocks
+  confirm known spells and can replace one on level-up.
+- **Warlocks** — choose Mystic Arcana at levels 11, 13, 15 and 17. The Fiend
+  offers an expanded spell list, Dark One’s Blessing and Fiendish Resilience.
+- **Rest clock** — individual short rests take an hour. Party long rests take
+  eight hours and grant recovery once per hero per 24 hours.
+- **Druid Wild Shape** — 68 combat forms unlock in stages from levels 2 to 8.
+  Beast Spells and Archdruid relax casting restrictions at levels 18 and 20.
   Each form has its own HP, AC, movement and natural attack. Excess damage
   carries over when a form breaks, and short and long rests restore uses.
 - **Bard Jack of All Trades** — from level 2, bards add half their proficiency

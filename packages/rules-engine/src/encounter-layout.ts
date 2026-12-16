@@ -347,7 +347,22 @@ export function canSenseInvisibleCreature(state: CombatState, observer: Combatan
 
 export function canLocateCombatant(state: CombatState, observer: Combatant, target: Combatant): boolean {
   return !combatConditions(target).includes("banished") && !target.conditions.includes("blink ethereal") &&
-    (!isHiddenFrom(target, observer) || canUseBlindsight(state, observer, target) || canUseBlindsense(state, observer, target));
+    (!isHiddenFrom(target, observer) || canUseBlindsight(state, observer, target) || canUseBlindsense(state, observer, target) ||
+      canUseTremorsense(state, observer, target));
+}
+
+/** Vibrations travel through connected ground, including burrow paths, but do not grant sight or line of effect. */
+export function canUseTremorsense(state: CombatState, observer: Combatant, target: Combatant) {
+  const range = (wildShapeStats(observer) ?? monsterStats(observer))?.tremorsense;
+  if (!range || !state.layout || !observer.zoneId || !target.zoneId || !observer.hp || observer.withdrawn ||
+    combatConditions(observer).includes("unconscious")) return false;
+  for (const actor of [observer, target]) {
+    const stats = wildShapeStats(actor) ?? monsterStats(actor);
+    if (combatConditions(actor).some((condition) => ["flying", "levitating", "blink ethereal", "banished"].includes(condition)) ||
+      (stats?.speed === 0 && stats.flySpeed) || (stats && ["ghost", "specter", "wraith", "will_o_wisp"].includes(stats.key))) return false;
+  }
+  return zoneDistance(state.layout, observer.zoneId, target.zoneId, false,
+    (_, path) => path.fly || path.swim ? Infinity : path.feet) <= range;
 }
 
 export function canUseBlindsight(state: CombatState, observer: Combatant, target: Combatant): boolean {
@@ -522,6 +537,22 @@ export function encounterSpeed(actor: Combatant): number {
 
 type PathMode = "climb" | "swim" | "fly" | "burrow";
 
+export function submerged(state: CombatState | undefined, actor: Combatant) {
+  return Boolean(state?.layout?.zones.some(({ id, underwater }) => id === actor.zoneId && underwater));
+}
+
+type AttackProfile = { name: string; range?: number; longRange?: number; reach?: number };
+
+export function weaponDistanceLimit(state: CombatState, actor: Combatant, weapon: AttackProfile) {
+  return (submerged(state, actor) ? undefined : weapon.longRange) ?? weapon.range ?? weapon.reach ?? 5;
+}
+
+export function underwaterDisadvantage(state: CombatState, actor: Combatant, weapon: AttackProfile) {
+  if (!submerged(state, actor) || hasFreedomOfMovement(actor)) return false;
+  if (weapon.range) return !/\b(crossbow|net|javelin|spear|trident|dart)\b/i.test(weapon.name);
+  return !specializedSpeed(actor, "swim") && !/\b(dagger|javelin|shortsword|spear|trident)\b/i.test(weapon.name);
+}
+
 function specializedSpeed(actor: Combatant, mode?: PathMode): number | undefined {
   if (!mode) return undefined;
   const stats = wildShapeStats(actor) ?? monsterStats(actor);
@@ -590,7 +621,7 @@ function pathMovementCost(state: CombatState, actor: Combatant, from: string, pa
     area.cageForm === "bars" && area.zoneIds.includes(from) !== area.zoneIds.includes(path.zoneId))) return Infinity;
   if (path.fly && mode !== "fly") return Infinity;
   if (mode === "burrow" && !specializedSpeed(actor, mode)) return Infinity;
-  if (monsterStats(actor)?.swimOnly && (!path.swim || !state.layout?.zones.some(({ id, underwater }) => id === path.zoneId && underwater))) {
+  if ((wildShapeStats(actor) ?? monsterStats(actor))?.swimOnly && (!path.swim || !state.layout?.zones.some(({ id, underwater }) => id === path.zoneId && underwater))) {
     return Infinity;
   }
   const affected = hand === "difficult" || isDifficultArea(state, from) || isDifficultArea(state, path.zoneId);
@@ -604,7 +635,7 @@ function pathMovementCost(state: CombatState, actor: Combatant, from: string, pa
   const pathCost = actor.landsStride ? path.feet : path.moveCost;
   const terrainCost = hasFreedomOfMovement(actor) ? path.feet : thorny ? path.feet * 4
     : mode === "fly" ? path.feet : affected ? path.feet * 2 : pathCost;
-  const extraEffort = Boolean(mode && !specializedSpeed(actor, mode));
+  const extraEffort = Boolean(mode && !specializedSpeed(actor, mode) && !(mode === "swim" && hasFreedomOfMovement(actor)));
   const crawling = actor.conditions.includes("prone");
   return terrainCost + (Number(extraEffort) + Number(crawling) + Number(Boolean(againstGust && !hasFreedomOfMovement(actor)))) * path.feet;
 }

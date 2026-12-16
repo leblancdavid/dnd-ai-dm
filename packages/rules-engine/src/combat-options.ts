@@ -11,8 +11,8 @@ import {
   spendCombatAction,
   spendWeaponAttack,
 } from "./combat";
-import { encounterEffectDistance } from "./encounter-layout";
-import { characterSpells, mysticArcanumStatus, spellRangeFeet, spellSlotCapacity, spellUsesZones, supportsCombatSpell, type Spell } from "./spells";
+import { encounterEffectDistance, underwaterDisadvantage, weaponDistanceLimit } from "./encounter-layout";
+import { canCastInForm, characterSpells, mysticArcanumStatus, spellRangeFeet, spellSlotCapacity, spellUsesZones, supportsCombatSpell, type Spell } from "./spells";
 
 export function combatSpellSlotLevels(character: Character, spell: Spell): number[] {
   if (!spell.level) return [];
@@ -48,7 +48,7 @@ export function combatEnemyActions(state: CombatState, character: Character, act
   const attackBlocker = turnBlocker ?? ammunitionStatus(character, weapon, grappling)?.error ??
     (handsBlocked ? "Release your grapple before using a two-handed weapon." : null) ??
     (attackBudget.ok ? null : attackBudget.error) ??
-    targetBlocker(weapon.longRange ?? normalRange);
+    targetBlocker(weaponDistanceLimit(state, actor, weapon));
   const longRange = distance !== null && distance > normalRange;
   const threatened = rangedAttackThreatened(state, actor);
   return [
@@ -58,11 +58,12 @@ export function combatEnemyActions(state: CombatState, character: Character, act
       cost: "Attack",
       blocker: attackBlocker,
       note: longRange ? "Long range imposes disadvantage."
+        : underwaterDisadvantage(state, actor, weapon) ? "Underwater attacks with this weapon have disadvantage."
         : loadDisadvantage(!actor.wildShape && actor.heavilyEncumbered, weapon.ability) ? "Heavy encumbrance imposes disadvantage."
         : weapon.closeDisadvantage && (distance ?? 5) <= 5 ? "Within 5 feet, the lance has disadvantage."
         : weapon.range && threatened ? "A nearby enemy imposes disadvantage." : null,
     },
-    ...(actor.wildShape ? [] : characterSpells(character))
+    ...characterSpells(character).filter((spell) => canCastInForm(character, actor.wildShape, spell))
       .filter((spell) => supportsCombatSpell(spell) && !spellUsesZones(spell) && (!spell.group || spell.group.kind === "darts") &&
         spell.resolution !== "heal" && spell.resolution !== "restore" && spell.resolution !== "stabilize" && spell.resolution !== "ward")
       .map((spell) => {

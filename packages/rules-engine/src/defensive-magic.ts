@@ -5,6 +5,7 @@ import {
   isConcentratingOn, resolveCombatDamage, spellRollModifier, spendCombatAction, spendWeaponAttack, useLegendaryResistance,
 } from "./combat";
 import { antimagicAt, encounterDistance, encounterEffectDistance, encounterSpeed, placeCombatant, solidBarrierBlocks, wallPanelMax, zoneDistance } from "./encounter-layout";
+import { underwaterDisadvantage, weaponDistanceLimit } from "./encounter-layout";
 import { monsterStats } from "./bestiary";
 import { SRD_MONSTERS } from "./srd-monsters.generated";
 import { attackHits, defaultRng, rollAttack, rollD20, type Rng } from "./dice";
@@ -107,7 +108,7 @@ export function resolveDefensiveMagicUse(
     const ice = panel.area.spell === "wall_of_ice";
     const attack = rollAttack({ attackBonus: weapon.attackBonus + spellRollModifier(state, source, rng), targetAc: ice ? 12 : 15,
       damage: weapon.damage, mode: combatAttackMode(source, null, false,
-        weapon.heavyDisadvantage || loadDisadvantage(!source.wildShape && source.heavilyEncumbered, weapon.ability) ||
+        weapon.heavyDisadvantage || underwaterDisadvantage(state, source, weapon) || loadDisadvantage(!source.wildShape && source.heavilyEncumbered, weapon.ability) ||
         panel.distance > (weapon.range ?? weapon.reach ?? 5) ||
         Boolean(weapon.closeDisadvantage && panel.distance <= 5), panel.distance, state),
       rng, lucky: hasHalflingLuck(source.lineage) });
@@ -175,7 +176,7 @@ export function wallPanelTargets(state: CombatState, actor: Combatant, character
   if (!layout || !actor.zoneId || sphereAround(state, actor)) return [];
   const weapon = characterWeapon(character, actor);
   if (weapon.alwaysThrown) return [];
-  const range = weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
+  const range = weaponDistanceLimit(state, actor, weapon);
   return (state.spellAreas ?? []).flatMap((area) => area.spell !== "wall_of_stone" && area.spell !== "wall_of_ice" ? [] : area.zoneIds.flatMap((id) => {
     const maxHp = wallPanelMax(area.spell);
     const hp = maxHp - (area.panelDamage?.[id] ?? 0);

@@ -4,6 +4,7 @@ import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { ABILITY_LABELS, MAX_READIED_PATHS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
 import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, combatSpellSlotLevels, counterspellResponseSlots, formatModifier,
   canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
+  weaponDistanceLimit,
   readiedMovementPaths, remainingSlots, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
   savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
@@ -103,7 +104,7 @@ export default function AttackReactionPanel({
     const spellReaction = reaction.kind === "ready-spell";
     const weapon = characterWeapon(target, combatant);
     const canRespond = combat && combatant && isOwner && (!spellReaction || (spell && canReleaseReadiedSpell(combat, combatant)));
-    const range = spell ? spellRangeFeet(spell) ?? 0 : weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
+    const range = spell ? spellRangeFeet(spell) ?? 0 : combat && combatant ? weaponDistanceLimit(combat, combatant, weapon) : 0;
     const targets = canRespond ? combat.combatants.filter((candidate) =>
       (candidate.id !== combatant.id || spell?.resolution === "heal") && !combatTargetBlocker(combat, combatant, candidate, spell) &&
       (encounterEffectDistance(combat, combatant, candidate) ?? 0) <= range) : [];

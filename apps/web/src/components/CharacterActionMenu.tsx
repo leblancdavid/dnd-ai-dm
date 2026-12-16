@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { SKILL_LABELS, type Character } from "@dnd/shared";
-import { canCastAsRitual, characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
+import { bookRituals, canCastAsRitual, characterSpells, characterWeapon, combatSpellSlotLevels, EXPLORATION_CANTRIP_EFFECTS, mysticArcanumStatus, SCENE_MAGIC_SPELLS,
    LINEAGES, type ExplorationCantripEffect } from "@dnd/rules-engine";
 import { SpellHelp } from "./RuleHelp";
 import ConstructionSpellFields, { constructionDraft } from "./ConstructionSpellFields";
@@ -25,11 +25,12 @@ export default function CharacterActionMenu({ character, disabled, onChoose }: P
   const [detail, setDetail] = useState("");
   const [ritual, setRitual] = useState(false);
   const [waterMode, setWaterMode] = useState("create");
-  const spellOptions = characterSpells(character)
+  const ritualOnly = bookRituals(character);
+  const spellOptions = [...characterSpells(character), ...ritualOnly]
      .filter(({ key, castingTime }) => !["message", "mass_heal", "spiritual_weapon", "freedom_of_movement"].includes(key) && castingTime !== "reaction")
     .map((spell) => {
       const arcanum = mysticArcanumStatus(character, spell);
-      const slots = combatSpellSlotLevels(character, spell);
+      const slots = ritualOnly.includes(spell) ? [] : combatSpellSlotLevels(character, spell);
       const [slot] = slots;
       const ritualEligible = canCastAsRitual(character, spell);
       const unavailable = spell.level > 0 && slot === undefined && !ritualEligible;

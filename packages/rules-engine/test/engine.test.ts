@@ -46,6 +46,10 @@ import {
   canSeeCombatant,
   canTakeCombatAction,
   canUseBlindsense,
+  canLocateCombatant,
+  underwaterDisadvantage,
+  weaponDistanceLimit,
+  darkOnesBlessing,
   canSenseInvisibleCreature,
   clearCombatConditions,
   attachedStirgesInReach,
@@ -167,6 +171,10 @@ import {
   normalizePreparedSpells,
   prepareCapFor,
   prepareSpells,
+  learnSpells,
+  bookRituals,
+  canCastInForm,
+  hasVerbalComponent,
   protectionAuraFor,
   preparableSpellsFor,
   restoreSpellSlots,
@@ -174,6 +182,7 @@ import {
   savingThrowModifier,
   spellRollModifier,
   skillCheckModifier,
+  characterTraining,
   spellAttackBonus,
   spellAreaOrigins,
   spellAreaTargets,
@@ -1455,10 +1464,69 @@ describe("Ancestry traits", () => {
   });
 });
 
+describe("spell learning", () => {
+  it("permits one replacement per level in addition to new spells", () => {
+    const initial = learnSpells({ ...character, className: "sorcerer", level: 1 }, ["shield", "magic_missile"]);
+    if (!initial.ok) throw Error(initial.error);
+    expect(learnSpells(initial.character, ["shield", "sleep"]).ok).toBe(false);
+    const next = learnSpells({ ...initial.character, level: 2 }, ["shield", "sleep", "burning_hands"]);
+    if (!next.ok) throw Error(next.error);
+    expect(learnSpells(next.character, ["magic_missile", "sleep", "burning_hands"]).ok).toBe(false);
+  });
+
+  it("retains ritual-only book spells and limits newly unlocked ranks to level-up picks", () => {
+    const wizard = { ...character, className: "wizard" as const, level: 3 };
+    const entry = learnSpells(wizard, ["shield"], undefined, ["alarm", "misty_step", "invisibility"]);
+    if (!entry.ok) throw Error(entry.error);
+    expect(characterSpells(entry.character)).not.toContain(SPELLS.alarm);
+    expect(bookRituals(entry.character)).toEqual([SPELLS.alarm]);
+    expect(learnSpells(entry.character, ["scorching_ray"]).ok).toBe(false);
+    const prepared = learnSpells(entry.character, ["alarm"]);
+    if (!prepared.ok) throw Error(prepared.error);
+    expect(bookRituals(prepared.character)).toEqual([]);
+    expect(prepared.character.supplies?.spellbook).toContain("shield");
+  });
+});
+
 describe("Mystic Arcanum and Eldritch Master", () => {
   const warlock: Character = {
     ...character, className: "warlock", level: 20, slotsUsed: [0, 0, 0, 0, 4],
   };
+
+  it("locks each arcanum independently across rests and rejects wrong classes and locked ranks", () => {
+    const input = { kind: "choose-arcanum", spell: "true_seeing", revision: 0 } as const;
+    expect(useSupplies({ ...warlock, level: 10 }, input).ok).toBe(false);
+    expect(useSupplies(warlock, { ...input, spell: "heal" }).ok).toBe(false);
+    const choice = useSupplies(warlock, input);
+    if (!choice.ok) throw Error(choice.error);
+    expect(characterSpells(choice.target)).not.toContain(SPELLS.circle_of_death);
+    const cast = spendMysticArcanum(choice.target, SPELLS.true_seeing, 6);
+    if (!cast.ok) throw Error(cast.error);
+    const rested = recoverLongRestSupplies(cast.character);
+    expect(mysticArcanumStatus(rested, SPELLS.true_seeing)).toBe("available");
+    expect(useSupplies(rested, { ...input, revision: rested.supplies!.revision, spell: "eyebite" }).ok).toBe(false);
+  });
+
+  it("applies Fiend spells, resistance and nonstacking temporary HP across encounters", () => {
+    const patron = useSupplies(warlock, { kind: "fiend-patron", revision: 0 });
+    if (!patron.ok) throw Error(patron.error);
+    expect(prepareSpells(patron.target, ["fireball"]).ok).toBe(true);
+    const resist = useSupplies(patron.target, { kind: "fiend-resistance", revision: 1, damageType: "fire" });
+    if (!resist.ok) throw Error(resist.error);
+    const hero = resist.target;
+    const before = startCombat({ characters: [hero], monsters: [{ kind: "goblin", count: 1 }], rng: seq(.99, 0) });
+    const [actor, foe] = before.combatants;
+    expect(resolveCombatDamage(actor, 5, false, seq(0), "fire").target.hp).toBe(actor.hp - 2);
+    expect(resolveCombatDamage(actor, 5, false, seq(0), "fire", before, false).target.hp).toBe(actor.hp - 5);
+    const after = { ...before, combatants: [actor, { ...foe, hp: 0 }] };
+    expect(darkOnesBlessing(after, after, hero)).toBe(after);
+    const blessed = darkOnesBlessing(before, after, hero).combatants[0];
+    const sheet = syncHeroVitality(hero, blessed);
+    const wounded = damageHero(sheet, 3);
+    expect(wounded.hp).toBe(hero.hp);
+    expect(wounded.supplies?.fiendHp).toBe(blessed.temporaryHp!.amount - 3);
+    expect(recoverLongRestSupplies(wounded).supplies?.fiendHp).toBeUndefined();
+  });
 
   it("grants one arcanum at each threshold and never treats it as a Pact Magic slot", () => {
     expect([10, 11, 13, 15, 17].map((level) => mysticArcanumSpells({ className: "warlock", level }).length)).toEqual([0, 1, 2, 3, 4]);
@@ -1624,6 +1692,17 @@ describe("Purity of Body and Empty Body", () => {
 });
 
 describe("High-level rogue defenses", () => {
+  it("pinpoints hidden ground targets through a bank without granting sight or bypassing cover", () => {
+    const combat = startCombat({ characters: [character], monsters: [{ kind: "ankheg", count: 1 }], rng: seq(.99, 0),
+      layout: { partyStart: "a", enemyStart: "b", zones: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
+        paths: [{ from: "a", to: "b", feet: 60, burrow: true }] } });
+    const [hero, observer] = combat.combatants;
+    const hidden = { ...hero, hiding: { from: [observer.id], stealth: 20 } };
+    expect(canLocateCombatant(combat, observer, hidden)).toBe(true);
+    expect(canSeeCombatant(combat, observer, hidden)).toBe(false);
+    expect(canTargetCombatant(combat, observer, hidden)).toBe(false);
+    expect(canLocateCombatant(combat, observer, { ...hidden, conditions: ["flying"] })).toBe(false);
+  });
   const rogue: Character = { ...character, className: "rogue", level: 18, proficiencyBonus: 6 };
 
   it("locates hidden or invisible foes within 10 feet without granting sight", () => {
@@ -1793,6 +1872,19 @@ describe("Jack of All Trades", () => {
 });
 
 describe("Wild Shape", () => {
+  it("uses a cat's natural damage and respects Beast Spells and Archdruid component limits", () => {
+    const druid: Character = { ...character, className: "druid", level: 18 };
+    const state = startCombat({ characters: [druid], monsters: [], rng: seq(0) });
+    const cat = assumeWildShape(druid, state.combatants[0], "cat", 1)!.actor;
+    expect(characterWeapon(druid, cat)).toMatchObject({ damage: "1d1", modifier: 0 });
+    expect(canCastInForm({ ...druid, level: 17 }, cat.wildShape, SPELLS.cure_wounds)).toBe(false);
+    expect(canCastInForm(druid, cat.wildShape, SPELLS.cure_wounds)).toBe(true);
+    expect(canCastInForm(druid, cat.wildShape, SPELLS.moonbeam)).toBe(false);
+    const archdruid = { ...druid, level: 20 };
+    expect(canCastInForm(archdruid, cat.wildShape, SPELLS.moonbeam)).toBe(true);
+    expect(canCastInForm(archdruid, cat.wildShape, SPELLS.stoneskin)).toBe(false);
+    expect(hasVerbalComponent(SPELLS.cure_wounds, archdruid)).toBe(false);
+  });
   it("gates swimming and flying forms and carries only excess damage back to the druid", () => {
     const druid: Character = { ...character, ...createCharacterDraft({ name: "Rowan", ancestry: "Human", className: "druid", level: 2 }) };
     const state = startCombat({ characters: [druid], monsters: [], rng: seq(0) });
@@ -1801,7 +1893,11 @@ describe("Wild Shape", () => {
         id: "guidance", spell: "guidance", targetId: druid.id, saveModifier: 3, expiresRound: 11,
       },
     }, "wolf", 1);
-    expect(wildShapeForms(2)).toEqual(["boar", "wolf"]);
+    expect(wildShapeForms(2)).toEqual(expect.arrayContaining(["boar", "wolf", "cat", "giant_wolf_spider"]));
+    expect(wildShapeForms(2)).not.toContain("crab");
+    expect(wildShapeForms(4)).toContain("crab");
+    expect(wildShapeForms(4)).not.toContain("bat");
+    expect(wildShapeForms(8)).toHaveLength(68);
     expect(wildShapeForms(4)).toContain("crocodile");
     expect(wildShapeForms(4)).not.toContain("giant_eagle");
     expect(wildShapeForms(8)).toContain("giant_eagle");
@@ -1842,6 +1938,27 @@ describe("Turn Undead", () => {
 });
 
 describe("supplies and tactical effects", () => {
+  it("keeps ancestry and class tool picks separate without double training", () => {
+    const monk: Character = { ...character, className: "monk", lineage: { key: "hill_dwarf" }, supplies: undefined };
+    const choice = useSupplies(monk, { kind: "ancestry-training", revision: 0, choice: "Mason’s tools" });
+    if (!choice.ok) throw Error(choice.error);
+    expect(useSupplies(choice.target, { kind: "class-tool", revision: 1, choice: "Mason’s tools" }).ok).toBe(false);
+    const trained = useSupplies(choice.target, { kind: "class-tool", revision: 1, choice: "Lute" });
+    if (!trained.ok) throw Error(trained.error);
+    expect(characterTraining(trained.target).tools).toEqual(expect.arrayContaining(["Mason’s tools", "Lute"]));
+    expect(useSupplies(trained.target, { kind: "class-tool", revision: 2, choice: "Horn" }).ok).toBe(false);
+  });
+  it("replaces duplicate acolyte skills and grants the purse and temple gear only once", () => {
+    const hero: Character = { ...character, skills: ["insight"], supplies: { revision: 0, hitDiceSpent: 0, healingPotions: 0, copper: 21 } };
+    const choice = useSupplies(hero, { kind: "background", revision: 0,
+      background: { name: "Acolyte", skills: ["religion", "history"], training: ["Celestial", "Giant"] } });
+    if (!choice.ok) throw Error(choice.error);
+    expect(characterTraining(choice.target).languages).toContain("Celestial");
+    expect(choice.target.supplies?.copper).toBe(1521);
+    expect(choice.target.supplies?.inventory).toContainEqual({ item: "equipment:block-of-incense", quantity: 5 });
+    expect(skillCheckModifier(choice.target, "history") - skillCheckModifier(hero, "history")).toBe(hero.proficiencyBonus);
+    expect(useSupplies(choice.target, { kind: "background", revision: 1, background: choice.target.supplies!.background! }).ok).toBe(false);
+  });
   it("restores a chosen mix of expended wizard slots once between long rests", () => {
     const wizard: Character = { ...character, className: "wizard", level: 7, slotsUsed: [2, 1, 1, 1] };
     const rest = { kind: "short-rest" as const, revision: 0, hitDice: 0 };
@@ -2399,6 +2516,23 @@ describe("supplies and tactical effects", () => {
     const goat = start("open-approach").combatants[0];
     expect(combatSaveMode(goat, "str", "prone")).toBe("advantage");
     expect(combatSaveMode(goat, "dex")).toBe("normal");
+  });
+
+  it("restricts underwater attacks and halves fire damage only while submerged", () => {
+    const state = startCombat({ characters: [character], monsters: [{ kind: "quipper", count: 1 }],
+      layout: encounterLayout("submerged-grotto"), rng: seq(0.99, 0) });
+    const [hero, fish] = state.combatants;
+    const dry = { ...hero, zoneId: "exit" };
+    const bow = { name: "Shortbow", range: 80, longRange: 320 };
+    expect(weaponDistanceLimit(state, hero, bow)).toBe(80);
+    expect(weaponDistanceLimit(state, dry, bow)).toBe(320);
+    expect(underwaterDisadvantage(state, hero, bow)).toBe(true);
+    expect(underwaterDisadvantage(state, hero, { name: "Light Crossbow", range: 80 })).toBe(false);
+    expect(underwaterDisadvantage(state, hero, { name: "Spear (one-handed)" })).toBe(false);
+    expect(underwaterDisadvantage(state, hero, { name: "Longsword" })).toBe(true);
+    expect(underwaterDisadvantage(state, fish, { name: "Bite" })).toBe(false);
+    expect(resolveCombatDamage(hero, 7, false, seq(0), "fire", state).damage).toBe(3);
+    expect(resolveCombatDamage(dry, 7, false, seq(0), "fire", state).damage).toBe(7);
   });
 
   it("keeps swim-only creatures in water, gives quippers Blood Frenzy, and leaves sea horses harmless", () => {

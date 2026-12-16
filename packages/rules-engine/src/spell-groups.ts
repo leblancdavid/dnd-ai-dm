@@ -295,7 +295,7 @@ export function resolveSpellGroup(
     const targets: TargetResult[] = [...stopped];
     for (const [id, { count, total }] of allocations) {
       const target = state.combatants.find((actor) => actor.id === id)!;
-       const hit = resolveCombatDamage(target, target.shielded ? 0 : total, false, rng, spell.damageType, state, false,
+       const hit = resolveCombatDamage(target, target.shielded ? 0 : total, false, rng, spell.damageType, state, undefined,
          target.shielded ? undefined : curseSpellDamage(target, caster.id, false, rng));
       updated.set(id, hit.target);
       const outcome = target.shielded ? "blocked by Shield" : `${hit.damage} ${spell.damageType} damage`;
@@ -334,7 +334,7 @@ export function resolveSpellGroup(
          !spell.damageType || !monsterStats(target)?.damageImmunities?.includes(spell.damageType));
        const { save, success } = resisted;
        const dealt = damageForSavingThrow(target, ability, damageRoll.total, success, spell.halfOnSave);
-        const hit = resolveCombatDamage(resisted.target, dealt, false, rng, spell.damageType, next, false,
+        const hit = resolveCombatDamage(resisted.target, dealt, false, rng, spell.damageType, next, undefined,
           dealt > 0 ? curseSpellDamage(target, source.id, false, rng) : undefined);
       affected = hit.target;
        const check = resisted.legendaryResistance ? "save succeeds with Legendary Resistance"

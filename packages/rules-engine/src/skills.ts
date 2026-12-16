@@ -2,6 +2,62 @@ import type { Ability, Character, Combatant, Skill } from "@dnd/shared";
 import { wildShapeAbilityModifier } from "./bestiary";
 import { abilityModifier } from "./dice";
 import { remarkableAthleteBonus } from "./martial";
+import { LanguageSchema, ToolProficiencySchema } from "@dnd/shared";
+
+export function characterTraining(character: Pick<Character, "className" | "lineage" | "supplies">) {
+  const ancestry = character.lineage?.key;
+  const native = ancestry && ({
+    human: "", half_elf: "Elvish", high_elf: "Elvish", half_orc: "Orc", dragonborn: "Draconic",
+    hill_dwarf: "Dwarvish", lightfoot_halfling: "Halfling", rock_gnome: "Gnomish", tiefling: "Infernal",
+  })[ancestry];
+  const languages = new Set<string>(["Common"]);
+  if (native) languages.add(native);
+  const tools = new Set<string>();
+  if (character.className === "rogue") {
+    languages.add("Thieves’ Cant");
+    tools.add("Thieves’ tools");
+  }
+  if (character.className === "druid") {
+    languages.add("Druidic");
+    tools.add("Herbalism kit");
+  }
+  if (ancestry === "rock_gnome") tools.add("Tinker’s tools");
+  for (const choice of [...(character.supplies?.background?.training ?? []), ...(character.supplies?.classTools ?? []),
+    character.supplies?.ancestryTraining]) {
+    if (!choice) continue;
+    if (LanguageSchema.safeParse(choice).success) languages.add(choice);
+    if (ToolProficiencySchema.safeParse(choice).success) tools.add(choice);
+  }
+  return { languages: [...languages], tools: [...tools] };
+}
+
+type Trainee = Pick<Character, "className" | "lineage" | "supplies">;
+
+export function ancestryTrainingOptions(character: Trainee) {
+  const key = character.lineage?.key;
+  if (!key || character.supplies?.ancestryTraining) return [];
+  const { languages, tools } = characterTraining(character);
+  if (key === "hill_dwarf") {
+    const options = ["Smith’s tools", "Brewer’s supplies", "Mason’s tools"] as const;
+    return options.filter((choice) => !tools.includes(choice));
+  }
+  if (key === "human" || key === "high_elf" || key === "half_elf") {
+    return LanguageSchema.options.filter((choice) => !languages.includes(choice));
+  }
+  return [];
+}
+
+export function classToolOptions(character: Trainee) {
+  const { className, supplies } = character;
+  const count = supplies?.classTools?.length ?? 0;
+  const limit = className === "bard" ? 3 : className === "monk" ? 1 : 0;
+  if (count >= limit) return [];
+  const { tools } = characterTraining(character);
+  const instruments = ["Bagpipes", "Drum", "Dulcimer", "Flute", "Lute", "Lyre", "Horn", "Pan flute", "Shawm", "Viol"];
+  return ToolProficiencySchema.options.filter((choice) => !tools.includes(choice) &&
+    (instruments.includes(choice) || (className === "monk" && choice !== "Thieves’ tools" && choice !== "Navigator’s tools" &&
+      / (tools|supplies|utensils)$/.test(choice))));
+}
 
 export const SKILL_ABILITY: Record<Skill, Ability> = {
   acrobatics: "dex",

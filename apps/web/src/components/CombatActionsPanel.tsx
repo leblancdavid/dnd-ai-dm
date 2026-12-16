@@ -28,6 +28,8 @@ import {
   destroyUndeadThreshold,
   encounterDestinations,
   encounterEffectDistance,
+  weaponDistanceLimit,
+  submerged, underwaterDisadvantage,
   EMPTY_BODY_KI_COST,
   formatModifier,
   hidingObservers,
@@ -66,6 +68,7 @@ import {
   hasFreedomOfMovement,
   spellAreaZoneIds,
   hasVerbalComponent,
+  canCastInForm,
   isSilenced,
   spellUsesZones,
   spellAreaDamageExpressions,
@@ -299,8 +302,9 @@ export default function CombatActionsPanel({
   const markedChoice = markTargets.find(({ id }) => id === markTarget) ?? markTargets[0];
   const injured = actor && actor.hp < actor.maxHp;
   const silenced = Boolean(actor && isSilenced(combat, actor));
-  const characterSpellList = characterSpells(character);
-   const canCastSpecial = !silenced && !actor?.antimagicSuppressed && !actor?.wildShape && !actor?.rage && !conditions.includes("feebleminded");
+  const characterSpellList = characterSpells(character).filter((spell) => canCastInForm(character, actor?.wildShape, spell));
+   const canCastSpecial = (!silenced || (character.className === "druid" && character.level >= 20)) &&
+     !actor?.antimagicSuppressed && characterSpellList.length > 0 && !actor?.rage && !conditions.includes("feebleminded");
   const hasSustainedSpells = characterSpellList.some(({ key }) => SustainedSpellKeySchema.safeParse(key).success);
    const hasBattlefieldSpells = characterSpellList.some(({ key }) => key === "arcane_hand" || key === "telekinesis");
    const hasFormSpell = characterSpellList.some(({ key }) => formSpells.some((spell) => spell === key));
@@ -309,9 +313,9 @@ export default function CombatActionsPanel({
   const canCastWeapon = canCastSpecial && characterSpellList.some(({ key }) => key === "spiritual_weapon");
   const canCastRevivify = canCastSpecial && characterSpellList.some(({ key }) => key === "revivify");
   const spiritualWeapon = activeSpiritualWeapon(combat, actor);
-   const knownSpells = actor?.wildShape || actor?.antimagicSuppressed || conditions.includes("feebleminded") ? [] : characterSpellList.filter(supportsCombatSpell);
-  const availableSpells = knownSpells.filter((candidate) => !silenced || !hasVerbalComponent(candidate));
-  const blockedSpells = silenced ? knownSpells.filter(hasVerbalComponent) : [];
+   const knownSpells = actor?.antimagicSuppressed || conditions.includes("feebleminded") ? [] : characterSpellList.filter(supportsCombatSpell);
+  const availableSpells = knownSpells.filter((candidate) => !silenced || !hasVerbalComponent(candidate, character));
+  const blockedSpells = silenced ? knownSpells.filter((spell) => hasVerbalComponent(spell, character)) : [];
    const massHeal = availableSpells.find(({ key }) => key === "mass_heal");
    const spells = availableSpells.filter(({ key }) => key !== "mass_heal");
   const bonusCategory = category === "Bonus actions";
@@ -455,7 +459,8 @@ export default function CombatActionsPanel({
   const druidWildShape = character.className === "druid" && character.level >= 2;
   const channelDivinity = channelDivinityRemaining(character);
   const destroyUndead = clericChanneling ? destroyUndeadThreshold(character.level) : undefined;
-  const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell) : weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
+  const range = stabilize || shove || grapple || help ? 5 : spell ? spellRangeFeet(spell)
+    : actor ? weaponDistanceLimit(combat, actor, weapon) : weapon.longRange ?? weapon.range ?? weapon.reach ?? 5;
   const targetOptions = useMemo(() => {
     const targets = areaSpell && groupSpell && actor ? areaTargets.filter((candidate) => !combatTargetBlocker(combat, actor, candidate, groupSpell))
       : stabilize ? allies : (shove || grapple) && actor ? maneuverTargets(combat, actor, character, shove ? "shove" : "grapple")
@@ -1382,9 +1387,11 @@ export default function CombatActionsPanel({
          {projectile && projectile.remaining > 0 && <label className="small">
            {!projectile.automatic && <input type="checkbox" checked={Boolean(thrown)}
              onChange={(event) => setThrowHand(event.target.checked ? hand : undefined)} />}
-           {" "}Throw · {projectile.range}/{projectile.longRange} ft. · {projectile.remaining} available until combat ends
+            {" "}Throw · {actor && submerged(combat, actor) ? projectile.range : `${projectile.range}/${projectile.longRange}`} ft. · {projectile.remaining} available until combat ends
          </label>}
          {projectile && projectile.remaining <= 0 && <p className="small">All copies thrown. Using an unarmed strike until combat ends.</p>}
+         {category === "Attacks" && !shove && !grapple && actor && underwaterDisadvantage(combat, actor, weapon) &&
+           <p className="small">Underwater: {weapon.name} has disadvantage.</p>}
          <p className="combat-action-cost small">
             {offhand || spell?.castingTime === "bonus action" || monkStrike === "martial-arts" || monkStrike === "flurry-of-blows"
              ? "Bonus action" : monkStrike === "flurry-follow-up" ? "Remaining Flurry strike"

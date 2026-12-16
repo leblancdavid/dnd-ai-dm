@@ -9,7 +9,7 @@ import { savingThrowModifier } from "./character";
 import { controlAllows } from "./combat-control";
 import { defaultRng, type Rng } from "./dice";
 import { antimagicAt, canSeeCombatant, encounterEffectDistance, isSilenced } from "./encounter-layout";
-import { characterSpells, mysticArcanumStatus, SPELLS, spellRangeFeet, spellSaveDC, spendMysticArcanum, spendSpellSlot } from "./spells";
+import { canCastInForm, characterSpells, hasVerbalComponent, mysticArcanumStatus, SPELLS, spellRangeFeet, spellSaveDC, spendMysticArcanum, spendSpellSlot } from "./spells";
 import { breakInvisibility, reconcileSpellConditions } from "./spell-conditions";
 import { revertWildShape } from "./wild-shape";
 import { revealCombatant } from "./stealth";
@@ -87,7 +87,7 @@ export function resolveFormSpell(state: CombatState, caster: Character, cast: Fo
   if (!state.active || source?.id !== caster.id || !canTakeCombatAction(source) || antimagicAt(state, source.zoneId) || pendingCombatReaction(state) ||
     !controlAllows(state, reuse ? "action" : "spell")) return fail("Wait for an eligible turn.");
   if (reuse ? (spell !== "shapechange" && spell !== "animal_shapes") || source.concentration?.spell !== spell || cast.slotLevel !== undefined
-    : Boolean(source.wildShape || source.rage || isSilenced(state, source) ||
+    : Boolean(!canCastInForm(caster, source.wildShape, info) || source.rage || (isSilenced(state, source) && hasVerbalComponent(info, caster)) ||
       !characterSpells(caster).some(({ key }) => key === spell))) return fail("Choose a prepared spell or an active transformation to change.");
   if (spell === "shapechange" && (!cast.sceneConfirmed || source.moonbeamSuppressed)) return fail("Confirm the jade circlet and that the caster has seen this form.");
   if ((spell !== "animal_shapes" && targets.length !== 1) || new Set(targets.map(({ targetId }) => targetId)).size !== targets.length) {

@@ -34,6 +34,7 @@ import { partySide, reconcileCombatSummons } from "./summoning";
 import { battlefieldSaves, canDualWield, canUseMartialArts, characterWeapon, weaponForEquipment } from "./character";
 import { encumbrancePenalty, loadDisadvantage } from "./load";
 import { hasBeaconOfHope, healingRollAmount } from "./life-domain";
+import { grantTemporaryHp } from "./spell-conditions";
 import { hasFreedomOfMovement, hasPoisonImmunity, hasTimedCombatEffect } from "./spell-conditions";
 import { inShadowForStealth, revealCombatant, rollMonsterHide, searchForHidden, updateHiding } from "./stealth";
 import { hasFeyAncestry, hasHalflingLuck, lineageResists, lineageSaveAdvantage, LINEAGES, walkingSpeedFor } from "./lineages";
@@ -48,6 +49,7 @@ import {
   encounterCoverBonus,
   encounterDistance,
   encounterEffectDistance,
+  submerged, underwaterDisadvantage, weaponDistanceLimit,
   encounterMovementDistance,
   encounterSightDistance,
   encounterIllumination,
@@ -144,6 +146,8 @@ function heroCombatant(character: Character, initiative: number, layout?: Encoun
     kind: "pc",
     playerId: character.playerId,
     speed: walkingSpeedFor(character),
+    ...(character.supplies?.fiendHp && { temporaryHp: { amount: character.supplies.fiendHp, fiend: true as const } }),
+    ...(character.supplies?.fiendResistance && { fiendResistance: character.supplies.fiendResistance }),
     ...(encumbrancePenalty(character) === 20 && { heavilyEncumbered: true as const }),
     passivePerception: passiveSkillScore(character, "perception"),
     battlefieldSaves: battlefieldSaves(character),
@@ -609,7 +613,7 @@ export function resolveNetEscape(state: CombatState, actor: Combatant, hero: Cha
     return { ok: false as const, error: "Cutting a net requires an available slashing weapon." };
   }
   const attack = rollD20(weapon.attackBonus + spellRollModifier(state, actor, rng),
-    combatAttackMode(actor, null, false, weapon.heavyDisadvantage ||
+    combatAttackMode(actor, null, false, weapon.heavyDisadvantage || underwaterDisadvantage(state, actor, weapon) ||
       loadDisadvantage(!actor.wildShape && actor.heavilyEncumbered, weapon.ability), 5, state), rng, undefined, hasHalflingLuck(hero.lineage));
   const damage = attackHits(attack, 10) ? Math.max(0, rollAttackDamage(weapon.damage, attack.natural === 20, rng,
     weapon.rerollWeaponDice).total + weapon.modifier) : 0;
@@ -1939,7 +1943,17 @@ export type ConcentrationCheck = {
 
 const rageResistance: ReadonlySet<DamageType> = new Set(["bludgeoning", "piercing", "slashing"]);
 
-function damageAfterResistance(target: Combatant, amount: number, damageType?: DamageType, state?: CombatState, nonmagicalWeapon = false) {
+/** Award once per resolved attack or spell, never for a creature already at zero. */
+export function darkOnesBlessing(before: CombatState, after: CombatState, hero: Character) {
+  if (hero.className !== "warlock" || !hero.supplies?.fiendPatron) return after;
+  const source = after.combatants.find(({ id }) => id === hero.id);
+  if (!source || source.wildShape || source.hp <= 0 || !after.combatants.some((victim) =>
+    victim.hp === 0 && !partySide(victim) && before.combatants.some(({ id, hp }) => id === victim.id && hp > 0))) return after;
+  const amount = Math.max(1, hero.level + abilityModifier(hero.abilities.cha));
+  return { ...after, combatants: after.combatants.map((actor) => actor === source ? grantTemporaryHp(actor, { amount, fiend: true }) : actor) };
+}
+
+function damageAfterResistance(target: Combatant, amount: number, damageType?: DamageType, state?: CombatState, nonmagicalWeapon?: boolean) {
   if (state && sphereAround(state, target)) return 0;
   const bound = state && activeWard(state, target, "warding_bond");
   const suppressed = antimagicAt(state, target.zoneId);
@@ -1959,7 +1973,8 @@ function damageAfterResistance(target: Combatant, amount: number, damageType?: D
       isConcentratingOn(caster, "protection_from_energy"));
     const fireShield = !suppressed && target.timedEffects?.some((effect) => effect.spell === "fire_shield" &&
       effect.shieldResistance === damageType && effect.expiresRound >= (state?.round ?? 0));
-    if (bound || petrified || emptyBodyResistance || protectedFromPoison || protectedFromEnergy || fireShield || (target.rage && rageResistance.has(damageType)) ||
+    const fiend = !target.wildShape && target.fiendResistance === damageType && nonmagicalWeapon !== false;
+    if (fiend || (damageType === "fire" && submerged(state, target)) || bound || petrified || emptyBodyResistance || protectedFromPoison || protectedFromEnergy || fireShield || (target.rage && rageResistance.has(damageType)) ||
         monster?.damageResistances?.includes(damageType) || (!target.wildShape && lineageResists(target.lineage, damageType)) ||
       (nonmagicalWeapon && state && rageResistance.has(damageType) && hasConcentrationWard(state, target, "stoneskin")) ||
       (nonmagicalWeapon && monster?.nonmagicalWeaponResistance &&
@@ -1975,7 +1990,7 @@ function damageAfterResistance(target: Combatant, amount: number, damageType?: D
 
 /** Resolve the damage and its concentration check together at the point of impact. */
 export function resolveCombatDamage(
-  target: Combatant, amount: number, critical = false, rng: Rng = defaultRng, damageType?: DamageType, state?: CombatState, nonmagicalWeapon = false,
+  target: Combatant, amount: number, critical = false, rng: Rng = defaultRng, damageType?: DamageType, state?: CombatState, nonmagicalWeapon?: boolean,
   extraDamage?: { amount: number; type: DamageType } | { amount: number; type: DamageType }[],
   mirrored = false, uncannyDodge = false,
 ) {
@@ -2726,10 +2741,12 @@ function allyThreatensTarget(state: CombatState, monster: Combatant, target: Com
 
 function monsterAttackMode(
   state: CombatState, monster: Combatant, stats: Monster, target: Combatant, ranged?: MonsterRangedAttack,
+  melee?: MonsterMeleeAttack,
 ): RollMode {
   const packTactics = stats.packTactics && allyThreatensTarget(state, monster, target);
   const distance = encounterEffectDistance(state, monster, target) ?? MELEE_REACH;
-   const disadvantaged = Boolean((ranged && (distance > ranged.range || rangedAttackThreatened(state, monster))) ||
+   const disadvantaged = Boolean(underwaterDisadvantage(state, monster, ranged ?? { name: melee?.meleeName ?? stats.meleeName ?? "" }) ||
+     (ranged && (distance > ranged.range || rangedAttackThreatened(state, monster))) ||
      diseaseAttackDisadvantage(monster, ranged ? "dex" : "str"));
   const reckless = stats.recklessAttack && !ranged && currentCombatant(state)?.id === monster.id;
   const frenzy = stats.bloodFrenzy && !ranged && target.hp < target.maxHp;
@@ -2746,7 +2763,7 @@ function rollMonsterAttack(
 ): D20Result {
   const stats: Monster = BESTIARY[kind];
   return rollD20((ranged ?? melee ?? stats).attackBonus + spellRollModifier(state, monster, rng),
-    monsterAttackMode(state, monster, stats, target, ranged), rng);
+    monsterAttackMode(state, monster, stats, target, ranged, melee), rng);
 }
 
 function canUseMonsterAttack(state: CombatState, monster: Combatant, target: Combatant, weapon: MonsterAttack): boolean {
@@ -3572,7 +3589,7 @@ function chooseMonsterAction(
   for (const { ranged, meleeOption } of weaponOptions) {
     const alternate = meleeOption === undefined ? undefined : stats.alternateMelee?.[meleeOption];
     const weapon = ranged ?? alternate ?? stats;
-    const range = ranged?.longRange ?? alternate?.meleeReach ?? stats.meleeReach ?? MELEE_REACH;
+    const range = ranged ? weaponDistanceLimit(state, monster, ranged) : alternate?.meleeReach ?? stats.meleeReach ?? MELEE_REACH;
     const swings = ranged ? (stats.rangedAttacks ?? 1) - attacksUsed : sequence ? 1
       : (state.turn?.monsterAttackLimit ?? meleeAttackCount(stats, monster)) - attacksUsed;
     const following = !ranged && sequence ? sequence.slice(1).map((index) => stats.alternateMelee?.[index] ?? stats) : [];
@@ -3587,7 +3604,7 @@ function chooseMonsterAction(
         if (distance <= (preferred?.meleeReach ?? stats.meleeReach ?? MELEE_REACH) &&
           canUseMonsterAttack(state, monster, target, preferred ?? stats)) continue;
       }
-      const mode = monsterAttackMode(state, monster, stats, target, ranged);
+      const mode = monsterAttackMode(state, monster, stats, target, ranged, alternate);
       const ac = combatArmorClass(state, target, monster);
       const scoreWeapon = (option: MonsterAttack) => {
         const chance = d20SuccessChance(ac - option.attackBonus, mode, true);

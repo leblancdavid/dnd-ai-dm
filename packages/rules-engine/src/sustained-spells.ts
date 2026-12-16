@@ -13,7 +13,7 @@ import { monsterStats } from "./bestiary";
 import { hasFeyAncestry, hasHalflingLuck } from "./lineages";
 import { breakInvisibility, hasTimedCombatEffect, reconcileSpellConditions } from "./spell-conditions";
 import {
-  characterSpells, hasVerbalComponent, maxSpellLevelFor, mysticArcanumStatus, SPELLS, spellAttackBonus, spellDamageExpression,
+  canCastInForm, characterSpells, hasVerbalComponent, maxSpellLevelFor, mysticArcanumStatus, SPELLS, spellAttackBonus, spellDamageExpression,
   spellDamageRoll, spellSaveDC, spendMysticArcanum, spendSpellSlot,
 } from "./spells";
 import { revealCombatant } from "./stealth";
@@ -140,8 +140,8 @@ export function resolveSustainedSpell(state: CombatState, caster: Character, inp
   const casting = step === "cast";
   const active = activeSustainedSpell(state, actor);
   const blink = hasTimedCombatEffect(actor, "blink");
-  if ((casting && (!characterSpells(caster).some((candidate) => candidate.key === key) || actor.rage || actor.wildShape ||
-    (hasVerbalComponent(spell) && isSilenced(state, actor)))) ||
+  if ((casting && (!characterSpells(caster).some((candidate) => candidate.key === key) || actor.rage || !canCastInForm(caster, actor.wildShape, spell) ||
+    (hasVerbalComponent(spell, caster) && isSilenced(state, actor)))) ||
     (!casting && (key === "blink" ? !blink || step !== "dismiss" : active?.spell !== key || step === "dismiss"))) {
     return fail("Choose an available spell to cast or an active spell to use.");
   }

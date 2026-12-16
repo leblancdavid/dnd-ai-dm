@@ -50,6 +50,7 @@ import {
   RequestDecisionSchema,
   SKILL_LABELS,
   SkillCheckSchema,
+  ToolProficiencySchema,
   type Ability,
   type Campaign,
   type CampaignDifficulty,
@@ -141,6 +142,9 @@ import {
   clearCombatConditions,
   combatConditions,
   grantTemporaryHp,
+  darkOnesBlessing,
+  bookRituals,
+  canCastInForm,
   isUndeadOrConstruct,
   monsterStats,
   canTakeCombatAction,
@@ -156,6 +160,7 @@ import {
   combatTurn,
   encounterCoverBonus,
   encounterEffectDistance,
+  underwaterDisadvantage, weaponDistanceLimit,
   encounterLayout,
   encounterBudget,
   parseDice,
@@ -212,6 +217,8 @@ import {
   spellRollModifier,
   CLASS_PRESETS,
   abilityModifier,
+  characterTraining,
+  untrainedCheckBonus,
   isConcentratingOn,
   sneakAttackDice,
   divineSmiteDice,
@@ -302,6 +309,8 @@ export interface ToolContext {
   unavailableForInitiative?(heroId: string): boolean;
   planarAction?(action: PlanarAction, caster?: Character, rng?: Rng): ReturnType<typeof resolvePlanarAction>;
   activeNightmares?(): { id: string; heroId: string }[];
+  campaignMinute?(): number;
+  finishLongRest?(heroes: Character[]): string | undefined;
   recoveryAction?(action: RecoveryAction, caster?: Character, rng?: Rng): ReturnType<typeof resolveRecoveryAction>;
   enhancement?(hero: Character, ability: Ability): boolean | undefined;
   absorbEndurance?(hero: Character, damage: number): number;
@@ -494,7 +503,7 @@ export function buildTools(
       if (pendingCombatReaction(combat) ||
         (combat.turn?.pendingAttack && combat.turn.pendingAttack.id !== options?.spellAttack?.damageId)) return null;
       const { target: damaged, ...effects } = impact?.harm === undefined
-         ? resolveCombatDamage(target, amount, critical, ctx.rng, damageType, combat, false,
+         ? resolveCombatDamage(target, amount, critical, ctx.rng, damageType, combat, undefined,
             amount > 0 && impact?.spellSourceId ? curseSpellDamage(target, impact.spellSourceId, critical, ctx.rng ?? Math.random) : undefined,
             false, impact?.uncannyDodge)
         : resolveHarm(combat, target, amount, impact.harm, ctx.rng);
@@ -520,7 +529,8 @@ export function buildTools(
     if (!character) return null;
       const immune = (damageType === "psychic" || damageType === "poison") && ctx.heroWards?.().some(({ heroId, spell }) =>
         heroId === targetId && (damageType === "psychic" ? spell === "mind_blank" : spell === "heroes_feast"));
-      const damage = immune ? 0 : damageType && lineageResists(character.lineage, damageType) ? Math.floor(amount / 2) : amount;
+      const resisted = damageType && (lineageResists(character.lineage, damageType) || character.supplies?.fiendResistance === damageType);
+      const damage = immune ? 0 : resisted ? Math.floor(amount / 2) : amount;
       const absorbed = character.hp > 0 ? ctx.absorbEndurance?.(character, damage) ?? 0 : 0;
       let wounded = damageHero(character, damage - absorbed, critical);
     const disintegrated = Boolean(impact?.disintegrates && character.hp > 0 && wounded.hp === 0);
@@ -678,6 +688,31 @@ export function buildTools(
         if (character.supplies?.contactMadness) return fail("This hero cannot act until Contact Other Plane's madness ends.");
         const enhanced = !ctx.combat?.active && ctx.enhancement?.(character, SKILL_ABILITY[check.skill]);
         return resolveSkillCheck(character, check, ctx.difficulty, findCombatant(character.id), foresight, stealthWard, ctx.glibness?.(character), enhanced);
+      },
+    }),
+
+    tool_check: tool({
+      description: "Resolve an exploration ability check using a tool available in the scene. Confirm access first. Do not also roll a skill.",
+      inputSchema: z.object({
+        characterId: z.string().optional(), tool: ToolProficiencySchema, ability: AbilityEnum,
+        dc: z.number().int().min(1).max(30), reason: z.string().trim().min(1).max(200),
+        available: z.literal(true), advantage: z.boolean().optional(), disadvantage: z.boolean().optional(),
+      }),
+      execute: async ({ characterId, tool, ability, dc: baseDc, reason, advantage, disadvantage }) => {
+        const hero = checkCharacter(characterId);
+        if (ctx.combat?.active || !hero?.hp || hero.supplies?.contactMadness) return fail("Choose a conscious hero outside combat.");
+        const proficient = characterTraining(hero).tools.includes(tool);
+        const modifier = abilityModifier(hero.abilities[ability]) - (hero.supplies?.resurrectionPenalty ?? 0) +
+          (proficient ? hero.proficiencyBonus : untrainedCheckBonus(hero, ability));
+        const favored = advantage || ctx.enhancement?.(hero, ability) ||
+          ctx.heroWards?.().some(({ heroId, spell }) => heroId === hero.id && spell === "foresight");
+        const mode = combatCheckMode(null, ability, favored, disadvantage || loadDisadvantage(encumbrancePenalty(hero) === 20, ability));
+        const minimumFace = ability === "cha" && ctx.glibness?.(hero) ? 15 :
+          proficient && hero.className === "rogue" && hero.level >= 11 ? 10 : undefined;
+        const dc = heroDifficultyClass(baseDc, ctx.difficulty);
+        const check = abilityCheck({ modifier, dc, mode, minimumFace, lucky: hasHalflingLuck(hero.lineage), rng: ctx.rng });
+        return ok(`${hero.name} — ${ABILITY_LABELS[ability]} (${tool}) for ${reason}: ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
+          { check, modifier, proficient });
       },
     }),
 
@@ -1080,7 +1115,7 @@ export function buildTools(
           return fail("That opponent is not eligible for a melee opportunity attack.");
         }
         const range = weapon.range ?? weapon.reach ?? 5;
-        if (distance !== null && distance > (weapon.longRange ?? range)) {
+        if (distance !== null && distance > weaponDistanceLimit(combat, attacker, weapon)) {
           return fail(`${target.name} is out of range for ${weapon.name}.`);
         }
         const longRange = distance !== null && distance > range;
@@ -1093,7 +1128,8 @@ export function buildTools(
         const hasAdvantage = advantage || downedHero || (strengthMelee && attacking.reckless);
         const threatened = Boolean(weapon.range && rangedAttackThreatened(combat, attacker));
          const mode = combatAttackMode(attacker, target, hasAdvantage,
-           longRange || weapon.heavyDisadvantage || threatened || Boolean(weapon.closeDisadvantage && (distance ?? 5) <= 5) ||
+           longRange || weapon.heavyDisadvantage || threatened || underwaterDisadvantage(combat, attacker, weapon) ||
+           Boolean(weapon.closeDisadvantage && (distance ?? 5) <= 5) ||
            loadDisadvantage(!attacker.wildShape && attacker.heavilyEncumbered, weapon.ability) ||
            Boolean(diseaseAttackDisadvantage(attacker, weapon.ability)), distance ?? (weapon.range ?? 5), combat);
         const modifier = weapon.modifier + (strengthMelee && attacking.rage ? rageDamage(character.level) : 0);
@@ -1287,7 +1323,7 @@ export function buildTools(
         };
         if (monk) ctx.saveCharacter(monk);
         if (smiting?.ok) ctx.saveCharacter(smiting.character);
-         ctx.saveCombat(offerDamage(nextCombat, attacker.id, [{ targetId, damage: appliedDamage }]));
+         ctx.saveCombat(offerDamage(darkOnesBlessing(combat, nextCombat, character), attacker.id, [{ targetId, damage: appliedDamage }]));
 
         const inspirationNote = inspiration ? ` (includes ${inspiration.total} from Bardic Inspiration)` : "";
          const bonuses = [
@@ -1755,7 +1791,7 @@ export function buildTools(
           return fail(energyType ? `${spell.name} does not choose an energy type.` : "Choose an energy type for Protection from Energy.");
         }
         if (spell.castingTime === "reaction") return fail(`${spell.name} must be cast through its reaction prompt.`);
-        const known = characterSpells(character);
+        const known = [...characterSpells(character), ...(!ctx.combat?.active && explorationSpell?.ritual ? bookRituals(character) : [])];
           if (!released && !known.some((candidate) => candidate.key === castKey)) {
           return fail(
             known.length
@@ -1909,11 +1945,11 @@ export function buildTools(
             }
              if (!released && combatConditions(current).includes("feebleminded")) return fail("Feeblemind prevents spellcasting.");
              if (!released && antimagicAt(combat, current.zoneId)) return fail("Antimagic Field prevents spellcasting here.");
-             if (!released && isSilenced(combat, current) && hasVerbalComponent(castSpell)) {
+             if (!released && isSilenced(combat, current) && hasVerbalComponent(castSpell, character)) {
              return fail(`${spell.name} has a verbal component and cannot be cast inside Silence.`);
            }
           if (current.rage) return fail("A raging character cannot cast spells.");
-           if (!released && current.wildShape) return fail("Revert from Wild Shape before casting a spell.");
+           if (!released && !canCastInForm(character, current.wildShape, castSpell)) return fail("Revert from Wild Shape before casting this spell.");
           const turn = combatTurn(combat);
           const pending = turn.pendingAttack;
           const damageId = options?.spellAttack?.damageId;
@@ -2060,7 +2096,7 @@ export function buildTools(
                       (hostile && !["heal", "restore", "revive", "stabilize"].includes(spell.resolution)) ||
                      (zoneSpell && Boolean(spell.damage || spell.condition || spell.areaEffect?.spell === "wall_of_fire")));
                    const visibleActor = breakInvisibility(harmful ? breakSanctuary(actor) : actor, newInvisibility);
-                  const revealed = hasVerbalComponent(spell) || spell.resolution === "attack" ? revealCombatant(visibleActor) : visibleActor;
+                  const revealed = hasVerbalComponent(spell, character) || spell.resolution === "attack" ? revealCombatant(visibleActor) : visibleActor;
                  const defender = target && combat ? combat.combatants.find(({ id }) => id === target) : undefined;
                  if (spell.resolution !== "attack" || holdingFlame || options?.counteredCast === "interrupted") return revealed;
                 const attacked = combat && defender ? consumeTrueStrike(combat, revealed, defender) : revealed;
@@ -2073,7 +2109,7 @@ export function buildTools(
              }
               const shouldAdvance = currentCombatant(visible)?.hp === 0 &&
                 (!released || (combat && (currentCombatant(combat)?.hp ?? 0) > 0));
-             const offered = offerDamage(reconcileSpellConditions(visible), character.id, damageHits,
+             const offered = offerDamage(reconcileSpellConditions(combat ? darkOnesBlessing(combat, visible, character) : visible), character.id, damageHits,
                shouldAdvance ? { kind: "advance" } : undefined);
              const resolved = shouldAdvance && !pendingCombatReaction(offered) ? advanceTurn(offered, ctx.rng).state : offered;
              ctx.saveCombat(settleStoppedTime(combat, resolved));
@@ -2951,7 +2987,7 @@ export function buildTools(
 
     long_rest: tool({
       description:
-        "Complete a long rest between combats: heroes who start it with at least 1 HP recover their HP, spell slots, and up to half their total Hit Dice (minimum one).",
+        "Advance 8 hours for a long rest between combats. Once per 24 hours, heroes starting with at least 1 HP recover HP, slots, and up to half their total Hit Dice (minimum one).",
       inputSchema: z.object({
         reason: z.string().optional().describe("Where or how the party rests."),
       }),
@@ -2960,8 +2996,14 @@ export function buildTools(
           return fail("Finish the current combat before taking a long rest.");
         }
         if (ctx.party.some(isDying)) return fail("Resolve any dying heroes before the party rests.");
-        const resting = ctx.party.filter(({ hp }) => hp > 0);
-        if (!resting.length) return fail("No hero has enough HP to benefit from a long rest.");
+        const endMinute = (ctx.campaignMinute?.() ?? 0) + 480;
+        if (!Number.isSafeInteger(endMinute)) return fail("Campaign time limit reached.");
+        const healthy = ctx.party.filter(({ hp }) => hp > 0);
+        if (!healthy.length) return fail("No hero has enough HP to benefit from a long rest.");
+        const resting = healthy.filter(({ supplies }) => supplies?.lastLongRestMinute === undefined ||
+          endMinute - supplies.lastLongRestMinute >= 1440);
+        if (!resting.length) return fail("Heroes can benefit from only one long rest in 24 hours.");
+        const finished: Character[] = [];
          const lines: string[] = [];
          const nightmares = ctx.activeNightmares?.() ?? [];
          const recovered: string[] = [];
@@ -2974,12 +3016,17 @@ export function buildTools(
              continue;
            }
            const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
-           ctx.saveCharacter(rested);
+           const supplies = characterSupplies(rested);
+           finished.push({ ...rested, supplies: { ...supplies, lastLongRestMinute: endMinute, revision: characterSupplies(character).revision + 1 } });
            recovered.push(character.id);
            lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
          }
+         if (ctx.finishLongRest) {
+           const error = ctx.finishLongRest(finished);
+           if (error) return fail(error);
+         } else for (const hero of finished) ctx.saveCharacter(hero);
          return ok(
-           `Long rest${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. ${nightmares.length
+           `Long rest (8 hours)${reason ? ` — ${reason}` : ""}: ${lines.join("; ")}. ${nightmares.length
              ? "Heroes who completed the rest recover spell slots, eligible Hit Dice, and class resources."
              : "Spell slots, eligible Hit Dice, and class resources restored."}`,
            { characterIds: recovered },

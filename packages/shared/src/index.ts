@@ -296,7 +296,26 @@ export const LifeStateSchema = z.discriminatedUnion("status", [
 ]);
 export type LifeState = z.infer<typeof LifeStateSchema>;
 
+export const LanguageSchema = z.enum(["Common", "Dwarvish", "Elvish", "Giant", "Gnomish", "Goblin", "Halfling", "Orc",
+  "Abyssal", "Celestial", "Draconic", "Deep Speech", "Infernal", "Primordial", "Sylvan", "Undercommon"]);
+export const ToolProficiencySchema = z.enum(["Alchemist’s supplies", "Brewer’s supplies", "Calligrapher’s supplies",
+  "Carpenter’s tools", "Cartographer’s tools", "Cobbler’s tools", "Cook’s utensils", "Glassblower’s tools",
+  "Jeweler’s tools", "Leatherworker’s tools", "Mason’s tools", "Painter’s supplies", "Potter’s tools", "Smith’s tools",
+  "Tinker’s tools", "Weaver’s tools", "Woodcarver’s tools", "Disguise kit", "Forgery kit", "Herbalism kit",
+  "Navigator’s tools", "Poisoner’s kit", "Thieves’ tools", "Dice set", "Playing card set", "Bagpipes", "Drum",
+  "Dulcimer", "Flute", "Lute", "Lyre", "Horn", "Pan flute", "Shawm", "Viol", "Land vehicles", "Water vehicles"]);
+export const BackgroundSchema = z.object({
+  name: z.enum(["Acolyte", "Custom"]),
+  skills: z.tuple([SkillSchema, SkillSchema]),
+  training: z.tuple([LanguageSchema.or(ToolProficiencySchema), LanguageSchema.or(ToolProficiencySchema)]),
+}).refine(({ name, skills, training }) => skills[0] !== skills[1] && training[0] !== training[1] &&
+  (name === "Custom" || training.every((choice) => LanguageSchema.safeParse(choice).success)));
+export type Background = z.infer<typeof BackgroundSchema>;
+
 export const CharacterSuppliesSchema = z.object({
+  background: BackgroundSchema.optional(),
+  ancestryTraining: LanguageSchema.or(ToolProficiencySchema).optional(),
+  classTools: z.array(ToolProficiencySchema).min(1).max(3).optional(),
   contactMadness: z.literal(true).optional(),
   heroesFeast: z.object({ extraHp: z.number().int().min(2).max(20), untilMinute: z.number().int().positive().safe() }).optional(),
   resurrectionPenalty: z.number().int().min(1).max(4).optional(),
@@ -324,6 +343,14 @@ export const CharacterSuppliesSchema = z.object({
   arcaneRecoverySpent: z.boolean().optional(),
   eldritchMasterSpent: z.boolean().optional(),
   arcanumSpent: z.array(z.number().int().min(6).max(9)).max(4).optional(),
+  arcana: z.array(SpellKeySchema).max(4).optional(),
+  learnedAtLevel: z.number().int().min(1).max(20).optional(),
+  spellbook: z.array(SpellKeySchema).max(44).optional(),
+  fiendPatron: z.literal(true).optional(),
+  fiendHp: z.number().int().positive().max(30).optional(),
+  lastLongRestMinute: z.number().int().nonnegative().safe().optional(),
+  fiendResistance: DamageTypeSchema.optional(),
+  resistanceChosen: z.literal(true).optional(),
   breathWeaponSpent: z.literal(true).optional(),
   relentlessEnduranceSpent: z.literal(true).optional(),
   equipment: EquipmentSchema.optional(),
@@ -341,6 +368,12 @@ const GripSchema = z.object({
   kind: z.literal("change-grip"), revision: CharacterSuppliesSchema.shape.revision, twoHanded: z.boolean(),
 });
 export const UseSuppliesSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("ancestry-training"), revision: CharacterSuppliesSchema.shape.revision, choice: LanguageSchema.or(ToolProficiencySchema) }),
+  z.object({ kind: z.literal("class-tool"), revision: CharacterSuppliesSchema.shape.revision, choice: ToolProficiencySchema }),
+  z.object({ kind: z.literal("background"), revision: CharacterSuppliesSchema.shape.revision, background: BackgroundSchema }),
+  z.object({ kind: z.literal("choose-arcanum"), revision: CharacterSuppliesSchema.shape.revision, spell: SpellKeySchema }),
+  z.object({ kind: z.literal("fiend-patron"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("fiend-resistance"), revision: CharacterSuppliesSchema.shape.revision, damageType: DamageTypeSchema }),
   z.object({ kind: z.literal("recover-ammunition"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("trade"), revision: CharacterSuppliesSchema.shape.revision,
     operation: z.enum(["buy", "sell"]), item: z.string().min(1).max(120), quantity: z.number().int().min(1).max(9999) }),
@@ -980,6 +1013,7 @@ export const MinorIllusionEffectSchema = MinorIllusionInputSchema.extend({
 });
 
 export const TemporaryHitPointsSchema = z.object({
+  fiend: z.literal(true).optional(),
   amount: z.number().int().positive(),
   expiresRound: roundNumber.optional(),
   concentrationId: z.string().min(1).max(200).optional(),
@@ -1046,7 +1080,17 @@ export const KiStunSchema = z.object({
   expiresRound: roundNumber,
 });
 
-export const WildShapeFormSchema = z.enum(["boar", "wolf", "black_bear", "crocodile", "brown_bear", "giant_eagle"]);
+// Individual SRD beasts through CR 1 with an attack profile (excludes frog and sea horse).
+export const WildShapeFormSchema = z.enum([
+  "ape", "axe_beak", "baboon", "badger", "bat", "black_bear", "blood_hawk", "boar", "brown_bear",
+  "camel", "cat", "constrictor_snake", "crab", "crocodile", "deer", "dire_wolf", "draft_horse", "eagle", "elk",
+  "flying_snake", "giant_badger", "giant_bat", "giant_centipede", "giant_crab", "giant_eagle", "giant_fire_beetle",
+  "giant_frog", "giant_goat", "giant_hyena", "giant_lizard", "giant_octopus", "giant_owl", "giant_poisonous_snake",
+  "giant_rat", "giant_rat_diseased", "giant_sea_horse", "giant_spider", "giant_toad", "giant_vulture", "giant_wasp",
+  "giant_weasel", "giant_wolf_spider", "goat", "hawk", "hyena", "jackal", "lion", "lizard", "mastiff", "mule",
+  "octopus", "owl", "panther", "poisonous_snake", "pony", "quipper", "rat", "raven", "reef_shark", "riding_horse",
+  "scorpion", "spider", "stirge", "tiger", "vulture", "warhorse", "weasel", "wolf",
+]);
 export type WildShapeForm = z.infer<typeof WildShapeFormSchema>;
 
 export const BattlefieldSavesSchema = z.object({ dex: z.number().int(), con: z.number().int(), wis: z.number().int() });
@@ -1101,6 +1145,7 @@ export interface Combatant {
   thrownOffhand?: true;
   net?: { sourceId: string; hp: number };
   heavilyEncumbered?: true;
+  fiendResistance?: DamageType;
   size?: "Tiny" | "Small" | "Medium" | "Large" | "Huge" | "Gargantuan";
   /** Observable reach used when previewing movement for players. */
   meleeReaches?: number[];
@@ -1838,6 +1883,7 @@ export const ChooseExpertiseSchema = z.object({
 export type ChooseExpertiseInput = z.infer<typeof ChooseExpertiseSchema>;
 
 export const PrepareSpellsSchema = z.object({
+  additions: z.array(SpellKeySchema).max(44).optional(),
   spells: z.array(SpellKeySchema).max(30),
   cantrips: z.array(SpellKeySchema).min(1).max(6).optional(),
 });

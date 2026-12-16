@@ -33,6 +33,8 @@ import {
   gearName,
   isMonsterKey,
   characterSpells,
+  bookRituals,
+  characterTraining,
   characterWeapon,
   passiveSkillScore,
   pendingAbilityIncreases,
@@ -63,6 +65,8 @@ function characterSheet(character: Character, players: Player[]): string {
   ).join(" · ");
 
   const spells = characterSpells(character);
+  const rituals = bookRituals(character);
+  const training = characterTraining(character);
   const preparedCap = prepareCapFor(character);
   const slots = spellSlotCapacity(character);
   const sorcery = sorceryPointLimit(character);
@@ -84,6 +88,7 @@ function characterSheet(character: Character, players: Player[]): string {
             ? `prepared ${spells.filter((spell) => spell.level > 0 && !mysticArcanumStatus(character, spell)).length}/${preparedCap}`
             : "",
           sorcery > 0 ? `sorcery points ${sorceryPointsRemaining(character)}/${sorcery}` : "",
+          rituals.length ? `spellbook (ritual only): ${rituals.map(({ name }) => name).join(", ")}` : "",
           `spells ${spells
             .map((spell) => {
               const arcanum = mysticArcanumStatus(character, spell);
@@ -126,6 +131,9 @@ function characterSheet(character: Character, players: Player[]): string {
     }`,
     passives,
     ...lineageTraitNotes(character.lineage),
+    `Languages: ${training.languages.join(", ")}. Tool proficiencies: ${training.tools.join(", ") || "none"}.`,
+    ...(character.supplies?.background ? [`Background: ${character.supplies.background.name}${
+      character.supplies.background.name === "Acolyte" ? " (Shelter of the Faithful at friendly temples; adjudicate aid)" : ""}.`] : []),
     combatClassFeatures(character).purityOfBody ? "Purity of Body: immune to disease and poison." : "",
     character.className === "ranger" && character.level >= 8
       ? "Land’s Stride: moves through nonmagical difficult terrain without extra movement, takes no damage from nonmagical plants with thorns or similar hazards, and has advantage on saves against magically created or manipulated plants that impede movement."
@@ -235,7 +243,7 @@ export function buildSystemPrompt(args: {
   // Include current effects even if the caster changed their prepared list.
   const spells = new Set(args.activeSpells);
   if (args.castingAvailable !== false) {
-    for (const hero of party) for (const { key } of characterSpells(hero)) spells.add(key);
+    for (const hero of party) for (const { key } of [...characterSpells(hero), ...bookRituals(hero)]) spells.add(key);
   }
   const inCombat = !!combat?.active;
   const uses = (...keys: (keyof typeof SPELLS)[]) =>
@@ -324,6 +332,7 @@ ${monsterKeys}
 - When request_skill_check is available, use it for a player's exploration skill check. Pass the acting character ID, the most fitting skill, a short reason safe to announce to the group, and a base DC (10 easy, 15 medium, 20 hard). The table announces the check aloud as part of the narration. Stop and wait for the result before narrating success or failure. When that tool is unavailable, use ability_check for immediate skill resolution.
 - saving_throw rolls a d20 save for the acting hero against a DC (traps, hazards, monster effects). Use cast_spell instead when resolving a spell that forces a save.
 - For skill checks and saving_throw, give the base DC. The rules engine applies the campaign difficulty and reports the final DC.
+- For exploration tasks using available tools, use tool_check with the relevant ability and tool. Confirm access in the fiction first. Proficiency alone does not supply equipment.
 - attack is for the current hero only and requires valid combatant IDs. Use IDs exactly as listed in the combat state.
 - Use the engine's recorded Hide and Search results. A creature that hasn't found a hidden opponent cannot act as if it knows where that opponent is.
 - Only mark a creature surprised in start_combat when the scene establishes it did not notice a threat (use Stealth against passive Perception if needed). Surprise is tracked per creature. The engine skips its first turn and suppresses its reactions until then.
@@ -413,7 +422,7 @@ ${uses("prayer_of_healing", "revivify", "raise_dead", "resurrection", "true_resu
 - When a random event calls for possible combat, use roll_random_encounter with monsters plausible in that location. The tool picks a roster for that scene without starting combat. Give heroes a chance to respond if the fiction allows it, then use the returned roster if a fight starts. For noncombat events, use the established hazards and checks; give larger groups parallel tasks when it fits the scene.
 - Victory logs include any rolled encounter treasure. Describe a plausible form for that value if the heroes recover it. Keep prepared quest rewards and their earning conditions separate, and do not roll incidental battle loot again.
 - next_turn is a host-directed control. It resolves the current hero's death save when one is due.
-- long_rest restores HP and slots only for heroes who start a rest with at least 1 HP. Resolve any dying heroes before attempting to rest.
+- long_rest advances the clock by eight hours. Do not advance time separately. Heroes need at least 1 HP at the start and can benefit once per 24 hours. Resolve any dying heroes first.
 - If a weapon attack is waiting for Bardic Inspiration, leave the attack unresolved. The player decides whether to spend the die before the engine determines the outcome. Do not narrate a hit, a miss, or damage while the roll is pending.
 - award_xp grants experience to one hero or the whole party and recomputes levels automatically. Use it after a fight or milestone, never during combat.
 - roll_dice is for outcomes the other tools do not cover, such as whether an event occurs and environmental effects.

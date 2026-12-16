@@ -36,13 +36,15 @@ export function reincarnateHero(target: Character, lineage: Lineage): Character 
   const abilities = { ...target.abilities };
   for (const ability of ABILITIES) abilities[ability] = Math.max(1, Math.min(20, abilities[ability] + bonus(lineage, ability) - bonus(old, ability)));
   const lostSkills = lineageSkillChoices(old);
-  const skills = [...new Set([...target.skills.filter((skill) => !lostSkills.includes(skill)), ...lineageSkillChoices(lineage)])];
+  const skills = [...new Set([...target.skills.filter((skill) => !lostSkills.includes(skill)), ...lineageSkillChoices(lineage),
+    ...(target.supplies?.background?.skills ?? [])])];
   const preset = CLASS_PRESETS[target.className];
   const maxHp = Math.max(1, target.maxHp + maxHpFor(preset, abilities, target.level, target.feats, lineage) -
     maxHpFor(preset, target.abilities, target.level, target.feats, old));
   const supplies = characterSupplies(target);
   const reborn = { ...target, lineage, ancestry: LINEAGES[lineage.key].name, abilities, skills, maxHp, hp: maxHp,
     expertise: target.expertise?.filter((skill) => skills.includes(skill)),
-    supplies: { ...supplies, revision: supplies.revision + 1, breathWeaponSpent: undefined, relentlessEnduranceSpent: undefined } };
+    supplies: { ...supplies, revision: supplies.revision + 1, ancestryTraining: undefined,
+      breathWeaponSpent: undefined, relentlessEnduranceSpent: undefined } };
   return { ...reborn, ac: characterArmorClass(reborn) };
 }

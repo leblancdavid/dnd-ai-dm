@@ -1,7 +1,7 @@
 import type { Combatant, CombatState } from "@dnd/shared";
 import { isUndeadOrConstruct, type Monster } from "./bestiary";
 import { spellAreaOrigins } from "./combat";
-import { canSeeCombatant, encounterEffectDistance, hasClearPath, isHiddenFrom, isSilenced } from "./encounter-layout";
+import { canLocateCombatant, canSeeCombatant, encounterEffectDistance, hasClearPath, isSilenced } from "./encounter-layout";
 import { SPELLS, hasVerbalComponent, spellRangeFeet, spellUsesZones, type Spell } from "./spells";
 
 export interface MonsterSpellChoice {
@@ -53,7 +53,7 @@ export function monsterSpellOptions(
     if (range === null) continue;
     const reachable = (target: Combatant) => hasClearPath(state, caster, target) &&
       (encounterEffectDistance(state, caster, target) ?? 0) <= range &&
-      (spell.requiresSight ? canSeeCombatant(state, caster, target) : !isHiddenFrom(target, caster));
+      (spell.requiresSight ? canSeeCombatant(state, caster, target) : canLocateCombatant(state, caster, target));
 
     if (key === "shield_of_faith" && !caster.concentration) {
       options.push({ spell, target: caster, slotLevel });

@@ -3,6 +3,7 @@ import type { BattlefieldMagic, Character, CombatActionInput, Combatant, CombatS
 import {
   activeArcaneHand, battlefieldSpellZones, canTargetCombatant, characterSpells, characterWeapon, combatSpellSlotLevels, combatTurn,
   encounterEffectDistance, isCombatTarget, spendBonusAction, spendCombatAction, spendWeaponAttack, SPELLS,
+  weaponDistanceLimit,
 } from "@dnd/rules-engine";
 
 export default function BattlefieldMagicControl({ actor, character, combat, category, canCast, disabled, onAction }: {
@@ -34,7 +35,7 @@ export default function BattlefieldMagicControl({ actor, character, combat, cate
     if (weapon.alwaysThrown) return null;
     const targets = combat.combatants.filter((owner) => {
       const object = activeArcaneHand(owner);
-      return object && (encounterEffectDistance(combat, actor, { zoneId: object.zoneId }) ?? Infinity) <= (weapon.longRange ?? weapon.range ?? weapon.reach ?? 5);
+      return object && (encounterEffectDistance(combat, actor, { zoneId: object.zoneId }) ?? Infinity) <= weaponDistanceLimit(combat, actor, weapon);
     });
     return targets.length > 0 && <fieldset disabled={disabled || !spendWeaponAttack(turn, character).ok} className="combat-action-fields">
       <legend>Arcane hands</legend>

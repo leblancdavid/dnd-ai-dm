@@ -205,11 +205,12 @@ export function characterWeapon(
   thrown = false,
 ) {
   const form = wildShapeStats(actor);
-  const naturalDamage = form && parseDice(form.damage);
+  const naturalDamage = form && (form.damage === "1" ? { count: 1, sides: 1, modifier: 0 } : parseDice(form.damage));
   if (form && naturalDamage) {
     const weapon: WeaponPreset = {
       name: form.meleeName ?? "Natural Attack", damage: `${naturalDamage.count}d${naturalDamage.sides}`,
-      damageType: form.damageType, ability: "str",
+      damageType: form.damageType, ability: "str", reach: form.meleeReach,
+      ...(form.damage === "1" && { fixedDamage: 1 }),
     };
     return { ...weapon, modifier: naturalDamage.modifier, attackBonus: form.attackBonus - (character.supplies?.resurrectionPenalty ?? 0),
       magical: false, heavyDisadvantage: false, rerollWeaponDice: false };

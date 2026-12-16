@@ -1,10 +1,12 @@
 import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
 import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
-import { restoreSpellSlots, spellSlotsFor } from "./spells";
+import { arcanumOptions, mysticArcanumSpells, restoreSpellSlots, SPELLS, spellSlotsFor } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
 import { recoverableAmmunition, trade } from "./market";
+import { ancestryTrainingOptions, characterTraining, classToolOptions } from "./skills";
+import { BackgroundSchema, ItemInventorySchema } from "@dnd/shared";
 import { HEALERS_KIT, HEALING_POTIONS, healingPotionKey, remainingKitUses, TRACKED_ITEMS, type CharacterSupplies } from "@dnd/shared";
 
 function recoverAmmunition(character: Character, supplies: CharacterSupplies) {
@@ -19,6 +21,38 @@ function recoverAmmunition(character: Character, supplies: CharacterSupplies) {
     }
     return { ok: true as const, target: { ...character, supplies: { ...supplies, revision: supplies.revision + 1, inventory, fired: undefined } }, roll: null,
       action: `searches for one minute and recovers ${recovered.map(({ name, quantity }) => `${quantity} × ${name}`).join(", ")}` };
+}
+
+function chooseBackground(character: Character, next: CharacterSupplies, background: NonNullable<CharacterSupplies["background"]>) {
+    if (next.background || !BackgroundSchema.safeParse(background).success) {
+      return { ok: false as const, error: "Choose a background once, with distinct proficiencies." };
+    }
+    const { languages, tools } = characterTraining(character);
+    const skills = [...character.skills, ...background.skills];
+    if (background.skills.some((skill) => character.skills.includes(skill)) ||
+      background.training.some((choice) => languages.includes(choice) || tools.includes(choice))) {
+      return { ok: false as const, error: "Choose new skills, languages or tools." };
+    }
+    if (background.name === "Acolyte") {
+      if (!skills.includes("insight") || !skills.includes("religion")) {
+        return { ok: false as const, error: "Acolytes need Insight and Religion. Replace only proficiencies you already have." };
+      }
+      const items = [...(next.inventory ?? [])];
+      for (const key of ["amulet", "book", "block-of-incense", "vestments", "clothes-common", "pouch"]) {
+        const item = `equipment:${key}`;
+        const index = items.findIndex((entry) => entry.item === item);
+        const quantity = (items[index]?.quantity ?? 0) + (key === "block-of-incense" ? 5 : 1);
+        items[index < 0 ? items.length : index] = { item, quantity };
+      }
+      const inventory = ItemInventorySchema.safeParse(items);
+      const copper = (next.copper ?? 0) + 1500;
+      if (!inventory.success || !Number.isSafeInteger(copper)) return { ok: false as const, error: "Make room for the background equipment." };
+      next.inventory = inventory.data;
+      next.copper = copper;
+    }
+    next.background = background;
+    return { ok: true as const, target: { ...character, skills, supplies: next }, roll: null,
+      action: `chooses the ${background.name} background` };
 }
 
 export function spendHealingPotion(supplies: CharacterSupplies, tier?: keyof typeof HEALING_POTIONS, rng: Rng = defaultRng) {
@@ -64,6 +98,44 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (input.kind === "trade") return trade(character, input);
   if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
+  if (input.kind === "background") return chooseBackground(character, next, input.background);
+  if (input.kind === "ancestry-training" || input.kind === "class-tool") {
+    if (input.kind === "ancestry-training") {
+      if (!ancestryTrainingOptions(character).some((option) => option === input.choice)) {
+        return { ok: false as const, error: "Choose an available ancestry proficiency." };
+      }
+      next.ancestryTraining = input.choice;
+    } else {
+      if (!classToolOptions(character).includes(input.choice)) return { ok: false as const, error: "Choose an available class tool." };
+      next.classTools = [...(next.classTools ?? []), input.choice];
+    }
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: `learns ${input.choice}` };
+  }
+  if (input.kind === "choose-arcanum") {
+    const spell = SPELLS[input.spell];
+    if (!mysticArcanumSpells(character).some(({ level }) => level === spell.level) ||
+      !arcanumOptions(spell.level).includes(spell)) return { ok: false as const, error: "Choose an unlocked warlock arcanum." };
+    if (supplies.arcana?.some((key) => SPELLS[key].level === spell.level) || supplies.arcanumSpent?.includes(spell.level)) {
+      return { ok: false as const, error: "That rank is already chosen or spent." };
+    }
+    next.arcana = [...(supplies.arcana ?? []), spell.key];
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null,
+      action: `chooses ${spell.name} as a level ${spell.level} Mystic Arcanum` };
+  }
+  if (input.kind === "fiend-patron") {
+    if (character.className !== "warlock" || supplies.fiendPatron) return { ok: false as const, error: "Only an unpledged warlock may choose a patron." };
+    next.fiendPatron = true;
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: "chooses the Fiend as patron" };
+  }
+  if (input.kind === "fiend-resistance") {
+    if (!supplies.fiendPatron || character.level < 10 || supplies.resistanceChosen) {
+      return { ok: false as const, error: "Fiendish Resilience requires level 10 and a fresh rest." };
+    }
+    next.fiendResistance = input.damageType;
+    next.resistanceChosen = true;
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null,
+      action: `chooses resistance to ${input.damageType} damage with Fiendish Resilience` };
+  }
   if (input.kind === "flexible-casting") {
     const result = useFlexibleCasting(character, input.conversion);
     return result.ok ? { ok: true as const, target: result.character, action: result.action, roll: null,
@@ -175,11 +247,12 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
     }
     next.arcaneRecoverySpent = true;
   }
-  if (input.hitDice === 0 && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge &&
+  if (input.hitDice === 0 && !next.resistanceChosen && !next.secondWindSpent && !regainedPactSlots && !regainedInspiration && !regainedActionSurge &&
     !regainedKi && !regainedChannelDivinity && !regainedWildShape && !regainedBreathWeapon && !regainedSorceryPoints && !recoveredSlotLevels) {
     return { ok: false as const, error: "Choose Hit Dice to spend or wait until a feature needs to recover." };
   }
   next.hitDiceSpent += input.hitDice;
+  next.resistanceChosen = undefined;
   const regainedSecondWind = next.secondWindSpent;
   if (regainedSecondWind) next.secondWindSpent = false;
   if (regainedInspiration) next.inspirationSpent = 0;
@@ -213,7 +286,7 @@ export function clearContactMadness(character: Character): Character {
 
 export function recoverLongRestSupplies(character: Character): Character {
   const supplies = characterSupplies(character);
-  if (supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
+  if (!supplies.fiendHp && !supplies.resistanceChosen && supplies.hitDiceSpent === 0 && !supplies.secondWindSpent && !supplies.rageSpent &&
     !supplies.inspirationSpent && !supplies.actionSurgeSpent && !supplies.layOnHandsSpent && !supplies.arcaneRecoverySpent &&
     !supplies.kiSpent && !supplies.channelDivinitySpent && !supplies.wildShapeSpent && !supplies.sorceryPointsSpent &&
     !supplies.createdSpellSlots?.length && !supplies.eldritchMasterSpent && !supplies.arcanumSpent?.length &&
@@ -225,6 +298,7 @@ export function recoverLongRestSupplies(character: Character): Character {
       ...supplies,
       revision: supplies.revision + 1,
       hitDiceSpent: Math.max(0, supplies.hitDiceSpent - Math.max(1, Math.floor(character.level / 2))),
+      fiendHp: undefined, resistanceChosen: undefined,
       ...(supplies.secondWindSpent && { secondWindSpent: false }),
       ...(supplies.rageSpent && { rageSpent: 0 }),
       ...(supplies.inspirationSpent && { inspirationSpent: 0 }),

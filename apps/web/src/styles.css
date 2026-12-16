@@ -1871,6 +1871,11 @@ button:disabled {
   overflow-y: auto;
 }
 
+/* Share the space left after the reminder and toolbar, keeping actions larger. */
+.player-story-reading:not(.player-story-following) .player-transcript {
+  flex: 0.8 1 0;
+}
+
 .player-story-layout:not(.player-story-reading) .player-transcript {
   max-height: min(18%, 7rem);
 }

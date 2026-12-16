@@ -45,6 +45,13 @@ export function damageHero<T extends Vitality>(target: T, amount: number, critic
   const damage = Math.max(0, Math.floor(amount));
   const life = lifeAtZero(target);
   if (damage === 0 || life?.status === "dead") return target;
+  if (!target.kind && target.supplies?.fiendHp) {
+    const supplies = target.supplies;
+    const pool = target.supplies.fiendHp;
+    const reduced = { ...target, supplies: { ...supplies, revision: supplies.revision + 1,
+      fiendHp: pool > damage ? pool - damage : undefined } };
+    return damage > pool ? damageHero(reduced, damage - pool, critical) : reduced;
+  }
   const remaining = target.hp - damage;
   if (remaining > 0) return { ...target, hp: remaining };
   if (-remaining >= target.maxHp) return { ...target, hp: 0, life: { status: "dead" } };
@@ -65,8 +72,10 @@ export function syncHeroVitality(character: Character, actor: Combatant): Charac
   const magic = actor.wildShape?.magic;
   const permanentForm = actor.wildShape && magic?.spell === "true_polymorph" && !magic.concentrationId && actor.hp > 0
     ? { form: actor.wildShape.form, hp: actor.hp } : undefined;
+  const fiendHp = actor.temporaryHp?.fiend ? actor.temporaryHp.amount : undefined;
   const formChanged = permanentForm?.form !== supplies.permanentForm?.form || permanentForm?.hp !== supplies.permanentForm?.hp;
-  const withForm = formChanged ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm } } : character;
+  const withForm = formChanged || supplies.fiendHp !== fiendHp
+    ? { ...character, supplies: { ...supplies, revision: supplies.revision + 1, permanentForm, fiendHp } } : character;
   if (actor.wildShape) {
     const hp = Math.min(character.maxHp, actor.wildShape.normalHp);
     return hp === character.hp ? withForm : { ...withForm, hp, life: lifeAtZero({ hp, maxHp: character.maxHp }) };

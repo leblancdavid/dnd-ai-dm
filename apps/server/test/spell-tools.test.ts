@@ -308,6 +308,17 @@ it("blocks bystander initiative when the host redirects disruptive player action
   assert.equal(combat(), null);
 });
 
+it("uses tool proficiency and Reliable Talent without stacking a skill", async (t) => {
+  const hero = makeCharacter("rogue", "locksmith", { level: 11, proficiencyBonus: 4 });
+  t.mock.method(Math, "random", () => 0.05);
+  const { tools } = harness([hero], { actingId: hero.id });
+  const input = { ability: "dex", available: true, dc: 10, reason: "open a case" };
+  const trained = await run(tools, "tool_check", { ...input, tool: "Thieves’ tools" });
+  assert.match(trained.summary ?? "", /SUCCESS/);
+  const untrained = await run(tools, "tool_check", { ...input, tool: "Smith’s tools" });
+  assert.match(untrained.summary ?? "", /FAILURE/);
+});
+
 it("uses the adjusted DC to resolve hero checks and saves", async (t) => {
   const hero = makeCharacter("wizard", "pc-wizard");
   t.mock.method(Math, "random", () => 0.65); // Natural 14, with no Charisma modifier.

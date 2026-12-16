@@ -82,7 +82,8 @@ export const REVIEWED_CR_FOURTEEN_TO_TWENTY = {
     attackBonus: 9, damage: "3d8+9", damageType: "piercing", meleeName: "Bite", meleeReach: 10, meleeSequence: [-1, 0],
     alternateMelee: [{ meleeName: "Tail Stinger", meleeReach: 10, attackBonus: 9, damage: "3d6+9", damageType: "piercing",
       poison: { dc: 19, damage: "12d6" } }],
-    blurb: "Burrows and attacks with bite and a poisonous stinger. Swallow, tremorsense, and making new tunnels are adjudicated by the DM.",
+    tremorsense: 60,
+    blurb: "Tremorsense 60 ft. Burrows and attacks with bite and a poisonous stinger. Swallow and making new tunnels are adjudicated by the DM.",
   },
   adult_blue_dragon: {
     ...strongerDragon, key: "adult_blue_dragon", name: "Adult Blue Dragon", hp: 225, burrowSpeed: 30, xp: 15000,

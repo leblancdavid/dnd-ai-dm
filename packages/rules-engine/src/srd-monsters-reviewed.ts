@@ -590,7 +590,8 @@ export const REVIEWED_SRD_MONSTERS = {
     grapple: { dc: 13, reach: 5, capacity: 1, restrains: false, maxSize: "Large" },
     advantageOnHeldTarget: true, breathNeedsFreeGrapple: true,
     breath: { name: "Acid Spray", shape: "line", range: 30, saveAbility: "dex", dc: 13, damage: "3d6", damageType: "acid" },
-    blurb: "Lower AC while prone. Bite grapples Large or smaller creatures. Acid Spray is available once per encounter while holding nobody. Tremorsense is adjudicated by the DM.",
+    tremorsense: 60,
+    blurb: "Tremorsense 60 ft. Lower AC while prone. Bite grapples Large or smaller creatures. Acid Spray is available once per encounter while holding nobody.",
   },
   bandit_captain: {
     key: "bandit_captain", name: "Bandit Captain", creatureType: "humanoid", hp: 65, ac: 15, speed: 30, strength: 15, dex: 16,
@@ -1104,7 +1105,8 @@ export const REVIEWED_SRD_MONSTERS = {
     strength: 19, dex: 11, passivePerception: 16, xp: 1800, darkvision: 60,
     saves: { str: 4, dex: 0, con: 5, int: -4, wis: 0, cha: -3 },
     attackBonus: 7, damage: "4d12+4", damageType: "piercing", meleeName: "Bite",
-    blurb: "Burrow 40 ft and a heavy Bite. Tremorsense and both leap abilities are adjudicated by the DM.",
+    tremorsense: 60,
+    blurb: "Burrow 40 ft, tremorsense 60 ft and a heavy Bite. Both leap abilities are adjudicated by the DM.",
   },
   earth_elemental: {
     key: "earth_elemental", name: "Earth Elemental", creatureType: "elemental", size: "Large", hp: 126, ac: 17, speed: 30, burrowSpeed: 30,
@@ -1112,7 +1114,8 @@ export const REVIEWED_SRD_MONSTERS = {
     damageVulnerabilities: ["thunder"], damageImmunities: ["poison"], nonmagicalWeaponResistance: true,
     conditionImmunities: elementalImmunities, saves: { str: 5, dex: -1, con: 5, int: -3, wis: 0, cha: -3 },
     attackBonus: 8, damage: "2d8+5", damageType: "bludgeoning", meleeName: "Slam", meleeReach: 10, meleeAttacks: 2,
-    blurb: "Burrows and makes two 10-foot Slam attacks. Tremorsense, Earth Glide beyond marked burrowing routes, and Siege Monster are adjudicated by the DM.",
+    tremorsense: 60,
+    blurb: "Tremorsense 60 ft. Burrows and makes two 10-foot Slam attacks. Earth Glide beyond marked burrowing routes and Siege Monster are adjudicated by the DM.",
   },
   fire_elemental: {
     ...amorphousElemental, key: "fire_elemental", name: "Fire Elemental", hp: 102, ac: 13, speed: 50, strength: 10, dex: 17,

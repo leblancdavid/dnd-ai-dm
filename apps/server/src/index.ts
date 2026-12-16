@@ -189,7 +189,7 @@ import {
   isConcentratingOn,
   lifeAtZero,
   nearbyEnemies,
-  prepareSpells,
+  learnSpells,
   pendingCombatReaction,
   recoverStableHero,
   releaseGrapple,
@@ -3226,6 +3226,14 @@ app.post("/api/table/story/restart", async (request, reply) => {
   inTransaction(() => {
     deleteCampaignMessages(campaignId);
     saveCombat(campaignId, null);
+    for (const hero of getCharacters(campaignId)) {
+      const supplies = characterSupplies(hero);
+      if (supplies.lastLongRestMinute === undefined && !supplies.heroesFeast) continue;
+      const maxHp = Math.max(1, hero.maxHp - (supplies.heroesFeast?.extraHp ?? 0));
+      updateCharacter({ ...hero, hp: Math.min(hero.hp, maxHp), maxHp, supplies: {
+        ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined, heroesFeast: undefined,
+      } });
+    }
     saveCampaignPlay(campaignId, restarted);
     updateCampaignSummary(campaignId, startingQuest ? `Quest: ${startingQuest.title}` : "");
   });
@@ -4297,7 +4305,7 @@ app.post(
     }
 
     const input = PrepareSpellsSchema.parse(request.body);
-    const result = prepareSpells(character, input.spells, input.cantrips);
+    const result = learnSpells(character, input.spells, input.cantrips, input.additions);
     if (!result.ok) {
       return reply.code(409).send({ error: result.error });
     }
@@ -6237,8 +6245,9 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const result = useSupplies(character, input);
   if (!result.ok) return reply.code(409).send({ error: result.error });
   const play = getCampaignPlay(campaignId);
-  if (input.kind === "recover-ammunition") {
-    const advance = applyProgressCommand(play, { kind: "advance-time", revision: campaignProgress(play).revision, minutes: 1 }, []);
+  const minutes = input.kind === "short-rest" ? 60 : input.kind === "recover-ammunition" || input.kind === "eldritch-master" ? 1 : 0;
+  if (minutes) {
+    const advance = applyProgressCommand(play, { kind: "advance-time", revision: campaignProgress(play).revision, minutes }, []);
     if (!advance.ok) return reply.code(409).send({ error: advance.error });
     play.progress = advance.progress;
   }
@@ -6266,7 +6275,7 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     regainedSorceryPoints && ` Sorcerous Restoration restores ${regainedSorceryPoints} sorcery ${regainedSorceryPoints === 1 ? "point" : "points"}.`,
     recoveredSlotLevels ? ` Arcane Recovery restores ${recoveredSlotLevels} spell slot ${recoveredSlotLevels === 1 ? "level" : "levels"}.` : "",
   ].filter(Boolean).join("");
-  const healing = input.kind !== "recover-ammunition" && input.kind !== "trade" && input.kind !== "equip" && input.kind !== "change-grip" && input.kind !== "flexible-casting" && input.kind !== "eldritch-master" &&
+  const healing = (input.kind === "short-rest" || input.kind === "drink-potion" || input.kind === "second-wind") &&
     (hpRestored > 0 || !recovery) ? ` and regains ${hpRestored} HP` : "";
   const message: ChatMessage = {
     ...dmMessage(campaignId, `${character.name} ${result.action}${healing}.${recovery}`),
@@ -6274,15 +6283,15 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     toolEvents: [{ name: input.kind, input: { ...input, characterId: id }, result: { roll: result.roll, hpRestored, recoveredSlotLevels, pointsChanged } }],
   };
   inTransaction(() => {
-    if (input.kind === "recover-ammunition") saveCampaignPlay(campaignId, play);
     updateCharacter(result.target);
+    if (minutes) saveCampaignPlay(campaignId, play);
     insertMessage(message);
     touchCampaign(campaignId);
   });
   broadcastMessage(message);
   broadcastPlayerRoll(message);
   broadcastState(campaignId);
-  return result.target;
+  return minutes ? getCharacterById(id) : result.target;
 });
 
 app.post("/api/table/characters/:id/recovery", async (request, reply) => {

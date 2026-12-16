@@ -7,6 +7,8 @@ import RuleHelp from "./RuleHelp";
 import { classAbilityHelp } from "../class-ability-help";
 import { gearQuantity, ownedHealingPotions, remainingKitUses, usableInventoryItem } from "@dnd/shared";
 import MarketPanel from "./MarketPanel";
+import WarlockChoices from "./WarlockChoices";
+import BackgroundChoices from "./BackgroundChoices";
 import { recoverableAmmunition } from "@dnd/rules-engine";
 
 interface Props {
@@ -32,7 +34,7 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
   const recoveryCost = recoverSlots.reduce((total, count, index) => total + count * (index + 1), 0);
   const remaining = Math.max(0, character.level - hitDiceSpent);
   const canHeal = !disabled && character.hp > 0 && character.hp < character.maxHp;
-  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent || wildShapeSpent || character.supplies?.breathWeaponSpent) || recoveryCost > 0 ||
+  const hasShortRestRecovery = secondWindSpent || Boolean(actionSurgeSpent || kiSpent || channelDivinitySpent || wildShapeSpent || character.supplies?.breathWeaponSpent || character.supplies?.resistanceChosen) || recoveryCost > 0 ||
     (character.className === "warlock" && character.slotsUsed.some((used) => used > 0)) ||
     (character.className === "bard" && character.level >= 5 && Boolean(inspirationSpent)) ||
     sorcerousRestorationPoints(character) > 0;
@@ -42,6 +44,8 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
   return (
     <details className="sheet-supplies">
       <summary>Inventory, supplies and short rest</summary>
+      <BackgroundChoices key={character.id} character={character} disabled={disabled} onUse={onUse} />
+      {character.className === "warlock" && <WarlockChoices character={character} disabled={disabled} onUse={onUse} />}
       <MarketPanel character={character} open={marketOpen} disabled={disabled} onUse={onUse} />
       {recoverable.length > 0 && <button className="ghost-button" type="button" disabled={disabled || !character.hp}
         onClick={() => onUse({ kind: "recover-ammunition", revision })}>
@@ -188,6 +192,7 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
             })}
           </fieldset>
         )}
+        <p className="small muted">A short rest advances campaign time by 1 hour.</p>
         <button className="ghost-button" type="submit" disabled={!canRest}>Short rest</button>
       </form>
     </details>

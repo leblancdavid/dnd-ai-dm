@@ -62,6 +62,23 @@ export function createToolContext(
       return currentCombat;
     },
     heroWards: () => encounterHeroWards(getCampaignPlay(campaign.id)),
+    campaignMinute() {
+      const progress = campaignProgress(getCampaignPlay(campaign.id));
+      return progress.elapsedMinutes + (progress.activityMinutes ?? 0);
+    },
+    finishLongRest(heroes) {
+      return inTransaction(() => {
+        const play = getCampaignPlay(campaign.id);
+        const advance = applyProgressCommand(play, { kind: "advance-time", revision: campaignProgress(play).revision, minutes: 480 }, []);
+        if (!advance.ok) return advance.error;
+        for (const hero of heroes) updateCharacter(hero);
+        // Clock advancement can expire Heroes' Feast or apply Regenerate to any party member.
+        saveCampaignPlay(campaign.id, { ...play, progress: advance.progress });
+        currentParty = currentParty.map((hero) => getCharacterById(hero.id) ?? hero);
+        touchCampaign(campaign.id);
+        return undefined;
+      });
+    },
     unavailableForInitiative: (heroId) => Boolean(magicJarEffect(campaignProgress(getCampaignPlay(campaign.id)), heroId)),
     deploySummons(combat) {
       const progress = campaignProgress(getCampaignPlay(campaign.id));

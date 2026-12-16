@@ -1,3 +1,4 @@
+import { bookRituals } from "@dnd/rules-engine";
 import { campaignProgress, characterSupplies, isExplorationSpellActive, type CampaignPlay, type CampaignProgress, type Character,
   type ConstructionSpell, type ExplorationSpellCast, type ExplorationSpellEffect } from "@dnd/shared";
 import { abilityModifier, canCastAsRitual, characterSpells, hasHalflingLuck, maxSpellLevelFor, mysticArcanumStatus, protectionAuraFor, resolvePrayerOfHealing, reviveCreature, rollDie, samePartyScene, savingThrow, savingThrowModifier, spellInterruptionCheck, spellSaveDC, spendMysticArcanum, spendSpellSlot, SCENE_MAGIC_SPELLS, SPELLS, withRevivalPenalty, type RevivalDetails, type Rng, type Spell } from "@dnd/rules-engine";
@@ -66,7 +67,8 @@ export function resolveExplorationCast(play: CampaignPlay, caster: Character, sp
   const exploration = spell.ritual ?? spell.exploration;
   const sceneRemedy = SCENE_MAGIC_SPELLS.has(spell.key);
   if ((!exploration && !sceneRemedy) || caster.hp <= 0 || caster.supplies?.contactMadness ||
-    !characterSpells(caster).some(({ key }) => key === spell.key)) {
+    (!characterSpells(caster).some(({ key }) => key === spell.key) &&
+      !(cast.ritual && bookRituals(caster).some(({ key }) => key === spell.key)))) {
     return { ok: false as const, error: "Choose an exploration spell known by a conscious caster." };
   }
   if (cast.ritual && (!canCastAsRitual(caster, spell) || requestedSlot !== undefined)) {

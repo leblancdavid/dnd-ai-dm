@@ -126,7 +126,8 @@ export const REVIEWED_CR_TEN_TO_THIRTEEN = {
     saves: { str: 7, dex: 1, con: 5, int: -3, wis: 0, cha: -3 },
     attackBonus: 11, damage: "6d10+7", damageType: "piercing", meleeName: "Bite", meleeReach: 10,
     extraDamage: { damage: "3d6", damageType: "fire" }, grapple: { dc: 17, reach: 10, capacity: 1, restrains: true },
-    blurb: "A fiery bite that grapples and restrains. Tremorsense, Swallow, and Heated Body are adjudicated by the DM.",
+    tremorsense: 60,
+    blurb: "Tremorsense 60 ft and a fiery bite that grapples and restrains. Swallow and Heated Body are adjudicated by the DM.",
   },
   roc: {
     key: "roc", name: "Roc", creatureType: "monstrosity", size: "Gargantuan", hp: 248, ac: 15, speed: 20, flySpeed: 120,

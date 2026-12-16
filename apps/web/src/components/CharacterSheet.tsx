@@ -14,6 +14,7 @@ import {
   FIGHTING_STYLES,
   SKILL_ABILITY,
   characterSpells,
+  characterTraining,
   characterWeapon,
   encounterSpeed,
   lifeAtZero,
@@ -69,6 +70,7 @@ export default function CharacterSheet({
   const { name: weaponName, damage: weaponDamage, attackBonus, modifier: weaponMod, fixedDamage, net } = characterWeapon(character, combatant ?? wildShape);
 
   const spells = characterSpells(character);
+  const training = characterTraining(character);
   const slots = spellSlotCapacity(character);
   const preparedCap = prepareCapFor(character);
   const spellDc = spellSaveDC(character);
@@ -280,6 +282,9 @@ export default function CharacterSheet({
           </tbody>
         </table>
 
+        {character.supplies?.background && <p>Background: {character.supplies.background.name} · {character.supplies.background.skills.map((skill) => SKILL_LABELS[skill]).join(", ")}</p>}
+        <p>Languages: {training.languages.join(", ")}</p>
+        {training.tools.length > 0 && <p>Tool proficiencies: {training.tools.join(", ")}</p>}
         <table className="sheet-checks">
           <caption>Skills</caption>
           <thead>

@@ -30,6 +30,7 @@ export default function WildShapeControls({ character, actor, showTransform, act
               {forms.map((key) => <option key={key} value={key}>{BESTIARY[key].name} · {BESTIARY[key].hp} HP · AC {BESTIARY[key].ac}</option>)}
             </select>
           </label>
+          {form && <p className="small">Choose a beast you have seen. {BESTIARY[form].name}: {BESTIARY[form].damage} {BESTIARY[form].damageType} damage.</p>}
           <button type="button" className="ghost-button" disabled={!actionAvailable || !uses || !form}
             onClick={() => form && onTransform(form)}>
             Wild Shape (action · {uses === Infinity ? "unlimited" : `${uses}/2 uses`})

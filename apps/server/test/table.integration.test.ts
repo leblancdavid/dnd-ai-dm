@@ -1696,8 +1696,16 @@ describe("campaign plans and session decisions", () => {
     const restored = (imported.body as SessionResponse).state;
     assert.equal(restored.play.entryLevel, 5);
     assert.deepEqual(restored.characters.find(({ level }) => level === 5)?.supplies, lateSupplies);
+    const beforeRest = await table(host.token);
+    const { buildTools } = await import("../src/tools");
+    const { createToolContext } = await import("../src/tool-context");
+    const context = createToolContext(beforeRest.campaign, beforeRest.players, beforeRest.characters, beforeRest.me, null);
+    const rest = await buildTools(context).long_rest.execute!({}, {} as never);
+    assert.ok("ok" in rest && rest.ok);
+    assert.ok(context.party.every(({ supplies }) => supplies?.lastLongRestMinute !== undefined));
     assert.equal((await api("POST", "/api/table/story/restart", { token: host.token })).status, 204);
     const restarted = await table(late);
+    assert.ok(restarted.characters.every(({ supplies }) => supplies?.lastLongRestMinute === undefined));
     assert.equal(restarted.play.entryLevel, 3);
     assert.deepEqual(restarted.characters.map(({ level }) => level).sort(), [3, 5]);
   });
@@ -2951,12 +2959,19 @@ describe("structured combat", () => {
     assert.deepEqual(rested.supplies?.arcanumSpent, [7]);
     assert.equal(rested.supplies?.eldritchMasterSpent, true);
     assert.equal((await recover(rested.supplies!.revision)).status, 409);
+    const choose = (spell: string, revision: number) => api("POST", `/api/table/characters/${hero.id}/supplies`, {
+      token, body: { kind: "choose-arcanum", revision, spell },
+    });
+    assert.equal((await choose("forcecage", rested.supplies!.revision)).status, 409);
+    assert.equal((await choose("true_seeing", rested.supplies!.revision)).status, 200);
+    assert.equal((await choose("feeblemind", rested.supplies!.revision)).status, 409);
 
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(imported.status, 201, JSON.stringify(imported.body));
     const [copy] = (imported.body as SessionResponse).state.characters;
     assert.deepEqual(copy.supplies?.arcanumSpent, [7]);
+    assert.deepEqual(copy.supplies?.arcana, ["true_seeing"]);
     assert.equal(copy.supplies?.eldritchMasterSpent, true);
   });
 
@@ -8564,8 +8579,14 @@ describe("campaign journal", () => {
     const meal = restored.play.progress.explorationSpells?.find(({ spell }) => spell === "heroes_feast");
     assert.deepEqual(meal?.recovery, { spell: "heroes_feast", heroIds: [restored.characters[0].id] });
     assert.equal((await api("PATCH", "/api/table/progress", { token: host.token, body: {
-      kind: "advance-time", revision: state.play.progress.revision, minutes: 1440,
+      kind: "advance-time", revision: state.play.progress.revision, minutes: 960,
     } })).status, 200);
+    const { createToolContext } = await import("../src/tool-context");
+    const { buildTools } = await import("../src/tools");
+    const ctx = createToolContext(state.campaign, state.players, state.characters, state.me, null);
+    const rest = await buildTools(ctx).long_rest.execute!({}, {} as never);
+    assert.ok("ok" in rest && rest.ok);
+    assert.equal(ctx.party[0].maxHp, prepared.maxHp);
     const finished = await table(host.token);
     assert.equal(finished.characters[0].maxHp, prepared.maxHp);
     assert.equal(finished.characters[0].hp, prepared.maxHp);
@@ -8660,6 +8681,11 @@ describe("campaign journal", () => {
     state = await table(host.token);
     assert.equal(state.characters[0].supplies?.contactMadness, undefined);
     assert.equal(state.characters[0].hp, prepared.maxHp);
+    assert.equal(state.play.progress.activityMinutes, 491);
+    assert.equal(state.characters[0].supplies?.lastLongRestMinute, state.play.progress.elapsedMinutes + 491);
+    const again = await tools.long_rest.execute!({}, {} as never);
+    assert.ok("ok" in again && !again.ok);
+    assert.equal((await table(host.token)).play.progress.activityMinutes, 491);
   });
 
   it("enforces Scrying's retry lockout and tracks a nightmare until waking after backup restore", async (t) => {
@@ -9770,7 +9796,7 @@ describe("campaign journal", () => {
     const { updateCharacter } = await import("../src/db");
     updateCharacter({ ...wizard, abilities: { ...wizard.abilities, int: 18 } });
     const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, {
-      token, body: { spells: ["detect_magic", "identify", "alarm", "floating_disk"] },
+      token, body: { spells: ["detect_magic", "identify", "floating_disk"], additions: ["alarm"] },
     });
     assert.equal(prepared.status, 200, JSON.stringify(prepared.body));
     const state = await table(token);
@@ -9793,6 +9819,9 @@ describe("campaign journal", () => {
     assert.equal((await table(token)).play.progress.explorationSpells?.length, 0);
 
     const identify = { casterId: id, spell: "identify" as const, explorationSpell: { ritual: true, target: "the silver key" } };
+    assert.equal(cast({
+      casterId: id, spell: "alarm", explorationSpell: { target: "the cellar door", alarm: { mode: "mental" } },
+    }).ok, false);
     assert.equal(cast(identify).ok, false);
     assert.equal(cast({ ...identify, explorationSpell: { ...identify.explorationSpell, componentAvailable: true } }).ok, true);
     assert.equal(cast({
@@ -9809,6 +9838,8 @@ describe("campaign journal", () => {
     assert.equal(imported.status, 201, JSON.stringify(imported.body));
     const restored = (imported.body as SessionResponse).state;
     assert.ok(restored.play.progress.explorationSpells?.every(({ casterId }) => casterId === restored.characters[0].id && casterId !== id));
+    assert.ok(restored.characters[0].supplies?.spellbook?.includes("alarm"));
+    assert.ok(!restored.characters[0].preparedSpells.includes("alarm"));
 
     const advanced = await api("PATCH", "/api/table/progress", { token: host.token,
       body: { kind: "advance-time", minutes: 60, revision: current.play.progress.revision } });

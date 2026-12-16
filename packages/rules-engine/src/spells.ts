@@ -136,7 +136,31 @@ export function spellUsesZones(spell?: Spell): boolean {
 
 const silentSpells = new Set<SpellKey>(["hypnotic_pattern", "minor_illusion", "true_strike", "counterspell", "mislead"]);
 
-export function hasVerbalComponent(spell: Spell): boolean {
+const druidMaterials = new Set<SpellKey>([
+  "flame_blade", "heat_metal", "sunbeam", "flaming_sphere", "gust_of_wind", "goodberry", "heroes_feast",
+  "regenerate", "enhance_ability", "reincarnate", "awaken", "scrying", "planar_binding", "control_water",
+  "control_weather", "move_earth", "conjure_elemental", "conjure_woodland_beings", "sleet_storm", "wall_of_fire",
+  "wall_of_thorns", "wind_wall", "animal_friendship", "antipathy_sympathy", "plane_shift", "wind_walk",
+  "pass_without_trace", "jump", "hallucinatory_terrain", "stone_shape", "moonbeam", "spike_growth", "insect_plague",
+  "confusion", "feeblemind", "create_or_destroy_water", "foresight", "find_the_path", "locate_creature", "locate_object",
+  "freedom_of_movement", "true_resurrection", "greater_restoration", "animal_messenger", "locate_animals_or_plants",
+  "water_breathing", "water_walk", "detect_poison_and_disease", "darkvision", "stoneskin", "barkskin", "polymorph",
+  "shapechange", "earthquake", "reverse_gravity", "wall_of_stone", "longstrider", "mending", "resistance",
+  "shillelagh", "sunburst", "hold_person", "ice_storm",
+]);
+const costlyDruidMaterials = new Set<SpellKey>(["heroes_feast", "reincarnate", "awaken", "scrying", "planar_binding",
+  "plane_shift", "find_the_path", "true_resurrection", "greater_restoration", "stoneskin", "shapechange"]);
+
+type SpellUser = Pick<Character, "className" | "level">;
+
+export function canCastInForm(caster: SpellUser, form: import("@dnd/shared").Combatant["wildShape"], spell: Spell) {
+  if (!form) return true;
+  if (form.magic || caster.className !== "druid" || caster.level < 18 || !spell.classes.includes("druid")) return false;
+  return !(caster.level >= 20 ? costlyDruidMaterials : druidMaterials).has(spell.key);
+}
+
+export function hasVerbalComponent(spell: Spell, caster?: SpellUser): boolean {
+  if (caster?.className === "druid" && caster.level >= 20 && spell.classes.includes("druid")) return false;
   return !silentSpells.has(spell.key) && spell.key !== "illusory_script";
 }
 
@@ -2446,6 +2470,7 @@ export function preparableSpellsFor(
 
 /** Everything preparing and casting spells needs from a character sheet. */
 export interface SpellPreparer {
+  supplies?: CharacterSupplies;
   className: ClassName;
   level: number;
   abilities: Record<Ability, number>;
@@ -2464,9 +2489,21 @@ export function domainSpellsFor(character: Pick<SpellPreparer, "className" | "le
   return lifeDomainSpellKeys.map((key) => SPELLS[key]).filter(({ level }) => level <= maximum);
 }
 
+const FIEND_SPELLS: SpellKey[] = ["burning_hands", "command", "blindness_deafness", "scorching_ray", "fireball",
+  "stinking_cloud", "fire_shield", "wall_of_fire", "flame_strike", "hallow"];
+
+export function isFiendSpell(character: Pick<Character, "className" | "supplies">, key: SpellKey) {
+  return character.className === "warlock" && character.supplies?.fiendPatron === true && FIEND_SPELLS.includes(key);
+}
+
 export function selectableSpellsFor(character: SpellPreparer): Spell[] {
   const domain = new Set(domainSpellsFor(character).map(({ key }) => key));
-  return preparableSpellsFor(character.className, character.level).filter(({ key }) => !domain.has(key));
+  const options = preparableSpellsFor(character.className, character.level).filter(({ key }) => !domain.has(key));
+  if (character.className === "warlock" && character.supplies?.fiendPatron) {
+    const maximum = maxSpellLevelFor("warlock", character.level);
+    options.push(...FIEND_SPELLS.map((key) => SPELLS[key]).filter((spell) => spell.level <= maximum));
+  }
+  return options;
 }
 
 /**
@@ -2521,10 +2558,7 @@ export function characterSpells(character: SpellPreparer): Spell[] {
   const racial = highElf ? [SPELLS[highElf]] : [];
   if (castingAbilityFor(character.className) === null) return racial;
   const prepared = new Set(normalizePreparedSpells(character).preparedSpells);
-  const leveled = preparableSpellsFor(
-    character.className,
-    character.level,
-  ).filter((spell) => prepared.has(spell.key));
+  const leveled = selectableSpellsFor(character).filter((spell) => prepared.has(spell.key));
   const options = cantripOptions(character.className, character.lineage);
   const limit = cantripLimit(character.className, character.level);
   const cantrips = character.cantrips ? options.filter(({ key }) => character.cantrips!.includes(key)).slice(0, limit)
@@ -2539,10 +2573,16 @@ export function characterSpells(character: SpellPreparer): Spell[] {
 
 const MYSTIC_ARCANUM_SPELLS = ["circle_of_death", "finger_of_death", "power_word_stun", "power_word_kill"] as const;
 
-/** The supported Warlock arcanum at each rank is granted outside the Pact Magic list. */
-export function mysticArcanumSpells({ className, level }: Pick<SpellPreparer, "className" | "level">): Spell[] {
+export function arcanumOptions(rank: number) {
+  return SPELL_KEYS.map((key) => SPELLS[key]).filter((spell) =>
+    rank >= 6 && spell.level === rank && spell.classes.includes("warlock"));
+}
+
+/** Old saves and undecided ranks retain the original defaults. */
+export function mysticArcanumSpells({ className, level, supplies }: Pick<SpellPreparer, "className" | "level" | "supplies">): Spell[] {
   if (className !== "warlock" || level < 11) return [];
-  return MYSTIC_ARCANUM_SPELLS.slice(0, 1 + Math.floor((level - 11) / 2)).map((key) => SPELLS[key]);
+  return MYSTIC_ARCANUM_SPELLS.slice(0, 1 + Math.floor((level - 11) / 2)).map((key) =>
+    SPELLS[supplies?.arcana?.find((choice) => SPELLS[choice].level === SPELLS[key].level) ?? key]);
 }
 
 export function mysticArcanumStatus(character: Pick<Character, "className" | "level" | "supplies">, spell: Spell):
@@ -2570,10 +2610,7 @@ export function prepareSpells<T extends SpellPreparer>(
       error: `${character.className} does not prepare spells.`,
     };
   }
-  const options = preparableSpellsFor(
-    character.className,
-    character.level,
-  ).map((spell) => spell.key);
+  const options = selectableSpellsFor(character).map((spell) => spell.key);
   if (new Set(spells).size !== spells.length) {
     return { ok: false, error: "Choose each spell only once." };
   }
@@ -2603,6 +2640,55 @@ export function prepareSpells<T extends SpellPreparer>(
   }
   const ordered = SPELL_KEYS.filter((key) => spells.includes(key));
   return { ok: true, character: { ...character, preparedSpells: ordered, ...(cantrips && { cantrips }) } };
+}
+
+export function learnsSpells(className: ClassName) {
+  return KNOWN_SPELL_LIMITS[className] !== undefined;
+}
+
+export function spellbookLimit(level: number) {
+  return 6 + 2 * (level - 1);
+}
+
+export function validSpellbook(character: SpellPreparer, book: SpellKey[]) {
+  if (character.className !== "wizard" || new Set(book).size !== book.length ||
+    book.length > spellbookLimit(character.level) || book.some((key) =>
+      !SPELLS[key].classes.includes("wizard") || !SPELLS[key].level ||
+      SPELLS[key].level > maxSpellLevelFor("wizard", character.level))) return false;
+  // A level-up pick cannot be assigned to a spell unavailable at that level.
+  for (let rank = 2; rank <= 9; rank++) {
+    const picks = 2 * Math.max(0, character.level - (rank * 2 - 2));
+    if (book.filter((key) => SPELLS[key].level >= rank).length > picks) return false;
+  }
+  return true;
+}
+
+export function bookRituals(character: Character) {
+  if (character.className !== "wizard") return [];
+  return (character.supplies?.spellbook ?? []).map((key) => SPELLS[key])
+    .filter((spell) => canCastAsRitual(character, spell) && !character.preparedSpells.includes(spell.key));
+}
+
+/** First explicit save confirms a new or legacy hero's choices, replacing generated defaults. */
+export function learnSpells(character: Character, spells: SpellKey[], cantrips?: SpellKey[], additions: SpellKey[] = []): PrepareSpellsResult<Character> {
+  const result = prepareSpells(character, spells, cantrips);
+  if (!result.ok) return result;
+  const supplies = characterSupplies(character);
+  if (character.className === "wizard") {
+    const spellbook = [...new Set([...(supplies.spellbook ?? []), ...spells, ...additions])];
+    if (!validSpellbook(character, spellbook)) return { ok: false, error:
+      "Choose six 1st-level spells and up to two more per wizard level, available at the level learned." };
+    return { ok: true, character: { ...result.character, supplies: { ...supplies, spellbook, revision: supplies.revision + 1 } } };
+  }
+  if (additions.length) return { ok: false, error: "Only wizards can add spells to a spellbook." };
+  if (!learnsSpells(character.className)) return result;
+  const removed = character.preparedSpells.filter((key) => !spells.includes(key)).length;
+  const previous = supplies.learnedAtLevel;
+  if (previous && (spells.length < character.preparedSpells.length || removed > Number(character.level > previous))) {
+    return { ok: false, error: "Keep your known spells. You can replace one when you gain a level." };
+  }
+  const learnedAtLevel = !previous || removed ? character.level : previous;
+  return { ok: true, character: { ...result.character, supplies: { ...supplies, learnedAtLevel, revision: supplies.revision + 1 } } };
 }
 
 export function validCantripSelection(character: SpellPreparer, cantrips: SpellKey[]): boolean {

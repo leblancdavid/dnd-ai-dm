@@ -8,6 +8,9 @@ import {
   prepareCapFor,
   selectableSpellsFor,
   domainSpellsFor,
+  learnsSpells,
+  spellbookLimit,
+  validSpellbook,
 } from "@dnd/rules-engine";
 import { api } from "../api";
 import { SpellHelp } from "./RuleHelp";
@@ -46,6 +49,16 @@ export default function PreparedSpellsPanel({
   };
 
   const [selected, setSelected] = useState<SpellKey[]>(initial);
+  const [additions, setAdditions] = useState<SpellKey[]>([]);
+  const wizard = character.className === "wizard";
+  const learned = character.supplies?.learnedAtLevel;
+  const known = learnsSpells(character.className);
+  const book = character.supplies?.spellbook ?? [];
+  const nextBook = [...new Set([...book, ...selected, ...additions])];
+  const bookValid = !wizard || validSpellbook(character, nextBook);
+  const removed = character.preparedSpells.filter((key) => !selected.includes(key)).length;
+  const replacement = learned && character.level > learned ? 1 : 0;
+  const knownValid = !learned || (removed <= replacement && selected.length >= character.preparedSpells.length);
   const [selectedCantrips, setSelectedCantrips] = useState<SpellKey[]>(() => cantrips.map(({ key }) => key));
   const [saving, setSaving] = useState(false);
 
@@ -53,6 +66,7 @@ export default function PreparedSpellsPanel({
   const preparedKeys = character.preparedSpells.join(",");
   useEffect(() => {
     setSelected(initial());
+    setAdditions([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [character.id, character.level, cap, preparedKeys, character.divineDomain]);
   useEffect(() => {
@@ -70,7 +84,7 @@ export default function PreparedSpellsPanel({
     );
   };
 
-  const valid = selected.length <= cap && (cap === 0 || selected.length > 0) &&
+  const valid = knownValid && bookValid && selected.length <= cap && (cap === 0 || selected.length > 0) &&
     (availableCantrips.length === 0 || selectedCantrips.length > 0);
 
   const submit = async (event: FormEvent) => {
@@ -80,10 +94,12 @@ export default function PreparedSpellsPanel({
     try {
       await api.prepareSpells(token, character.id, {
         spells: selected,
+        ...(wizard && { additions }),
         ...(selectedCantrips.length > 0 &&
           (selectedCantrips.length !== cantrips.length || cantrips.some(({ key }) => !selectedCantrips.includes(key))) &&
           { cantrips: selectedCantrips }),
       });
+      setAdditions([]);
     } catch (caught) {
       onError(errorMessage(caught));
     } finally {
@@ -102,8 +118,27 @@ export default function PreparedSpellsPanel({
   return (
     <form className="prepared-panel" onSubmit={(event) => void submit(event)}>
       <p className="muted small">
-        Prepare {selected.length}/{cap} leveled spells. Selections can be changed outside combat.
+        {known ? "Learn" : "Prepare"} {selected.length}/{cap} leveled spells. {known
+          ? !learned ? "Saving confirms these choices. You may replace one spell when you level up."
+            : replacement ? "You can replace one known spell this level." : "You can fill open slots. Replacement unlocks at your next level."
+          : "Selections can be changed outside combat."}
       </p>
+      {!knownValid && <p role="alert">Keep your existing spells or swap up to {replacement} this level.</p>}
+      {wizard && <fieldset>
+        <legend>Spellbook ({nextBook.length}/{spellbookLimit(character.level)})</legend>
+        <p className="small">Saving permanently records prepared spells and additions. You can cast recorded rituals without preparing them.</p>
+        <p className="small">{book.map((key) => SPELLS[key].name).join(", ") || "No spells recorded yet."}</p>
+        <label className="field">Add without preparing
+          <select value="" onChange={(event) => setAdditions([...additions, event.target.value as SpellKey])}>
+            <option value="" disabled>Choose a spell</option>
+            {options.filter(({ key }) => !nextBook.includes(key)).map(({ key, name }) =>
+              <option key={key} value={key} disabled={!validSpellbook(character, [...nextBook, key])}>{name}</option>)}
+          </select>
+        </label>
+        {additions.map((key) => <button className="ghost-button" key={key} type="button"
+          onClick={() => setAdditions(additions.filter((entry) => entry !== key))}>Remove {SPELLS[key].name}</button>)}
+        {!bookValid && <p role="alert">Choose up to six first-level spells plus two per level gained, available at that level.</p>}
+      </fieldset>}
       {domain.length > 0 && <p className="muted small">Always prepared (Life Domain): {domain.map(({ name }) => name).join(", ")}.</p>}
 
       {availableCantrips.length > 0 && (
@@ -163,7 +198,7 @@ export default function PreparedSpellsPanel({
         className="primary-button"
         disabled={!valid || saving}
       >
-        {saving ? "Preparing…" : "Prepare spells"}
+        {saving ? "Saving…" : known ? "Learn spells" : "Prepare spells"}
       </button>
     </form>
   );
