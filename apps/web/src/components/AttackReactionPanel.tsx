@@ -4,7 +4,7 @@ import RuleHelp, { SpellHelp } from "./RuleHelp";
 import { ABILITY_LABELS, MAX_READIED_PATHS, type CampaignDifficulty, type Character, type Combatant, type CombatReactionInput, type CombatState, type PendingCombatReaction } from "@dnd/shared";
 import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, combatSpellSlotLevels, counterspellResponseSlots, formatModifier,
   canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
-  weaponDistanceLimit, saveReroll,
+  weaponDistanceLimit, saveReroll, missileTargets, abilityModifier,
   readiedMovementPaths, remainingSlots, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
   savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
@@ -299,6 +299,25 @@ export default function AttackReactionPanel({
         </div>
       </section>
     );
+  }
+  if (reaction.kind === "deflect-missiles" || reaction.kind === "return-missile") {
+    const caught = reaction.kind === "return-missile";
+    const targets = caught && combat && combatant ? missileTargets(combat, combatant) : [];
+    return <section className="combat-actions" aria-label="Deflect Missiles">
+      <strong>Deflect Missiles</strong>
+      <p>{caught ? `${target.name} caught the missile. Spend 1 ki to throw it (20/60 ft.) or pass.`
+        : `${attackerName} hit ${target.name}. Use a reaction to reduce damage by 1d10${formatModifier(target.level + abilityModifier(target.abilities.dex))}.`}</p>
+      <div className="decision-actions">
+        {isOwner && !caught && <button type="button" className="primary-button" disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response: "deflect-missiles" })}>Deflect Missiles</button>}
+        {isOwner && targets.map(enemy => <button type="button" className="primary-button" key={enemy.id} disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response: "return-missile", targetId: enemy.id })}>
+          Return missile · {enemy.name} · 1 ki
+        </button>)}
+        <button type="button" className="ghost-button" disabled={disabled}
+          onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
+      </div>
+    </section>;
   }
   const missiles = reaction.kind === "magic-missile-shield";
   const shield = reaction.kind === "shield" || missiles;

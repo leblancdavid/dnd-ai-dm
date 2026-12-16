@@ -113,6 +113,7 @@ import {
   wakeCreature,
   resolveManeuver,
   resolveShieldReaction,
+  resolveAttackReaction, missileTargets, offerAttackReaction, canCatchMissile,
   offerDamageReactions,
   resolveSpellBurst,
   windWallDeflects,
@@ -5154,6 +5155,43 @@ describe("deterministic monster turns", () => {
     const next = resolveMonsterTurn(advanceTurn(first.state).state, seq(0))!;
     expect(next.search).toMatchObject({ observerId: goblin.id });
     expect(next.illusionInspection).toBeUndefined();
+  });
+
+  it("deflects a weapon hit before resistance, preserving the roll and volley", () => {
+    const monk = { ...character, className: "monk" as const, level: 3, hp: 30, maxHp: 30 };
+    const state = startCombat({ characters: [monk], monsters: [{ kind: "scout", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0.99) });
+    const [enemy, hero] = state.combatants;
+    const offer = () => "deflect-missiles" as const;
+    const hit = resolveMonsterTurn(state, seq(0.9), offer)!.state;
+    const pending = hit.pendingReaction!;
+    if (pending.kind !== "deflect-missiles") throw Error("Expected deflection");
+    expect(offerAttackReaction(state, enemy, hero, pending.attack, offer)).toBeNull();
+    expect(offerAttackReaction(state, enemy, { ...hero, reactionSpent: true }, pending.attack, offer, { ranged: true })).toBeNull();
+    expect(offerAttackReaction(state, { ...enemy, monsterKind: "efreeti" }, hero, pending.attack, offer, { ranged: true })).toBeNull();
+    const defend = (pc = monk, rng = seq(0, 0.99)) => resolveAttackReaction(hit, "deflect-missiles", rng,
+      undefined, undefined, offer, undefined, false, pc);
+    expect(defend({ ...monk, level: 2 })).toBeNull();
+    const caught = defend()!;
+    expect(caught.action?.attack.attack).toEqual(pending.attack);
+    expect(caught.action).toMatchObject({ damage: 0, deflection: { caught: true, roll: { total: 14 } } });
+    expect(caught.state.pendingReaction).toMatchObject({ kind: "return-missile", next: "continue" });
+    expect(caught.state.combatants[1].reactionSpent).toBe(true);
+    expect(caught.state.turn?.monsterAttacks).toBe(1);
+    expect(missileTargets(state, hero)).toEqual([enemy]);
+    expect(canCatchMissile(state, monk, { ...enemy, monsterKind: "hill_giant" }, hero)).toBe(false);
+    expect(canCatchMissile({ ...state, combatants: [hero, { ...enemy, grapple: { sourceId: hero.id, slowsMovement: true, athletics: 1 } }] },
+      monk, enemy, hero)).toBe(false);
+    const partial = defend(monk, seq(0.99, 0))!;
+    expect(partial.action).toMatchObject({ damage: 5, deflection: { caught: false, roll: { total: 5 } } });
+    expect(partial.state.pendingReaction).toBeUndefined();
+    const pass = resolveAttackReaction(hit, "pass", seq(0.99))!;
+    expect(pass.action?.damage).toBe(10);
+    expect(pass.state.combatants[1].reactionSpent).toBeFalsy();
+    hit.combatants[1].fiendResistance = "piercing";
+    expect(defend(monk, seq(0.99, 0))!.action?.damage).toBe(2);
+    hit.layout!.paths = hit.layout!.paths.map(path => ({ ...path, feet: 40 }));
+    expect(defend()!.state.pendingReaction).toBeUndefined();
   });
 
   it("keeps a scout committed to two longbow attacks across a reaction", () => {

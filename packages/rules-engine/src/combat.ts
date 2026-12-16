@@ -1738,6 +1738,7 @@ export function removeCombatant(
 }
 
 export interface MonsterTurnAction {
+  deflection?: { roll: ReturnType<typeof rollDice>; caught: boolean };
   monsterId: string;
   monsterName: string;
   targetId: string;
@@ -3061,6 +3062,7 @@ function applyMonsterAttack(
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
   image: Combatant["mirrorImage"] | null = mirrorImageTarget(state, monster, target, rng),
   meleeHit?: boolean,
+  deflect?: Character,
 ) {
   const stats = monsterStats(monster);
   const ranged = stats?.rangedAttack === weapon ? stats.rangedAttack : undefined;
@@ -3092,7 +3094,12 @@ function applyMonsterAttack(
    const weaponDamageMultiplier = enfeebled ? 0.5 : 1;
   const sizeDamage = attack.hit && stats ? sizeChangedWeaponDamage(monster, attack.critical, rng) : 0;
   const rawDamage = Math.max(sizeDamage < 0 ? 1 : 0, (attack.damage?.total ?? 0) + sizeDamage);
-  const reduced = Math.floor(monsterAttackDamage(rawDamage, difficulty) * weaponDamageMultiplier);
+  const reduction = deflect && ranged && attack.hit
+    ? rollDice(1, 10, abilityModifier(deflect.abilities.dex) + deflect.level, rng) : undefined;
+  const reduce = (amount: number) => Math.max(0, amount - (reduction?.total ?? 0));
+  const baseDamage = Math.floor(monsterAttackDamage(rawDamage, difficulty) * weaponDamageMultiplier);
+  const reduced = reduce(baseDamage);
+  let remaining = reduced;
   const afterAttack = consumeAttackAdvantages(state, monster, target);
   const nonmagical = !weapon.magicalWeapon;
   const weaponDamage = damageAfterResistance(afterAttack, reduced, weapon.damageType, state, nonmagical);
@@ -3113,13 +3120,15 @@ function applyMonsterAttack(
   if (bonusDamage) {
     const roll = rollAttackDamage(bonusDamage, attack.critical, rng);
     const combined = monsterAttackDamage(rawDamage + roll.total, difficulty);
-    const combinedDamage = damageAfterResistance(afterAttack, Math.floor(combined * weaponDamageMultiplier), weapon.damageType, state, nonmagical);
+    remaining = reduce(Math.floor(combined * weaponDamageMultiplier));
+    const combinedDamage = damageAfterResistance(afterAttack, remaining, weapon.damageType, state, nonmagical);
     extraDamage = { type: weapon.damageType, roll, damage: combinedDamage - weaponDamage };
   } else if (attack.hit && weapon.extraDamage) {
     const type = weapon.extraDamage.damageType;
     const roll = rollAttackDamage(weapon.extraDamage.damage, attack.critical, rng);
     const raw = monsterAttackDamage(roll.total, difficulty);
-    const amount = Math.floor(raw * weaponDamageMultiplier);
+    const amount = Math.max(0, Math.floor(raw * weaponDamageMultiplier) - Math.max(0, (reduction?.total ?? 0) - baseDamage));
+    remaining += amount;
     extraHealing = damageAbsorption(target, type, amount);
     extraDamage = { type, roll, damage: damageAfterResistance(target, amount, type, state, nonmagical) };
   }
@@ -3260,6 +3269,8 @@ function applyMonsterAttack(
     targetName: target.name,
     attack,
     damage,
+    ...(reduction && deflect && { deflection: { roll: reduction,
+      caught: remaining === 0 && canCatchMissile(state, deflect, monster, target) } }),
     ...(aftermath.absorbed && { absorbed: aftermath.absorbed }),
     ...(aftermath.relentlessRage && { relentlessRage: aftermath.relentlessRage }),
     ...(poison && { poison }),
@@ -4588,6 +4599,31 @@ export function offerMissileShield(
     outcome: "ongoing", action: null, log: `${caster.name} targets ${target.name} with Magic Missile. Waiting for Shield.` };
 }
 
+export function missileWeapon(attacker: Combatant) {
+  const weapon = monsterStats(attacker)?.rangedAttack;
+  return weapon && ["piercing", "bludgeoning", "slashing"].includes(weapon.damageType) ? weapon : undefined;
+}
+
+export function canCatchMissile(state: CombatState, hero: Character, attacker: Combatant, actor: Combatant) {
+  const weapon = missileWeapon(attacker);
+  if (!weapon || hero.id !== actor.id || hero.className !== "monk" || hero.level < 3 || actor.wildShape) return false;
+  // A giant's boulder or oversized thrown weapon can be deflected but not held.
+  if (weapon.name === "Harpoon" || (weapon.name === "Rock" && attacker.monsterKind !== "ape") ||
+    (["Spear", "Javelin"].includes(weapon.name) && (parseDice(weapon.damage)?.count ?? 1) > 1)) return false;
+  const gear = hero.supplies?.equipment;
+  const occupied = Number(Boolean(gear?.shield || (gear?.offhand && !actor.thrownOffhand))) +
+    Number(characterWeapon(hero, actor).name !== "Unarmed Strike") +
+    state.combatants.filter(other => other.grapple?.sourceId === actor.id).length;
+  return occupied < 2;
+}
+
+export function missileTargets(state: CombatState, actor: Combatant) {
+  const range = submerged(state, actor) ? 20 : 60;
+  return state.combatants.filter(target => target.kind === "monster" && partySide(target) !== partySide(actor) &&
+    target.hp > 0 && isCombatTarget(target) && canTargetCombatant(state, actor, target) &&
+    (encounterEffectDistance(state, actor, target) ?? 5) <= range);
+}
+
 export function offerAttackReaction(
    state: CombatState, attacker: Combatant, target: Combatant, rolled: D20Result, offer?: AttackReactionOffer,
    details: Omit<Partial<PendingAttackReaction>, "id" | "kind" | "attackerId" | "targetId" | "attack" | "targetAc"> = {},
@@ -4595,20 +4631,23 @@ export function offerAttackReaction(
 ): MonsterTurnResult | null {
   if (!offer || state.timeStop || pendingCombatReaction(state)) return null;
   const projectile = details.ranged && monsterStats(attacker)?.rangedAttack;
-  if (projectile && windWallDeflects(state, attacker, target, projectile.name)) return null;
+  if (projectile && (windWallDeflects(state, attacker, target, projectile.name) ||
+    prismaticBarrier(state, attacker.zoneId, target.zoneId, projectile.magicalWeapon ? 2 : 1))) return null;
   const targetAc = combatArmorClass(state, target, attacker);
    if (!attackHits(rolled, targetAc, criticalThreshold) || !canUseAttackReaction(target)) return null;
    const shield = shieldCanReact(state, target, offer);
-   const dodge = !shield && offer(target) === "uncanny-dodge" && canSeeCombatant(state, target, attacker);
-  if (!shield && !dodge) return null;
+   const defense = !shield && offer(target);
+   const dodge = defense === "uncanny-dodge" && canSeeCombatant(state, target, attacker);
+   const deflect = defense === "deflect-missiles" && projectile && missileWeapon(attacker) && !target.wildShape;
+  if (!shield && !dodge && !deflect) return null;
   const pending = { ...details, id: randomId(), attackerId: attacker.id, targetId: target.id, attack: rolled, targetAc };
    const spell = details.monsterSpell?.key ?? details.heroSpell?.key ?? details.heroRays?.spell;
    const attackName = spell ? SPELLS[spell].name : details.departure ? "opportunity attack" :
      details.legendaryAttack ? "legendary attack" : "attack";
   return {
-    state: { ...state, ...(shield ? { pendingShield: pending } : { pendingReaction: { ...pending, kind: "uncanny-dodge" } }) },
+    state: { ...state, ...(shield ? { pendingShield: pending } : { pendingReaction: { ...pending, kind: deflect ? "deflect-missiles" : "uncanny-dodge" } }) },
     outcome: "ongoing", action: null,
-    log: `${attacker.name}'s ${attackName} would hit ${target.name} (${rolled.total} vs AC ${targetAc}). Waiting for ${shield ? "Shield" : "Uncanny Dodge"}.`,
+    log: `${attacker.name}'s ${attackName} would hit ${target.name} (${rolled.total} vs AC ${targetAc}). Waiting for ${shield ? "Shield" : deflect ? "Deflect Missiles" : "Uncanny Dodge"}.`,
   };
 }
 
@@ -5138,9 +5177,10 @@ function finishMonsterAttack(
   melee?: MonsterMeleeAttack,
   image: Combatant["mirrorImage"] | null = null,
   offerDamage?: DamageReactionOffer,
+  deflect?: Character,
 ): MonsterTurnResult {
   const weapon = ranged ?? melee ?? stats;
-  const { action, summary, wounded, attacker } = applyMonsterAttack(state, monster, weapon, target, rolled, rng, difficulty, uncannyDodge, heroSaveModifier, image);
+  const { action, summary, wounded, attacker } = applyMonsterAttack(state, monster, weapon, target, rolled, rng, difficulty, uncannyDodge, heroSaveModifier, image, undefined, deflect);
   const survives = canTakeTurn(attacker);
   const attaches = survives && stats.bloodDrain && action.attack.hit && lifeAtZero(wounded)?.status !== "dead";
   const combatants = state.combatants.map((combatant) => combatant.id === target.id ? wounded
@@ -5174,13 +5214,19 @@ function finishMonsterAttack(
        ...(stats.distinctMeleeTargets && { monsterPreviousTargetId: target.id }),
        ...(ranged && { monsterRangedVolley: true as const }) } } : next;
    const continuation = { kind: "after-monster-attack", next: continues ? "continue" : attacks >= total ? "finish" : "advance" } as const;
-   const advanced = finishDamageStep(completed, monster.id, [action], continuation, rng, difficulty, heroSaveModifier, offerDamage);
+   const caught = action.deflection?.caught;
+   const canReturn = caught && deflect && ongoing && kiRemaining(deflect) && canTakeCombatAction(wounded) && missileTargets(completed, wounded).length;
+   const advanced: MonsterTurnResult = canReturn ? { outcome: "ongoing", log: null, action: null,
+     state: { ...completed, pendingReaction: { kind: "return-missile", id: randomId(), attackerId: monster.id,
+       targetId: target.id, next: continuation.next } } }
+     : finishDamageStep(completed, monster.id, [action], continuation, rng, difficulty, heroSaveModifier, offerDamage);
+   const reduction = action.deflection ? ` Deflect Missiles: ${action.deflection.roll.total} reduction${caught ? "; projectile caught" : ""}.` : "";
   const weaponName = ranged?.name ?? melee?.meleeName ?? stats.meleeName;
   const label = `${weaponName ? ` with ${weaponName}` : ""}${bonusPounce ? " (bonus action)" : total > 1 ? ` (${attacks}/${total})` : ""}`;
    return {
      ...advanced,
      action,
-     log: `${monster.name} attacks ${target.name}${label}: ${summary}${attaches ? ` ${monster.name} attaches.` : ""}${advanced.log ? ` ${advanced.log}` : ""}`,
+      log: `${monster.name} attacks ${target.name}${label}: ${summary}${reduction}${attaches ? ` ${monster.name} attaches.` : ""}${advanced.log ? ` ${advanced.log}` : ""}`,
    };
 }
 
@@ -5290,9 +5336,9 @@ function canUseAttackReaction(actor: Combatant): boolean {
   return actor.kind === "pc" && canReact(actor);
 }
 
-export function applyAttackReaction(state: CombatState, response: "shield" | "uncanny-dodge" | "pass", interrupted = false) {
+export function applyAttackReaction(state: CombatState, response: PendingAttackReaction["kind"] | "pass", interrupted = false) {
   const pending = pendingCombatReaction(state);
-  if (!state.active || !pending || (pending.kind !== "shield" && pending.kind !== "uncanny-dodge" && pending.kind !== "magic-missile-shield")) return null;
+  if (!state.active || !pending || (pending.kind !== "shield" && pending.kind !== "uncanny-dodge" && pending.kind !== "deflect-missiles" && pending.kind !== "magic-missile-shield")) return null;
   const attacker = state.combatants.find(({ id }) => id === pending.attackerId);
   const target = state.combatants.find(({ id }) => id === pending.targetId);
   const kind = pending.kind === "magic-missile-shield" ? "shield" : pending.kind;
@@ -5303,9 +5349,9 @@ export function applyAttackReaction(state: CombatState, response: "shield" | "un
     ...(response === "shield" ? breakInvisibility(revealCombatant(target)) : target), reactionSpent: true,
     ...(response === "shield" && !interrupted && { shielded: true }),
   };
-  const label = kind === "shield" ? "Shield" : "Uncanny Dodge";
+  const label = kind === "shield" ? "Shield" : kind === "deflect-missiles" ? "Deflect Missiles" : "Uncanny Dodge";
   const action = response === "pass" ? `passes on ${label}` : response === "shield"
-    ? `casts Shield${interrupted ? ", but Counterspell stops it" : ""}` : "uses Uncanny Dodge";
+    ? `casts Shield${interrupted ? ", but Counterspell stops it" : ""}` : `uses ${label}`;
   return { pending, attacker, target: protectedTarget, log: `${target.name} ${action}.`,
     state: { ...state, pendingShield: undefined, pendingReaction: undefined,
       combatants: state.combatants.map((entry) => entry.id === target.id ? protectedTarget : entry) } };
@@ -5331,13 +5377,16 @@ export function resumePlayerDeparture(
 }
 
 export function resolveAttackReaction(
-  state: CombatState, response: "shield" | "uncanny-dodge" | "pass", rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
+  state: CombatState, response: PendingAttackReaction["kind"] | "pass", rng: Rng = defaultRng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
-  interrupted = false,
+  interrupted = false, defender?: Character,
 ): MonsterTurnResult | null {
   const applied = applyAttackReaction(state, response, interrupted);
   if (!applied) return null;
   const { pending, attacker, target, state: ready, log } = applied;
+  const deflect = response === "deflect-missiles" ? defender : undefined;
+  if (response === "deflect-missiles" && (!deflect || deflect.id !== target.id || deflect.className !== "monk" ||
+    deflect.level < 3 || target.wildShape || pending.kind !== "deflect-missiles" || !pending.ranged || !missileWeapon(attacker))) return null;
   const stats = monsterStats(attacker);
   if (!stats) return null;
   if (pending.kind === "magic-missile-shield") {
@@ -5375,7 +5424,7 @@ export function resolveAttackReaction(
   const result = pending.monsterSpell
     ? finishMonsterSpellAttack(ready, attacker, target, pending.attack, pending.monsterSpell, rng, difficulty, dodge, null, heroSaveModifier, offerDamage)
     : pending.summonedAttack ? finishSummonedAttack(ready, attacker, stats, target, pending.attack, rng, difficulty, heroSaveModifier, offerDamage, dodge)
-    : finishMonsterAttack(ready, attacker, stats, target, pending.attack, rng, difficulty, ranged, dodge, heroSaveModifier, melee, null, offerDamage);
+    : finishMonsterAttack(ready, attacker, stats, target, pending.attack, rng, difficulty, ranged, dodge, heroSaveModifier, melee, null, offerDamage, deflect);
   if (!result) return null;
   return { ...result, log: `${log} ${result.log}` };
 }

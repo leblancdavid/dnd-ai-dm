@@ -332,6 +332,7 @@ import { advanceCounterspellChain, applyAttackReaction, canReact, canReleaseRead
   offerCounterspellPrompt, offerDamageEvents, offerDamageReactions, offerQueuedReady, prepareMagicReaction, readiedAction, resolveMagicReaction, resolveSpellRays,
   resolveFall, respondSlowFall, resolveQuiveringPalm,
   resolveIntimidatingPresence, canRetaliate, updateGrapples, endRage, isBerserker,
+  canCatchMissile, missileTargets, missileWeapon, returnedMissile,
   resumeDamageStep, resumeLegendaryTurn, resumePlayerDeparture } from "@dnd/rules-engine";
 import { automaticReadyDistance, hasMultipleAutomaticReadyTriggers, readyTriggerDescription, type MagicReactionPrompt, type RetaliationPrompt, type SpellRays } from "@dnd/shared";
 import type { PendingAttackReaction, ShieldCastPrompt } from "@dnd/shared";
@@ -1338,7 +1339,7 @@ function persistMonsterTurn(
   campaignId: string,
   combat: CombatState,
   result: MonsterTurnResult,
-  reaction?: { input: CombatReactionInput; kind: "shield" | "uncanny-dodge" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation";
+  reaction?: { input: CombatReactionInput; kind: PendingAttackReaction["kind"] | "return-missile" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation";
     attack?: ChatMessage["toolEvents"][number];
     updatedCaster?: Character; reactionSpellCaster?: Character },
 ): void {
@@ -1398,9 +1399,9 @@ function persistMonsterTurn(
     }
     const pending = pendingCombatReaction(result.state);
     if (pending) reactionPrompt = message;
-    if (pending?.kind === "shield" || pending?.kind === "uncanny-dodge") {
+    if (pending?.kind === "shield" || pending?.kind === "uncanny-dodge" || pending?.kind === "deflect-missiles") {
       message.toolEvents.push({
-        name: pending.kind === "shield" ? "shield_trigger" : "uncanny_dodge_trigger",
+        name: `${pending.kind.replaceAll("-", "_")}_trigger`,
         input: { attackerId: pending.attackerId, targetId: pending.targetId },
         result: { attack: pending.attack, targetAc: pending.targetAc, monsterSpell: pending.monsterSpell },
       });
@@ -1520,7 +1521,7 @@ function reactionDexteritySave(target: CombatState["combatants"][number]) {
 }
 
 function finishDefensiveReaction(auth: Auth, before: CombatState, combat: CombatState, pending: PendingAttackReaction | ShieldCastPrompt,
-  input: CombatReactionInput, response: "shield" | "uncanny-dodge" | "pass", updatedCaster?: Character, counter?: {
+  input: CombatReactionInput, response: PendingAttackReaction["kind"] | "pass", updatedCaster?: Character, counter?: {
     input: CombatReactionInput; summary: string; result: NonNullable<MonsterTurnResult["counterspell"]>; updatedCaster?: Character;
   },
 ) {
@@ -1585,7 +1586,8 @@ function finishDefensiveReaction(auth: Auth, before: CombatState, combat: Combat
   const applied = attack?.heroRays ? applyAttackReaction(combat, response, interrupted) : undefined;
   const result = attack?.heroRays ? applied && resumeHeroRays(applied.state, attack.heroRays, applied.attacker.id, difficulty,
     { attack: attack.attack, uncannyDodge: response === "uncanny-dodge" })
-    : resolveAttackReaction(combat, response, undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction, interrupted);
+    : resolveAttackReaction(combat, response, undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction,
+      interrupted, response === "deflect-missiles" ? getCharacterById(pending.targetId) ?? undefined : undefined);
   if (!result) return { ok: false as const, error: "That reaction cannot be resolved." };
   persistMonsterTurn(campaignId, before, { ...result, log: [counter?.summary, applied?.log, result.log].filter(Boolean).join(" "),
     ...(counter && { counterspell: counter.result }) }, counter
@@ -5490,27 +5492,47 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     return { ok: true, turn: computeTurn(campaignId),
       rollMessage: toolEvents.length ? { id, toolEvents: toolEvents.map((event) => playerToolEvent(event)) } : undefined };
   }
-  if (pending.kind === "retaliation") {
-    if (input.response !== "pass" && input.response !== "retaliate") return reply.code(409).send({ error: "Retaliate or pass." });
+  if (pending.kind === "retaliation" || pending.kind === "return-missile") {
+    const returning = pending.kind === "return-missile";
+    if (input.response !== "pass" && input.response !== (returning ? "return-missile" : "retaliate")) {
+      return reply.code(409).send({ error: "That reaction was not offered." });
+    }
     const difficulty = getCampaignPlay(campaignId).session.difficulty;
     let next: CombatState = { ...combat, pendingReaction: undefined };
-    let summary = `${character.name} passes on Retaliation.`;
+    const reason = returning ? "Deflect Missiles" : "Retaliation";
+    let summary = returning ? `${character.name} declines the return attack.` : `${character.name} passes on Retaliation.`;
     let attack: ChatMessage["toolEvents"][number] | undefined;
-    if (input.response === "retaliate") {
-      if (!canRetaliate(next, character, pending.attackerId)) return reply.code(409).send({ error: "Retaliation is no longer available." });
+    let updatedCaster: Character | undefined;
+    if (input.response === "retaliate" || input.response === "return-missile") {
+      let missile: ReturnType<typeof returnedMissile> | undefined;
+      if (input.response === "return-missile") {
+        const actor = next.combatants.find(candidate => candidate.id === character.id);
+        const source = currentCombatant(next);
+        const projectile = source && missileWeapon(source);
+        if (!actor?.reactionSpent || !canTakeCombatAction(actor) || !source || source.id !== pending.attackerId ||
+          !projectile || !canCatchMissile(next, character, source, actor) ||
+          !missileTargets(next, actor).some(target => target.id === input.targetId)) {
+          return reply.code(409).send({ error: "Choose an eligible enemy within range of the caught missile." });
+        }
+        updatedCaster = spendKi(character) ?? undefined;
+        if (!updatedCaster) return reply.code(409).send({ error: "Returning a missile requires 1 ki." });
+        missile = returnedMissile(character, projectile);
+      } else if (!canRetaliate(next, character, pending.attackerId)) return reply.code(409).send({ error: "Retaliation is no longer available." });
       const context = createToolContext(auth.campaign, getPlayers(campaignId), getCharacters(campaignId), auth.player,
         character.id, difficulty, undefined, next);
-      // Commit the melee attack and its interrupted turn together, never the intermediate state.
+      // Commit the reaction attack and its interrupted turn together.
       context.saveCombat = state => { if (state) next = updateGrapples(reconcileSpellConditions(state)); };
-      const action = { attackerId: character.id, targetId: pending.attackerId, reason: "Retaliation" };
-      const result = buildTools(context, undefined, false, { weaponAttack: { retaliation: true } }).attack.resolve(action);
+      const action = { attackerId: character.id, targetId: input.response === "return-missile" ? input.targetId : pending.attackerId, reason };
+      const result = buildTools(context, undefined, false, { weaponAttack: missile ? { missile } : { retaliation: true } }).attack.resolve(action);
       if (!result.ok) return reply.code(409).send({ error: result.error });
-      summary = `Retaliation: ${result.summary}`;
+      summary = `${reason}: ${result.summary}`;
       attack = { name: "attack", input: action, result };
     }
-    const resumed = resumeMagicResponse(next, pending, difficulty);
+    const resumed = returning ? resumeDamageStep(next, { kind: "after-monster-attack",
+      next: currentCombatant(next)?.hp ? pending.next : "advance" },
+      undefined, difficulty, heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction) : resumeMagicResponse(next, pending, difficulty);
     persistMonsterTurn(campaignId, combat, { ...resumed, log: [summary, resumed.log].filter(Boolean).join(" ") },
-      { input, kind: pending.kind, attack });
+      { input, kind: pending.kind, attack, updatedCaster });
     void runAutomaticTurns(campaignId, combatTurn(combat).id);
     broadcastState(campaignId);
     broadcastTurn(campaignId);

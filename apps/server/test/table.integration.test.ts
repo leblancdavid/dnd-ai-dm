@@ -6108,6 +6108,52 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("restores both Deflect Missiles decisions and spends ki only on the return attack", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Nia", "monk", [], 14000);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "scout", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => dice.shift() ?? 0 });
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => 0.85);
+    assert.equal((await api("POST", "/api/table/combat/actions", {
+      token, body: { kind: "end-turn", turnId: combatTurn(combat).id },
+    })).status, 200);
+    const prompt = (await settled(token)).combat?.pendingReaction;
+    assert.equal(prompt?.kind, "deflect-missiles");
+    const before = await restore();
+    const saved = before.state.combat!.pendingReaction;
+    assert.equal(saved?.kind, "deflect-missiles");
+    assert.deepEqual(saved.attack, prompt.attack);
+    assert.equal((await react(host.token, prompt.id, { response: "deflect-missiles" })).status, 403);
+    assert.equal((await react(token, prompt.id, { response: "deflect-missiles" })).status, 200);
+    assert.equal((await react(token, prompt.id, { response: "deflect-missiles" })).status, 409);
+    const caught = await restore();
+    const owner = await reclaim(caught, "Nia");
+    const pending = caught.state.combat!.pendingReaction;
+    assert.equal(pending?.kind, "return-missile");
+    assert.equal(pending.next, "continue");
+    assert.equal(caught.state.characters[0].hp, hero.hp);
+    assert.equal(caught.state.characters[0].supplies?.kiSpent ?? 0, 0);
+    const send = { response: "return-missile", targetId: pending.attackerId };
+    assert.equal((await react(caught.token, pending.id, send)).status, 403);
+    assert.equal((await react(owner, pending.id, { ...send, targetId: pending.targetId })).status, 409);
+    assert.equal((await react(owner, pending.id, send)).status, 200);
+    const after = await settled(owner);
+    assert.equal(after.characters[0].supplies?.kiSpent, 1);
+    assert.equal(after.combat?.round, 2);
+    assert.equal(after.combat?.turnIndex, 0);
+    assert.ok(getCombat(caught.state.campaign.id)!.combatants[1].hp < combat.combatants[1].hp);
+    assert.equal((await react(owner, pending.id, send)).status, 409);
+    const original = (await table(token)).combat!.pendingReaction!;
+    assert.equal((await react(host.token, original.id, { response: "pass" })).status, 200);
+    const passed = await settled(token);
+    assert.equal(passed.characters[0].supplies?.kiSpent ?? 0, 0);
+    assert.equal(passed.characters[0].hp, after.characters[0].hp);
+    assert.ok(passed.characters[0].hp < hero.hp);
+  });
+
   it("restores a Frenzy hit, spends only the bonus action and charges exhaustion once", async (t) => {
     const { host, join, restore, reclaim } = await reactionTable();
     const { hero, token } = await join("Bri", "barbarian", [], 64000);

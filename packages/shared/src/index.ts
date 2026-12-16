@@ -696,7 +696,7 @@ export const PendingShieldReactionSchema = z.object({
 export type PendingShieldReaction = z.infer<typeof PendingShieldReactionSchema>;
 
 export const PendingAttackReactionSchema = PendingShieldReactionSchema.extend({
-  kind: z.enum(["shield", "uncanny-dodge"]),
+  kind: z.enum(["shield", "uncanny-dodge", "deflect-missiles"]),
 });
 export type PendingAttackReaction = z.infer<typeof PendingAttackReactionSchema>;
 
@@ -817,6 +817,9 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   CleansingTouchChoiceSchema.extend({ id: PendingShieldReactionSchema.shape.id, attackerId: PendingShieldReactionSchema.shape.attackerId }),
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
+  PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
+    kind: z.literal("return-missile"), next: z.enum(["continue", "advance", "finish"]),
+  }),
    MissileShieldPromptSchema,
   RequestCombatSaveSchema.extend({ id: PendingShieldReactionSchema.shape.id, kind: z.literal("save"),
     inspired: AttackD20Schema.extend({ dc: z.number().int().min(1).max(30) }).optional(),
@@ -852,6 +855,8 @@ export type ShieldReactionInput = z.infer<typeof ShieldReactionInputSchema>;
 export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   z.object({ response: z.literal("uncanny-dodge"), id: reactionId }),
 ).or(z.object({ response: z.literal("roll-save"), id: reactionId, useResistance: z.boolean().optional() }))
+  .or(z.object({ response: z.literal("deflect-missiles"), id: reactionId }))
+  .or(z.object({ response: z.literal("return-missile"), id: reactionId, targetId: PendingShieldReactionSchema.shape.targetId }))
   .or(z.object({ response: z.literal("reroll-save"), id: reactionId }))
   .or(z.object({ response: z.literal("accept-cleansing-touch"), id: reactionId }))
   .or(z.object({ response: z.literal("inspire-save"), id: reactionId }))

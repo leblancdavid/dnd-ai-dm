@@ -3,6 +3,7 @@ import { offerDamageReactions, shieldSpellSlots, type DamageReactionOffer } from
 
 export function heroAttackReaction(target: Combatant, character?: Character | null) {
   if (!character?.playerId) return undefined;
+  if (character.className === "monk" && character.level >= 3 && !target.wildShape) return "deflect-missiles" as const;
   if (character.className === "rogue" && character.level >= 5) return "uncanny-dodge" as const;
   return !target.antimagicSuppressed && shieldSpellSlots(character).length > 0 ? "shield" as const : undefined;
 }

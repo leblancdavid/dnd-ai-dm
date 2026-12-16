@@ -1345,7 +1345,8 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 }
 
 async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian",
-  setup: (combat: NonNullable<TableState["combat"]>) => void, xp = className === "monk" ? 225000 : 300) {
+  setup: (combat: NonNullable<TableState["combat"]>) => void, xp = className === "monk" ? 225000 : 300,
+  monster: "ogre" | "bandit" = "ogre") {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
@@ -1365,7 +1366,7 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
     headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion" }[className] },
   }));
   await json(await request.post("/api/table/combat/start", {
-    headers, data: { monsters: [{ kind: "ogre", count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
+    headers, data: { monsters: [{ kind: monster, count: 1 }], surprise: { heroIds: [], monsterIndices: [0] } },
   }));
   await expect.poll(async () => (await json<TableState>(await request.get("/api/table", { headers }))).turn.activeCombatantId).toBe(hero.id);
   const backup = await json<{ combat: NonNullable<TableState["combat"]> }>(await request.get("/api/table/export", { headers }));
@@ -1380,6 +1381,28 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
+
+test("a monk can reload after catching a missile and decline the ki attack", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "monk", combat => {
+    const monk = combat.combatants.find(actor => actor.kind === "pc")!;
+    combat.turnIndex = combat.combatants.findIndex(actor => actor.kind === "monster");
+    const enemy = combat.combatants[combat.turnIndex];
+    enemy.surprised = undefined;
+    combat.pendingReaction = { kind: "deflect-missiles", id: "incoming-bolt", ranged: true,
+      targetId: monk.id, attackerId: enemy.id, targetAc: monk.ac,
+      attack: { natural: 19, modifier: 3, total: 22, discarded: null, mode: "normal" } };
+  }, 64000, "bandit");
+  await page.getByRole("button", { name: "Deflect Missiles", exact: true }).click();
+  const send = page.getByRole("button", { name: /^Return missile .*1 ki/ });
+  await expect(send).toBeVisible();
+  const saved = (await state()).combat!.pendingReaction;
+  await page.reload();
+  await expect(send).toBeVisible();
+  expect((await state()).combat!.pendingReaction).toEqual(saved);
+  await page.getByRole("region", { name: "Deflect Missiles" }).getByRole("button", { name: "Pass" }).click();
+  await expect(send).toHaveCount(0);
+  expect((await state()).characters[0].supplies?.kiSpent ?? 0).toBe(0);
+});
 
 test("a Berserker can answer a saved Retaliation once without spending the turn's action", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "barbarian", combat => {

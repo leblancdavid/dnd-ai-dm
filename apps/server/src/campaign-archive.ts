@@ -117,6 +117,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, domainSpellsFor, canRetaliate, spendFrenzyAttack,
+  canCatchMissile, missileWeapon, missileTargets,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -1103,7 +1104,18 @@ function hasValidLinks(archive: Archive): boolean {
           skipped.some((id) => !targetIds.includes(id))) return false;
       } else if (!caster?.prepared.includes("magic_missile") ||
         (!caster.atWill?.includes("magic_missile") && !(attacker.monsterSlotsUsed?.[reaction.slotLevel - 1] ?? 0))) return false;
-   } else if (combat && (reaction?.kind === "shield" || reaction?.kind === "uncanny-dodge")) {
+   } else if (combat && reaction?.kind === "return-missile") {
+     const source = combat.combatants[combat.turnIndex];
+     const monk = combat.combatants.find(actor => actor.id === reaction.targetId);
+     const hero = charactersById.get(reaction.targetId);
+     if (!combat.active || combat.timeStop || !source || source.kind !== "monster" || source.id !== reaction.attackerId ||
+       !hero?.playerId || !kiRemaining(hero) || monk?.kind !== "pc" || !monk.reactionSpent || !canTakeCombatAction(monk) ||
+       !canCatchMissile(combat, hero, source, monk) || !missileTargets(combat, monk).length) return false;
+     const attacks = combat.turn?.monsterAttacks ?? 0;
+     const total = monsterStats(source)?.rangedAttacks ?? 1;
+     if (reaction.next === "continue" ? !combat.turn?.monsterRangedVolley || !attacks || attacks >= total :
+       reaction.next !== "finish" || attacks + 1 !== total && !source.conditions.includes("slowed") && combat.turn?.control?.kind !== "confusion") return false;
+   } else if (combat && (reaction?.kind === "shield" || reaction?.kind === "uncanny-dodge" || reaction?.kind === "deflect-missiles")) {
      const { attackerId, targetId, attack, targetAc, kind } = reaction;
      const active = combat.combatants[combat.turnIndex];
      const attacker = combat.combatants.find(({ id }) => id === attackerId);
@@ -1165,6 +1177,8 @@ function hasValidLinks(archive: Archive): boolean {
          !casting?.prepared.includes(key) || (slotLevel > 0 && !casting.atWill?.includes(key) &&
            !(attacker.monsterSlotsUsed?.[slotLevel - 1] ?? 0))) return false;
     }
+    if (kind === "deflect-missiles" && (!hero?.playerId || hero.className !== "monk" || hero.level < 3 ||
+      target.wildShape || combat.timeStop || !reaction.ranged || !missileWeapon(attacker) || reaction.monsterSpell)) return false;
     if (kind === "uncanny-dodge") {
        if (hero?.className !== "rogue" || hero.level < 5 ||
          !canSeeCombatant(combat, target, attacker)) return false;

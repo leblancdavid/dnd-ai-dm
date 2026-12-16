@@ -452,7 +452,8 @@ export function buildTools(
     stageScenes?: (scenes: PartyScenes) => string | null;
     stageSkillCheck?: (characterId: string, check: SkillCheck, changedCircumstances?: string) => string | null;
     weaponAttack?: { reckless?: boolean; opportunity?: boolean; interactive?: boolean; damageId?: string; smiteSlot?: number; offhand?: true; thrown?: true; frenzy?: true;
-      stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; retaliation?: true; openHand?: OpenHandTechnique; quiveringPalm?: true;
+      stunningStrike?: true; monkStrike?: MonkStrike; readied?: true; retaliation?: true; missile?: ReturnType<typeof characterWeapon>;
+      openHand?: OpenHandTechnique; quiveringPalm?: true;
       inspiration?: { id: string; spend: boolean } };
     spellAttack?: { interactive: boolean; damageId?: string };
     defendedAttack?: { attack: D20Result; uncannyDodge: boolean };
@@ -1083,7 +1084,8 @@ export function buildTools(
          const opportunity = options?.weaponAttack?.opportunity;
          const readied = options?.weaponAttack?.readied;
          const retaliating = options?.weaponAttack?.retaliation;
-         const reactionAttack = opportunity || readied || retaliating;
+         const missile = options?.weaponAttack?.missile;
+         const reactionAttack = opportunity || readied || retaliating || Boolean(missile);
         const prompt = combat.pendingReaction;
         if (!opportunity && pendingCombatReaction(combat)) return fail("Resolve the pending combat prompt first.");
         if (opportunity && (prompt?.kind !== "opportunity" || prompt.targetId !== attacker.id ||
@@ -1137,7 +1139,7 @@ export function buildTools(
           const projectile = throwableWeapon(character, attacker, offhand);
           const resumed = Boolean(inspirationChoice || finishingDamage || options?.defendedAttack);
           const requested = inspirationChoice || finishingDamage ? pending?.thrown : options?.weaponAttack?.thrown;
-          const thrown = requested || (!frenzy && !retaliating && !focusedMelee && !monkStrike && projectile?.automatic &&
+          const thrown = requested || (!missile && !frenzy && !retaliating && !focusedMelee && !monkStrike && projectile?.automatic &&
             projectile.remaining > 0 ? true : undefined);
           if (thrown && (!projectile || monkStrike || opportunity || focusedMelee || (!resumed && projectile.remaining < 1))) {
             return fail("Choose a throwable weapon still in hand.");
@@ -1145,8 +1147,8 @@ export function buildTools(
           if (offhand && attacker.thrownOffhand && !resumed) return fail("The offhand weapon has already been thrown.");
           const heldWeapon = characterWeapon(character, attacker, Boolean(monkStrike), offhand, thrown);
           const needsFreeHand = heldWeapon.twoHanded && combat.combatants.some(({ grapple }) => grapple?.sourceId === attacker.id);
-          const weapon = (focusedMelee && heldWeapon.range) || ((frenzy || retaliating) && (heldWeapon.range || needsFreeHand))
-            ? characterWeapon(character, attacker, true) : heldWeapon;
+          const weapon = missile ?? ((focusedMelee && heldWeapon.range) || ((frenzy || retaliating) && (heldWeapon.range || needsFreeHand))
+            ? characterWeapon(character, attacker, true) : heldWeapon);
           if (weapon.net && target.net) return fail("That creature is already caught in a net.");
          const criticalThreshold = attacker.wildShape || monkStrike ? 20 : weaponCriticalThreshold(character);
         const flurryCost = monkStrike === "flurry-of-blows" ? 1 : 0;
@@ -1230,7 +1232,7 @@ export function buildTools(
             rollD20(weapon.attackBonus + spellRollModifier(combat, attacker, ctx.rng), mode, ctx.rng, undefined, hasHalflingLuck(character.lineage));
           if (weapon.range && (windWallDeflects(combat, attacker, target, weapon.name) ||
             prismaticBarrier(combat, attacker.zoneId, target.zoneId, weapon.magical ? 2 : 1))) {
-           ctx.saveCombat({ ...combat, turn: { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
+           ctx.saveCombat({ ...combat, turn: reactionAttack ? turn : { ...spent.turn, attackedHostile: turn.attackedHostile || attacker.kind !== target.kind },
              combatants: combat.combatants.map((candidate) => candidate.id === attacker.id
                  ? breakSanctuary(breakInvisibility(clearMockery(revealCombatant({
                    ...attacking, ...(reactionAttack && { reactionSpent: true }), ...(thrown && sacred && { sacredWeapon: undefined }),

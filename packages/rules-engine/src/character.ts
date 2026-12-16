@@ -198,6 +198,22 @@ export function throwableWeapon(character: Pick<Character, "supplies">, actor?: 
     longRange: key === "net" ? 15 : key === "javelin" ? 120 : 60 };
 }
 
+export function returnedMissile(hero: Character, projectile: { name: string; damageType: DamageType }): ReturnType<typeof characterWeapon> {
+  const martial = canUseMartialArts(hero);
+  const die = martial ? martialArtsDie(hero.level) : 4;
+  const sides = /^(Spear|Javelin)$/.test(projectile.name) ? Math.max(6, die) : die;
+  const modifier = abilityModifier(hero.abilities.dex);
+  const name = /crossbow/i.test(projectile.name) ? "bolt" : /bow/i.test(projectile.name) ? "arrow"
+    : projectile.name === "Sling" ? "sling bullet" : projectile.name.toLowerCase();
+  return { name: `Caught ${name}`, damageType: projectile.damageType, damage: `1d${sides}`,
+    range: 20, longRange: 60, ability: "dex", modifier, magical: false, heavyDisadvantage: false, rerollWeaponDice: false,
+    attackBonus: modifier + hero.proficiencyBonus - (hero.supplies?.resurrectionPenalty ?? 0) };
+}
+
+function martialArtsDie(level: number) {
+  return level >= 17 ? 10 : level >= 11 ? 8 : level >= 5 ? 6 : 4;
+}
+
 export function characterWeapon(
   character: Pick<Character, "className" | "level" | "abilities" | "supplies" | "proficiencyBonus" | "lineage" | "martialTraining">,
   actor?: WeaponActor,
@@ -221,7 +237,7 @@ export function characterWeapon(
   const projectile = throwableWeapon(character, actor, offhand);
   if ((!thrown && projectile && projectile.remaining <= 0) || (equipment?.startingKit && !equipped)) unarmed = true;
   const martialArts = canUseMartialArts(character);
-  const martialArtsSides = character.level >= 17 ? 10 : character.level >= 11 ? 8 : character.level >= 5 ? 6 : 4;
+  const martialArtsSides = martialArtsDie(character.level);
   const versatile = !unarmed && !offhand && !thrown && equipment?.twoHandedGrip && versatileDamage(equipped);
   const baseWeapon = weaponForEquipment(character, equipped);
   const weapon: WeaponPreset = unarmed

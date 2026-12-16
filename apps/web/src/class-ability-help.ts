@@ -65,6 +65,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
         if (level >= 11) add("Tranquility", "Finish a long rest to gain Sanctuary until your next long rest begins. Attacking or casting a harmful spell ends the ward early.");
         if (level >= 17) add("Quivering Palm", "On an unarmed hit, spend 3 ki to mark one creature. Use an action on the same plane to force a Constitution save: 0 HP on failure or 10d10 necrotic damage on success. End the mark harmlessly for free. Track marks outside combat at the table.");
       }
+      if (level >= 3) add("Deflect Missiles", "Use a reaction to reduce a ranged weapon hit by 1d10 + Dexterity modifier + monk level. At zero damage, catch a small projectile with a free hand and optionally spend 1 ki to throw it (20/60 ft.).");
       if (level >= 4) add("Slow Fall", "Use your reaction when falling to reduce the damage by five times your monk level. Avoid all falling damage to land without being knocked prone.");
       if (level >= 7) add("Stillness of Mind", "Use your action to end one effect causing you to be charmed or frightened.");
       if (level >= 14) add("Diamond Soul", "Gain proficiency in every saving throw, including death saves. Spend 1 ki to reroll a failed host-requested combat save and keep the new result.");
