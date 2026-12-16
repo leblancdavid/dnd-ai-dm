@@ -707,9 +707,9 @@ function prepareManeuver(
 }
 
 type ManeuverPrompt = Extract<PendingCombatReaction, { kind: "maneuver-inspiration" }>;
-type PhysicalRoll = { modifier: number; mode: RollMode; minimumFace?: number };
+type PreparedCheck = { modifier: number; mode: RollMode; minimumFace?: number };
 
-function rollPhysicalCheck(actor: Combatant, prepared: PhysicalRoll, bonus: number, rng: Rng) {
+function rollPreparedCheck(actor: Combatant, prepared: PreparedCheck, bonus: number, rng: Rng) {
   return rollD20(prepared.modifier + bonus, prepared.mode, rng, prepared.minimumFace, hasHalflingLuck(actor.lineage));
 }
 
@@ -722,7 +722,7 @@ export function resolveManeuver(
   const { target, destination, grappler, incapacitated, modifier: athletics, minimumFace } = prepared;
   const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && !incapacitated && !savedRoll, rng);
   const check = incapacitated ? null : physicalCheckResult(actor, "str",
-    savedRoll ?? rollPhysicalCheck(actor, prepared, guidance.roll?.total ?? 0, rng));
+    savedRoll ?? rollPreparedCheck(actor, prepared, guidance.roll?.total ?? 0, rng));
   const defense = incapacitated ? null : monsterManeuverCheck(state, target, rng);
   const success = incapacitated || Boolean(check && defense && check.total > defense.roll.total);
   let affected = target;
@@ -835,7 +835,7 @@ export function resolveHeroGrappleEscape(
   if (!prepared.ok) return prepared;
   const { ability, grapple, source } = prepared;
   const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && !savedRoll, rng);
-  const check = physicalCheckResult(actor, ability, savedRoll ?? rollPhysicalCheck(actor, prepared, guidance.roll?.total ?? 0, rng));
+  const check = physicalCheckResult(actor, ability, savedRoll ?? rollPreparedCheck(actor, prepared, guidance.roll?.total ?? 0, rng));
   const success = check.total >= grapple.escapeDc;
   const next = success ? releaseGrapple(guidance.state, source, actor.id) ?? guidance.state : guidance.state;
   const escapeZone = success && grapple.engulfed ? engulfEscapeZone(next, actor) : undefined;
@@ -865,7 +865,7 @@ export function offerManeuverInspiration(state: CombatState, hero: Character, op
   const contest = physicalContest(state, hero, opponentId, attempt);
   if (!contest) return null;
   const guidance = spendRollCantrip(state, hero.id, "guidance", useGuidance, rng);
-  const roll = rollPhysicalCheck(contest.actor, contest.prepared, guidance.roll?.total ?? 0, rng);
+  const roll = rollPreparedCheck(contest.actor, contest.prepared, guidance.roll?.total ?? 0, rng);
   const pendingReaction: ManeuverPrompt = { kind: "maneuver-inspiration", id: randomId(), targetId: hero.id,
     attackerId: opponentId, attempt, roll, guidanceBonus: guidance.roll?.total };
   return { state: { ...guidance.state, pendingReaction }, roll, guidance: guidance.roll };
@@ -878,6 +878,10 @@ export function validManeuverInspiration(state: CombatState, hero: Character, pr
     : physicalContest(state, hero, attackerId, attempt);
   if (!contest || prompt.targetId !== hero.id || (guidanceBonus && rollCantripSource(state, hero.id, "guidance"))) return false;
   const { prepared } = contest;
+  return validCheckRoll(roll, prepared, guidanceBonus);
+}
+
+function validCheckRoll(roll: D20Result, prepared: PreparedCheck, guidanceBonus?: number) {
   const face = Math.max(roll.natural, prepared.minimumFace ?? 1);
   return roll.modifier === prepared.modifier + (guidanceBonus ?? 0) && roll.total === face + roll.modifier &&
     (roll.effectiveFace ?? roll.natural) === face && roll.mode === prepared.mode &&
@@ -885,18 +889,67 @@ export function validManeuverInspiration(state: CombatState, hero: Character, pr
       (roll.mode === "advantage" ? roll.natural >= roll.discarded : roll.natural <= roll.discarded));
 }
 
+type SpellCheckPrompt = Extract<PendingCombatReaction, { kind: "spell-check-inspiration" }>;
+export type SpellChallenge = SpellCheckPrompt["challenge"];
+
+function prepareSpellCheck(state: CombatState, hero: Character, challenge: SpellChallenge) {
+  const actor = currentCombatant(state);
+  const { spell } = challenge;
+  const kind = spell === "minor_illusion" ? "inspect-minor-illusion" : `escape-${spell.replaceAll("_", "-")}`;
+  if (!state.active || actor?.id !== hero.id || actor.kind !== "pc" || !controlAllows(state, kind) ||
+    (spell === "maze" ? actor.surprised || !canConcentrate(actor) : !canTakeCombatAction(actor))) return null;
+  if (spell === "minor_illusion") {
+    if (!minorIllusionOptions(state, actor).some(option => option.illusion.id === challenge.illusionId && option.investigate)) return null;
+    return { actor, modifier: skillCheckModifier(hero, "investigation", actor), minimumFace: reliableTalentMinimum(hero, "investigation"),
+      mode: combatCheckMode(actor, "int", false, false, state) };
+  }
+  if (!actor.spellConditions?.some(effect => effect.spell === spell && (spell === "maze" || effect.dc !== undefined)) ||
+    (spell !== "maze" && hasFreedomOfMovement(actor))) return null;
+  const ability = spell === "maze" ? "int" : spell === "black_tentacles" ? challenge.ability : "str";
+  const base = ability === "int" && combatConditions(actor).includes("feebleminded") ? -5 :
+    wildShapeAbilityModifier(actor, ability) ?? abilityModifier(hero.abilities[ability]);
+  return { actor, modifier: base + untrainedCheckBonus(hero, ability) - (hero.supplies?.resurrectionPenalty ?? 0),
+    mode: combatCheckMode(actor, ability, false, false, state) };
+}
+
+export function validSpellCheckInspiration(state: CombatState, hero: Character, prompt: SpellCheckPrompt) {
+  const prepared = prepareSpellCheck(state, hero, prompt.challenge);
+  return Boolean(prepared?.actor.inspiration && prepared.actor.inspiration.expiresRound > state.round &&
+    prompt.targetId === hero.id && prompt.attackerId === hero.id && spendCombatAction(combatTurn(state)).ok &&
+    (!prompt.guidanceBonus || !rollCantripSource(state, hero.id, "guidance")) &&
+    validCheckRoll(prompt.roll, prepared, prompt.guidanceBonus));
+}
+
+// The pending choice locks the action. Only the final resolution spends it and changes the effect.
+export function beginSpellCheck(state: CombatState, hero: Character, challenge: SpellChallenge, useGuidance = false, rng: Rng = defaultRng) {
+  const prepared = prepareSpellCheck(state, hero, challenge);
+  if (!prepared || pendingCombatReaction(state)) return { ok: false as const, error: `Cannot attempt this ${SPELLS[challenge.spell].name} check.` };
+  const budget = spendCombatAction(combatTurn(state));
+  if (!budget.ok) return budget;
+  if (useGuidance && !rollCantripSource(state, hero.id, "guidance")) return { ok: false as const, error: "Guidance is unavailable." };
+  const guidance = spendRollCantrip(state, hero.id, "guidance", useGuidance, rng);
+  const roll = rollPreparedCheck(prepared.actor, prepared, guidance.roll?.total ?? 0, rng);
+  const die = prepared.actor.inspiration;
+  const pendingReaction: SpellCheckPrompt | undefined = die && die.expiresRound > state.round
+    ? { kind: "spell-check-inspiration", id: randomId(), targetId: hero.id, attackerId: hero.id, challenge, roll,
+      guidanceBonus: guidance.roll?.total } : undefined;
+  return { ok: true as const, state: { ...guidance.state, pendingReaction }, roll, guidance: guidance.roll };
+}
+
 export function resolveEntangleEscape(state: CombatState, actor: Combatant, modifier: number, rng: Rng = defaultRng,
   sourceSpell: "entangle" | "web" | "black_tentacles" = "entangle", ability: "str" | "dex" = "str",
+  savedRoll?: D20Result,
 ) {
   const effect = actor.spellConditions?.filter(({ spell }) => spell === sourceSpell)
     .sort((left, right) => (right.dc ?? 0) - (left.dc ?? 0))[0];
-  if (effect?.dc === undefined || currentCombatant(state)?.id !== actor.id || !canTakeCombatAction(actor)) {
+  if (effect?.dc === undefined || currentCombatant(state)?.id !== actor.id || !canTakeCombatAction(actor) ||
+    (ability === "dex" && sourceSpell !== "black_tentacles") || hasFreedomOfMovement(actor)) {
     return { ok: false as const, error: `The active creature is not able to escape ${SPELLS[sourceSpell].name}.` };
   }
   const spent = spendCombatAction(combatTurn(state));
   if (!spent.ok) return spent;
   const check = physicalCheckResult(actor, ability,
-    rollD20(modifier, combatCheckMode(actor, ability, false, false, state), rng, undefined, hasHalflingLuck(actor.lineage)));
+    savedRoll ?? rollD20(modifier, combatCheckMode(actor, ability, false, false, state), rng, undefined, hasHalflingLuck(actor.lineage)));
   const success = check.total >= effect.dc;
   const combatants = success ? state.combatants.map((candidate) => candidate.id === actor.id
     ? { ...candidate, spellConditions: candidate.spellConditions?.filter((entry) => entry !== effect) } : candidate) : state.combatants;
@@ -994,7 +1047,7 @@ export function minorIllusionOptions(state: CombatState, observer: Combatant) {
 
 export function inspectMinorIllusion(
   state: CombatState, actor: Combatant, illusionId: string, method: "investigate" | "touch", modifier: number,
-  rng: Rng = defaultRng, useGuidance = false, minimumFace?: number,
+  rng: Rng = defaultRng, useGuidance = false, minimumFace?: number, savedRoll?: D20Result,
 ) {
   if (currentCombatant(state)?.id !== actor.id || !canTakeCombatAction(actor) || pendingCombatReaction(state)) {
     return { ok: false as const, error: "Investigate or touch an illusion on your turn." };
@@ -1003,9 +1056,9 @@ export function inspectMinorIllusion(
   if (!option?.[method]) return { ok: false as const, error: "Choose an illusion you can examine or touch." };
   const spent = spendCombatAction(combatTurn(state));
   if (!spent.ok) return spent;
-  const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && method === "investigate", rng);
+  const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && method === "investigate" && !savedRoll, rng);
   const check = method === "investigate"
-    ? rollD20(modifier + (guidance.roll?.total ?? 0), combatCheckMode(actor, "int", false, false, state), rng, minimumFace, hasHalflingLuck(actor.lineage)) : null;
+    ? savedRoll ?? rollD20(modifier + (guidance.roll?.total ?? 0), combatCheckMode(actor, "int", false, false, state), rng, minimumFace, hasHalflingLuck(actor.lineage)) : null;
   const success = !check || check.total >= option.illusion.dc;
   const combatants = guidance.state.combatants.map((caster) => {
     const effect = caster.minorIllusion;
@@ -4963,7 +5016,7 @@ export function resolveMonsterTurn(
   if (current.grapple && "athletics" in current.grapple && holder && canConcentrate(holder)) {
     const contest = holderContest(state, holder.id, current.id);
     if (contest && offerGrappleDefense?.(holder)) {
-      const roll = rollPhysicalCheck(holder, contest.prepared, 0, rng);
+      const roll = rollPreparedCheck(holder, contest.prepared, 0, rng);
       return { action: null, outcome: "ongoing", state: { ...state, pendingReaction: {
         kind: "maneuver-inspiration", attempt: { kind: "hold-grapple" }, id: randomId(), attackerId: current.id, targetId: holder.id, roll,
       } }, log: `${holder.name} rolls Athletics ${roll.total} to hold ${current.name}. Choose whether to spend Bardic Inspiration.` };

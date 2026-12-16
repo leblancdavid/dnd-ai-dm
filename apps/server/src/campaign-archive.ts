@@ -117,7 +117,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, domainSpellsFor, canRetaliate, spendFrenzyAttack,
-  canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration,
+  canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
 import { SceneImageSchema } from "./scene-image";
@@ -1111,6 +1111,9 @@ function hasValidLinks(archive: Archive): boolean {
        actor.withdrawn || !isDying(actor) || !actor.inspiration || actor.inspiration.expiresRound <= combat.round ||
        roll.total !== roll.natural + roll.modifier || (roll.mode === "normal") !== (roll.discarded === null) ||
        roll.modifier !== auraBonus + spellBonus + (actor.diamondSoulBonus ?? 0) - (actor.resurrectionPenalty ?? 0)) return false;
+   } else if (combat && reaction?.kind === "spell-check-inspiration") {
+     const hero = charactersById.get(reaction.targetId);
+     if (!hero?.playerId || !validSpellCheckInspiration(combat, hero, reaction)) return false;
    } else if (combat && reaction?.kind === "maneuver-inspiration") {
      const hero = charactersById.get(reaction.targetId);
      if (!hero?.playerId || !validManeuverInspiration(combat, hero, reaction)) return false;

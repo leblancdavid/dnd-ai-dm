@@ -718,6 +718,13 @@ export default function CombatActionsPanel({
 
   const partyStatus = actor && <CombatPartyStatus combat={liveCombat} hero={actor} characterLabel={characterLabel} />;
 
+  const guidanceChoice = guidanceId && (
+    <label>
+      <input type="checkbox" checked={useGuidance} disabled={disabled}
+        onChange={(event) => setSelectedGuidance(event.target.checked ? guidanceId : undefined)} />
+      {" "}Add Guidance (1d4) to my next ability check
+    </label>
+  );
   if (incapacitatingCondition) {
     return (
       <div className="combat-actions">
@@ -725,8 +732,11 @@ export default function CombatActionsPanel({
          <p className="small">{actor?.spellConditions?.some(({ spell }) => spell === "maze") ?
            "You are trapped in Maze. Spend your action to make a DC 20 Intelligence check." : `You are ${incapacitatingCondition} and cannot act.`}</p>
          {rollResult}
-         {actor?.spellConditions?.some(({ spell }) => spell === "maze") && <button className="primary-button" type="button" disabled={disabled || !actionAvailable}
-           onClick={() => onAction({ kind: "escape-maze", turnId: turn.id })}>Try to escape the maze</button>}
+         {actor?.spellConditions?.some(({ spell }) => spell === "maze") && <>
+           {guidanceChoice}
+           <button className="primary-button" type="button" disabled={disabled || !actionAvailable}
+             onClick={() => onAction({ kind: "escape-maze", turnId: turn.id, useGuidance })}>Try to escape the maze</button>
+         </>}
         <button className="ghost-button" type="button" disabled={disabled}
           onClick={() => onAction({ kind: "end-turn", turnId: turn.id })}>
           End turn
@@ -878,13 +888,7 @@ export default function CombatActionsPanel({
         <FlexibleCastingControls character={character} disabled={disabled || Boolean(bonusUsed)}
           onConvert={(conversion) => onAction({ kind: "flexible-casting", turnId: turn.id, conversion })} />
       )}
-      {guidanceId && category !== "Spells" && category !== "Class abilities" && (!bonusCategory || bonusHide) && (
-        <label>
-          <input type="checkbox" checked={useGuidance} disabled={disabled}
-            onChange={(event) => setSelectedGuidance(event.target.checked ? guidanceId : undefined)} />
-          {" "}Add Guidance (1d4) to my next ability check
-        </label>
-      )}
+      {category !== "Spells" && category !== "Class abilities" && (!bonusCategory || bonusHide) && guidanceChoice}
         {category === "Attacks" && !actor?.wildShape && supplies.equipment && versatileDamage(supplies.equipment.weapon) &&
           !supplies.equipment.shield && !supplies.equipment.offhand && (
           <button type="button" className="ghost-button" disabled={disabled || Boolean(heldTarget && !supplies.equipment.twoHandedGrip)}
@@ -949,7 +953,7 @@ export default function CombatActionsPanel({
       ))}
       {actor?.spellConditions?.some(({ spell }) => spell === "entangle") && (
         <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
-          onClick={() => onAction({ kind: "escape-entangle", turnId: turn.id })}>
+          onClick={() => onAction({ kind: "escape-entangle", turnId: turn.id, useGuidance })}>
           Escape Entangle (action)
         </button>
       )}
@@ -1057,7 +1061,7 @@ export default function CombatActionsPanel({
       ))}
        {actor?.spellConditions?.some(({ spell }) => spell === "web") && !hasFreedomOfMovement(actor) && (
         <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
-          onClick={() => onAction({ kind: "escape-web", turnId: turn.id })}>Escape Web (action)</button>
+          onClick={() => onAction({ kind: "escape-web", turnId: turn.id, useGuidance })}>Escape Web (action)</button>
       )}
       {conditions.includes("dancing") && (
         <button className="ghost-button" type="button" disabled={disabled || !actionAvailable}
@@ -1121,7 +1125,7 @@ export default function CombatActionsPanel({
        {actor?.spellConditions?.some(({ spell }) => spell === "black_tentacles") && !hasFreedomOfMovement(actor) &&
          (["str", "dex"] as const).map((ability) => <button key={ability} type="button" className="ghost-button"
            disabled={disabled || !actionAvailable}
-           onClick={() => onAction({ kind: "escape-black-tentacles", turnId: turn.id, ability })}>
+           onClick={() => onAction({ kind: "escape-black-tentacles", turnId: turn.id, ability, useGuidance })}>
            Escape Black Tentacles ({ability === "str" ? "Strength" : "Dexterity"}, action)
          </button>)}
        {actor?.timedEffects?.some(({ spell }) => spell === "fire_shield") &&

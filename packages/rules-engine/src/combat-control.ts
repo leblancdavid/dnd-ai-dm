@@ -1,11 +1,11 @@
 import type { Ability, Character, Combatant, CombatState, ControlCast, SpellCondition } from "@dnd/shared";
 import { compulsionDirection } from "./battlefield-magic";
 import { applySpellCondition, auraOfProtectionBonus, automaticallyFailsCombatSave, canConcentrate, combatArmorClass, combatAttackMode,
-  combatSaveMode, combatSavingThrow, combatTurn, currentCombatant, isCombatTarget, killCombatant, randomId, resolveCombatDamage, spendCombatAction,
+  combatCheckMode, combatSaveMode, combatSavingThrow, combatTurn, currentCombatant, isCombatTarget, killCombatant, randomId, resolveCombatDamage, spendCombatAction,
   spellRollModifier, useLegendaryResistance } from "./combat";
 import { combatConditions, hasFreedomOfMovement, hasTimedCombatEffect, reconcileSpellConditions } from "./spell-conditions";
 import { encounterDestinations, encounterEffectDistance, isSilenced } from "./encounter-layout";
-import { defaultRng, abilityCheck, attackHits, rollD20, rollDice, rollDie, type Rng } from "./dice";
+import { defaultRng, attackHits, rollD20, rollDice, rollDie, type D20Result, type Rng } from "./dice";
 import { monsterStats } from "./bestiary";
 import { hasHalflingLuck } from "./lineages";
 import { spellAttackBonus, spellSaveDC, type Spell } from "./spells";
@@ -142,15 +142,16 @@ export function resolveControlCast(state: CombatState, caster: Character, spell:
   return { ok: true as const, targets: results, state: reconcileSpellConditions({ ...state, combatants }) };
 }
 
-export function escapeMaze(state: CombatState, actor: Combatant, intelligenceModifier: number, rng: Rng = defaultRng) {
+export function escapeMaze(state: CombatState, actor: Combatant, intelligenceModifier: number, rng: Rng = defaultRng, savedRoll?: D20Result) {
   const effect = actor.spellConditions?.find(({ spell }) => spell === "maze");
-  if (!effect || actor.hp <= 0 || actor.withdrawn || currentCombatant(state)?.id !== actor.id) return fail("Only the current creature trapped in Maze can try to escape.");
+  if (!effect || !canConcentrate(actor) || actor.surprised || currentCombatant(state)?.id !== actor.id) return fail("Only the current creature trapped in Maze can try to escape.");
   const spent = spendCombatAction(combatTurn(state));
   if (!spent.ok) return spent;
   const automatic = actor.monsterKind === "minotaur" || actor.monsterKind === "goristro";
-  const check = automatic ? undefined : abilityCheck({ dc: 20, modifier: intelligenceModifier,
-    mode: controlCheckDisadvantage(actor, "int") ? "disadvantage" : "normal", rng, lucky: hasHalflingLuck(actor.lineage) });
-  const success = automatic || Boolean(check?.success);
+  const roll = automatic ? undefined : savedRoll ?? rollD20(intelligenceModifier,
+    combatCheckMode(actor, "int", false, false, state), rng, undefined, hasHalflingLuck(actor.lineage));
+  const success = !roll || roll.total >= 20;
+  const check = roll && { ...roll, dc: 20, success };
   return { ok: true as const, check, success, state: reconcileSpellConditions({ ...state, turn: spent.turn,
     combatants: state.combatants.map((entry) => success && entry.id === actor.id ? { ...entry,
       spellConditions: entry.spellConditions?.filter((item) => item !== effect) } : entry) }) };

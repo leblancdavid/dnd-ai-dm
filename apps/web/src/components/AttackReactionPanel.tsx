@@ -43,7 +43,7 @@ export default function AttackReactionPanel({
       "enemy-finished-attack": "finished a weapon attack.",
     }[automatic]}`;
   if (reaction.kind === "ray-inspiration" || reaction.kind === "check-inspiration" || reaction.kind === "death-save-inspiration" ||
-    reaction.kind === "maneuver-inspiration") {
+    reaction.kind === "maneuver-inspiration" || reaction.kind === "spell-check-inspiration") {
     const response = reaction.kind === "death-save-inspiration" ? "inspire-save"
       : reaction.kind === "ray-inspiration" ? "inspire-ray" : "inspire-check";
     const ray = reaction.kind === "ray-inspiration" ? reaction.cast : undefined;
@@ -51,6 +51,10 @@ export default function AttackReactionPanel({
     return <section className="combat-actions" aria-label="Bardic Inspiration">
       {reaction.kind === "death-save-inspiration"
         ? <p>Death save: {reaction.roll.total} (natural {reaction.roll.natural}). Add your die? A natural 1 or 20 keeps its special effect.</p>
+        : reaction.kind === "spell-check-inspiration"
+        ? <p>{reaction.challenge.spell === "minor_illusion" ? "Investigation" : reaction.challenge.spell === "maze" ? "Intelligence"
+          : reaction.challenge.spell === "black_tentacles" && reaction.challenge.ability === "dex" ? "Dexterity" : "Strength"} against{" "}
+          {SPELLS[reaction.challenge.spell].name}: {reaction.roll.total}. Add your die?</p>
         : reaction.kind === "maneuver-inspiration"
         ? <p>{reaction.attempt.kind === "escape-grapple"
           ? (combatant?.grapple && "engulfed" in combatant.grapple && combatant.grapple.engulfed ? "Strength"

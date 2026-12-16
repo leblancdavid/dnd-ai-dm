@@ -129,7 +129,7 @@ import {
   escapeWithFreedom,
   hasBeaconOfHope,
   armorImposesStealthDisadvantage,
-  untrainedCheckBonus,
+  beginSpellCheck, validSpellCheckInspiration, type SpellChallenge, type D20Result,
   automaticallyFailsCombatSave,
   awardXp,
   balanceEncounter,
@@ -150,8 +150,6 @@ import {
   breakInvisibility,
   isSilenced,
   resolveEntangleEscape,
-  wildShapeAbilityModifier,
-  abilityModifier,
   healingBlocked,
   healHero,
   potionRecipients,
@@ -5467,6 +5465,34 @@ function tableManeuver(campaignId: string, combat: CombatState, hero: Character,
   return { ok: true as const, state: maneuver.state, message };
 }
 
+function finishSpellCheck(campaignId: string, combat: CombatState, challenge: SpellChallenge, roll: D20Result,
+  dice: { guidance?: ReturnType<typeof rollDice>; inspiration?: ReturnType<typeof rollDice> }) {
+  const actor = currentCombatant(combat)!;
+  const { spell } = challenge;
+  const prefix = dice.inspiration ? `Bardic Inspiration adds ${dice.inspiration.total}. ` : "";
+  const turnId = combatTurn(combat).id;
+  if (spell === "minor_illusion") {
+    const result = inspectMinorIllusion(combat, actor, challenge.illusionId, "investigate", roll.modifier, undefined, false, undefined, roll);
+    if (!result.ok) return result;
+    const message = dmMessage(campaignId, prefix + result.summary);
+    message.toolEvents.push({ name: "inspect-minor-illusion", input: { turnId, illusionId: challenge.illusionId, method: "investigate" },
+      result: { check: result.check, success: result.success, dc: result.dc, ...dice } });
+    return { ok: true as const, state: result.state, message };
+  }
+  const ability = spell === "black_tentacles" ? challenge.ability : "str";
+  const escape = spell === "maze" ? escapeMaze(combat, actor, roll.modifier, undefined, roll)
+    : resolveEntangleEscape(combat, actor, roll.modifier, undefined, spell, ability, roll);
+  if (!escape.ok) return escape;
+  const dc = "dc" in escape ? escape.dc : 20;
+  const label = spell === "maze" ? "Intelligence" : ability === "str" ? "Strength" : "Dexterity";
+  const outcome = spell === "maze" ? (escape.success ? "escapes the maze" : "fails to escape the maze")
+    : escape.success ? "breaks free" : "remains restrained";
+  const message = dmMessage(campaignId, `${prefix}${actor.name} rolls ${label} ${escape.check!.total} vs DC ${dc} — ${outcome}.`);
+  message.toolEvents.push({ name: `escape_${spell}`, input: { turnId, kind: `escape-${spell.replaceAll("_", "-")}`,
+    ...(spell === "black_tentacles" && { ability }) }, result: { check: escape.check, dc, success: escape.success, ...dice } });
+  return { ok: true as const, state: escape.state, message };
+}
+
 type InspiredCheck = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "check-inspiration" }>;
 
 function finishCombatCheck(state: CombatState, skill: InspiredCheck["skill"], roll: InspiredCheck["roll"], patientId?: string) {
@@ -5527,7 +5553,7 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     broadcastTurn(campaignId);
     return { ok: true, turn: computeTurn(campaignId) };
   }
-  if (pending.kind === "check-inspiration" || pending.kind === "maneuver-inspiration") {
+  if (pending.kind === "check-inspiration" || pending.kind === "maneuver-inspiration" || pending.kind === "spell-check-inspiration") {
     const attempt = pending.kind === "maneuver-inspiration" ? pending.attempt : pending;
     if (attempt.kind === "hold-grapple") {
       const result = (input.response === "inspire-check" || input.response === "pass") &&
@@ -5547,6 +5573,9 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     if (pending.kind === "maneuver-inspiration" && !validManeuverInspiration(combat, character, pending)) {
       return reply.code(409).send({ error: "The maneuver can no longer be resolved." });
     }
+    if (pending.kind === "spell-check-inspiration" && !validSpellCheckInspiration(combat, character, pending)) {
+      return reply.code(409).send({ error: "The spell check can no longer be resolved." });
+    }
     const inspiration = input.response === "inspire-check" ? rollDice(1, actor.inspiration.sides) : undefined;
     const bonus = inspiration?.total ?? 0;
     const next = { ...combat, pendingReaction: undefined, combatants: combat.combatants.map(candidate =>
@@ -5554,7 +5583,12 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     const roll = { ...pending.roll, modifier: pending.roll.modifier + bonus, total: pending.roll.total + bonus };
     let state: CombatState;
     let message: ChatMessage;
-    if (attempt.kind !== "check-inspiration") {
+    if (attempt.kind === "spell-check-inspiration") {
+      const result = finishSpellCheck(campaignId, next, attempt.challenge, roll, { inspiration });
+      if (!result.ok) return reply.code(409).send({ error: result.error });
+      state = result.state;
+      message = result.message;
+    } else if (attempt.kind !== "check-inspiration") {
       const result = tableManeuver(campaignId, next, character, attempt, pending.attackerId, false, { roll, inspiration });
       if (!result.ok) return reply.code(409).send({ error: result.error });
       state = result.state;
@@ -6315,9 +6349,8 @@ app.post("/api/table/combat/actions", async (request, reply) => {
         message.content += ` ${hazards.content}`;
         message.toolEvents.push(...hazards.toolEvents);
       }
-    } else if (input.kind === "inspect-minor-illusion") {
-      const result = inspectMinorIllusion(combat, actor, input.illusionId, input.method,
-        skillCheckModifier(character, "investigation", actor), undefined, input.useGuidance, reliableTalentMinimum(character, "investigation"));
+    } else if (input.kind === "inspect-minor-illusion" && input.method === "touch") {
+      const result = inspectMinorIllusion(combat, actor, input.illusionId, input.method, 0);
       if (!result.ok) return { error: result.error };
       persistCombat(campaignId, result.state);
       message = {
@@ -6692,15 +6725,25 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       if (!upright) return { error: "Stand Up requires being prone and having at least half your speed left." };
       persistCombat(campaignId, upright);
       message = dmMessage(campaignId, `${actor.name} stands up.`);
-      } else if (input.kind === "escape-maze") {
-        const modifier = combatConditions(actor).includes("feebleminded") ? -5 : abilityModifier(character.abilities.int);
-        const escape = escapeMaze(combat, actor, modifier + untrainedCheckBonus(character, "int") - (character.supplies?.resurrectionPenalty ?? 0));
-        if (!escape.ok) return { error: escape.error };
-        persistCombat(campaignId, escape.state);
-        message = {
-          ...dmMessage(campaignId, `${actor.name} ${escape.success ? "escapes the maze" : "fails to escape the maze"}.`),
-          toolEvents: [{ name: "escape_maze", input, result: { check: escape.check, success: escape.success } }],
-        };
+      } else if (input.kind === "escape-maze" || input.kind === "inspect-minor-illusion" ||
+        input.kind === "escape-entangle" || input.kind === "escape-web" || input.kind === "escape-black-tentacles") {
+        const challenge: SpellChallenge = input.kind === "inspect-minor-illusion" ? { spell: "minor_illusion", illusionId: input.illusionId }
+          : input.kind === "escape-black-tentacles" ? { spell: "black_tentacles", ability: input.ability }
+          : { spell: input.kind === "escape-maze" ? "maze" : input.kind === "escape-web" ? "web" : "entangle" };
+        const started = beginSpellCheck(combat, character, challenge, input.useGuidance);
+        if (!started.ok) return { error: started.error };
+        if (started.state.pendingReaction) {
+          narrateAction = false;
+          outcomeState = started.state;
+          message = dmMessage(campaignId, `${actor.name} rolls ${started.roll.total} against ${SPELLS[challenge.spell].name}. Choose whether to spend Bardic Inspiration.`);
+          message.toolEvents.push({ name: "check_roll", input, result: { roll: started.roll, guidance: started.guidance } });
+        } else {
+          const result = finishSpellCheck(campaignId, started.state, challenge, started.roll, { guidance: started.guidance });
+          if (!result.ok) return { error: result.error };
+          outcomeState = result.state;
+          message = result.message;
+        }
+        persistCombat(campaignId, outcomeState);
       } else if (input.kind === "escape-dance") {
        const escape = escapeIrresistibleDance(combat, actor, heroCombatSave(actor, "wis"));
        if (!escape.ok) return { error: escape.error };
@@ -6708,19 +6751,6 @@ app.post("/api/table/combat/actions", async (request, reply) => {
        message = {
          ...dmMessage(campaignId, `${actor.name} ${escape.success ? "stops dancing" : "fails to stop dancing"}.`),
          toolEvents: [{ name: "saving_throw", input: { ability: "wis", spell: "irresistible_dance" }, result: { save: escape.save } }],
-       };
-      } else if (input.kind === "escape-entangle" || input.kind === "escape-web" || input.kind === "escape-black-tentacles") {
-        const spell = input.kind === "escape-black-tentacles" ? "black_tentacles" : input.kind === "escape-web" ? "web" : "entangle";
-        const ability = input.kind === "escape-black-tentacles" ? input.ability : "str";
-        const modifier = (wildShapeAbilityModifier(actor, ability) ?? abilityModifier(character.abilities[ability])) +
-          untrainedCheckBonus(character, ability) - (character.supplies?.resurrectionPenalty ?? 0);
-        const escape = resolveEntangleEscape(combat, actor, modifier, undefined, spell, ability);
-       if (!escape.ok) return { error: escape.error };
-       persistCombat(campaignId, escape.state);
-       message = {
-          ...dmMessage(campaignId, `${actor.name} rolls ${ability === "str" ? "Strength" : "Dexterity"} ${escape.check.total} vs DC ${escape.dc} — ${escape.success ? "breaks free" : "remains restrained"}.`),
-          toolEvents: [{ name: `escape_${spell}`, input,
-           result: { check: escape.check, dc: escape.dc, success: escape.success } }],
        };
       } else if (input.kind === "free-net") {
         const result = resolveNetEscape(combat, actor, character, input.targetId, input.method);

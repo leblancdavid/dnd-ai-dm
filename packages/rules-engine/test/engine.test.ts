@@ -119,7 +119,7 @@ import {
   windWallDeflects,
   resolveBattlefieldSpell,
   resolveConditionSpell,
-  resolveEntangleEscape,
+  resolveEntangleEscape, escapeMaze, beginSpellCheck, validSpellCheckInspiration,
   isSilenced,
   isDifficultArea,
   zoneDarkness,
@@ -5834,6 +5834,35 @@ const monsterCombatant: Combatant = {
 };
 
 describe("spells", () => {
+  it("compares Maze to DC 20 even on natural extremes and skips automatic escape rolls", () => {
+    const actor: Combatant = { ...pcCombatant, spellConditions: [
+      { spell: "maze", condition: "banished", sourceId: monsterCombatant.id, concentrationId: "maze" },
+    ] };
+    const state = { active: true, turnIndex: 0, round: 1, combatants: [actor, monsterCombatant] };
+    expect(escapeMaze(state, actor, -1, seq(0.99))).toMatchObject({ success: false, check: { natural: 20, total: 19 } });
+    expect(escapeMaze(state, actor, 19, seq(0))).toMatchObject({ success: true, check: { natural: 1, total: 20 } });
+    const minotaur: Combatant = { ...actor, kind: "monster", monsterKind: "minotaur" };
+    expect(escapeMaze({ ...state, combatants: [minotaur, monsterCombatant] }, minotaur, -1, () => { throw Error("Automatic"); }))
+      .toMatchObject({ success: true, state: { turn: { action: "other" } } });
+  });
+
+  for (const spell of ["web", "entangle", "black_tentacles"] as const) it(`locks the ${spell} escape roll before adjudication`, () => {
+    const hero = { ...character, id: pcCombatant.id, abilities: { ...character.abilities, str: 8, dex: 16 } };
+    const actor: Combatant = { ...pcCombatant, inspiration: { sides: 6, expiresRound: 101 }, spellConditions: [
+      { spell, condition: "restrained", sourceId: monsterCombatant.id, concentrationId: "trap", dc: 13 },
+    ] };
+    const state = { active: true, turnIndex: 0, round: 1, combatants: [actor, monsterCombatant] };
+    const held = beginSpellCheck(state, hero, spell === "black_tentacles" ? { spell, ability: "dex" } : { spell }, false, seq(0.45));
+    if (!held.ok || !held.state.pendingReaction) throw Error("Missing choice");
+    const prompt = held.state.pendingReaction;
+    expect(prompt.roll.total).toBe(spell === "black_tentacles" ? 13 : 9);
+    expect(validSpellCheckInspiration(held.state, hero, prompt)).toBe(true);
+    expect(validSpellCheckInspiration(held.state, hero, { ...prompt, roll: { ...prompt.roll, total: 50 } })).toBe(false);
+    expect(validSpellCheckInspiration({ ...held.state, turn: { id: "spent", action: "other", bonusSpell: false } }, hero, prompt)).toBe(false);
+    expect(resolveEntangleEscape(state, actor, prompt.roll.modifier, () => { throw Error("Reroll"); }, spell,
+      spell === "black_tentacles" ? "dex" : "str", prompt.roll)).toMatchObject({ success: spell === "black_tentacles" });
+  });
+
   const wizard: Character = {
     ...character,
     id: "pc-wiz",

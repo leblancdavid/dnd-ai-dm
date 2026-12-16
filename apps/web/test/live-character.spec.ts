@@ -1406,6 +1406,27 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
 
+test("a trapped hero can apply Guidance and resume the Maze check after reload", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "cleric", (combat, hero, [ally]) => {
+    const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;
+    const caster = combat.combatants.find(candidate => candidate.id === ally.id)!;
+    actor.inspiration = { sides: 6, expiresRound: 101 };
+    actor.concentration = { id: "help", spell: "guidance", targetId: actor.id, expiresRound: 10, saveModifier: 2 };
+    caster.concentration = { id: "maze", spell: "maze", targetId: actor.id, expiresRound: 101, saveModifier: 2 };
+    actor.spellConditions = [{ spell: "maze", condition: "banished", sourceId: caster.id, concentrationId: "maze" }];
+  }, 300, "ogre", true);
+  await page.getByLabel(/Add Guidance/).check();
+  await page.getByRole("button", { name: "Try to escape the maze" }).click();
+  await expect(page.getByText(/Intelligence against Maze/)).toBeVisible();
+  const held = (await state()).combat!.pendingReaction;
+  expect(held).toMatchObject({ kind: "spell-check-inspiration", guidanceBonus: expect.any(Number) });
+  await page.reload();
+  await expect(page.getByText(/Intelligence against Maze/)).toBeVisible();
+  expect((await state()).combat!.pendingReaction).toEqual(held);
+  await page.getByRole("button", { name: "Spend inspiration (d6)" }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.action).toBe("other");
+});
+
 test("a grapple escape keeps its Acrobatics roll through reload and costs one action", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "paladin", combat => {
     const actor = combat.combatants.find(candidate => candidate.kind === "pc")!;

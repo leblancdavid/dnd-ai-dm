@@ -3820,9 +3820,29 @@ describe("structured combat", () => {
     assert.equal(rng.mock.callCount(), 1);
 
     const nextViewerTurn = advanceTurn(advanceTurn(advanceTurn(investigated).state).state).state;
+    nextViewerTurn.combatants[1].inspiration = { sides: 12, expiresRound: 101 };
+    saveCombat(host.state.campaign.id, nextViewerTurn);
+    rng.mock.mockImplementation(() => 0.5);
+    assert.equal((await examine("investigate")).status, 200);
+    const pending = (await table(viewer.token)).combat!.pendingReaction!;
+    assert.equal(pending.kind, "spell-check-inspiration");
+    assert.deepEqual(pending.challenge, { spell: "minor_illusion", illusionId: image.id });
+    assert.deepEqual((await table(viewer.token)).combat!.combatants[0].minorIllusion?.discernedBy, []);
+    const snapshot = await api("GET", "/api/table/export", { token: host.token });
+    const copy = await api("POST", "/api/campaigns/import", { body: snapshot.body });
+    assert.equal(copy.status, 201);
+    const restoredPrompt = (copy.body as SessionResponse).state.combat!.pendingReaction!;
+    assert.equal(restoredPrompt.kind, "spell-check-inspiration");
+    assert.deepEqual(restoredPrompt.roll, pending.roll);
+    assert.equal((await api("POST", "/api/table/combat/reactions", {
+      token: viewer.token, body: { id: pending.id, response: "inspire-check" },
+    })).status, 200);
+    assert.deepEqual((await table(viewer.token)).combat!.combatants[0].minorIllusion?.discernedBy, [viewer.hero.id]);
+    assert.equal(rng.mock.callCount(), 3);
     saveCombat(host.state.campaign.id, nextViewerTurn);
     assert.equal((await examine("touch")).status, 200);
-    assert.equal(rng.mock.callCount(), 1, "Touching the image does not roll Investigation");
+    assert.equal(rng.mock.callCount(), 3, "Touching the image does not roll Investigation");
+    assert.equal((await table(viewer.token)).combat!.combatants[1].inspiration?.sides, 12);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(imported.status, 201);
@@ -6117,6 +6137,49 @@ describe("structured combat", () => {
     };
     return { host, join, restore, react, reclaim };
   }
+
+  it("restores a guided Maze check before spending inspiration or returning from the maze", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Ada", "cleric", ["guiding_bolt"]);
+    const caster = await join("Ren", "wizard", ["magic_missile"]);
+    const dice = [0.99, 0.5, 0];
+    const combat = startCombat({ characters: [hero, caster.hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => dice.shift()! });
+    const [actor, mage] = combat.combatants;
+    actor.inspiration = { sides: 12, expiresRound: 101 };
+    actor.concentration = { id: "help", spell: "guidance", targetId: actor.id, expiresRound: 10, saveModifier: 2 };
+    mage.concentration = { id: "maze", spell: "maze", targetId: actor.id, expiresRound: 101, saveModifier: 2 };
+    actor.spellConditions = [{ spell: "maze", condition: "banished", sourceId: mage.id, concentrationId: "maze" }];
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(0.99, 0.45);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    const action = await api("POST", "/api/table/combat/actions", { token, body: {
+      kind: "escape-maze", useGuidance: true, turnId: combatTurn(combat).id,
+    } });
+    assert.equal(action.status, 200, JSON.stringify(action.body));
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const prompt = copy.state.combat!.pendingReaction!;
+    assert.equal(prompt.kind, "spell-check-inspiration");
+    assert.equal(prompt.roll.natural, 10);
+    assert.equal(prompt.guidanceBonus, 4);
+    assert.equal(copy.state.combat!.combatants[0].concentration, undefined);
+    const spend = { response: "inspire-check" };
+    assert.equal((await react(copy.token, prompt.id, spend)).status, 403);
+    dice.push(0.99);
+    assert.equal((await react(owner, prompt.id, spend)).status, 200);
+    assert.equal((await react(owner, prompt.id, spend)).status, 409);
+    const after = getCombat(copy.state.campaign.id)!;
+    assert.equal(after.turn?.action, "other");
+    assert.equal(after.combatants[0].inspiration, undefined);
+    assert.ok(!after.combatants[0].spellConditions?.length);
+    assert.equal(after.combatants[1].concentration, undefined);
+    assert.equal((await react(host.token, getCombat(host.state.campaign.id)!.pendingReaction!.id, { response: "pass" })).status, 200);
+    const passed = getCombat(host.state.campaign.id)!;
+    assert.equal(passed.combatants[0].inspiration?.sides, 12);
+    assert.equal(passed.combatants[0].spellConditions?.[0].spell, "maze");
+    assert.equal(dice.length, 0);
+  });
 
   it("restores a shove before opposition and applies the push, attack cost and Spike Growth just once", async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
