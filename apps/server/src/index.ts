@@ -190,6 +190,7 @@ import {
   lifeAtZero,
   nearbyEnemies,
   learnSpells,
+  learnsSpells, preparationMinutes,
   pendingCombatReaction,
   recoverStableHero,
   releaseGrapple,
@@ -764,7 +765,7 @@ function playView(play: CampaignPlay, viewerId: string, role: Player["role"]): C
         scene: decision.scene,
         skillCheck: pendingCheck && checkingHero ? {
           skill: pendingCheck.check.skill,
-          modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill) +
+          modifier: skillCheckModifier(checkingHero, pendingCheck.check.skill, undefined, pendingCheck.check.historySubject) +
             (pendingCheck.check.skill === "stealth" ? passWithoutTraceBonus(play, checkingHero, getCharacters(checkingHero.campaignId)) : 0),
           advantage: pendingCheck.check.advantage,
           disadvantage: pendingCheck.check.disadvantage || (pendingCheck.check.skill === "stealth" &&
@@ -2105,7 +2106,8 @@ async function runTurnChain(
             if (skillRound.results.some(({ playerId, skill }) => playerId === action.playerId && skill === check.skill)) {
               return "This hero already rolled this skill for the submitted action. Use the recorded result.";
             }
-            stagedSkillCheck = { characterId, check, round: skillRound };
+            const historySubject = !changedCircumstances && action.plannedCheck?.historySubject;
+            stagedSkillCheck = { characterId, check: historySubject ? { ...check, historySubject } : check, round: skillRound };
             return null;
           },
         }),
@@ -3228,10 +3230,10 @@ app.post("/api/table/story/restart", async (request, reply) => {
     saveCombat(campaignId, null);
     for (const hero of getCharacters(campaignId)) {
       const supplies = characterSupplies(hero);
-      if (supplies.lastLongRestMinute === undefined && !supplies.heroesFeast) continue;
+      if (supplies.lastLongRestMinute === undefined && !supplies.heroesFeast && !supplies.preparation) continue;
       const maxHp = Math.max(1, hero.maxHp - (supplies.heroesFeast?.extraHp ?? 0));
       updateCharacter({ ...hero, hp: Math.min(hero.hp, maxHp), maxHp, supplies: {
-        ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined, heroesFeast: undefined,
+        ...supplies, revision: supplies.revision + 1, lastLongRestMinute: undefined, heroesFeast: undefined, preparation: undefined,
       } });
     }
     saveCampaignPlay(campaignId, restarted);
@@ -4225,8 +4227,8 @@ app.post("/api/table/characters/:id/expertise", async (request, reply) => {
   if (auth.player.role !== "dm" && character.playerId !== auth.player.id) {
     return reply.code(403).send({ error: "You can only choose Expertise for your own character." });
   }
-  const { skills } = ChooseExpertiseSchema.parse(request.body);
-  const result = chooseExpertise(character, skills);
+  const { skills, thievesTools } = ChooseExpertiseSchema.parse(request.body);
+  const result = chooseExpertise(character, skills, thievesTools);
   if (!result.ok) return reply.code(409).send({ error: result.error });
   updateCharacter(result.character);
   touchCampaign(campaignId);
@@ -4310,10 +4312,30 @@ app.post(
       return reply.code(409).send({ error: result.error });
     }
 
-    updateCharacter(result.character);
-    touchCampaign(auth.campaign.id);
+    const minutes = preparationMinutes(character, result.character.preparedSpells);
+    const supplies = characterSupplies(result.character);
+    if (minutes && supplies.preparation === "spent") {
+      return reply.code(409).send({ error: "Finish a long rest before changing prepared spells." });
+    }
+    const campaignId = auth.campaign.id;
+    const play = getCampaignPlay(campaignId);
+    if (minutes) {
+      const blocked = playBlocked(campaignId, true);
+      if (blocked || !character.hp) return reply.code(409).send({ error: blocked || "A conscious hero is required to prepare spells." });
+      const advance = applyProgressCommand(play, { kind: "advance-time", revision: campaignProgress(play).revision, minutes }, []);
+      if (!advance.ok) return reply.code(409).send({ error: advance.error });
+      play.progress = advance.progress;
+    }
+    if (!learnsSpells(character.className) && input.spells.length && (!supplies.preparation || minutes)) {
+      result.character.supplies = { ...supplies, preparation: "spent", revision: characterSupplies(character).revision + 1 };
+    }
+    inTransaction(() => {
+      updateCharacter(result.character);
+      if (minutes) saveCampaignPlay(campaignId, play);
+      touchCampaign(campaignId);
+    });
     broadcastState(auth.campaign.id);
-    return result.character;
+    return minutes ? getCharacterById(id) : result.character;
   },
 );
 
@@ -6214,6 +6236,9 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
     return reply.code(409).send({ error: "Use supplies during free play." });
   }
   const input = UseSuppliesSchema.parse(request.body);
+  if (input.kind === "found-spell" && auth.player.role !== "dm") {
+    return reply.code(403).send({ error: "Only the host can grant access to a written spell." });
+  }
   if (input.kind === "trade" && !getCampaignPlay(campaignId).progress?.marketOpen) {
     return reply.code(409).send({ error: "The market is closed." });
   }
@@ -6245,7 +6270,8 @@ app.post("/api/table/characters/:id/supplies", async (request, reply) => {
   const result = useSupplies(character, input);
   if (!result.ok) return reply.code(409).send({ error: result.error });
   const play = getCampaignPlay(campaignId);
-  const minutes = input.kind === "short-rest" ? 60 : input.kind === "recover-ammunition" || input.kind === "eldritch-master" ? 1 : 0;
+  const minutes = input.kind === "copy-spell" ? 120 * SPELLS[input.spell].level
+    : input.kind === "short-rest" ? 60 : input.kind === "recover-ammunition" || input.kind === "eldritch-master" ? 1 : 0;
   if (minutes) {
     const advance = applyProgressCommand(play, { kind: "advance-time", revision: campaignProgress(play).revision, minutes }, []);
     if (!advance.ok) return reply.code(409).send({ error: advance.error });

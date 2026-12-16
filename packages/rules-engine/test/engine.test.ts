@@ -1474,6 +1474,16 @@ describe("spell learning", () => {
     expect(learnSpells(next.character, ["magic_missile", "sleep", "burning_hands"]).ok).toBe(false);
   });
 
+  it("adds cantrips at level four without replacing earlier choices", () => {
+    const first = learnSpells({ ...character, className: "wizard", level: 3 }, ["shield"], ["fire_bolt", "light", "mage_hand"]);
+    if (!first.ok) throw Error(first.error);
+    const more = ["fire_bolt", "light", "mage_hand", "mending"] as const;
+    expect(learnSpells(first.character, ["shield"], [...more]).ok).toBe(false);
+    const advanced = { ...first.character, level: 4 };
+    expect(learnSpells(advanced, ["shield"], more.slice(1)).ok).toBe(false);
+    expect(learnSpells(advanced, ["shield"], [...more]).ok).toBe(true);
+  });
+
   it("retains ritual-only book spells and limits newly unlocked ranks to level-up picks", () => {
     const wizard = { ...character, className: "wizard" as const, level: 3 };
     const entry = learnSpells(wizard, ["shield"], undefined, ["alarm", "misty_step", "invisibility"]);
@@ -1481,6 +1491,10 @@ describe("spell learning", () => {
     expect(characterSpells(entry.character)).not.toContain(SPELLS.alarm);
     expect(bookRituals(entry.character)).toEqual([SPELLS.alarm]);
     expect(learnSpells(entry.character, ["scorching_ray"]).ok).toBe(false);
+    const source = { ...entry.character, supplies: { ...entry.character.supplies!, copper: 10000, foundSpells: ["scorching_ray" as const] } };
+    const copy = useSupplies(source, { kind: "copy-spell", spell: "scorching_ray", revision: source.supplies.revision });
+    if (!copy.ok) throw Error(copy.error);
+    expect(learnSpells(copy.target, ["scorching_ray"]).ok).toBe(true);
     const prepared = learnSpells(entry.character, ["alarm"]);
     if (!prepared.ok) throw Error(prepared.error);
     expect(bookRituals(prepared.character)).toEqual([]);

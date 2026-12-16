@@ -9,6 +9,7 @@ import { gearQuantity, ownedHealingPotions, remainingKitUses, usableInventoryIte
 import MarketPanel from "./MarketPanel";
 import WarlockChoices from "./WarlockChoices";
 import BackgroundChoices from "./BackgroundChoices";
+import { CopyWrittenSpell } from "./FoundSpells";
 import { recoverableAmmunition } from "@dnd/rules-engine";
 
 interface Props {
@@ -45,6 +46,7 @@ export default function SuppliesPanel({ character, party, marketOpen, disabled, 
     <details className="sheet-supplies">
       <summary>Inventory, supplies and short rest</summary>
       <BackgroundChoices key={character.id} character={character} disabled={disabled} onUse={onUse} />
+      <CopyWrittenSpell character={character} disabled={disabled} onUse={onUse} />
       {character.className === "warlock" && <WarlockChoices character={character} disabled={disabled} onUse={onUse} />}
       <MarketPanel character={character} open={marketOpen} disabled={disabled} onUse={onUse} />
       {recoverable.length > 0 && <button className="ghost-button" type="button" disabled={disabled || !character.hp}

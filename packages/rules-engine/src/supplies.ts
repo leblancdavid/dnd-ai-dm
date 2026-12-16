@@ -1,7 +1,7 @@
 import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, type Equipment, type UseSuppliesInput } from "@dnd/shared";
 import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
-import { arcanumOptions, mysticArcanumSpells, restoreSpellSlots, SPELLS, spellSlotsFor } from "./spells";
+import { arcanumOptions, mysticArcanumSpells, restoreSpellSlots, SPELLS, spellSlotsFor, validSpellbook } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
 import { recoverableAmmunition, trade } from "./market";
@@ -99,6 +99,30 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
   if (input.kind === "background") return chooseBackground(character, next, input.background);
+  if (input.kind === "found-spell" || input.kind === "copy-spell") {
+    const spell = SPELLS[input.spell];
+    const found = next.foundSpells ?? [];
+    if (character.className !== "wizard" || !spell.level || !spell.classes.includes("wizard") || next.spellbook?.includes(spell.key)) {
+      return { ok: false as const, error: "Choose a leveled wizard spell not already recorded." };
+    }
+    if (input.kind === "found-spell") {
+      if (found.includes(spell.key)) return { ok: false as const, error: "That spell is already available to copy." };
+      next.foundSpells = [...found, spell.key];
+      return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: `finds a written copy of ${spell.name}` };
+    }
+    if (!next.spellbook || !found.includes(spell.key)) return { ok: false as const, error: "Record your spellbook and find the spell first." };
+    next.copiedSpells = [...(next.copiedSpells ?? []), spell.key];
+    next.spellbook = [...next.spellbook, spell.key];
+    if (!validSpellbook({ ...character, supplies: next }, next.spellbook)) {
+      return { ok: false as const, error: "You cannot prepare spells of that level yet." };
+    }
+    const cost = 5000 * spell.level;
+    if ((next.copper ?? 0) < cost) return { ok: false as const, error: "Not enough money for ink and materials." };
+    next.copper = (next.copper ?? 0) - cost;
+    next.foundSpells = found.length > 1 ? found.filter((key) => key !== spell.key) : undefined;
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null,
+      action: `copies ${spell.name} into the spellbook for ${cost / 100} gp over ${2 * spell.level} hours` };
+  }
   if (input.kind === "ancestry-training" || input.kind === "class-tool") {
     if (input.kind === "ancestry-training") {
       if (!ancestryTrainingOptions(character).some((option) => option === input.choice)) {

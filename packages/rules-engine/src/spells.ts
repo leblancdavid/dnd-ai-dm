@@ -2646,19 +2646,29 @@ export function learnsSpells(className: ClassName) {
   return KNOWN_SPELL_LIMITS[className] !== undefined;
 }
 
+/** Initial character choices are free. Subsequent lists take one minute per spell level. */
+export function preparationMinutes(character: Character, keys: SpellKey[]) {
+  if (!character.supplies?.preparation || (keys.length === character.preparedSpells.length &&
+    keys.every((key) => character.preparedSpells.includes(key)))) return 0;
+  return keys.reduce((sum, key) => sum + SPELLS[key].level, 0);
+}
+
 export function spellbookLimit(level: number) {
   return 6 + 2 * (level - 1);
 }
 
 export function validSpellbook(character: SpellPreparer, book: SpellKey[]) {
+  const copied = new Set(character.supplies?.copiedSpells);
+  const free = book.filter((key) => !copied.has(key));
   if (character.className !== "wizard" || new Set(book).size !== book.length ||
-    book.length > spellbookLimit(character.level) || book.some((key) =>
+    copied.size !== (character.supplies?.copiedSpells?.length ?? 0) || free.length + copied.size !== book.length ||
+    free.length > spellbookLimit(character.level) || book.some((key) =>
       !SPELLS[key].classes.includes("wizard") || !SPELLS[key].level ||
       SPELLS[key].level > maxSpellLevelFor("wizard", character.level))) return false;
   // A level-up pick cannot be assigned to a spell unavailable at that level.
   for (let rank = 2; rank <= 9; rank++) {
     const picks = 2 * Math.max(0, character.level - (rank * 2 - 2));
-    if (book.filter((key) => SPELLS[key].level >= rank).length > picks) return false;
+    if (free.filter((key) => SPELLS[key].level >= rank).length > picks) return false;
   }
   return true;
 }
@@ -2671,6 +2681,12 @@ export function bookRituals(character: Character) {
 
 /** First explicit save confirms a new or legacy hero's choices, replacing generated defaults. */
 export function learnSpells(character: Character, spells: SpellKey[], cantrips?: SpellKey[], additions: SpellKey[] = []): PrepareSpellsResult<Character> {
+  const racial = highElfCantrip(character.lineage);
+  const current = characterSpells(character).filter(({ level, key }) => !level && key !== racial).map(({ key }) => key);
+  if (character.cantrips && cantrips && current.some((key) => !cantrips.includes(key))) {
+    return { ok: false, error: "Keep previously learned cantrips. You may fill open choices." };
+  }
+  if (cantrips && racial && cantrips.includes(racial)) return { ok: false, error: "Choose class cantrips separately from your ancestry." };
   const result = prepareSpells(character, spells, cantrips);
   if (!result.ok) return result;
   const supplies = characterSupplies(character);
@@ -2678,7 +2694,9 @@ export function learnSpells(character: Character, spells: SpellKey[], cantrips?:
     const spellbook = [...new Set([...(supplies.spellbook ?? []), ...spells, ...additions])];
     if (!validSpellbook(character, spellbook)) return { ok: false, error:
       "Choose six 1st-level spells and up to two more per wizard level, available at the level learned." };
-    return { ok: true, character: { ...result.character, supplies: { ...supplies, spellbook, revision: supplies.revision + 1 } } };
+    const remaining = supplies.foundSpells?.filter((key) => !spellbook.includes(key));
+    return { ok: true, character: { ...result.character, supplies: { ...supplies, spellbook,
+      foundSpells: remaining?.length ? remaining : undefined, revision: supplies.revision + 1 } } };
   }
   if (additions.length) return { ok: false, error: "Only wizards can add spells to a spellbook." };
   if (!learnsSpells(character.className)) return result;

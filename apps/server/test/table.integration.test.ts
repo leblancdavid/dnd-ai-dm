@@ -5139,12 +5139,15 @@ describe("structured combat", () => {
     assert.equal(highLevel.level, 11);
     assert.deepEqual(highLevel.expertise, ["perception", "stealth"]);
     assert.equal((await choose(host.token, ["acrobatics"])).status, 200);
+    assert.equal((await api("POST", url, { token, body: { skills: [], thievesTools: true } })).status, 200);
+    assert.equal((await choose(token, ["athletics"])).status, 409);
     const hero = (await table(token)).characters[0];
     assert.deepEqual(hero.expertise, ["perception", "stealth", "acrobatics"]);
     const backup = await api("GET", "/api/table/export", { token: host.token });
     const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
     assert.equal(imported.status, 201);
     assert.deepEqual((imported.body as SessionResponse).state.characters[0].expertise, hero.expertise);
+    assert.equal((imported.body as SessionResponse).state.characters[0].supplies?.thievesExpertise, true);
 
     const initiative = [0.99, 0];
     const combat = startCombat({ characters: [hero], monsters: [{ kind: "goblin", count: 1 }],
@@ -7867,6 +7870,44 @@ describe("campaign journal", () => {
     const tools = buildTools(createToolContext(state.campaign, state.players, state.characters, state.me, character.id));
     return { host, joined, observer, prepared, tools, cast: tools.cast_spell.resolve };
   }
+
+  it("opens preparation after recovery and charges the new list only once", async () => {
+    const { host, joined, prepared, tools } = await preparedExplorer(["shield"]);
+    const prepare = (spells: string[]) => api("POST", `/api/table/characters/${prepared.id}/prepared-spells`,
+      { token: joined.token, body: { spells } });
+    assert.equal((await prepare(["misty_step"])).status, 409);
+    const rest = await tools.long_rest.execute!({}, {} as never);
+    assert.ok("ok" in rest && rest.ok);
+    assert.equal((await prepare(["shield", "misty_step"])).status, 200);
+    assert.equal((await prepare(["misty_step", "shield"])).status, 200);
+    assert.equal((await prepare(["shield"])).status, 409);
+    assert.equal((await table(host.token)).play.progress.activityMinutes, 483);
+  });
+
+  it("copies a host-provided spell once, charging time and gold across restore", async () => {
+    const { host, joined, prepared } = await preparedExplorer(["shield"]);
+    const { updateCharacter } = await import("../src/db");
+    const supplies = prepared.supplies!;
+    updateCharacter({ ...prepared, supplies: { ...supplies, copper: 10000 } });
+    const use = (token: string, kind: string, revision: number) => api("POST", `/api/table/characters/${prepared.id}/supplies`,
+      { token, body: { kind, spell: "misty_step", revision } });
+    assert.equal((await use(joined.token, "found-spell", supplies.revision)).status, 403);
+    assert.equal((await use(joined.token, "copy-spell", supplies.revision)).status, 409);
+    assert.equal((await use(host.token, "found-spell", supplies.revision)).status, 200);
+    assert.equal((await use(joined.token, "copy-spell", supplies.revision + 1)).status, 200);
+    assert.equal((await use(joined.token, "copy-spell", supplies.revision + 1)).status, 409);
+    const backup = await api("GET", "/api/table/export", { token: host.token });
+    const imported = await api("POST", "/api/campaigns/import", { body: backup.body });
+    assert.equal(imported.status, 201);
+    const restored = (imported.body as SessionResponse).state;
+    assert.equal(restored.play.progress.activityMinutes, 240);
+    const hero = restored.characters[0];
+    assert.equal(hero.supplies?.copper, 0);
+    assert.deepEqual(hero.supplies?.copiedSpells, ["misty_step"]);
+    assert.deepEqual(hero.supplies?.spellbook, ["shield", "misty_step"]);
+    assert.deepEqual(hero.preparedSpells, ["shield"]);
+    assert.equal(hero.supplies?.foundSpells, undefined);
+  });
 
   it("casts and restores an Antimagic Field linked to its caster", async () => {
     const { host, joined, prepared } = await preparedExplorer(["antimagic_field"]);

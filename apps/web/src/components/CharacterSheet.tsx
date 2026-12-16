@@ -284,7 +284,8 @@ export default function CharacterSheet({
 
         {character.supplies?.background && <p>Background: {character.supplies.background.name} · {character.supplies.background.skills.map((skill) => SKILL_LABELS[skill]).join(", ")}</p>}
         <p>Languages: {training.languages.join(", ")}</p>
-        {training.tools.length > 0 && <p>Tool proficiencies: {training.tools.join(", ")}</p>}
+        {training.tools.length > 0 && <p>Tool proficiencies: {training.tools.map((tool) =>
+          tool === "Thieves’ tools" && character.supplies?.thievesExpertise ? `${tool} (Expertise)` : tool).join(", ")}</p>}
         <table className="sheet-checks">
           <caption>Skills</caption>
           <thead>

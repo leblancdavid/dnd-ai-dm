@@ -112,7 +112,12 @@ invent a roll or quietly heal a character.
   temple equipment and 15 gp once.
 - **Spell learning** — wizards record level-up picks in a spellbook and can
   cast unprepared rituals from it. Bards, rangers, sorcerers and warlocks
-  confirm known spells and can replace one on level-up.
+  confirm known spells and can replace one on level-up. Cantrip choices are
+  permanent. Clerics, druids, paladins and wizards can change their prepared
+  list after a long rest, spending one minute per spell level.
+- **Found spellbooks** — the host grants access to written spells from the
+  Journal. Wizards copy them from Supplies for 50 gp and two hours per
+  spell level, without spending their level-up picks.
 - **Warlocks** — choose Mystic Arcana at levels 11, 13, 15 and 17. The Fiend
   offers an expanded spell list, Dark One’s Blessing and Fiendish Resilience.
 - **Rest clock** — individual short rests take an hour. Party long rests take

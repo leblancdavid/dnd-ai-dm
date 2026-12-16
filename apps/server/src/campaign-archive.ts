@@ -506,8 +506,10 @@ function hasValidLinks(archive: Archive): boolean {
   if (characters.some((character) => character.cantrips && !validCantripSelection(character, character.cantrips))) return false;
   if (characters.some((character) => {
     const { expertise, skills } = character;
-    return expertise && (expertise.length > expertiseLimit(character) ||
-      new Set(expertise).size !== expertise.length || expertise.some((skill) => !skills.includes(skill)));
+    const tools = character.supplies?.thievesExpertise;
+    return (tools && character.className !== "rogue") ||
+      (expertise?.length ?? 0) + Number(Boolean(tools)) > expertiseLimit(character) ||
+      (expertise && (new Set(expertise).size !== expertise.length || expertise.some((skill) => !skills.includes(skill))));
   })) return false;
   if (characters.some((character) => {
     const { sorceryPointsSpent, createdSpellSlots } = character.supplies ?? {};
@@ -542,6 +544,12 @@ function hasValidLinks(archive: Archive): boolean {
       ...character, lineage: undefined, supplies: { ...training, classTools: all.slice(0, index), ancestryTraining: undefined },
     }).includes(choice))) return true;
     const { spellbook, learnedAtLevel } = character.supplies ?? {};
+    if (training?.preparation && (!["cleric", "druid", "paladin", "wizard"].includes(character.className) ||
+      (training.preparation === "ready" && training.lastLongRestMinute === undefined))) return true;
+    const { copiedSpells, foundSpells } = character.supplies ?? {};
+    if (copiedSpells && !spellbook) return true;
+    if (foundSpells && (character.className !== "wizard" || new Set(foundSpells).size !== foundSpells.length ||
+      foundSpells.some((key) => !SPELLS[key].level || !SPELLS[key].classes.includes("wizard") || spellbook?.includes(key)))) return true;
     if (learnedAtLevel && (!learnsSpells(character.className) || learnedAtLevel > character.level)) return true;
     if (spellbook && (!validSpellbook(character, spellbook) || character.preparedSpells.some((key) => !spellbook.includes(key)))) return true;
     const { arcana = [], fiendPatron, fiendHp, fiendResistance, resistanceChosen } = character.supplies ?? {};

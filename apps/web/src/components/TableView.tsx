@@ -77,6 +77,7 @@ import { availableFightingStyles, canChooseChampion, canChooseLifeDomain, lifeDi
 import LifeDomainChoice from "./LifeDomainChoice";
 import LevelUpPanel from "./LevelUpPanel";
 import PartyPanel from "./PartyPanel";
+import { GrantWrittenSpell } from "./FoundSpells";
 import PreparedSpellsPanel from "./PreparedSpellsPanel";
 import RecoveryPanel from "./RecoveryPanel";
 import RequestCombatSave from "./RequestCombatSave";
@@ -2238,6 +2239,10 @@ export default function TableView({ session, onLeave }: Props) {
           />
           {tab === "Journal" && <PartyLoot token={session.token} characters={state.characters}
             isDm={isDm} live={connection === "live"} version={lootVersion} />}
+          {tab === "Journal" && isDm && state.characters.filter((hero) => hero.className === "wizard").map((hero) =>
+            <GrantWrittenSpell key={hero.id} character={hero}
+              disabled={busy || paused || resolving || Boolean(combat) || decisionBlocksHost}
+              onUse={(input) => void runControl(() => api.useSupplies(session.token, hero.id, input))} />)}
           {openingArea && !isDm && (
             <section className="panel">
               <header className="panel-head"><h2>Opening area</h2></header>

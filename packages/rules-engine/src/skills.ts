@@ -1,8 +1,8 @@
-import type { Ability, Character, Combatant, Skill } from "@dnd/shared";
+import type { Ability, Character, Combatant, Skill, SkillCheck } from "@dnd/shared";
 import { wildShapeAbilityModifier } from "./bestiary";
 import { abilityModifier } from "./dice";
 import { remarkableAthleteBonus } from "./martial";
-import { LanguageSchema, ToolProficiencySchema } from "@dnd/shared";
+import { characterSupplies, LanguageSchema, ToolProficiencySchema } from "@dnd/shared";
 
 export function characterTraining(character: Pick<Character, "className" | "lineage" | "supplies">) {
   const ancestry = character.lineage?.key;
@@ -93,13 +93,19 @@ export function untrainedCheckBonus(character: CheckProficiency, ability: Abilit
   return Math.max(athlete, jackOfAllTradesBonus(character));
 }
 
+export function ancestryHistory(character: Pick<Character, "lineage">, skill: Skill, subject?: SkillCheck["historySubject"]) {
+  if (skill !== "history" || !subject) return false;
+  return subject === "stonework" ? character.lineage?.key === "hill_dwarf" : character.lineage?.key === "rock_gnome";
+}
+
 export function skillCheckModifier(
   character: SkilledCharacter,
   skill: Skill,
   actor?: Pick<Combatant, "wildShape" | "spellConditions">,
+  subject?: SkillCheck["historySubject"],
 ): number {
   const ability = SKILL_ABILITY[skill];
-  const proficiency = character.skills.includes(skill)
+  const proficiency = ancestryHistory(character, skill, subject) ? 2 * character.proficiencyBonus : character.skills.includes(skill)
     ? character.proficiencyBonus * (character.expertise?.includes(skill) ? 2 : 1)
     : untrainedCheckBonus(character, ability);
   const feebleminded = (ability === "int" || ability === "cha") && actor?.spellConditions?.some(({ spell }) => spell === "feeblemind");
@@ -113,13 +119,18 @@ export function expertiseLimit(character: Pick<Character, "className" | "level">
   return 0;
 }
 
-export function pendingExpertise(character: Pick<Character, "className" | "level" | "skills" | "expertise">): number {
-  const used = character.expertise?.length ?? 0;
-  return Math.max(0, Math.min(expertiseLimit(character), character.skills.length) - used);
+export function pendingExpertise(character: Pick<Character, "className" | "level" | "skills" | "expertise" | "supplies">): number {
+  const used = (character.expertise?.length ?? 0) + Number(Boolean(character.supplies?.thievesExpertise));
+  const available = character.skills.length + Number(character.className === "rogue");
+  return Math.max(0, Math.min(expertiseLimit(character), available) - used);
 }
 
-export function chooseExpertise(character: Character, skills: Skill[]) {
-  if (!skills.length || skills.length > pendingExpertise(character)) {
+export function chooseExpertise(character: Character, skills: Skill[], thievesTools = false) {
+  if (thievesTools && (character.className !== "rogue" || character.supplies?.thievesExpertise)) {
+    return { ok: false as const, error: "Only rogues can choose thieves’ tools for Expertise, once." };
+  }
+  const count = skills.length + Number(thievesTools);
+  if (!count || count > pendingExpertise(character)) {
     return { ok: false as const, error: "Choose no more than the remaining Expertise picks." };
   }
   const alreadyChosen = character.expertise ?? [];
@@ -127,9 +138,13 @@ export function chooseExpertise(character: Character, skills: Skill[]) {
     skills.some((skill) => !character.skills.includes(skill) || alreadyChosen.includes(skill))) {
     return { ok: false as const, error: "Choose distinct proficient skills that do not already have Expertise." };
   }
-  return { ok: true as const, character: { ...character, expertise: [...alreadyChosen, ...skills] } };
+  const supplies = characterSupplies(character);
+  return { ok: true as const, character: { ...character, expertise: [...alreadyChosen, ...skills],
+    ...(thievesTools && { supplies: { ...supplies, thievesExpertise: true as const, revision: supplies.revision + 1 } }) } };
 }
 
-export function reliableTalentMinimum(character: Pick<SkilledCharacter, "className" | "level" | "skills">, skill: Skill): 10 | undefined {
-  return character.className === "rogue" && (character.level ?? 1) >= 11 && character.skills.includes(skill) ? 10 : undefined;
+export function reliableTalentMinimum(character: Pick<SkilledCharacter, "className" | "level" | "skills" | "lineage">,
+  skill: Skill, subject?: SkillCheck["historySubject"]): 10 | undefined {
+  return character.className === "rogue" && (character.level ?? 1) >= 11 &&
+    (character.skills.includes(skill) || ancestryHistory(character, skill, subject)) ? 10 : undefined;
 }

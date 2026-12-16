@@ -333,6 +333,7 @@ ${monsterKeys}
 - saving_throw rolls a d20 save for the acting hero against a DC (traps, hazards, monster effects). Use cast_spell instead when resolving a spell that forces a save.
 - For skill checks and saving_throw, give the base DC. The rules engine applies the campaign difficulty and reports the final DC.
 - For exploration tasks using available tools, use tool_check with the relevant ability and tool. Confirm access in the fiction first. Proficiency alone does not supply equipment.
+- For History checks, include historySubject when identifying the origin of stonework (stonework) or recalling lore about magic items (magic-item), alchemical objects (alchemy), or devices (technology). The engine handles ancestry bonuses.
 - attack is for the current hero only and requires valid combatant IDs. Use IDs exactly as listed in the combat state.
 - Use the engine's recorded Hide and Search results. A creature that hasn't found a hidden opponent cannot act as if it knows where that opponent is.
 - Only mark a creature surprised in start_combat when the scene establishes it did not notice a threat (use Stealth against passive Perception if needed). Surprise is tracked per creature. The engine skips its first turn and suppresses its reactions until then.

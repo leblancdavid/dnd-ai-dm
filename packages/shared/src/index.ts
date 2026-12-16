@@ -316,6 +316,7 @@ export const CharacterSuppliesSchema = z.object({
   background: BackgroundSchema.optional(),
   ancestryTraining: LanguageSchema.or(ToolProficiencySchema).optional(),
   classTools: z.array(ToolProficiencySchema).min(1).max(3).optional(),
+  thievesExpertise: z.literal(true).optional(),
   contactMadness: z.literal(true).optional(),
   heroesFeast: z.object({ extraHp: z.number().int().min(2).max(20), untilMinute: z.number().int().positive().safe() }).optional(),
   resurrectionPenalty: z.number().int().min(1).max(4).optional(),
@@ -345,7 +346,10 @@ export const CharacterSuppliesSchema = z.object({
   arcanumSpent: z.array(z.number().int().min(6).max(9)).max(4).optional(),
   arcana: z.array(SpellKeySchema).max(4).optional(),
   learnedAtLevel: z.number().int().min(1).max(20).optional(),
-  spellbook: z.array(SpellKeySchema).max(44).optional(),
+  preparation: z.enum(["spent", "ready"]).optional(),
+  spellbook: z.array(SpellKeySchema).max(320).optional(),
+  copiedSpells: z.array(SpellKeySchema).min(1).max(320).optional(),
+  foundSpells: z.array(SpellKeySchema).min(1).max(320).optional(),
   fiendPatron: z.literal(true).optional(),
   fiendHp: z.number().int().positive().max(30).optional(),
   lastLongRestMinute: z.number().int().nonnegative().safe().optional(),
@@ -368,6 +372,8 @@ const GripSchema = z.object({
   kind: z.literal("change-grip"), revision: CharacterSuppliesSchema.shape.revision, twoHanded: z.boolean(),
 });
 export const UseSuppliesSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("found-spell"), revision: CharacterSuppliesSchema.shape.revision, spell: SpellKeySchema }),
+  z.object({ kind: z.literal("copy-spell"), revision: CharacterSuppliesSchema.shape.revision, spell: SpellKeySchema }),
   z.object({ kind: z.literal("ancestry-training"), revision: CharacterSuppliesSchema.shape.revision, choice: LanguageSchema.or(ToolProficiencySchema) }),
   z.object({ kind: z.literal("class-tool"), revision: CharacterSuppliesSchema.shape.revision, choice: ToolProficiencySchema }),
   z.object({ kind: z.literal("background"), revision: CharacterSuppliesSchema.shape.revision, background: BackgroundSchema }),
@@ -1878,8 +1884,9 @@ export const TakeFeatSchema = z.object({
 export type TakeFeatInput = z.infer<typeof TakeFeatSchema>;
 
 export const ChooseExpertiseSchema = z.object({
-  skills: z.array(SkillSchema).min(1).max(4),
-});
+  skills: z.array(SkillSchema).max(4),
+  thievesTools: z.literal(true).optional(),
+}).refine(({ skills, thievesTools }) => skills.length > 0 || thievesTools);
 export type ChooseExpertiseInput = z.infer<typeof ChooseExpertiseSchema>;
 
 export const PrepareSpellsSchema = z.object({

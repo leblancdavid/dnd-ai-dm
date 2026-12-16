@@ -68,12 +68,14 @@ export function lineageSaveAdvantage(lineage: Lineage | null | undefined, abilit
 
 export function lineageTraitNotes(lineage?: Lineage): string[] {
   switch (lineage?.key) {
-    case "hill_dwarf": return ["Dwarven Resilience: resist poison damage and roll poison saves with advantage."];
+    case "hill_dwarf": return ["Dwarven Resilience: resist poison damage and roll poison saves with advantage.",
+      "Stonecunning: double proficiency on History checks about the origin of stonework."];
     case "high_elf": return ["Fey Ancestry: advantage against charm and immunity to magical sleep.",
       "High Elf Cantrip: your ancestry cantrip uses Intelligence."];
     case "half_elf": return ["Fey Ancestry: advantage against charm and immunity to magical sleep."];
     case "lightfoot_halfling": return ["Lucky: reroll one natural 1 on an attack, check, or save."];
-    case "rock_gnome": return ["Gnome Cunning: advantage on Intelligence, Wisdom, and Charisma saves against magic."];
+    case "rock_gnome": return ["Gnome Cunning: advantage on Intelligence, Wisdom, and Charisma saves against magic.",
+      "Artificer’s Lore: double proficiency on History checks about magic items, alchemical objects and technological devices."];
     case "half_orc": return ["Savage Attacks: roll one extra weapon damage die on a melee weapon critical hit.",
       "Relentless Endurance: stay at 1 HP instead of dropping to 0 HP without dying outright, once per long rest."];
     case "tiefling": return ["Hellish Resistance: resist fire damage."];

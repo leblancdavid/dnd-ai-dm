@@ -68,7 +68,7 @@ export const CAMPAIGN_SCOPE = {
 const monsterRoster = z.array(key).max(6);
 const skillChallenges = z.array(z.object({
   trigger: detail.describe("The situation and hero's approach that make this check relevant."),
-  check: SkillCheckSchema.pick({ skill: true, dc: true, reason: true }),
+  check: SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true }),
   success: detail.describe("What the heroes gain or can do differently on success."),
   setback: detail.describe("A concrete cost or complication on failure and a way play can continue."),
 })).min(2).max(4).describe("Distinct opportunities for consequential skill checks on the act's main route.");
@@ -367,7 +367,7 @@ export const DEFAULT_DECISION_LEADER_LIMIT = 3;
 export const DecisionLeaderLimitSchema = z.union([z.number().int().positive().safe(), z.literal("all")]);
 export type DecisionLeaderLimit = z.infer<typeof DecisionLeaderLimitSchema>;
 
-const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true });
+const PlannedSkillCheckSchema = SkillCheckSchema.pick({ skill: true, dc: true, reason: true, historySubject: true });
 
 export const RequestDecisionSchema = z.object({
   playerId: key.nullable().describe("A player seat ID for an individual decision, or null for a shared decision."),

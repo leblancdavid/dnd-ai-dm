@@ -559,6 +559,31 @@ test("the host previews the opening and party positions, then players can open s
   }
 });
 
+test("a rogue can spend one Expertise choice on thieves’ tools and keep it after reload", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "An old lockshop", tone: "heroic" },
+  }));
+  const rogue = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Scout" },
+  }));
+  await json(await request.post("/api/table/characters", {
+    headers: { authorization: `Bearer ${rogue.token}` }, data: { name: "Scout", className: "rogue", ancestry: "Human" },
+  }));
+  await openTable(page, rogue);
+  const tab = page.getByRole("tab", { name: "Character" });
+  await tab.click();
+  const form = page.getByRole("form", { name: "Choose Expertise" });
+  const tools = form.getByRole("checkbox", { name: "Thieves’ tools" });
+  await tools.check();
+  await form.getByRole("button", { name: "Save Expertise" }).click();
+  await expect(form).toContainText("1 choice available");
+  await page.reload();
+  await tab.click();
+  await expect(form).toContainText("1 choice available");
+  await expect(tools).toHaveCount(0);
+  await expect(page.locator(".sheet")).toContainText("Thieves’ tools (Expertise)");
+});
+
 test("party treasure assignments update the player's journal and survive reconnecting", async ({ page, browser, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "An overgrown road", tone: "heroic" },

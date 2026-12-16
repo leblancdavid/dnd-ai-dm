@@ -198,6 +198,7 @@ import {
   resolveCombatDeathSave,
   savingThrowModifier,
   skillCheckModifier,
+  ancestryHistory,
   reliableTalentMinimum,
   rageDamage,
   brutalCriticalDice,
@@ -397,13 +398,15 @@ export function resolveSkillCheck(
   enhanced = false,
 ) {
   const { skill, dc: baseDc, reason, advantage, disadvantage } = input;
-  const modifier = skillCheckModifier(character, skill, combatant ?? undefined) + (skill === "stealth" ? stealthWard : 0);
+  const lore = ancestryHistory(character, skill, input.historySubject);
+  const modifier = skillCheckModifier(character, skill, combatant ?? undefined, input.historySubject) + (skill === "stealth" ? stealthWard : 0);
   const dc = heroDifficultyClass(baseDc, difficulty);
    const mode = combatCheckMode(combatant ?? null, SKILL_ABILITY[skill], advantage || foresight || enhanced,
     disadvantage || (!combatant && loadDisadvantage(encumbrancePenalty(character) === 20, SKILL_ABILITY[skill])) ||
     (skill === "stealth" && Boolean(character.supplies?.equipment?.armor) && armorImposesStealthDisadvantage(character, combatant)));
   const glibCheck = glibness && SKILL_ABILITY[skill] === "cha";
-  const check = abilityCheck({ modifier, dc, mode, minimumFace: glibCheck ? 15 : reliableTalentMinimum(character, skill),
+  const check = abilityCheck({ modifier, dc, mode, minimumFace: glibCheck ? 15 :
+    reliableTalentMinimum(character, skill, input.historySubject),
     lucky: hasHalflingLuck(character.lineage) });
   const natural = check.effectiveFace !== undefined ? ` (${glibCheck ? "Glibness" : "Reliable Talent"}: ${check.effectiveFace})`
     : check.criticalSuccess || check.criticalFailure ? ` (natural ${check.natural})` : "";
@@ -412,7 +415,7 @@ export function resolveSkillCheck(
     summary: `${character.name} — ${SKILL_LABELS[skill]} check for "${reason}": d20 ${check.natural}${natural}${formatModifier(modifier)} = ${check.total} vs DC ${dc} — ${check.success ? "SUCCESS" : "FAILURE"}`,
     check,
     modifier,
-    proficient: character.skills.includes(skill),
+    proficient: lore || character.skills.includes(skill),
   };
 }
 
@@ -702,8 +705,9 @@ export function buildTools(
         const hero = checkCharacter(characterId);
         if (ctx.combat?.active || !hero?.hp || hero.supplies?.contactMadness) return fail("Choose a conscious hero outside combat.");
         const proficient = characterTraining(hero).tools.includes(tool);
+        const expert = tool === "Thieves’ tools" && hero.className === "rogue" && hero.supplies?.thievesExpertise;
         const modifier = abilityModifier(hero.abilities[ability]) - (hero.supplies?.resurrectionPenalty ?? 0) +
-          (proficient ? hero.proficiencyBonus : untrainedCheckBonus(hero, ability));
+          (proficient ? hero.proficiencyBonus * (expert ? 2 : 1) : untrainedCheckBonus(hero, ability));
         const favored = advantage || ctx.enhancement?.(hero, ability) ||
           ctx.heroWards?.().some(({ heroId, spell }) => heroId === hero.id && spell === "foresight");
         const mode = combatCheckMode(null, ability, favored, disadvantage || loadDisadvantage(encumbrancePenalty(hero) === 20, ability));
@@ -3017,7 +3021,8 @@ export function buildTools(
            }
            const rested = recoverLongRestSupplies(restoreSpellSlots({ ...character, hp: character.maxHp }));
            const supplies = characterSupplies(rested);
-           finished.push({ ...rested, supplies: { ...supplies, lastLongRestMinute: endMinute, revision: characterSupplies(character).revision + 1 } });
+           finished.push({ ...rested, supplies: { ...supplies, lastLongRestMinute: endMinute,
+             ...(supplies.preparation && { preparation: "ready" as const }), revision: characterSupplies(character).revision + 1 } });
            recovered.push(character.id);
            lines.push(`${rested.name} (${rested.hp}/${rested.maxHp} HP)`);
          }

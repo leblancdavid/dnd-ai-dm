@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { z } from "zod";
+import { characterSupplies } from "@dnd/shared";
 import { turnTools } from "../src/turn-brief";
 import { buildSystemPrompt } from "../src/prompt";
 import type {
@@ -308,6 +309,19 @@ it("blocks bystander initiative when the host redirects disruptive player action
   assert.equal(combat(), null);
 });
 
+it("applies ancestry lore only to matching History checks, including Reliable Talent", async (t) => {
+  t.mock.method(Math, "random", () => 0.05);
+  for (const key of ["hill_dwarf", "rock_gnome"] as const) {
+    const hero = makeCharacter("rogue", key, { level: 11, proficiencyBonus: 4, skills: [], lineage: { key } });
+    const { tools } = harness([hero], { actingId: hero.id });
+    const check = { skill: "history", dc: 12, reason: "recall the origin" };
+    const stone = await run(tools, "ability_check", { ...check, historySubject: "stonework" });
+    const device = await run(tools, "ability_check", { ...check, historySubject: "technology" });
+    assert.match(stone.summary ?? "", key === "hill_dwarf" ? /Reliable Talent/ : /FAILURE/);
+    assert.match(device.summary ?? "", key === "rock_gnome" ? /Reliable Talent/ : /FAILURE/);
+  }
+});
+
 it("uses tool proficiency and Reliable Talent without stacking a skill", async (t) => {
   const hero = makeCharacter("rogue", "locksmith", { level: 11, proficiencyBonus: 4 });
   t.mock.method(Math, "random", () => 0.05);
@@ -317,6 +331,12 @@ it("uses tool proficiency and Reliable Talent without stacking a skill", async (
   assert.match(trained.summary ?? "", /SUCCESS/);
   const untrained = await run(tools, "tool_check", { ...input, tool: "Smith’s tools" });
   assert.match(untrained.summary ?? "", /FAILURE/);
+  const expert = { ...hero, supplies: { ...characterSupplies(hero), thievesExpertise: true as const } };
+  const specialist = harness([expert], { actingId: hero.id });
+  const dc = 10 + Math.floor((hero.abilities.dex - 10) / 2) + 8;
+  const attempt = { ...input, tool: "Thieves’ tools", dc };
+  assert.match((await run(tools, "tool_check", attempt)).summary ?? "", /FAILURE/);
+  assert.match((await run(specialist.tools, "tool_check", attempt)).summary ?? "", /SUCCESS/);
 });
 
 it("uses the adjusted DC to resolve hero checks and saves", async (t) => {

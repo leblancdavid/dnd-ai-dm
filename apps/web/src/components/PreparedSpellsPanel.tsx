@@ -6,6 +6,7 @@ import {
   cantripOptions,
   characterSpells,
   prepareCapFor,
+  preparationMinutes,
   selectableSpellsFor,
   domainSpellsFor,
   learnsSpells,
@@ -53,6 +54,8 @@ export default function PreparedSpellsPanel({
   const wizard = character.className === "wizard";
   const learned = character.supplies?.learnedAtLevel;
   const known = learnsSpells(character.className);
+  const minutes = preparationMinutes(character, selected);
+  const locked = character.supplies?.preparation === "spent";
   const book = character.supplies?.spellbook ?? [];
   const nextBook = [...new Set([...book, ...selected, ...additions])];
   const bookValid = !wizard || validSpellbook(character, nextBook);
@@ -95,9 +98,7 @@ export default function PreparedSpellsPanel({
       await api.prepareSpells(token, character.id, {
         spells: selected,
         ...(wizard && { additions }),
-        ...(selectedCantrips.length > 0 &&
-          (selectedCantrips.length !== cantrips.length || cantrips.some(({ key }) => !selectedCantrips.includes(key))) &&
-          { cantrips: selectedCantrips }),
+        ...(selectedCantrips.length > 0 && { cantrips: selectedCantrips }),
       });
       setAdditions([]);
     } catch (caught) {
@@ -121,11 +122,13 @@ export default function PreparedSpellsPanel({
         {known ? "Learn" : "Prepare"} {selected.length}/{cap} leveled spells. {known
           ? !learned ? "Saving confirms these choices. You may replace one spell when you level up."
             : replacement ? "You can replace one known spell this level." : "You can fill open slots. Replacement unlocks at your next level."
-          : "Selections can be changed outside combat."}
+          : locked ? "Finish a long rest to change this list."
+          : character.supplies?.preparation ? `One list change available. Preparation takes ${minutes} minutes.`
+          : "Saving confirms the initial list. Change it after a long rest."}
       </p>
       {!knownValid && <p role="alert">Keep your existing spells or swap up to {replacement} this level.</p>}
       {wizard && <fieldset>
-        <legend>Spellbook ({nextBook.length}/{spellbookLimit(character.level)})</legend>
+        <legend>Spellbook ({nextBook.length - (character.supplies?.copiedSpells?.length ?? 0)}/{spellbookLimit(character.level)} free picks)</legend>
         <p className="small">Saving permanently records prepared spells and additions. You can cast recorded rituals without preparing them.</p>
         <p className="small">{book.map((key) => SPELLS[key].name).join(", ") || "No spells recorded yet."}</p>
         <label className="field">Add without preparing
@@ -144,13 +147,15 @@ export default function PreparedSpellsPanel({
       {availableCantrips.length > 0 && (
         <fieldset>
           <legend className="prepared-label">Cantrips ({selectedCantrips.length}/{cantripCap})</legend>
+          <p className="small">Saving makes these choices permanent. New choices unlock at levels 4 and 10.</p>
           <div className="prepared-grid">
             {availableCantrips.map((spell) => {
               const checked = selectedCantrips.includes(spell.key);
               return (
                 <div key={spell.key} className={`prepared-option${checked ? " chosen" : ""}`}>
                   <label>
-                    <input type="checkbox" checked={checked} disabled={!checked && selectedCantrips.length >= cantripCap}
+                    <input type="checkbox" checked={checked} disabled={character.cantrips && cantrips.some(({ key }) => key === spell.key)
+                      || (!checked && selectedCantrips.length >= cantripCap)}
                       onChange={() => setSelectedCantrips((current) => checked
                         ? current.filter((key) => key !== spell.key) : [...current, spell.key])} />
                     <span className="prepared-name">{spell.name}</span>
@@ -175,7 +180,7 @@ export default function PreparedSpellsPanel({
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggle(spell.key)}
-                    disabled={!checked && selected.length >= cap}
+                    disabled={locked || (!checked && selected.length >= cap)}
                   />
                   <span className="prepared-name">{spell.name}</span>
                   <span className="prepared-level">L{spell.level}</span>
