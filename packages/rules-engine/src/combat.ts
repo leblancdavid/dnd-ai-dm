@@ -3516,12 +3516,12 @@ function allyThreatensTarget(state: CombatState, monster: Combatant, target: Com
 
 function monsterAttackMode(
   state: CombatState, monster: Combatant, stats: Monster, target: Combatant, ranged?: MonsterRangedAttack,
-  melee?: MonsterMeleeAttack,
+  melee?: MonsterMeleeAttack | Monster, opportunity = false,
 ): RollMode {
   const packTactics = stats.packTactics && allyThreatensTarget(state, monster, target);
   const distance = encounterEffectDistance(state, monster, target) ?? MELEE_REACH;
    const disadvantaged = Boolean(underwaterDisadvantage(state, monster, ranged ?? { name: melee?.meleeName ?? stats.meleeName ?? "" }) ||
-     (ranged && (distance > ranged.range || rangedAttackThreatened(state, monster))) ||
+     (opportunity && target.escapeTheHorde) || (ranged && (distance > ranged.range || rangedAttackThreatened(state, monster))) ||
      diseaseAttackDisadvantage(monster, ranged ? "dex" : "str"));
   const reckless = stats.recklessAttack && !ranged && currentCombatant(state)?.id === monster.id;
   const frenzy = stats.bloodFrenzy && !ranged && target.hp < target.maxHp;
@@ -3923,7 +3923,8 @@ function reactToDeparture(
         entry.id === enemy.id ? { ...breakSanctuary(enemy), reactionSpent: true } : entry) };
       continue;
     }
-    const rolled = rollD20(weapon.attackBonus + spellRollModifier(next, enemy, rng), monsterAttackMode(next, enemy, BESTIARY[kind], mover), rng);
+    const rolled = rollD20(weapon.attackBonus + spellRollModifier(next, enemy, rng),
+      monsterAttackMode(next, enemy, BESTIARY[kind], mover, undefined, weapon, true), rng);
     const image = mirrorImageTarget(next, enemy, mover, rng) ?? null;
     const meleeOption = monsterStats(enemy)?.alternateMelee?.findIndex((option) => option === weapon) ?? -1;
     const pending = !image && offerAttackReaction(next, enemy, mover, rolled, offerReaction,

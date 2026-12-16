@@ -6125,7 +6125,7 @@ describe("structured combat", () => {
     const { body } = await api("POST", "/api/campaigns", { body: { setting: "A ruined arena", tone: "heroic" } });
     const host = body as SessionResponse;
     await startSession(host.token);
-    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin" | "barbarian" | "rogue", spells: string[], xp = 0, cantrips?: string[]) => {
+    const join = async (name: string, className: "cleric" | "druid" | "warlock" | "wizard" | "monk" | "fighter" | "paladin" | "barbarian" | "rogue" | "ranger", spells: string[], xp = 0, cantrips?: string[]) => {
       const joined = await api("POST", "/api/join", { body: { code: host.state.campaign.joinCode, name } });
       const { token } = joined.body as SessionResponse;
       const created = await api("POST", "/api/table/characters", { token, body: { name, className, ancestry: "Human" } });
@@ -6136,7 +6136,7 @@ describe("structured combat", () => {
           token: host.token, body: { amount: Math.min(remaining, 100_000) },
         })).status, 200);
       }
-      if (className === "monk" || className === "fighter" || className === "paladin" || className === "barbarian" || className === "rogue") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
+      if (className === "monk" || className === "fighter" || className === "paladin" || className === "barbarian" || className === "rogue" || className === "ranger") return { token, hero: (await table(token)).characters.find((hero) => hero.id === id)! };
       const prepared = await api("POST", `/api/table/characters/${id}/prepared-spells`, { token, body: { spells, cantrips } });
       assert.equal(prepared.status, 200);
       return { token, hero: prepared.body as Character };
@@ -7476,6 +7476,41 @@ describe("structured combat", () => {
     assert.equal((await react(host.token, original.id, { response: "pass" })).status, 200);
     assert.deepEqual((await table(patient.token)).combat!.combatants[1].life, fallen.life);
     assert.equal(rolls.length, 0);
+  });
+
+  it("doubles Colossus Slayer on a critical against a wounded target and preserves the limit across a restored Extra Attack", async t => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const { hero, token } = await join("Ash", "ranger", [], 6500);
+    const trained = await api("POST", `/api/table/characters/${hero.id}/martial-training`, {
+      token, body: { kind: "archetype", archetype: "hunter" },
+    });
+    assert.equal(trained.status, 200);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [trained.body as Character], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("barricaded-approach"), rng: () => dice.shift()! });
+    const { saveCombat, getCombat } = await import("../src/db");
+    const attack = async (owner: string) => {
+      const { campaign, combat: before } = await table(owner);
+      assert.ok(before);
+      const turnId = combatTurn(before).id;
+      const act = (input: object) => api("POST", "/api/table/combat/actions", { token: owner, body: { turnId, ...input } });
+      assert.equal((await act({ kind: "attack", targetId: before.combatants[1].id })).status, 200);
+      const pending = (await table(owner)).combat!.turn!.pendingAttack!;
+      assert.equal((await act({ kind: "roll-attack-damage", id: pending.id })).status, 200);
+      return getCombat(campaign.id)!;
+    };
+    t.mock.method(Math, "random", () => 0.99);
+    saveCombat(host.state.campaign.id, combat);
+    const full = await attack(token);
+    assert.equal(full.turn?.colossusSlayers, undefined);
+    combat.combatants[1].hp--;
+    saveCombat(host.state.campaign.id, combat);
+    const wounded = await attack(token);
+    assert.equal(full.combatants[1].hp - wounded.combatants[1].hp, 1 + 16);
+    const copy = await restore();
+    assert.deepEqual(copy.state.combat!.turn?.colossusSlayers, [copy.state.characters[0].id]);
+    const second = await attack(await reclaim(copy, "Ash"));
+    assert.equal(wounded.combatants[1].hp - second.combatants[1].hp, combat.combatants[1].maxHp - full.combatants[1].hp);
   });
 
   it("keeps Supreme Sneak's movement commitment and both dice across an inspiration restore", async t => {

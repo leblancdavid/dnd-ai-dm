@@ -103,6 +103,7 @@ import {
   hasLifeDomain,
   healingRollAmount,
   lifeDivineStrikeDice,
+  isHunter,
   resolveAllocatedHealing,
   dispelCreature,
   dispelArea,
@@ -1351,6 +1352,8 @@ export function buildTools(
             ? rollDice(outcome.critical ? 2 : 1, 4, 0, ctx.rng) : undefined;
           const huntersMark = outcome.hit && isConcentratingOn(attacking, "hunters_mark") &&
             attacking.concentration?.targetId === target.id ? rollDice(outcome.critical ? 2 : 1, 6, 0, ctx.rng) : undefined;
+          const colossusSlayer = outcome.hit && isHunter(character) && target.hp < target.maxHp &&
+            !turn.colossusSlayers?.includes(attacker.id) ? rollDice(outcome.critical ? 2 : 1, 8, 0, ctx.rng) : undefined;
           const sizeDamage = outcome.hit ? sizeChangedWeaponDamage(attacking, outcome.critical, ctx.rng) : 0;
            const lifeDice = outcome.hit && !monkStrike && !reactionAttack && !turn.lifeDivineStrikeSpent
             ? lifeDivineStrikeDice(character, outcome.critical) : 0;
@@ -1364,7 +1367,7 @@ export function buildTools(
              (divineFavor?.total ?? 0) + (lifeDivineStrike?.total ?? 0) + (brand?.total ?? 0)) * multiplier);
          const dealt = Math.floor((Math.max(sizeDamage < 0 ? 1 : 0, (outcome.damage?.total ?? 0) + sizeDamage) +
            (sneakAttack?.total ?? 0) + (brutalCritical?.total ?? 0) + (savageAttacks?.total ?? 0) +
-           (huntersMark?.total ?? 0)) * multiplier);
+            (huntersMark?.total ?? 0) + (colossusSlayer?.total ?? 0)) * multiplier);
          const aftermath = resolveCombatDamage(afterAttack, dealt, outcome.critical, ctx.rng, weapon.damageType, combat, !weapon.magical,
             [...(radiantDamage ? [{ amount: radiantDamage, type: "radiant" as const }] : []),
                ...(curse ? [{ amount: curse.total, type: "necrotic" as const }] : [])],
@@ -1401,6 +1404,7 @@ export function buildTools(
             combatant.id === wounded.id ? wounded : combatant.id === attacking.id ? attackerAfter : combatant,
           ),
         };
+        if (colossusSlayer) nextCombat.turn = { ...nextCombat.turn!, colossusSlayers: [...(turn.colossusSlayers ?? []), attacker.id] };
         const technique = openHand ? resolveOpenHand(nextCombat, attackerAfter, wounded, openHand,
           8 + character.proficiencyBonus + abilityModifier(character.abilities.wis), saveModifierFor, ctx.rng) : undefined;
         if (monk) ctx.saveCharacter(monk);
@@ -1416,6 +1420,7 @@ export function buildTools(
             divineFavor && `${divineFavor.total} radiant from Divine Favor`,
             huntersMark && `${huntersMark.total} from Hunter's Mark`,
            lifeDivineStrike && `${lifeDivineStrike.total} radiant from Divine Strike`,
+           colossusSlayer && `${colossusSlayer.total} from Colossus Slayer`,
            sneakAttack && `${sneakAttack.total} Sneak Attack`,
            brutalCritical && `${brutalCritical.total} from Brutal Critical`,
            savageAttacks && `${savageAttacks.total} from Savage Attacks`,
@@ -1443,6 +1448,7 @@ export function buildTools(
              ...(divineFavor && { divineFavor }),
              ...(huntersMark && { huntersMark }),
              ...(lifeDivineStrike && { lifeDivineStrike }),
+             ...(colossusSlayer && { colossusSlayer }),
             ...(stunning && { stunningStrike: { dc: stunningDc, save: stunning.save, immune: stunning.immune,
               stunned: stunning.stunned, legendaryResistance: stunning.legendaryResistance } }),
              damage: appliedDamage,

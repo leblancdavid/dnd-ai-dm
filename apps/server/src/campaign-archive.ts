@@ -118,7 +118,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   saveReroll, indomitableUses, isOpenHand,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
-  isBerserker, isDevotion, isThief, domainSpellsFor, canRetaliate, spendFrenzyAttack,
+  isBerserker, isDevotion, isThief, isHunter, domainSpellsFor, canRetaliate, spendFrenzyAttack,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
@@ -279,6 +279,7 @@ const ArchiveSchema = z.object({
        diamondSoulBonus: z.number().int().min(0).max(6).optional(),
        landsStride: z.boolean().optional(),
        thiefLevel: z.number().int().min(0).max(20).optional(),
+       escapeTheHorde: z.boolean().optional(),
        feralSenses: z.boolean().optional(),
        protectionAura: z.object({ bonus: z.number().int().min(1).max(10), radius: z.union([z.literal(10), z.literal(30)]) }).nullable().optional(),
        survivorHealing: z.number().int().min(0).max(10).optional(),
@@ -378,8 +379,14 @@ function hasValidLinks(archive: Archive): boolean {
   if (archive.play?.plan && !usesSupportedMonsters(archive.play.plan)) return false;
   if (archive.play?.session.status === "lobby" && (combat || messages.length > 0)) return false;
   if (combat?.active) {
+    const slayers = combat.turn?.colossusSlayers ?? [];
+    if (new Set(slayers).size !== slayers.length || slayers.some(id => {
+      const hero = charactersById.get(id);
+      return !hero || !isHunter(hero) || !combat.combatants.some(actor => actor.id === id);
+    })) return false;
     for (const actor of combat.combatants) {
       const hero = charactersById.get(actor.id);
+      if (actor.escapeTheHorde !== undefined && (!hero || actor.escapeTheHorde !== isHunter(hero, 7))) return false;
       if (actor.thiefLevel !== undefined && (!hero || actor.thiefLevel !== (isThief(hero) ? hero.level : 0))) return false;
       if (combat.turn?.supremeSneak && actor.id === combat.combatants[combat.turnIndex]?.id && (!hero || !isThief(hero, 9))) return false;
       if (actor.fiendResistance !== hero?.supplies?.fiendResistance ||
@@ -581,7 +588,7 @@ function hasValidLinks(archive: Archive): boolean {
     if (fatigue === 6 && character.life?.status !== "dead") return true;
     if (character.supplies?.wholenessSpent && !isOpenHand(character, 6)) return true;
     if (character.supplies?.tranquility && (!isOpenHand(character, 11) || character.supplies.lastLongRestMinute === undefined)) return true;
-    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character) && !isBerserker(character) && !isThief(character)) ||
+    return training && ((training.archetype && !isChampion(character) && !isOpenHand(character) && !isDevotion(character) && !isBerserker(character) && !isThief(character) && !isHunter(character)) ||
       training.styles.length > fightingStyleLimit(character) ||
       training.styles.some((style) => !allowedFightingStyles(character.className).includes(style)));
   })) return false;
@@ -1676,6 +1683,7 @@ export function importCampaign(input: unknown) {
            ...(archive.combat.turn.proposal && { proposal: { ...archive.combat.turn.proposal, id: newId() } }),
            control: control?.kind === "command" ? { ...control, sourceId: combatantIds.get(control.sourceId)! } :
              control?.kind === "confusion" && control.targetId ? { ...control, targetId: combatantIds.get(control.targetId)! } : control,
+           colossusSlayers: archive.combat.turn.colossusSlayers?.map(id => combatantIds.get(id)!),
            ...(archive.combat.turn.opportunityPassed && {
              opportunityPassed: archive.combat.turn.opportunityPassed.map((id) => combatantIds.get(id)!),
            }),

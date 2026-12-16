@@ -1323,6 +1323,8 @@ describe("Martial training", () => {
       createCharacterDraft({ name: "Vale", ancestry: "Human", className, level });
     expect(startingTraining(hero("ranger", 1), { startingStyle: "archery" }).ok).toBe(false);
     const ranger = hero("ranger", 2);
+    expect(startingTraining(ranger, { startingPath: "hunter" }).ok).toBe(false);
+    expect(startingTraining(hero("fighter", 3), { startingPath: "hunter" }).ok).toBe(false);
     const trained = startingTraining(ranger, { startingStyle: "archery" });
     if (!trained.ok) throw new Error(trained.error);
     expect(characterWeapon(trained.character).attackBonus).toBe(characterWeapon(ranger).attackBonus + 2);
@@ -5457,6 +5459,25 @@ describe("surprise", () => {
       rng: seq(0.9, 0.1, 0),
     });
     expect(resolveAmbush(mixed, [character], "monsters", seq(0))?.defenders[0].surprised).toBe(false);
+  });
+
+  it("gives Hunters Escape the Horde only on opportunity attacks and Evasion at 15", () => {
+    const encounter = (level: number) => {
+      const trained = startingTraining(createCharacterDraft({ name: "Ash", className: "ranger", ancestry: "Human", level }),
+        { startingPath: "hunter", startingStyle: "archery" });
+      if (!trained.ok) throw Error(trained.error);
+      return startCombat({ characters: [{ ...character, ...trained.character }], monsters: [{ kind: "goblin", count: 1 }],
+        layout: { ...encounterLayout("close-quarters"), enemyStart: "middle" }, rng: seq(0.99, 0) });
+    };
+    for (const level of [6, 7, 14, 15]) {
+      const state = encounter(level);
+      const actor = state.combatants[0];
+      expect(actor.evasion).toBe(level >= 15);
+      const move = resolvePlayerMove(state, actor, "exit", seq(0.9, 0, 0));
+      if (!move.ok) throw Error(move.error);
+      expect(move.reactions[0].action.attack.attack.mode).toBe(level >= 7 ? "disadvantage" : "normal");
+      expect(resolveMonsterTurn(advanceTurn(state).state, seq(0.1))?.action?.attack.attack.mode).toBe("normal");
+    }
   });
 
   it("blocks a surprised monster's opportunity attack only until its first turn ends", () => {

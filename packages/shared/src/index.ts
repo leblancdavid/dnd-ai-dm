@@ -239,7 +239,7 @@ export const ClassNameSchema = z.enum([...CLASS_NAMES] as [ClassName, ...ClassNa
 
 export const FightingStyleSchema = z.enum(["archery", "defense", "dueling", "great_weapon_fighting", "two_weapon_fighting"]);
 export type FightingStyle = z.infer<typeof FightingStyleSchema>;
-const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion", "berserker", "thief"]);
+const MartialArchetypeSchema = z.enum(["champion", "open_hand", "devotion", "berserker", "thief", "hunter"]);
 export const MartialTrainingSchema = z.object({
   archetype: MartialArchetypeSchema.optional(),
   styles: z.array(FightingStyleSchema).max(2),
@@ -1414,6 +1414,7 @@ export interface Combatant {
   emptyBodyExpiresRound?: number;
   landsStride?: boolean;
   thiefLevel?: number;
+  escapeTheHorde?: boolean;
   feralSenses?: boolean;
   protectionAura?: { bonus: number; radius: 10 | 30 } | null;
   survivorHealing?: number;
@@ -1655,6 +1656,7 @@ export const CombatTurnSchema = z.object({
   offhandReady: z.literal(true).optional(),
   frenzyAttacked: z.literal(true).optional(),
   heroSneakAttackSpent: z.literal(true).optional(),
+  colossusSlayers: z.array(z.string().min(1).max(200)).optional(),
   lifeDivineStrikeSpent: z.literal(true).optional(),
   survivorRestored: z.number().int().positive().max(10).optional(),
   flurryReady: z.literal(true).optional(),

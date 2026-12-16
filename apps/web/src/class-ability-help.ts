@@ -104,6 +104,10 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       break;
     }
     case "ranger":
+      if (character.martialTraining?.archetype === "hunter") {
+        add("Colossus Slayer", "Your first weapon hit each turn against a creature below its maximum HP deals an extra 1d8 damage, or 2d8 on a critical hit.");
+        if (level >= 7) add("Escape the Horde", "Opportunity attacks against you have disadvantage.");
+      }
       if (level >= 8) add("Land’s Stride", "Nonmagical difficult terrain costs no extra movement. The host adjudicates protection from nonmagical plants and advantage on saves against magical plants that impede movement.");
       if (level >= 14) add("Vanish", classAbilityHelp.vanish);
       if (level >= 18) add("Feral Senses", "Being unable to see a creature does not impose disadvantage on your attacks against it. While neither blinded nor deafened, you can locate invisible creatures within 30 feet on an encounter map unless they are hidden from you.");

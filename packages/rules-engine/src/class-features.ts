@@ -4,7 +4,7 @@ import { encounterDistance, encounterEffectDistance } from "./encounter-layout";
 import { combatConditions, removeHarmReduction } from "./spell-conditions";
 import { remainingSlots, spellSlotsFor } from "./spells";
 import { healHero, isDying, lifeAtZero } from "./vitality";
-import { isBerserker, isChampion, isDevotion, isThief } from "./martial";
+import { isBerserker, isChampion, isDevotion, isHunter, isThief } from "./martial";
 import { indomitableMight } from "./skills";
 
 export function rageUses(level: number): number {
@@ -98,8 +98,8 @@ export function weaponAttacksPerAction(character: Pick<Character, "className" | 
   return 2;
 }
 
-export function hasEvasion({ className, level }: Pick<Character, "className" | "level">): boolean {
-  return level >= 7 && (className === "rogue" || className === "monk");
+export function hasEvasion(character: Pick<Character, "className" | "level" | "martialTraining">): boolean {
+  return isHunter(character, 15) || (character.level >= 7 && (character.className === "rogue" || character.className === "monk"));
 }
 
 export function combatClassFeatures(character: Pick<Character, "className" | "level" | "abilities" | "martialTraining" | "supplies">) {
@@ -115,6 +115,7 @@ export function combatClassFeatures(character: Pick<Character, "className" | "le
     diamondSoulBonus: className === "monk" && level >= 14 ? proficiencyBonus(level) : 0,
     landsStride: className === "ranger" && level >= 8,
     thiefLevel: isThief(character) ? level : 0,
+    escapeTheHorde: isHunter(character, 7),
     feralSenses: className === "ranger" && level >= 18,
     strengthCheckFloor: indomitableMight(character, "str") ?? 0,
     dangerSense: className === "barbarian" && level >= 2,

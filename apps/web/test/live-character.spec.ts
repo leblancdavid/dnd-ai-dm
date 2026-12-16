@@ -1329,6 +1329,7 @@ test("Primal Champion allows deferred Strength increases above 20 without reappl
 });
 
 for (const [className, title, path] of [["monk", "Monk", "Way of the Open Hand"], ["paladin", "Paladin", "Oath of Devotion"],
+  ["ranger", "Ranger", "Hunter"],
   ["barbarian", "Barbarian", "Path of the Berserker"]]) {
 test(`a ${className} chooses ${path} and retains the choice after reload`, async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
