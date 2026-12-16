@@ -1357,7 +1357,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 
 async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock",
   setup: (combat: NonNullable<TableState["combat"]>, hero: Character, allies: Character[]) => void, xp = className === "monk" ? 225000 : 300,
-  monster: "ogre" | "bandit" | "giant_constrictor_snake" | "cult_fanatic" | "acolyte" | "mage" = "ogre", withAlly = false) {
+  monster: "ogre" | "bandit" | "giant_constrictor_snake" | "cult_fanatic" | "acolyte" | "mage" | "young_black_dragon" = "ogre", withAlly = false) {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
@@ -1473,10 +1473,11 @@ test(`a monster's initial ${spell} save stays on its turn through reload`, async
   expect(slots ?? []).toEqual(monster === "acolyte" ? [] : [0, 1]);
 });
 
-test("a player can save inspiration for concentration after Cone of Cold and reload without taking damage twice", async ({ page, request }) => {
+for (const [monster, effect] of [["mage", "Cone of Cold"], ["young_black_dragon", "Acid Breath"]] as const)
+test(`a player can save inspiration for concentration after ${effect} and reload without taking damage twice`, async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "cleric", (combat, hero) => {
     combat.layout = { partyStart: "near", enemyStart: "far", zones: [{ id: "near", name: "Near", exit: true }, { id: "far", name: "Far" }],
-      paths: [{ from: "near", to: "far", feet: 40 }] };
+      paths: [{ from: "near", to: "far", feet: monster === "mage" ? 40 : 30 }] };
     const actor = combat.combatants.find(candidate => candidate.id === hero.id)!;
     const enemy = combat.combatants.find(candidate => candidate.kind === "monster")!;
     actor.zoneId = "near";
@@ -1484,12 +1485,12 @@ test("a player can save inspiration for concentration after Cone of Cold and rel
     enemy.surprised = undefined;
     actor.inspiration = { sides: 8, expiresRound: combat.round + 90 };
     actor.concentration = { id: "ward", spell: "shield_of_faith", targetId: actor.id, expiresRound: combat.round + 9, saveModifier: 2 };
-  }, 225000, "mage");
+  }, 225000, monster);
   const hp = async () => (await state()).combat!.combatants.find(actor => actor.kind === "pc")!.hp;
   const before = await hp();
   await page.getByRole("group", { name: "Turn controls" }).getByRole("button", { name: "End turn" }).click();
   const prompt = page.getByRole("region", { name: "Inspired saving throw" });
-  await expect(prompt).toContainText("Cone of Cold");
+  await expect(prompt).toContainText(effect);
   expect(await hp()).toBe(before);
   await prompt.getByRole("button", { name: "Keep inspiration die" }).click();
   await expect(prompt).toContainText("Concentration: Shield of Faith");

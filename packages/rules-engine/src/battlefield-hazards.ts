@@ -46,6 +46,7 @@ const gasHazards = new Set<SpellArea["spell"]>(["cloudkill", "incendiary_cloud",
 
 export type HeroAreaSave = (target: Combatant, ability: Ability) => number;
 export type AreaEvent = {
+  deferredFocus?: boolean;
   spell: SpellArea["spell"] | "phantasmal_killer" | "weird" | "blink" | "prismatic_spray" | "acid_arrow" | "holy_nimbus";
   sourceId?: string;
   targetId: string;
@@ -101,14 +102,11 @@ function resolveSleet(state: CombatState, target: Combatant, area: SpellArea, tr
     summary: `Sleet Storm: ${target.name} ${summary.join(" and ")}.` } };
 }
 
-function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, trigger: Trigger, rng: Rng, heroSave?: HeroAreaSave) {
+function prepareHazard(state: CombatState, target: Combatant, area: SpellArea, trigger: Trigger) {
   const spell = SPELLS[area.spell];
   const ability = spell.saveAbility;
-  if (area.dc === undefined || !ability) return null;
-  if (area.spell === "earthquake" || area.spell === "reverse_gravity" || area.spell === "wall_of_ice" || area.spell === "storm_of_vengeance") {
-    return specialHazard(state, target, area, trigger, rng, heroSave);
-  }
-  if (area.spell === "sleet_storm") return resolveSleet(state, target, area, trigger, rng, heroSave);
+  if (area.dc === undefined || !ability || !triggers[area.spell]?.includes(trigger) ||
+    ["earthquake", "reverse_gravity", "wall_of_ice", "storm_of_vengeance", "sleet_storm"].includes(area.spell)) return null;
   const stats = monsterStats(target);
   if (area.spell === "web" && (hasFreedomOfMovement(target) || stats?.conditionImmunities?.includes("restrained") ||
     target.spellConditions?.some(({ spell, concentrationId }) => spell === "web" && concentrationId === area.concentrationId))) return null;
@@ -125,7 +123,37 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
   const caster = state.combatants.find(actor => actor.id === area.sourceId);
   const mode = area.spell === "stinking_cloud" ? combatSaveMode(target, "con", "poison", false, "poisoned", true, nimbusSpellAdvantage(target, caster))
     : damageSaveMode(target, ability, damageType, true, shapechanged, caster, state);
-  const resisted = automatic ? { target, save: undefined, success: false } : saveAgainstArea(state, target, ability, area.dc, rng, area.sourceId, heroSave, mode);
+  return { ability, mode, dc: area.dc, damageType, shapechanged, alreadyBound, automatic };
+}
+
+export function hazardCheck(state: CombatState, target: Combatant, area: SpellArea, trigger: Trigger, heroSave?: HeroAreaSave) {
+  const prepared = prepareHazard(state, target, area, trigger);
+  if (!prepared || prepared.automatic || automaticallyFailsCombatSave(target, prepared.ability)) return null;
+  const { ability, dc, mode } = prepared;
+  const base = ability === "dex" || ability === "con" || ability === "wis" ? target.battlefieldSaves?.[ability] : undefined;
+  return { reason: SPELLS[area.spell].name, ability, dc, mode,
+    modifier: (heroSave?.(target, ability) ?? base ?? 0) + auraOfProtectionBonus(state, target) };
+}
+
+type HazardChoice = (check: NonNullable<ReturnType<typeof hazardCheck>>) => ReturnType<typeof combatSavingThrow> | undefined;
+
+function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, trigger: Trigger, rng: Rng, heroSave?: HeroAreaSave,
+  choose?: HazardChoice) {
+  if (area.dc === undefined) return null;
+  if (area.spell === "earthquake" || area.spell === "reverse_gravity" || area.spell === "wall_of_ice" || area.spell === "storm_of_vengeance") {
+    return specialHazard(state, target, area, trigger, rng, heroSave);
+  }
+  if (area.spell === "sleet_storm") return resolveSleet(state, target, area, trigger, rng, heroSave);
+  const prepared = prepareHazard(state, target, area, trigger);
+  if (!prepared) return null;
+  const { ability, mode, damageType, shapechanged, alreadyBound, automatic } = prepared;
+  const spell = SPELLS[area.spell];
+  const stats = monsterStats(target);
+  const check = choose && hazardCheck(state, target, area, trigger, heroSave);
+  const rolled = check && choose?.(check);
+  if (check && !rolled) return null;
+  const resisted = automatic ? { target, save: undefined, success: false } : rolled ? useLegendaryResistance(target, rolled)
+    : saveAgainstArea(state, target, ability, area.dc, rng, area.sourceId, heroSave, mode);
   let updated = resisted.target;
   let retching = false;
   const damageRoll = spellDamageRoll(spell, 1, area.slotLevel, rng) ?? undefined;
@@ -136,7 +164,8 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
     if (!success && shapechanged) updated = { ...revertWildShape(updated), moonbeamSuppressed: true };
     const raw = damageRoll?.total ?? 20;
     const amount = automatic ? raw : damageForSavingThrow(updated, ability, raw, success, spell.halfOnSave);
-    const hit = resolveCombatDamage(updated, amount, false, rng, damageType, state);
+    const hit = resolveCombatDamage(updated, amount, false, rng, damageType, state,
+      undefined, undefined, false, false, choose ? "defer" : undefined);
     updated = hit.target;
     damage = hit.damage;
     outcome = `takes ${damage} ${damageType} damage${!success && shapechanged ? " and reverts" : ""}`;
@@ -172,6 +201,7 @@ function resolveHazard(state: CombatState, target: Combatant, area: SpellArea, t
     outcome = "spends their action retching";
   }
   const event: AreaEvent = { spell: area.spell, targetId: target.id, name: target.name, save: resisted.save, damageRoll, damage,
+    ...(choose && damage && { deferredFocus: true }),
     summary: `${spell.name}: ${target.name} ${outcome}.` };
   return { updated, retching, event, pushedFeet: 0 };
 }
@@ -452,28 +482,34 @@ function prismaticWallImpact(state: CombatState, target: Combatant, area: SpellA
   return { state: saveAreaTarget(state, updated), events };
 }
 
+export function hazardReaches(state: CombatState, target: Combatant, area: SpellArea) {
+  if (!isCombatTarget(target) || area.expiresRound <= state.round ||
+    (area.spell !== "prismatic_wall" && antimagicAt(state, target.zoneId))) return false;
+  const source = state.combatants.find(actor => actor.id === area.sourceId);
+  if (sphereAround(state, target) || globeBlocks(state, area.castZoneId ?? source?.zoneId, target.zoneId, SPELLS[area.spell].level)) return false;
+  if (area.spell === "gust_of_wind" && area.sourceId === target.id) return false;
+  if (area.spell === "guardian_of_faith" && (!source || source.kind === target.kind)) return false;
+  const zone = target.zoneId;
+  return !zone || !gasHazards.has(area.spell) || !(state.spellAreas?.some(storm =>
+    stormPhase(state, storm) >= 5 && storm.zoneIds.includes(zone)) ||
+    spellAreaAt(state, zone, "wind_wall") || spellAreaAt(state, zone, "gust_of_wind") ||
+    windWallBetween(state, area.originId, zone));
+}
+
 export function applyAreaHazards(state: CombatState, targetId: string, trigger: Trigger, rng: Rng,
-  options: { heroSave?: HeroAreaSave; previousZone?: string; feet?: number; flying?: boolean; only?: SpellArea } = {},
+  options: { heroSave?: HeroAreaSave; previousZone?: string; feet?: number; flying?: boolean; only?: SpellArea; choose?: HazardChoice } = {},
 ) {
   const events: AreaEvent[] = [];
   const areas = options.only ? [options.only] : state.spellAreas ?? [];
   for (const area of areas) {
-      const target = state.combatants.find(({ id }) => id === targetId);
-      if (!target || !isCombatTarget(target) || area.expiresRound <= state.round || !state.spellAreas?.includes(area)) continue;
-      if (area.spell !== "prismatic_wall" && antimagicAt(state, target.zoneId)) continue;
-    const source = state.combatants.find(({ id }) => id === area.sourceId);
-     if (sphereAround(state, target) || globeBlocks(state, area.castZoneId ?? source?.zoneId, target.zoneId, SPELLS[area.spell].level)) continue;
+    const target = state.combatants.find(({ id }) => id === targetId);
+    if (!target || !state.spellAreas?.includes(area) || !hazardReaches(state, target, area)) continue;
      if (area.spell === "prismatic_wall") {
        const result = prismaticWallImpact(state, target, area, trigger, rng, options);
        state = result.state;
        events.push(...result.events);
        continue;
      }
-    if (target.zoneId && gasHazards.has(area.spell) && state.spellAreas?.some((storm) =>
-      stormPhase(state, storm) >= 5 && storm.zoneIds.includes(target.zoneId!))) continue;
-    if (target.zoneId && gasHazards.has(area.spell) &&
-      (spellAreaAt(state, target.zoneId, "wind_wall") || spellAreaAt(state, target.zoneId, "gust_of_wind") ||
-        windWallBetween(state, area.originId, target.zoneId))) continue;
     const inside = areaContains(area, target) ||
       (area.spell === "wall_of_fire" && trigger === "end" && area.hotZoneIds?.includes(target.zoneId ?? ""));
     const wasInside = Boolean(options.previousZone && area.zoneIds.includes(options.previousZone));
@@ -481,18 +517,15 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
       const increments = Math.floor((options.feet ?? 0) / 5);
       if (!increments) continue;
       const damageRoll = rollDice(2 * increments, 4, 0, rng);
-      const hit = resolveCombatDamage(target, damageRoll.total, false, rng, "piercing", state);
+      const hit = resolveCombatDamage(target, damageRoll.total, false, rng, "piercing", state,
+        undefined, undefined, false, false, options.choose ? "defer" : undefined);
       state = saveAreaTarget(state, hit.target);
       events.push({ spell: area.spell, sourceId: area.sourceId, targetId, name: target.name, damageRoll, damage: hit.damage,
         summary: `Spike Growth: ${target.name} takes ${hit.damage} piercing damage.` });
       continue;
     }
     if (!inside || !triggers[area.spell]?.includes(trigger) || (area.spell === "black_tentacles" && options.flying)) continue;
-    if (area.spell === "gust_of_wind" && area.sourceId === targetId) continue;
-    if (area.spell === "guardian_of_faith") {
-      const source = state.combatants.find(({ id }) => id === area.sourceId);
-      if (!source || source.kind === target.kind || !options.feet) continue;
-    }
+    if (area.spell === "guardian_of_faith" && !options.feet) continue;
     if (trigger === "entry") {
       if ((wasInside && area.spell !== "guardian_of_faith" && area.spell !== "wall_of_ice") ||
         (area.spell === "web" && state.combatants[state.turnIndex]?.id !== targetId)) continue;
@@ -501,7 +534,7 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
       if (turn.hazardEntries?.some((entry) => entry.targetId === targetId && entry.concentrationId === id)) continue;
       state = { ...state, turn: { ...turn, hazardEntries: [...(turn.hazardEntries ?? []), { targetId, concentrationId: id }] } };
     }
-    const impact = resolveHazard(state, target, area, trigger, rng, options.heroSave);
+    const impact = resolveHazard(state, target, area, trigger, rng, options.heroSave, options.choose);
     if (!impact) continue;
     if (impact.retching) state = { ...state, turn: { ...combatTurn(state), action: "other", retching: true } };
     state = saveAreaTarget(state, impact.updated);
@@ -523,15 +556,18 @@ export function applyAreaHazards(state: CombatState, targetId: string, trigger: 
   return { state, events };
 }
 
-export function applyMovementHazards(previous: CombatState, moved: CombatState, feet: number, flying: boolean, rng: Rng, heroSave?: HeroAreaSave) {
+export function applyMovementHazards(previous: CombatState, moved: CombatState, feet: number, flying: boolean, rng: Rng, heroSave?: HeroAreaSave,
+  interactive?: { moverId: string; cross: (state: CombatState, from: string, prior: AreaEvent[]) => { state: CombatState; events: AreaEvent[] } }) {
   let state = reconcileSpellConditions(moved);
   const events: AreaEvent[] = [];
   if (!state.spellAreas?.length) return { state, events };
   for (const actor of previous.combatants) {
     if (!actor.zoneId || !state.combatants.some(({ id, zoneId }) => id === actor.id && zoneId !== actor.zoneId)) continue;
-    const crossed = applyAreaHazards(state, actor.id, "entry", rng, { previousZone: actor.zoneId, feet, flying, heroSave });
+    const crossed = interactive?.moverId === actor.id ? interactive.cross(state, actor.zoneId, events)
+      : applyAreaHazards(state, actor.id, "entry", rng, { previousZone: actor.zoneId, feet, flying, heroSave });
     state = crossed.state;
     events.push(...crossed.events);
+    if (state.pendingReaction) break;
   }
   return { state, events };
 }

@@ -95,7 +95,7 @@ import { explorationDurationMinutes, explorationTargetError, permanentMajorImage
 import { influenceError, validInfluenceState } from "./influence-spells";
 import { enduringEnchantment } from "./scene-enchantments";
 import { validSceneMagic } from "./scene-magic";
-import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave, pendingInitialSave, pendingMonsterSave, pendingFallFocus, spellSaveDC } from "@dnd/rules-engine";
+import { validControlCondition, validDanceSave, pendingEndSave, pendingGreaseSave, pendingInitialSave, pendingMonsterSave, pendingFallFocus, pendingHazardSave, spellSaveDC } from "@dnd/rules-engine";
 import { SummonedCombatantSchema } from "@dnd/shared";
 import { summonProfileOptions, turnsHostile, undeadSummon } from "@dnd/rules-engine";
 import { TimeStopSchema } from "@dnd/shared";
@@ -1034,7 +1034,8 @@ function hasValidLinks(archive: Archive): boolean {
     const hero = charactersById.get(reaction.targetId);
     if (reaction.monsterSave && (!hero?.playerId || !pendingMonsterSave(combat, reaction, hero))) return false;
     if (reaction.fallFocus && (!hero?.playerId || !pendingFallFocus(combat, reaction))) return false;
-    if (!reaction.fallFocus && reaction.monsterSave?.kind !== "concentration" && Math.max(reaction.dc, reaction.failed?.dc ?? 0, reaction.inspired?.dc ?? 0) > 40) return false;
+    if (reaction.hazard && (!hero?.playerId || !pendingHazardSave(combat, reaction, hero))) return false;
+    if (!reaction.hazard?.focus && !reaction.fallFocus && reaction.monsterSave?.kind !== "concentration" && Math.max(reaction.dc, reaction.failed?.dc ?? 0, reaction.inspired?.dc ?? 0) > 40) return false;
     if (reaction.danceConcentrationId && (!hero?.playerId || !validDanceSave(combat, reaction))) return false;
     if (reaction.endTurn && (!hero?.playerId || !pendingEndSave(combat, reaction))) return false;
     if (reaction.grease && (!hero?.playerId || !pendingGreaseSave(combat, reaction, hero))) return false;
@@ -1687,6 +1688,15 @@ export function importCampaign(input: unknown) {
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.danceConcentrationId && {
              danceConcentrationId: concentrationIds.get(archive.combat.pendingReaction.danceConcentrationId)!,
            }),
+           ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.hazard && {
+             hazard: { ...archive.combat.pendingReaction.hazard,
+               focus: archive.combat.pendingReaction.hazard.focus && { ...archive.combat.pendingReaction.hazard.focus,
+                 concentrationId: concentrationIds.get(archive.combat.pendingReaction.hazard.focus.concentrationId)! },
+               hits: archive.combat.pendingReaction.hazard.hits.map(hit => ({
+                 sourceId: combatantIds.get(hit.sourceId)!, targetId: combatantIds.get(hit.targetId)!,
+               })),
+             },
+           }),
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.fallFocus && {
              fallFocus: {
                concentrationId: concentrationIds.get(archive.combat.pendingReaction.fallFocus.concentrationId)!,
@@ -1696,6 +1706,10 @@ export function importCampaign(input: unknown) {
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.monsterSave && {
              monsterSave: { ...archive.combat.pendingReaction.monsterSave,
                sourceId: combatantIds.get(archive.combat.pendingReaction.monsterSave.sourceId)!,
+               ...(archive.combat.pendingReaction.monsterSave.kind === "breath" && {
+                 aimId: combatantIds.get(archive.combat.pendingReaction.monsterSave.aimId)!,
+                 targets: remapCombatantIds(archive.combat.pendingReaction.monsterSave.targets)!,
+               }),
                ...(archive.combat.pendingReaction.monsterSave.kind === "area" && {
                  targets: remapCombatantIds(archive.combat.pendingReaction.monsterSave.targets)!,
                }),

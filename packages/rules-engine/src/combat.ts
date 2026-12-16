@@ -81,8 +81,8 @@ import { SPELLS, areaUpcastDamageTypes, counterspellSlots, spellAreaDamageExpres
 import { monsterSpellOptions, monsterSlotsAfterCast, type MonsterSpellChoice } from "./monster-spells";
 import { beginEffectSave, breakInvisibility, clearCombatConditions, combatConditions, hasWakeableSleep, inflictMonsterAilment, reconcileSpellConditions, renewHeroism, resolveEndTurnConditionSaves, validSaveFace, wakeCreature, type ConditionSave } from "./spell-conditions";
 import { applyDeathSaveRoll, damageHero, deathSaveRoll, healingBlocked, healHero, isDying, lifeAtZero } from "./vitality";
-import { applyAreaHazards, applyMovementHazards, areaContains, battlefieldTurnPulse, driftSpellClouds, initialBattlefieldPulse,
-  resolvePhantasmalKiller, spellAreaNeedsDc, type AreaEvent } from "./battlefield-hazards";
+import { applyAreaHazards, applyMovementHazards, areaContains, battlefieldTurnPulse, driftSpellClouds, initialBattlefieldPulse, hazardCheck,
+  hazardReaches, resolvePhantasmalKiller, spellAreaNeedsDc, type AreaEvent } from "./battlefield-hazards";
 import { validAreaPlacement } from "./area-placement";
 import { activeWard, breakSanctuary, creatureType, forcecageEscape, globeBlocks, holyAuraFlare, lifeShellBlocks, reconcileDefensiveMagic, sanctuaryDefense, sphereAround } from "./defensive-magic";
 import { compulsionDirection, handCover } from "./battlefield-magic";
@@ -1498,10 +1498,16 @@ export function advanceTurn(
   state = reconcileSpellConditions(state);
   const endingActor = currentCombatant(state);
   const pulse = battlefieldTurnPulse(state, endingActor, "end", rng, heroSaveModifier);
-  const closing = endingActor ? applyAreaHazards(pulse.state, endingActor.id, "end", rng, { heroSave: heroSaveModifier })
-    : { state: pulse.state, events: [] };
-  const events = [...pulse.events, ...closing.events];
-  state = offerDamageEvents(closing.state, events, offerDamage, { kind: "after-end-hazards" });
+  return runClosingHazards(pulse.state, pulse.events, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+}
+
+function runClosingHazards(state: CombatState, prior: AreaEvent[], rng: Rng, difficulty?: CampaignDifficulty,
+  heroSaveModifier?: HeroSaveModifier, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer,
+  resume?: HazardResume): TurnAdvanceResult {
+  const closing = runHazards(state, currentCombatant(state)!, { trigger: "end" }, prior, rng, heroSaveModifier, offerDamage, resume);
+  const events = [...prior, ...closing.events];
+  state = closing.state.pendingReaction ? closing.state :
+    offerDamageEvents(closing.state, [...previousHits(resume), ...events], offerDamage, { kind: "after-end-hazards" });
   if (pendingCombatReaction(state)) return { state, outcome: "ongoing", areaEvents: events };
   const end = finishEndHazards(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
   const areaEvents = [...events, ...(end.areaEvents ?? [])];
@@ -1543,7 +1549,7 @@ export function resumeEndTurnSave(
   const { natural, discarded, mode, total, modifier } = roll;
   const end = resolveEndTurnConditionSaves({ ...state, pendingReaction: undefined }, rng, hero,
     [...completed, { key, natural, discarded, mode, total, modifier, dc: pending.dc }]);
-  return finishConditionSaves(end, [], rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
+  return finishConditionSaves(end, [], rng, difficulty, heroSaveModifier, offerReaction, withUpdatedHero(offerDamage, hero));
 }
 
 function resolveDelayedAcid(
@@ -1561,16 +1567,21 @@ function resolveDelayedAcid(
     const remaining = typeof arrow === "number" ? rest.filter((entry) => typeof entry !== "number") : rest;
     const rolls = dice.map((count) => rollDice(count, 4, 0, rng));
     const hit = resolveCombatDamage({ ...target, acidArrows: remaining.length ? remaining : undefined },
-      rolls.reduce((sum, roll) => sum + roll.total, 0), false, rng, "acid", state);
-    const { target: wounded, ...effects } = hit;
+      rolls.reduce((sum, roll) => sum + roll.total, 0), false, rng, "acid", state, undefined, undefined, false, false, offerDamage?.findHero);
+    const { target: wounded, pendingFocus, ...effects } = hit;
     const impact = { targetId: target.id, name: target.name, rolls, ...effects };
     state = reconcileSpellConditions({ ...state, combatants: state.combatants.map((actor) => actor.id === wounded.id ? wounded : actor) });
     if (sourceId) {
       areaEvents.push({ spell: "acid_arrow", sourceId, targetId: target.id, name: target.name, damageRoll: rolls[0], damage: hit.damage,
         summary: describeAcidArrow(impact) });
-      state = offerDamage?.(state, sourceId, [impact], { kind: "delayed-acid" }) ?? state;
-      if (pendingCombatReaction(state)) return { state, outcome: "ongoing", acidArrow, areaEvents };
     } else acidArrow = impact;
+    if (pendingFocus) {
+      const hazard: HazardStep = { phase: { trigger: "acid" }, index: 0,
+        focus: { concentrationId: wounded.concentration!.id, damage: hit.damage },
+        hits: sourceId && sourceId !== target.id ? [{ sourceId, targetId: target.id }] : [] };
+      state = { ...state, pendingReaction: { ...pendingFocus, monsterSave: undefined, hazard } };
+    } else if (sourceId) state = offerDamage?.(state, sourceId, [impact], { kind: "delayed-acid" }) ?? state;
+    if (pendingCombatReaction(state)) return { state, outcome: "ongoing", acidArrow, areaEvents };
     target = currentCombatant(state);
   }
   const end = finishEndTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
@@ -1689,20 +1700,25 @@ function startNextTurn(
   const starter = currentCombatant(next);
   if (starter) next = driftSpellClouds(next, starter);
   const dawn = battlefieldTurnPulse(next, starter, "start", rng, heroSaveModifier);
-  next = dawn.state;
-  const opening = starter ? applyAreaHazards(next, starter.id, "start", rng, { heroSave: heroSaveModifier }) : { state: next, events: [] };
-  next = opening.state;
+  return runOpeningHazards(dawn.state, [...returns, ...dawn.events], rng, heroSaveModifier, offerDamage);
+}
+
+function runOpeningHazards(state: CombatState, prior: AreaEvent[], rng: Rng, heroSaveModifier?: HeroSaveModifier,
+  offerDamage?: DamageReactionOffer, resume?: HazardResume): TurnAdvanceResult {
+  const opening = runHazards(state, currentCombatant(state)!, { trigger: "start" }, prior, rng, heroSaveModifier, offerDamage, resume);
+  let next = opening.state;
+  if (next.pendingReaction) return { state: next, outcome: "ongoing", areaEvents: [...prior, ...opening.events] };
   const target = currentCombatant(next);
   const nightmare = target ? resolvePhantasmalKiller(next, target, rng) : { state: next, events: [] };
    const weirdTarget = currentCombatant(nightmare.state);
    const weird = weirdTarget ? resolvePhantasmalKiller(nightmare.state, weirdTarget, rng, "weird") : { state: nightmare.state, events: [] };
-   const areaEvents = [...returns, ...dawn.events, ...opening.events, ...nightmare.events, ...weird.events];
-   const beforeGust = currentCombatant(dawn.state);
+   const areaEvents = [...prior, ...opening.events, ...nightmare.events, ...weird.events];
+   const beforeGust = currentCombatant(state);
    const readyQueue = beforeGust && opening.events.some(({ spell }) => spell === "gust_of_wind")
-     ? readyMovementCandidates(dawn.state, weird.state, beforeGust) : [];
+     ? readyMovementCandidates(state, weird.state, beforeGust) : [];
    const ready = readyQueue.length && weird.state.turn
      ? { ...weird.state, turn: { ...weird.state.turn, readyQueue } } : weird.state;
-   next = offerDamageEvents(ready, areaEvents, offerDamage, { kind: "after-opening-hazards" });
+   next = offerDamageEvents(ready, [...previousHits(resume), ...areaEvents], offerDamage, { kind: "after-opening-hazards" });
    const opened = pendingCombatReaction(next) ? { state: next, outcome: "ongoing" as const } : finishOpeningTurn(next, rng);
    return { ...opened, ...(areaEvents.length && { areaEvents }) };
 }
@@ -2760,6 +2776,126 @@ export function resolveBattlefieldSpell(
 
 type SavePrompt = Extract<PendingCombatReaction, { kind: "save" }>;
 type GreaseTrigger = NonNullable<SavePrompt["grease"]>;
+type HazardStep = NonNullable<SavePrompt["hazard"]>;
+type HazardResume = { step: HazardStep; save: ReturnType<typeof savingThrow> };
+
+function previousHits(resume?: HazardResume) {
+  return resume?.step.hits.map(hit => ({ ...hit, damage: 1 })) ?? [];
+}
+
+// Earlier events have already been announced. Carry only the reaction windows
+// and the next area to run; never replay a pulse, path cost or damage roll.
+function runHazards(state: CombatState, actor: Combatant, phase: Exclude<HazardStep["phase"], { trigger: "acid" }>, prior: AreaEvent[], rng: Rng,
+  heroSave?: HeroSaveModifier, offerDamage?: DamageReactionOffer, resume?: HazardResume) {
+  const { trigger } = phase;
+  const movement = phase.trigger === "entry" ? { previousZone: phase.from, feet: phase.feet, flying: phase.flying } : {};
+  const hero = actor.kind === "pc" && offerDamage?.findHero?.(actor.id);
+  if (!hero || !hero.playerId) return applyAreaHazards(state, actor.id, trigger, rng, { heroSave, ...movement });
+  const events: AreaEvent[] = [];
+  const hits = () => [...(resume?.step.hits ?? []), ...prior.concat(events).flatMap(event =>
+    event.sourceId && event.damage && event.sourceId !== event.targetId
+      ? [{ sourceId: event.sourceId, targetId: event.targetId }] : [])];
+  const areas = state.spellAreas?.slice(resume?.step.index ?? 0) ?? [];
+  if (resume?.step.focus && !resume.save.success) {
+    state = reconcileSpellConditions({ ...state, combatants: state.combatants.map(t =>
+      t.id === actor.id ? { ...t, concentration: undefined } : t) });
+  }
+  for (const [i, area] of areas.entries()) {
+    const index = state.spellAreas?.indexOf(area) ?? -1;
+    if (index < 0) continue;
+    const target = state.combatants.find(t => t.id === actor.id)!;
+    let pending: SavePrompt | undefined;
+    const applied = applyAreaHazards(state, actor.id, trigger, rng, { heroSave, only: area, ...movement, choose: check => {
+      if (i === 0 && resume && !resume.step.focus) return resume.save;
+      const result = beginEffectSave(state, target, hero, check, { hazard: { phase, index, hits: hits() } }, rng);
+      pending = result.pending;
+      return result.roll;
+    } });
+    // Entry bookkeeping belongs to the finalized effect, not the pending roll.
+    if (pending) return { state: { ...state, pendingReaction: pending }, events };
+    state = applied.state;
+    events.push(...applied.events);
+    const hit = applied.events[0];
+    const wounded = state.combatants.find(t => t.id === actor.id)!;
+    if (!hit?.damage || !wounded.concentration || !canConcentrate(wounded) ||
+      (area.spell !== "spike_growth" && !hit.deferredFocus)) continue;
+    const later = areas.slice(i + 1);
+    const cursor = state.spellAreas?.findIndex(a => later.includes(a)) ?? -1;
+    const focus = { concentrationId: wounded.concentration.id, damage: hit.damage };
+    const result = beginEffectSave(state, wounded, hero, focusCheck(state, wounded, hit.damage), {
+      hazard: { phase, index: cursor < 0 ? state.spellAreas?.length ?? 0 : cursor, hits: hits(), focus },
+    }, rng);
+    if (result.pending) return { state: { ...state, pendingReaction: result.pending }, events };
+    if (!result.roll.success) state = reconcileSpellConditions({ ...state, combatants: state.combatants.map(t =>
+      t.id === actor.id ? { ...t, concentration: undefined } : t) });
+    hit.summary += describeConcentration(actor.name, { spell: wounded.concentration.spell, save: result.roll, ended: !result.roll.success });
+  }
+  return { state, events };
+}
+
+export function pendingHazardSave(state: CombatState, prompt: SavePrompt, hero: Character) {
+  const step = prompt.hazard;
+  const actor = state.combatants.find(t => t.id === prompt.targetId);
+  if (!step || !state.active || !state.turn || prompt.initialSpell || prompt.grease || prompt.endTurn || prompt.monsterSave ||
+    prompt.fallFocus || prompt.danceConcentrationId || actor?.kind !== "pc" || actor.id !== hero.id || !isCombatTarget(actor) ||
+    step.index > (state.spellAreas?.length ?? 0) || step.hits.some(hit => hit.sourceId === hit.targetId ||
+      !state.combatants.some(t => t.id === hit.sourceId) || !state.combatants.some(t => t.id === hit.targetId))) return null;
+  const phase = step.phase;
+  if (phase.trigger === "entry") {
+    if (!state.layout?.paths.some(p => p.feet === phase.feet && ((p.from === phase.from && p.to === actor.zoneId) ||
+      (p.to === phase.from && p.from === actor.zoneId)))) return null;
+    if (phase.readied ? !actor.reactionSpent || actor.readiedMove || phase.readied.movementSpent < phase.feet ||
+      phase.readied.zoneIds.some(id => !state.layout?.zones.some(zone => zone.id === id))
+      : currentCombatant(state)?.id !== actor.id || (state.turn.movementSpent ?? 0) < phase.feet) return null;
+  } else if (currentCombatant(state)?.id !== actor.id) return null;
+  if (phase.trigger === "acid" && (step.index !== 0 || step.hits.length > 1 || step.hits.some(hit => hit.targetId !== actor.id))) return null;
+  const held = prompt.inspired ?? prompt.failed;
+  const resistance = rollCantripSource(state, actor.id, "resistance");
+  if (held ? held.dc !== prompt.dc || !validSaveFace(held) : !resistance || (step.focus && resistance.id === actor.id)) return null;
+  let check;
+  if (step.focus) {
+    if (actor.concentration?.id !== step.focus.concentrationId || !canConcentrate(actor)) return null;
+    check = focusCheck(state, actor, step.focus.damage);
+  } else {
+    if (phase.trigger === "acid") return null;
+    const area = state.spellAreas?.[step.index];
+    if (!area || !areaContains(area, actor) || !hazardReaches(state, actor, area) || (phase.trigger === "entry" &&
+        ((phase.flying && area.spell === "black_tentacles") || (area.spell === "web" && currentCombatant(state)?.id !== actor.id) ||
+        (area.zoneIds.includes(phase.from) && area.spell !== "guardian_of_faith") ||
+        state.turn.hazardEntries?.some(e => e.targetId === actor.id && e.concentrationId === (area.concentrationId ?? `guardian:${area.originId}`))))) return null;
+    check = hazardCheck(state, actor, area, phase.trigger, (target, ability) => savingThrowModifier(hero, ability, target));
+  }
+  return check && check.dc === prompt.dc && check.reason === prompt.reason && check.ability === prompt.ability ? check : null;
+}
+
+export function resumeHazardSave(state: CombatState, hero: Character, prompt: SavePrompt, roll: D20Result,
+  rng: Rng = defaultRng, difficulty?: CampaignDifficulty, heroSaveModifier?: HeroSaveModifier,
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): TurnAdvanceResult {
+  const step = prompt.hazard!;
+  const { phase } = step;
+  const resume = { step, save: { ...roll, dc: prompt.dc, success: roll.total >= prompt.dc } };
+  state = { ...state, pendingReaction: undefined };
+  const offer = withUpdatedHero(offerDamage, hero);
+  if (phase.trigger === "acid") {
+    if (!resume.save.success) state = reconcileSpellConditions({ ...state, combatants: state.combatants.map(t =>
+      t.id === hero.id ? { ...t, concentration: undefined } : t) });
+    state = offerDamageEvents(state, previousHits(resume), offer, { kind: "delayed-acid" });
+    return pendingCombatReaction(state) ? { state, outcome: "ongoing" }
+      : resolveDelayedAcid(state, rng, difficulty, heroSaveModifier, offerReaction, offer);
+  }
+  if (phase.trigger === "end") return runClosingHazards(state, [], rng, difficulty, heroSaveModifier, offerReaction, offer, resume);
+  if (phase.trigger === "start") return runOpeningHazards(state, [], rng, heroSaveModifier, offer, resume);
+  const index = state.combatants.findIndex(t => t.id === hero.id);
+  const previous = { ...state, combatants: state.combatants.map((t, i) =>
+    i === index || (i > index && (t.grapple?.sourceId === hero.id || t.bloodDrain?.targetId === hero.id))
+      ? { ...t, zoneId: phase.from } : t) };
+  const route: ReadiedRoute | undefined = phase.readied && { ...phase.readied, kind: "readied-route", moverId: hero.id };
+  const result = finishMovementHazards(previous, state, phase.feet, phase.flying, route, rng, difficulty, heroSaveModifier, offerReaction, offer, resume);
+  if (!route?.zoneIds.length || pendingCombatReaction(result.state) || result.outcome !== "ongoing" ||
+    combatTurn(state).id !== combatTurn(result.state).id) return result;
+  const moved = followReadiedRoute(result.state, route, rng, difficulty, heroSaveModifier, offerReaction, offer);
+  return { ...moved, reactionLog: moved.log, areaEvents: [...(result.areaEvents ?? []), ...(moved.areaEvents ?? [])] };
+}
 
 function castGreaseSaves(state: CombatState, start: number, rng: Rng,
   saveModifier?: (target: Combatant, ability: Ability) => number, findHero?: DamageReactionOffer["findHero"]) {
@@ -2866,17 +3002,18 @@ export function resumeGreaseSave(state: CombatState, hero: Character, prompt: Sa
   }
   if (trigger.trigger === "end") {
     return finishConditionSaves(resolveEndTurnConditionSaves(state, rng, hero), conditionSaves, rng, difficulty,
-      heroSaveModifier, offerReaction, offerDamage);
+      heroSaveModifier, offerReaction, withUpdatedHero(offerDamage, hero));
   }
   // The path and any departure attacks were already paid for. Reconstruct only
   // the previous positions needed by entry hazards, including dragged creatures.
   const previous = { ...state, combatants: state.combatants.map(target =>
     target.id === actor.id || target.grapple?.sourceId === actor.id || target.bloodDrain?.targetId === actor.id
       ? { ...target, zoneId: trigger.from } : target) };
-  const route: ReadiedRoute | undefined = trigger.readied?.zoneIds.length
+  const route: ReadiedRoute | undefined = trigger.readied
     ? { kind: "readied-route", moverId: actor.id, ...trigger.readied } : undefined;
+  offerDamage = withUpdatedHero(offerDamage, hero);
   const result = finishMovementHazards(previous, state, trigger.feet, false, route, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
-  if (route && !pendingCombatReaction(result.state) && result.outcome === "ongoing" && combatTurn(state).id === combatTurn(result.state).id) {
+  if (route?.zoneIds.length && !pendingCombatReaction(result.state) && result.outcome === "ongoing" && combatTurn(state).id === combatTurn(result.state).id) {
     const moved = followReadiedRoute(result.state, route, rng, difficulty, heroSaveModifier, offerReaction, offerDamage);
     return { ...moved, conditionSaves, reactionLog: moved.log, areaEvents: [...(result.areaEvents ?? []), ...(moved.areaEvents ?? [])] };
   }
@@ -2884,6 +3021,7 @@ export function resumeGreaseSave(state: CombatState, hero: Character, prompt: Sa
 }
 
 type MonsterAreaCast = Extract<NonNullable<SavePrompt["monsterSave"]>, { kind: "area" }>;
+type BreathStep = Extract<NonNullable<SavePrompt["monsterSave"]>, { kind: "breath" }>;
 type FocusStep = Extract<NonNullable<SavePrompt["monsterSave"]>, { kind: "concentration" }>;
 type AreaHits = NonNullable<FocusStep["areaHits"]>;
 type HeroSaveModifier = (target: Combatant, ability: Ability) => number;
@@ -3951,12 +4089,18 @@ function resolveHeroMovement(
 
 function finishMovementHazards(previous: CombatState, state: CombatState, feet: number, flying: boolean, route: ReadiedRoute | undefined,
   rng: Rng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
-  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): TurnAdvanceResult {
-  const hazards = applyMovementHazards(previous, state, feet, flying, rng, heroSaveModifier);
+  offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer, resume?: HazardResume): TurnAdvanceResult {
+  const moverId = route?.moverId ?? currentCombatant(state)!.id;
+  const hazards = applyMovementHazards(previous, state, feet, flying, rng, heroSaveModifier, {
+    moverId, cross: (current, from, prior) => runHazards(current, current.combatants.find(t => t.id === moverId)!,
+      { trigger: "entry", from, feet, flying, readied: route && { movementSpent: route.movementSpent, zoneIds: route.zoneIds } },
+      prior, rng, heroSaveModifier, offerDamage, resume),
+  });
+  if (hazards.state.pendingReaction) return { state: hazards.state, outcome: "ongoing", areaEvents: hazards.events };
   const movedState = updateHiding(hazards.state);
   const downed = (currentCombatant(previous)?.hp ?? 0) > 0 && currentCombatant(movedState)?.hp === 0;
   const continuation = downed ? { kind: "advance" as const } : route?.zoneIds.length ? route : undefined;
-  const offered = offerDamageEvents(movedState, hazards.events, offerDamage, continuation);
+  const offered = offerDamageEvents(movedState, [...previousHits(resume), ...hazards.events], offerDamage, continuation);
   const advanced = downed && !pendingCombatReaction(offered) ? advanceTurn(offered, rng, difficulty, heroSaveModifier, offerReaction, offerDamage)
     : { state: offered, outcome: "ongoing" as const, areaEvents: undefined };
   const areaEvents = [...hazards.events, ...(advanced.areaEvents ?? [])];
@@ -4515,7 +4659,7 @@ function chooseMonsterBreath(
   let best: MonsterActionChoice | undefined;
   for (const { aim, toward } of aims) {
     if (!toward && (encounterEffectDistance(state, monster, aim) ?? 0) > breath.range) continue;
-    if (breath.radius !== undefined && !canSeeCombatant(state, monster, aim)) continue;
+    if ((breath.radius !== undefined || breath.visibleTargets) && !canSeeCombatant(state, monster, aim)) continue;
     if (!toward && aim.zoneId && state.layout && !breath.visibleTargets) {
       if (scoredZones.has(aim.zoneId)) continue;
       scoredZones.add(aim.zoneId);
@@ -4547,27 +4691,69 @@ function chooseMonsterBreath(
   return best;
 }
 
+function breathCheck(state: CombatState, source: Combatant, target: Combatant, breath: MonsterBreath, heroSaveModifier?: HeroSaveModifier) {
+  const ability = breath.saveAbility ?? "dex";
+  if (automaticallyFailsCombatSave(target, ability) ||
+    (breath.effect && immuneToBreathEffect(target, breath.effect, breath.magical))) return null;
+  return { ability, dc: breath.dc, reason: breath.name,
+    modifier: breathSaveModifier(state, source, target, ability, heroSaveModifier),
+    mode: damageSaveMode(target, ability, breath.damageType, breath.magical, false, undefined, state) };
+}
+
+function collectAreaSaves(state: CombatState, step: MonsterAreaCast | BreathStep, rng: Rng,
+  findHero: DamageReactionOffer["findHero"], checkFor: (actor: Combatant) => ReturnType<typeof areaCheck> | null) {
+  const completed = [...step.completed];
+  for (const id of step.targets.slice(completed.length)) {
+    const actor = state.combatants.find(t => t.id === id)!;
+    const check = checkFor(actor);
+    if (!check) {
+      completed.push(null);
+      continue;
+    }
+    const result = beginEffectSave(state, actor, findHero?.(id), check, { monsterSave: { ...step, completed } }, rng);
+    if (result.pending) {
+      const waiting: MonsterTurnResult = { state: { ...state, pendingReaction: result.pending }, action: null, outcome: "ongoing",
+        log: `${actor.name} must save against ${check.reason}.` };
+      return { waiting };
+    }
+    const { natural, discarded, modifier, total, mode } = result.roll;
+    completed.push({ natural, discarded, modifier, total, mode });
+  }
+  return { completed };
+}
+
 function resolveMonsterBreath(
   state: CombatState, monster: Combatant, aim: Combatant, breath: MonsterBreath, rng: Rng,
   difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
-   toward?: string, offerDamage?: DamageReactionOffer,
+  toward?: string, offerDamage?: DamageReactionOffer, saved?: BreathStep,
 ): MonsterTurnResult {
-  const targets = breathTargets(state, monster, aim, breath, toward);
   const ability = breath.saveAbility ?? "dex";
-  const damageRoll = breath.damage && !breath.visibleTargets ? rollExpression(breath.damage, rng) : undefined;
-  const updated = new Map<string, Combatant>([[monster.id, {
-    ...revealCombatant(monster), ...(!breath.visibleTargets && { breathSpent: true }),
-  }]]);
+  if (!saved) {
+    monster = { ...revealCombatant(monster), ...(!breath.visibleTargets && { breathSpent: true }) };
+    state = { ...state, turn: { ...combatTurn(state), action: "other", rechargeChecked: true },
+      combatants: state.combatants.map(t => t.id === monster.id ? monster : t) };
+  }
+  const targets = breathTargets(state, monster, aim, breath, toward);
+  const step: BreathStep | undefined = saved ?? (offerDamage?.findHero ? {
+    kind: "breath", sourceId: monster.id, aimId: aim.id, toward, alternate: monsterStats(monster)?.alternateBreath === breath,
+    targets: targets.map(t => t.id), completed: [], dice: breath.damage
+      ? Array.from({ length: breath.visibleTargets ? targets.length : 1 }, () => rollExpression(breath.damage!, rng).rolls) : [],
+  } : undefined);
+  const saves = step && collectAreaSaves(state, step, rng, offerDamage?.findHero,
+    actor => breathCheck(state, monster, actor, breath, heroSaveModifier));
+  if (saves?.waiting) return saves.waiting;
+  const damageAt = (index: number) => step ? storedDamage(breath.damage!, step.dice[index])! : rollExpression(breath.damage!, rng);
+  const damageRoll = breath.damage && !breath.visibleTargets ? damageAt(0) : undefined;
+  const updated = new Map<string, Combatant>();
   const summaries: string[] = [];
-  const results = targets.map((target) => {
-    const boltRoll = breath.visibleTargets && breath.damage ? rollExpression(breath.damage, rng) : undefined;
+  const results = targets.map((target, index) => {
+    const boltRoll = breath.visibleTargets && breath.damage ? damageAt(index) : undefined;
     const rolledDamage = monsterAttackDamage((boltRoll ?? damageRoll)?.total ?? 0, difficulty);
-    const modifier = breathSaveModifier(state, monster, target, ability, heroSaveModifier);
     const immune = breath.effect && immuneToBreathEffect(target, breath.effect, breath.magical);
-    const rolled = immune || automaticallyFailsCombatSave(target, ability) ? null : combatSavingThrow(state, target, {
-      ability, modifier, dc: breath.dc, mode: damageSaveMode(target, ability, breath.damageType, breath.magical, false, undefined, state), rng,
-      lucky: hasHalflingLuck(target.lineage),
-    });
+    const face = saves?.completed[index];
+    const checkArgs = !saves && breathCheck(state, monster, target, breath, heroSaveModifier);
+    const rolled = face ? { ...face, dc: breath.dc, success: face.total >= breath.dc } : checkArgs
+      ? combatSavingThrow(state, target, { ...checkArgs, rng, lucky: hasHalflingLuck(target.lineage) }) : null;
     const worthwhile = Boolean(!immune && (breath.effect || breath.pushFeet || breath.flingOnFailure ||
       (breath.damageType && damageAfterResistance(target, rolledDamage, breath.damageType, state) > 0)));
     const resisted = useLegendaryResistance(target, rolled, worthwhile);
@@ -4595,7 +4781,8 @@ function resolveMonsterBreath(
       return { targetId: target.id, name: target.name, save, damage: 0, hp: target.hp, pushedFeet: push?.feet };
     }
     const dealt = damageForSavingThrow(target, ability, rolledDamage, success, true);
-    const aftermath = resolveCombatDamage(resisted.target, dealt, false, rng, breath.damageType, state);
+    const aftermath = resolveCombatDamage(resisted.target, dealt, false, rng, breath.damageType, state,
+      undefined, undefined, false, false, step ? "defer" : undefined);
     const { damage, concentration, fortitude } = aftermath;
     let wounded = aftermath.target;
     const fling = !success && isCombatTarget(wounded) ? breath.flingOnFailure : undefined;
@@ -4619,13 +4806,14 @@ function resolveMonsterBreath(
   if (breath.pushFeet || breath.flingOnFailure) next = updateHiding(updateGrapples(next));
   const followUp = monsterStats(monster)?.breathReplacesFirstAttack && combatOutcome(next) === "ongoing";
    if (followUp) next = { ...next, turn: { ...combatTurn(next), monsterAttacks: 1, rechargeChecked: true } };
-   const advanced = finishDamageStep(next, monster.id, results, followUp ? undefined : { kind: "advance" },
-     rng, difficulty, heroSaveModifier, offerDamage);
+  const advanced = step
+    ? finishAreaFocus(next, monster.id, heroDamageHits(state, results), 0, rng, difficulty, heroSaveModifier, offerDamage, "breath")
+    : finishDamageStep(next, monster.id, results, followUp ? undefined : { kind: "advance" }, rng, difficulty, heroSaveModifier, offerDamage);
   return {
     ...advanced,
     action: null,
     breath: { monsterId: monster.id, ability: breath.name, dc: breath.dc, ...(damageRoll && { damageRoll }), targets: results },
-    log: `${monster.name} uses ${breath.name}. ${summaries.join(" ")}`,
+    log: [`${monster.name} uses ${breath.name}.`, ...summaries, advanced.log].filter(Boolean).join(" "),
   };
 }
 
@@ -4966,30 +5154,17 @@ function finishMonsterArea(state: CombatState, source: Combatant, spell: Spell, 
   if (cast) {
     const damageParts = storedAreaDamage(cast, casting.level);
     if (!damageParts) return null;
-    const completed = [...cast.completed];
-    for (const id of cast.targets.slice(completed.length)) {
-      const actor = state.combatants.find(t => t.id === id)!;
-      const ability = spell.saveAbility!;
-      if (automaticallyFailsCombatSave(actor, ability)) {
-        completed.push(null);
-        continue;
-      }
-      const check = areaCheck(state, source, actor, spell, originId, casting.dc, modifier(actor, ability));
-      const result = beginEffectSave(state, actor, offerDamage?.findHero?.(id), check,
-        { monsterSave: { ...cast, completed } }, rng);
-      if (result.pending) return { state: { ...state, pendingReaction: result.pending }, action: null, outcome: "ongoing",
-        log: `${actor.name} must save against ${spell.name}.` };
-      const { natural, discarded, modifier: bonus, total, mode } = result.roll;
-      completed.push({ natural, discarded, modifier: bonus, total, mode });
-    }
-    saved = { completed, damageParts };
+    const ability = spell.saveAbility!;
+    const saves = collectAreaSaves(state, cast, rng, offerDamage?.findHero, actor => automaticallyFailsCombatSave(actor, ability)
+      ? null : areaCheck(state, source, actor, spell, originId, casting.dc, modifier(actor, ability)));
+    if (saves.waiting) return saves.waiting;
+    saved = { completed: saves.completed, damageParts };
   }
   const area = resolveSpellArea(state, source, spell, originId, casting.level, slotLevel, casting.dc, modifier,
     rng, undefined, difficulty ?? DEFAULT_CAMPAIGN_DIFFICULTY, undefined, saved);
   if (!area) return null;
   const summary = area.results.map(hit => `${hit.name} takes ${hit.damage} damage.`).join(" ");
-  const hits = area.results.filter(hit => hit.damage > 0 && state.combatants.some(t => t.id === hit.targetId && t.kind === "pc"))
-    .map(({ targetId, damage }) => ({ targetId, damage }));
+  const hits = heroDamageHits(state, area.results);
   const advanced = finishAreaFocus(area.state, source.id, hits, saved ? 0 : hits.length, rng, difficulty, heroSaveModifier, offerDamage);
   return { ...advanced, action: null, areaEvents: [...area.areaEvents, ...(advanced.areaEvents ?? [])],
     spell: { monsterId: source.id, targetId: target.id, spell: spell.key, slotLevel, originId,
@@ -4998,26 +5173,38 @@ function finishMonsterArea(state: CombatState, source: Combatant, spell: Spell, 
     log: `${source.name} casts ${spell.name} at ${area.origin.name}. ${summary}${advanced.log ? ` ${advanced.log}` : ""}` };
 }
 
+function heroDamageHits(state: CombatState, results: AreaHits) {
+  const hits = new Map(results.map(hit => [hit.targetId, hit.damage]));
+  return state.combatants.flatMap(t => {
+    const damage = hits.get(t.id) ?? 0;
+    return t.kind === "pc" && damage > 0 ? [{ targetId: t.id, damage }] : [];
+  });
+}
+
 // The shared hit is already applied. Keep the full list for post-damage reactions,
 // but only check concentration for the remaining recipients.
 function finishAreaFocus(state: CombatState, sourceId: string, hits: AreaHits, start: number, rng: Rng,
-  difficulty?: CampaignDifficulty, heroSaveModifier?: HeroSaveModifier, offerDamage?: DamageReactionOffer): MonsterTurnResult {
-  const checked = checkGroupFocus(state, hits, start, rng, offerDamage?.findHero, sourceId);
+  difficulty?: CampaignDifficulty, heroSaveModifier?: HeroSaveModifier, offerDamage?: DamageReactionOffer,
+  kind: "spell" | "breath" = "spell"): MonsterTurnResult {
+  const checked = checkGroupFocus(state, hits, start, rng, offerDamage?.findHero, sourceId, kind);
   if (checked.state.pendingReaction) return { ...checked, action: null, outcome: "ongoing" };
-  const result = finishDamageStep(checked.state, sourceId, hits, { kind: "after-monster-spell", endTurn: true },
+  const followUp = kind === "breath" && monsterStats(currentCombatant(state)!)?.breathReplacesFirstAttack &&
+    state.turn?.monsterAttacks === 1 && combatOutcome(checked.state) === "ongoing";
+  const result = finishDamageStep(checked.state, sourceId, hits, kind === "spell"
+    ? { kind: "after-monster-spell", endTurn: true } : followUp ? undefined : { kind: "advance" },
     rng, difficulty, heroSaveModifier, offerDamage);
   return { ...result, log: [checked.log, result.log].filter(Boolean).join(" ") || null };
 }
 
 export function checkGroupFocus(state: CombatState, hits: AreaHits, start: number, rng: Rng,
-  findHero?: DamageReactionOffer["findHero"], sourceId?: string) {
+  findHero?: DamageReactionOffer["findHero"], sourceId?: string, next: "spell" | "breath" = "spell") {
   const logs: string[] = [];
   for (const { targetId, damage } of hits.slice(start)) {
     const actor = state.combatants.find(t => t.id === targetId)!;
     if (!actor.concentration || !canConcentrate(actor)) continue;
     const concentrationId = actor.concentration.id;
     const result = beginEffectSave(state, actor, findHero?.(targetId), focusCheck(state, actor, damage),
-      sourceId ? { monsterSave: { kind: "concentration", sourceId, concentrationId, damage, next: "spell", areaHits: hits } }
+      sourceId ? { monsterSave: { kind: "concentration", sourceId, concentrationId, damage, next, areaHits: hits } }
         : { fallFocus: { concentrationId, hits } }, rng);
     if (result.pending) return { state: { ...state, pendingReaction: result.pending }, log: logs.join(" ") || null };
     const ended = !result.roll.success;
@@ -5095,6 +5282,29 @@ function finishMonsterDamageSpell(state: CombatState, source: Combatant, target:
     log: `${source.name} casts ${spell.name}${slotLevel ? ` (level ${slotLevel})` : ""}. ${summary}${disintegrated ? ` ${target.name} disintegrates.` : ""}` };
 }
 
+function pendingBreathCheck(state: CombatState, source: Combatant, target: Combatant, hero: Character,
+  step: BreathStep, prompt: SavePrompt) {
+  const stats = monsterStats(source);
+  const breath = step.alternate ? stats?.alternateBreath : stats?.breath;
+  const aim = state.combatants.find(t => t.id === step.aimId);
+  if (!breath || !aim || !canTakeTurn(aim) || partySide(aim) === partySide(source) ||
+    !state.turn?.rechargeChecked || state.turn.action !== "other" || Boolean(source.breathSpent) === Boolean(breath.visibleTargets) ||
+    prompt.reason !== breath.name || prompt.dc !== breath.dc || prompt.ability !== (breath.saveAbility ?? "dex") ||
+    step.targets[step.completed.length] !== target.id) return null;
+  if (breath.shape && state.layout && source.zoneId) {
+    if (!directionalAreaChoices(state.layout, source.zoneId, { shape: breath.shape, length: breath.range })
+      .some(zone => zone.id === step.toward)) return null;
+  } else if (step.toward !== undefined || (encounterEffectDistance(state, source, aim) ?? 0) > breath.range ||
+    ((breath.radius !== undefined || breath.visibleTargets) && !canSeeCombatant(state, source, aim))) return null;
+  const targets = breathTargets(state, source, aim, breath, step.toward);
+  if (targets.length !== step.targets.length || targets.some((t, i) => t.id !== step.targets[i]) ||
+    step.dice.length !== (breath.damage ? breath.visibleTargets ? targets.length : 1 : 0) ||
+    step.dice.some(faces => !storedDamage(breath.damage!, faces)) ||
+    step.completed.some((face, i) => breathCheck(state, source, targets[i], breath)
+      ? !face || !validSaveFace(face) || face.total !== face.natural + face.modifier : face !== null)) return null;
+  return breathCheck(state, source, target, breath, (actor, ability) => savingThrowModifier(hero, ability, actor));
+}
+
 export function pendingMonsterSave(state: CombatState, prompt: SavePrompt, hero: Character) {
   const step = prompt.monsterSave;
   const active = currentCombatant(state);
@@ -5108,10 +5318,17 @@ export function pendingMonsterSave(state: CombatState, prompt: SavePrompt, hero:
   if (held ? held.dc !== prompt.dc || !validSaveFace(held) : !resistance ||
     (step.kind === "concentration" && resistance.id === target.id)) return null;
   const action = state.turn.action;
+  if (step.kind === "breath") return source.id === active.id ? pendingBreathCheck(state, source, target, hero, step, prompt) : null;
   if (step.kind === "concentration") {
+    if (step.next === "breath") {
+      const stats = monsterStats(source);
+      if (!step.areaHits || !stats?.breath || !state.turn.rechargeChecked || action !== "other" ||
+        (!source.breathSpent && !stats.breath.visibleTargets) ||
+        (stats.breathReplacesFirstAttack && state.turn.monsterAttacks !== 1)) return null;
+    }
     if (step.areaHits) {
       const recipients = state.combatants.filter(t => t.kind === "pc" && step.areaHits!.some(hit => hit.targetId === t.id));
-      if (step.next !== "spell" || action !== "leveled-spell" || recipients.length !== step.areaHits.length ||
+      if ((step.next !== "breath" && (step.next !== "spell" || action !== "leveled-spell")) || recipients.length !== step.areaHits.length ||
         step.areaHits.some((hit, i) => hit.targetId !== recipients[i].id) ||
         !step.areaHits.some(hit => hit.targetId === target.id && hit.damage === step.damage)) return null;
     }
@@ -5151,6 +5368,11 @@ export function pendingMonsterSave(state: CombatState, prompt: SavePrompt, hero:
   return monsterDamageCheck(state, source, target, spell, casting.dc, (actor, ability) => savingThrowModifier(hero, ability, actor));
 }
 
+function withUpdatedHero(offer: DamageReactionOffer | undefined, hero: Character) {
+  return offer && Object.assign((...args: Parameters<DamageReactionOffer>) => offer(...args),
+    { findHero: (id: string) => id === hero.id ? hero : offer.findHero?.(id) });
+}
+
 export function resumeMonsterSave(state: CombatState, hero: Character, prompt: SavePrompt, roll: D20Result,
   rng: Rng = defaultRng, difficulty?: CampaignDifficulty, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
   offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): MonsterTurnResult {
@@ -5160,8 +5382,15 @@ export function resumeMonsterSave(state: CombatState, hero: Character, prompt: S
   state = { ...state, pendingReaction: undefined };
   const save = { ...roll, dc: prompt.dc, success: roll.total >= prompt.dc };
   // The pending reroll may have just spent the hero's last use.
-  const offer = offerDamage && Object.assign((...args: Parameters<DamageReactionOffer>) => offerDamage(...args),
-    { findHero: (id: string) => id === hero.id ? hero : offerDamage.findHero?.(id) });
+  const offer = withUpdatedHero(offerDamage, hero);
+  if (step.kind === "breath") {
+    const stats = monsterStats(source)!;
+    const breath = step.alternate ? stats.alternateBreath! : stats.breath!;
+    const aim = state.combatants.find(actor => actor.id === step.aimId)!;
+    const { natural, discarded, modifier, total, mode } = roll;
+    return resolveMonsterBreath(state, source, aim, breath, rng, difficulty, heroSaveModifier, step.toward, offer,
+      { ...step, completed: [...step.completed, { natural, discarded, modifier, total, mode }] });
+  }
   if (step.kind === "area") {
     const { natural, discarded, modifier, total, mode } = roll;
     const cast = { ...step, completed: [...step.completed, { natural, discarded, modifier, total, mode }] };
@@ -5185,9 +5414,11 @@ export function resumeMonsterSave(state: CombatState, hero: Character, prompt: S
 function resumeAfterFocus(state: CombatState, targetId: string, step: FocusStep, rng: Rng, difficulty?: CampaignDifficulty,
   heroSaveModifier?: HeroSaveModifier, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer): MonsterTurnResult {
   const { sourceId, next, areaHits, damage } = step;
-  if (areaHits) {
+  if (next === "breath" || areaHits) {
+    if (!areaHits) throw new Error("Missing damage recipients for breath concentration");
     const start = areaHits.findIndex(hit => hit.targetId === targetId) + 1;
-    return finishAreaFocus(state, sourceId, areaHits, start, rng, difficulty, heroSaveModifier, offerDamage);
+    return finishAreaFocus(state, sourceId, areaHits, start, rng, difficulty, heroSaveModifier, offerDamage,
+      next === "breath" ? "breath" : "spell");
   }
   if (typeof next === "object" && next.kind === "readied-departure") {
     const route: ReadiedRoute = { ...next, kind: "readied-route", moverId: targetId };

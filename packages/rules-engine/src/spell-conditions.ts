@@ -549,11 +549,12 @@ export function pendingEndSave(state: CombatState, prompt: SavePrompt) {
 
 export function beginEffectSave(state: CombatState, actor: Combatant, hero: Character | null | undefined,
   { reason, ability, dc, modifier, mode }: Omit<EndSave, "key">,
-  context: Pick<SavePrompt, "endTurn" | "grease" | "initialSpell" | "monsterSave" | "fallFocus">, rng: Rng) {
+  context: Pick<SavePrompt, "endTurn" | "grease" | "initialSpell" | "monsterSave" | "fallFocus" | "hazard">, rng: Rng) {
   const owner = hero?.playerId && hero.id === actor.id && actor.kind === "pc" ? hero : undefined;
   const prompt = (): SavePrompt => ({ kind: "save", id: randomId(), targetId: actor.id, ability, dc, reason, ...context });
   const resistance = owner && rollCantripSource(state, actor.id, "resistance");
-  if (resistance && !((context.monsterSave?.kind === "concentration" || context.fallFocus) && resistance.id === actor.id)) return { pending: prompt() };
+  if (resistance && !((context.monsterSave?.kind === "concentration" || context.fallFocus || context.hazard?.focus) &&
+    resistance.id === actor.id)) return { pending: prompt() };
   const roll = combatSavingThrow(state, actor, { ability, modifier, dc, mode, rng, lucky: hasHalflingLuck(actor.lineage) });
   const { success, ...face } = roll;
   if (owner && actor.inspiration && actor.inspiration.expiresRound > state.round) return { pending: { ...prompt(), inspired: face } };

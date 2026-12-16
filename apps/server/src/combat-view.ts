@@ -8,6 +8,9 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
   const pending = combat.pendingReaction;
   return {
     ...combat,
+    ...(pending?.kind === "save" && pending.hazard && {
+      pendingReaction: { ...pending, hazard: { ...pending.hazard, hits: [] } },
+    }),
     ...(pending?.kind === "save" && pending.fallFocus && {
       pendingReaction: { ...pending, fallFocus: { ...pending.fallFocus,
         hits: pending.fallFocus.hits.filter(hit => hit.targetId === pending.targetId) } },
@@ -17,6 +20,10 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
     }),
     ...(pending?.kind === "save" && pending.monsterSave?.kind === "area" && {
       pendingReaction: { ...pending, monsterSave: { ...pending.monsterSave, dice: [], targets: [], completed: [] } },
+    }),
+    ...(pending?.kind === "save" && pending.monsterSave?.kind === "breath" && {
+      pendingReaction: { ...pending, monsterSave: { ...pending.monsterSave, aimId: pending.targetId,
+        toward: undefined, dice: [], targets: [], completed: [] } },
     }),
     ...(pending?.kind === "save" && pending.monsterSave?.kind === "concentration" && {
       pendingReaction: { ...pending, monsterSave: { ...pending.monsterSave, areaHits: undefined } },

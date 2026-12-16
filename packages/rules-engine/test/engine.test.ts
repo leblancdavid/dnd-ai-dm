@@ -4237,6 +4237,26 @@ describe("supplies and tactical effects", () => {
     expect(result.state.combatants[0].breathSpent).toBe(true);
   });
 
+  it("keeps each Lightning Storm bolt private until the last save and rejects reordered targets", () => {
+    const heroes = ["Ari", "Bran", "Cora", "Dara"].map(name => ({ ...character, playerId: name, id: name, name, hp: 100, maxHp: 100 }));
+    const state = startCombat({ characters: heroes, monsters: [{ kind: "kraken", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: seq(0, 0, 0, 0, 0.99) });
+    state.combatants[3].inspiration = { sides: 8, expiresRound: 101 };
+    const offer = Object.assign((s: CombatState) => s, { findHero: (id: string) => heroes.find(h => h.id === id) });
+    const dice = seq(0, 0, 0, 0, 0.9, 0.9, 0.9, 0.9, 0, 0, 0, 0, 0, 0, 0);
+    const waiting = resolveMonsterTurn(state, dice, undefined, undefined, undefined, undefined, undefined, offer)!.state;
+    const prompt = waiting.pendingReaction;
+    if (prompt?.kind !== "save" || prompt.monsterSave?.kind !== "breath" || !prompt.inspired) throw Error("Missing storm save");
+    const step = prompt.monsterSave;
+    expect(step.completed).toHaveLength(2);
+    expect(waiting.combatants.slice(1).map(h => h.hp)).toEqual([100, 100, 100, 100]);
+    expect(pendingMonsterSave(waiting, prompt, heroes[2])?.dc).toBe(23);
+    expect(pendingMonsterSave(waiting, { ...prompt, monsterSave: { ...step, targets: [...step.targets].reverse() } }, heroes[2])).toBeNull();
+    const result = resumeMonsterSave(waiting, heroes[2], prompt, prompt.inspired, () => { throw Error("No replay"); });
+    expect(result.state.combatants.slice(1).map(h => h.hp)).toEqual([96, 60, 96, 100]);
+    expect(result.state.combatants[0].breathSpent).toBeUndefined();
+  });
+
   it("lets a kraken strike three separate heroes with Lightning Storm on successive turns", () => {
     const heroes = ["Ari", "Bran", "Cora", "Dara"].map((name) => ({ ...character, id: name, name, hp: 100, maxHp: 100 }));
     const combat = startCombat({ characters: heroes, monsters: [{ kind: "kraken", count: 1 }],
