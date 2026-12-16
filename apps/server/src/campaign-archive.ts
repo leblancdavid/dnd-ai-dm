@@ -121,7 +121,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, isThief, isHunter, spendVolleyShot, alwaysPreparedSpells, cantripOptions, landCircleFor, canRetaliate, spendFrenzyAttack,
-  hasUncannyDodge, hunterMultiattack, hunterTactics, spendWhirlwindStrike, validInvocations,
+  hasUncannyDodge, hunterMultiattack, hunterTactics, pactTomeCantrips, spendWhirlwindStrike, validInvocations, validPactTome,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
@@ -497,7 +497,7 @@ function hasValidLinks(archive: Archive): boolean {
        return !exploration || (!caster && !permanent && !keepsPhysicalResult(effect.spell) &&
          effect.spell !== "goodberry" && effect.spell !== "heroes_feast" && effect.spell !== "regenerate") ||
          (caster && !spell.classes.includes(caster.className) && !isFiendSpell(caster, spell.key) &&
-            !alwaysPreparedSpells(caster).some(({ key }) => key === spell.key)) ||
+            !alwaysPreparedSpells(caster).some(({ key }) => key === spell.key) && !pactTomeCantrips(caster).includes(spell.key)) ||
         (effect.expiresMinute === null
              ? !indefinite && spell.key !== "private_sanctum" && spell.key !== "arcanists_magic_aura" && spell.key !== "guards_and_wards" && spell.key !== "forbiddance"
            : indefinite || !duration || effect.expiresMinute - now > duration) ||
@@ -628,7 +628,7 @@ function hasValidLinks(archive: Archive): boolean {
       foundSpells.some((key) => !SPELLS[key].level || !SPELLS[key].classes.includes("wizard") || spellbook?.includes(key)))) return true;
     if (learnedAtLevel && (!learnsSpells(character.className) || learnedAtLevel > character.level)) return true;
     if (spellbook && (!validSpellbook(character, spellbook) || character.preparedSpells.some((key) => !spellbook.includes(key)))) return true;
-    if (!validInvocations(character)) return true;
+    if (!validInvocations(character) || !validPactTome(character)) return true;
     if (character.supplies?.draconicBloodline && character.className !== "sorcerer") return true;
     const land = landCircleFor(character);
     if ((character.supplies?.naturalRecoverySpent && !land) || (character.supplies?.landCircle &&

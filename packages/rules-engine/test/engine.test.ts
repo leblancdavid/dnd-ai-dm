@@ -1775,6 +1775,30 @@ describe("Mystic Arcanum and Eldritch Master", () => {
     expect(useSupplies(rested, { ...input, revision: rested.supplies!.revision, spell: "eyebite" }).ok).toBe(false);
   });
 
+  it("keeps Pact of the Tome choices separate from class and ancestry cantrips", () => {
+    const draft = createCharacterDraft({ name: "Vale", ancestry: "High Elf", className: "warlock", level: 3,
+      lineage: { key: "high_elf", cantrip: "ray_of_frost" } });
+    const hero: Character = { ...character, ...draft, cantrips: ["poison_spray", "mage_hand"],
+      abilities: { ...draft.abilities, cha: 16, int: 12 } };
+    const choose = { kind: "pact-tome", revision: 0 } as const;
+    expect(useSupplies({ ...hero, level: 2 }, { ...choose, cantrips: ["guidance", "fire_bolt", "druidcraft"] }).ok).toBe(false);
+    for (const key of ["mage_hand", "ray_of_frost", "fire_bolt", "shatter", "toll_the_dead"] as const) {
+      expect(useSupplies(hero, { ...choose, cantrips: [key, "guidance", "fire_bolt"] }).ok).toBe(false);
+    }
+    const result = useSupplies(hero, { ...choose, cantrips: ["eldritch_blast", "guidance", "fire_bolt"] });
+    if (!result.ok) throw Error(result.error);
+    const trained = result.target;
+    expect(trained.cantrips).toEqual(hero.cantrips);
+    expect(characterSpells(trained).filter(spell => spell.level === 0).map(spell => spell.key))
+      .toEqual(expect.arrayContaining(["ray_of_frost", "poison_spray", "mage_hand", "eldritch_blast", "guidance", "fire_bolt"]));
+    expect(spellAttackBonus(trained, SPELLS.fire_bolt)).toBe(5);
+    expect(spellAttackBonus(trained, SPELLS.ray_of_frost)).toBe(3);
+    const invocation = useSupplies(trained, { kind: "invocation", revision: 1, invocation: "agonizing_blast" });
+    if (!invocation.ok) throw Error(invocation.error);
+    expect(learnSpells(invocation.target, ["shatter"], hero.cantrips).ok).toBe(true);
+    expect(learnSpells(invocation.target, ["shatter"], ["mage_hand", "eldritch_blast"]).ok).toBe(false);
+  });
+
   it("grants only missing social skills and allows one invocation replacement after leveling", () => {
     const hero = { ...character, ...createCharacterDraft({ name: "Vale", className: "warlock", ancestry: "Human", level: 2 }) };
     const learn = { kind: "invocation", revision: 0, invocation: "beguiling_influence" } as const;

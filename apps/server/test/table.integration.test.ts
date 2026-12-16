@@ -8881,6 +8881,49 @@ describe("structured combat", () => {
     assert.equal(after.characters.find(({ id }) => id === second.hero.id)?.hp, second.hero.hp - 2);
   });
 
+  it("restores a level 3 warlock's Tome attack with its saved Charisma roll and no slot cost", async t => {
+    const { host, join, restore, reclaim } = await reactionTable();
+    const warlock = await join("Vale", "warlock", ["shatter"], 900, ["eldritch_blast", "mage_hand"]);
+    const choose = { kind: "pact-tome", revision: characterSupplies(warlock.hero).revision, cantrips: ["fire_bolt", "guidance", "shillelagh"] };
+    const url = `/api/table/characters/${warlock.hero.id}/supplies`;
+    const selected = await api("POST", url, { token: warlock.token, body: choose });
+    assert.equal(selected.status, 200);
+    const hero = selected.body as Character;
+    assert.equal((await api("POST", url, { token: warlock.token, body: { ...choose, revision: characterSupplies(hero).revision } })).status, 409);
+    const initiative = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "ogre", count: 1 }], rng: () => initiative.shift()! });
+    combat.combatants[0].inspiration = { sides: 6, expiresRound: 101 };
+    const enemy = combat.combatants[1];
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [0.9];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "unexpected Tome attack roll"); return dice.shift()!; });
+    const act = (token: string, turnId: string, body: object) =>
+      api("POST", "/api/table/combat/actions", { token, body: { turnId, ...body } });
+    assert.equal((await act(warlock.token, combatTurn(combat).id, { kind: "spell", spell: "fire_bolt", targetId: enemy.id })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Vale");
+    const saved = copy.state.combat!;
+    const attack = saved.turn!.pendingAttack!;
+    assert.equal(attack.spell?.key, "fire_bolt");
+    assert.equal(attack.attack.modifier, hero.proficiencyBonus + Math.floor((hero.abilities.cha - 10) / 2));
+    assert.equal(attack.attack.natural, 19);
+    const finish = { kind: "finish-inspired-attack", id: attack.id, spend: false };
+    assert.equal((await act(owner, saved.turn!.id, finish)).status, 200);
+    assert.equal((await act(owner, saved.turn!.id, finish)).status, 409);
+    const hit = (await table(owner)).combat!.turn!.pendingAttack!;
+    assert.deepEqual(hit.attack, attack.attack);
+    const damage = { kind: "roll-attack-damage", id: hit.id };
+    dice.push(0);
+    assert.equal((await act(owner, saved.turn!.id, damage)).status, 200);
+    assert.equal((await act(owner, saved.turn!.id, damage)).status, 409);
+    assert.equal(getCombat(copy.state.campaign.id)!.combatants[1].hp, enemy.hp - 1);
+    const state = await table(owner);
+    assert.deepEqual(state.characters[0].supplies?.pactTome, choose.cantrips);
+    assert.deepEqual(state.characters[0].slotsUsed, hero.slotsUsed);
+    assert.equal(dice.length, 0);
+  });
+
   it("restores Agonizing Blast between level 5 beams without repeating damage or spending slots", async t => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const caster = await join("Ada", "warlock", ["shatter"], 6500, ["eldritch_blast"]);

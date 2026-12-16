@@ -330,6 +330,7 @@ export type Invocation = z.infer<typeof InvocationSchema>;
 export const LandTerrainSchema = z.enum(["arctic", "coast", "desert", "forest", "grassland", "mountain", "swamp", "underdark"]);
 export type LandTerrain = z.infer<typeof LandTerrainSchema>;
 export const CharacterSuppliesSchema = z.object({
+  pactTome: z.tuple([SpellKeySchema, SpellKeySchema, SpellKeySchema]).optional(),
   draconicBloodline: DragonAncestrySchema.optional(),
   landCircle: z.object({ terrain: LandTerrainSchema, cantrip: SpellKeySchema }).optional(),
   naturalRecoverySpent: z.literal(true).optional(),
@@ -419,6 +420,8 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("background"), revision: CharacterSuppliesSchema.shape.revision, background: BackgroundSchema }),
   z.object({ kind: z.literal("choose-arcanum"), revision: CharacterSuppliesSchema.shape.revision, spell: SpellKeySchema }),
   z.object({ kind: z.literal("fiend-patron"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("pact-tome"), revision: CharacterSuppliesSchema.shape.revision,
+    cantrips: CharacterSuppliesSchema.shape.pactTome.unwrap() }),
   z.object({ kind: z.literal("land-circle"), revision: CharacterSuppliesSchema.shape.revision,
     terrain: LandTerrainSchema, cantrip: SpellKeySchema }),
   z.object({ kind: z.literal("draconic-bloodline"), revision: CharacterSuppliesSchema.shape.revision,

@@ -2,7 +2,7 @@ import { CHARACTER_GENDERS, characterSupplies, versatileDamage, type Character, 
 import { canDualWield, canEquipArmor, canEquipShield, characterArmorClass, chooseDraconicBloodline, CLASS_PRESETS, gearName, isGearWeapon, isLightMeleeWeapon, weaponForEquipment } from "./character";
 import { abilityModifier, defaultRng, rollDice, type Rng } from "./dice";
 import { alwaysPreparedSpells, arcanumOptions, cantripOptions, characterSpells, landCircleFor, mysticArcanumSpells,
-  normalizePreparedSpells, restoreSpellSlots, SPELLS, spellSlotsFor, validSpellbook } from "./spells";
+  normalizePreparedSpells, restoreSpellSlots, SPELLS, spellSlotsFor, tomeCantripOptions, validSpellbook } from "./spells";
 import { sorcerousRestorationPoints, useFlexibleCasting } from "./sorcery";
 import { healHero } from "./vitality";
 import { relieveHeroExhaustion } from "./exhaustion";
@@ -113,6 +113,17 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   }
   if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
+  if (input.kind === "pact-tome") {
+    if (character.className !== "warlock" || character.level < 3 || supplies.pactTome) {
+      return { ok: false as const, error: "A warlock can choose Pact of the Tome once, from level 3." };
+    }
+    const options = new Set(tomeCantripOptions(character).map(spell => spell.key));
+    if (new Set(input.cantrips).size !== 3 || input.cantrips.some(key => !options.has(key))) {
+      return { ok: false as const, error: "Choose three different SRD cantrips you don't already know." };
+    }
+    next.pactTome = input.cantrips;
+    return { ok: true as const, target: { ...character, supplies: next }, roll: null, action: "chooses Pact of the Tome and receives a Book of Shadows" };
+  }
   if (input.kind === "land-circle") {
     if (character.className !== "druid" || character.level < 2 || supplies.landCircle) {
       return { ok: false as const, error: "A druid can choose one Circle of the Land terrain from level 2." };

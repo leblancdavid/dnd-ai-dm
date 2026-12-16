@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { characterSupplies, DamageTypeSchema, InvocationSchema, type Character, type Invocation, type SpellKey, type UseSuppliesInput } from "@dnd/shared";
 import { arcanumOptions, characterSpells, INVOCATIONS, invocationLimit, mysticArcanumSpells, SPELLS } from "@dnd/rules-engine";
+import PactTomeChoices from "./PactTomeChoices";
 
 export default function WarlockChoices({ character, disabled, onUse }: {
   character: Character; disabled: boolean; onUse: (input: UseSuppliesInput) => void;
@@ -39,6 +40,7 @@ export default function WarlockChoices({ character, disabled, onUse }: {
         </div>;
       })}
     </fieldset>}
+    {character.level >= 3 && <PactTomeChoices character={character} disabled={disabled} onUse={onUse} />}
     <fieldset disabled={disabled || !character.hp} className="combat-action-fields">
       <legend>{fiendPatron ? "The Fiend" : "Otherworldly patron"}</legend>
       <p className="small">The Fiend adds ten spells to your class list as you level. Dark One’s Blessing grants temporary HP

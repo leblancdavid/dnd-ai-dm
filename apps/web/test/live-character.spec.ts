@@ -1783,6 +1783,34 @@ test("a level 3 druid chooses the coast and keeps its bonus spells after reload"
   await expect(page.locator(".sheet").getByRole("button", { name: "About Guidance", exact: true })).toBeVisible();
 });
 
+test("a level 3 warlock chooses Tome cantrips and sees them on the sheet after reload", async ({ page, request }) => {
+  const host = await json<SessionResponse>(await request.post("/api/campaigns", {
+    data: { setting: "A ruined library", tone: "heroic", levelRange: { min: 3, max: 3 } },
+  }));
+  const player = await json<SessionResponse>(await request.post("/api/join", {
+    data: { code: host.state.campaign.joinCode, name: "Vale" },
+  }));
+  const headers = { authorization: `Bearer ${player.token}` };
+  await json(await request.post("/api/table/characters", { headers, data: { name: "Vale", className: "warlock", ancestry: "Human" } }));
+  await json(await request.patch("/api/table/session", { headers: { authorization: `Bearer ${host.token}` }, data: { status: "active" } }));
+  await openTable(page, player);
+  await page.getByRole("tab", { name: "Character" }).click();
+  await page.getByText("Inventory, supplies and short rest", { exact: true }).click();
+  await page.getByText("Warlock · Patron and invocations", { exact: true }).click();
+  const save = page.getByRole("button", { name: "Choose Pact of the Tome permanently" });
+  await expect(save).toBeDisabled();
+  const picks = ["guidance", "fire_bolt", "shillelagh"];
+  for (const [index, key] of picks.entries()) await page.getByLabel(`Tome cantrip ${index + 1}`).selectOption(key);
+  await expect(page.getByLabel("Tome cantrip 2").locator("option[value=guidance][disabled]")).toHaveCount(1);
+  await save.click();
+  await expect(save).toBeHidden();
+  await page.reload();
+  await page.getByRole("tab", { name: "Character" }).click();
+  for (const name of ["Guidance", "Fire Bolt", "Shillelagh", "Eldritch Blast"]) {
+    await expect(page.locator(".sheet").getByRole("button", { name: `About ${name}`, exact: true })).toBeVisible();
+  }
+});
+
 test("a level 3 warlock learns two invocations and sees the extended spell range after reload", async ({ page, request }) => {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic", levelRange: { min: 3, max: 3 } },

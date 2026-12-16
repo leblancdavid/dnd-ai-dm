@@ -2505,7 +2505,8 @@ export function landCircleFor(character: Pick<SpellPreparer, "className" | "leve
 
 export function classCantripOptions(character: SpellPreparer) {
   const bonus = landCircleFor(character)?.cantrip;
-  return cantripOptions(character.className, character.lineage).filter(spell => spell.key !== bonus);
+  const tome = pactTomeCantrips(character);
+  return cantripOptions(character.className, character.lineage).filter(spell => spell.key !== bonus && !tome.includes(spell.key));
 }
 
 export function domainSpellsFor(character: Pick<SpellPreparer, "className" | "level" | "divineDomain" | "martialTraining">): Spell[] {
@@ -2603,10 +2604,29 @@ export function spellForCaster(character: SpellPreparer, spell: Spell): Spell {
   };
 }
 
+export function pactTomeCantrips(character: Pick<SpellPreparer, "className" | "level" | "supplies">): readonly SpellKey[] {
+  return character.className === "warlock" && character.level >= 3 ? character.supplies?.pactTome ?? [] : [];
+}
+
+function isTomeCantrip(spell: Spell) {
+  return spell.level === 0 && spell.classes.length > 0 && spell.key !== "toll_the_dead";
+}
+
+export function tomeCantripOptions(character: SpellPreparer): Spell[] {
+  const known = new Set(characterSpells(character).map(spell => spell.key));
+  return SPELL_KEYS.map(key => SPELLS[key]).filter(spell => isTomeCantrip(spell) && !known.has(spell.key));
+}
+
+export function validPactTome(character: SpellPreparer): boolean {
+  const tome = character.supplies?.pactTome;
+  return !tome || (pactTomeCantrips(character).length === 3 && new Set(tome).size === 3 &&
+    tome.every(key => isTomeCantrip(SPELLS[key]) && !character.cantrips?.includes(key)));
+}
+
 /** Cantrips plus the prepared leveled spells, ready to display or cast. */
 export function characterSpells(character: SpellPreparer): Spell[] {
   const highElf = highElfCantrip(character.lineage);
-  const racial = highElf ? [SPELLS[highElf]] : [];
+  const racial = highElf && !pactTomeCantrips(character).includes(highElf) ? [SPELLS[highElf]] : [];
   if (castingAbilityFor(character.className) === null) return racial;
   const prepared = new Set(normalizePreparedSpells(character).preparedSpells);
   const leveled = selectableSpellsFor(character).filter((spell) => prepared.has(spell.key));
@@ -2620,7 +2640,8 @@ export function characterSpells(character: SpellPreparer): Spell[] {
     if (replacement) cantrips.push(replacement);
   }
   const bonus = landCircleFor(character)?.cantrip;
-  return [...racial, ...cantrips.map(spell => spellForCaster(character, spell)), ...(bonus ? [SPELLS[bonus]] : []),
+  const granted = bonus ? [bonus] : pactTomeCantrips(character);
+  return [...racial, ...[...cantrips, ...granted.map(key => SPELLS[key])].map(spell => spellForCaster(character, spell)),
     ...leveled, ...alwaysPreparedSpells(character), ...mysticArcanumSpells(character)];
 }
 
@@ -2688,7 +2709,7 @@ export function prepareSpells<T extends SpellPreparer>(
   if (spells.length === 0 && cap > 0) {
     return { ok: false, error: "Prepare at least one spell." };
   }
-  if (cantrips && blastInvocationActive(character) && !cantrips.includes("eldritch_blast")) {
+  if (cantrips && blastInvocationActive(character) && !cantrips.includes("eldritch_blast") && !pactTomeCantrips(character).includes("eldritch_blast")) {
     return { ok: false, error: "Keep Eldritch Blast while you have an invocation that requires it." };
   }
   if (cantrips !== undefined && !validCantripSelection(character, cantrips)) {
@@ -2738,7 +2759,8 @@ export function bookRituals(character: Character) {
 /** First explicit save confirms a new or legacy hero's choices, replacing generated defaults. */
 export function learnSpells(character: Character, spells: SpellKey[], cantrips?: SpellKey[], additions: SpellKey[] = []): PrepareSpellsResult<Character> {
   const racial = highElfCantrip(character.lineage);
-  const current = characterSpells(character).filter(({ level, key }) => !level && key !== racial).map(({ key }) => key);
+  const classCantrips = new Set(classCantripOptions(character).map(spell => spell.key));
+  const current = characterSpells(character).filter(({ key }) => classCantrips.has(key)).map(({ key }) => key);
   if (character.cantrips && cantrips && current.some((key) => !cantrips.includes(key))) {
     return { ok: false, error: "Keep previously learned cantrips. You may fill open choices." };
   }
@@ -2793,7 +2815,9 @@ export function spellSlotCapacity(character: Pick<SpellCaster, "className" | "le
 
 /** The ability modifier used for this character's spells. */
 export function spellcastingModifier(character: SpellCaster, spell?: Pick<Spell, "key">): number | null {
-  if (spell && spell.key === highElfCantrip(character.lineage)) return abilityModifier(character.abilities.int);
+  if (spell && spell.key === highElfCantrip(character.lineage) && !pactTomeCantrips(character).includes(spell.key)) {
+    return abilityModifier(character.abilities.int);
+  }
   const ability = castingAbilityFor(character.className);
   if (!ability || maxSpellLevelFor(character.className, character.level) === 0) return null;
   return abilityModifier(character.abilities[ability]);

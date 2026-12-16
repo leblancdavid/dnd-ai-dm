@@ -146,6 +146,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
     case "warlock":
       if (level >= 2) add("Eldritch Invocations", "Choose two invocations in Supplies. You can replace one when you level up and choose a third at level 5.");
       for (const key of character.supplies?.invocations?.known ?? []) add(INVOCATIONS[key].name, INVOCATIONS[key].description);
+      if (level >= 3) add("Pact of the Tome", "Choose three bonus cantrips from any class in Supplies. Your Book of Shadows lets you cast them with Charisma without spending a spell slot.");
       add("Pact Magic", "Your Pact Magic spell slots all share the same level. You regain them after a short or long rest.");
       if (level >= 11) add("Mystic Arcanum", "Cast each of your granted 6th–9th-level arcanum spells once per long rest without spending a Pact Magic slot. A new rank unlocks at levels 11, 13, 15, and 17.");
       if (level >= 20) add("Eldritch Master", classAbilityHelp.eldritchMaster);

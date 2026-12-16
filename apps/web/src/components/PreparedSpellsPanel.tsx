@@ -11,6 +11,7 @@ import {
   preparationMinutes,
   selectableSpellsFor,
   alwaysPreparedSpells,
+  pactTomeCantrips,
   learnsSpells,
   spellbookLimit,
   validSpellbook,
@@ -35,6 +36,7 @@ export default function PreparedSpellsPanel({
 }: Props) {
   const options = selectableSpellsFor(character);
   const alwaysPrepared = alwaysPreparedSpells(character);
+  const tome = pactTomeCantrips(character);
   const cap = prepareCapFor(character);
   const cantripCap = cantripLimit(character.className, character.level);
   const availableCantrips = classCantripOptions(character).map(spell => spellForCaster(character, spell));
@@ -147,6 +149,7 @@ export default function PreparedSpellsPanel({
       </fieldset>}
       {alwaysPrepared.length > 0 && <p className="muted small">Always prepared ({character.className === "paladin" ? "Oath of Devotion"
         : character.className === "druid" ? "Circle of the Land" : "Life Domain"}): {alwaysPrepared.map(({ name }) => name).join(", ")}.</p>}
+      {tome.length > 0 && <p className="muted small">Book of Shadows (bonus cantrips): {tome.map(key => SPELLS[key].name).join(", ")}.</p>}
 
       {availableCantrips.length > 0 && (
         <fieldset>
