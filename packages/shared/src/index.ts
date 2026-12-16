@@ -818,6 +818,18 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingCounterspellSchema,
   PendingAttackReactionSchema,
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
+    kind: z.literal("maneuver-inspiration"),
+    attempt: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("grapple") }),
+      z.object({ kind: z.literal("pin") }),
+      z.object({ kind: z.literal("shove"), zoneId: z.string().min(1).max(80).optional() }),
+      z.object({ kind: z.literal("escape-grapple"), skill: z.enum(["athletics", "acrobatics"]) }),
+      z.object({ kind: z.literal("hold-grapple") }),
+    ]),
+    roll: AttackD20Schema.extend({ effectiveFace: z.number().int().min(1).max(20).optional() }),
+    guidanceBonus: z.number().int().min(1).max(4).optional(),
+  }),
+  PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
     kind: z.literal("death-save-inspiration"), roll: AttackD20Schema,
     auraBonus: z.number().int().min(0).max(10), spellBonus: z.number().int().min(-4).max(5),
   }),

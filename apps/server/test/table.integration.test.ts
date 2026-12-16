@@ -6118,6 +6118,142 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("restores a shove before opposition and applies the push, attack cost and Spike Growth just once", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const druid = await join("Ada", "druid", ["spike_growth"], 900);
+    const fighter = await join("Ren", "fighter", [], 6500);
+    const dice = [0.99, 0.6, 0];
+    const combat = startCombat({ characters: [druid.hero, fighter.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("close-quarters"), rng: () => dice.shift() ?? 0 });
+    const [, actor, ogre] = combat.combatants;
+    ogre.zoneId = "middle";
+    actor.inspiration = { sides: 8, expiresRound: 101 };
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const act = (token: string, turnId: string, input: object) => api("POST", "/api/table/combat/actions", {
+      token, body: { turnId, ...input },
+    });
+    const first = combatTurn(combat).id;
+    assert.equal((await act(druid.token, first, { kind: "area-spell", spell: "spike_growth", zoneId: "enemy", slotLevel: 2 })).status, 200);
+    assert.equal((await act(druid.token, first, { kind: "end-turn" })).status, 200);
+    const turn = combatTurn((await table(fighter.token)).combat!).id;
+    const shove = { kind: "shove", targetId: ogre.id, zoneId: "enemy" };
+    dice.push(0.35);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected opposition, damage or reroll"); return dice.shift()!; });
+    assert.equal((await act(fighter.token, turn, shove)).status, 200);
+    assert.equal((await act(fighter.token, turn, shove)).status, 409);
+    const held = getCombat(host.state.campaign.id)!;
+    assert.equal(held.combatants[2].zoneId, "middle");
+    assert.equal(held.combatants[2].hp, ogre.hp);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ren");
+    const saved = copy.state.combat!;
+    const prompt = saved.pendingReaction!;
+    assert.equal(prompt.kind, "maneuver-inspiration");
+    assert.equal(prompt.roll.natural, 8);
+    assert.deepEqual(prompt.attempt, { kind: "shove", zoneId: "enemy" });
+    assert.equal(prompt.attackerId, saved.combatants[2].id);
+    const spend = { response: "inspire-check" };
+    assert.equal((await react(copy.token, prompt.id, spend)).status, 403);
+    assert.equal((await react(owner, prompt.id, { response: "inspire-save" })).status, 409);
+    dice.push(0.99, 0.5, 0, 0);
+    assert.equal((await react(owner, prompt.id, spend)).status, 200);
+    assert.equal((await react(owner, prompt.id, spend)).status, 409);
+    const after = getCombat(copy.state.campaign.id)!;
+    assert.equal(after.combatants[1].inspiration, undefined);
+    assert.ok(!after.combatants[1].reactionSpent);
+    assert.equal(after.turn?.weaponAttacks, 1);
+    assert.equal(after.combatants[2].zoneId, "enemy");
+    assert.equal(after.combatants[2].hp, ogre.hp - 2);
+    dice.push(0.99);
+    assert.equal((await react(host.token, held.pendingReaction!.id, { response: "pass" })).status, 200);
+    const passed = getCombat(host.state.campaign.id)!;
+    assert.equal(passed.combatants[2].zoneId, "middle");
+    assert.equal(passed.combatants[1].inspiration?.sides, 8);
+    assert.equal(passed.turn?.weaponAttacks, 1);
+    assert.equal(dice.length, 0);
+  });
+
+  it("keeps the die on Grapple and restores the holder's defense on the monster's turn", async (t) => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const { hero, token } = await join("Ada", "monk", []);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "wolf", count: 1 }], rng: () => dice.shift() ?? 0 });
+    combat.combatants[0].inspiration = { sides: 12, expiresRound: 101 };
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Do not reroll the holder or pre-roll the wolf"); return dice.shift()!; });
+    const act = (input: object) => api("POST", "/api/table/combat/actions", { token, body: { ...input, turnId: combatTurn(combat).id } });
+    dice.push(0.95);
+    assert.equal((await act({ kind: "grapple", targetId: combat.combatants[1].id })).status, 200);
+    const first = (await table(token)).combat!.pendingReaction!;
+    assert.equal(first.kind, "maneuver-inspiration");
+    dice.push(0);
+    assert.equal((await react(token, first.id, { response: "pass" })).status, 200);
+    dice.push(0.25);
+    assert.equal((await act({ kind: "end-turn" })).status, 200);
+    const defense = (await settled(token)).combat!.pendingReaction!;
+    assert.equal(defense.kind, "maneuver-inspiration");
+    assert.equal(defense.attempt.kind, "hold-grapple");
+    assert.equal(defense.roll.natural, 6);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Ada");
+    const held = copy.state.combat!.pendingReaction!;
+    assert.equal(held.kind, "maneuver-inspiration");
+    assert.deepEqual(held.roll, defense.roll);
+    assert.equal(held.attackerId, copy.state.combat!.combatants[1].id);
+    dice.push(0.99, 0.5);
+    assert.equal((await react(owner, held.id, { response: "inspire-check" })).status, 200);
+    const after = (await settled(owner)).combat!;
+    assert.equal(after.round, 2);
+    assert.equal(after.turnIndex, 0);
+    assert.equal(after.combatants[1].grapple?.sourceId, after.combatants[0].id);
+    assert.equal(after.combatants[0].inspiration, undefined);
+    assert.equal((await react(owner, held.id, { response: "pass" })).status, 409);
+    dice.push(0.5);
+    assert.equal((await react(host.token, defense.id, { response: "pass" })).status, 200);
+    const passed = (await settled(token)).combat!;
+    assert.equal(passed.combatants[1].grapple, undefined);
+    assert.equal(passed.combatants[0].inspiration?.sides, 12);
+    assert.equal(dice.length, 0);
+  });
+
+  it("remaps a guided escape and spends the inspired action without rerolling Acrobatics", async (t) => {
+    const { host, join, restore, react, reclaim } = await reactionTable();
+    const { token, hero } = await join("Ada", "cleric", ["guiding_bolt"]);
+    const dice = [0.99, 0];
+    const combat = startCombat({ characters: [hero], monsters: [{ kind: "giant_constrictor_snake", count: 1 }],
+      rng: () => dice.shift() ?? 0 });
+    const [actor, snake] = combat.combatants;
+    actor.conditions.push("grappled");
+    actor.grapple = { sourceId: snake.id, escapeDc: 16, reach: 5, restrains: true, slowsMovement: false };
+    actor.inspiration = { sides: 8, expiresRound: 101 };
+    actor.concentration = { id: "escape", spell: "guidance", targetId: actor.id, expiresRound: 10, saveModifier: 2 };
+    const { saveCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    dice.push(0.99, 0.35);
+    t.mock.method(Math, "random", () => { assert.ok(dice.length); return dice.shift()!; });
+    assert.equal((await api("POST", "/api/table/combat/actions", { token, body: {
+      kind: "escape-grapple", skill: "acrobatics", turnId: combatTurn(combat).id, useGuidance: true,
+    } })).status, 200);
+    const copy = await restore();
+    const saved = copy.state.combat!;
+    const prompt = saved.pendingReaction!;
+    assert.equal(prompt.kind, "maneuver-inspiration");
+    assert.equal(prompt.roll.natural, 8);
+    assert.equal(prompt.guidanceBonus, 4);
+    assert.equal(saved.combatants[0].concentration, undefined);
+    assert.equal(prompt.attackerId, saved.combatants[0].grapple?.sourceId);
+    const owner = await reclaim(copy, "Ada");
+    dice.push(0.99);
+    assert.equal((await react(owner, prompt.id, { response: "inspire-check" })).status, 200);
+    const after = (await table(owner)).combat!;
+    assert.equal(after.combatants[0].grapple, undefined);
+    assert.equal(after.combatants[0].inspiration, undefined);
+    assert.equal(after.turn?.action, "other");
+    assert.equal(dice.length, 0);
+  });
+
   for (const starter of ["host", "owner"]) it(`restores the ${starter}'s death save before inspiration and advances once`, async (t) => {
     const { host, join, restore, reclaim, react } = await reactionTable();
     const { token, hero } = await join("Rio", "fighter", []);

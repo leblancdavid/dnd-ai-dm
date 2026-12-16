@@ -1357,7 +1357,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 
 async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock",
   setup: (combat: NonNullable<TableState["combat"]>, hero: Character, allies: Character[]) => void, xp = className === "monk" ? 225000 : 300,
-  monster: "ogre" | "bandit" = "ogre", withAlly = false) {
+  monster: "ogre" | "bandit" | "giant_constrictor_snake" = "ogre", withAlly = false) {
   const host = await json<SessionResponse>(await request.post("/api/campaigns", {
     data: { setting: "A mountain temple", tone: "heroic" },
   }));
@@ -1405,6 +1405,28 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   await openTable(page, owner);
   return () => request.get("/api/table", { headers: restoredHeaders }).then((response) => json<TableState>(response));
 }
+
+test("a grapple escape keeps its Acrobatics roll through reload and costs one action", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "paladin", combat => {
+    const actor = combat.combatants.find(candidate => candidate.kind === "pc")!;
+    const snake = combat.combatants.find(candidate => candidate.kind === "monster")!;
+    snake.zoneId = actor.zoneId;
+    actor.conditions.push("grappled");
+    actor.grapple = { sourceId: snake.id, escapeDc: 16, reach: 5, restrains: true, slowsMovement: false };
+    actor.inspiration = { sides: 6, expiresRound: 101 };
+  }, 300, "giant_constrictor_snake");
+  const actions = page.getByRole("form", { name: "Combat actions" });
+  await actions.getByRole("button", { name: "Defense & movement", exact: true }).click();
+  await actions.getByRole("button", { name: "Roll Acrobatics" }).click();
+  await expect(page.getByText(/Acrobatics to escape/)).toBeVisible();
+  const held = (await state()).combat!.pendingReaction;
+  await page.reload();
+  await expect(page.getByText(/Acrobatics to escape/)).toBeVisible();
+  expect((await state()).combat!.pendingReaction).toEqual(held);
+  await page.getByRole("button", { name: "Spend inspiration (d6)" }).click();
+  await expect.poll(async () => (await state()).combat?.turn?.action).toBe("other");
+  expect((await state()).combat!.combatants.find(actor => actor.kind === "pc")!.inspiration).toBeUndefined();
+});
 
 test("a medic can spend inspiration on a saved stabilization check", async ({ page, request }) => {
   const state = await openSavedCombat(page, request, "cleric", (combat, hero, [patient]) => {

@@ -209,7 +209,7 @@ import {
   resolveRetreat,
   resolveSurprisedTurn,
   recoverOnInitiative,
-  resolveManeuver,
+  resolveManeuver, offerManeuverInspiration, validManeuverInspiration, resumeGrappleDefense,
   resolveTurnUndead,
   resolveTurnUnholy, resolveSacredWeapon,
   activatePaladinAura,
@@ -1625,7 +1625,7 @@ function resolveAutomaticTurn(campaignId: string, combat: CombatState) {
     if (!character?.playerId) return false;
     const weapon = characterWeapon(character);
     return !weapon.range && (!weapon.twoHanded || !combat.combatants.some(({ grapple }) => grapple?.sourceId === hero.id));
-  }, heroCombatSave, offerHeroCounterspell, offerHeroDamageReaction);
+  }, heroCombatSave, offerHeroCounterspell, offerHeroDamageReaction, holder => Boolean(getCharacterById(holder.id)?.playerId));
 }
 
 /**
@@ -5398,6 +5398,51 @@ function persistTableDeathSave(campaignId: string, combat: CombatState, spend?: 
   return true;
 }
 
+type ManeuverChoice = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "maneuver-inspiration" }>;
+
+function tableManeuver(campaignId: string, combat: CombatState, hero: Character,
+  attempt: Exclude<ManeuverChoice["attempt"], { kind: "hold-grapple" }>,
+  opponentId: string, useGuidance = false, saved?: { roll: ManeuverChoice["roll"]; inspiration?: ReturnType<typeof rollDice> }) {
+  const actor = currentCombatant(combat)!;
+  const input = { ...attempt, targetId: opponentId, turnId: combatTurn(combat).id, useGuidance };
+  const offer = !saved && offerManeuverInspiration(combat, hero, opponentId, attempt, useGuidance);
+  if (offer) {
+    const message = dmMessage(campaignId, `${actor.name} rolls ${offer.roll.total}. Choose whether to spend Bardic Inspiration.`);
+    message.toolEvents.push({ name: "check_roll", input, result: { roll: offer.roll, guidance: offer.guidance } });
+    return { ok: true as const, state: offer.state, message };
+  }
+  const inspiration = saved?.inspiration;
+  const prefix = inspiration ? `Bardic Inspiration adds ${inspiration.total}. ` : "";
+  if (attempt.kind === "escape-grapple") {
+    const escape = resolveHeroGrappleEscape(combat, actor, hero, attempt.skill, undefined, useGuidance, saved?.roll);
+    if (!escape.ok) return escape;
+    const engulfed = actor.grapple && "engulfed" in actor.grapple && actor.grapple.engulfed;
+    const label = engulfed ? "Engulf" : "grapple";
+    const check = engulfed ? "Strength" : SKILL_LABELS[attempt.skill];
+    const message = dmMessage(campaignId, `${prefix}${actor.name} ${escape.success ? "escapes" : "fails to escape"} ${escape.source.name}'s ${label} (${check} ${escape.check.total}).`);
+    message.toolEvents.push({ name: "escape_grapple", input, result: { check: escape.check, dc: escape.dc,
+      success: escape.success, guidance: escape.guidance, inspiration } });
+    return { ok: true as const, state: escape.state, message };
+  }
+  const maneuver = resolveManeuver(combat, actor, hero, attempt.kind, opponentId, attempt.kind === "shove" ? attempt.zoneId : undefined,
+    undefined, useGuidance, saved?.roll);
+  if (!maneuver.ok) return maneuver;
+  const { target, check, opposition, defenseAbility, success, destination } = maneuver;
+  const description = success
+    ? attempt.kind === "pin" ? `is pinned; ${actor.name} is also restrained until the grapple ends`
+      : attempt.kind === "grapple" ? "is grappled" : destination ? `is pushed to ${destination.name}` : "falls prone"
+    : attempt.kind === "pin" ? "avoids the pin" : attempt.kind === "grapple" ? "avoids the grapple" : "stands firm";
+  const contest = check && opposition ? `: Athletics ${check.total}${target.kind === "pc" ? ` vs ${defenseAbility === "str" ? "Athletics" : "Acrobatics"} ${opposition.total}` : ""}` : "";
+  const message = dmMessage(campaignId, `${prefix}${actor.name} tries to ${attempt.kind} ${target.name}${contest} — ${target.name} ${description}.`);
+  message.toolEvents.push({ name: attempt.kind, input, result: { check, opposition, success, guidance: maneuver.guidance, inspiration } });
+  const hazards = areaHazardMessage(campaignId, maneuver.areaEvents);
+  if (hazards) {
+    message.content += ` ${hazards.content}`;
+    message.toolEvents.push(...hazards.toolEvents);
+  }
+  return { ok: true as const, state: maneuver.state, message };
+}
+
 type InspiredCheck = Extract<NonNullable<CombatState["pendingReaction"]>, { kind: "check-inspiration" }>;
 
 function finishCombatCheck(state: CombatState, skill: InspiredCheck["skill"], roll: InspiredCheck["roll"], patientId?: string) {
@@ -5458,27 +5503,59 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
     broadcastTurn(campaignId);
     return { ok: true, turn: computeTurn(campaignId) };
   }
-  if (pending.kind === "check-inspiration") {
+  if (pending.kind === "check-inspiration" || pending.kind === "maneuver-inspiration") {
+    const attempt = pending.kind === "maneuver-inspiration" ? pending.attempt : pending;
+    if (attempt.kind === "hold-grapple") {
+      const result = (input.response === "inspire-check" || input.response === "pass") &&
+        resumeGrappleDefense(combat, character, input.response === "inspire-check", undefined, next => advanceTableTurn(campaignId, next));
+      if (!result) return reply.code(409).send({ error: "Choose whether to add Bardic Inspiration to the grapple defense." });
+      persistMonsterTurn(campaignId, combat, result);
+      void runAutomaticTurns(campaignId, combatTurn(combat).id);
+      broadcastState(campaignId);
+      broadcastTurn(campaignId);
+      return { ok: true, turn: computeTurn(campaignId) };
+    }
     const actor = currentCombatant(combat);
     if (actor?.id !== character.id || !actor.inspiration || actor.inspiration.expiresRound <= combat.round ||
       (input.response !== "inspire-check" && input.response !== "pass")) {
       return reply.code(409).send({ error: "Choose whether to spend Bardic Inspiration on this check." });
+    }
+    if (pending.kind === "maneuver-inspiration" && !validManeuverInspiration(combat, character, pending)) {
+      return reply.code(409).send({ error: "The maneuver can no longer be resolved." });
     }
     const inspiration = input.response === "inspire-check" ? rollDice(1, actor.inspiration.sides) : undefined;
     const bonus = inspiration?.total ?? 0;
     const next = { ...combat, pendingReaction: undefined, combatants: combat.combatants.map(candidate =>
       inspiration && candidate.id === actor.id ? { ...candidate, inspiration: undefined } : candidate) };
     const roll = { ...pending.roll, modifier: pending.roll.modifier + bonus, total: pending.roll.total + bonus };
-    const check = finishCombatCheck(next, pending.skill, roll, pending.patientId);
-    if (!check) return reply.code(409).send({ error: "The patient is no longer eligible for stabilization." });
-    const message = dmMessage(campaignId, `${bonus ? `Bardic Inspiration adds ${bonus}. ` : ""}${check.summary}`);
-    message.toolEvents.push({ name: check.name, input: pending.patientId ? { ...input, targetId: pending.patientId } : input,
-      result: { ...check.result, inspiration } });
+    let state: CombatState;
+    let message: ChatMessage;
+    if (attempt.kind !== "check-inspiration") {
+      const result = tableManeuver(campaignId, next, character, attempt, pending.attackerId, false, { roll, inspiration });
+      if (!result.ok) return reply.code(409).send({ error: result.error });
+      state = result.state;
+      message = result.message;
+    } else {
+      const check = finishCombatCheck(next, attempt.skill, roll, attempt.patientId);
+      if (!check) return reply.code(409).send({ error: "The patient is no longer eligible for stabilization." });
+      state = check.state;
+      message = dmMessage(campaignId, `${bonus ? `Bardic Inspiration adds ${bonus}. ` : ""}${check.summary}`);
+      message.toolEvents.push({ name: check.name, input: attempt.patientId ? { ...input, targetId: attempt.patientId } : input,
+        result: { ...check.result, inspiration } });
+    }
+    const waiting = pendingCombatReaction(state);
+    const outcome = waiting ? "ongoing" : combatOutcome(state);
+    const messages = [message];
+    if (outcome !== "ongoing") {
+      state = { ...state, active: false };
+      messages.push(combatOutcomeMessage(campaignId, outcome, state));
+    }
     inTransaction(() => {
-      persistCombat(campaignId, check.state);
-      insertCombatMessage(message, combat);
+      persistCombat(campaignId, state);
+      for (const entry of messages) insertCombatMessage(entry, combat, !waiting);
     });
-    publishCombatMessages(campaignId, [message], combat, check.state);
+    publishCombatMessages(campaignId, messages, combat, state, outcome);
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
     broadcastState(campaignId);
     broadcastTurn(campaignId);
     return { ok: true, turn: computeTurn(campaignId) };
@@ -6644,17 +6721,6 @@ app.post("/api/table/combat/actions", async (request, reply) => {
        if (!escaped) return { error: "Escaping requires an active Freedom of Movement spell, a grapple, and 5 feet of movement." };
        persistCombat(campaignId, escaped);
        message = dmMessage(campaignId, `${actor.name} spends 5 feet of movement to escape the grapple with Freedom of Movement.`);
-      } else if (input.kind === "escape-grapple") {
-      const escape = resolveHeroGrappleEscape(combat, actor, character, input.skill, undefined, input.useGuidance);
-      if (!escape.ok) return { error: escape.error };
-      persistCombat(campaignId, escape.state);
-      const engulfed = actor.grapple && "engulfed" in actor.grapple && actor.grapple.engulfed;
-      const label = engulfed ? "Engulf" : "grapple";
-      const check = engulfed ? "Strength" : SKILL_LABELS[input.skill];
-      message = {
-        ...dmMessage(campaignId, `${actor.name} ${escape.success ? "escapes" : "fails to escape"} ${escape.source.name}'s ${label} (${check} ${escape.check.total}).`),
-        toolEvents: [{ name: "escape_grapple", input, result: { check: escape.check, dc: escape.dc, success: escape.success, guidance: escape.guidance } }],
-      };
     } else if (input.kind === "change-grip") {
       if (actor.wildShape) return { error: "Return to your own form to change grip." };
       if (input.twoHanded && combat.combatants.some(({ grapple }) => grapple?.sourceId === actor.id)) {
@@ -6670,30 +6736,18 @@ app.post("/api/table/combat/actions", async (request, reply) => {
       persistCombat(campaignId, { ...released, turn: { ...combatTurn(released), flurryReady: undefined } });
       const target = combat.combatants.find(({ id }) => id === input.targetId);
       message = dmMessage(campaignId, `${actor.name} releases ${target?.name ?? "the grapple"}.`);
-    } else if (input.kind === "shove" || input.kind === "grapple" || input.kind === "pin") {
-      const maneuver = resolveManeuver(combat, actor, character, input.kind, input.targetId, input.kind === "shove" ? input.zoneId : undefined,
-        undefined, input.useGuidance);
-       if (!maneuver.ok) return { error: maneuver.error };
-       const { target, check, opposition, defenseAbility, success, destination } = maneuver;
-       const pending = pendingCombatReaction(maneuver.state);
-       outcome = pending ? "ongoing" : combatOutcome(maneuver.state);
-       outcomeState = outcome === "ongoing" ? maneuver.state : { ...maneuver.state, active: false };
-       narrateAction = !pending;
-       persistCombat(campaignId, outcomeState);
-      const description = success
-        ? input.kind === "pin" ? `is pinned; ${actor.name} is also restrained until the grapple ends`
-          : input.kind === "grapple" ? "is grappled" : destination ? `is pushed to ${destination.name}` : "falls prone"
-        : input.kind === "pin" ? "avoids the pin" : input.kind === "grapple" ? "avoids the grapple" : "stands firm";
-      const contest = check && opposition ? `: Athletics ${check.total}${target.kind === "pc" ? ` vs ${defenseAbility === "str" ? "Athletics" : "Acrobatics"} ${opposition.total}` : ""}` : "";
-       message = {
-         ...dmMessage(campaignId, `${actor.name} tries to ${input.kind} ${target.name}${contest} — ${target.name} ${description}.`),
-         toolEvents: [{ name: input.kind, input, result: { check, opposition, success, guidance: maneuver.guidance } }],
-       };
-       const hazards = areaHazardMessage(campaignId, maneuver.areaEvents);
-       if (hazards) {
-         message.content += ` ${hazards.content}`;
-         message.toolEvents.push(...hazards.toolEvents);
-       }
+    } else if (input.kind === "shove" || input.kind === "grapple" || input.kind === "pin" || input.kind === "escape-grapple") {
+      const attempt = input.kind === "escape-grapple" ? { kind: input.kind, skill: input.skill }
+        : input.kind === "shove" ? { kind: input.kind, zoneId: input.zoneId } : { kind: input.kind };
+      const opponent = input.kind === "escape-grapple" ? actor.grapple?.sourceId : input.targetId;
+      if (!opponent) return { error: "This character is not held by a monster." };
+      const maneuver = tableManeuver(campaignId, combat, character, attempt, opponent, input.useGuidance);
+      if (!maneuver.ok) return { error: maneuver.error };
+      narrateAction = !pendingCombatReaction(maneuver.state);
+      outcome = narrateAction ? combatOutcome(maneuver.state) : "ongoing";
+      outcomeState = outcome === "ongoing" ? maneuver.state : { ...maneuver.state, active: false };
+      persistCombat(campaignId, outcomeState);
+      message = maneuver.message;
     } else if (input.kind === "help") {
       const spent = spendCombatAction(combatTurn(combat));
       if (!spent.ok) return { error: spent.error };

@@ -42,7 +42,8 @@ export default function AttackReactionPanel({
       "enemy-finished-spell": "finished casting a spell.",
       "enemy-finished-attack": "finished a weapon attack.",
     }[automatic]}`;
-  if (reaction.kind === "ray-inspiration" || reaction.kind === "check-inspiration" || reaction.kind === "death-save-inspiration") {
+  if (reaction.kind === "ray-inspiration" || reaction.kind === "check-inspiration" || reaction.kind === "death-save-inspiration" ||
+    reaction.kind === "maneuver-inspiration") {
     const response = reaction.kind === "death-save-inspiration" ? "inspire-save"
       : reaction.kind === "ray-inspiration" ? "inspire-ray" : "inspire-check";
     const ray = reaction.kind === "ray-inspiration" ? reaction.cast : undefined;
@@ -50,6 +51,11 @@ export default function AttackReactionPanel({
     return <section className="combat-actions" aria-label="Bardic Inspiration">
       {reaction.kind === "death-save-inspiration"
         ? <p>Death save: {reaction.roll.total} (natural {reaction.roll.natural}). Add your die? A natural 1 or 20 keeps its special effect.</p>
+        : reaction.kind === "maneuver-inspiration"
+        ? <p>{reaction.attempt.kind === "escape-grapple"
+          ? (combatant?.grapple && "engulfed" in combatant.grapple && combatant.grapple.engulfed ? "Strength"
+            : reaction.attempt.skill === "acrobatics" ? "Acrobatics" : "Athletics") + " to escape"
+          : `Athletics to ${reaction.attempt.kind === "hold-grapple" ? "hold" : reaction.attempt.kind}`} {attackerName}: {reaction.roll.total}. Add your die?</p>
         : reaction.kind === "check-inspiration"
         ? <p>{{ stealth: "Stealth", perception: "Perception", medicine: "Medicine" }[reaction.skill]} roll: {reaction.roll.total}. Add your die before learning the result?</p>
         : <p>{SPELLS[reaction.cast.spell].name}{recipient && ` against ${recipient.name}`}: {reaction.attack.total}.

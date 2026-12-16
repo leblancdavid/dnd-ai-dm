@@ -29,7 +29,7 @@ import {
 import { monsterAttackDamage } from "./difficulty";
 import { initiativeBonusFor, meetsFeatPrerequisite, passiveSkillScore } from "./feats";
 import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, kiRemaining, rageUses, relentlessRageDC, weaponAttacksPerAction } from "./class-features";
-import { controlCheckDisadvantage, controlSaveDisadvantage, curseSpellDamage, diseaseAttackDisadvantage, escapeMaze, resolveControlTurn } from "./combat-control";
+import { controlAllows, controlCheckDisadvantage, controlSaveDisadvantage, curseSpellDamage, diseaseAttackDisadvantage, escapeMaze, resolveControlTurn } from "./combat-control";
 import { partySide, reconcileCombatSummons } from "./summoning";
 import { nimbusSpellAdvantage } from "./paladin";
 import { battlefieldSaves, canDualWield, canUseMartialArts, characterWeapon, weaponForEquipment } from "./character";
@@ -679,9 +679,8 @@ function monsterManeuverCheck(state: CombatState, target: Combatant, rng: Rng) {
   return { ability, roll: rollD20(Math.max(strength, dexterity), combatCheckMode(target, ability, false, false, state), rng, undefined, hasHalflingLuck(target.lineage)) };
 }
 
-export function resolveManeuver(
+function prepareManeuver(
   state: CombatState, actor: Combatant, character: Character, kind: "grapple" | "shove" | "pin", targetId: string, zoneId?: string,
-  rng: Rng = defaultRng, useGuidance = false,
 ) {
   const grappler = character.feats?.includes("grappler") && meetsFeatPrerequisite(character, "grappler");
   const target = kind === "pin" ? nearbyEnemies(state, actor).find((enemy) =>
@@ -697,15 +696,33 @@ export function resolveManeuver(
   if (kind === "shove" && !zoneId && monsterStats(target)?.conditionImmunities?.includes("prone")) {
     return { ok: false as const, error: "That creature is immune to being knocked prone." };
   }
-  const spent = kind === "pin" ? spendCombatAction(combatTurn(state))
-    : spendWeaponAttack({ ...combatTurn(state), hasted: undefined }, character);
+  const turn = combatTurn(state);
+  const spent = kind === "pin" ? spendCombatAction(turn)
+    : spendWeaponAttack({ ...turn, hasted: undefined }, character);
   if (!spent.ok) return spent;
   const incapacitated = combatConditions(target).some((condition) => incapacitatingConditions.has(condition));
-  const athletics = skillCheckModifier(character, "athletics", actor);
-  const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && !incapacitated, rng);
-  const minimumFace = reliableTalentMinimum(character, "athletics");
+  return { ok: true as const, target, destination, grappler, incapacitated, turn: { ...spent.turn, hasted: turn.hasted },
+    modifier: skillCheckModifier(character, "athletics", actor), mode: combatCheckMode(actor, "str", false, false, state),
+    minimumFace: reliableTalentMinimum(character, "athletics") };
+}
+
+type ManeuverPrompt = Extract<PendingCombatReaction, { kind: "maneuver-inspiration" }>;
+type PhysicalRoll = { modifier: number; mode: RollMode; minimumFace?: number };
+
+function rollPhysicalCheck(actor: Combatant, prepared: PhysicalRoll, bonus: number, rng: Rng) {
+  return rollD20(prepared.modifier + bonus, prepared.mode, rng, prepared.minimumFace, hasHalflingLuck(actor.lineage));
+}
+
+export function resolveManeuver(
+  state: CombatState, actor: Combatant, character: Character, kind: "grapple" | "shove" | "pin", targetId: string, zoneId?: string,
+  rng: Rng = defaultRng, useGuidance = false, savedRoll?: D20Result,
+) {
+  const prepared = prepareManeuver(state, actor, character, kind, targetId, zoneId);
+  if (!prepared.ok) return prepared;
+  const { target, destination, grappler, incapacitated, modifier: athletics, minimumFace } = prepared;
+  const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && !incapacitated && !savedRoll, rng);
   const check = incapacitated ? null : physicalCheckResult(actor, "str",
-    rollD20(athletics + (guidance.roll?.total ?? 0), combatCheckMode(actor, "str", false, false, state), rng, minimumFace, hasHalflingLuck(actor.lineage)));
+    savedRoll ?? rollPhysicalCheck(actor, prepared, guidance.roll?.total ?? 0, rng));
   const defense = incapacitated ? null : monsterManeuverCheck(state, target, rng);
   const success = incapacitated || Boolean(check && defense && check.total > defense.roll.total);
   let affected = target;
@@ -724,7 +741,7 @@ export function resolveManeuver(
   }
   const next = updateHiding(updateGrapples({
     ...guidance.state,
-    turn: { ...spent.turn, attackedHostile: true },
+    turn: { ...prepared.turn, attackedHostile: true },
     combatants: guidance.state.combatants.map((candidate) => candidate.id === target.id ? affected
       : candidate.id === actor.id ? breakSanctuary(breakInvisibility(revealCombatant(candidate))) : candidate),
   }));
@@ -794,29 +811,78 @@ export function escapeWithFreedom(state: CombatState, actor: Combatant): CombatS
     combatants: state.combatants.map((candidate) => candidate.id === actor.id ? freed : candidate) };
 }
 
-export function resolveHeroGrappleEscape(
-  state: CombatState, actor: Combatant, character: Character, skill: "acrobatics" | "athletics", rng: Rng = defaultRng,
-  useGuidance = false,
-) {
+function prepareEscape(state: CombatState, actor: Combatant, character: Character, skill: "acrobatics" | "athletics") {
   const grapple = actor.grapple;
   const source = grapple && state.combatants.find(({ id }) => id === grapple.sourceId);
   if (!source || !grapple || !("escapeDc" in grapple)) return { ok: false as const, error: "This character is not held by a monster." };
   if (grapple.engulfed && skill !== "athletics") return { ok: false as const, error: "Escaping Engulf requires a Strength check." };
   const spent = spendCombatAction(combatTurn(state));
   if (!spent.ok) return spent;
-  const ability = skill === "athletics" ? "str" : "dex";
-  const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance, rng);
+  const ability: Ability = skill === "athletics" ? "str" : "dex";
   const mode = combatCheckMode(actor, ability, false, grapple.escapeDisadvantage, state);
   const modifier = grapple.engulfed ? (wildShapeAbilityModifier(actor, "str") ?? abilityModifier(character.abilities.str)) +
      untrainedCheckBonus(character, "str") - (character.supplies?.resurrectionPenalty ?? 0)
     : skillCheckModifier(character, skill, actor);
-  const check = physicalCheckResult(actor, ability, rollD20(modifier + (guidance.roll?.total ?? 0), mode, rng,
-    grapple.engulfed ? undefined : reliableTalentMinimum(character, skill), hasHalflingLuck(actor.lineage)));
+  return { ok: true as const, ability, grapple, source, modifier, mode, turn: spent.turn,
+    minimumFace: grapple.engulfed ? undefined : reliableTalentMinimum(character, skill) };
+}
+
+export function resolveHeroGrappleEscape(
+  state: CombatState, actor: Combatant, character: Character, skill: "acrobatics" | "athletics", rng: Rng = defaultRng,
+  useGuidance = false, savedRoll?: D20Result,
+) {
+  const prepared = prepareEscape(state, actor, character, skill);
+  if (!prepared.ok) return prepared;
+  const { ability, grapple, source } = prepared;
+  const guidance = spendRollCantrip(state, actor.id, "guidance", useGuidance && !savedRoll, rng);
+  const check = physicalCheckResult(actor, ability, savedRoll ?? rollPhysicalCheck(actor, prepared, guidance.roll?.total ?? 0, rng));
   const success = check.total >= grapple.escapeDc;
   const next = success ? releaseGrapple(guidance.state, source, actor.id) ?? guidance.state : guidance.state;
   const escapeZone = success && grapple.engulfed ? engulfEscapeZone(next, actor) : undefined;
   const escaped = escapeZone ? updateHiding(updateGrapples(placeCombatant(next, actor, escapeZone))) : next;
-  return { ok: true as const, state: { ...escaped, turn: spent.turn }, source, check, dc: grapple.escapeDc, success, guidance: guidance.roll };
+  return { ok: true as const, state: { ...escaped, turn: prepared.turn }, source, check, dc: grapple.escapeDc, success, guidance: guidance.roll };
+}
+
+type HeroManeuver = Exclude<ManeuverPrompt["attempt"], { kind: "hold-grapple" }>;
+
+function physicalContest(state: CombatState, hero: Character, opponentId: string, attempt: HeroManeuver) {
+  const actor = currentCombatant(state);
+  if (!state.active || actor?.id !== hero.id || !canTakeCombatAction(actor) || !controlAllows(state, attempt.kind, opponentId) ||
+    !actor.inspiration || actor.inspiration.expiresRound <= state.round) return null;
+  if (attempt.kind === "escape-grapple") {
+    const escape = prepareEscape(state, actor, hero, attempt.skill);
+    return escape.ok && escape.source.id === opponentId ? { actor, prepared: escape } : null;
+  }
+  const maneuver = prepareManeuver(state, actor, hero, attempt.kind, opponentId, attempt.kind === "shove" ? attempt.zoneId : undefined);
+  return maneuver.ok && !maneuver.incapacitated ? { actor, prepared: maneuver } : null;
+}
+
+// Like a pending weapon hit, the locked turn pays its attack/action on completion.
+// Guidance is consumed with the d20; the opposition and movement wait for the choice.
+export function offerManeuverInspiration(state: CombatState, hero: Character, opponentId: string,
+  attempt: HeroManeuver, useGuidance = false, rng: Rng = defaultRng) {
+  if (pendingCombatReaction(state)) return null;
+  const contest = physicalContest(state, hero, opponentId, attempt);
+  if (!contest) return null;
+  const guidance = spendRollCantrip(state, hero.id, "guidance", useGuidance, rng);
+  const roll = rollPhysicalCheck(contest.actor, contest.prepared, guidance.roll?.total ?? 0, rng);
+  const pendingReaction: ManeuverPrompt = { kind: "maneuver-inspiration", id: randomId(), targetId: hero.id,
+    attackerId: opponentId, attempt, roll, guidanceBonus: guidance.roll?.total };
+  return { state: { ...guidance.state, pendingReaction }, roll, guidance: guidance.roll };
+}
+
+export function validManeuverInspiration(state: CombatState, hero: Character, prompt: ManeuverPrompt) {
+  const { roll, attempt, attackerId, guidanceBonus } = prompt;
+  const contest = attempt.kind === "hold-grapple"
+    ? !guidanceBonus && holderContest(state, hero.id, attackerId)
+    : physicalContest(state, hero, attackerId, attempt);
+  if (!contest || prompt.targetId !== hero.id || (guidanceBonus && rollCantripSource(state, hero.id, "guidance"))) return false;
+  const { prepared } = contest;
+  const face = Math.max(roll.natural, prepared.minimumFace ?? 1);
+  return roll.modifier === prepared.modifier + (guidanceBonus ?? 0) && roll.total === face + roll.modifier &&
+    (roll.effectiveFace ?? roll.natural) === face && roll.mode === prepared.mode &&
+    (roll.mode === "normal" ? roll.discarded === null : roll.discarded !== null &&
+      (roll.mode === "advantage" ? roll.natural >= roll.discarded : roll.natural <= roll.discarded));
 }
 
 export function resolveEntangleEscape(state: CombatState, actor: Combatant, modifier: number, rng: Rng = defaultRng,
@@ -1826,7 +1892,7 @@ export interface MonsterTurnResult {
     killed?: boolean;
     disintegrated?: boolean;
   };
-  escape?: { monsterId: string; check: D20Result; opposition: D20Result; success: boolean };
+  escape?: { monsterId: string; check: D20Result; opposition: D20Result; success: boolean; inspiration?: Roll };
   recharge?: { monsterId: string; ability: string; roll: ReturnType<typeof rollExpression>; recharged: boolean };
   breath?: {
     monsterId: string;
@@ -4699,6 +4765,44 @@ function useMonsterTeleport(state: CombatState, monster: Combatant, destination:
 }
 
 /** Resolve one step, saving progress if the monster has another attack or a hero can react. */
+function holderContest(state: CombatState, holderId: string, monsterId: string) {
+  const current = currentCombatant(state);
+  const actor = state.combatants.find(candidate => candidate.id === holderId);
+  const grapple = current?.grapple;
+  if (!state.active || current?.id !== monsterId || current.kind !== "monster" || !canTakeCombatAction(current) ||
+    !grapple || !("athletics" in grapple) || !actor || grapple.sourceId !== actor.id || !canConcentrate(actor) ||
+    !actor.inspiration || actor.inspiration.expiresRound <= state.round) return null;
+  return { actor, current, prepared: { modifier: grapple.athletics, mode: combatCheckMode(actor, "str", false, false, state),
+    minimumFace: grapple.reliableTalent ? 10 : undefined } };
+}
+
+function finishMonsterEscape(state: CombatState, current: Combatant, holder: Combatant, check: D20Result, roll: D20Result,
+  advance: (next: CombatState) => TurnAdvanceResult, inspiration?: Roll): MonsterTurnResult {
+  const opposition = physicalCheckResult(holder, "str", roll);
+  const success = check.total > opposition.total;
+  const escaped = success ? releaseGrapple(state, holder, current.id) ?? state : state;
+  return {
+    ...advance(escaped), action: null,
+    escape: { monsterId: current.id, check, opposition, success, inspiration },
+    log: `${inspiration ? `Bardic Inspiration adds ${inspiration.total}. ` : ""}${current.name} ${success ? "escapes" : "fails to escape"} ${holder.name}’s grapple (${check.total} vs Athletics ${opposition.total}).`,
+  };
+}
+
+export function resumeGrappleDefense(state: CombatState, hero: Character, spend: boolean, rng: Rng = defaultRng,
+  advance = (next: CombatState) => advanceTurn(next, rng)) {
+  const prompt = state.pendingReaction;
+  if (prompt?.kind !== "maneuver-inspiration" || prompt.attempt.kind !== "hold-grapple" ||
+    !validManeuverInspiration(state, hero, prompt)) return null;
+  const contest = holderContest(state, hero.id, prompt.attackerId)!;
+  const { actor, current } = contest;
+  const inspiration = spend ? rollDice(1, actor.inspiration!.sides, 0, rng) : undefined;
+  const bonus = inspiration?.total ?? 0;
+  const next = { ...state, pendingReaction: undefined, combatants: state.combatants.map(candidate =>
+    spend && candidate.id === hero.id ? { ...candidate, inspiration: undefined } : candidate) };
+  return finishMonsterEscape(next, current, actor, monsterManeuverCheck(next, current, rng).roll,
+    { ...prompt.roll, modifier: prompt.roll.modifier + bonus, total: prompt.roll.total + bonus }, advance, inspiration);
+}
+
 export function resolveMonsterTurn(
   state: CombatState,
   rng: Rng = defaultRng,
@@ -4708,6 +4812,7 @@ export function resolveMonsterTurn(
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
    offerSpellReaction?: CounterspellOffer,
    offerDamage?: DamageReactionOffer,
+   offerGrappleDefense?: (holder: Combatant) => boolean,
 ): MonsterTurnResult | null {
   if (!state.active || pendingCombatReaction(state)) return null;
   const current = currentCombatant(state);
@@ -4749,7 +4854,7 @@ export function resolveMonsterTurn(
    const upright = restriction?.kind === "command" && restriction.word !== "approach" && restriction.word !== "flee" ||
      (restriction?.kind === "confusion" && restriction.roll < 9) ? undefined : standUp(state, current);
   if (upright) {
-      const result = resolveMonsterTurn(upright, rng, offerReaction, difficulty, offerOpportunity, heroSaveModifier, offerSpellReaction, offerDamage);
+      const result = resolveMonsterTurn(upright, rng, offerReaction, difficulty, offerOpportunity, heroSaveModifier, offerSpellReaction, offerDamage, offerGrappleDefense);
     if (result) return { ...result, log: `${current.name} stands up.${result.log ? ` ${result.log}` : ""}` };
   }
 
@@ -4856,17 +4961,17 @@ export function resolveMonsterTurn(
 
   const holder = current.grapple && state.combatants.find(({ id }) => id === current.grapple?.sourceId);
   if (current.grapple && "athletics" in current.grapple && holder && canConcentrate(holder)) {
+    const contest = holderContest(state, holder.id, current.id);
+    if (contest && offerGrappleDefense?.(holder)) {
+      const roll = rollPhysicalCheck(holder, contest.prepared, 0, rng);
+      return { action: null, outcome: "ongoing", state: { ...state, pendingReaction: {
+        kind: "maneuver-inspiration", attempt: { kind: "hold-grapple" }, id: randomId(), attackerId: current.id, targetId: holder.id, roll,
+      } }, log: `${holder.name} rolls Athletics ${roll.total} to hold ${current.name}. Choose whether to spend Bardic Inspiration.` };
+    }
     const { roll: check } = monsterManeuverCheck(state, current, rng);
-    const opposition = physicalCheckResult(holder, "str", rollD20(current.grapple.athletics, combatCheckMode(holder, "str", false, false, state), rng,
-      current.grapple.reliableTalent ? 10 : undefined, hasHalflingLuck(holder.lineage)));
-    const success = check.total > opposition.total;
-    const escaped = success ? releaseGrapple(state, holder, current.id) ?? state : state;
-    return {
-      ...advance(escaped),
-      action: null,
-      escape: { monsterId: current.id, check, opposition, success },
-      log: `${current.name} ${success ? "escapes" : "fails to escape"} ${holder.name}’s grapple (${check.total} vs Athletics ${opposition.total}).`,
-    };
+    const roll = rollD20(current.grapple.athletics, combatCheckMode(holder, "str", false, false, state), rng,
+      current.grapple.reliableTalent ? 10 : undefined, hasHalflingLuck(holder.lineage));
+    return finishMonsterEscape(state, current, holder, check, roll, advance);
   }
   if (current.turnedUndead) return resolveTurnedUndeadTurn(state, current, rng, advance, offerOpportunity);
 
@@ -4901,7 +5006,7 @@ export function resolveMonsterTurn(
       ...state, turn: { ...combatTurn(state), bonusActionUsed: true },
       combatants: state.combatants.map((actor) => actor.id === current.id ? { ...actor, ignited: true } : actor),
     };
-      const result = resolveMonsterTurn(ignited, rng, offerReaction, difficulty, offerOpportunity, heroSaveModifier, offerSpellReaction, offerDamage);
+      const result = resolveMonsterTurn(ignited, rng, offerReaction, difficulty, offerOpportunity, heroSaveModifier, offerSpellReaction, offerDamage, offerGrappleDefense);
     return result && { ...result, log: `${current.name} ignites, shedding bright light for 10 feet. ${result.log ?? ""}`.trim() };
   }
   if (stats.bloodDrain && current.bloodDrain) {

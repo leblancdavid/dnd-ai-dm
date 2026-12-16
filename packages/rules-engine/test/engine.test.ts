@@ -111,7 +111,7 @@ import {
   spendHasteAction,
   venomSleepTargets,
   wakeCreature,
-  resolveManeuver,
+  resolveManeuver, offerManeuverInspiration, validManeuverInspiration,
   resolveShieldReaction,
   resolveAttackReaction, missileTargets, offerAttackReaction, canCatchMissile,
   offerDamageReactions,
@@ -5593,6 +5593,31 @@ describe("player combat maneuvers", () => {
   const encounter: CombatState = {
     active: true, round: 1, turnIndex: 0, layout: encounterLayout("close-quarters"), combatants: [actor, target],
   };
+
+  it("pauses only contested maneuvers, applies the Strength floor after inspiration and preserves the pin budget", () => {
+    const hero: Character = { ...fighter, abilities: { ...fighter.abilities, str: 16 }, feats: ["grappler"] };
+    const inspired: Combatant = { ...actor, strengthCheckFloor: 16, inspiration: { sides: 8, expiresRound: 101 } };
+    const state = { ...encounter, combatants: [inspired, target] };
+    const held = offerManeuverInspiration(state, hero, target.id, { kind: "grapple" }, false, seq(0))!;
+    expect(held.roll.total).toBeLessThan(16);
+    expect(validManeuverInspiration(held.state, hero, held.state.pendingReaction)).toBe(true);
+    expect(validManeuverInspiration(held.state, hero, { ...held.state.pendingReaction, attempt: { kind: "pin" } })).toBe(false);
+    const roll = { ...held.roll, total: held.roll.total + 2, modifier: held.roll.modifier + 2 };
+    const grapple = resolveManeuver(state, inspired, hero, "grapple", target.id, undefined, seq(0), false, roll);
+    if (!grapple.ok) throw Error(grapple.error);
+    expect(grapple.check).toMatchObject({ natural: 1, total: 16, rolledTotal: roll.total });
+    expect(grapple.success).toBe(true);
+    expect(offerManeuverInspiration(grapple.state, hero, target.id, { kind: "pin" })).toBeNull();
+    const fresh = { ...state, combatants: grapple.state.combatants };
+    const pin = offerManeuverInspiration(fresh, hero, target.id, { kind: "pin" }, false, seq(0.95))!;
+    expect(validManeuverInspiration(pin.state, hero, pin.state.pendingReaction)).toBe(true);
+    expect(resolveManeuver(fresh, inspired, hero, "pin", target.id, undefined, seq(0), false, pin.roll))
+      .toMatchObject({ success: true, state: { turn: { action: "other" } } });
+    const helpless = { ...state, combatants: [inspired, { ...target, conditions: ["stunned"] }] };
+    expect(offerManeuverInspiration(helpless, hero, target.id, { kind: "shove" })).toBeNull();
+    expect(resolveManeuver(helpless, inspired, hero, "shove", target.id, undefined, () => { throw Error("No contest"); }))
+      .toMatchObject({ success: true, check: null });
+  });
 
   it("spends one attack each on a push and a knockdown, including Extra Attack", () => {
     const pushed = resolveManeuver(encounter, actor, fighter, "shove", target.id, "enemy", seq(0.99, 0));

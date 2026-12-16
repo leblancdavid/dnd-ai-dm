@@ -823,7 +823,7 @@ export default function TableView({ session, onLeave }: Props) {
     rollCantripSource(combat, pendingReaction.targetId, "resistance"));
   const ownsReaction = reactionTarget?.playerId === state.me.id;
    const choosingInspiration = pendingReaction?.kind === "ray-inspiration" || pendingReaction?.kind === "check-inspiration" ||
-     pendingReaction?.kind === "death-save-inspiration";
+     pendingReaction?.kind === "death-save-inspiration" || pendingReaction?.kind === "maneuver-inspiration";
    const reactionTitle = pendingReaction?.kind === "save" ? "Saving throw"
      : choosingInspiration ? "Spend Bardic Inspiration?"
      : pendingReaction?.kind === "cleansing-touch" ? "Cleansing Touch"
