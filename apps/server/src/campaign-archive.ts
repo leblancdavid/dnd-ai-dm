@@ -1040,9 +1040,11 @@ function hasValidLinks(archive: Archive): boolean {
       const caster = charactersById.get(sourceId);
       if (!hero?.playerId || !caster || !pendingPlayerBurst(combat, reaction, hero, caster)) return false;
       const known = characterSpells(caster);
-      const paid = (slotLevel === 0 ? (combat.turn?.surgeAction ?? combat.turn?.action) === "cantrip"
+      if (reaction.playerBurst.kind === "focus" && reaction.playerBurst.rays &&
+        !validPendingRays(combat, reaction.playerBurst.rays, sourceId, caster)) return false;
+      const paid = (slotLevel === 0 ? reaction.playerBurst.readied || (combat.turn?.surgeAction ?? combat.turn?.action) === "cantrip"
         : caster.slotsUsed[slotLevel - 1]) && known.some(s => s.key === spell);
-      const wished = slotLevel === SPELLS[spell].level && caster.slotsUsed[8] &&
+      const wished = !reaction.playerBurst.readied && slotLevel === SPELLS[spell].level && caster.slotsUsed[8] &&
         known.some(s => s.key === "wish") && wishCanDuplicate(SPELLS[spell]);
       const arcanum = slotLevel === SPELLS[spell].level && mysticArcanumStatus(caster, SPELLS[spell]) === "spent";
       if (!paid && !wished && !arcanum) return false;
@@ -1701,7 +1703,11 @@ export function importCampaign(input: unknown) {
              danceConcentrationId: concentrationIds.get(archive.combat.pendingReaction.danceConcentrationId)!,
            }),
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.playerBurst && {
-              playerBurst: archive.combat.pendingReaction.playerBurst.kind !== "focus"
+              playerBurst: archive.combat.pendingReaction.playerBurst.kind === "direct"
+                ? { ...archive.combat.pendingReaction.playerBurst,
+                  sourceId: combatantIds.get(archive.combat.pendingReaction.playerBurst.sourceId)!,
+                  targetId: combatantIds.get(archive.combat.pendingReaction.playerBurst.targetId)! }
+                : archive.combat.pendingReaction.playerBurst.kind !== "focus"
                 ? { ...archive.combat.pendingReaction.playerBurst,
                   ...(archive.combat.pendingReaction.playerBurst.kind === "group" && {
                     selected: remapCombatantIds(archive.combat.pendingReaction.playerBurst.selected)! }),
@@ -1709,7 +1715,8 @@ export function importCampaign(input: unknown) {
                  targets: remapCombatantIds(archive.combat.pendingReaction.playerBurst.targets)! }
                : { ...archive.combat.pendingReaction.playerBurst,
                  sourceId: combatantIds.get(archive.combat.pendingReaction.playerBurst.sourceId)!,
-                 concentrationId: concentrationIds.get(archive.combat.pendingReaction.playerBurst.concentrationId)!,
+                  concentrationId: concentrationIds.get(archive.combat.pendingReaction.playerBurst.concentrationId)!,
+                  rays: remapRays(archive.combat.pendingReaction.playerBurst.rays),
                  hits: archive.combat.pendingReaction.playerBurst.hits.map(hit => ({ ...hit, targetId: combatantIds.get(hit.targetId)! })) },
            }),
            ...(archive.combat.pendingReaction.kind === "save" && archive.combat.pendingReaction.hazard && {

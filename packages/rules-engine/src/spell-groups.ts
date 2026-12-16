@@ -161,14 +161,24 @@ export function resolveSpellRays(
     }
     const attack = resolveRolledAttack(rolled, combatArmorClass(next, target, source), damage, rng,
       conditionCriticalOnHit(target, distance ?? Infinity));
+    const deferFocus = target.kind === "pc" && offerDamage?.findHero;
     const hit = resolveCombatDamage(consumeAttackAdvantages(next, source, target), attack.damage?.total ?? 0, attack.critical, rng, spell.damageType, next,
-      false, attack.hit ? curseSpellDamage(target, source.id, attack.critical, rng) : undefined, false, defended?.uncannyDodge);
+      false, attack.hit ? curseSpellDamage(target, source.id, attack.critical, rng) : undefined, false, defended?.uncannyDodge,
+      deferFocus ? "defer" : undefined);
     const summary = `${target.name}: ${attack.attack.total}${target.kind === "pc" ? ` vs AC ${attack.targetAc}` : ""} — ${attack.hit
       ? `${attack.critical ? "critical hit" : "hit"} for ${hit.damage} damage` : "miss"}.${describeDamageEffects(target.name, hit, target.kind === "monster")}`;
     targets.push({ ...result, hp: hit.target.hp, attack, damage: hit.damage, concentration: hit.concentration,
       fortitude: hit.fortitude, absorbed: hit.absorbed, summary });
     next = reconcileSpellConditions({ ...next, combatants: next.combatants.map((actor) => actor.id === source.id
       ? clearMockery(revealCombatant(consumeTrueStrike(next, actor, target))) : actor.id === id ? hit.target : actor) });
+    if (deferFocus && hit.damage > 0 && hit.target.concentration) {
+      const focus = checkGroupFocus(next, [{ targetId: id, damage: hit.damage }], 0, rng, deferFocus, source.id,
+        { sourceId: source.id, spell: cast.spell, slotLevel: cast.slotLevel, readied: cast.readied,
+          rays: { ...cast, targetIds: cast.targetIds.slice(index) } });
+      next = focus.state;
+      if (focus.log) targets[targets.length - 1].summary += ` ${focus.log}`;
+      if (pendingCombatReaction(next)) break;
+    }
     const remaining = cast.targetIds.slice(index + 1);
     next = offerDamage?.(next, source.id, [{ targetId: id, damage: hit.damage }], remaining.length
       ? { kind: "spell-rays", cast: { ...cast, targetIds: remaining } } : undefined) ?? next;
@@ -224,11 +234,11 @@ export function resolveSpellGroup(
   if (!selectedIds.length) return { ok: true as const, state, damageRoll: null, healing: null, targets: stopped };
   const primaryId = targetIds[0];
   targetIds = selectedIds;
-  const interactive = !readied && findHero && state.combatants.some(t => t.kind === "pc" && targetIds.includes(t.id));
+  const interactive = findHero && state.combatants.some(t => t.kind === "pc" && targetIds.includes(t.id));
   const focusAfter = (next: CombatState, targets: TargetResult[]) => {
     if (!interactive) return next;
     const focus = checkGroupFocus(next, heroDamageHits(next, targets), 0, rng, findHero, caster.id,
-      { sourceId: caster.id, spell: spell.key, slotLevel });
+      { sourceId: caster.id, spell: spell.key, slotLevel, readied });
     if (focus.log && targets.length) targets[targets.length - 1].summary += ` ${focus.log}`;
     return focus.state;
   };
@@ -347,7 +357,7 @@ export function resolveSpellGroup(
   let completed: GroupCast["completed"] | undefined;
   if (interactive && damageRoll && dc !== null && (spell.key === "chain_lightning" || spell.key === "acid_splash")) {
     const step: GroupCast = saved ?? { kind: "group", spell: spell.key, sourceId: caster.id, slotLevel,
-      selected, targets: targetIds, dice: damageRoll.rolls, completed: [] };
+      selected, targets: targetIds, dice: damageRoll.rolls, completed: [], readied };
     const saves = collectAreaSaves(state, step, rng, findHero, target =>
       groupDamageCheck(state, source, target, spell, primaryId, dc, saveModifier(target, spell.saveAbility!)));
     if (saves.waiting) return { ok: true as const, state: saves.waiting.state, targets: stopped, damageRoll: null, healing: null };

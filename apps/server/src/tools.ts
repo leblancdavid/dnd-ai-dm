@@ -181,7 +181,7 @@ import {
   sizeChangedWeaponDamage,
   revealCombatant,
   resolveRolledAttack,
-  resolvePlayerBurst,
+  resolvePlayerBurst, directDamageSpell, resolveDirectPlayerSave, checkGroupFocus, heroDamageHits,
   resolveBattlefieldSpell,
   resolveSustainedSpell,
   clearContactMadness,
@@ -512,7 +512,7 @@ export function buildTools(
   /** Applies damage to a combatant in combat, or a hero outside it. */
   const applyTargetDamage = (
     targetId: string, amount: number, critical = false, damageType?: DamageType,
-     impact?: { afterDamage?: (target: Combatant) => Combatant; disintegrates?: boolean; harm?: boolean; spellSourceId?: string; uncannyDodge?: boolean },
+     impact?: { afterDamage?: (target: Combatant) => Combatant; disintegrates?: boolean; harm?: boolean; spellSourceId?: string; uncannyDodge?: boolean; deferFocus?: boolean },
   ): TargetState | null => {
     const combat = ctx.combat;
     if (combat?.active) {
@@ -523,7 +523,7 @@ export function buildTools(
       const { target: damaged, ...effects } = impact?.harm === undefined
          ? resolveCombatDamage(target, amount, critical, ctx.rng, damageType, combat, undefined,
             amount > 0 && impact?.spellSourceId ? curseSpellDamage(target, impact.spellSourceId, critical, ctx.rng ?? Math.random) : undefined,
-            false, impact?.uncannyDodge)
+            false, impact?.uncannyDodge, impact?.deferFocus ? "defer" : undefined)
         : resolveHarm(combat, target, amount, impact.harm, ctx.rng);
       const disintegrated = Boolean(impact?.disintegrates && target.hp > 0 && damaged.hp === 0);
       const wounded = disintegrated ? killCombatant(damaged) : impact?.afterDamage?.(damaged) ?? damaged;
@@ -2163,7 +2163,9 @@ export function buildTools(
          }
 
           const damageHits: { targetId: string; damage?: number }[] = [];
-         const damageTarget = (...args: Parameters<typeof applyTargetDamage>) => {
+          const attackFocus = spell.resolution === "attack" && directDamageSpell(spell);
+          const damageTarget = (...args: Parameters<typeof applyTargetDamage>) => {
+            if (attackFocus) args[4] = { ...args[4], deferFocus: true };
            const hit = applyTargetDamage(...args);
            if (hit && combat) damageHits.push({ targetId: args[0], damage: hit.damage });
            return hit;
@@ -2203,7 +2205,13 @@ export function buildTools(
              }
               const shouldAdvance = currentCombatant(visible)?.hp === 0 &&
                 (!released || (combat && (currentCombatant(combat)?.hp ?? 0) > 0));
-             const reconciled = reconcileSpellConditions(combat ? darkOnesBlessing(combat, visible, character) : visible);
+             let reconciled = reconcileSpellConditions(combat ? darkOnesBlessing(combat, visible, character) : visible);
+             if (attackFocus && damageHits.length) {
+               const focus = checkGroupFocus(reconciled, heroDamageHits(reconciled, damageHits), 0, ctx.rng ?? defaultRng,
+                 findCharacter, character.id, { sourceId: character.id, spell: spell.key, slotLevel: castLevel, readied: released });
+               reconciled = focus.state;
+               if (focus.log) summary += ` ${focus.log}`;
+             }
              const offered = reconciled.pendingReaction?.kind === "save" && reconciled.pendingReaction.playerBurst
                ? reconciled : offerDamage(reconciled, character.id, damageHits,
                shouldAdvance ? { kind: "advance" } : undefined);
@@ -2981,6 +2989,15 @@ export function buildTools(
           const damage = spellDamageRoll(spell, caster.level, castLevel, blightsPlant ? () => 1 - Number.EPSILON : ctx.rng);
           if (dc === null || !ability || !damage) {
             return fail(`Could not resolve the saving throw for ${spell.name}.`);
+          }
+          if (combat && defender?.kind === "pc" && directDamageSpell(spell)) {
+            const result = resolveDirectPlayerSave(combat, caster, defender, spell, castLevel, damage, saveModifierFor, findCharacter, ctx.rng, released);
+            const details = { spell: spell.key, slotLevel: slotUsed, targetId: defender.id };
+            if (result.waiting) return finish(`${caster.name} casts ${spell.name}. ${defender.name} must save.${slotNote}`,
+              details, result.waiting);
+            damageHits.push(...result.hits);
+            return finish(`${caster.name} casts ${spell.name}. ${result.summary}${slotNote}`,
+              { ...details, ...result.details }, result.state);
           }
            const attacker = spellcaster;
           const cover = combat && attacker && defender && ability === "dex" && spell.key !== "sacred_flame"

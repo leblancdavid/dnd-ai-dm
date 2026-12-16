@@ -829,6 +829,7 @@ const FocusHitsSchema = z.array(z.object({ targetId: PendingShieldReactionSchema
 const PlayerBurstSchema = z.object({
   sourceId: PendingShieldReactionSchema.shape.attackerId, spell: SpellKeySchema,
   slotLevel: z.number().int().min(0).max(9),
+  readied: z.literal(true).optional(),
 });
 export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   CleansingTouchChoiceSchema.extend({ id: PendingShieldReactionSchema.shape.id, attackerId: PendingShieldReactionSchema.shape.attackerId }),
@@ -902,6 +903,8 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
     ]).optional(),
     fallFocus: z.object({ concentrationId: z.string().min(1).max(200), hits: FocusHitsSchema }).optional(),
     playerBurst: z.discriminatedUnion("kind", [
+      PlayerBurstSchema.extend({ kind: z.literal("direct"), targetId: PendingShieldReactionSchema.shape.targetId,
+        dice: z.array(z.number().int().positive()).max(100) }),
       PlayerBurstSchema.extend({ kind: z.literal("group"), spell: z.enum(["chain_lightning", "acid_splash"]),
         selected: z.array(PendingShieldReactionSchema.shape.targetId).max(7),
         targets: z.array(PendingShieldReactionSchema.shape.targetId).max(7),
@@ -912,7 +915,8 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
         dice: z.array(z.array(z.number().int().positive()).max(100)).max(2),
         targets: z.array(PendingShieldReactionSchema.shape.targetId).max(200),
         completed: z.array(AttackD20Schema.nullable()).max(200) }),
-      PlayerBurstSchema.extend({ kind: z.literal("focus"), concentrationId: z.string().min(1).max(200), hits: FocusHitsSchema }),
+      PlayerBurstSchema.extend({ kind: z.literal("focus"), concentrationId: z.string().min(1).max(200), hits: FocusHitsSchema,
+        rays: SpellRaysSchema.optional() }),
     ]).optional(),
     hazard: z.object({
       phase: z.discriminatedUnion("trigger", [

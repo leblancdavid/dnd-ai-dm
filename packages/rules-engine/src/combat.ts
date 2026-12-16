@@ -1,8 +1,8 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type AreaPlacement, type CampaignDifficulty, type Character, type Combatant, type CombatConcentration, type CombatState, type CombatTurn, type DamageType, type EncounterLayout, type EncounterSurprise, type MonkStrike, type MonsterAilment, type PendingAttackReaction, type PendingCombatReaction, type PendingCounterspell, type SpellArea, type SpellCondition } from "@dnd/shared";
 import type { CounterspellLayer, CounterspellPrompt, DamageReactionContinuation, HeroMissilesCast, TurnDamageContinuation } from "@dnd/shared";
-import { automaticReadyDistance, automaticReadyTrigger, InitialSaveSpellSchema, MonsterAreaSpellSchema, type AutomaticReadyTrigger } from "@dnd/shared";
+import { automaticReadyDistance, automaticReadyTrigger, InitialSaveSpellSchema, MonsterAreaSpellSchema, ReadiedSpellKeySchema, type AutomaticReadyTrigger, type SpellRays } from "@dnd/shared";
 import { offerDamageEvents, type DamageReactionOffer } from "./spell-reactions";
-import { groupDamageCheck, resolveSpellGroup, validateSpellGroupTargets } from "./spell-groups";
+import { groupDamageCheck, resolveSpellGroup, resolveSpellRays, validateSpellGroupTargets } from "./spell-groups";
 import {
   abilityModifier,
   attackHits,
@@ -2286,10 +2286,10 @@ export function resolveCombatDamage(
     { state, fireDamage: damageType === "fire" && damage > 0, ...focus });
 }
 
-export function resolveHarm(state: CombatState, target: Combatant, amount: number, failed: boolean, rng: Rng = defaultRng) {
+export function resolveHarm(state: CombatState, target: Combatant, amount: number, failed: boolean, rng: Rng = defaultRng, deferFocus = false) {
   const damage = Math.min(damageAfterResistance(target, amount, "necrotic", state),
     Math.max(0, target.hp - 1) + (target.hp > 0 ? target.temporaryHp?.amount ?? 0 : 0));
-  const hit = applyCombatImpact(target, damage, false, rng, false, false, { state });
+  const hit = applyCombatImpact(target, damage, false, rng, false, false, { state, deferFocus });
   const previous = target.harmReduction?.amount ?? 0;
   const reduction = failed && !target.purityOfBody && !target.divineHealth ? Math.min(target.maxHp + previous - 1, damage) : 0;
   if (reduction <= 0 || reduction < previous) return hit;
@@ -4351,7 +4351,7 @@ function monsterSpellAttackMode(state: CombatState, caster: Combatant, target: C
   return combatAttackMode(caster, target, false, false, encounterEffectDistance(state, caster, target) ?? MELEE_REACH, state);
 }
 
-function monsterSpellSaveModifier(
+function directSpellSaveModifier(
   state: CombatState, caster: Combatant, target: Combatant, spell: Spell, ability: Ability,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number,
 ): number {
@@ -4514,7 +4514,7 @@ function chooseMonsterAction(
         score = d20SuccessChance(ac - casting.attackBonus, monsterSpellAttackMode(state, monster, target), true) * full;
       } else if (spell.saveAbility) {
         const ability = spell.saveAbility;
-        const modifier = monsterSpellSaveModifier(state, monster, target, spell, ability, heroSaveModifier);
+        const modifier = directSpellSaveModifier(state, monster, target, spell, ability, heroSaveModifier);
         const saveChance = automaticallyFailsCombatSave(target, ability) ? 0 :
           d20SuccessChance(casting.dc - modifier, damageSaveMode(target, ability, spell.damageType, true, false, monster, state));
         const half = spell.halfOnSave
@@ -5115,7 +5115,7 @@ function resolveMonsterSpell(
     const ready = { ...state, turn: spent.turn, combatants: state.combatants.map(actor => actor.id === caster.id ? source : actor) };
     let rolledSave: ReturnType<typeof savingThrow> | null = null;
     if (!automaticallyFailsCombatSave(target, spell.saveAbility)) {
-      const check = monsterDamageCheck(ready, source, target, spell, casting.dc, heroSaveModifier);
+      const check = directDamageCheck(ready, source, target, spell, casting.dc, heroSaveModifier);
       const key = spell.key;
       if (key === "sacred_flame" || key === "vicious_mockery" || key === "blight" || key === "disintegrate") {
         const result = beginEffectSave(ready, target, offerDamage?.findHero?.(target.id), check,
@@ -5197,27 +5197,81 @@ export function resolvePlayerBurst(state: CombatState, caster: Character, spell:
   return { area: { ...area, state: focus.state }, log: focus.log };
 }
 
+export function directDamageSpell(spell: Spell) {
+  return spell.castingTime === "action" && spell.damage && !spell.group && !spell.concentration && !spellUsesZones(spell) &&
+    (spell.resolution === "attack" || (spell.resolution === "save" && !!spell.saveAbility));
+}
+
+// Damage dice belong to the cast. A pending save owns them until the recipient
+// finishes all choices; a later concentration prompt owns only the applied hit.
+export function resolveDirectPlayerSave(state: CombatState, caster: Character, target: Combatant, spell: Spell,
+  slotLevel: number, damage: Roll, modifier: HeroSaveModifier, findHero: DamageReactionOffer["findHero"],
+  rng: Rng = defaultRng, readied?: true, finalRoll?: D20Result) {
+  const source = state.combatants.find(t => t.id === caster.id)!;
+  const dc = spellSaveDC(caster, spell)!;
+  const ability = spell.saveAbility!;
+  let save: ReturnType<typeof savingThrow> | null = null;
+  if (finalRoll) save = { ...finalRoll, dc, success: finalRoll.total >= dc };
+  else if (!automaticallyFailsCombatSave(target, ability)) {
+    const check = directDamageCheck(state, source, target, spell, dc, modifier);
+    const result = beginEffectSave(state, target, findHero?.(target.id), check, { playerBurst: {
+      kind: "direct", sourceId: source.id, targetId: target.id, spell: spell.key, slotLevel, dice: damage.rolls, readied,
+    } }, rng);
+    if (result.pending) return { waiting: { ...state, pendingReaction: result.pending } };
+    save = result.roll;
+  }
+  const dealt = damageForSavingThrow(target, ability, damage.total, save?.success, spell.halfOnSave);
+  const hit = spell.key === "harm" ? resolveHarm(state, target, dealt, !save?.success, rng, true)
+    : resolveCombatDamage(target, dealt, false, rng, spell.damageType, state, undefined,
+      dealt > 0 ? curseSpellDamage(target, source.id, false, rng) : undefined, false, false, "defer");
+  const disintegrated = spell.key === "disintegrate" && target.hp > 0 && hit.target.hp === 0;
+  let wounded = disintegrated ? killCombatant(hit.target) : hit.target;
+  const mockery = spell.key === "vicious_mockery" && !save?.success && lifeAtZero(wounded)?.status !== "dead";
+  if (mockery) wounded = { ...wounded, mockeryExpiresRound: state.round + Number(state.combatants.indexOf(target) <= state.turnIndex) };
+  const next = reconcileSpellConditions({ ...state, combatants: state.combatants.map(t => t.id === target.id ? wounded : t) });
+  const hits = hit.damage > 0 ? [{ targetId: target.id, damage: hit.damage }] : [];
+  const focus = checkGroupFocus(next, hits, 0, rng, findHero, source.id, { sourceId: source.id, spell: spell.key, slotLevel, readied });
+  const verdict = save ? `${save.total} vs DC ${dc} — ${save.success ? "success" : "failure"}` : `automatic failure vs DC ${dc}`;
+  const summary = `${target.name}: ${ability.toUpperCase()} ${verdict}. ${hit.damage} ${spell.damageType} damage, ${wounded.hp}/${wounded.maxHp} HP.` +
+    describeDamageEffects(target.name, hit) + (disintegrated ? ` ${target.name} disintegrates.` : "") +
+    (mockery ? " The target's next attack roll has disadvantage." : "") + (focus.log ?? "");
+  return { state: focus.state, summary, hits, details: { save, damageRoll: damage, damage: hit.damage, damageType: spell.damageType,
+    targetHp: wounded.hp, targetMaxHp: wounded.maxHp, downed: wounded.hp === 0, life: wounded.life, disintegrated,
+    absorbed: hit.absorbed, deathWard: hit.deathWard, relentlessRage: hit.relentlessRage, concentration: hit.concentration } };
+}
+
 export function pendingPlayerBurst(state: CombatState, prompt: SavePrompt, hero: Character, caster?: Character | null) {
   const cast = prompt.playerBurst;
-  const source = currentCombatant(state);
+  const active = currentCombatant(state);
+  const source = cast?.readied ? state.combatants.find(t => t.id === cast.sourceId) : active;
   const actor = state.combatants.find(t => t.id === prompt.targetId);
-  if (!cast || !caster || !state.active || source?.kind !== "pc" || source.id !== cast.sourceId || caster.id !== source.id ||
+  if (!cast || !caster || !state.active || !active || source?.kind !== "pc" || source.withdrawn || source.id !== cast.sourceId || caster.id !== source.id ||
     actor?.kind !== "pc" || actor.id !== hero.id || actor.withdrawn || !state.turn || state.turn.pendingAttack ||
     prompt.hazard || prompt.fallFocus ||
     prompt.monsterSave || prompt.initialSpell || prompt.danceConcentrationId || prompt.endTurn || prompt.grease) return null;
   const spell = SPELLS[cast.spell];
   const action = state.turn.surgeAction ?? state.turn.action;
-  if (spell.level ? action !== "leveled-spell" || cast.slotLevel < spell.level
-    : cast.slotLevel !== 0 || (action !== "cantrip" && action !== "leveled-spell")) return null;
+  if (spell.level ? cast.slotLevel < spell.level : cast.slotLevel !== 0) return null;
+  if (cast.readied) {
+    if (!source.reactionSpent || source.concentration?.readiedTrigger || !ReadiedSpellKeySchema.safeParse(spell.key).success) return null;
+  } else if (spell.level ? action !== "leveled-spell" : action !== "cantrip" && action !== "leveled-spell") return null;
   const grouped = spell.key === "acid_splash" || spell.key === "chain_lightning";
-  if (cast.kind === "group" ? !grouped : cast.kind === "burst" ? !spellUsesZones(spell)
-    : !grouped && !spellUsesZones(spell) && spell.key !== "magic_missile") return null;
-  if (spell.key !== "magic_missile" && (spell.concentration || spell.resolution !== "save" || !spell.damage || !spell.saveAbility)) return null;
+  const direct = directDamageSpell(spell);
+  const burst = spellUsesZones(spell) && !spell.concentration && spell.resolution === "save" && spell.damage && spell.saveAbility;
+  if ((cast.kind === "group" && !grouped) || (cast.kind === "burst" && !burst) ||
+    (cast.kind === "direct" && (!direct || spell.resolution !== "save")) ||
+    (cast.kind === "focus" && !direct && !burst && !grouped && spell.key !== "magic_missile" && spell.group?.kind !== "rays")) return null;
   const held = prompt.inspired ?? prompt.failed;
   const resistance = rollCantripSource(state, actor.id, "resistance");
   if (held ? held.dc !== prompt.dc || !validSaveFace(held) : !resistance ||
     (cast.kind === "focus" && resistance.id === actor.id)) return null;
   if (cast.kind === "focus") {
+    if ((direct || cast.rays) && (cast.hits.length !== 1 || source.id === actor.id)) return null;
+    if (Boolean(cast.rays) !== (spell.group?.kind === "rays")) return null;
+    if (cast.rays && (cast.rays.targetIds[0] !== actor.id || cast.rays.spell !== cast.spell ||
+      cast.rays.slotLevel !== cast.slotLevel || cast.rays.readied !== cast.readied ||
+      cast.rays.targetIds.length > spellTargetCount(spell, caster.level, cast.slotLevel) ||
+      cast.rays.targetIds.some(id => id === caster.id || !state.combatants.some(t => t.id === id)))) return null;
     const hit = cast.hits.find(h => h.targetId === actor.id);
     const recipients = state.combatants.filter(t => t.kind === "pc" && cast.hits.some(h => h.targetId === t.id));
     if (!hit || actor.concentration?.id !== cast.concentrationId || !canConcentrate(actor) ||
@@ -5225,11 +5279,23 @@ export function pendingPlayerBurst(state: CombatState, prompt: SavePrompt, hero:
     const check = focusCheck(state, actor, hit.damage);
     return check.reason === prompt.reason && check.dc === prompt.dc && prompt.ability === "con" ? check : null;
   }
-  if (spellSaveDC(caster, cast.kind === "group" ? spell : undefined) !== prompt.dc || spell.name !== prompt.reason || spell.saveAbility !== prompt.ability ||
-    cast.targets[cast.completed.length] !== actor.id) return null;
+  if (spellSaveDC(caster, cast.kind === "burst" ? undefined : spell) !== prompt.dc ||
+    spell.name !== prompt.reason || spell.saveAbility !== prompt.ability) return null;
+  if (cast.kind === "direct") {
+    const distance = encounterEffectDistance(state, source, actor);
+    if (cast.targetId !== actor.id || combatTargetBlocker(state, source, actor, spell) ||
+      (distance !== null && distance > (spellRangeFeet(spell) ?? -1)) ||
+      globeBlocks(state, source.zoneId, actor.zoneId, spell.level) || automaticallyFailsCombatSave(actor, prompt.ability) ||
+      (spell.key === "harm" && (!actor.hp || actor.wildShape)) || (spell.key === "disintegrate" && sphereAround(state, actor)) ||
+      (spell.key === "blight" && isUndeadOrConstruct(actor)) ||
+      (spell.key === "vicious_mockery" && actor.conditions.includes("deafened")) ||
+      !storedDamage(spellDamageExpression(spell, caster.level, cast.slotLevel) ?? "", cast.dice)) return null;
+    return directDamageCheck(state, source, actor, spell, prompt.dc, (t, ability) => savingThrowModifier(hero, ability, t));
+  }
+  if (cast.targets[cast.completed.length] !== actor.id) return null;
   if (cast.kind === "group") {
     const selected = cast.selected.filter(id => cast.targets.includes(id));
-    if (validateSpellGroupTargets(state, caster, spell, cast.slotLevel, cast.selected) ||
+    if (validateSpellGroupTargets(state, caster, spell, cast.slotLevel, cast.selected, undefined, cast.readied) ||
       selected.length !== cast.targets.length || selected.some((id, i) => id !== cast.targets[i]) ||
       !storedDamage(spellDamageExpression(spell, caster.level, cast.slotLevel) ?? "", cast.dice) ||
       cast.targets.some(id => globeBlocks(state, source.zoneId, state.combatants.find(t => t.id === id)?.zoneId, spell.level)) ||
@@ -5269,9 +5335,17 @@ export function resumePlayerBurst(state: CombatState, hero: Character, prompt: S
     const modifier: HeroSaveModifier = (t, ability) => t.kind === "pc" ? heroSaveModifier?.(t, ability) ?? 0
       : (ability === "int" || ability === "cha") && combatConditions(t).includes("feebleminded") ? -5 : monsterStats(t)?.saves?.[ability] ?? 0;
     const { natural, discarded, mode, total, modifier: bonus } = roll;
-    if (cast.kind === "group") {
+    if (cast.kind === "direct") {
+      const damage = storedDamage(spellDamageExpression(spell, caster.level, cast.slotLevel)!, cast.dice)!;
+      const target = state.combatants.find(t => t.id === cast.targetId)!;
+      const result = resolveDirectPlayerSave(state, caster, target, spell, cast.slotLevel, damage, modifier, offer?.findHero, rng, cast.readied, roll);
+      if (result.waiting) throw new Error("A finalized save cannot request another roll.");
+      hits = result.hits;
+      logs.push(`${spell.name}. ${result.summary}`);
+      state = settleStoppedTime(state, result.state);
+    } else if (cast.kind === "group") {
       const group = resolveSpellGroup(state, caster, spell, cast.slotLevel, cast.selected, modifier, false, rng,
-        undefined, undefined, undefined, undefined, offer?.findHero,
+        undefined, undefined, undefined, cast.readied, offer?.findHero,
         { ...cast, completed: [...cast.completed, { natural, discarded, mode, total, modifier: bonus }] });
       if (!group.ok) throw new Error(group.error);
       if (group.state.pendingReaction?.kind === "save" && group.state.pendingReaction.playerBurst?.kind === "group")
@@ -5294,8 +5368,22 @@ export function resumePlayerBurst(state: CombatState, hero: Character, prompt: S
       state = settleStoppedTime(state, reconcileSpellConditions(darkOnesBlessing(state, area.state, caster)));
     }
   }
-  const down = currentCombatant(state)?.hp === 0;
-  if (!pendingCombatReaction(state)) state = offer?.(state, caster.id, hits, down ? { kind: "advance" } : undefined) ?? state;
+  const active = currentCombatant(state);
+  let down = active?.hp === 0 && (!cast.readied || hits.some(hit => hit.targetId === active.id));
+  // The first ray in the saved suffix already hit. Resume at the next ray
+  // whether or not the recipient also has a damage reaction.
+  const rays = cast.kind === "focus" && cast.rays && cast.rays.targetIds.length > 1
+    ? { ...cast.rays, targetIds: cast.rays.targetIds.slice(1) } : undefined;
+  if (!pendingCombatReaction(state)) state = offer?.(state, caster.id, hits,
+    rays ? { kind: "spell-rays", cast: rays } : down ? { kind: "advance" } : undefined) ?? state;
+  if (rays && !pendingCombatReaction(state)) {
+    const rest = resolveSpellRays(state, caster, rays, (t, ability) => t.kind === "monster"
+      ? monsterStats(t)?.saves?.[ability] ?? 0 : heroSaveModifier?.(t, ability) ?? 0, rng, offerReaction, offer);
+    logs.push(...rest.targets.map(t => t.summary), rest.reactionLog ?? "");
+    state = settleStoppedTime(state, darkOnesBlessing(state, rest.state, caster));
+    down ||= currentCombatant(state)?.hp === 0 && (active?.hp ?? 0) > 0;
+  }
+  if (cast.readied && !down) state = offerQueuedReady(state);
   const outcome = pendingCombatReaction(state) ? "ongoing" : combatOutcome(state);
   const next: TurnAdvanceResult = outcome !== "ongoing" ? { state: { ...state, active: false }, outcome }
     : down && !pendingCombatReaction(state) ? advanceTurn(state, rng, difficulty, heroSaveModifier, offerReaction, offer)
@@ -5356,14 +5444,16 @@ function finishAreaFocus(state: CombatState, sourceId: string, hits: AreaHits, s
 }
 
 export function checkGroupFocus(state: CombatState, hits: AreaHits, start: number, rng: Rng,
-  findHero?: DamageReactionOffer["findHero"], sourceId?: string, next: "spell" | "breath" | Pick<PlayerBurst, "sourceId" | "spell" | "slotLevel"> = "spell") {
+  findHero?: DamageReactionOffer["findHero"], sourceId?: string,
+  next: "spell" | "breath" | (Pick<PlayerBurst, "sourceId" | "spell" | "slotLevel" | "readied"> & { rays?: SpellRays }) = "spell") {
   const logs: string[] = [];
   for (const { targetId, damage } of hits.slice(start)) {
     const actor = state.combatants.find(t => t.id === targetId)!;
     if (!actor.concentration || !canConcentrate(actor)) continue;
     const concentrationId = actor.concentration.id;
     const result = beginEffectSave(state, actor, findHero?.(targetId), focusCheck(state, actor, damage),
-      typeof next === "object" ? { playerBurst: { kind: "focus", sourceId: next.sourceId, spell: next.spell, slotLevel: next.slotLevel, concentrationId, hits } }
+      typeof next === "object" ? { playerBurst: { kind: "focus", sourceId: next.sourceId, spell: next.spell, slotLevel: next.slotLevel,
+        readied: next.readied, rays: next.rays, concentrationId, hits } }
         : sourceId ? { monsterSave: { kind: "concentration", sourceId, concentrationId, damage, next, areaHits: hits } }
         : { fallFocus: { concentrationId, hits } }, rng);
     if (result.pending) return { state: { ...state, pendingReaction: result.pending }, log: logs.join(" ") || null };
@@ -5408,10 +5498,10 @@ export function resumeFallFocus(state: CombatState, prompt: SavePrompt, roll: D2
   return { ...result, log: [log, checked.log].filter(Boolean).join(" ") };
 }
 
-function monsterDamageCheck(state: CombatState, caster: Combatant, target: Combatant, spell: Spell, dc: number,
+function directDamageCheck(state: CombatState, caster: Combatant, target: Combatant, spell: Spell, dc: number,
   heroSaveModifier?: (target: Combatant, ability: Ability) => number) {
   const ability = spell.saveAbility!;
-  return { ability, dc, reason: spell.name, modifier: monsterSpellSaveModifier(state, caster, target, spell, ability, heroSaveModifier),
+  return { ability, dc, reason: spell.name, modifier: directSpellSaveModifier(state, caster, target, spell, ability, heroSaveModifier),
     mode: damageSaveMode(target, ability, spell.damageType, true, false, caster, state) };
 }
 
@@ -5525,7 +5615,7 @@ export function pendingMonsterSave(state: CombatState, prompt: SavePrompt, hero:
     return areaCheck(state, source, target, spell, step.originId, casting.dc, savingThrowModifier(hero, prompt.ability, target));
   }
   if (!storedDamage(spellDamageExpression(spell, casting.level, step.slotLevel) ?? "", step.dice)) return null;
-  return monsterDamageCheck(state, source, target, spell, casting.dc, (actor, ability) => savingThrowModifier(hero, ability, actor));
+  return directDamageCheck(state, source, target, spell, casting.dc, (actor, ability) => savingThrowModifier(hero, ability, actor));
 }
 
 function withUpdatedHero(offer: DamageReactionOffer | undefined, hero: Character) {
