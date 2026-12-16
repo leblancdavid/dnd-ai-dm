@@ -330,6 +330,7 @@ export type Invocation = z.infer<typeof InvocationSchema>;
 export const LandTerrainSchema = z.enum(["arctic", "coast", "desert", "forest", "grassland", "mountain", "swamp", "underdark"]);
 export type LandTerrain = z.infer<typeof LandTerrainSchema>;
 export const CharacterSuppliesSchema = z.object({
+  loreCollege: z.tuple([SkillSchema, SkillSchema, SkillSchema]).optional(),
   evocationSchool: z.literal(true).optional(),
   pactTome: z.tuple([SpellKeySchema, SpellKeySchema, SpellKeySchema]).optional(),
   draconicBloodline: DragonAncestrySchema.optional(),
@@ -422,6 +423,8 @@ export const UseSuppliesSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("choose-arcanum"), revision: CharacterSuppliesSchema.shape.revision, spell: SpellKeySchema }),
   z.object({ kind: z.literal("fiend-patron"), revision: CharacterSuppliesSchema.shape.revision }),
   z.object({ kind: z.literal("evocation-school"), revision: CharacterSuppliesSchema.shape.revision }),
+  z.object({ kind: z.literal("lore-college"), revision: CharacterSuppliesSchema.shape.revision,
+    skills: CharacterSuppliesSchema.shape.loreCollege.unwrap() }),
   z.object({ kind: z.literal("pact-tome"), revision: CharacterSuppliesSchema.shape.revision,
     cantrips: CharacterSuppliesSchema.shape.pactTome.unwrap() }),
   z.object({ kind: z.literal("land-circle"), revision: CharacterSuppliesSchema.shape.revision,
@@ -911,6 +914,10 @@ export const PendingCombatReactionSchema = z.discriminatedUnion("kind", [
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true, attack: true }).extend({
     kind: z.literal("ray-inspiration"), cast: SpellRaysSchema,
   }),
+  PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true, attack: true, ranged: true, meleeOption: true }).extend({
+    kind: z.literal("cutting-words"), victimId: PendingShieldReactionSchema.shape.targetId,
+    passed: z.array(PendingShieldReactionSchema.shape.targetId).max(200).optional(),
+  }),
   PendingShieldReactionSchema.pick({ id: true, attackerId: true, targetId: true }).extend({
     kind: z.literal("return-missile"), next: z.enum(["continue", "advance", "finish"]),
   }),
@@ -1049,6 +1056,7 @@ export const CombatReactionInputSchema = ShieldReactionInputSchema.or(
   .or(z.object({ response: z.literal("counterspell"), id: reactionId, slotLevel: z.number().int().min(3).max(9) }))
    .or(z.object({ response: z.literal("opportunity-attack"), id: reactionId }))
    .or(z.object({ response: z.literal("retaliate"), id: reactionId }))
+   .or(z.object({ response: z.literal("cutting-words"), id: reactionId }))
    .or(z.object({ response: z.literal("slow-fall"), id: reactionId }))
    .or(z.object({ response: z.literal("ready-attack"), id: reactionId, targetId: PendingShieldReactionSchema.shape.targetId }))
    .or(z.object({ response: z.literal("ready-spell"), id: reactionId }).and(z.union([

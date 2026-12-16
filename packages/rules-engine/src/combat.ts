@@ -1,6 +1,6 @@
 import { DEFAULT_CAMPAIGN_DIFFICULTY, type Ability, type AreaPlacement, type CampaignDifficulty, type Character, type Combatant, type CombatConcentration, type CombatState, type CombatTurn, type DamageType, type EncounterLayout, type EncounterSurprise, type MonkStrike, type MonsterAilment, type PendingAttackReaction, type PendingCombatReaction, type PendingCounterspell, type SpellArea, type SpellCondition } from "@dnd/shared";
 import type { CounterspellLayer, CounterspellPrompt, DamageReactionContinuation, HeroMissilesCast, TurnDamageContinuation } from "@dnd/shared";
-import { automaticReadyDistance, automaticReadyTrigger, InitialSaveSpellSchema, MonsterAreaSpellSchema, ReadiedSpellKeySchema, type AutomaticReadyTrigger, type SpellRays } from "@dnd/shared";
+import { automaticReadyDistance, automaticReadyTrigger, characterSupplies, InitialSaveSpellSchema, MonsterAreaSpellSchema, ReadiedSpellKeySchema, type AutomaticReadyTrigger, type SpellRays } from "@dnd/shared";
 import { offerDamageEvents, type DamageReactionOffer } from "./spell-reactions";
 import { groupDamageCheck, resolveSpellGroup, resolveSpellRays, validateSpellGroupTargets } from "./spell-groups";
 import {
@@ -29,7 +29,7 @@ import {
 } from "./bestiary";
 import { monsterAttackDamage } from "./difficulty";
 import { initiativeBonusFor, meetsFeatPrerequisite, passiveSkillScore } from "./feats";
-import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, inspirationAtMinute, kiRemaining, rageUses, relentlessRageDC, weaponAttacksPerAction } from "./class-features";
+import { combatClassFeatures, hasFeralInstinct, incapacitatingConditions, inspirationAtMinute, inspirationDie, inspirationUses, kiRemaining, rageUses, relentlessRageDC, weaponAttacksPerAction } from "./class-features";
 import { controlAllows, controlCheckDisadvantage, controlSaveDisadvantage, curseSpellDamage, diseaseAttackDisadvantage, escapeMaze, resolveControlTurn } from "./combat-control";
 import { partySide, reconcileCombatSummons } from "./summoning";
 import { nimbusSpellAdvantage } from "./paladin";
@@ -5872,6 +5872,80 @@ export function offerAttackReaction(
   };
 }
 
+type CuttingWordsPrompt = Extract<PendingCombatReaction, { kind: "cutting-words" }>;
+type CuttingWordsAttack = Omit<CuttingWordsPrompt, "kind" | "id" | "targetId" | "passed">;
+
+function cuttingWordsBards(state: CombatState, weaponRoll: CuttingWordsAttack, findHero: NonNullable<DamageReactionOffer["findHero"]>) {
+  const { attackerId, victimId, attack, ranged: isRanged, meleeOption } = weaponRoll;
+  const attacker = currentCombatant(state);
+  const target = state.combatants.find(actor => actor.id === victimId);
+  const stats = attacker && monsterStats(attacker);
+  if (!state.active || state.timeStop || attacker?.kind !== "monster" || attacker.id !== attackerId ||
+      !canTakeCombatAction(attacker) || !stats || target?.kind !== "pc" || !isCombatTarget(target) ||
+      attack.natural === 20 || !attackHits(attack, combatArmorClass(state, target, attacker)) ||
+      !validSaveFace(attack) || attack.total !== attack.natural + attack.modifier ||
+      isSilenced(state, attacker) || combatConditions(attacker).includes("deafened") ||
+      stats.conditionImmunities?.includes("charmed") || hasCharmImmunity(attacker, state)) return [];
+  const ranged = isRanged ? stats.rangedAttack : undefined;
+  const melee = meleeOption === undefined ? undefined : stats.alternateMelee?.[meleeOption];
+  if ((isRanged && (!ranged || meleeOption !== undefined)) ||
+      (meleeOption !== undefined && !melee) ||
+      (state.turn?.monsterAttacks && Boolean(isRanged) !== Boolean(state.turn.monsterRangedVolley)) ||
+      (encounterEffectDistance(state, attacker, target) ?? 0) >
+        (ranged ? weaponDistanceLimit(state, attacker, ranged) : melee?.meleeReach ?? stats.meleeReach ?? MELEE_REACH) ||
+      !canUseMonsterAttack(state, attacker, target, ranged ?? melee ?? stats) ||
+      (ranged && (windWallDeflects(state, attacker, target, ranged.name) ||
+        prismaticBarrier(state, attacker.zoneId, target.zoneId, ranged.magicalWeapon ? 2 : 1)))) return [];
+  return state.combatants.filter(actor => {
+    if (actor.kind !== "pc" || !canReact(actor) || isSilenced(state, actor) || !canSeeCombatant(state, actor, attacker) ||
+        (encounterEffectDistance(state, actor, attacker) ?? 0) > 60) return false;
+    const bard = findHero(actor.id);
+    return bard?.playerId && bard.className === "bard" && bard.level >= 3 && bard.supplies?.loreCollege &&
+      (bard.supplies.inspirationSpent ?? 0) < inspirationUses(bard);
+  });
+}
+
+function offerCuttingWords(state: CombatState, attack: CuttingWordsAttack, findHero?: DamageReactionOffer["findHero"], passed?: string[]): MonsterTurnResult | null {
+  if (!findHero) return null;
+  const bard = cuttingWordsBards(state, attack, findHero)[passed?.length ?? 0];
+  return bard ? {
+    state: { ...state, pendingReaction: { ...attack, kind: "cutting-words", id: randomId(), targetId: bard.id, passed } },
+    outcome: "ongoing", action: null, log: `Waiting for ${bard.name} to decide whether to use Cutting Words.`,
+  } : null;
+}
+
+export function validCuttingWords(state: CombatState, pending: CuttingWordsPrompt, findHero: NonNullable<DamageReactionOffer["findHero"]>) {
+  const bards = cuttingWordsBards(state, pending, findHero);
+  const passed = pending.passed ?? [];
+  return pending.targetId === bards[passed.length]?.id && passed.every((id, index) => id === bards[index]?.id);
+}
+
+export function respondCuttingWords(state: CombatState, bard: Character, spend: boolean, rng: Rng = defaultRng,
+  difficulty?: CampaignDifficulty, heroSaveModifier?: HeroSaveModifier, offerReaction?: AttackReactionOffer, offerDamage?: DamageReactionOffer) {
+  const pending = state.pendingReaction;
+  const findHero = offerDamage?.findHero;
+  if (pending?.kind !== "cutting-words" || pending.targetId !== bard.id || !findHero || !validCuttingWords(state, pending, findHero)) return null;
+  const { attackerId, victimId, ranged, meleeOption } = pending;
+  const attacker = currentCombatant(state)!;
+  const stats = monsterStats(attacker)!;
+  const ready = { ...state, pendingReaction: undefined };
+  const die = spend ? rollDie(inspirationDie(bard.level), rng) : 0;
+  const attack = { ...pending.attack, modifier: pending.attack.modifier - die, total: pending.attack.total - die };
+  const supplies = characterSupplies(bard);
+  const updatedBard = spend ? { ...bard, supplies: { ...supplies, revision: supplies.revision + 1,
+    inspirationSpent: (supplies.inspirationSpent ?? 0) + 1 } } : undefined;
+  const next = spend ? { ...ready, combatants: ready.combatants.map(actor => actor.id === bard.id
+    ? { ...revealCombatant(actor), reactionSpent: true } : actor) } : ready;
+  const another = !spend && offerCuttingWords(next, { attackerId, victimId, ranged, meleeOption, attack }, findHero, [...(pending.passed ?? []), bard.id]);
+  const defender = next.combatants.find(actor => actor.id === victimId)!;
+  const result = another || offerAttackReaction(next, attacker, defender, attack, offerReaction, { ranged, meleeOption }) ||
+    finishMonsterAttack(next, attacker, stats, defender, attack, rng, difficulty,
+      ranged ? stats.rangedAttack : undefined, false, heroSaveModifier, meleeOption === undefined ? undefined : stats.alternateMelee?.[meleeOption],
+      null, offerDamage);
+  const log = spend ? `${bard.name} uses Cutting Words, subtracting ${die} from the attack.` : `${bard.name} passes on Cutting Words.`;
+  return { updatedBard, result: { ...result, log: [log, result.log].filter(Boolean).join(" ") } };
+}
+
 function useMonsterTeleport(state: CombatState, monster: Combatant, destination: { id: string; name: string; distance: number },
   rng: Rng, heroSaveModifier?: (target: Combatant, ability: Ability) => number,
 ) {
@@ -6317,9 +6391,9 @@ export function resolveMonsterTurn(
   }
   const rolled = rollMonsterAttack(attackState, attacker, current.monsterKind, target, rng, ranged, melee);
   const image = mirrorImageTarget(attackState, attacker, target, rng) ?? null;
-   const pending = !image && offerAttackReaction(attackState, attacker, target, rolled, offerReaction, {
-    ...(ranged && { ranged: true }), ...(meleeOption !== undefined && { meleeOption }),
-  });
+   const attackOptions = { ranged: ranged ? true as const : undefined, meleeOption };
+   const pending = !image && (offerCuttingWords(attackState, { ...attackOptions, attackerId: attacker.id, victimId: target.id, attack: rolled },
+     offerDamage?.findHero) ?? offerAttackReaction(attackState, attacker, target, rolled, offerReaction, attackOptions));
    const result = pending || finishMonsterAttack(attackState, attacker, stats, target, rolled, rng, difficulty, ranged, false, heroSaveModifier, melee, image, offerDamage);
   return { ...result, teleport: blink?.teleport ?? result.teleport, log: `${moved}${reckless ? `${current.name} attacks recklessly. ` : ""}${result.log}` };
 }

@@ -39,6 +39,7 @@ export function reincarnateHero(target: Character, lineage: Lineage): Character 
     Math.min(abilityScoreCap(target, ability), abilities[ability] + bonus(lineage, ability) - bonus(old, ability)));
   const lostSkills = lineageSkillChoices(old);
   const skills = [...new Set([...target.skills.filter((skill) => !lostSkills.includes(skill)), ...lineageSkillChoices(lineage),
+    ...(target.supplies?.loreCollege ?? []),
     ...(target.supplies?.background?.skills ?? [])])];
   const preset = CLASS_PRESETS[target.className];
   const normal = target.maxHp + (target.supplies?.exhaustionHpLoss ?? 0) - (target.supplies?.heroesFeast?.extraHp ?? 0);

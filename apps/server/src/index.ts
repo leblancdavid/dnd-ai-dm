@@ -231,6 +231,7 @@ import {
   rollCantripSource,
   spendRollCantrip,
   resolveAttackReaction,
+  respondCuttingWords,
   counterspellSlots,
   rollDeathSave,
   rollEncounterLoot,
@@ -1362,7 +1363,7 @@ function persistMonsterTurn(
   campaignId: string,
   combat: CombatState,
   result: MonsterTurnResult,
-  reaction?: { input: CombatReactionInput; kind: PendingAttackReaction["kind"] | "ray-inspiration" | "return-missile" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation";
+  reaction?: { input: CombatReactionInput; kind: PendingAttackReaction["kind"] | "ray-inspiration" | "return-missile" | "counterspell" | "hellish-rebuke" | "feather-fall" | "slow-fall" | "retaliation" | "cutting-words";
     attack?: ChatMessage["toolEvents"][number];
     updatedCaster?: Character; reactionSpellCaster?: Character },
   effectSave?: { message: ChatMessage; spent?: Character | null },
@@ -5701,6 +5702,17 @@ app.post("/api/table/combat/reactions", async (request, reply) => {
       input.smiteSlot === undefined && !input.stunningStrike));
    if (character.playerId !== auth.player.id && !hostResponse) {
     return reply.code(403).send({ error: "Only this hero's owner can choose a response. The host can pass on reactions or roll required saves." });
+  }
+  if (pending.kind === "cutting-words") {
+    const response = (input.response === "cutting-words" || input.response === "pass") &&
+      respondCuttingWords(combat, character, input.response === "cutting-words", undefined, getCampaignPlay(campaignId).session.difficulty,
+        heroCombatSave, offerHeroAttackReaction, offerHeroDamageReaction);
+    if (!response) return reply.code(409).send({ error: "Choose whether to use Cutting Words on this attack." });
+    persistMonsterTurn(campaignId, combat, response.result, { input, kind: pending.kind, updatedCaster: response.updatedBard });
+    void runAutomaticTurns(campaignId, combatTurn(combat).id);
+    broadcastState(campaignId);
+    broadcastTurn(campaignId);
+    return { ok: true, turn: computeTurn(campaignId) };
   }
   if (pending.kind === "death-save-inspiration") {
     if ((input.response !== "inspire-save" && input.response !== "pass") ||

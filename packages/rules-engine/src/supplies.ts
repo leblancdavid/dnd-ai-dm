@@ -113,6 +113,17 @@ export function useSupplies(character: Character, input: Exclude<UseSuppliesInpu
   }
   if (input.kind === "recover-ammunition") return recoverAmmunition(character, supplies);
   const next = { ...supplies, revision: supplies.revision + 1 };
+  if (input.kind === "lore-college") {
+    if (character.className !== "bard" || character.level < 3 || supplies.loreCollege) {
+      return { ok: false as const, error: "A bard can choose the College of Lore once, from level 3." };
+    }
+    if (new Set(input.skills).size !== 3 || input.skills.some(skill => character.skills.includes(skill))) {
+      return { ok: false as const, error: "Choose three different skills you aren't already proficient in." };
+    }
+    next.loreCollege = input.skills;
+    return { ok: true as const, target: { ...character, skills: [...character.skills, ...input.skills], supplies: next }, roll: null,
+      action: "joins the College of Lore" };
+  }
   if (input.kind === "evocation-school") {
     if (!canChooseEvocationSchool(character)) {
       return { ok: false as const, error: "Only an untrained wizard of level 2 or higher can choose the School of Evocation." };

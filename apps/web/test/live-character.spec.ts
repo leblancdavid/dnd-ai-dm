@@ -1370,7 +1370,7 @@ test(`a ${className} chooses ${path} and retains the choice after reload`, async
 });
 }
 
-async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock" | "rogue" | "ranger" | "wizard",
+async function openSavedCombat(page: Page, request: APIRequestContext, className: "monk" | "paladin" | "barbarian" | "cleric" | "warlock" | "rogue" | "ranger" | "wizard" | "bard",
   setup: (combat: NonNullable<TableState["combat"]>, hero: Character, allies: Character[]) => void, xp = className === "monk" ? 225000 : 300,
   monster: "ogre" | "bandit" | "giant_constrictor_snake" | "cult_fanatic" | "acolyte" | "mage" | "young_black_dragon" = "ogre", withAlly = false,
   clericSpell = "guiding_bolt") {
@@ -1401,6 +1401,9 @@ async function openSavedCombat(page: Page, request: APIRequestContext, className
   }
   if (className === "cleric") await json(await request.post(`/api/table/characters/${hero.id}/prepared-spells`, {
     headers: playerHeaders, data: { spells: [clericSpell] },
+  }));
+  else if (className === "bard") await json(await request.post(`/api/table/characters/${hero.id}/supplies`, {
+    headers: playerHeaders, data: { kind: "lore-college", revision: hero.supplies?.revision ?? 0, skills: ["arcana", "history", "investigation"] },
   }));
   else if (className !== "warlock" && className !== "wizard" && (className !== "paladin" || xp >= 355000)) await json(await request.post(`/api/table/characters/${hero.id}/martial-training`, {
     headers: playerHeaders, data: { kind: "archetype", archetype: { monk: "open_hand", barbarian: "berserker", paladin: "devotion", rogue: "thief", ranger: "hunter" }[className] },
@@ -1535,6 +1538,29 @@ test(`a monster's initial ${spell} save stays on its turn through reload`, async
   expect(after.combatants[after.turnIndex].inspiration).toBeUndefined();
   const slots = after.combatants.find(entry => entry.kind === "monster")!.monsterSlotsUsed;
   expect(slots ?? []).toEqual(monster === "acolyte" ? [] : [0, 1]);
+});
+
+test("a Lore bard can answer Cutting Words after reloading", async ({ page, request }) => {
+  const state = await openSavedCombat(page, request, "bard", (combat, hero) => {
+    const fighter = combat.combatants.find(actor => actor.id === hero.id)!;
+    const enemy = combat.combatants.find(actor => actor.kind === "monster")!;
+    combat.turnIndex = combat.combatants.indexOf(enemy);
+    combat.layout = undefined;
+    fighter.zoneId = enemy.zoneId = undefined;
+    enemy.surprised = undefined;
+    const modifier = 6;
+    combat.pendingReaction = { kind: "cutting-words", id: "cutting-words-check", attackerId: enemy.id,
+      targetId: hero.id, victimId: hero.id, attack: { natural: hero.ac - modifier, modifier, total: hero.ac, mode: "normal", discarded: null } };
+  }, 900);
+  const reaction = page.getByRole("region", { name: "Cutting Words" });
+  await expect(reaction).toBeVisible();
+  await page.reload();
+  await reaction.getByRole("button", { name: "Use Cutting Words (1d6)" }).click();
+  await expect(reaction).toBeHidden();
+  const after = await state();
+  expect(after.characters[0].supplies?.inspirationSpent).toBe(1);
+  expect(after.messages.some(message => message.content.includes("uses Cutting Words"))).toBe(true);
+  expect(after.characters[0].hp).toBe(after.characters[0].maxHp);
 });
 
 test("a level 3 evoker can spare a nearby ally from Shatter", async ({ page, request }) => {

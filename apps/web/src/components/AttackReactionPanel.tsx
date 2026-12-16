@@ -6,7 +6,7 @@ import { SHIELD_AC_BONUS, SPELLS, canReachReactionTarget, characterWeapon, comba
   canReleaseReadiedSpell, combatTargetBlocker, encounterEffectDistance, hasImprovedDivineSmite, heroDifficultyClass,
   weaponDistanceLimit, saveReroll, missileTargets, abilityModifier,
   readiedMovementPaths, remainingSlots, spellForCaster, spellRangeFeet, spellTargetCount, validateSpellGroupTargets,
-   pendingEndSave, pendingGreaseSave, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
+   inspirationDie, pendingEndSave, pendingGreaseSave, savingThrowModifier, shieldSpellSlots } from "@dnd/rules-engine";
 import DivineSmiteControls from "./DivineSmiteControls";
 import StunningStrikeControl from "./StunningStrikeControl";
 
@@ -41,7 +41,18 @@ export default function AttackReactionPanel({
       "enemy-entered-range": "moved into range.",
       "enemy-finished-spell": "finished casting a spell.",
       "enemy-finished-attack": "finished a weapon attack.",
-    }[automatic]}`;
+     }[automatic]}`;
+  if (reaction.kind === "cutting-words") {
+    const victim = combat?.combatants.find(actor => actor.id === reaction.victimId);
+    const sides = inspirationDie(target.level);
+    return <section className="combat-action-fields" aria-label="Cutting Words">
+      <p>{attackerName} rolls {reaction.attack.total} to hit {victim?.name ?? "an ally"}.</p>
+      {isOwner && <button type="button" className="primary-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "cutting-words" })}>Use Cutting Words (1d{sides})</button>}
+      <button type="button" className="ghost-button" disabled={disabled}
+        onClick={() => onRespond({ id: reaction.id, response: "pass" })}>{isOwner ? "Pass" : `Pass for ${target.name}`}</button>
+    </section>;
+  }
   if (reaction.kind === "ray-inspiration" || reaction.kind === "check-inspiration" || reaction.kind === "death-save-inspiration" ||
     reaction.kind === "maneuver-inspiration" || reaction.kind === "spell-check-inspiration") {
     const response = reaction.kind === "death-save-inspiration" ? "inspire-save"

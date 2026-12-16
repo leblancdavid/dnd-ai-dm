@@ -47,6 +47,7 @@ export function characterClassAbilityHelp(character: Pick<Character, "className"
       if (level >= 20) add("Primal Champion", "Your Strength and Constitution each increase by 4, to a maximum of 24. These bonuses are included on your sheet.");
       break;
     case "bard":
+      if (character.supplies?.loreCollege) add("Cutting Words", "Use your reaction and one Bardic Inspiration die to reduce a monster’s weapon attack roll. The attacker must be within 60 feet, visible to you, able to hear you, and susceptible to charm.");
       add("Bardic Inspiration", classAbilityHelp.inspiration(level));
       if (level >= 2) add("Jack of All Trades", "Add half your proficiency bonus, rounded down, to untrained ability checks, including initiative.");
       if (level >= 2) add("Song of Rest", "Start a short rest from Supplies and perform for the party. You and allies who hear you each roll one extra healing die if you regain HP by spending Hit Dice.");

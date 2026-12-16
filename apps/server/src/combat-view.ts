@@ -8,6 +8,7 @@ export function playerCombat(combat: CombatState | null, heroId?: string | null)
   const pending = combat.pendingReaction;
   return {
     ...combat,
+    ...(pending?.kind === "cutting-words" && { pendingReaction: heroId === pending.targetId ? { ...pending, passed: undefined } : undefined }),
     ...(pending?.kind === "save" && pending.playerBurst && {
       pendingReaction: { ...pending, playerBurst: pending.playerBurst.kind === "direct"
         ? { ...pending.playerBurst, dice: [] } : pending.playerBurst.kind !== "focus"

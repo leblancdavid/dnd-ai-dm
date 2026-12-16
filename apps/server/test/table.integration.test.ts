@@ -6213,6 +6213,60 @@ describe("structured combat", () => {
     return { host, join, restore, react, reclaim };
   }
 
+  it("restores an ordinary monster attack after one Lore bard passes and lets the next bard cancel the hit", async t => {
+    const { host, join, restore, reclaim, react } = await reactionTable();
+    const first = await join("Pip", "bard", [], 900);
+    const second = await join("Sol", "bard", [], 900);
+    const wizard = await join("Vale", "wizard", ["shield"], 900);
+    const enroll = (player: typeof first, skills: string[]) => api("POST", `/api/table/characters/${player.hero.id}/supplies`, {
+      token: player.token, body: { kind: "lore-college", revision: characterSupplies(player.hero).revision, skills },
+    });
+    assert.equal((await enroll(first, ["persuasion", "arcana", "history"])).status, 409);
+    const bards: Character[] = [];
+    for (const player of [first, second]) {
+      const chosen = await enroll(player, ["arcana", "history", "investigation"]);
+      assert.equal(chosen.status, 200);
+      const hero = chosen.body as Character;
+      for (const skill of ["arcana", "history", "investigation"] as const) assert.ok(hero.skills.includes(skill));
+      bards.push(hero);
+    }
+    const initiative = [0.6, 0.4, 0.2, 0.99];
+    const combat = startCombat({ characters: [...bards, wizard.hero], monsters: [{ kind: "ogre", count: 1 }],
+      layout: encounterLayout("open-approach"), rng: () => initiative.shift()! });
+    const ogre = combat.combatants[0];
+    const victim = combat.combatants.find(actor => actor.id === wizard.hero.id)!;
+    victim.zoneId = ogre.zoneId;
+    const { saveCombat, getCombat } = await import("../src/db");
+    saveCombat(host.state.campaign.id, combat);
+    const dice = [(victim.ac - 6 - 0.5) / 20];
+    t.mock.method(Math, "random", () => { assert.ok(dice.length, "Unexpected reroll or damage"); return dice.shift()!; });
+    assert.equal((await api("POST", "/api/table/advance", { token: host.token })).status, 200);
+    const pending = (await table(first.token)).combat!.pendingReaction!;
+    assert.equal(pending.kind, "cutting-words");
+    assert.equal(pending.victimId, victim.id);
+    assert.equal((await table(wizard.token)).combat!.pendingReaction, undefined);
+    assert.equal((await react(host.token, pending.id, { response: "cutting-words" })).status, 403);
+    assert.equal((await react(host.token, pending.id, { response: "pass" })).status, 200);
+    const copy = await restore();
+    const owner = await reclaim(copy, "Sol");
+    const waiting = copy.state.combat!.pendingReaction!;
+    assert.equal(waiting.kind, "cutting-words");
+    assert.deepEqual(waiting.attack, pending.attack);
+    assert.deepEqual(waiting.passed, [copy.state.characters.find(hero => hero.name === "Pip")!.id]);
+    dice.push(0.99);
+    assert.equal((await react(owner, waiting.id, { response: "cutting-words" })).status, 200);
+    assert.equal((await react(owner, waiting.id, { response: "cutting-words" })).status, 409);
+    const after = await table(copy.token);
+    const sol = after.characters.find(hero => hero.name === "Sol")!;
+    assert.equal(sol.supplies?.inspirationSpent, 1);
+    assert.equal(after.characters.find(hero => hero.name === "Pip")?.supplies?.inspirationSpent ?? 0, 0);
+    assert.equal(after.characters.find(hero => hero.name === "Vale")?.hp, victim.hp);
+    const stored = getCombat(copy.state.campaign.id)!;
+    assert.equal(stored.combatants.find(actor => actor.id === sol.id)?.reactionSpent, true);
+    assert.equal(stored.pendingShield, undefined);
+    assert.equal(dice.length, 0);
+  });
+
   it("casts a level 3 druid's terrain spell and preserves spent Natural Recovery across backups", async () => {
     const { host, join, restore, reclaim } = await reactionTable();
     const druid = await join("Vale", "druid", ["healing_word"], 900);

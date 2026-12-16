@@ -10,6 +10,7 @@ import MarketPanel from "./MarketPanel";
 import WarlockChoices from "./WarlockChoices";
 import LandCircleChoices from "./LandCircleChoices";
 import DraconicBloodlineChoices from "./DraconicBloodlineChoices";
+import LoreCollegeChoices from "./LoreCollegeChoices";
 import BackgroundChoices from "./BackgroundChoices";
 import { CopyWrittenSpell } from "./FoundSpells";
 import { canChooseEvocationSchool, isOpenHand, recoverableAmmunition, relentlessRageDC, songOfRestDie } from "@dnd/rules-engine";
@@ -63,6 +64,7 @@ export default function SuppliesPanel({ character, party, marketOpen, rest, prog
       {character.className === "warlock" && <WarlockChoices character={character} disabled={disabled} onUse={onUse} />}
       {character.className === "druid" && character.level >= 2 && <LandCircleChoices character={character} disabled={disabled} onUse={onUse} />}
       {character.className === "sorcerer" && <DraconicBloodlineChoices character={character} disabled={disabled} onUse={onUse} />}
+      {character.className === "bard" && character.level >= 3 && <LoreCollegeChoices character={character} disabled={disabled} onUse={onUse} />}
       {canChooseEvocationSchool(character) && <fieldset className="combat-action-fields" disabled={disabled || !character.hp}>
         <legend>School of Evocation</legend>
         <p className="small">Sculpt Spells lets you protect creatures caught in your instantaneous area evocations.</p>

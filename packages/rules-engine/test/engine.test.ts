@@ -58,6 +58,8 @@ import {
   attachedStirgesInReach,
   grantTemporaryHp,
   combatArmorClass,
+  respondCuttingWords,
+  validCuttingWords,
   combatCheckMode,
   combatSaveMode,
   combatSavingThrow,
@@ -1773,6 +1775,39 @@ describe("Mystic Arcanum and Eldritch Master", () => {
     const rested = recoverLongRestSupplies(cast.character);
     expect(mysticArcanumStatus(rested, SPELLS.true_seeing)).toBe("available");
     expect(useSupplies(rested, { ...input, revision: rested.supplies!.revision, spell: "eyebite" }).ok).toBe(false);
+  });
+
+  it("checks whether Cutting Words can be heard and preserves a later Shield choice", () => {
+    const bard = { ...character, ...createCharacterDraft({ name: "Pip", ancestry: "Human", className: "bard", level: 3 }),
+      id: "bard", playerId: "owner" };
+    const lore = useSupplies(bard, { kind: "lore-college", revision: 0, skills: ["arcana", "history", "investigation"] });
+    if (!lore.ok) throw Error(lore.error);
+    const wizard = { ...character, ...createCharacterDraft({ name: "Vale", ancestry: "Human", className: "wizard", level: 3 }),
+      playerId: "wizard-owner" };
+    const layout = encounterLayout("open-approach");
+    const combat = startCombat({ characters: [lore.target, wizard], monsters: [{ kind: "ogre", count: 1 }],
+      layout, rng: seq(0.5, 0, 0.99) });
+    const [attacker, bardActor, victim] = combat.combatants;
+    victim.zoneId = attacker.zoneId;
+    const total = victim.ac + 3;
+    const pending = { kind: "cutting-words", id: "cut", attackerId: attacker.id, targetId: bardActor.id, victimId: victim.id,
+      attack: { total, modifier: 6, natural: total - 6, mode: "normal", discarded: null } } as const;
+    const waiting = { ...combat, pendingReaction: pending };
+    const findHero = (id: string) => id === bard.id ? lore.target : wizard;
+    expect(validCuttingWords(waiting, pending, findHero)).toBe(true);
+    const farther = { ...waiting, layout: { ...layout, paths: layout.paths.map(path => path.to === "enemy" ? { ...path, feet: 45 } : path) } };
+    expect(validCuttingWords(farther, pending, findHero)).toBe(false);
+    for (const [source, condition] of [[attacker, "deafened"], [bardActor, "blinded"]] as const) {
+      const next = { ...waiting, combatants: waiting.combatants.map(actor => actor.id === source.id
+        ? { ...actor, conditions: [condition] } : actor) };
+      expect(validCuttingWords(next, pending, findHero)).toBe(false);
+    }
+    const defensiveOffer = Object.assign((state: CombatState) => state, { findHero });
+    const result = respondCuttingWords(waiting, lore.target, true, seq(0), undefined, undefined, () => "shield", defensiveOffer);
+    expect(result?.updatedBard?.supplies?.inspirationSpent).toBe(1);
+    expect(result?.result.state.pendingShield).toMatchObject({ targetId: wizard.id,
+      attack: { natural: pending.attack.natural, total: total - 1 } });
+    expect(result?.result.state.combatants.find(actor => actor.id === bard.id)?.reactionSpent).toBe(true);
   });
 
   it("keeps Pact of the Tome choices separate from class and ancestry cantrips", () => {

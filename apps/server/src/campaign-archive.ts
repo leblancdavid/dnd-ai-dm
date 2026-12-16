@@ -121,7 +121,7 @@ import { canReact, canReachReactionTarget, canTakeCombatAction, characterSpells,
   cleansingTouchUses, prepareCleansingTouch,
   divineSenseUses,
   isBerserker, isDevotion, isThief, isHunter, spendVolleyShot, alwaysPreparedSpells, cantripOptions, landCircleFor, canRetaliate, spendFrenzyAttack,
-  hasUncannyDodge, hunterMultiattack, hunterTactics, pactTomeCantrips, spendWhirlwindStrike, validInvocations, validPactTome,
+  hasUncannyDodge, hunterMultiattack, hunterTactics, pactTomeCantrips, spendWhirlwindStrike, validCuttingWords, validInvocations, validPactTome,
   canCatchMissile, missileWeapon, missileTargets, bonusHideFeature, hidingObservers, isDying, stabilizationTargets, validManeuverInspiration, validSpellCheckInspiration,
   canTargetCombatant, conditionCriticalOnHit, encounterEffectDistance, isCombatTarget, meetsFeatPrerequisite, opportunityAttackers, shieldSpellSlots, spellRangeFeet, spellTargetCount,
   spendCombatAction, validateSpellGroupTargets, wishCanDuplicate } from "@dnd/rules-engine";
@@ -631,6 +631,9 @@ function hasValidLinks(archive: Archive): boolean {
     if (!validInvocations(character) || !validPactTome(character)) return true;
     if (character.supplies?.draconicBloodline && character.className !== "sorcerer") return true;
     if (character.supplies?.evocationSchool && (character.className !== "wizard" || character.level < 2)) return true;
+    const lore = character.supplies?.loreCollege;
+    if (lore && (character.className !== "bard" || character.level < 3 || new Set(lore).size !== 3 ||
+        lore.some(skill => !character.skills.includes(skill)))) return true;
     const land = landCircleFor(character);
     if ((character.supplies?.naturalRecoverySpent && !land) || (character.supplies?.landCircle &&
         (!land || !cantripOptions("druid", character.lineage).some(spell => spell.key === land.cantrip) ||
@@ -1222,7 +1225,9 @@ function hasValidLinks(archive: Archive): boolean {
          (turn.surgeAction ?? turn.action) !== "other") ||
        (roll.effectiveFace ?? roll.natural) !== Math.max(roll.natural, reliableTalentMinimum(hero, skill) ?? 1) ||
        roll.total !== (roll.effectiveFace ?? roll.natural) + roll.modifier) return false;
-   } else if (combat && reaction?.kind === "ray-inspiration") {
+    } else if (combat && reaction?.kind === "cutting-words") {
+      if (!validCuttingWords(combat, reaction, id => charactersById.get(id))) return false;
+    } else if (combat && reaction?.kind === "ray-inspiration") {
      const { attack, cast, targetId, attackerId } = reaction;
      const caster = charactersById.get(targetId);
      const actor = combat.combatants.find(candidate => candidate.id === targetId);
@@ -1858,7 +1863,11 @@ export function importCampaign(input: unknown) {
           attackerId: combatantIds.get(archive.combat.pendingReaction.attackerId)!,
            targetId: combatantIds.get(archive.combat.pendingReaction.targetId)!,
            ...("heroRays" in archive.combat.pendingReaction && { heroRays: remapRays(archive.combat.pendingReaction.heroRays) }),
-           ...(archive.combat.pendingReaction.kind === "ray-inspiration" && { cast: remapRays(archive.combat.pendingReaction.cast)! }),
+            ...(archive.combat.pendingReaction.kind === "ray-inspiration" && { cast: remapRays(archive.combat.pendingReaction.cast)! }),
+            ...(archive.combat.pendingReaction.kind === "cutting-words" && {
+              victimId: combatantIds.get(archive.combat.pendingReaction.victimId)!,
+              passed: remapCombatantIds(archive.combat.pendingReaction.passed),
+            }),
            ...(archive.combat.pendingReaction.kind === "check-inspiration" && archive.combat.pendingReaction.patientId &&
              { patientId: combatantIds.get(archive.combat.pendingReaction.patientId)! }),
          },
